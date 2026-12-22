@@ -113,8 +113,6 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
     Some(blocks)
 }
 
-/// Returns the certificates of `blocks`, or the problem of the file that has
-/// the blocks. A file with one bad certificate gives no certificate.
 pub(in crate::subcommands) fn certificates(
     blocks: Option<Vec<Block<'_>>>,
 ) -> std::result::Result<Vec<Certificate>, String> {

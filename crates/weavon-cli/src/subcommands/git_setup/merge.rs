@@ -75,13 +75,15 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         kept_value = keep_ours(&mut merged.document.meta.0);
         let mut track = TrackConflicts::new(&by);
         walk_mut(&mut merged.document, &mut track);
-        let settled = track.settled;
-        let is_open = |conflict: &Conflict| !settled.contains(&conflict.number.to_string());
+        let comment_conflicts = track.comment_conflicts;
+        let is_open =
+            |conflict: &Conflict| !comment_conflicts.contains(&conflict.number.to_string());
         merged.conflicts.retain(is_open);
         comments::separate(&mut merged.document, &mut comments);
+        comments::drop_deleted(&merged.document, &mut comments);
         let our_comments: HashSet<_> = file.comments.keys().cloned().collect();
         file = file.with_texts(&merged.document, Some(&comments), &by, &mut media)?;
-        comments::follow(&mut merged.document, &mut comments, &our_comments, &file);
+        comments::use_ids_of(&mut merged.document, &mut comments, &our_comments, &file);
         if file.doc != merged.document
             || comments::has_change(&merged.document, &comments, &file.comments)
         {
@@ -104,7 +106,8 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         write_regular_output(Some(ours), &file.bytes, "weavon git-setup: --merge needs")?;
     }
     let mut missing = Unseen::missing(&unseen, &file.unseen());
-    if !missing.contains(&source::COMMENTS) && !comments::are_in(&merged.document, &comments, &file)
+    if !missing.contains(&source::COMMENTS)
+        && !comments::are_those_of(&merged.document, &comments, &file)
     {
         missing.push(source::COMMENTS);
     }
@@ -246,14 +249,15 @@ fn keep_ours(fields: &mut BTreeMap<Text, MetaValue>) -> bool {
 
 struct TrackConflicts<'a> {
     by: &'a Attribution,
-    /// The number of each conflict of a comment only.
-    settled: HashSet<String>,
+    comment_conflicts: HashSet<String>,
 }
 
 impl<'a> TrackConflicts<'a> {
     fn new(by: &'a Attribution) -> Self {
-        let settled = HashSet::new();
-        Self { by, settled }
+        Self {
+            by,
+            comment_conflicts: HashSet::new(),
+        }
     }
 
     fn change(&self, side: &Attr) -> Option<Attr> {
@@ -302,14 +306,14 @@ impl VisitorMut for TrackConflicts<'_> {
                     });
                     let [mut ours, mut base, mut theirs] =
                         std::array::from_fn(|_| texts.next().unwrap_or_default());
-                    let [starts, ends] = match comments::settle(&mut ours, &mut base, &mut theirs) {
+                    let (starts, ends) = match comments::settle(&mut ours, &mut base, &mut theirs) {
                         Settled::Text(text) => {
-                            self.settled
+                            self.comment_conflicts
                                 .extend(conflict.0.get("conflict").map(str::to_owned));
                             inlines.extend(text);
                             continue;
                         }
-                        Settled::Conflict(markers) => markers,
+                        Settled::Conflict { starts, ends } => (starts, ends),
                     };
                     inlines.extend(starts);
                     for (class, text) in [(DELETION_CLASS, ours), (INSERTION_CLASS, theirs)] {

@@ -58,8 +58,6 @@ pub(super) fn native_context() -> Context {
     context
 }
 
-/// Returns the context of a run. The host of a `sandbox` run gives no file
-/// and no network resource.
 pub(super) fn run_context(sandbox: bool) -> Context {
     if !sandbox {
         return native_context();
@@ -99,8 +97,6 @@ pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Ve
     }
 }
 
-/// Reads the bytes of an input. A `sandbox` run reads a named file only when
-/// the file is in the current folder after all links.
 pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
     let mut context = native_context();
     if !sandbox || is_stdin(Some(path)) {
@@ -151,9 +147,8 @@ fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Opens the file at `path` below `folder`. It opens each folder of the path
-/// from the folder before it and follows no link, so a path that changes at
-/// the same time never leads out of `folder`.
+/// `O_NOFOLLOW` refuses a link only in the last part of a path, and a path can
+/// change after its check.
 #[cfg(unix)]
 pub(super) fn open_beneath(
     folder: std::os::fd::BorrowedFd<'_>,
@@ -171,7 +166,7 @@ pub(super) fn open_beneath(
         let parent = opened.as_ref().map_or(folder, |folder| folder.as_fd());
         let kind = match parts.peek() {
             Some(_) => OFlag::O_DIRECTORY,
-            // A pipe that replaces the file does not stop the run.
+            // The open of a pipe waits for a writer.
             None => OFlag::O_NONBLOCK,
         };
         let open = || openat(parent, part, flags | kind, Mode::empty());
@@ -292,7 +287,6 @@ pub(super) fn load_bytes(
     })
 }
 
-/// Gives the error of an include the code and the help of its diagnostic.
 fn include_error(error: Error, context: &mut Context) -> Error {
     let note = match context.host().is_sandboxed() {
         true => "\n  = help: --sandbox reads no included file",
@@ -529,7 +523,6 @@ pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
 mod tests {
     use super::*;
 
-    /// A link can replace a file or a folder after the check of its path.
     #[cfg(unix)]
     #[test]
     fn a_path_with_a_link_stays_closed() {

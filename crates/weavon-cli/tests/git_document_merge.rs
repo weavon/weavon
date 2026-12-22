@@ -120,8 +120,6 @@ impl Repository {
         parts.collect()
     }
 
-    /// Commits the text as a report with a new part. `additions` gives the XML
-    /// to add before the end tag of a part.
     fn commit_with_parts(
         &self,
         text: &str,

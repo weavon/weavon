@@ -4,9 +4,6 @@
 //! No memory index depends on the key or on the nonce, and only `has_scalar`
 //! branches on them. `black_box` hides each mask from the optimizer, but Rust
 //! does not guarantee the result.
-//!
-//! The two curves share the code for numbers of 384 bits. The two highest
-//! words of a P-256 number are 0.
 
 use std::hint::black_box;
 
@@ -23,17 +20,14 @@ type Words = [u64; WORDS];
 const ZERO: Words = [0; WORDS];
 const ONE: Words = [1, 0, 0, 0, 0, 0];
 
-/// The parameters of SP 800-186 (3.2.1) of a curve with `a = -3`. `p` is the
-/// prime of the field, `b` the constant of the curve, `x` and `y` the base
-/// point, and `n` its order. `p`, `n` and the digest have `len` bytes, and
-/// `hash` gives the digest as a number.
+/// The parameters of SP 800-186 (3.2.1) of a curve with `a = -3`.
 pub(super) struct Curve {
-    p: Words,
+    prime: Words,
     b: Words,
-    x: Words,
-    y: Words,
-    n: Words,
-    len: usize,
+    base_x: Words,
+    base_y: Words,
+    order: Words,
+    byte_len: usize,
     pub(super) algorithm: HashAlgorithm,
     hash: fn(&[u8]) -> Words,
     hash_block_len: usize,
@@ -50,7 +44,7 @@ const fn lowest_first(words: Words) -> Words {
 }
 
 pub(super) static P256: Curve = Curve {
-    p: lowest_first([
+    prime: lowest_first([
         0,
         0,
         0xFFFF_FFFF_0000_0001,
@@ -66,7 +60,7 @@ pub(super) static P256: Curve = Curve {
         0x651D_06B0_CC53_B0F6,
         0x3BCE_3C3E_27D2_604B,
     ]),
-    x: lowest_first([
+    base_x: lowest_first([
         0,
         0,
         0x6B17_D1F2_E12C_4247,
@@ -74,7 +68,7 @@ pub(super) static P256: Curve = Curve {
         0x7703_7D81_2DEB_33A0,
         0xF4A1_3945_D898_C296,
     ]),
-    y: lowest_first([
+    base_y: lowest_first([
         0,
         0,
         0x4FE3_42E2_FE1A_7F9B,
@@ -82,7 +76,7 @@ pub(super) static P256: Curve = Curve {
         0x2BCE_3357_6B31_5ECE,
         0xCBB6_4068_37BF_51F5,
     ]),
-    n: lowest_first([
+    order: lowest_first([
         0,
         0,
         0xFFFF_FFFF_0000_0000,
@@ -90,14 +84,14 @@ pub(super) static P256: Curve = Curve {
         0xBCE6_FAAD_A717_9E84,
         0xF3B9_CAC2_FC63_2551,
     ]),
-    len: 32,
+    byte_len: 32,
     algorithm: HashAlgorithm::Sha256,
     hash: |data| from_bytes(&weavon::shared::sha256(data)),
     hash_block_len: 64,
 };
 
 pub(super) static P384: Curve = Curve {
-    p: lowest_first([
+    prime: lowest_first([
         0xFFFF_FFFF_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
@@ -113,7 +107,7 @@ pub(super) static P384: Curve = Curve {
         0xC656_398D_8A2E_D19D,
         0x2A85_C8ED_D3EC_2AEF,
     ]),
-    x: lowest_first([
+    base_x: lowest_first([
         0xAA87_CA22_BE8B_0537,
         0x8EB1_C71E_F320_AD74,
         0x6E1D_3B62_8BA7_9B98,
@@ -121,7 +115,7 @@ pub(super) static P384: Curve = Curve {
         0x5502_F25D_BF55_296C,
         0x3A54_5E38_7276_0AB7,
     ]),
-    y: lowest_first([
+    base_y: lowest_first([
         0x3617_DE4A_9626_2C6F,
         0x5D9E_98BF_9292_DC29,
         0xF8F4_1DBD_289A_147C,
@@ -129,7 +123,7 @@ pub(super) static P384: Curve = Curve {
         0x0A60_B1CE_1D7E_819D,
         0x7A43_1D7C_90EA_0E5F,
     ]),
-    n: lowest_first([
+    order: lowest_first([
         0xFFFF_FFFF_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
@@ -137,7 +131,7 @@ pub(super) static P384: Curve = Curve {
         0x581A_0DB2_48B0_A77A,
         0xECEC_196A_CCC5_2973,
     ]),
-    len: 48,
+    byte_len: 48,
     algorithm: HashAlgorithm::Sha384,
     hash: |data| from_bytes(&weavon::pack::sha384(data)),
     hash_block_len: 128,
@@ -202,45 +196,39 @@ fn to_bytes(a: &Words, len: usize) -> Vec<u8> {
     out
 }
 
-/// The numbers modulo a prime. A product has the Montgomery form, so
-/// `multiply(a, b)` is `a * b / 2^384`.
-struct Prime {
+struct Montgomery {
     m: Words,
     /// `-1 / m` modulo `2^64`.
     negative_inverse: u64,
-    /// `2^384` modulo `m`, the Montgomery form of 1.
     one: Words,
-    /// `2^768` modulo `m`.
-    square: Words,
+    r_squared: Words,
 }
 
-impl Prime {
+impl Montgomery {
     fn new(m: Words) -> Self {
         let inverse = (0..6).fold(1u64, |inverse, _| {
             inverse.wrapping_mul(2u64.wrapping_sub(m[0].wrapping_mul(inverse)))
         });
-        let mut prime = Prime {
+        let mut field = Montgomery {
             m,
             negative_inverse: inverse.wrapping_neg(),
             one: ZERO,
-            square: ZERO,
+            r_squared: ZERO,
         };
-        let shift = |value| (0..BITS).fold(value, |value, _| prime.add(&value, &value));
+        let shift = |value| (0..BITS).fold(value, |value, _| field.add(&value, &value));
         let one = shift(ONE);
-        (prime.one, prime.square) = (one, shift(one));
-        prime
+        (field.one, field.r_squared) = (one, shift(one));
+        field
     }
 
-    /// Returns `high * 2^384 + value` modulo the prime, for a number below
-    /// two times the prime.
-    fn reduce(&self, value: &Words, high: u64) -> Words {
+    fn reduce_once(&self, value: &Words, high: u64) -> Words {
         let (less, borrow) = subtract_words(value, &self.m);
         select(mask(borrow & !high), value, &less)
     }
 
     fn add(&self, a: &Words, b: &Words) -> Words {
         let (sum, carry) = add_words(a, b);
-        self.reduce(&sum, carry)
+        self.reduce_once(&sum, carry)
     }
 
     fn subtract(&self, a: &Words, b: &Words) -> Words {
@@ -267,11 +255,11 @@ impl Prime {
             sum[WORDS - 1] = top as u64;
             high = (top >> 64) as u64;
         }
-        self.reduce(&sum, high)
+        self.reduce_once(&sum, high)
     }
 
     fn enter_montgomery(&self, a: &Words) -> Words {
-        self.multiply(a, &self.square)
+        self.multiply(a, &self.r_squared)
     }
 
     fn leave_montgomery(&self, a: &Words) -> Words {
@@ -302,20 +290,20 @@ struct Point {
 }
 
 struct Group {
-    /// The number of bits of the order.
-    bits: usize,
-    field: Prime,
+    order_bits: usize,
+    field: Montgomery,
     b: Words,
     base: Point,
 }
 
 impl Group {
     fn new(curve: &Curve) -> Self {
-        let field = Prime::new(curve.p);
-        let [b, x, y] = [&curve.b, &curve.x, &curve.y].map(|value| field.enter_montgomery(value));
+        let field = Montgomery::new(curve.prime);
+        let [b, x, y] =
+            [&curve.b, &curve.base_x, &curve.base_y].map(|value| field.enter_montgomery(value));
         let z = field.one;
         Group {
-            bits: 8 * curve.len,
+            order_bits: 8 * curve.byte_len,
             field,
             b,
             base: Point { x, y, z },
@@ -360,7 +348,7 @@ impl Group {
             y: f.one,
             z: ZERO,
         };
-        for bit in (0..self.bits).rev() {
+        for bit in (0..self.order_bits).rev() {
             sum = self.add(&sum, &sum);
             let more = self.add(&sum, &self.base);
             let is_set = mask(scalar[bit / 64] >> (bit % 64) & 1);
@@ -393,34 +381,34 @@ impl PrivateKey {
     /// number that is not a key of `curve`.
     pub(super) fn new(curve: &'static Curve, bytes: &[u8]) -> Option<Self> {
         let secret = from_bytes(bytes);
-        (bytes.len() == curve.len && curve.has_scalar(&secret))
+        (bytes.len() == curve.byte_len && curve.has_scalar(&secret))
             .then_some(PrivateKey { curve, secret })
     }
 
     /// Returns the public key in the form of SEC 1 (2.3.3), not compressed.
     pub(super) fn public_key(&self) -> Vec<u8> {
         let (x, y) = Group::new(self.curve).multiply_base(&self.secret);
-        let [x, y] = [x, y].map(|value| to_bytes(&value, self.curve.len));
+        let [x, y] = [x, y].map(|value| to_bytes(&value, self.curve.byte_len));
         [vec![4], x, y].concat()
     }
 
     /// Returns the DER form `Ecdsa-Sig-Value` (RFC 3279, 2.2.3).
     pub(super) fn sign(&self, message: &[u8]) -> Vec<u8> {
         let curve = self.curve;
-        let order = Prime::new(curve.n);
+        let order = Montgomery::new(curve.order);
         let group = Group::new(curve);
-        let digest = order.reduce(&(curve.hash)(message), 0);
+        let digest = order.reduce_once(&(curve.hash)(message), 0);
         let mut nonces = Nonces::new(curve, &self.secret, &digest);
         loop {
             let nonce = nonces.next_scalar();
             let (x, _) = group.multiply_base(&nonce);
-            let r = order.reduce(&x, 0);
+            let r = order.reduce_once(&x, 0);
             let product = order.multiply(&order.enter_montgomery(&r), &self.secret);
             let sum = order.add(&digest, &product);
             let inverse = order.invert(&order.enter_montgomery(&nonce));
             let s = order.multiply(&inverse, &sum);
             if !is_zero(&r) && !is_zero(&s) {
-                return signature(&to_bytes(&r, curve.len), &to_bytes(&s, curve.len));
+                return signature(&to_bytes(&r, curve.byte_len), &to_bytes(&s, curve.byte_len));
             }
         }
     }
@@ -441,7 +429,7 @@ fn signature(r: &[u8], s: &[u8]) -> Vec<u8> {
 
 impl Curve {
     fn has_scalar(&self, number: &Words) -> bool {
-        !is_zero(number) && subtract_words(number, &self.n).1 == 1
+        !is_zero(number) && subtract_words(number, &self.order).1 == 1
     }
 
     /// HMAC (RFC 2104) of `parts`.
@@ -449,7 +437,8 @@ impl Curve {
         let padded = |pad: u8, parts: &[&[u8]]| {
             let len = parts.iter().map(|part| part.len()).sum::<usize>();
             let mut data = Secret(Vec::with_capacity(self.hash_block_len + len));
-            data.0.extend_from_slice(&Secret(to_bytes(key, self.len)).0);
+            data.0
+                .extend_from_slice(&Secret(to_bytes(key, self.byte_len)).0);
             data.0.resize(self.hash_block_len, 0);
             data.0.iter_mut().for_each(|byte| *byte ^= pad);
             for part in parts {
@@ -457,7 +446,7 @@ impl Curve {
             }
             (self.hash)(&data.0)
         };
-        padded(0x5c, &[&to_bytes(&padded(0x36, parts), self.len)])
+        padded(0x5c, &[&to_bytes(&padded(0x36, parts), self.byte_len)])
     }
 }
 
@@ -482,15 +471,15 @@ impl Nonces {
             key: ZERO,
             value: [u64::from_be_bytes([1; 8]); WORDS],
         };
-        let secret = Secret(to_bytes(secret, curve.len));
-        let digest = to_bytes(digest, curve.len);
+        let secret = Secret(to_bytes(secret, curve.byte_len));
+        let digest = to_bytes(digest, curve.byte_len);
         nonces.update(&[&[0], &secret.0, &digest]);
         nonces.update(&[&[1], &secret.0, &digest]);
         nonces
     }
 
     fn update(&mut self, parts: &[&[u8]]) {
-        let value = Secret(to_bytes(&self.value, self.curve.len));
+        let value = Secret(to_bytes(&self.value, self.curve.byte_len));
         self.key = self
             .curve
             .hmac(&self.key, &[&[&value.0[..]], parts].concat());
@@ -498,7 +487,7 @@ impl Nonces {
     }
 
     fn next_value(&mut self) {
-        let value = Secret(to_bytes(&self.value, self.curve.len));
+        let value = Secret(to_bytes(&self.value, self.curve.byte_len));
         self.value = self.curve.hmac(&self.key, &[&value.0]);
     }
 
@@ -600,13 +589,13 @@ mod tests {
             key[47] = last;
             assert_eq!(PrivateKey::new(&P384, &key).is_some(), is_key, "{last}");
         }
-        let mut order = to_bytes(&P384.n, 48);
+        let mut order = to_bytes(&P384.order, 48);
         assert!(PrivateKey::new(&P384, &order).is_none());
         order[47] -= 1;
         let largest = PrivateKey::new(&P384, &order).unwrap();
         // The largest key is the negative of 1, so its point has the `x` of
         // the base point.
-        assert_eq!(largest.public_key()[1..49], to_bytes(&P384.x, 48));
+        assert_eq!(largest.public_key()[1..49], to_bytes(&P384.base_x, 48));
         assert!(PrivateKey::new(&P384, &order[1..]).is_none());
     }
 }

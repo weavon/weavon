@@ -34,7 +34,6 @@ const SOURCE: &str = "merge.docx";
 const COMMENTS_PART: &str = "word/comments.xml";
 const EXTENDED_COMMENTS: &str = "word/commentsExtended.xml";
 
-/// The name of the comments in a message of the merge.
 pub(super) const COMMENTS: &str = "the comments";
 
 pub(super) struct Side {
@@ -77,7 +76,6 @@ impl Side {
         Ok(side)
     }
 
-    /// Changes the document. A block then has another hash, and its XML stays.
     pub(super) fn change(&mut self, change: impl FnOnce(&mut Pandoc, &mut Comments)) {
         let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect();
         change(&mut self.doc, &mut self.comments);
@@ -93,8 +91,6 @@ impl Side {
         }
     }
 
-    /// Writes the texts of `merged` into the file, and its comments when
-    /// `comments` has them.
     pub(super) fn with_texts(
         self,
         merged: &Pandoc,
@@ -127,15 +123,15 @@ impl Side {
             } else if path == COMMENTS_PART {
                 let xml = String::from_utf8_lossy(bytes);
                 let comments = xml.split("<w:comment ").skip(1);
-                let unseen_comments = comments.filter(|xml| {
+                let unmarked = comments.filter(|xml| {
                     let id = attributes(xml, "w:id").next().unwrap_or_default();
                     !self.comments.contains_key(id)
                 });
-                unseen.comments = unseen_comments.map(run_text).collect();
+                unseen.unmarked_comments = unmarked.map(run_text).collect();
             } else if path == EXTENDED_COMMENTS {
                 let xml = String::from_utf8_lossy(bytes);
-                let states = ["w15:done=\"1\"", "w15:paraIdParent="];
-                unseen.comment_states = states.map(|state| xml.matches(state).count());
+                unseen.resolved_comments = xml.matches("w15:done=\"1\"").count();
+                unseen.replies = xml.matches("w15:paraIdParent=").count();
             } else if path.starts_with("word/header") || path.starts_with("word/footer") {
                 unseen.headers.insert(header_text(bytes));
             } else if [
@@ -195,11 +191,9 @@ pub(super) struct Unseen {
     objects: BTreeSet<String>,
     drawings: usize,
     breaks: usize,
-    /// The texts of the comments with no marker in the document, for example a
-    /// comment on a place and not on words.
-    comments: BTreeSet<String>,
-    /// The number of resolved comments and of replies.
-    comment_states: [usize; 2],
+    unmarked_comments: BTreeSet<String>,
+    resolved_comments: usize,
+    replies: usize,
 }
 
 impl Unseen {
@@ -221,9 +215,9 @@ impl Unseen {
         if has_other_count(|file| file.breaks) {
             missing.push("the sections and the page breaks");
         }
-        if has_change(|file| &file.comments)
-            || has_other_count(|file| file.comment_states[0])
-            || has_other_count(|file| file.comment_states[1])
+        if has_change(|file| &file.unmarked_comments)
+            || has_other_count(|file| file.resolved_comments)
+            || has_other_count(|file| file.replies)
         {
             missing.push(COMMENTS);
         }
@@ -254,7 +248,6 @@ fn run_text(xml: &str) -> String {
 /// Returns the package of ours with the XML of each merged block, and the
 /// place of each merged block that has no XML. Refuses a file of ours with a
 /// block that has no source, because the merged file would lose a part of ours.
-/// `merged` gets its comments again.
 pub(super) fn of_merge(
     merged: &mut Pandoc,
     comments: &Comments,
@@ -321,8 +314,6 @@ fn delete_comments(package: &mut SourcePackage, ids: &HashSet<String>) {
     delete_elements(package, EXTENDED_COMMENTS, state, &paragraphs);
 }
 
-/// Deletes the elements with these identifiers and returns the identifier of
-/// each paragraph in them.
 fn delete_elements(
     package: &mut SourcePackage,
     path: &str,
@@ -431,8 +422,6 @@ fn same_format(ours: &SourcePackage, theirs: &SourcePackage) -> bool {
 struct Paragraph {
     text: String,
     conflicts: Vec<TextConflict>,
-    /// The identifier and the words of each comment. A comment that ends in
-    /// another paragraph has no words.
     comments: Vec<(Text, Range<usize>)>,
 }
 
@@ -535,7 +524,7 @@ fn put_texts(
     let mut package = EditedPackage {
         source: &side.bytes,
         edited: None,
-        left: MAX_EDITS,
+        edits_left: MAX_EDITS,
     };
     for (removed, added) in changed_ranges(&old, &new)? {
         if removed.len() != added.len() {
@@ -570,12 +559,10 @@ fn put_texts(
 struct EditedPackage<'a> {
     source: &'a [u8],
     edited: Option<Vec<u8>>,
-    /// The number of edits that the merge can still make.
-    left: usize,
+    edits_left: usize,
 }
 
 impl EditedPackage<'_> {
-    /// Makes all edits, or none when one of them fails.
     fn edit_all<E>(
         &mut self,
         edits: &[E],
@@ -586,10 +573,10 @@ impl EditedPackage<'_> {
             ArchiveLimits,
         ) -> std::result::Result<DocxEditOutput, DocxEditError>,
     ) {
-        let Some(left) = self.left.checked_sub(edits.len()) else {
+        let Some(left) = self.edits_left.checked_sub(edits.len()) else {
             return;
         };
-        self.left = left;
+        self.edits_left = left;
         let mut bytes = None;
         for one in edits {
             let old = bytes.as_ref().or(self.edited.as_ref());
@@ -611,7 +598,6 @@ fn comments_part(index: &DocxIndex) -> Option<&str> {
     parts.find(|part| part.starts_with("word/comments"))
 }
 
-/// Returns `None` for a text with a format, because an edit writes only text.
 fn plain_text(inlines: &[Inline]) -> Option<String> {
     let mut text = String::new();
     for inline in inlines {

@@ -1,5 +1,4 @@
-//! Tests of `--sandbox` in `weavon check --citations`, `weavon lint` and
-//! `weavon diff`.
+//! Tests of `--sandbox`.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
@@ -11,7 +10,6 @@ use std::process::{Command, Stdio};
 const SECRET: &str = "The code is KESTREL.";
 const DOCUMENT: &str = "# Note\n\nIt says \"The code is KESTREL.\" [@k1].\n";
 
-/// A project folder, and a secret file in the folder above it.
 struct Work(PathBuf);
 
 impl Work {
@@ -45,8 +43,7 @@ impl Work {
         (output.status.code().unwrap(), text.replace("\r\n", "\n"))
     }
 
-    /// Runs each command that reads `path`, and gives its name and its result.
-    fn read(&self, path: &str) -> Vec<(&'static str, i32, String)> {
+    fn run_each_command(&self, path: &str) -> Vec<(&'static str, i32, String)> {
         let source = format!("k1={path}");
         let commands: [(_, &[&str]); 4] = [
             (
@@ -105,7 +102,7 @@ fn a_file_outside_the_current_folder_stays_unread() {
         paths.extend(["link.md", "linked/secret.md", "notes/../../secret.md"]);
     }
     for path in paths {
-        for (command, code, text) in work.read(path) {
+        for (command, code, text) in work.run_each_command(path) {
             assert_ne!(code, 0, "{command} {path}: {text}");
             assert!(
                 text.contains("outside the current folder"),
@@ -127,7 +124,7 @@ fn a_file_in_the_current_folder_stays_readable() {
         paths.push("link.md");
     }
     for path in paths {
-        for (command, code, text) in work.read(path) {
+        for (command, code, text) in work.run_each_command(path) {
             assert_eq!(code, 0, "{command} {path}: {text}");
             let shows = command != "lint";
             assert_eq!(text.contains("KESTREL"), shows, "{command} {path}: {text}");

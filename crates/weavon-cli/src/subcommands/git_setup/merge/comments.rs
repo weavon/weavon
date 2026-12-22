@@ -1,7 +1,3 @@
-//! The comments of a merge. The document of a side has only a marker at the
-//! start and at the end of each comment. The texts are apart from it, so that
-//! a comment does not change the text that the merge compares.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use weavon::ast::walk::{VisitorMut, Walkable, query_inlines, walk_inlines_mut, walk_mut};
@@ -16,19 +12,17 @@ const ID: &str = "comment-id";
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Comment {
-    /// The author and the date.
-    by: Vec<(Text, Text)>,
+    attributes: Vec<(Text, Text)>,
     pub(super) text: Vec<Inline>,
 }
 
 impl Comment {
     pub(super) fn field(&self, name: &str) -> Option<&str> {
-        let field = self.by.iter().find(|(key, _)| key == name)?;
+        let field = self.attributes.iter().find(|(key, _)| key == name)?;
         Some(&field.1)
     }
 }
 
-/// The comments of a document by their identifier.
 pub(super) type Comments = HashMap<Text, Comment>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,7 +49,6 @@ fn set_id(marker: &mut Inline, id: Text) {
     }
 }
 
-/// Moves the author, the date and the text of each comment out of `doc`.
 pub(super) fn take(doc: &mut Pandoc) -> Comments {
     struct Take(Comments);
     impl VisitorMut for Take {
@@ -70,13 +63,13 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
                     continue;
                 };
                 let text = std::mem::take(&mut span.1);
-                let mut by = std::mem::take(&mut span.0.attributes);
-                by.retain(|(key, _)| key != ID);
+                let mut attributes = std::mem::take(&mut span.0.attributes);
+                attributes.retain(|(key, _)| key != ID);
                 set_id(&mut inline, id.clone());
                 inlines.push(inline);
                 match kind {
                     Marker::Start => {
-                        self.0.entry(id).or_insert(Comment { by, text });
+                        self.0.entry(id).or_insert(Comment { attributes, text });
                     }
                     // The reader puts an end into the end before it.
                     Marker::End => inlines.extend(text),
@@ -89,14 +82,13 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
     take.0
 }
 
-/// Moves each comment to its marker again.
 pub(super) fn put(doc: &mut Pandoc, comments: &Comments) {
     walk_inlines_mut(doc, |inline| {
         if let Some((Marker::Start, id)) = marker(inline)
             && let Some(comment) = comments.get(&id)
             && let Inline::Span(span) = inline
         {
-            span.0.attributes.extend(comment.by.iter().cloned());
+            span.0.attributes.extend(comment.attributes.iter().cloned());
             span.1.clone_from(&comment.text);
         }
     });
@@ -116,31 +108,34 @@ pub(super) fn listed<'a>(doc: &Pandoc, comments: &'a Comments) -> Vec<Listed<'a>
     list
 }
 
-/// Returns for each comment of `old` the place of the same comment in `new`.
-/// Without an equal comment, that is one of the same author with the same
-/// date, or with the same identifier when it has no date.
+#[derive(Clone, Copy)]
+enum MatchBy {
+    Text,
+    DateOrId,
+}
+
 fn pairs(old: &[Listed<'_>], new: &[Listed<'_>]) -> Vec<Option<usize>> {
-    let key = |(id, comment): &Listed<'_>, equal: bool| {
-        let part = match comment.field("date") {
-            _ if equal => stringify(&comment.text),
-            Some(_) => Text::default(),
-            None => id.clone(),
+    let key = |(id, comment): &Listed<'_>, by: MatchBy| {
+        let part = match (by, comment.field("date")) {
+            (MatchBy::Text, _) => stringify(&comment.text),
+            (MatchBy::DateOrId, Some(_)) => Text::default(),
+            (MatchBy::DateOrId, None) => id.clone(),
         };
-        (comment.by.clone(), part)
+        (comment.attributes.clone(), part)
     };
     let mut places = vec![None; old.len()];
     let mut used = HashSet::new();
-    for equal in [true, false] {
+    for by in [MatchBy::Text, MatchBy::DateOrId] {
         let mut free = HashMap::<_, VecDeque<_>>::new();
         for (at, comment) in new.iter().enumerate() {
             if !used.contains(&at) {
-                free.entry(key(comment, equal)).or_default().push_back(at);
+                free.entry(key(comment, by)).or_default().push_back(at);
             }
         }
         for (place, comment) in places.iter_mut().zip(old) {
             if place.is_none() {
                 *place = free
-                    .get_mut(&key(comment, equal))
+                    .get_mut(&key(comment, by))
                     .and_then(VecDeque::pop_front);
                 used.extend(*place);
             }
@@ -165,38 +160,33 @@ impl FreeIds {
     }
 }
 
-/// The new identifier of each comment of a file.
-type Names = HashMap<Text, Text>;
+type NewIds = HashMap<Text, Text>;
 
-/// Gives each comment of `new` the identifier of the equal comment of `known`,
-/// or a free one.
-fn names(new: &[Listed<'_>], known: &[Listed<'_>], ids: &mut FreeIds) -> Names {
+fn new_ids(new: &[Listed<'_>], known: &[Listed<'_>], ids: &mut FreeIds) -> NewIds {
     let places = pairs(new, known).into_iter();
-    let names = places.zip(new).map(|(place, (id, comment))| {
+    let new_ids = places.zip(new).map(|(place, (id, comment))| {
         let same = place.and_then(|at| known.get(at));
         let same = same.filter(|(_, known)| known == comment);
         let name = same.map_or_else(|| ids.take(), |(id, _)| id.clone());
         (id.clone(), name)
     });
-    names.collect()
+    new_ids.collect()
 }
 
-fn rename(doc: &mut Pandoc, comments: &mut Comments, names: &Names) {
+fn rename(doc: &mut Pandoc, comments: &mut Comments, new_ids: &NewIds) {
     walk_inlines_mut(doc, |inline| {
         if let Some((_, id)) = marker(inline)
-            && let Some(name) = names.get(&id)
+            && let Some(name) = new_ids.get(&id)
         {
             set_id(inline, name.clone());
         }
     });
     let old = std::mem::take(comments).into_iter();
-    comments.extend(old.map(|(id, comment)| (names.get(&id).cloned().unwrap_or(id), comment)));
+    comments.extend(old.map(|(id, comment)| (new_ids.get(&id).cloned().unwrap_or(id), comment)));
 }
 
-/// Gives each comment one identifier in all three files, the identifier of
-/// ours. Word numbers the comments again when it saves a file, so a number
-/// names different comments in two files. Returns `true` when both sides
-/// changed one comment. The two texts are then two comments.
+/// Word numbers the comments again when it saves a file, so a number names
+/// different comments in two files.
 pub(super) fn align(base: Option<&mut Side>, ours: &Side, theirs: &mut Side) -> bool {
     let empty = Comments::new();
     let base_comments = base.as_ref().map_or(&empty, |base| &base.comments);
@@ -209,37 +199,34 @@ pub(super) fn align(base: Option<&mut Side>, ours: &Side, theirs: &mut Side) -> 
     let places = pairs(&old, &our_list)
         .into_iter()
         .zip(pairs(&old, &their_list));
-    let (mut base_names, mut their_names) = (Names::new(), Names::new());
+    let (mut base_ids, mut their_ids) = (NewIds::new(), NewIds::new());
     let mut both_changed = false;
     for ((id, comment), (our, their)) in old.iter().zip(places) {
         let mut our = our.and_then(|at| our_list.get(at));
         let mut their = their.and_then(|at| their_list.get(at));
         let text = |side: Option<&Listed<'_>>| side.map(|(_, comment)| comment.text.clone());
-        let old = Some(&comment.text);
-        // A changed text stays when the other side deletes the comment.
-        if text(our).as_ref() != old && text(their).as_ref() != old && text(our) != text(their) {
+        let [old, our_text, their_text] = [Some(comment.text.clone()), text(our), text(their)];
+        if our_text != old && their_text != old && our_text != their_text {
             both_changed |= our.is_some() && their.is_some();
             (our, their) = (None, None);
         }
         let name = our.map_or_else(|| ids.take(), |(id, _)| id.clone());
         if let Some((id, _)) = their {
-            their_names.insert(id.clone(), name.clone());
+            their_ids.insert(id.clone(), name.clone());
         }
-        base_names.insert(id.clone(), name);
+        base_ids.insert(id.clone(), name);
     }
-    let known: HashSet<_> = base_names.values().collect();
+    let known: HashSet<_> = base_ids.values().collect();
     our_list.retain(|(id, _)| !known.contains(id));
-    their_list.retain(|(id, _)| !their_names.contains_key(id));
-    their_names.extend(names(&their_list, &our_list, &mut ids));
+    their_list.retain(|(id, _)| !their_ids.contains_key(id));
+    their_ids.extend(new_ids(&their_list, &our_list, &mut ids));
     if let Some(base) = base {
-        rename(&mut base.doc, &mut base.comments, &base_names);
+        rename(&mut base.doc, &mut base.comments, &base_ids);
     }
-    theirs.change(|doc, comments| rename(doc, comments, &their_names));
+    theirs.change(|doc, comments| rename(doc, comments, &their_ids));
     both_changed
 }
 
-/// Returns the comments of the merge. After [`align`], at most one side
-/// changed each comment.
 pub(super) fn merge(base: &Comments, ours: &Comments, theirs: &Comments) -> Comments {
     let mut merged = ours.clone();
     for (id, comment) in theirs {
@@ -250,16 +237,14 @@ pub(super) fn merge(base: &Comments, ours: &Comments, theirs: &Comments) -> Comm
     merged
 }
 
-/// A conflict without its markers.
 pub(super) enum Settled {
-    /// Only one side changed the text.
     Text(Vec<Inline>),
-    /// The markers before and after the texts of both sides.
-    Conflict([Vec<Inline>; 2]),
+    Conflict {
+        starts: Vec<Inline>,
+        ends: Vec<Inline>,
+    },
 }
 
-/// Takes the markers out of the texts of a conflict, because a comment is not
-/// a change of the text.
 pub(super) fn settle(
     ours: &mut Vec<Inline>,
     base: &mut Vec<Inline>,
@@ -291,7 +276,7 @@ pub(super) fn settle(
         let (starts, ends) = markers
             .map(|(_, inline)| inline)
             .partition(|inline| is_start(inline));
-        return Settled::Conflict([starts, ends]);
+        return Settled::Conflict { starts, ends };
     };
     let mut markers = vec![Vec::new(); text.len() + 1];
     for (side, old) in [(our_markers, &*ours), (their_markers, &*theirs)] {
@@ -309,7 +294,6 @@ pub(super) fn settle(
     Settled::Text(settled)
 }
 
-/// Returns each marker with its place in the text that stays.
 fn take_markers(inlines: &mut Vec<Inline>) -> Vec<(usize, Inline)> {
     struct Nested(Vec<Inline>);
     impl VisitorMut for Nested {
@@ -335,8 +319,6 @@ fn take_markers(inlines: &mut Vec<Inline>) -> Vec<(usize, Inline)> {
     markers
 }
 
-/// Returns the place in `new` for a marker at the place `at` of `old`. A
-/// comment on a part that changed is then on the new part.
 fn new_place(at: usize, inline: &Inline, old: &[Inline], new: &[Inline]) -> usize {
     let same = |pairs: &mut dyn Iterator<Item = (&Inline, &Inline)>| {
         pairs.take_while(|(old, new)| old == new).count()
@@ -355,9 +337,6 @@ fn new_place(at: usize, inline: &Inline, old: &[Inline], new: &[Inline]) -> usiz
     }
 }
 
-/// Makes one comment for each marker. A conflict shows a paragraph of ours and
-/// of theirs, and both can have the same comment. A comment that one side
-/// deletes has no marker.
 pub(super) fn separate(doc: &mut Pandoc, comments: &mut Comments) {
     let mut ids = FreeIds::new(&[comments]);
     let mut counts = HashMap::<_, usize>::new();
@@ -378,25 +357,30 @@ pub(super) fn separate(doc: &mut Pandoc, comments: &mut Comments) {
             set_id(inline, name.clone());
         }
     });
+}
+
+pub(super) fn drop_deleted(doc: &Pandoc, comments: &mut Comments) {
     let list = listed(doc, comments).into_iter();
     let used: HashSet<_> = list.map(|(id, _)| id).collect();
     comments.retain(|id, _| used.contains(id));
 }
 
-/// Gives each comment that `file` got after `ours` the identifier that it has
-/// in `file`.
-pub(super) fn follow(doc: &mut Pandoc, comments: &mut Comments, ours: &HashSet<Text>, file: &Side) {
+pub(super) fn use_ids_of(
+    doc: &mut Pandoc,
+    comments: &mut Comments,
+    ours: &HashSet<Text>,
+    file: &Side,
+) {
     let mut ids = FreeIds::new(&[comments, &file.comments]);
     let [new, known] =
         [listed(doc, comments), listed(&file.doc, &file.comments)].map(|mut list| {
             list.retain(|(id, _)| !ours.contains(id));
             list
         });
-    let names = names(&new, &known, &mut ids);
-    rename(doc, comments, &names);
+    let new_ids = new_ids(&new, &known, &mut ids);
+    rename(doc, comments, &new_ids);
 }
 
-/// Returns `true` when a comment of `node` has another text in `file`.
 pub(super) fn has_change<T: Walkable + ?Sized>(
     node: &T,
     comments: &Comments,
@@ -411,8 +395,6 @@ pub(super) fn has_change<T: Walkable + ?Sized>(
     has_change
 }
 
-/// Returns the text in `file` and the text in the merge of each comment with a
-/// new text.
 pub(super) fn changed_texts<'a>(
     doc: &Pandoc,
     comments: &'a Comments,
@@ -423,8 +405,7 @@ pub(super) fn changed_texts<'a>(
     texts.filter(|(old, new)| old != new).collect()
 }
 
-/// Returns `true` when `file` has the comments of the merge and no other.
-pub(super) fn are_in(doc: &Pandoc, comments: &Comments, file: &Side) -> bool {
+pub(super) fn are_those_of(doc: &Pandoc, comments: &Comments, file: &Side) -> bool {
     let [merged, file] = [listed(doc, comments), listed(&file.doc, &file.comments)];
     let mut places = pairs(&merged, &file).into_iter().zip(&merged);
     merged.len() == file.len()

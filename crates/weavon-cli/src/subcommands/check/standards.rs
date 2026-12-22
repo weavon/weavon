@@ -59,7 +59,6 @@ pub(super) fn pdfx(
     for &profile in profiles {
         let found = check_pdfx_source(&source, limits(), profile).map_err(failed)?;
         let has = |rule| found.findings.iter().any(|finding| finding.rule == rule);
-        // The check does not read the metadata of an encrypted file.
         let is_encrypted = has(PdfXRuleId::Encryption);
         let is_of_file = !is_encrypted && !has(PdfXRuleId::Identification);
         let is_named = is_of_file || matches!(wanted, Profile::Named(_));
@@ -85,7 +84,8 @@ pub(super) fn pdfx(
     let name = profile.unwrap_or("PDF/X");
     let rows = rows(&report.findings);
     let fields = [("profile", profile)];
-    Ok(detail("pdfx", &fields, name, name, &rows, diagnostics))
+    diagnostics.extend(rows.iter().map(|row| diagnostic(name, row)));
+    Ok(detail("pdfx", &fields, name, &rows))
 }
 
 pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<Detail> {
@@ -100,18 +100,10 @@ pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<
     }
     let rows = rows(&report.findings);
     let fields = [("file_name", file_name), ("level", level)];
-    Ok(detail(
-        "facturx",
-        &fields,
-        "Factur-X",
-        &title,
-        &rows,
-        diagnostics,
-    ))
+    diagnostics.extend(rows.iter().map(|row| diagnostic("Factur-X", row)));
+    Ok(detail("facturx", &fields, &title, &rows))
 }
 
-/// A finding without the type of its rule, so both checks share the code that
-/// writes it.
 struct Row<'a> {
     rule: String,
     is_error: bool,
@@ -133,17 +125,12 @@ fn rows<R: Display>(findings: &[CheckFinding<R>]) -> Vec<Row<'_>> {
         .collect()
 }
 
-/// Adds the rows to `diagnostics`. The JSON object starts with `fields`, and
-/// the text starts with `title`.
 fn detail(
-    key: &'static str,
+    name: &'static str,
     fields: &[(&str, Option<&str>)],
-    name: &str,
     title: &str,
     rows: &[Row<'_>],
-    diagnostics: &mut Vec<Diagnostic>,
 ) -> Detail {
-    diagnostics.extend(rows.iter().map(|row| diagnostic(name, row)));
     let errors = rows.iter().filter(|row| row.is_error).count();
     let result = match errors {
         0 => "conforms".to_owned(),
@@ -165,7 +152,7 @@ fn detail(
             });
     });
     Detail {
-        name: key,
+        name,
         json: json.into_string(),
         text: format!("{title}: {result}\n"),
     }
