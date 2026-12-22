@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon_ast::SortCold as _;
-use weavon_core::Result;
+
 use weavon_pages::Rect;
 
 use crate::runs::{FontStyle, TextRun, modal_size, union_all};

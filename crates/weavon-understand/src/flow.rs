@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon_ast::{Attr, Block, SortCold as _};
-use weavon_core::{Context, Result};
+use weavon_core::Context;
 use weavon_pages::{DocumentSummary, Rect};
 
 use crate::equations::{has_prose, is_equation, is_formula_line};

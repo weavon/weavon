@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon_ast::SortCold as _;
-use weavon_core::{Context, Result};
+use weavon_core::Context;
 use weavon_pages::{PageImage, Rect};
 
 use crate::runs::union;

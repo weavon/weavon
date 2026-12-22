@@ -1,6 +1,8 @@
+use crate::Result;
 use std::collections::BTreeMap;
 
-use weavon_core::{Error, Result};
+use weavon_core::Error;
+use weavon_core::error::BoxError;
 use weavon_pages::{GlyphRun, Page, PageItem, ReadingFrame, Rect, WritingDirection};
 
 use crate::equations::is_math_font;
@@ -114,8 +116,8 @@ pub(crate) fn from_line_frame(direction: WritingDirection, rect: Rect) -> Result
     turned.ok_or_else(too_large)
 }
 
-pub(crate) fn too_large() -> Error {
-    Error::Parse("the box of a block is too large for an f32".into())
+pub(crate) fn too_large() -> BoxError {
+    Error::Parse("the box of a block is too large for an f32".into()).into()
 }
 
 pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
