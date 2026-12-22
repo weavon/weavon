@@ -115,6 +115,10 @@ local function link_address(text, pos, state)
   local address = not state.link and address_at(text, pos, '[%s|%]}*]', '*')
   if not address then return nil end
   address = trim_end(address, '[,.?!:;"\']')
+  -- In italic text, a // at the end of the address is the end mark. Characters
+  -- such as ) can follow it.
+  local trimmed = state['//'] and trim_end(address, '[^%w/]') or ''
+  if trimmed:sub(-2) == '//' then address = trimmed:sub(1, -3) end
   return pandoc.Link(pandoc.Str(address), address), pos + #address
 end
 
@@ -389,10 +393,6 @@ end
 
 local write_inlines, write_blocks
 
-local function wrap(mark)
-  return function(el) return mark .. write_inlines(el.content) .. mark end
-end
-
 local function one_line(text)
   local lines = {}
   for _, line in ipairs(split(text, '\n')) do
@@ -429,6 +429,11 @@ local function escape(text, mark_before, mark_after)
   return table.concat(out)
 end
 
+-- Without ~, a // after Note: is read as part of an address, as in git://host.
+local function escape_colon(text)
+  return text:sub(-1) == ':' and text:sub(1, -2) .. '~:' or text
+end
+
 -- Code can have }}} only at its end, so the text after each }}} goes in a new
 -- code element.
 local function code(el)
@@ -452,18 +457,17 @@ end
 local inlines = {
   Str = function(el, before, after)
     local text = escape(el.text, touches(before), touches(after))
-    -- Without ~, the // after Note: is read as part of an address, as in
-    -- git://host.
-    if after and after.t == 'Emph' and text:sub(-1) == ':' then
-      return text:sub(1, -2) .. '~:'
-    end
-    return text
+    return after and after.t == 'Emph' and escape_colon(text) or text
   end,
   Space = function() return ' ' end,
   SoftBreak = function() return ' ' end,
   LineBreak = function() return '\\\\ ' end,
-  Strong = wrap '**',
-  Emph = wrap '//',
+  Strong = function(el) return '**' .. write_inlines(el.content) .. '**' end,
+  Emph = function(el, _, after)
+    local text = write_inlines(el.content)
+    if after and touches(after) then text = escape_colon(text) end
+    return '//' .. text .. '//'
+  end,
   Code = code,
   Math = code,
   RawInline = function() return '' end,
