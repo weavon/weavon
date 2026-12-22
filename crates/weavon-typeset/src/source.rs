@@ -184,6 +184,8 @@ fn edge(border: Option<Border>) -> Option<Edge> {
 enum Source {
     Block(Box<BlockFormat>),
     Table(SourceTable),
+    /// A horizontal rule that is no paragraph border.
+    Rule,
 }
 
 #[derive(Debug)]
@@ -218,6 +220,8 @@ pub struct SourceLayout {
     /// Each font that the text names, with the font that the layout uses.
     named: Vec<(FontId, Option<FontId>)>,
     entries: HashMap<usize, Entry>,
+    /// The rules that the paragraph before draws as its bottom border.
+    borders: HashSet<usize>,
     /// The crop of each cropped image, by the address of its attributes.
     crops: HashMap<usize, RelativeRect>,
     /// The page margin boxes that select the Word headers and footers.
@@ -276,6 +280,9 @@ impl SourceLayout {
                 *end = last.max(*end);
             }
         }
+        // The paragraph before has a bottom border.
+        let mut ruled = false;
+        let mut borders = HashSet::new();
         for (index, node) in nodes.iter().enumerate() {
             let NodeRef::Block(block) = node.node else {
                 continue;
@@ -287,6 +294,11 @@ impl SourceLayout {
             let Some((placed, source)) = node_source(index) else {
                 continue;
             };
+            let attach = source.and_then(|source| scene.node(source).attach.as_ref());
+            if matches!(block, Block::HorizontalRule) && attach.is_none() && (ruled || in_cell) {
+                borders.insert(key(block));
+                continue;
+            }
             let (mut lead, mut break_before) = source
                 .and_then(|source| story_items(scene, source))
                 .map_or((0.0, false), |items| walk.gap(scene, items));
@@ -298,10 +310,14 @@ impl SourceLayout {
                 (Block::Table(tree), Some(source)) => {
                     SourceTable::new(scene, source, tree, &ends).map(Source::Table)
                 }
-                (_, source) => source
-                    .and_then(|source| scene.node(source).attach.as_ref())
+                _ => attach
                     .and_then(|attach| scene.attach_paras(attach).next())
                     .map(|para| {
+                        let borders = scene.para_format(scene.para(para).format).borders;
+                        ruled = borders.bottom.is_some();
+                        if matches!(block, Block::HorizontalRule) && !ruled {
+                            return Source::Rule;
+                        }
                         label = list_label(scene, scene.para(para));
                         let (format, page) = placed_format(scene, para);
                         break_before |= page;
@@ -341,6 +357,7 @@ impl SourceLayout {
                 .unwrap_or(WORD_TAB),
             first_para,
             entries,
+            borders,
             crops,
             running: stories.boxes(),
             stories,
@@ -416,15 +433,20 @@ impl SourceLayout {
     pub(crate) fn block(&self, block: &Block) -> Option<&BlockFormat> {
         match &self.entries.get(&key(block))?.source {
             Source::Block(format) => Some(format),
-            Source::Table(_) => None,
+            Source::Table(_) | Source::Rule => None,
         }
     }
 
     pub(crate) fn table(&self, table: &Table) -> Option<&SourceTable> {
         match &self.entries.get(&address(table))?.source {
             Source::Table(table) => Some(table),
-            Source::Block(_) => None,
+            Source::Block(_) | Source::Rule => None,
         }
+    }
+
+    /// Tells whether the rule `block` is the border of a paragraph before it.
+    pub(crate) fn is_border(&self, block: &Block) -> bool {
+        self.borders.contains(&key(block))
     }
 
     /// The part of the image with the attributes `attr` that Word shows.
@@ -783,20 +805,33 @@ fn has_text(run: &Run) -> bool {
 fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     let para = scene.para(id);
     let (mut format, page) = block_format(scene, para);
-    if scene.para_format(para.format).contextual_spacing {
-        let place = scene.para_place(id);
-        let items = scene.story(place.story).items();
-        let same = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
-            Some(Content::Para { para: other }) => scene.para(*other).style == para.style,
-            _ => false,
-        };
-        let index = place.index as usize;
-        if same(index.checked_sub(1)) {
-            format.before = 0.0;
-        }
-        if same(index.checked_add(1)) {
-            format.after = 0.0;
-        }
+    let place = scene.para_place(id);
+    let items = scene.story(place.story).items();
+    let item = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
+        Some(Content::Para { para }) => Some(scene.para(*para)),
+        _ => None,
+    };
+    let index = place.index as usize;
+    let (previous, next) = (item(index.checked_sub(1)), item(index.checked_add(1)));
+    let own = scene.para_format(para.format);
+    let same_style = |other: &Paragraph| own.contextual_spacing && other.style == para.style;
+    if previous.is_some_and(same_style) {
+        format.before = 0.0;
+    }
+    if next.is_some_and(same_style) {
+        format.after = 0.0;
+    }
+    // Neighbours with the same borders and indents are in one box.
+    let same_box = |other: &Paragraph| {
+        let other = scene.para_format(other.format);
+        (other.borders, other.start, other.end) == (own.borders, own.start, own.end)
+    };
+    let [top, _, bottom, _] = &mut format.edges;
+    if top.is_some() && previous.is_some_and(same_box) {
+        *top = None;
+    }
+    if bottom.is_some() && next.is_some_and(same_box) {
+        *bottom = edge(own.borders.between);
     }
     (format, page)
 }

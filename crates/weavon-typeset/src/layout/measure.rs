@@ -161,7 +161,10 @@ impl<'d> Layout<'d, '_> {
                 }
                 Ok((h, para_gap))
             }
-            Block::HorizontalRule => Ok((self.s.font_size, para_gap)),
+            Block::HorizontalRule => Ok(match self.s.source.block(block) {
+                Some(format) => (format.before + format.line_height(), format.after),
+                None => (self.s.font_size, para_gap),
+            }),
             Block::Figure(b) => {
                 let (_, caption, children) = &**b;
                 let mut h = self.measure_blocks_height(children, w, depth + 1)?;

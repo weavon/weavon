@@ -185,6 +185,7 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Figure(b) => self.is_hidden_attr("figure", &b.0),
             Block::Para(_) | Block::Plain(_) => self.s.sheet.para.display == Some(Display::None),
+            Block::HorizontalRule => self.s.source.is_border(block),
             _ => false,
         }
     }

@@ -9,7 +9,7 @@ use weavon_scene::{
     UnderlineStyle, VerticalAlign, WordSection,
 };
 
-use super::table::{self, BOTTOM, END, START, Sides, TOP};
+use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
 use super::table_style::TableStyle;
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
@@ -172,6 +172,7 @@ impl ParaProps {
         let borders = &mut f.borders;
         (borders.top, borders.start) = (side(TOP), side(START));
         (borders.bottom, borders.end) = (side(BOTTOM), side(END));
+        borders.between = side(INSIDE_H);
         f
     }
 

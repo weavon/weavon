@@ -599,6 +599,55 @@ impl Source {
         self.format.shading = Some(shading(Color::rgb(255, 255, 0)));
         self
     }
+
+    fn ruled(mut self) -> Self {
+        let mut red = border(8, Color::rgb(255, 0, 0));
+        red.space = Length::points(1);
+        self.format.borders.bottom = Some(red);
+        self
+    }
+}
+
+/// The reader gives a horizontal rule after each paragraph with a bottom
+/// border, and only the rule when the paragraph is empty.
+#[test]
+fn a_bottom_border_of_word_paragraphs_is_one_line() {
+    let rule = Block::HorizontalRule;
+    let blocks = vec![
+        para("A"),
+        rule.clone(),
+        para("B"),
+        para("C"),
+        rule.clone(),
+        rule,
+        para("D"),
+    ];
+    let reader_doc = doc(&[], blocks);
+    let empty = Source {
+        runs: Vec::new(),
+        ..Source::text("", TreePath::top(5))
+    };
+    let sources = vec![
+        Source::text("A", TreePath::top(0)).ruled(),
+        Source::text("B", TreePath::top(2)),
+        Source::text("C", TreePath::top(3)).ruled(),
+        empty.ruled(),
+        Source::text("D", TreePath::top(6)),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let body = text(&pdf);
+    let line = 11.0 * 1.15;
+    let (first, second) = (720.0 - line - 1.5, 720.0 - 4.0 * line - 3.5);
+    let red = stroked_lines(&body, "1 0 0");
+    assert_eq!(
+        red.len(),
+        2,
+        "C and the empty paragraph share a line: {red:?}"
+    );
+    assert_near(red[0], [1.0, 72.0, first, 540.0, first]);
+    assert_near(red[1], [1.0, 72.0, second, 540.0, second]);
+    assert_eq!(body.matches(" RG ").count(), 2, "no other line");
 }
 
 #[test]

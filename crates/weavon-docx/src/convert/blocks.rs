@@ -95,7 +95,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 item_origins.as_deref().unwrap_or_default(),
                 &mut previous,
                 idx,
-                blocks.len(),
+                blocks,
             );
             if in_bibl {
                 if let BodyItem::Para(p) = &merged[idx]
@@ -240,7 +240,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             item_origins.as_deref().unwrap_or_default(),
             &mut previous,
             idx,
-            blocks.len(),
+            blocks,
         );
         if has_definitions {
             join_definitions(blocks, first_block, origins);
@@ -745,11 +745,12 @@ fn for_each_origin(
     item_origins: &[Option<Range<usize>>],
     previous: &mut (usize, usize),
     item_end: usize,
-    block_end: usize,
+    blocks: &[Block],
 ) {
     if let Some(origins) = origins {
-        let block_count = block_end - previous.1;
-        if block_count == 1 {
+        // The rule after a paragraph is its bottom border.
+        let added = blocks.get(previous.1..).unwrap_or_default();
+        if matches!(added, [_] | [_, Block::HorizontalRule]) {
             let items = item_origins.at(previous.0..item_end);
             let contiguous = items.iter().all(Option::is_some);
             let range = items
@@ -758,10 +759,9 @@ fn for_each_origin(
                 .and_then(|(first, last)| Some(first.as_ref()?.start..last.as_ref()?.end))
                 .filter(|_| contiguous);
             origins.push(range);
-        } else {
-            origins.resize(block_end, None);
         }
-        *previous = (item_end, block_end);
+        origins.resize(blocks.len(), None);
+        *previous = (item_end, blocks.len());
     }
 }
 

@@ -246,7 +246,11 @@ impl<'d> Layout<'d, '_> {
                 let lines = self.measure_inlines_lines(term, &style, w, 0)?;
                 Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
             }
-            Block::HorizontalRule => Ok((self.s.font_size, false)),
+            Block::HorizontalRule => {
+                let format = self.s.source.block(block);
+                let height = format.map(|format| format.before + format.line_height());
+                Ok((height.unwrap_or(self.s.font_size), false))
+            }
             Block::Table(table) => {
                 if !table.caption.long.is_empty() {
                     return match table.caption.long.first() {

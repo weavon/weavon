@@ -32,7 +32,7 @@ fn side(local: &str) -> Option<usize> {
         "left" | "start" => START,
         "bottom" => BOTTOM,
         "right" | "end" => END,
-        "insideH" => INSIDE_H,
+        "insideH" | "between" => INSIDE_H,
         "insideV" => INSIDE_V,
         _ => return None,
     })

@@ -760,6 +760,10 @@ impl SceneFill {
             if paras.is_empty() {
                 continue;
             }
+            if matches!(block, Block::HorizontalRule) {
+                self.attach(TreePath::top(index), &paras);
+                continue;
+            }
             let mut leaves = Vec::new();
             leaf_paths(block, TreePath::top(index), &mut leaves, 0);
             self.attach_leaves(leaves, &paras);
@@ -829,6 +833,8 @@ impl SceneFill {
     }
 }
 
+/// Adds the path of each block with text. A rule in a list or in a cell is a
+/// border of a paragraph and has no source of its own.
 fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usize) {
     if depth > MAX_DEPTH {
         return;
@@ -846,8 +852,7 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
         | Block::Header(_)
         | Block::CodeBlock(_)
         | Block::LineBlock(_)
-        | Block::RawBlock(_)
-        | Block::HorizontalRule => return out.push(path.clone()),
+        | Block::RawBlock(_) => return out.push(path.clone()),
         Block::BlockQuote(blocks) => return children(blocks, Slot::Blocks, out),
         Block::Div(div) => return children(&div.1, Slot::Blocks, out),
         Block::BulletList(items) => items,

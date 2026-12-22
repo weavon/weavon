@@ -223,7 +223,10 @@ impl<'d> Layout<'d, '_> {
                 self.heading(*level, attr, inlines, source, x, w)?;
                 self.end_page_group(page_before);
             }
-            Block::HorizontalRule => self.horizontal_rule(x, w, size)?,
+            Block::HorizontalRule => match self.s.source.block(block).copied() {
+                Some(format) => self.empty_paragraph(&format, x, w)?,
+                None => self.horizontal_rule(x, w, size)?,
+            },
             Block::Table(table) => {
                 self.tagged("Table", |layout| layout.table(table, x, w, depth))?
             }
@@ -325,6 +328,18 @@ impl<'d> Layout<'d, '_> {
             self.dir_stack.pop();
         }
         result
+    }
+
+    /// Draws the borders and the fill of a source paragraph with no text.
+    fn empty_paragraph(&mut self, format: &BlockFormat, x: f64, w: f64) -> Result<()> {
+        let (_, lh, x, w) = format.frame(x, w);
+        self.pending_gap += format.before;
+        self.open_box(format, x, w, lh)?;
+        self.ensure(lh)?;
+        self.y -= lh;
+        self.close_box(format);
+        self.gap(format.after);
+        Ok(())
     }
 
     fn horizontal_rule(&mut self, x: f64, w: f64, size: f64) -> Result<()> {
