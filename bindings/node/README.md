@@ -258,6 +258,25 @@ const html = await weavon.convertAsync({ input: text, from: "markdown", to: "htm
 
 When the content security policy of the page refuses a `blob:` worker, give the option `spawn`. It returns a module worker whose script calls `serveWorker(self)`.
 
+A page can start with a small module and load the complete module only when a call needs it. `createWeavonOnDemand` compares the formats of each call with the formats of the small module. A call that needs a different format, or citations, loads the complete module one time.
+
+```js
+import { createWeavonOnDemand, createWeavonWorker } from "weavon";
+
+const weavon = await createWeavonOnDemand(
+  await createWeavonWorker(fetch("/weavon-core.wasm")),
+  () => createWeavonWorker(fetch("/weavon-all.wasm")),
+);
+const html = await weavon.convertAsync({ input: docxBytes, from: "docx", to: "html" });
+```
+
+Build the two modules from the repository. The feature list in `crates/weavon-wasm/src/lib.rs` tells which formats each module has.
+
+```sh
+cargo build -p weavon-wasm --target wasm32-unknown-unknown --profile dist
+cargo build -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features all-formats
+```
+
 ## Timeouts
 
 Give `timeoutMs` to an async function to set its time limit in milliseconds. The value is a whole number from 1 to 2147483647. When the call passes the limit, the promise rejects with `ResultCode.TIMEOUT`. An `AbortSignal` from `AbortSignal.timeout()` gives the same code. A value that is not a whole number in that range throws `ResultCode.INVALID_ARG`.

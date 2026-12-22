@@ -540,7 +540,7 @@ function prepareCall(options, documents) {
     }
   }
   const body = encoder.encode(JSON.stringify(fields));
-  return { body, parts, host: new HostCalls(hostOptions, filters) };
+  return { fields, body, parts, host: new HostCalls(hostOptions, filters) };
 }
 
 /** Returns the request field of one entry of `filters`. */
@@ -645,6 +645,10 @@ export class WeavonCore {
     return this.call("formats", options);
   }
 
+  formatsAsync(options = {}) {
+    return this.callAsync("formats", options);
+  }
+
   /**
    * Returns the detected input format of the bytes, or `null` when no format
    * signature matches (plain text and Markdown return `null`; `convert` defaults
@@ -728,7 +732,7 @@ export class WeavonCore {
 }
 
 // Each operation on a document also has a method whose name ends in Async.
-for (const name of [...Object.keys(METHODS), "read"]) {
+for (const name of [...Object.keys(METHODS).filter((key) => key !== "formats"), "read"]) {
   const method = name === "read" ? "extract" : name;
   Object.defineProperty(WeavonCore.prototype, `${name}Async`, {
     value(options) {
@@ -1157,6 +1161,94 @@ export class WeavonWorker extends WeavonCore {
   async close() {
     await Promise.all(this.#idle.splice(0).map((thread) => thread.terminate()));
   }
+}
+
+/**
+ * A small module, and a complete module that loads on the first call that
+ * needs it. It has the methods whose name ends in Async. Make it with
+ * `createWeavonOnDemand`.
+ */
+export class WeavonOnDemand extends WeavonCore {
+  #small;
+  #names;
+  #loadComplete;
+  #complete = null;
+
+  constructor(small, names, loadComplete) {
+    super();
+    this.#small = small;
+    this.#names = names;
+    this.#loadComplete = loadComplete;
+  }
+
+  /** Loads the complete module before a call needs it. A failed load starts again on the next call. */
+  load() {
+    this.#complete ??= Promise.resolve()
+      .then(this.#loadComplete)
+      .catch((error) => {
+        this.#complete = null;
+        throw error;
+      });
+    return this.#complete;
+  }
+
+  send() {
+    throw invalid("a client with an on-demand module has only the methods whose name ends in Async.");
+  }
+
+  async sendAsync(operation, call) {
+    const { stopped, clear } = call.host.watch();
+    let core;
+    try {
+      core = await Promise.race([this.#choose(operation, call), stopped]);
+    } finally {
+      clear();
+    }
+    return core.sendAsync(operation, call);
+  }
+
+  async #choose(operation, { fields, parts }) {
+    const citeproc = fields.citeproc || fields.filters?.some(({ type }) => type === "citeproc");
+    const known = operation !== "formats" && !citeproc && (await this.#formats(fields, parts)).every((name) => this.#has(name));
+    return known ? this.#small : this.load();
+  }
+
+  /** Returns each format that the request names, and the format of the input when it names none. */
+  async #formats({ from, to, old_format: oldFormat, new_format: newFormat, input_base64: encoded }, parts) {
+    const names = [to];
+    const documents = [
+      [from, encoded === undefined ? parts.get("input") : decodeBase64(encoded)],
+      [oldFormat ?? from, parts.get("old")],
+      [newFormat ?? from, parts.get("new")],
+    ];
+    for (const [name, body] of documents) {
+      if (body !== undefined) {
+        names.push(name || (await this.#sniff(body)));
+      }
+    }
+    return names.filter((name) => typeof name === "string");
+  }
+
+  async #sniff(body) {
+    const { data } = await this.#small.sendAsync("sniff_format", { body, host: new HostCalls({}, new Map()) });
+    return json(data).format;
+  }
+
+  /** Whether the small module has the format of a name such as `html` or `markdown-smart`. */
+  #has(name) {
+    return this.#names.has(name) || [...this.#names].some((known) => name.startsWith(`${known}+`) || name.startsWith(`${known}-`));
+  }
+}
+
+/**
+ * Returns a client that runs each call on `small`, and loads the complete
+ * module on the first call that needs a format or citations that `small` does
+ * not have. `small` is a `WeavonWasm` or a `WeavonWorker`, and `loadComplete`
+ * returns a promise of one.
+ */
+export async function createWeavonOnDemand(small, loadComplete) {
+  const { input, output } = await small.formatsAsync();
+  return new WeavonOnDemand(small, new Set([...input, ...output]), loadComplete);
 }
 
 /** Runs the calls of a `WeavonWorker` in its worker thread. */

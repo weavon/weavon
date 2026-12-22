@@ -6,6 +6,7 @@
 - `edit` changes the text of a document at an address in the three packages.
 - The Node.js and Python packages read and write each format of the program, and `formats` lists the names.
 - A call takes a cancel token and a time limit. In Node.js without the native addon, such a call runs in a worker thread.
+- `createWeavonOnDemand` starts with a small WebAssembly module and loads the complete module on the first call that needs it.
 - A Python wheel that you build from the repository contains the native extension.
 
 ### Changed
@@ -16,4 +17,5 @@
 
 - `Document.toFormat` and `Document.to_format` write the metadata of a standalone `native`, `xml` or `llm-markdown` output.
 - A `SOURCE_DATE_EPOCH` option gives a standalone LaTeX output its trailer identifier.
+- `formatsAsync` works without an argument on the WebAssembly module.
 - A stopped call on a Python `Document` releases the document.

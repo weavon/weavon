@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { createWeavon, createWeavonSync, WeavonError, WeavonWasm, ResultCode } = await import(
+const { createWeavon, createWeavonOnDemand, createWeavonSync, WeavonError, WeavonWasm, ResultCode } = await import(
   join(here, "..", "js", "weavon.mjs")
 );
 const { nodeWorker } = await import("./backends.mjs");
@@ -577,6 +577,60 @@ await check("a worker reports each error and works again", async () => {
   }
 });
 await worker.close();
+
+await check("an on-demand client loads the complete module on the first call that needs it", async () => {
+  const names = async () => ({ input: ["html", "markdown"], output: ["html", "markdown"] });
+  const calls = [];
+  const small = {
+    formatsAsync: names,
+    sendAsync: (operation, call) => {
+      calls.push(operation);
+      return weavon.sendAsync(operation, call);
+    },
+  };
+  let loads = 0;
+  const start = () => {
+    calls.length = 0;
+    loads = 0;
+    return createWeavonOnDemand(small, async () => {
+      loads += 1;
+      return weavon;
+    });
+  };
+  const cases = [
+    [0, (client) => client.convertAsync({ input: "*a*", from: "markdown-smart+footnotes", to: "html" })],
+    [0, (client) => client.convertAsync({ input: "*a*", to: "html" })],
+    [0, (client) => client.diffAsync({ old: "a", new: "b", from: "markdown", to: "html" })],
+    [1, (client) => client.convertAsync({ input: "*a*", from: "markdown", to: "plain" })],
+    [1, (client) => client.diffAsync({ old: "{}", new: "b", oldFormat: "json", to: "html" }).catch(() => {})],
+    [1, (client) => client.convertAsync({ input: "%PDF-1.7", to: "html" }).catch(() => {})],
+    [1, (client) => client.convertAsync({ inputBase64: "JVBERi0xLjc=", to: "html" }).catch(() => {})],
+    [1, (client) => client.convertAsync({ input: "a", from: "markdown", to: "html", citeproc: true }).catch(() => {})],
+    [1, (client) => client.formatsAsync()],
+  ];
+  for (const [expected, call] of cases) {
+    const client = await start();
+    await call(client);
+    await call(client);
+    assert.equal(loads, expected, String(call));
+    assert.equal(calls.filter((name) => name !== "sniff_format").length, expected === 0 ? 2 : 0, String(call));
+  }
+  assert.deepEqual(await (await start()).formatsAsync(), weavon.formats());
+});
+
+await check("an on-demand client starts a failed load again, and a cancel does not wait for the load", async () => {
+  const plain = { input: "*a*", from: "markdown", to: "plain" };
+  const answers = [() => Promise.reject(new Error("offline")), async () => weavon];
+  const small = { formatsAsync: async () => ({ input: ["markdown"], output: ["html"] }) };
+  const client = await createWeavonOnDemand(small, () => answers.shift()());
+  await assert.rejects(client.convertAsync(plain), /offline/);
+  assert.equal(await client.convertAsync(plain), weavon.convert(plain));
+  const waiting = await createWeavonOnDemand(small, () => new Promise(() => {}));
+  const controller = new AbortController();
+  const call = waiting.convertAsync({ ...plain, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(call, { code: ResultCode.CANCELLED });
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

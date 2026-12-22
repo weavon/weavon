@@ -33,6 +33,7 @@ export {
   MAX_REQUEST_BYTES,
   ResultCode,
   WeavonError,
+  createWeavonOnDemand,
   createWeavonWorker,
   serveWorker,
 } from "./core.js";
@@ -81,6 +82,7 @@ export type {
   TrackChanges,
   WeavonChunk,
   WeavonVersion,
+  WeavonOnDemand,
   WeavonWorker,
   WrapMode,
   ResultCodeValue,

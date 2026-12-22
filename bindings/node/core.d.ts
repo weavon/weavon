@@ -705,6 +705,16 @@ export declare function createWeavonWorker(
   options?: { spawn?: () => unknown },
 ): Promise<WeavonWorker>;
 
+/**
+ * Returns a client that runs each call on `small`, and loads the complete
+ * module on the first call that needs a format or citations that `small` does
+ * not have.
+ */
+export declare function createWeavonOnDemand(
+  small: WeavonWasm | WeavonWorker,
+  loadComplete: () => Promise<WeavonWasm | WeavonWorker>,
+): Promise<WeavonOnDemand>;
+
 /** Runs the calls of a `WeavonWorker`. Call it in the script of the worker. */
 export declare function serveWorker(port: unknown): void;
 
@@ -781,3 +791,14 @@ export declare class WeavonWorker implements AsyncMethods {
   close(): Promise<void>;
 }
 export interface WeavonWorker extends AsyncMethods {}
+
+/**
+ * A small module, and a complete module that loads on the first call that
+ * needs it. Make it with `createWeavonOnDemand`.
+ */
+export declare class WeavonOnDemand {
+  private constructor();
+  /** Loads the complete module before a call needs it. */
+  load(): Promise<WeavonWasm | WeavonWorker>;
+}
+export interface WeavonOnDemand extends AsyncMethods {}

@@ -16,7 +16,7 @@ import { Document } from "./src/document.mjs";
 import { textOrBuffer, toBuffer } from "./src/output.mjs";
 
 export * from "./ast.mjs";
-export { createWeavonWorker, serveWorker } from "./core.mjs";
+export { createWeavonOnDemand, createWeavonWorker, serveWorker } from "./core.mjs";
 export { CancelToken, Document, MAX_INPUT_BYTES, MAX_REQUEST_BYTES, ResultCode, WeavonError };
 
 /** Returns `"native"` when the calls run in the Node-API addon, or `"wasm"`. */
