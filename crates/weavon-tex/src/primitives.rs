@@ -1,0 +1,566 @@
+macro_rules! family {
+    ($(#[$meta:meta])* $vis:vis enum $family:ident { $($variant:ident $name:literal)* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[allow(
+            clippy::enum_variant_names,
+            reason = "a variant has the name of its primitive"
+        )]
+        $vis enum $family {
+            $(#[doc = concat!("`\\", $name, "`.")] $variant,)*
+        }
+
+        impl $family {
+            const NAMES: &'static str = concat!($($name, "\n",)*);
+            const ALL: &'static [$family] = &[$($family::$variant,)*];
+
+            /// The name of the primitive, with no escape character.
+            $vis fn name(self) -> &'static str {
+                Self::NAMES.split('\n').nth(self as usize).unwrap_or_default()
+            }
+        }
+    };
+}
+
+family! {
+    pub(crate) enum Expand {
+        ExpandAfter "expandafter"
+        NoExpand "noexpand"
+        CsName "csname"
+        String "string"
+        Meaning "meaning"
+        The "the"
+        Number "number"
+        RomanNumeral "romannumeral"
+        JobName "jobname"
+        FontName "fontname"
+        Input "input"
+        EndInput "endinput"
+        Unless "unless"
+        Unexpanded "unexpanded"
+        Detokenize "detokenize"
+        ScanTokens "scantokens"
+        Expanded "expanded"
+        StringCompare "pdfstrcmp"
+        FileSize "pdffilesize"
+        CreationDate "pdfcreationdate"
+        PdfTexRevision "pdftexrevision"
+        Revision "eTeXrevision"
+        Else "else"
+        Or "or"
+        Fi "fi"
+        TopMark "topmark"
+        FirstMark "firstmark"
+        BotMark "botmark"
+        SplitFirstMark "splitfirstmark"
+        SplitBotMark "splitbotmark"
+        TopMarks "topmarks"
+        FirstMarks "firstmarks"
+        BotMarks "botmarks"
+        SplitFirstMarks "splitfirstmarks"
+        SplitBotMarks "splitbotmarks"
+    }
+}
+
+family! {
+    /// The conditionals, in the order of the e-TeX command `\currentiftype`.
+    pub(crate) enum Test {
+        If "if"
+        IfCat "ifcat"
+        IfNum "ifnum"
+        IfDim "ifdim"
+        IfOdd "ifodd"
+        IfVMode "ifvmode"
+        IfHMode "ifhmode"
+        IfMMode "ifmmode"
+        IfInner "ifinner"
+        IfVoid "ifvoid"
+        IfHBox "ifhbox"
+        IfVBox "ifvbox"
+        IfX "ifx"
+        IfEof "ifeof"
+        IfTrue "iftrue"
+        IfFalse "iffalse"
+        IfCase "ifcase"
+        IfDefined "ifdefined"
+        IfCsName "ifcsname"
+        IfFontChar "iffontchar"
+        IfInCsName "ifincsname"
+    }
+}
+
+family! {
+    pub(crate) enum IntParam {
+        PreTolerance "pretolerance"
+        Tolerance "tolerance"
+        LinePenalty "linepenalty"
+        HyphenPenalty "hyphenpenalty"
+        ExHyphenPenalty "exhyphenpenalty"
+        ClubPenalty "clubpenalty"
+        WidowPenalty "widowpenalty"
+        DisplayWidowPenalty "displaywidowpenalty"
+        BrokenPenalty "brokenpenalty"
+        BinOpPenalty "binoppenalty"
+        RelPenalty "relpenalty"
+        PreDisplayPenalty "predisplaypenalty"
+        PostDisplayPenalty "postdisplaypenalty"
+        InterLinePenalty "interlinepenalty"
+        DoubleHyphenDemerits "doublehyphendemerits"
+        FinalHyphenDemerits "finalhyphendemerits"
+        AdjDemerits "adjdemerits"
+        Mag "mag"
+        DelimiterFactor "delimiterfactor"
+        Looseness "looseness"
+        Time "time"
+        Day "day"
+        Month "month"
+        Year "year"
+        ShowBoxBreadth "showboxbreadth"
+        ShowBoxDepth "showboxdepth"
+        HBadness "hbadness"
+        VBadness "vbadness"
+        Pausing "pausing"
+        TracingOnline "tracingonline"
+        TracingMacros "tracingmacros"
+        TracingStats "tracingstats"
+        TracingParagraphs "tracingparagraphs"
+        TracingPages "tracingpages"
+        TracingOutput "tracingoutput"
+        TracingLostChars "tracinglostchars"
+        TracingCommands "tracingcommands"
+        TracingRestores "tracingrestores"
+        UcHyph "uchyph"
+        OutputPenalty "outputpenalty"
+        MaxDeadCycles "maxdeadcycles"
+        HangAfter "hangafter"
+        FloatingPenalty "floatingpenalty"
+        GlobalDefs "globaldefs"
+        Fam "fam"
+        EscapeChar "escapechar"
+        DefaultHyphenChar "defaulthyphenchar"
+        DefaultSkewChar "defaultskewchar"
+        EndLineChar "endlinechar"
+        NewLineChar "newlinechar"
+        Language "language"
+        LeftHyphenMin "lefthyphenmin"
+        RightHyphenMin "righthyphenmin"
+        HoldingInserts "holdinginserts"
+        ErrorContextLines "errorcontextlines"
+        TracingAssigns "tracingassigns"
+        TracingGroups "tracinggroups"
+        TracingIfs "tracingifs"
+        TracingScanTokens "tracingscantokens"
+        TracingNesting "tracingnesting"
+        PreDisplayDirection "predisplaydirection"
+        LastLineFit "lastlinefit"
+        SavingVDiscards "savingvdiscards"
+        SavingHyphCodes "savinghyphcodes"
+        TeXXeTState "TeXXeTstate"
+        PdfOutput "pdfoutput"
+    }
+}
+
+family! {
+    pub(crate) enum DimenParam {
+        ParIndent "parindent"
+        MathSurround "mathsurround"
+        LineSkipLimit "lineskiplimit"
+        HSize "hsize"
+        VSize "vsize"
+        MaxDepth "maxdepth"
+        SplitMaxDepth "splitmaxdepth"
+        BoxMaxDepth "boxmaxdepth"
+        HFuzz "hfuzz"
+        VFuzz "vfuzz"
+        DelimiterShortfall "delimitershortfall"
+        NullDelimiterSpace "nulldelimiterspace"
+        ScriptSpace "scriptspace"
+        PreDisplaySize "predisplaysize"
+        DisplayWidth "displaywidth"
+        DisplayIndent "displayindent"
+        OverfullRule "overfullrule"
+        HangIndent "hangindent"
+        HOffset "hoffset"
+        VOffset "voffset"
+        EmergencyStretch "emergencystretch"
+        PdfPxDimen "pdfpxdimen"
+    }
+}
+
+family! {
+    /// The last three have math units.
+    pub(crate) enum GlueParam {
+        LineSkip "lineskip"
+        BaselineSkip "baselineskip"
+        ParSkip "parskip"
+        AboveDisplaySkip "abovedisplayskip"
+        BelowDisplaySkip "belowdisplayskip"
+        AboveDisplayShortSkip "abovedisplayshortskip"
+        BelowDisplayShortSkip "belowdisplayshortskip"
+        LeftSkip "leftskip"
+        RightSkip "rightskip"
+        TopSkip "topskip"
+        SplitTopSkip "splittopskip"
+        TabSkip "tabskip"
+        SpaceSkip "spaceskip"
+        XSpaceSkip "xspaceskip"
+        ParFillSkip "parfillskip"
+        ThinMuSkip "thinmuskip"
+        MedMuSkip "medmuskip"
+        ThickMuSkip "thickmuskip"
+    }
+}
+
+family! {
+    pub(crate) enum ToksParam {
+        Output "output"
+        EveryPar "everypar"
+        EveryMath "everymath"
+        EveryDisplay "everydisplay"
+        EveryHBox "everyhbox"
+        EveryVBox "everyvbox"
+        EveryJob "everyjob"
+        EveryCr "everycr"
+        ErrHelp "errhelp"
+        EveryEof "everyeof"
+    }
+}
+
+family! {
+    pub(crate) enum CodeTable {
+        Cat "catcode"
+        Lower "lccode"
+        Upper "uccode"
+        SpaceFactor "sfcode"
+        Math "mathcode"
+        Delimiter "delcode"
+    }
+}
+
+family! {
+    pub(crate) enum Registers {
+        Count "count"
+        Dimen "dimen"
+        Skip "skip"
+        MuSkip "muskip"
+        Toks "toks"
+    }
+}
+
+family! {
+    pub(crate) enum Shorthand {
+        Char "chardef"
+        MathChar "mathchardef"
+        Count "countdef"
+        Dimen "dimendef"
+        Skip "skipdef"
+        MuSkip "muskipdef"
+        Toks "toksdef"
+    }
+}
+
+family! {
+    pub(crate) enum Definition {
+        Def "def"
+        GDef "gdef"
+        EDef "edef"
+        XDef "xdef"
+    }
+}
+
+family! {
+    pub(crate) enum Prefix {
+        Global "global"
+        Long "long"
+        Outer "outer"
+        Protected "protected"
+    }
+}
+
+family! {
+    pub(crate) enum Arithmetic {
+        Advance "advance"
+        Multiply "multiply"
+        Divide "divide"
+    }
+}
+
+family! {
+    pub(crate) enum MathFont {
+        Text "textfont"
+        Script "scriptfont"
+        ScriptScript "scriptscriptfont"
+    }
+}
+
+family! {
+    pub(crate) enum BoxSize {
+        Width "wd"
+        Height "ht"
+        Depth "dp"
+    }
+}
+
+family! {
+    pub(crate) enum Shape {
+        ParShape "parshape"
+        InterLinePenalties "interlinepenalties"
+        ClubPenalties "clubpenalties"
+        WidowPenalties "widowpenalties"
+        DisplayWidowPenalties "displaywidowpenalties"
+    }
+}
+
+family! {
+    /// The integers that belong to the page builder or to the paragraph
+    /// builder. An assignment to them is always global.
+    pub(crate) enum PageInt {
+        SpaceFactor "spacefactor"
+        PrevGraf "prevgraf"
+        DeadCycles "deadcycles"
+        InsertPenalties "insertpenalties"
+        InteractionMode "interactionmode"
+    }
+}
+
+family! {
+    /// The dimensions that belong to the page builder. An assignment to them
+    /// is always global.
+    pub(crate) enum PageDimen {
+        PrevDepth "prevdepth"
+        Goal "pagegoal"
+        Total "pagetotal"
+        Stretch "pagestretch"
+        FilStretch "pagefilstretch"
+        FillStretch "pagefillstretch"
+        FilllStretch "pagefilllstretch"
+        Shrink "pageshrink"
+        Depth "pagedepth"
+    }
+}
+
+family! {
+    pub(crate) enum Assign {
+        Let "let"
+        FutureLet "futurelet"
+        Read "read"
+        ReadLine "readline"
+        Font "font"
+        FontDimen "fontdimen"
+        HyphenChar "hyphenchar"
+        SkewChar "skewchar"
+        BatchMode "batchmode"
+        NonStopMode "nonstopmode"
+        ScrollMode "scrollmode"
+        ErrorStopMode "errorstopmode"
+    }
+}
+
+family! {
+    pub(crate) enum Query {
+        InputLineNo "inputlineno"
+        Badness "badness"
+        LastPenalty "lastpenalty"
+        LastKern "lastkern"
+        LastSkip "lastskip"
+        LastNodeType "lastnodetype"
+        Version "eTeXversion"
+        PdfTexVersion "pdftexversion"
+        ShellEscape "pdfshellescape"
+        GroupLevel "currentgrouplevel"
+        GroupType "currentgrouptype"
+        IfLevel "currentiflevel"
+        IfType "currentiftype"
+        IfBranch "currentifbranch"
+        GlueStretch "gluestretch"
+        GlueShrink "glueshrink"
+        GlueStretchOrder "gluestretchorder"
+        GlueShrinkOrder "glueshrinkorder"
+        GlueToMu "gluetomu"
+        MuToGlue "mutoglue"
+        NumExpr "numexpr"
+        DimExpr "dimexpr"
+        GlueExpr "glueexpr"
+        MuExpr "muexpr"
+        ParShapeLength "parshapelength"
+        ParShapeIndent "parshapeindent"
+        ParShapeDimen "parshapedimen"
+        FontCharWidth "fontcharwd"
+        FontCharHeight "fontcharht"
+        FontCharDepth "fontchardp"
+        FontCharItalic "fontcharic"
+    }
+}
+
+family! {
+    pub(crate) enum Action {
+        Relax "relax"
+        BeginGroup "begingroup"
+        EndGroup "endgroup"
+        EndCsName "endcsname"
+        AfterAssignment "afterassignment"
+        AfterGroup "aftergroup"
+        IgnoreSpaces "ignorespaces"
+        Message "message"
+        ErrMessage "errmessage"
+        UpperCase "uppercase"
+        LowerCase "lowercase"
+        OpenIn "openin"
+        CloseIn "closein"
+        Immediate "immediate"
+        Par "par"
+        End "end"
+        Dump "dump"
+        Show "show"
+        ShowThe "showthe"
+        ShowTokens "showtokens"
+        ShowBox "showbox"
+        ShowLists "showlists"
+        ShowGroups "showgroups"
+        ShowIfs "showifs"
+    }
+}
+
+family! {
+    /// The commands that build boxes, lists and pages. The engine reads the
+    /// operand of the command and gives both to the caller.
+    pub enum Command {
+        SetBox "setbox"
+        Box "box"
+        Copy "copy"
+        LastBox "lastbox"
+        VSplit "vsplit"
+        VTop "vtop"
+        VBox "vbox"
+        HBox "hbox"
+        VCenter "vcenter"
+        HAlign "halign"
+        VAlign "valign"
+        NoAlign "noalign"
+        Omit "omit"
+        Span "span"
+        Cr "cr"
+        CrCr "crcr"
+        Insert "insert"
+        VAdjust "vadjust"
+        ShipOut "shipout"
+        Leaders "leaders"
+        CLeaders "cleaders"
+        XLeaders "xleaders"
+        MoveLeft "moveleft"
+        MoveRight "moveright"
+        Raise "raise"
+        Lower "lower"
+        UnHBox "unhbox"
+        UnHCopy "unhcopy"
+        UnVBox "unvbox"
+        UnVCopy "unvcopy"
+        PageDiscards "pagediscards"
+        SplitDiscards "splitdiscards"
+        HSkip "hskip"
+        HFil "hfil"
+        HFill "hfill"
+        HSs "hss"
+        HFilNeg "hfilneg"
+        VSkip "vskip"
+        VFil "vfil"
+        VFill "vfill"
+        VSs "vss"
+        VFilNeg "vfilneg"
+        MSkip "mskip"
+        Kern "kern"
+        MKern "mkern"
+        Penalty "penalty"
+        UnPenalty "unpenalty"
+        UnKern "unkern"
+        UnSkip "unskip"
+        HRule "hrule"
+        VRule "vrule"
+        Indent "indent"
+        NoIndent "noindent"
+        Char "char"
+        ControlSpace " "
+        Accent "accent"
+        ItalicCorrection "/"
+        Hyphen "-"
+        Discretionary "discretionary"
+        NoBoundary "noboundary"
+        SetLanguage "setlanguage"
+        BeginL "beginL"
+        EndL "endL"
+        BeginR "beginR"
+        EndR "endR"
+        Mark "mark"
+        Marks "marks"
+        Special "special"
+        Write "write"
+        OpenOut "openout"
+        CloseOut "closeout"
+        Hyphenation "hyphenation"
+        Patterns "patterns"
+        MathChar "mathchar"
+        MathAccent "mathaccent"
+        Radical "radical"
+        Delimiter "delimiter"
+        MathChoice "mathchoice"
+        MathOrd "mathord"
+        MathOp "mathop"
+        MathBin "mathbin"
+        MathRel "mathrel"
+        MathOpen "mathopen"
+        MathClose "mathclose"
+        MathPunct "mathpunct"
+        MathInner "mathinner"
+        Underline "underline"
+        Overline "overline"
+        Limits "limits"
+        NoLimits "nolimits"
+        DisplayLimits "displaylimits"
+        DisplayStyle "displaystyle"
+        TextStyle "textstyle"
+        ScriptStyle "scriptstyle"
+        ScriptScriptStyle "scriptscriptstyle"
+        NonScript "nonscript"
+        Over "over"
+        Atop "atop"
+        Above "above"
+        OverWithDelims "overwithdelims"
+        AtopWithDelims "atopwithdelims"
+        AboveWithDelims "abovewithdelims"
+        Left "left"
+        Middle "middle"
+        Right "right"
+        EqNo "eqno"
+        LEqNo "leqno"
+    }
+}
+
+macro_rules! primitives {
+    ($($family:ident)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Primitive {
+            $($family($family),)*
+        }
+
+        impl Primitive {
+            pub(crate) fn name(self) -> &'static str {
+                match self { $(Primitive::$family(code) => code.name(),)* }
+            }
+
+            pub(crate) fn try_each<E>(
+                mut add: impl FnMut(&'static str, Primitive) -> Result<(), E>,
+            ) -> Result<(), E> {
+                $(for (name, code) in $family::NAMES.split('\n').zip($family::ALL) {
+                    add(name, Primitive::$family(*code))?;
+                })*
+                Ok(())
+            }
+        }
+    };
+}
+
+primitives! {
+    Expand Test IntParam DimenParam GlueParam ToksParam CodeTable Registers Shorthand
+    Definition Prefix Arithmetic MathFont BoxSize Shape PageInt PageDimen Assign Query
+    Action Command
+}

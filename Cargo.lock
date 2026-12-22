@@ -1447,6 +1447,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-tex"
+version = "0.3.2"
+dependencies = [
+ "flate2",
+ "weavon-core",
+]
+
+[[package]]
 name = "weavon-trust"
 version = "0.3.2"
 dependencies = [

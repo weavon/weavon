@@ -1,0 +1,61 @@
+\input setup.inc
+\def\yes{\say{yes}}\def\no{\say{no}}
+\def\try#1{#1\yes\else\no\fi}
+\try{\iftrue}\try{\iffalse}
+\try{\if aa}\try{\if ab}\try{\if\relax\relax}\try{\if a\relax}
+\def\a{ab}\def\b{aa}
+\try{\if\a}\try{\if\b}
+\say{\if\b x\else y\fi}
+\say{\if\a x\else y\fi}
+\try{\ifcat a1}\try{\ifcat ab}\try{\ifcat\noexpand~\noexpand\a}
+\catcode`\!=13 \def!{x}
+\try{\ifcat\noexpand!\noexpand~}\try{\if\noexpand!\noexpand~}\try{\if\noexpand!!}
+\let\brace={ \let\bgroup={ \try{\ifcat\brace\bgroup}\try{\if\brace\bgroup}
+\try{\ifnum1<2}\try{\ifnum 1>2 }\try{\ifnum-1=-"1 }\try{\ifnum`a='141 }
+\try{\ifdim1pt=65536sp}\try{\ifdim1in>2.54cm}\try{\ifdim.5pt<0.6pt}
+\try{\ifodd3 }\try{\ifodd-3 }\try{\ifodd0 }\try{\unless\ifodd0 }
+\try{\ifvmode}\try{\ifhmode}\try{\ifmmode}\try{\ifinner}
+\setbox1\hbox{\try{\ifhmode}\try{\ifinner}\try{\ifvmode}$\try{\ifmmode}\try{\ifinner}$}
+\try{\ifvoid1}\try{\ifhbox1}\try{\ifvbox1}\try{\ifvoid2}
+\setbox2\vbox{\try{\ifvmode}\try{\ifinner}}
+\try{\ifvbox2}
+% \ifx compares meanings.
+\def\x{a}\def\y{a}\def\z{\x}\long\def\l{a}\let\w=\x
+\try{\ifx\x\y}\try{\ifx\x\z}\try{\ifx\x\l}\try{\ifx\x\w}
+\try{\ifx aa}\try{\ifx ab}\try{\ifx a\x}\try{\ifx\nota\notb}\try{\ifx\nota\relax}
+\let\A=a\try{\ifx a\A}\let\r=\relax\try{\ifx\r\relax}
+\def\p#1{#1}\def\q#1{#1}\def\s#1.{#1}\try{\ifx\p\q}\try{\ifx\p\s}
+\chardef\c=1 \chardef\d=1 \mathchardef\e=1 \try{\ifx\c\d}\try{\ifx\c\e}
+\countdef\c=1 \countdef\d=1 \try{\ifx\c\d}
+\protected\def\y{a}\try{\ifx\x\y}
+\expandafter\try\expandafter{\expandafter\ifx\csname x\endcsname\x}
+% \ifcase and nested text that TeX skips.
+\def\case#1{\say{\ifcase#1 zero\or one\or two\else many\fi}}
+\case0\case1\case2\case3\case{-1}
+\say{\ifcase1 a\fi.}
+\say{\ifcase 2 a\ifcase0 x\or y\fi\or b\or c\iftrue d\else e\fi f\else g\fi}
+\iffalse \iftrue \else \fi \ifcase \or \fi \unknown }{ \else\yes\fi
+\iftrue\yes\else\iffalse\else\fi\no\fi
+\iffalse\else\iftrue\yes\fi\fi
+\let\myif=\iftrue
+\iffalse\myif\no\else\no\fi\no\else\yes\fi
+\csname iftrue\endcsname\yes\else\no\fi
+% \fi and \else in macros.
+\def\begintest{\iftrue}\def\endtest{\fi}
+\begintest\yes\endtest
+\def\loop#1\repeat{\def\body{#1}\iterate}
+\def\iterate{\body\let\next=\iterate\else\let\next=\relax\fi\next}
+\count1=0 \loop\say{\the\count1}\advance\count1 by 1 \ifnum\count1<4 \repeat
+\def\recurse#1{\ifnum#1>0 #1,\expandafter\recurse\expandafter{\number\numexpr#1-1\expandafter}\fi}
+\say{\recurse9}
+% e-TeX conditionals and their state.
+\try{\ifdefined\x}\try{\ifdefined\none}\try{\ifcsname x\endcsname}\try{\ifcsname none\endcsname}
+\say{\the\currentiflevel,\the\currentiftype,\the\currentifbranch}
+\iftrue\say{\the\currentiflevel,\the\currentiftype,\the\currentifbranch}\else\fi
+\iffalse\else\say{\the\currentiflevel,\the\currentiftype,\the\currentifbranch}\fi
+\unless\ifnum1=2 \say{\the\currentiflevel,\the\currentiftype,\the\currentifbranch}\fi
+\ifcase1 \or\say{\the\currentiflevel,\the\currentiftype,\the\currentifbranch}\fi
+\ifx\x\none\else\ifdefined\x\say{\the\currentiflevel,\the\currentiftype}\fi\fi
+\ifnum\ifnum1=1 2\else3\fi=2 \yes\fi
+\ifnum1=1\iftrue 2\fi\no\else\yes\fi
+\end

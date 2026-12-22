@@ -1,0 +1,391 @@
+//! Checks the limits of the engine and the range of its clock.
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use weavon_core::{Host, Timestamp};
+use weavon_tex::{Config, Engine, Halt, Limit, Limits};
+
+const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
+
+#[derive(Default)]
+struct EmptyHost {
+    time: Timestamp,
+    reads: u64,
+}
+
+impl Host for EmptyHost {
+    fn read_regular_file(&mut self, _: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
+        self.reads += 1;
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    fn current_time(&mut self) -> Timestamp {
+        self.time
+    }
+}
+
+fn engine(host: &mut EmptyHost, limits: Limits) -> Result<Engine<'_>, Halt> {
+    let config = Config {
+        limits,
+        ..Config::default()
+    };
+    Engine::new(host, config)
+}
+
+fn run(engine: &mut Engine, program: &str) -> Result<String, Halt> {
+    engine.push_text("test", format!("{CATEGORIES}{program}"))?;
+    engine.run_text()
+}
+
+fn result(program: &str, limits: Limits) -> Result<String, Halt> {
+    run(&mut engine(&mut EmptyHost::default(), limits)?, program)
+}
+
+fn steps(program: &str) -> Result<u64, Halt> {
+    let mut host = EmptyHost::default();
+    let mut engine = engine(&mut host, Limits::default())?;
+    run(&mut engine, program)?;
+    Ok(engine.steps())
+}
+
+#[test]
+fn the_values_of_a_program_count_as_live_bytes() {
+    let limits = Limits {
+        live_bytes: 1 << 17,
+        ..Limits::default()
+    };
+    let loop_over = |body: &str| format!(r"\def\a{{{body}\a}}\a");
+    let register = r"\advance\count255 256 \ifnum\count255>32767 \end\fi";
+    for program in [
+        loop_over(r"\catcode\count255=11 \advance\count255 256 \ifnum\count255>1114111 \end\fi"),
+        loop_over(r"\lccode\count255=11 \advance\count255 256 \ifnum\count255>1114111 \end\fi"),
+        loop_over(&format!(r"\count\count255=\count255 {register}")),
+        loop_over(&format!(r"\skip\count255=1pt {register}")),
+        loop_over(&format!(r"\toks\count255={{}}{register}")),
+        loop_over(&format!(r"\setbox\count255\hbox{{}}{register}")),
+        r"\lccode1114111=1 \uccode1114111=1 \sfcode1114111=1 \mathcode1114111=1 \delcode1114111=1 "
+            .to_owned(),
+        format!(
+            "{{{}",
+            loop_over(r"\advance\count255 1 \dimen\count255=1pt \ifnum\count255>9999 \end\fi")
+        ),
+        loop_over(
+            r"\advance\count255 1 \font\x=f\number\count255 \relax\ifnum\count255>2000 \end\fi",
+        ),
+    ] {
+        assert_eq!(result(&program, Limits::default()).err(), None, "{program}");
+        assert_eq!(
+            result(&program, limits).err(),
+            Some(Halt::Limit(Limit::LiveBytes)),
+            "{program}"
+        );
+    }
+}
+
+#[test]
+fn a_problem_pays_for_its_detail_and_keeps_only_that_text() {
+    let program = |length: usize| format!(r"\def\r{{\{}\r}}\r", "a".repeat(length));
+    let steps_of = |length| {
+        let mut host = EmptyHost::default();
+        let limits = Limits {
+            problems: 110,
+            ..Limits::default()
+        };
+        let mut engine = engine(&mut host, limits).expect("the primitives fit");
+        assert_eq!(
+            run(&mut engine, &program(length)),
+            Err(Halt::Limit(Limit::Problems))
+        );
+        assert_eq!(engine.diagnostics().len(), 110);
+        for diagnostic in engine.diagnostics() {
+            assert!(diagnostic.detail.starts_with(r"\aaa"));
+            assert_eq!(diagnostic.detail.len(), 1_000.min(length + 2));
+            let kept = diagnostic.detail.capacity();
+            assert!(kept <= 4_000, "{kept} bytes for the detail of one problem");
+        }
+        engine.steps() - length as u64
+    };
+    let short = steps_of(3);
+    let clipped = steps_of(2_000);
+    assert!(clipped - short >= 110 * 990, "{short} {clipped}");
+    assert!(steps_of(200_000) - clipped < 1_000, "{clipped}");
+}
+
+#[test]
+fn a_long_error_message_keeps_only_the_text_of_its_detail() {
+    let mut host = EmptyHost::default();
+    let mut engine = engine(&mut host, Limits::default()).expect("the primitives fit");
+    run(
+        &mut engine,
+        &format!(r"\errmessage{{{}}}", "é".repeat(100_000)),
+    )
+    .expect("the run ends");
+    let detail = &engine.diagnostics()[0].detail;
+    assert_eq!(detail.chars().count(), 1_000);
+    assert!(detail.capacity() <= 4_000, "{}", detail.capacity());
+}
+
+#[test]
+fn the_text_of_a_macro_pays_for_each_byte() {
+    let steps_with = |length: usize| {
+        let name = "a".repeat(length);
+        let shows = r"\show\x".repeat(100);
+        steps(&format!(r"\def\x{{\{name}}}{shows}")).expect("the run ends") - length as u64
+    };
+    assert!(steps_with(5_000) - steps_with(5) >= 100 * 4_990);
+    let shows_name = |length: usize| {
+        let name = "a".repeat(length);
+        steps(&format!(r"\def\y{{\show\{name}}}{}", r"\y".repeat(100))).expect("the run ends")
+            - length as u64
+    };
+    assert!(shows_name(5_000) - shows_name(5) >= 100 * 4_990);
+}
+
+#[test]
+fn an_error_message_pays_only_for_the_text_of_its_detail() {
+    let name = "a".repeat(5_000);
+    let steps_with = |count: usize| {
+        let names = format!(r"\{name}").repeat(count);
+        steps(&format!(r"\let\{name}\relax\errmessage{{{names}}}")).expect("the run ends")
+            - (name.len() * count) as u64
+    };
+    let extra = steps_with(510) - steps_with(10);
+    assert!(extra < 500 * 10, "{extra} steps for 500 more names");
+}
+
+#[test]
+fn a_control_character_pays_for_its_three_bytes() {
+    let steps_with = |ch: &str| {
+        let text = ch.repeat(10_000);
+        steps(&format!(r"\catcode1=12 \message{{{text}}}")).expect("the run ends")
+    };
+    let (letters, controls) = (steps_with("a"), steps_with("\u{1}"));
+    assert!(controls - letters >= 2 * 10_000, "{letters} {controls}");
+}
+
+#[test]
+fn the_name_of_a_font_pays_for_each_byte() {
+    let shows_font = |length: usize| {
+        let name = "f".repeat(length);
+        let shows = r"\y".repeat(100);
+        steps(&format!(r"\font\f={name} \def\y{{\show\f}}{shows}")).expect("the run ends")
+            - length as u64
+    };
+    let extra = shows_font(5_000) - shows_font(5);
+    assert!(extra >= 100 * 4_990, "{extra} steps for 499,500 more bytes");
+}
+
+#[test]
+fn a_search_for_a_font_pays_for_the_names_that_it_compares() {
+    let name = "f".repeat(6_400);
+    let searches = |fonts: usize| {
+        let steps_with = |count: usize| {
+            let known: String = (0..fonts)
+                .map(|font| format!(r"\font\x=\p{font} "))
+                .collect();
+            let again = r"\font\x=\p0 ".repeat(count);
+            steps(&format!(r"\def\p{{{name}}}{known}{again}")).expect("the run ends")
+        };
+        steps_with(20) - steps_with(10)
+    };
+    let extra = searches(100) - searches(1);
+    assert!(extra >= 10 * 99 * 100, "{extra} steps for 990 more names");
+}
+
+#[test]
+fn the_name_of_an_output_file_pays_for_each_write() {
+    let name = "f".repeat(64_000);
+    let steps_with = |count: usize| {
+        let writes = r"\immediate\write1{}".repeat(count);
+        steps(&format!(r"\immediate\openout1={name} {writes}")).expect("the run ends")
+    };
+    let extra = steps_with(200) - steps_with(100);
+    assert!(extra >= 100 * 1_000, "{extra} steps for 100 more writes");
+}
+
+#[test]
+fn a_text_stops_at_the_limit_of_the_output() {
+    let name = "a".repeat(5_000);
+    let names = format!(r"\{name}").repeat(100);
+    for (setup, show) in [
+        ("", format!(r"\message{{{names}}}")),
+        ("", format!(r"\immediate\write16{{{names}}}")),
+        (
+            r"\immediate\openout1=x ",
+            format!(r"\immediate\write1{{{names}}}"),
+        ),
+        ("", format!(r"\showtokens{{{names}}}")),
+        (&format!(r"\def\x{{{names}}}"), r"\show\x".to_owned()),
+        ("", format!(r"\show\{name}")),
+        (&format!(r"\font\f={name} "), r"\show\f".to_owned()),
+    ] {
+        let mut host = EmptyHost::default();
+        let limits = Limits {
+            output_bytes: 100,
+            ..Limits::default()
+        };
+        let mut engine = engine(&mut host, limits).expect("the primitives fit");
+        run(&mut engine, &format!(r"\let\{name}\relax{setup}")).expect("the setup ends");
+        let before = engine.steps() + show.len() as u64;
+        let result = engine
+            .start_job("test", &show)
+            .and_then(|()| engine.run_text());
+        assert_eq!(
+            result,
+            Err(Halt::Limit(Limit::OutputBytes)),
+            "{setup:.9}{show:.20}"
+        );
+        let extra = engine.steps() - before;
+        assert!(extra < 1_000, "{show:.20}: {extra} steps after the input");
+    }
+}
+
+#[test]
+fn each_kind_of_output_counts_for_the_limit() {
+    let limits = Limits {
+        output_bytes: 1_000,
+        ..Limits::default()
+    };
+    for kind in [r"\message{}", r"\immediate\openout1=x ", "x"] {
+        assert_eq!(result(kind, limits).err(), None, "{kind}");
+        assert_eq!(
+            result(&kind.repeat(1_001), limits),
+            Err(Halt::Limit(Limit::OutputBytes)),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn each_command_that_saves_a_value_obeys_the_limit() {
+    let with_saved = |saved_values| Limits {
+        saved_values,
+        ..Limits::default()
+    };
+    let boxes: String = (1..=100)
+        .map(|register| format!(r"\setbox{register}\hbox{{}}"))
+        .collect();
+    let copies = |command: &str| -> String {
+        (1..=100)
+            .map(|register| format!(r"\setbox{register}{command}0 "))
+            .collect()
+    };
+    let paragraph = r"\hangindent=1pt \looseness=1 \hangafter=2 \parshape 1 0pt 1pt ";
+    for (program, saved) in [
+        (format!("{{{boxes}}}"), 400),
+        (format!("{{{}}}", copies(r"\copy")), 400),
+        (format!("{{{}}}", copies(r"\box")), 400),
+        (format!(r"{paragraph}{{\par}}"), 4),
+        (r"\def\a{\csname\number\count1\endcsname}{\a}".to_owned(), 1),
+        (r"{\chardef\x=1 }".to_owned(), 1),
+        (r"\font\f=a {\f}".to_owned(), 1),
+    ] {
+        assert_eq!(
+            result(&program, with_saved(saved)).err(),
+            None,
+            "{program:.60}"
+        );
+        assert_eq!(
+            result(&program, with_saved(saved - 1)).err(),
+            Some(Halt::Limit(Limit::SavedValues)),
+            "{program:.60}"
+        );
+    }
+}
+
+#[test]
+fn each_file_that_the_engine_asks_for_costs_a_step() {
+    const FOLDERS: usize = 500;
+    for (steps, ends) in [(u64::MAX, true), (300, false)] {
+        let mut host = EmptyHost::default();
+        let config = Config {
+            search_path: (0..FOLDERS).map(|folder| format!("d{folder}")).collect(),
+            limits: Limits {
+                steps,
+                ..Limits::default()
+            },
+            ..Config::default()
+        };
+        let mut engine = Engine::new(&mut host, config).expect("the primitives fit");
+        engine
+            .push_text("test", r"\openin1=missing ")
+            .expect("the input has one level");
+        let result = engine.run_text();
+        let taken = engine.steps();
+        assert_eq!(result.is_ok(), ends);
+        assert!(host.reads <= taken, "{} reads in {taken} steps", host.reads);
+        if ends {
+            assert_eq!(host.reads, 2 * (FOLDERS as u64 + 1));
+        }
+    }
+}
+
+#[test]
+fn a_short_run_reads_the_deadline() {
+    let limits = Limits {
+        deadline: Some(Instant::now()),
+        ..Limits::default()
+    };
+    let expired = Err(Halt::Limit(Limit::Deadline));
+    for program in ["", "x"] {
+        assert_eq!(result(program, limits), expired);
+    }
+    let limits = Limits {
+        deadline: Some(Instant::now() + Duration::from_secs(2)),
+        ..Limits::default()
+    };
+    let mut host = EmptyHost::default();
+    let mut engine = engine(&mut host, limits).expect("the primitives fit");
+    assert_eq!(run(&mut engine, "x"), Ok("x ".to_owned()));
+    std::thread::sleep(Duration::from_secs(2));
+    let next_job = engine.start_job("next", "x");
+    assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
+}
+
+fn creation_date(unix_seconds: i64, utc_offset_minutes: i32) -> Result<String, Halt> {
+    let mut host = EmptyHost {
+        time: Timestamp {
+            unix_seconds,
+            utc_offset_minutes,
+            ..Timestamp::default()
+        },
+        reads: 0,
+    };
+    run(
+        &mut engine(&mut host, Limits::default())?,
+        r"\pdfcreationdate\par\number\year/\number\day/%",
+    )
+}
+
+#[test]
+fn the_creation_date_has_the_offset_of_a_real_time_zone() {
+    for (utc_offset_minutes, date) in [
+        (0, "D:19700102000000Z1970/2/"),
+        (330, "D:19700102053000+05'30'1970/2/"),
+        (-150, "D:19700101213000-02'30'1970/1/"),
+        (1_439, "D:19700102235900+23'59'1970/2/"),
+        (i32::MIN, "D:19700101000100-23'59'1970/1/"),
+        (i32::MAX, "D:19700102235900+23'59'1970/2/"),
+    ] {
+        let found = creation_date(86_400, utc_offset_minutes);
+        assert_eq!(found.as_deref(), Ok(date));
+    }
+}
+
+#[test]
+fn the_creation_date_has_a_year_of_four_digits() {
+    for (unix_seconds, utc_offset_minutes, date) in [
+        (-62_167_219_200, 0, "D:00000101000000Z0/1/"),
+        (-62_167_219_200, -150, "D:00001231213000-02'30'0/31/"),
+        (253_402_300_799, 0, "D:99991231235959Z9999/31/"),
+        (253_402_300_799, 330, "D:99990101052959+05'30'9999/1/"),
+        (i64::MIN, 0, "D:00000127082952Z0/27/"),
+        (i64::MIN, i32::MIN, "D:00000127082952-23'59'0/27/"),
+        (i64::MAX, 0, "D:99991204153007Z9999/4/"),
+        (i64::MAX, i32::MAX, "D:99991204153007+23'59'9999/4/"),
+    ] {
+        let found = creation_date(unix_seconds, utc_offset_minutes);
+        assert_eq!(found.as_deref(), Ok(date));
+    }
+}

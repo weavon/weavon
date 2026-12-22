@@ -1,0 +1,89 @@
+\input setup.inc
+% Integers: signs, radixes, characters, and spaces that end a number.
+\count1=10\count2=-010 \count3=+-+-7 \count4=- - 5 \say{\the\count1,\the\count2,\the\count3,\the\count4}
+\count1="1F \count2='17 \count3=`x \count4=`\{ \say{\the\count1,\the\count2,\the\count3,\the\count4}
+\count1=2147483647 \count2=-2147483647 \say{\the\count1,\the\count2}
+\count1=\count2 \count3=-\count2 \say{\the\count1,\the\count3}
+\count1 5 \count2=\dimen0 \dimen0=1pt \count3=\dimen0 \say{\the\count1,\the\count2,\the\count3}
+\skip0=2pt plus 1fil \count4=\skip0 \dimen1=\skip0 \say{\the\count4,\the\dimen1}
+\chardef\c=33 \count1=\c \count2=-\c \say{\the\count1,\the\count2}
+\count1=`a\count2=`\a \count3=`\^^A \say{\the\count1,\the\count2,\the\count3}
+\catcode`\*=11 \count1="A*\catcode`\*=12 \say{\the\count1}
+% \advance, \multiply and \divide.
+\count1=7 \advance\count1 by -10 \multiply\count1 by 5 \divide\count1 by 2 \say{\the\count1}
+\count1=17 \divide\count1-5 \say{\the\count1}
+\count1=2147483647 \advance\count1 by 1 \say{\the\count1}
+\count1=2147483647 \advance\count1 by 2147483647 \say{\the\count1}
+\dimen1=10pt \advance\dimen1 2.5pt \multiply\dimen1 by 3 \divide\dimen1 by 7 \say{\the\dimen1}
+\dimen1=-10pt \divide\dimen1 by 3 \say{\the\dimen1}
+\skip1=1pt plus 2pt minus 3fil \advance\skip1 by 1pt plus 1fil minus 5pt \say{\the\skip1}
+\skip1=1pt plus 2fil \advance\skip1 by 1pt plus -2fil \say{\the\skip1}
+\skip1=3pt plus 5fil minus 7fill \multiply\skip1 by -2 \divide\skip1 by 4 \say{\the\skip1}
+\muskip1=3mu plus 5fil \advance\muskip1 by 2mu \say{\the\muskip1}
+\count1=1 {\advance\count1 by 1 \global\advance\count1 by 5 \advance\count1 by 1}\say{\the\count1}
+{\count1=9 \say{\the\count1}}\say{\the\count1}
+% Units: the exact values of the TeXbook rules.
+\def\d#1{\dimen1=#1\relax\say{#1 = \the\dimen1 = \number\dimen1}}
+\d{1pt}\d{1pc}\d{1in}\d{1bp}\d{1cm}\d{1mm}\d{1dd}\d{1cc}\d{1sp}\d{65535sp}
+\d{0.1pt}\d{.33333pt}\d{,5pt}\d{1,5pt}\d{12.pt}\d{-.00001pt}\d{0.000007pt}\d{0.0000077pt}
+\d{3.14159in}\d{29.7cm}\d{210mm}\d{0.99999999999999999999pt}\d{16383.99999pt}\d{-16383.99999pt}
+\d{1.5\dimen0}\d{2\dimen0}\d{-\dimen0}\d{\dimen0}\d{.5\skip0}\d{3\count2}\d{0.7bp}\d{72.27 PT}\d{1 P T}
+\d{1 true in}\d{1truecm}\d{7.77dd}\d{99.99cc}\d{5.55bp}
+\d{1nd}\d{1nc}\d{1000.123nd}\d{1200.777nc}\d{1 true nd}\d{1px}\d{1.33333 PX}\d{1 true px}
+{\pdfpxdimen=2pt \d{1.5px}\d{-3px}}\say{\meaning\pdfpxdimen: \the\pdfpxdimen}
+\mag=2000 \d{1truein}\mag=1000
+\def\g#1{\skip1=#1\relax\say{#1 = \the\skip1}}
+\g{1pt}\g{1pt plus 1fil}\g{1pt plus 1filll minus 2fill}\g{1pt minus 3pt}\g{-1pt plus -2pt}
+\g{\skip0}\g{-\skip0}\g{1pt plus 1 fil l}\g{1pt plus 0fil}\g{\dimen0 plus \dimen0}\g{2\dimen0 minus 1.5fil}
+\muskip1=1.5mu plus 2fil minus 3mu \say{\the\muskip1}
+\dimen1=1.0em\dimen2=1ex\say{\the\dimen1,\the\dimen2}
+\say{\the\numexpr1+2*3\relax,\the\numexpr(1+2)*3\relax,\the\numexpr-7/2\relax,\the\numexpr7/2\relax}
+\say{\the\numexpr5/2\relax,\the\numexpr-5/2\relax,\the\numexpr5/-2\relax,\the\numexpr1/3\relax}
+\say{\the\numexpr2147483647*3/3\relax,\the\numexpr 2 * ( 3 - 5 ) / 4 \relax.}
+\say{\number\numexpr1+1 .\the\numexpr\count1+\c a}
+\say{\the\dimexpr1pt+2pt*3/2\relax,\the\dimexpr(1pt+1in)/3\relax,\the\dimexpr1pt*100/254}
+\say{\the\glueexpr1pt plus 1fil+2pt plus 3fil minus 1pt\relax,\the\glueexpr(1pt plus 2pt)*3\relax}
+\say{\the\glueexpr-(1pt plus 2pt minus 1fil)\relax,\the\muexpr1mu+2mu*2\relax}
+\say{\the\gluestretch\skip0 ,\the\gluestretchorder\skip0 ,\the\glueshrink\skip0 ,\the\glueshrinkorder\skip0 }
+\say{\the\gluetomu\skip0 ,\the\mutoglue\muskip1}
+\say{\ifnum\numexpr1+1\relax=2 a\fi\ifdim\dimexpr1pt*2\relax=2pt b\fi}
+\count1=\numexpr\count1+1\relax\say{\the\count1}
+\parshape 2 1pt 2pt 3pt 4pt \say{\the\parshape,\the\parshapelength1,\the\parshapeindent2,\the\parshapedimen4,\the\parshapedimen9}
+\parshape 0 \say{\the\parshape,\the\parshapelength1}
+\interlinepenalties 3 10 20 30 \say{\the\interlinepenalties0,\the\interlinepenalties2,\the\interlinepenalties9}
+\say{\the\eTeXversion\eTeXrevision}
+\say{\the\inputlineno}
+\catcode`\A=12 \count1="A \say{\the\count1}\catcode`\A=11
+\count32767=5 \say{\the\count32767}
+\mathcode`a="8000 \delcode`(="028300 \sfcode`a=3 \say{\the\mathcode`a,\the\delcode`(,\the\sfcode`a}
+\hsize=100pt \advance\hsize by -\parindent \say{\the\hsize,\the\hsize}
+\wd1=5pt \say{\the\wd1}\setbox1\hbox{}\wd1=5pt \ht1=\wd1 \say{\the\wd1,\the\ht1,\the\dp1}
+\fontdimen2\nullfont=3pt \say{\the\fontdimen2\nullfont,\the\fontdimen1\nullfont}
+\font\f=cmr10 \f \dimen1=2em \dimen2=1ex \say{\the\dimen1,\the\dimen2,\the\hyphenchar\f,\the\skewchar\f}
+\defaulthyphenchar=45 \hyphenchar\f=`\- \say{\the\hyphenchar\f,\fontname\f,\the\font}
+\textfont1=\f \say{\the\textfont1,\the\textfont2,\fontname\textfont1}
+\font\g=cmr10 at 12pt \font\h=cmr10 scaled 2000 \say{\fontname\g,\fontname\h,\the\fontdimen6\g,\the\fontdimen2\h}
+{\dimen2=\noexpand\undefined
+\dimen2=\noexpand\noexpand\undefined
+\count2=-\noexpand\noexpand\undefined
+\def\c{-5pt}\dimen2=-\noexpand\c\say{\the\dimen2}
+\def\c{.5}\dimen2=\noexpand\c pt\say{\the\dimen2}}
+\advance\relax\relax
+\advance\space\count1 by 1 \say{\the\count1}
+\count1=\thickmuskip \ifnum\thinmuskip<1 \say{y}\fi
+\say{\number\thinmuskip}
+\catcode\thinmuskip=1 \count1=\numexpr\thickmuskip+1\relax\say{\the\count1}
+\fontdimen 0\nullfont=1pt \count1=\fontdimen 0\nullfont
+\mean\topmark\mean\topmarks\mean\splitbotmark
+% A zero component of glue keeps its unit until a sum or a scale.
+\def\o#1{\say{\the\gluestretchorder#1,\the\glueshrinkorder#1}}
+\skip1=1pt plus 0fil minus 0fill \o{\skip1}\o{\glueexpr\skip1\relax}\o{\glueexpr\skip1*1\relax}
+\skip1=0pt plus 0fil \o{\skip1}\skip1=1pt plus 2fil \multiply\skip1 0 \o{\skip1}
+\skip1=1pt plus 2fil \advance\skip1 0pt plus -2fil \o{\skip1}\advance\skip1 0pt plus 1pt \o{\skip1}
+\o{\glueexpr1pt plus 2fil*0\relax}\o{\glueexpr1pt plus 2fil-1pt plus 2fil\relax}
+\say{\the\glueexpr1pt plus 1pt-0pt plus 2fill\relax,\the\glueexpr1pt plus 2fil*0+1pt plus 1pt\relax}
+\say{\the\glueexpr1pt plus 0fil*2+1pt plus 1pt\relax,\the\glueexpr(1pt plus 2fil*0)+1pt plus 1pt\relax}
+\dimen1=16383pt \advance\dimen1\dimen1 \say{\the\dimen1,\the\dimexpr\dimen1\relax}
+\count1=-2147483647 \advance\count1-1 \say{\the\count1,\the\numexpr\count1\relax}
+\dimen1=0.123456789012345678901234567890pt \say{\the\dimen1}
+\end

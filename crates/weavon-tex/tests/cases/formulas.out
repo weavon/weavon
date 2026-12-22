@@ -1,0 +1,60 @@
+>>x
+>>p
+>>q
+>>q
+>>q
+>>10
+>>13,
+>>16,2
+>>\a=macro:->x
+>>\a=macro:->x
+>>i
+>>i
+>>m
+>>v
+! 3: Missing left brace
+! 3: The end of a group does not match its start
+! 4: Missing left brace
+! 4: The end of a group does not match its start
+! 5: Undefined control sequence
+! 5: Missing left brace
+! 5: Undefined control sequence
+! 5: The end of a group does not match its start
+! 6: Missing left brace
+! 6: The end of a group does not match its start
+! 10: The end of a group does not match its start
+! 10: Missing left brace
+! 10: The end of a group does not match its start
+! 10: Missing left brace
+! 10: The end of a group does not match its start
+! 10: The end of a group does not match its start
+! 13: Missing left brace
+! 13: The end of a group does not match its start
+! 13: Missing left brace
+! 13: The end of a group does not match its start
+! 14: Missing left brace
+! 14: The end of a group does not match its start
+! 15: Missing left brace
+! 15: The end of a group does not match its start
+! 17: Invalid code
+! 18: Invalid code
+! 19: Invalid code
+! 20: Invalid code
+! 21: Missing delimiter
+! 22: Missing delimiter
+! 22: The end of a group does not match its start
+! 24: The end of a group does not match its start
+! 25: The end of a group does not match its start
+! 26: The end of a group does not match its start
+! 26: The end of a group does not match its start
+! 27: Missing math shift character
+! 27: The end of a group does not match its start
+! 27: The end of a group does not match its start
+! 28: Missing math shift character
+! 28: The end of a group does not match its start
+! 28: The end of a group does not match its start
+! 32: Missing delimiter
+! 35: Missing math shift character
+! 41: Missing math shift character
+! 42: Missing math shift character
+! end: The input ended in a group

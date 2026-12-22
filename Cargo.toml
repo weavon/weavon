@@ -15,6 +15,7 @@ members = [
     "crates/weavon-pages",
     "crates/weavon-cos",
     "crates/weavon-trust",
+    "crates/weavon-tex",
     "crates/weavon-understand",
     "crates/weavon-index",
     "crates/weavon-align",
@@ -130,6 +131,7 @@ weavon-scene = { path = "crates/weavon-scene", version = "0.3.2" }
 weavon-pages = { path = "crates/weavon-pages", version = "0.3.2" }
 weavon-cos = { path = "crates/weavon-cos", version = "0.3.2" }
 weavon-trust = { path = "crates/weavon-trust", version = "0.3.2" }
+weavon-tex = { path = "crates/weavon-tex", version = "0.3.2" }
 weavon-understand = { path = "crates/weavon-understand", version = "0.3.2" }
 weavon-index = { path = "crates/weavon-index", version = "0.3.2" }
 weavon-align = { path = "crates/weavon-align", version = "0.3.2" }

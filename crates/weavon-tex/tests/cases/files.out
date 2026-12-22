@@ -1,0 +1,25 @@
+>>open,closed
+>>\a=macro:->first line 
+>>\a=macro:->{second line} end 
+>>\a=macro:->\a b ## \%c 
+>>\a=macro:->\par 
+>>open
+>>\a=macro:->last 
+>>open
+>>\a=macro:->\par 
+>>closed
+>>\a=macro:->first line^^M
+>>\a=macro:->{second^^M
+>>\a=macro:->\a  b # \%c^^M
+>>\a=macro:->
+>>closed
+>>closed
+>>\b=macro:->first line
+>>one\a ##\a
+>>a
+>>a
+>>\a  \foo 1\%x
+>>files
+! 31: A prefix cannot apply to this command
+! 4: The command is not allowed here
+! 4: Undefined control sequence
