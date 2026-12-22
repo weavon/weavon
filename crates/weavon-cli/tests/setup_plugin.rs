@@ -216,7 +216,6 @@ fn without_dir_the_pack_folder_is_packs_in_the_data_folder() {
 fn wrong_setup_options_are_usage_errors() {
     let work = Work::new("options");
     let one_action = "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.";
-    let no_source = "weavon setup: this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL.";
     let list = [
         "setup",
         "--plugins",
@@ -229,7 +228,6 @@ fn wrong_setup_options_are_usage_errors() {
     let with = |extra: &[&'static str]| [&list[..], extra].concat();
     for (args, message) in [
         (with(&["--fonts", "cjk"]), one_action),
-        (vec!["setup", "ocr"], no_source),
         (
             vec!["setup", "plugin"],
             "weavon setup: expected list, all, or plugin names after plugin or --plugins.",
@@ -328,41 +326,35 @@ fn compat_mode_has_no_setup_command() {
     assert!(!work.path("xdg").exists());
 }
 
-/// Regression: with no pack address or with no network, the list was an
-/// error and did not show the installed plugins.
 #[test]
 fn with_no_pack_index_the_list_shows_the_installed_plugins() {
     let work = Work::new("local-list");
-    let list = |url: Option<&str>| {
+    let list = |offline: bool| {
         let mut command = work.command();
         command
             .args(["setup", "plugin", "list"])
-            .env("WEAVON_PACK_PATH", work.packs())
-            .env("WEAVON_PACK_ROOT_KEY", root().public_key().to_string());
-        if let Some(url) = url {
+            .env("WEAVON_PACK_PATH", work.packs());
+        if offline {
             command
-                .env("WEAVON_PACK_URL", url)
+                .env("WEAVON_PACK_ROOT_KEY", root().public_key().to_string())
                 .env("WEAVON_OFFLINE", "1");
         }
         command.output().unwrap()
     };
-    let output = list(None);
-    assert_listed(&output, &work.packs(), &["No plugin is installed."]);
-    assert!(
-        stderr(&output).contains("no download address"),
-        "{}",
-        stderr(&output)
-    );
+    for (offline, note) in [
+        (true, "WEAVON_OFFLINE is set, so the list"),
+        (false, "this build trusts no root key for signed packs"),
+    ] {
+        let output = list(offline);
+        assert_listed(&output, &work.packs(), &["No plugin is installed."]);
+        assert!(stderr(&output).contains(note), "{}", stderr(&output));
+    }
 
     let alpha = pack("alpha", PackKind::Wasm);
     work.serve(1, &[("alpha", PackKind::Wasm, &alpha)]);
     assert!(work.plugins("alpha").status.success());
     let present = ["alpha                    1.0.0        [present]"];
-    assert_listed(&list(None), &work.packs(), &present);
-    let output = list(Some("https://example.org/packs"));
-    assert_listed(&output, &work.packs(), &present);
-    let note = "WEAVON_OFFLINE is set, so the list";
-    assert!(stderr(&output).contains(note), "{}", stderr(&output));
+    assert_listed(&list(true), &work.packs(), &present);
 
     let refused = "WEAVON_OFFLINE is set, so weavon setup cannot download";
     for args in [
@@ -391,6 +383,36 @@ fn with_no_pack_index_the_list_shows_the_installed_plugins() {
             stderr(&output)
         );
     }
+}
+
+#[test]
+fn packs_come_from_the_packs_release_when_no_address_is_set() {
+    let work = Work::new("official");
+    let run = |args: &[&str], address: Option<&str>| {
+        let mut command = work.command();
+        command.args(args).env("WEAVON_OFFLINE", "1");
+        if let Some(address) = address {
+            command.env("WEAVON_PACK_URL", address);
+        }
+        command.output().unwrap()
+    };
+    let official = "https://github.com/weavon/weavon/releases/download/packs/index.json";
+    for pack in ["ocr", "plugin alpha"] {
+        let mut args = vec!["setup"];
+        args.extend(pack.split(' '));
+        args.extend(["--dir", "packs"]);
+        assert_refused(&run(&args, None), "This build trusts no root key");
+
+        args.extend(["--root-key", "root.key"]);
+        assert!(stderr(&run(&args, None)).contains(official), "{pack}");
+        let own = run(&args, Some("https://example.org/packs/"));
+        assert!(
+            stderr(&own).contains("https://example.org/packs/index.json"),
+            "{pack}: {}",
+            stderr(&own)
+        );
+    }
+    assert_eq!(work.pack_folder(), None);
 }
 
 #[test]

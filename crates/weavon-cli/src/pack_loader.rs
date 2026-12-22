@@ -48,6 +48,12 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     Ok(RootKeyRing::new(keys))
 }
 
+/// Returns `true` when the environment or this build names a root key. The
+/// key of the environment can still be invalid.
+pub(crate) fn has_root_key() -> bool {
+    std::env::var_os(ROOT_KEY_VARIABLE).is_some() || !OFFICIAL_ROOT_KEYS.is_empty()
+}
+
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
     if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
         return parse_root_keys(&value.to_string_lossy())
