@@ -3,7 +3,7 @@ use weavon_cos::{CosDoc, Dict, ObjRef, Rect, RedactOptions, RedactTarget};
 
 use crate::common::{Pdf, no_repair, zlib};
 use crate::redact::{
-    SECRET, lowercase_count, page_content, redacted, report, secret_target, text_target,
+    SECRET, lowercase_count, one_page, page_content, redacted, report, secret_target, text_target,
 };
 
 const HELVETICA: &str =
@@ -174,6 +174,72 @@ fn a_term_in_a_description_only_leaves_the_description() {
     assert_eq!(alts[0].as_deref(), Some("Formula of John Smith"));
     assert_eq!(alts[3].as_deref(), Some("Redacted"));
     assert_eq!(alts[4], None, "a paragraph needs no description");
+}
+
+fn shown_content(bytes: &[u8]) -> String {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    String::from_utf8(page_content(&doc)).unwrap()
+}
+
+const SHOWN: &str = "BT /F1 12 Tf 72 700 Td (Shown words) Tj ET\n";
+
+#[test]
+fn a_property_list_outside_a_closed_sequence_loses_the_term() {
+    for content in [
+        format!("/Span <</ActualText (John Smith)>> DP {SHOWN}"),
+        format!("{SHOWN}/Span <</ActualText (John Smith)>> BDC"),
+        format!("/Span <</ActualText (John Smith)>> BDC {SHOWN}"),
+        format!("/Artifact <</Contents (John Smith)>> BDC {SHOWN}EMC"),
+        format!("/P <</MCID 0 /Notes [<</A (John Smith)>>]>> BDC {SHOWN}EMC"),
+        format!("(John Smith) MP {SHOWN}"),
+    ] {
+        let form = format!(
+            "<</Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources \
+             <</Font <</F1 {HELVETICA}>>>>",
+        );
+        let mut pdf = Pdf::new();
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>")
+            .object(
+                3,
+                "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</XObject <</Fm1 5 0 R>>>>>>",
+            )
+            .stream(4, "", b"/Fm1 Do")
+            .stream(5, form.trim_start_matches("<<"), content.as_bytes());
+        pdf.xref_table("/Root 1 0 R");
+        for base in [one_page(content.as_bytes()), pdf.bytes] {
+            let (out, _) = redacted(&base, &[secret_target()], &RedactOptions::default());
+            let found = report(&out, &[SECRET]);
+            assert!(found.clean, "{content} {found:?}");
+        }
+    }
+}
+
+#[test]
+fn a_region_removes_the_replacement_text_of_a_sequence_that_does_not_end() {
+    let content = format!("/Span <</ActualText (Other words)>> BDC {SHOWN}");
+    let target = region(60.0, 690.0, 300.0, 720.0);
+    let (out, _) = redacted(
+        &one_page(content.as_bytes()),
+        &[target],
+        &RedactOptions::default(),
+    );
+    let content = shown_content(&out);
+    assert!(!content.contains("ActualText"), "{content}");
+}
+
+#[test]
+fn a_property_list_that_loses_a_term_keeps_its_other_entries() {
+    let content = format!("/P <</MCID 0 /Notes [<</A (To John Smith)>>]>> BDC {SHOWN}EMC");
+    let (out, _) = redacted(
+        &one_page(content.as_bytes()),
+        &[secret_target()],
+        &RedactOptions::default(),
+    );
+    let content = shown_content(&out);
+    assert!(content.contains("/MCID 0"), "{content}");
+    assert!(content.contains("(To )"), "{content}");
 }
 
 fn program(outline: &[u8], names: &[u8]) -> Vec<u8> {
