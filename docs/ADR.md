@@ -1728,3 +1728,50 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   copied.
 - **Consequences.** `NativeHost::random_bytes` gives random bytes only on
   Unix and Windows.
+
+## ADR 46: `weavon-font` shapes complex scripts with `harfrust` behind a feature (2026-12-22)
+
+- **Context.** `shape` of `weavon-font` maps characters to glyphs, joins
+  Arabic letters and applies kerning. It does not reorder Indic vowels,
+  build conjuncts, place marks on their bases, or apply features such as
+  `smcp`. These scripts need all lookups of `GSUB` and `GPOS`.
+- **Candidates.** Each crate is on crates.io. The dependencies are the
+  crates of `cargo tree -e normal`.
+
+  | Option | Minimum Rust | Licences that are not MIT or Apache-2.0 |
+  | --- | --- | --- |
+  | `harfrust` 0.13.3 | 1.85 | none |
+  | `harfrust` 0.14.0 to 0.16.2 | 1.85 | Unicode-3.0 (`yoke`, `zerofrom`), Zlib (`foldhash`) |
+
+  `unicode-ident`, a build dependency of all versions, has the licence
+  (MIT OR Apache-2.0) AND Unicode-3.0. Weavon already builds with it.
+- **Decision.** `weavon-font` has the optional feature `shaper-harfrust`.
+  It is off by default, and no Weavon program uses it. The feature adds
+  `shape_harfrust`, which selects a font for each grapheme cluster, splits
+  the run at each change of font or script, and shapes each part with
+  `harfrust` 0.13.3. No type of `harfrust` is in the public interface.
+- **Why.** `harfrust` is a Rust port of HarfBuzz, so a test can compare it
+  with `hb-shape`. Weavon needs no `unsafe` code to call it. `harfrust`
+  0.13.3 is the last release whose dependencies all have the licence MIT or
+  Apache-2.0.
+- **Licence.** MIT. No code is copied. The licence text is in
+  `third_party/licences/harfrust.txt`.
+- **Consequences.** `tests/harfbuzz_parity.rs` compares the glyphs, the
+  clusters and the distances with `hb-shape` on the fonts of the system.
+  `harfrust` 0.13.3 has these differences from HarfBuzz, and `harfrust`
+  0.16.2 has only the third and the last one:
+  - The current Noto Sans Bengali and Noto Sans Oriya do not build some
+    conjuncts.
+  - A variable font does not use the glyphs that its `GSUB` table selects
+    for the default instance.
+  - A font with the Apple tables `morx` or `kerx` can place glyphs at other
+    positions.
+  - A font with CFF outlines and no `GPOS` table does not move marks to
+    their bases.
+  - A distance of a variable font can differ by one unit.
+
+  `harfrust` 0.13.3 also stores data for each subtable of a font, so
+  `shape_harfrust` returns an error for a font with too many subtables.
+
+  A program must not use the feature by default before these differences
+  are gone or accepted.
