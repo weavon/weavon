@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::cmap::CMap;
 use crate::encoding::{BaseEncoding, glyph_text};
 use crate::error::{Result, skip_damage};
-use crate::object::{Dict, Name, Object};
+use crate::object::{Dict, Object};
 use crate::overlay::Overlay;
 use crate::sort::insert_all;
 
@@ -41,10 +41,10 @@ impl StandardFont {
 
     pub(crate) fn dict(self) -> Dict {
         let mut dict = Dict::new();
-        dict.insert("Type", Object::Name(Name::from("Font")));
-        dict.insert("Subtype", Object::Name(Name::from("Type1")));
-        dict.insert("BaseFont", Object::Name(Name::from(self.base_name())));
-        dict.insert("Encoding", Object::Name(Name::from("WinAnsiEncoding")));
+        dict.insert_name("Type", "Font");
+        dict.insert_name("Subtype", "Type1");
+        dict.insert_name("BaseFont", self.base_name());
+        dict.insert_name("Encoding", "WinAnsiEncoding");
         dict
     }
 

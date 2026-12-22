@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
-use crate::object::{Dict, Indirect, Name, ObjRef, Object};
+use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
 const LINKS: [&str; 6] = ["Parent", "Prev", "Next", "First", "Last", "Count"];
@@ -61,7 +61,7 @@ impl<'a, 's> Outline<'a, 's> {
     pub(crate) fn write(self, copier: &mut Copier<'a, 's>) -> Result<ObjRef> {
         let visible = write_level(copier, &self.top, self.root)?;
         let mut root = Dict::new();
-        root.insert("Type", Object::Name(Name::from("Outlines")));
+        root.insert_name("Type", "Outlines");
         if let (Some(first), Some(last)) = (self.top.first(), self.top.last()) {
             root.insert("First", Object::Ref(first.to));
             root.insert("Last", Object::Ref(last.to));

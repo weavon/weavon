@@ -240,27 +240,22 @@ fn open_element<'t>(
                 .push(value.as_str().into());
             prefixes.push(prefix);
         }
-        attributes.push((attribute.name, prefix, value, place, raw_len));
+        attributes.push(Attribute {
+            name: QName {
+                namespace: prefix.map_or("", |_| XMLNS).into(),
+                local: prefix.unwrap_or(attribute.name).to_owned(),
+            },
+            value,
+            place,
+            raw_len,
+        });
     }
     let name = namespaces.qname(tag, false)?;
-    let attributes = attributes
-        .into_iter()
-        .map(|(name, prefix, value, place, raw_len)| {
-            let name = match prefix {
-                Some(prefix) => QName {
-                    namespace: XMLNS.into(),
-                    local: prefix.to_owned(),
-                },
-                None => namespaces.qname(name, true)?,
-            };
-            Ok(Attribute {
-                name,
-                value,
-                place,
-                raw_len,
-            })
-        })
-        .collect::<Result<_>>()?;
+    for Attribute { name, .. } in &mut attributes {
+        if name.namespace.is_empty() {
+            *name = namespaces.qname(&name.local, true)?;
+        }
+    }
     visit(Event::Open(&name, attributes, place));
     Ok(Element { tag, prefixes })
 }

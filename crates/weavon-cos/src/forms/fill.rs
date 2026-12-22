@@ -217,9 +217,7 @@ fn fill_field(
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(true)) => {
             let mut states = BTreeSet::new();
             for &widget in &field.widgets {
-                let dict = overlay
-                    .dict(Some(&Object::Ref(widget)))?
-                    .unwrap_or_default();
+                let dict = overlay.dict_at(widget)?;
                 states.insert(on_state(overlay, &dict)?.unwrap_or_else(|| "Yes".to_owned()));
             }
             match states.len() {
@@ -274,9 +272,7 @@ fn set_state(
     }
     let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
-        let dict = overlay
-            .dict(Some(&Object::Ref(widget)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(widget)?;
         let own = match on_state(overlay, &dict)? {
             Some(own) => own,
             None => add_check_appearances(overlay, widget, &dict)?,
@@ -298,7 +294,7 @@ fn set_state(
     for (widget, own, on) in buttons {
         let shown = if on { own } else { "Off".to_owned() };
         update(overlay, widget, |dict| {
-            dict.insert("AS", Object::Name(Name::from(shown.as_str())));
+            dict.insert_name("AS", shown.as_str());
         })?;
     }
     let value = Name::from(state.as_deref().unwrap_or("Off"));
@@ -392,9 +388,7 @@ pub(crate) fn refresh(
     field: &TerminalField,
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
-    let own = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let own = overlay.dict_at(field.r)?;
     let value = overlay
         .object(own.get(b"V"))?
         .or_else(|| field.inherited.get(b"V").cloned());
@@ -455,9 +449,7 @@ fn draw(
                 .filter(|(_, option)| texts.contains(&option.export))
                 .map(|(index, _)| index)
                 .collect();
-            let own = overlay
-                .dict(Some(&Object::Ref(field.r)))?
-                .unwrap_or_default();
+            let own = overlay.dict_at(field.r)?;
             let top = own
                 .get_int(b"TI")
                 .and_then(|top| usize::try_from(top).ok())
@@ -473,9 +465,7 @@ fn draw(
     };
     for &widget in &field.widgets {
         overlay.limits().check()?;
-        let dict = overlay
-            .dict(Some(&Object::Ref(widget)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(widget)?;
         let stream = text_appearance(overlay, tree, field, &dict, &shown, fallback)?;
         let normal = overlay.add(Node::Stream(stream))?;
         let mut appearances = Dict::new();

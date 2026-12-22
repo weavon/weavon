@@ -29,7 +29,7 @@ use crate::forms::FieldTree;
 use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::Limit;
-use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
@@ -655,7 +655,7 @@ impl Run<'_> {
         };
         self.stats.streams += 1;
         let mut dict = without_filters(&stream.dict);
-        dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        dict.insert_name("Filter", "FlateDecode");
         Ok(Some(Stream::owned(dict, flate_encode(&clean)?)))
     }
 
@@ -684,7 +684,7 @@ impl Run<'_> {
                 return Ok(None);
             }
             self.stats.streams += u64::from(clean.is_some());
-            dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+            dict.insert_name("Filter", "FlateDecode");
             let data = flate_encode(&clean.unwrap_or(data))?;
             return Ok(Some(Stream::owned(dict, data)));
         }

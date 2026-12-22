@@ -351,8 +351,8 @@ pub(crate) fn text_appearance(
 
 pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -> Dict {
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("XObject")));
-    dict.insert("Subtype", Object::Name(Name::from("Form")));
+    dict.insert_name("Type", "XObject");
+    dict.insert_name("Subtype", "Form");
     dict.insert("BBox", Object::Array(bbox.to_objects()));
     if let Some(matrix) = matrix {
         dict.insert("Matrix", Object::Array(matrix.to_objects()));

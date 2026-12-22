@@ -149,6 +149,10 @@ impl Dict {
         }
     }
 
+    pub(crate) fn insert_name(&mut self, key: &str, name: &str) {
+        self.insert(key, Object::Name(name.into()));
+    }
+
     /// Removes `key`, and returns its value.
     pub fn remove(&mut self, key: &[u8]) -> Option<Object> {
         let index = self.0.iter().position(|(name, _)| name.as_bytes() == key)?;

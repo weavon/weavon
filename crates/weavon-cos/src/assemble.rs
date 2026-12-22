@@ -11,7 +11,7 @@ use crate::error::{CosError, Result};
 use crate::forms::merge::acro_form;
 use crate::layers::optional_content;
 use crate::limits::CosLimits;
-use crate::object::{Dict, Name, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object};
 use crate::outline::Outline;
 use crate::output::{Layout, Trailer};
 use crate::page_range::{PageRange, PageRangeError};
@@ -180,7 +180,7 @@ fn assemble(
         return Err(CosError::Pages(PageRangeError::Empty));
     }
     let mut catalog_dict = Dict::new();
-    catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
+    catalog_dict.insert_name("Type", "Catalog");
     catalog_dict.insert("Pages", Object::Ref(pages_root));
     let lead = structure::Lead::First;
     structure::assemble(&mut copier, &sources, lead, &mut catalog_dict, limits)?;
@@ -240,7 +240,7 @@ fn write_pages<'a, 's>(
         kids.push(Object::Ref(to));
     }
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("Pages")));
+    dict.insert_name("Type", "Pages");
     dict.insert("Count", Object::Int(kids.len() as i64));
     dict.insert("Kids", Object::Array(kids));
     copier.put(root, &Object::Dict(dict))

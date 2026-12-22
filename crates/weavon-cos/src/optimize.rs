@@ -262,7 +262,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             }
             Owner::Shared(_) => {}
             Owner::Direct(page) => {
-                let mut dict = overlay.dict(Some(&Object::Ref(page)))?.unwrap_or_default();
+                let mut dict = overlay.dict_at(page)?;
                 dict.insert("Resources", Object::Dict(pruned));
                 overlay.set_object(page, Object::Dict(dict));
             }
@@ -510,7 +510,7 @@ fn compress(overlay: &Overlay<'_, '_>, stream: &Stream) -> Result<Option<Stream>
         return Ok(None);
     }
     let mut dict = stream.dict.clone();
-    dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+    dict.insert_name("Filter", "FlateDecode");
     dict.remove(b"DecodeParms");
     Ok(Some(Stream::owned(dict, encoded)))
 }

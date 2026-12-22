@@ -334,7 +334,7 @@ impl Tree {
             let mut elem = node.dict;
             elem.remove(b"P");
             if self.document.is_some() && node.parent == 0 && elem.has_name(b"S", b"Document") {
-                elem.insert("S", Object::Name("Part".into()));
+                elem.insert_name("S", "Part");
             }
             if node.parent == 0
                 && elem.get(b"Lang").is_none()
@@ -365,11 +365,11 @@ impl Tree {
 
     fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
         let mut dict = Dict::new();
-        dict.insert("Type", Object::Name("StructTreeRoot".into()));
+        dict.insert_name("Type", "StructTreeRoot");
         if let Some(document) = self.document {
             let mut elem = Dict::new();
-            elem.insert("Type", Object::Name("StructElem".into()));
-            elem.insert("S", Object::Name("Document".into()));
+            elem.insert_name("Type", "StructElem");
+            elem.insert_name("S", "Document");
             elem.insert("P", Object::Ref(root));
             elem.insert("K", Object::Array(self.kids));
             copier.put(document, &Object::Dict(elem))?;
@@ -629,7 +629,7 @@ fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
         Object::Dict(content) => content,
         mcid => {
             let mut content = Dict::new();
-            content.insert("Type", Object::Name("MCR".into()));
+            content.insert_name("Type", "MCR");
             content.insert("Pg", page);
             content.insert("MCID", mcid);
             content

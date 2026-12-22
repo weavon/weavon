@@ -148,6 +148,11 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    /// Returns the dictionary of `r`, or an empty one when `r` has none.
+    pub(crate) fn dict_at(&self, r: ObjRef) -> Result<Dict> {
+        Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
+    }
+
     pub(crate) fn array(&self, value: Option<&Object>) -> Result<Option<Vec<Object>>> {
         Ok(match self.object(value)? {
             Some(Object::Array(items)) => Some(items),

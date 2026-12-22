@@ -52,6 +52,7 @@ pub fn merge_tags<'s>(
     let catalog = copier.reserve()?;
     let pages_root = copier.reserve()?;
     let main = Source::plain(sources.before.len(), pdf);
+    copier.lend_from(main);
     let mut pages: Vec<NewPage<'_, '_, '_>> = Vec::with_capacity(tree.pages.len());
     for page in &tree.pages {
         let to = copier.reserve()?;
@@ -135,7 +136,7 @@ fn adopt<'a, 's>(
     let is_tagged = source.doc.catalog()?.get(b"StructTreeRoot").is_some();
     for (page, &(main, copy, _)) in copies().filter(|_| is_tagged) {
         let form = content_form((source.doc, page), (main.doc, copy), form_name)?;
-        copier.stand_in(source, page.r, main, form.unwrap_or(copy.r));
+        copier.stand_in(source, page.r, form.unwrap_or(copy.r));
         let holder = match form {
             Some(form) => read(main.doc, form)?,
             None => Some(Object::Dict(copy.materialized())),
@@ -206,7 +207,7 @@ fn pair<'a, 's>(
         copier.check()?;
         let next = match next {
             (Object::Ref(from), Object::Ref(to)) => {
-                if copier.has_page(source, from) || !copier.stand_in(source, from, main, to) {
+                if copier.has_page(source, from) || !copier.stand_in(source, from, to) {
                     continue;
                 }
                 match (read(source.doc, from)?, read(main.doc, to)?) {

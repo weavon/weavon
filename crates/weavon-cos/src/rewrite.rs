@@ -56,7 +56,10 @@ pub(crate) struct Copier<'a, 's> {
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     parent_keys: BTreeMap<(usize, ObjRef), (&'static str, i64)>,
     dropped: BTreeSet<(usize, ObjRef)>,
-    stand_ins: BTreeMap<usize, BTreeMap<ObjRef, (Source<'a, 's>, ObjRef)>>,
+    /// The objects of `lender` that take the place of an object of another
+    /// source.
+    stand_ins: BTreeMap<(usize, ObjRef), ObjRef>,
+    lender: Option<Source<'a, 's>>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
     bodies: BTreeMap<u32, Body<'s>>,
@@ -79,6 +82,7 @@ impl<'a, 's> Copier<'a, 's> {
             parent_keys: BTreeMap::new(),
             dropped: BTreeSet::new(),
             stand_ins: BTreeMap::new(),
+            lender: None,
             copied: BTreeMap::new(),
             queue: VecDeque::new(),
             bodies: BTreeMap::new(),
@@ -153,29 +157,28 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
-        match self.stand_ins.get(&source.index) {
-            Some(stand_ins) => !stand_ins.contains_key(&r),
-            None => self.dropped.contains(&(source.index, r)),
+        let key = (source.index, r);
+        match self.lender {
+            Some(lender) if lender.index != source.index => !self.stand_ins.contains_key(&key),
+            _ => self.dropped.contains(&key),
         }
     }
 
-    /// Puts `to` of `other` in the place of `from`, for a source whose pages
-    /// are also in `other`. Returns `false` when `from` already has
-    /// a stand-in.
-    pub(crate) fn stand_in(
-        &mut self,
-        source: Source<'a, 's>,
-        from: ObjRef,
-        other: Source<'a, 's>,
-        to: ObjRef,
-    ) -> bool {
-        match self.stand_ins.entry(source.index).or_default().entry(from) {
-            Entry::Vacant(entry) => {
-                entry.insert((other, to));
-                true
-            }
-            Entry::Occupied(_) => false,
+    /// Makes `source` the source that has a copy of each page of the other
+    /// sources.
+    pub(crate) fn lend_from(&mut self, source: Source<'a, 's>) {
+        self.lender = Some(source);
+    }
+
+    /// Puts `to` of the lender in the place of `from`. Returns `false` when
+    /// `from` already has a stand-in.
+    pub(crate) fn stand_in(&mut self, source: Source<'a, 's>, from: ObjRef, to: ObjRef) -> bool {
+        let key = (source.index, from);
+        if self.stand_ins.contains_key(&key) {
+            return false;
         }
+        self.stand_ins.insert(key, to);
+        true
     }
 
     fn stand_in_of(
@@ -183,7 +186,7 @@ impl<'a, 's> Copier<'a, 's> {
         source: Source<'a, 's>,
         from: ObjRef,
     ) -> Option<(Source<'a, 's>, ObjRef)> {
-        self.stand_ins.get(&source.index)?.get(&from).copied()
+        Some((self.lender?, *self.stand_ins.get(&(source.index, from))?))
     }
 
     /// Returns the stream of the new file that holds the marked content of
@@ -194,9 +197,7 @@ impl<'a, 's> Copier<'a, 's> {
         page: ObjRef,
     ) -> Result<Option<ObjRef>> {
         match self.stand_in_of(source, page) {
-            Some((other, to)) if !self.pages.contains_key(&(other.index, to)) => {
-                self.enqueue(other, to).map(Some)
-            }
+            Some((lender, to)) if !self.has_page(lender, to) => self.enqueue(lender, to).map(Some),
             _ => Ok(None),
         }
     }
@@ -469,8 +470,8 @@ impl<'a, 's> Copier<'a, 's> {
     ) -> Result<Object> {
         let r = self.reserve()?;
         let mut dict = Dict::new();
-        dict.insert("Type", Object::Name("Metadata".into()));
-        dict.insert("Subtype", Object::Name("XML".into()));
+        dict.insert_name("Type", "Metadata");
+        dict.insert_name("Subtype", "XML");
         let body = self.stream_body(source, r, Stream::owned(dict, packet))?;
         self.set_body(r.num, body)?;
         Ok(Object::Ref(r))

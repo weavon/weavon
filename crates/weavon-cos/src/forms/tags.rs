@@ -4,7 +4,7 @@ use crate::error::{CosError, Result};
 use crate::forms::fill::update;
 use crate::forms::{FieldKind, TerminalField};
 use crate::limits::Limit;
-use crate::object::{Dict, Name, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::page_edit::PageEdit;
 use crate::text::text_string;
@@ -21,9 +21,7 @@ pub(crate) struct Tags {
 
 impl Tags {
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<Tags>> {
-        let catalog = overlay
-            .dict(Some(&Object::Ref(overlay.root()?)))?
-            .unwrap_or_default();
+        let catalog = overlay.dict_at(overlay.root()?)?;
         let Some(root) = catalog.get_ref(b"StructTreeRoot") else {
             return Ok(None);
         };
@@ -72,7 +70,7 @@ impl Tags {
                 key
             }
         };
-        let mut owners = match self.parents.remove(&key) {
+        let mut owners = match self.parents.insert(key, Object::Null) {
             Some(Object::Array(owners)) => owners,
             value => overlay.array(value.as_ref())?.unwrap_or_default(),
         };
@@ -80,7 +78,7 @@ impl Tags {
         owners.push(Object::Ref(element));
         self.parents.insert(key, Object::Array(owners));
         let mut content = Dict::new();
-        content.insert("Type", Object::Name(Name::from("MCR")));
+        content.insert_name("Type", "MCR");
         content.insert("Pg", Object::Ref(page.r));
         content.insert("MCID", Object::Int(mcid));
         replace_widget(overlay, element, widget, Some(Object::Dict(content)))?;
@@ -100,9 +98,7 @@ impl Tags {
         if replace_widget(overlay, element, widget, None)? {
             return Ok(());
         }
-        let dict = overlay
-            .dict(Some(&Object::Ref(element)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(element)?;
         let Some(parent) = dict.get_ref(b"P") else {
             return Ok(());
         };
@@ -120,6 +116,7 @@ impl Tags {
             Object::Array(
                 self.parents
                     .into_iter()
+                    .filter(|(_, value)| *value != Object::Null)
                     .flat_map(|(key, value)| [Object::Int(key), value])
                     .collect(),
             ),
@@ -132,9 +129,8 @@ impl Tags {
     }
 
     fn take_element(&mut self, widget: &Dict) -> Option<ObjRef> {
-        self.parents
-            .remove(&widget.get_int(b"StructParent")?)?
-            .as_reference()
+        let owner = self.parents.get_mut(&widget.get_int(b"StructParent")?)?;
+        std::mem::replace(owner, Object::Null).as_reference()
     }
 
     fn add_form(&self, overlay: &mut Overlay<'_, '_>) -> Result<ObjRef> {
@@ -149,8 +145,8 @@ impl Tags {
             parent = top;
         }
         let mut form = Dict::new();
-        form.insert("Type", Object::Name(Name::from("StructElem")));
-        form.insert("S", Object::Name(Name::from("Form")));
+        form.insert_name("Type", "StructElem");
+        form.insert_name("S", "Form");
         form.insert("P", Object::Ref(parent));
         let form = overlay.add(Node::Object(Object::Dict(form)))?;
         let mut kids = kids_of(overlay, parent)?;
@@ -192,9 +188,7 @@ fn read_numbers(
 }
 
 fn kids_of(overlay: &Overlay<'_, '_>, element: ObjRef) -> Result<Vec<Object>> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(element)))?
-        .unwrap_or_default();
+    let dict = overlay.dict_at(element)?;
     Ok(match (overlay.array(dict.get(b"K"))?, dict.get(b"K")) {
         (Some(kids), _) => kids,
         (None, kid) => kid.cloned().into_iter().collect(),
@@ -238,9 +232,7 @@ fn describe(
     widget: &Dict,
     field: &TerminalField,
 ) -> Result<()> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(element)))?
-        .unwrap_or_default();
+    let dict = overlay.dict_at(element)?;
     if !dict.has_name(b"S", b"Form") {
         return Ok(());
     }
@@ -250,22 +242,20 @@ fn describe(
         FieldKind::Radio => "rb",
         FieldKind::Button => "pb",
     };
-    let own = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let own = overlay.dict_at(field.r)?;
     let name = match overlay.object(own.get(b"TU"))? {
         Some(Object::String(name)) => name,
         _ => text_string(&field.name),
     };
     let mut attributes = Dict::new();
-    attributes.insert("O", Object::Name(Name::from("PrintField")));
-    attributes.insert("Role", Object::Name(Name::from(role)));
+    attributes.insert_name("O", "PrintField");
+    attributes.insert_name("Role", role);
     if matches!(field.kind, FieldKind::Checkbox | FieldKind::Radio) {
         let is_on = widget
             .get_name(b"AS")
             .is_some_and(|state| state.as_bytes() != b"Off");
         let state = if is_on { "on" } else { "off" };
-        attributes.insert("checked", Object::Name(Name::from(state)));
+        attributes.insert_name("checked", state);
     }
     attributes.insert("Desc", Object::String(name));
     let mut attributes = Object::Dict(attributes);

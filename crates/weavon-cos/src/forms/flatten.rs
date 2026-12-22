@@ -92,9 +92,7 @@ pub(crate) fn flatten(
 
 fn has_appearances(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<bool> {
     for &widget in &field.widgets {
-        let dict = overlay
-            .dict(Some(&Object::Ref(widget)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(widget)?;
         let normal = overlay
             .dict(dict.get(b"AP"))?
             .and_then(|ap| ap.get(b"N").cloned());
@@ -162,12 +160,8 @@ fn drawing(
         return Ok(None);
     }
     if !stream.dict.has_name(b"Subtype", b"Form") || stream.dict.get(b"Resources").is_none() {
-        stream
-            .dict
-            .insert("Type", Object::Name(Name::from("XObject")));
-        stream
-            .dict
-            .insert("Subtype", Object::Name(Name::from("Form")));
+        stream.dict.insert_name("Type", "XObject");
+        stream.dict.insert_name("Subtype", "Form");
         if stream.dict.get(b"Resources").is_none()
             && let Some(resources) = resources
         {
@@ -228,9 +222,7 @@ pub(crate) fn prune_field_tree(
                 roots.retain(|root| root.as_reference() != Some(current));
                 break;
             };
-            let dict = overlay
-                .dict(Some(&Object::Ref(parent)))?
-                .unwrap_or_default();
+            let dict = overlay.dict_at(parent)?;
             let mut kids = overlay.array(dict.get(b"Kids"))?.unwrap_or_default();
             kids.retain(|kid| kid.as_reference() != Some(current));
             if !kids.is_empty() {

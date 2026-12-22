@@ -116,9 +116,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
         overlay.limits().check()?;
         let mut widgets = Vec::with_capacity(field.widgets.len());
         for &widget in &field.widgets {
-            let dict = overlay
-                .dict(Some(&Object::Ref(widget)))?
-                .unwrap_or_default();
+            let dict = overlay.dict_at(widget)?;
             widgets.push(Widget {
                 page: pages.get(&widget).copied(),
                 rect: overlay
@@ -236,9 +234,7 @@ pub(crate) struct FieldTree {
 
 impl FieldTree {
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<FieldTree>> {
-        let catalog = overlay
-            .dict(Some(&Object::Ref(overlay.root()?)))?
-            .unwrap_or_default();
+        let catalog = overlay.dict_at(overlay.root()?)?;
         let form_ref = catalog.get_ref(b"AcroForm");
         let Some(form) = overlay.dict(catalog.get(b"AcroForm"))? else {
             return Ok(None);
@@ -406,9 +402,7 @@ pub(crate) fn choice_options(
     overlay: &Overlay<'_, '_>,
     field: &TerminalField,
 ) -> Result<Vec<ChoiceOption>> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let dict = overlay.dict_at(field.r)?;
     let items = overlay.array(dict.get(b"Opt"))?.unwrap_or_default();
     let mut options = Vec::with_capacity(items.len());
     for item in &items {
@@ -467,9 +461,7 @@ pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>)
     if tree.is_some_and(|tree| tree.fields.iter().any(TerminalField::signed)) {
         return Ok(true);
     }
-    let catalog = overlay
-        .dict(Some(&Object::Ref(overlay.root()?)))?
-        .unwrap_or_default();
+    let catalog = overlay.dict_at(overlay.root()?)?;
     Ok(overlay
         .dict(catalog.get(b"Perms"))?
         .is_some_and(|perms| !perms.is_empty()))
@@ -481,7 +473,7 @@ pub(crate) fn strip_signatures(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             let mut node = Some(field.r);
             while let Some(r) = node {
                 overlay.limits().check()?;
-                let dict = overlay.dict(Some(&Object::Ref(r)))?.unwrap_or_default();
+                let dict = overlay.dict_at(r)?;
                 if matches!(overlay.object(dict.get(b"V"))?, Some(Object::Dict(_))) {
                     fill::update(overlay, r, |dict| {
                         dict.remove(b"V");

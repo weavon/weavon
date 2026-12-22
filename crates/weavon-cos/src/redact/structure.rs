@@ -45,7 +45,7 @@ impl<T> Pruned<T> {
 
 pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed) -> Result<u64> {
     let root = overlay.root()?;
-    let catalog = overlay.dict(Some(&Object::Ref(root)))?.unwrap_or_default();
+    let catalog = overlay.dict_at(root)?;
     let Some(Object::Ref(tree)) = catalog.get(b"StructTreeRoot").cloned() else {
         return Ok(0);
     };

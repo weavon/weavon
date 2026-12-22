@@ -14,6 +14,7 @@ use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::redact::{RedactStats, image_text, inline_image};
 use crate::serialize::write_dict;
+use crate::sort::insert_all;
 use crate::text;
 
 pub(crate) struct Outcome {
@@ -237,7 +238,7 @@ impl<'p> Redactor<'p> {
                 _ => {}
             }
         }
-        let gone: BTreeSet<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        let gone: BTreeSet<usize> = insert_all(drop.iter().chain(replace.keys()).copied());
         for (&index, mark) in &found.marks {
             let Mark::Marked {
                 glyphs,
@@ -549,7 +550,7 @@ pub(crate) fn encoded(mut dict: Dict, items: &[Item]) -> Result<Stream> {
     for key in [&b"Filter"[..], b"DecodeParms", b"Length", b"DL"] {
         dict.remove(key);
     }
-    dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+    dict.insert_name("Filter", "FlateDecode");
     Ok(Stream::owned(dict, flate_encode(&data)?))
 }
 
