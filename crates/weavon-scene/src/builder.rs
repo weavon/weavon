@@ -6,12 +6,9 @@ use std::mem::size_of;
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::align::{Budget, Edit, SearchLimits, myers};
 use weavon_ast::{Block, Pandoc, Text};
 
-use crate::doc::{
-    Attach, Content, Family, LeafSource, ParaPlace, SceneDoc, SourceNode, Story, StoryKind,
-};
+use crate::doc::{Attach, Content, Family, ParaPlace, SceneDoc, SourceNode, Story, StoryKind};
 use crate::ids::{
     CommentId, DrawingId, FontId, ListDefId, ListId, NodeIx, NoteId, ParaFormatId, ParaId,
     RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId, next_tag,
@@ -20,8 +17,10 @@ use crate::page::{DocDefaults, DocSettings, Section, SectionKind};
 use crate::para::{FontFace, ParaFormat, Paragraph, RunFormat, RunKind};
 use crate::style::{Comment, ListDef, ListInstance, NamedStyle, Note, Revision, Role, StyleBody};
 use crate::table::{Drawing, DrawingContent, Table};
-use crate::tokens::{RunTokenizer, image_key, node_tokens};
 use crate::tree::{self, MetaPath, NodeRef, PandocCell, PathIndex, Slot, TreePath, table_rows};
+
+mod leaves;
+mod section;
 
 /// The result of [`SceneBuilder::finish`].
 #[non_exhaustive]
@@ -112,11 +111,6 @@ impl fmt::Display for SceneError {
 }
 
 impl std::error::Error for SceneError {}
-
-const SOURCE_MAP: SearchLimits = SearchLimits {
-    max_edit_distance: 64,
-    max_work: usize::MAX,
-};
 
 /// Builds a [`SceneDoc`]. Each method that adds an object returns its id.
 /// The builder charges each object to a budget of bytes.
@@ -669,21 +663,6 @@ impl SceneBuilder {
         Ok((id, cells))
     }
 
-    /// Ends a section. It covers the body items since the end of the section
-    /// before.
-    pub fn end_section(&mut self, section: Section) -> Result<SectionId, SceneError> {
-        self.charge(size_of::<Section>() + size_of::<Range<u32>>())?;
-        let id = SectionId {
-            tag: self.tag(),
-            ix: self.doc.sections.len() as u32,
-        };
-        let end = self.doc.stories.at(0).items.len() as u32;
-        self.doc.section_ranges.push(self.section_start..end);
-        self.doc.sections.push(section);
-        self.section_start = end;
-        Ok(id)
-    }
-
     fn check_attach(&mut self, attach: &Attach) -> Result<(), SceneError> {
         match attach {
             Attach::Paras { pieces } => {
@@ -870,82 +849,6 @@ impl SceneBuilder {
         }
         Ok(at)
     }
-
-    fn place_sections(&mut self) {
-        let mut body_section = Vec::with_capacity(self.doc.stories.at(0).items.len());
-        for (s, range) in self.doc.section_ranges.iter().enumerate() {
-            for _ in range.clone() {
-                body_section.push(SectionId {
-                    tag: self.doc.tag,
-                    ix: s as u32,
-                });
-            }
-        }
-        let limit = self.doc.stories.len() + 1;
-        for p in 0..self.doc.paras.len() {
-            let place = self.doc.para_places.copy_at(p);
-            let (mut story, mut index) = (place.story, place.index);
-            let mut section = None;
-            for _ in 0..limit {
-                match self.doc.stories.at(story.index()).kind {
-                    StoryKind::Body => {
-                        section = body_section.get(index as usize).copied();
-                        break;
-                    }
-                    StoryKind::Cell { table, .. } => {
-                        (story, index) = self.doc.table_places.copy_at(table.index());
-                    }
-                    StoryKind::TextBox { drawing } => {
-                        let Some(anchor) = self.doc.drawing_anchor.copy_at(drawing.index()) else {
-                            break;
-                        };
-                        let up = self.doc.para_places.copy_at(anchor.index());
-                        (story, index) = (up.story, up.index);
-                    }
-                    _ => break,
-                }
-            }
-            self.doc.para_places[p].section = section;
-        }
-    }
-
-    fn leaf_sources(&mut self, nodes: &[tree::TreeNode<'_>]) -> Result<(), SceneError> {
-        for (i, node) in nodes.iter().enumerate() {
-            let Some(Attach::Paras { pieces }) = &self.doc.mirror[i].attach else {
-                continue;
-            };
-            let Some(tokens) = node_tokens(node) else {
-                continue;
-            };
-            let doc = &self.doc;
-            let image = |drawing: DrawingId| match &doc.drawings[drawing.index()].content {
-                DrawingContent::Picture { src } => Some(image_key(src)),
-                _ => None,
-            };
-            let mut runs = RunTokenizer::new(&image);
-            for (k, piece) in pieces.get().iter().enumerate() {
-                if k > 0 {
-                    let prev = pieces.get().at(k - 1);
-                    runs.para_end(prev.para, crate::tokens::RunPos::new(prev.runs.end, 0));
-                }
-                runs.runs(
-                    piece.para,
-                    &doc.paras[piece.para.index()].runs,
-                    piece.runs.clone(),
-                );
-            }
-            let runs = runs.out;
-            let map = source_map(tokens.tokens(), &runs);
-            let bytes = tokens.bytes()
-                + runs.len() * size_of::<crate::tokens::RunToken>()
-                + map.len() * size_of::<Option<u32>>();
-            self.charge(bytes)?;
-            self.doc
-                .leaves
-                .insert(NodeIx(i as u32), LeafSource { tokens, runs, map });
-        }
-        Ok(())
-    }
 }
 
 fn fits(node: &tree::TreeNode<'_>, attach: &Attach) -> bool {
@@ -957,47 +860,4 @@ fn fits(node: &tree::TreeNode<'_>, attach: &Attach) -> bool {
             NodeRef::Block(Block::HorizontalRule | Block::Para(_) | Block::Plain(_))
         ),
     }
-}
-
-pub(crate) fn source_map(
-    tokens: &[crate::tokens::Token],
-    runs: &[crate::tokens::RunToken],
-) -> Vec<Option<u32>> {
-    let (n, m) = (tokens.len(), runs.len());
-    let mut map = vec![None; n];
-    let shorter = n.min(m);
-    let prefix = (0..shorter)
-        .take_while(|&i| runs[i].matches(&tokens[i]))
-        .count();
-    let suffix = (0..shorter - prefix)
-        .take_while(|&i| runs.at(m - 1 - i).matches(tokens.at(n - 1 - i)))
-        .count();
-    for (i, slot) in map.iter_mut().enumerate().take(prefix) {
-        *slot = Some(i as u32);
-    }
-    for i in 0..suffix {
-        *map.at_mut(n - 1 - i) = Some((m - 1 - i) as u32);
-    }
-    let (mid_n, mid_m) = (n - prefix - suffix, m - prefix - suffix);
-    if mid_n == 0 || mid_m == 0 {
-        return map;
-    }
-    let mut yes = || true;
-    let mut budget = Budget::new(usize::MAX, &mut yes);
-    let eq = |i: usize, j: usize| runs.at(prefix + j).matches(tokens.at(prefix + i));
-    if let Some(edits) = myers(mid_n, mid_m, SOURCE_MAP, &mut budget, eq) {
-        let (mut i, mut j) = (prefix, prefix);
-        for edit in edits {
-            match edit {
-                Edit::Same => {
-                    *map.at_mut(i) = Some(j as u32);
-                    i += 1;
-                    j += 1;
-                }
-                Edit::Old => i += 1,
-                Edit::New => j += 1,
-            }
-        }
-    }
-    map
 }
