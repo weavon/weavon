@@ -48,9 +48,35 @@ impl Trace<'_> {
         positioned: Vec<NodeRef<'_>>,
         outer: Option<&str>,
     ) {
-        let pairs = nodes.into_iter().enumerate().rev();
-        for ((index, node), positioned) in pairs.zip(positioned.into_iter().rev()) {
-            self.node(path.child(index as u32), node, positioned, outer);
+        let mut positioned = positioned;
+        for (index, node) in nodes.into_iter().enumerate().rev() {
+            let space = matches!(node, NodeRef::Inline(Inline::Space));
+            while !space && positioned.last().is_some_and(|last| is_space(*last)) {
+                positioned.pop();
+            }
+            let Some(last) = positioned.pop() else { break };
+            let path = path.child(index as u32);
+            let mut start = None;
+            let mut joined = Vec::new();
+            while is_mark(node)
+                && let Some(before) = positioned.pop_if(|before| {
+                    inner(*before).is_some_and(|before| node.kind().matches(before.kind()))
+                })
+            {
+                start = position(before);
+                joined.splice(..0, inner(before).unwrap_or(before).children());
+            }
+            if let (Some(start), Some(end)) = (start, position(last)) {
+                joined.extend(inner(last).unwrap_or(last).children());
+                let start = start.split('-').next().unwrap_or(start);
+                let end = end.rsplit('-').next().unwrap_or(end);
+                if let Some(span) = self.span(&weavon_data::concat3(start, "-", end), node.kind()) {
+                    self.spans.insert(path.clone(), node.kind(), span);
+                }
+                self.children(&path, node.children(), joined, None);
+            } else {
+                self.node(path, node, last, outer);
+            }
         }
     }
 
@@ -101,6 +127,33 @@ impl Trace<'_> {
             .lines
             .get(line.parse::<usize>().ok()?.checked_sub(1)?)?;
         (line + column.parse::<usize>().ok()?).checked_sub(1)
+    }
+}
+
+/// A mark that the reader joins with an equal mark before it.
+fn is_mark(node: NodeRef<'_>) -> bool {
+    matches!(
+        node.kind(),
+        NodeKind::Emph | NodeKind::Strong | NodeKind::Subscript | NodeKind::Superscript
+    )
+}
+
+/// The node in a `Span` that has only a position.
+fn inner(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    match node {
+        NodeRef::Inline(Inline::Span(b)) if b.0.id.is_empty() && b.0.classes.is_empty() => {
+            b.1.first().map(NodeRef::Inline)
+        }
+        _ => None,
+    }
+}
+
+/// A space that only the positioned tree has, before or after a line end.
+fn is_space(node: NodeRef<'_>) -> bool {
+    match node {
+        NodeRef::Inline(Inline::Span(b)) => matches!(b.1.as_slice(), [Inline::Space]),
+        NodeRef::Inline(Inline::Space) => true,
+        _ => false,
     }
 }
 

@@ -1,12 +1,9 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
-use weavon_core::{
-    Result,
-    shared::{emoji_from_alias, stringify},
-};
+use weavon_core::{Result, shared::emoji_from_alias};
 
-use crate::{attrs, depth_error};
+use crate::{attrs, depth_error, heading_text};
 
 pub(crate) const REFERENCE: &str = "\0djot-reference";
 pub(crate) const NOTE: &str = "\0djot-note";
@@ -222,6 +219,17 @@ impl Scan<'_> {
         });
     }
 
+    /// Removes the space at the end of a line.
+    fn trim_space(&mut self) {
+        while self
+            .nodes
+            .last()
+            .is_some_and(|last| matches!(last.node, Inline::Space))
+        {
+            self.nodes.pop();
+        }
+    }
+
     fn finish(&mut self, end: usize) {
         if let Some(node) = self.nodes.last_mut()
             && node.end == usize::MAX
@@ -310,6 +318,9 @@ impl Scan<'_> {
         if c == '\\' && next.is_some_and(|c| matches!(c, ' ' | '\t' | '\n')) {
             let rest = after.trim_start_matches([' ', '\t']);
             if let Some(rest) = rest.strip_prefix('\n') {
+                if self.positions.is_none() {
+                    self.trim_space();
+                }
                 self.emit(Inline::LineBreak, self.cursor);
                 return Some(self.source.len() - rest.len());
             }
@@ -446,7 +457,7 @@ impl Scan<'_> {
         {
             if let Some((_, children)) = self.pop(index) {
                 let key = if key.is_empty() {
-                    stringify(&children)
+                    heading_text(&children)
                 } else {
                     weavon_core::shared::text_from(key)
                 };
@@ -507,7 +518,16 @@ impl Scan<'_> {
         let explicit_end = next == Some('}');
         let close = prev.is_some_and(|c| !c.is_whitespace())
             && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
-        let opening = if explicit_end {
+        let quote = matches!(c, '\'' | '"');
+        let opening = if quote {
+            // A mark that is still open in a quotation keeps the quotation open.
+            let last = self.open.len().checked_sub(1);
+            last.filter(|&i| {
+                let slot = self.open.at(i).slot;
+                slot == marker && (close || explicit_end)
+                    || slot == explicit_slot(marker) && explicit_end
+            })
+        } else if explicit_end {
             self.tops.at(explicit_slot(marker)).or(self.tops[marker])
         } else if close {
             self.tops[marker].filter(|&i| self.open.at(i).start + 1 < pos)
@@ -520,11 +540,16 @@ impl Scan<'_> {
             self.emit(delimited(c, children), opening.start);
             return Ok(Some(pos + if explicit_end { 2 } else { 1 }));
         }
-        let opens = next.is_some_and(|c| !c.is_whitespace())
-            && !(matches!(c, '\'' | '"') && prev.is_some_and(char::is_alphanumeric))
-            && !(c == '\''
-                && matches!(prev, Some('`' | ')' | ']'))
-                && next.is_some_and(char::is_alphanumeric));
+        let opens = match c {
+            '"' => !explicit_end,
+            '\'' => {
+                !explicit_end
+                    && prev.is_none_or(|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{')
+                    })
+            }
+            _ => next.is_some_and(|c| !c.is_whitespace()),
+        };
         if opens && !matches!(c, '+' | '=' | '-') {
             self.push(
                 marker,
@@ -636,8 +661,10 @@ impl Scan<'_> {
         } = at;
         match c {
             ' ' | '\t' => {
+                let plain = self.positions.is_none();
                 if let Some(last) = self.nodes.last_mut()
-                    && matches!(last.node, Inline::Space)
+                    && (matches!(last.node, Inline::Space)
+                        || plain && matches!(last.node, Inline::LineBreak | Inline::SoftBreak))
                 {
                     last.end = usize::MAX;
                 } else {
@@ -650,23 +677,17 @@ impl Scan<'_> {
             }
             '\n' => {
                 if self.positions.is_none() || !prev.is_some_and(|c| matches!(c, ' ' | '\t')) {
-                    while self
-                        .nodes
-                        .last()
-                        .is_some_and(|last| matches!(last.node, Inline::Space))
-                    {
-                        self.nodes.pop();
-                    }
+                    self.trim_space();
                 }
                 self.emit(Inline::SoftBreak, self.cursor);
                 pos + c.len_utf8()
             }
             '\'' => {
                 self.literal("’");
-                pos + c.len_utf8()
+                pos + if after.starts_with('}') { 2 } else { 1 }
             }
             '"' => {
-                self.literal("”");
+                self.literal(if after.starts_with('}') { "”" } else { "“" });
                 pos + c.len_utf8()
             }
             '.' if text.starts_with("...") => {
@@ -921,7 +942,15 @@ fn collect(tokens: Vec<Token>, positions: Option<&Positions<'_>>) -> Vec<Inline>
                     .drain(..)
                     .map(|node| positioned(node, positions, start, end)),
             );
-            out.push(positioned(token.node, positions, token.start, token.end));
+            match (out.last_mut(), token.node) {
+                (Some(Inline::Emph(last)), Inline::Emph(nodes))
+                | (Some(Inline::Strong(last)), Inline::Strong(nodes))
+                | (Some(Inline::Subscript(last)), Inline::Subscript(nodes))
+                | (Some(Inline::Superscript(last)), Inline::Superscript(nodes)) => {
+                    last.extend(nodes);
+                }
+                (_, node) => out.push(positioned(node, positions, token.start, token.end)),
+            }
         }
     }
     out.extend(

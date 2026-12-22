@@ -18,7 +18,7 @@ use weavon_core::{
 use weavon_layout::{self as layout, Doc, Parts, Stream};
 use weavon_templates::Val;
 
-use crate::{depth_error, identifier, size_error};
+use crate::{depth_error, heading_text, identifier, size_error};
 use attributes::{attributes, block_attr, section_attr};
 use notes::Note;
 
@@ -377,7 +377,7 @@ impl<'a> Render<'a> {
         depth: usize,
     ) -> Result<Doc> {
         let mut attr = attr.clone();
-        if attr.id == identifier(&stringify(nodes)) {
+        if attr.id == identifier(&heading_text(nodes)) {
             attr.id.clear();
         }
         let level = usize::try_from(level.max(1)).map_err(|_| size_error())?;

@@ -10,6 +10,9 @@ mod writer;
 
 use std::sync::Arc;
 
+use weavon_ast::walk::walk_inlines_mut;
+use weavon_ast::{Inline, Text};
+use weavon_core::shared::stringify;
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 
 /// Returns the Djot reader for `djot`.
@@ -38,19 +41,38 @@ pub fn writer(format: &str) -> Option<Writer> {
     })
 }
 
-fn identifier(text: &str) -> String {
-    let mut id = String::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = !id.is_empty();
-        } else if c.is_alphanumeric() || matches!(c, '-' | '_') {
-            if space {
-                id.push('-');
-                space = false;
+/// The text of a heading for its identifier and for the references to it.
+fn heading_text(nodes: &[Inline]) -> Text {
+    let mut nodes = nodes.to_vec();
+    walk_inlines_mut(&mut nodes, |node| {
+        let text = match node {
+            Inline::Math(_, text) => weavon_data::concat3("$`", text, "`"),
+            Inline::RawInline(b) if b.0.0 == inlines::NOTE => weavon_data::concat3("[^", &b.1, "]"),
+            Inline::Span(b) if b.0.has_class("symbol") => {
+                weavon_data::concat3(":", &stringify(&b.1), ":")
             }
-            id.push(c);
+            Inline::Span(b) => match b.0.get("data-emoji") {
+                Some(name) => weavon_data::concat3(":", name, ":"),
+                None => return,
+            },
+            _ => return,
+        };
+        *node = Inline::Str(weavon_core::shared::text_owned(text));
+    });
+    stringify(&nodes)
+}
+
+fn identifier(text: &str) -> String {
+    let removed = |c: char| {
+        c.is_whitespace()
+            || c.is_ascii_punctuation() && !matches!(c, '-' | '_' | ':' | ';' | '?' | '\'' | '"')
+    };
+    let mut id = String::new();
+    for part in text.split(removed).filter(|part| !part.is_empty()) {
+        if !id.is_empty() {
+            id.push('-');
         }
+        id.push_str(part);
     }
     if id.is_empty() { "sec".into() } else { id }
 }

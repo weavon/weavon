@@ -1,0 +1,119 @@
+{"format": "djot", "input": "# `a^b`c\n", "blocks": [{"t": "Div", "c": [["a-bc", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Code", "c": [["", [], []], "a^b"]}, {"t": "Str", "c": "c"}]]}]]}]}
+{"format": "djot", "input": "# $`a^b`c\n", "blocks": [{"t": "Div", "c": [["a-b-c", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Math", "c": [{"t": "InlineMath"}, "a^b"]}, {"t": "Str", "c": "c"}]]}]]}]}
+{"format": "djot", "input": "# $$`a`c\n", "blocks": [{"t": "Div", "c": [["a-c", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Math", "c": [{"t": "DisplayMath"}, "a"]}, {"t": "Str", "c": "c"}]]}]]}]}
+{"format": "djot", "input": "# c$`a`\n", "blocks": [{"t": "Div", "c": [["c-a", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "c"}, {"t": "Math", "c": [{"t": "InlineMath"}, "a"]}]]}]]}]}
+{"format": "djot", "input": "# a!b@c#d$e%f^g&h*i(j)k-l_m=n+o\n", "blocks": [{"t": "Div", "c": [["a-b-c-d-e-f-g-h-i-j-k-l_m-n-o", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a!b@c#d$e%f^g&h*i(j)k-l_m=n+o"}]]}]]}]}
+{"format": "djot", "input": "# a,b.c;d:e'f\"g/h?i<j>k|l`m`n\n", "blocks": [{"t": "Div", "c": [["a-b-c;d:e’f“g-h?i-j-k-lmn", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a,b.c;d:e’f“g/h?i<j>k|l"}, {"t": "Code", "c": [["", [], []], "m"]}, {"t": "Str", "c": "n"}]]}]]}]}
+{"format": "djot", "input": "# a -- b...c\n", "blocks": [{"t": "Div", "c": [["a-–-b…c", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": "–"}, {"t": "Space"}, {"t": "Str", "c": "b…c"}]]}]]}]}
+{"format": "djot", "input": "# a[^1]b\n\n[^1]: x\n", "blocks": [{"t": "Div", "c": [["a-1-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "x"}]}]}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# :smile: a\n", "blocks": [{"t": "Div", "c": [[":smile:-a", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Span", "c": [["", ["emoji"], [["data-emoji", "smile"]]], [{"t": "Str", "c": "😄"}]]}, {"t": "Space"}, {"t": "Str", "c": "a"}]]}]]}]}
+{"format": "djot", "input": "# 'a' b\n", "blocks": [{"t": "Div", "c": [["‘a’-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Quoted", "c": [{"t": "SingleQuote"}, [{"t": "Str", "c": "a"}]]}, {"t": "Space"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# \"a\" b\n", "blocks": [{"t": "Div", "c": [["“a”-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Str", "c": "a"}]]}, {"t": "Space"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "a \" b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": "“"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a \"\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": "“"}]}]}
+{"format": "djot", "input": "a\" b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a“"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\"b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a“b"}]}]}
+{"format": "djot", "input": "it's\"q\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "it’s“q"}]}]}
+{"format": "djot", "input": "a \"b\" c\" d\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Str", "c": "b"}]]}, {"t": "Space"}, {"t": "Str", "c": "c“"}, {"t": "Space"}, {"t": "Str", "c": "d"}]}]}
+{"format": "djot", "input": "a\\\n{}  b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\\\n{} {} b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "#\n", "blocks": [{"t": "Div", "c": [["sec", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], []]}]]}]}
+{"format": "djot", "input": "##\n", "blocks": [{"t": "Div", "c": [["sec", ["section"], []], [{"t": "Header", "c": [2, ["", [], []], []]}]]}]}
+{"format": "djot", "input": "{*a*}{*b*}\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "{_a_}{_b_}\n", "blocks": [{"t": "Para", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "*a**b*\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "|a|\n", "blocks": [{"t": "Table", "c": [["", [], []], [null, []], [[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]], [["", [], []], [[["", [], []], []]]], [[["", [], []], 0, [], [[["", [], []], [[["", [], []], {"t": "AlignDefault"}, 1, 1, [{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}]]]]]]], [["", [], []], []]]}]}
+{"format": "djot", "input": "|a|\n|-|\n", "blocks": [{"t": "Table", "c": [["", [], []], [null, []], [[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]], [["", [], []], [[["", [], []], [[["", [], []], {"t": "AlignDefault"}, 1, 1, [{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}]]]]]], [], [["", [], []], []]]}]}
+{"format": "djot", "input": "|\n", "blocks": [{"t": "Table", "c": [["", [], []], [null, []], [], [["", [], []], [[["", [], []], []]]], [], [["", [], []], []]]}]}
+{"format": "djot", "input": "a\" b\"\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Space"}, {"t": "Str", "c": "b"}]]}]}]}
+{"format": "djot", "input": "\" a\"\n", "blocks": [{"t": "Para", "c": [{"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Space"}, {"t": "Str", "c": "a"}]]}]}]}
+{"format": "djot", "input": "\" a \"\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“"}, {"t": "Space"}, {"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": "“"}]}]}
+{"format": "djot", "input": "a\"b\"c\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Str", "c": "b"}]]}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "' a'\n", "blocks": [{"t": "Para", "c": [{"t": "Quoted", "c": [{"t": "SingleQuote"}, [{"t": "Space"}, {"t": "Str", "c": "a"}]]}]}]}
+{"format": "djot", "input": "a'} b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a’"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "*a\" b*\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "a“"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "\"*a\" b*\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“"}, {"t": "Strong", "c": [{"t": "Str", "c": "a“"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "a \"\"b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, []]}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "\"\"\n", "blocks": [{"t": "Para", "c": [{"t": "Quoted", "c": [{"t": "DoubleQuote"}, []]}]}]}
+{"format": "djot", "input": "a \"\" b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, []]}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "''\n", "blocks": [{"t": "Para", "c": [{"t": "Quoted", "c": [{"t": "SingleQuote"}, []]}]}]}
+{"format": "djot", "input": "\"a 'b\" c'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“a"}, {"t": "Space"}, {"t": "Str", "c": "’b“"}, {"t": "Space"}, {"t": "Str", "c": "c’"}]}]}
+{"format": "djot", "input": "“a\"\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“a“"}]}]}
+{"format": "djot", "input": "# :foo: a\n", "blocks": [{"t": "Div", "c": [[":foo:-a", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Span", "c": [["", ["symbol"], []], [{"t": "Str", "c": "foo"}]]}, {"t": "Space"}, {"t": "Str", "c": "a"}]]}]]}]}
+{"format": "djot", "input": "# a[^xy]b\n\n[^xy]: *q* r\n", "blocks": [{"t": "Div", "c": [["a-xy-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "q"}]}, {"t": "Space"}, {"t": "Str", "c": "r"}]}]}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# :+1: a\n", "blocks": [{"t": "Div", "c": [[":-1:-a", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Span", "c": [["", ["emoji"], [["data-emoji", "+1"]]], [{"t": "Str", "c": "👍"}]]}, {"t": "Space"}, {"t": "Str", "c": "a"}]]}]]}]}
+{"format": "djot", "input": "# a <http://x.y>\n", "blocks": [{"t": "Div", "c": [["a-http:-x-y", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Link", "c": [["", ["uri"], []], [{"t": "Str", "c": "http://x.y"}], ["http://x.y", ""]]}]]}]]}]}
+{"format": "djot", "input": "# a $`b`\n\nc [a b][] [a $`b`][]\n", "blocks": [{"t": "Div", "c": [["a-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Math", "c": [{"t": "InlineMath"}, "b"]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}, {"t": "Space"}, {"t": "Link", "c": [["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": "b"}], ["", ""]]}, {"t": "Space"}, {"t": "Link", "c": [["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Math", "c": [{"t": "InlineMath"}, "b"]}], ["#a-b", ""]]}]}]]}]}
+{"format": "djot", "input": "a\\\n{}\t{}  b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "[a\\\n{} b]{.c}\n", "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", ["c"], []], [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]]}]}]}
+{"format": "djot", "input": "~a~~b~\n", "blocks": [{"t": "Para", "c": [{"t": "Subscript", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "^a^{^b^}\n", "blocks": [{"t": "Para", "c": [{"t": "Superscript", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "_a__b_\n", "blocks": [{"t": "Para", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "a"}, {"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "{} a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "{} a\nb\nc\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}, {"t": "SoftBreak"}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "{*a\nb*}\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{*a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b*}"}]}]}
+{"format": "djot", "input": "{a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "{ a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{"}, {"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n{} b\nc\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}, {"t": "SoftBreak"}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "> {} a\n> b\n", "blocks": [{"t": "BlockQuote", "c": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}]}
+{"format": "djot", "input": "- {} a\n  b\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Plain", "c": [{"t": "Str", "c": "b"}]}]]}]}
+{"format": "djot", "input": "{.x} a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "{\"a\nb\"}\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b”}"}]}]}
+{"format": "djot", "input": "{} a\\\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a\\"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": " {} a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n# b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "#"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "#\nb\n", "blocks": [{"t": "Div", "c": [["b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "> #\n", "blocks": [{"t": "BlockQuote", "c": [{"t": "Div", "c": [["sec", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], []]}]]}]}]}
+{"format": "djot", "input": "{ab c}\nd\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{ab"}, {"t": "Space"}, {"t": "Str", "c": "c}"}]}, {"t": "Para", "c": [{"t": "Str", "c": "d"}]}]}
+{"format": "djot", "input": "{a=b} c\nd\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "c"}]}, {"t": "Para", "c": [{"t": "Str", "c": "d"}]}]}
+{"format": "djot", "input": "{*a*}\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "a"}]}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "{*a*} b\nc\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "a"}]}, {"t": "Space"}, {"t": "Str", "c": "b"}]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "{#a\n.b}\nc\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{#a"}]}, {"t": "Para", "c": [{"t": "Str", "c": ".b}"}, {"t": "SoftBreak"}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "{#a\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "{#a"}]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "{} a\n\n{} b\nc\n", "blocks": [{"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "a"}]}, {"t": "Para", "c": [{"t": "Space"}, {"t": "Str", "c": "b"}]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "a\n- b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "-"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n> b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ">"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n```\nb\n```\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Code", "c": [["", [], []], "\nb\n"]}]}]}
+{"format": "djot", "input": "a\n::: x\nb\n:::\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}, {"t": "Space"}, {"t": "Str", "c": "x"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}]}]}
+{"format": "djot", "input": "a\n|b|\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "|b|"}]}]}
+{"format": "djot", "input": "a\n{.x}\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Span", "c": [["", ["x"], [["wrapper", "1"]]], [{"t": "SoftBreak"}]]}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n1. b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "1."}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "a\n: b\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "# a\n- b\n", "blocks": [{"t": "Div", "c": [["a---b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "-"}, {"t": "Space"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# a\n# b\n", "blocks": [{"t": "Div", "c": [["a-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# a\n> b\n", "blocks": [{"t": "Div", "c": [["a-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ">"}, {"t": "Space"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "# a\n```\nb\n```\n", "blocks": [{"t": "Div", "c": [["a-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Code", "c": [["", [], []], "\nb\n"]}]]}]]}]}
+{"format": "djot", "input": "# a\n{.x}\nb\n", "blocks": [{"t": "Div", "c": [["a-b", ["section"], []], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "a"}, {"t": "Span", "c": [["", ["x"], [["wrapper", "1"]]], [{"t": "SoftBreak"}]]}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]]}]]}]}
+{"format": "djot", "input": "- a\n# b\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "#"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]]}]}
+{"format": "djot", "input": "- a\n> b\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ">"}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]]}]}
+{"format": "djot", "input": "- a\n```\nb\n```\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Code", "c": [["", [], []], "\nb\n"]}]}]]}]}
+{"format": "djot", "input": "a\n[b]: c\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "[b]:"}, {"t": "Space"}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": "- *-*\n", "blocks": [{"t": "HorizontalRule"}]}
+{"format": "djot", "input": "--*\n", "blocks": [{"t": "HorizontalRule"}]}
+{"format": "djot", "input": "- a\n\n  > b\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Para", "c": [{"t": "Str", "c": "a"}]}, {"t": "BlockQuote", "c": [{"t": "Para", "c": [{"t": "Str", "c": "b"}]}]}]]}]}
+{"format": "djot", "input": "- - a\n\n- b\n", "blocks": [{"t": "BulletList", "c": [[{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}]]}], [{"t": "Plain", "c": [{"t": "Str", "c": "b"}]}]]}]}
+{"format": "djot", "input": "- a\n\n  - b\n\n- c\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}, {"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "b"}]}]]}], [{"t": "Plain", "c": [{"t": "Str", "c": "c"}]}]]}]}
+{"format": "djot", "input": "- a\n\n  ```\n  x\n  ```\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Para", "c": [{"t": "Str", "c": "a"}]}, {"t": "CodeBlock", "c": [["", [], []], "x\n"]}]]}]}
+{"format": "djot", "input": "*'w'*\n", "blocks": [{"t": "Para", "c": [{"t": "Strong", "c": [{"t": "Str", "c": "’w’"}]}]}]}
+{"format": "djot", "input": "~'w'~\n", "blocks": [{"t": "Para", "c": [{"t": "Subscript", "c": [{"t": "Str", "c": "’w’"}]}]}]}
+{"format": "djot", "input": "-'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "-’w’"}]}]}
+{"format": "djot", "input": ".'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": ".’w’"}]}]}
+{"format": "djot", "input": "“'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“’w’"}]}]}
+{"format": "djot", "input": "[a]{.b}'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", ["b"], []], [{"t": "Str", "c": "a"}]]}, {"t": "Str", "c": "’w’"}]}]}
+{"format": "djot", "input": "a.'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a.’w’"}]}]}
+{"format": "djot", "input": "$'w'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "$’w’"}]}]}
+{"format": "djot", "input": "{\"a \"b\"}\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“a"}, {"t": "Space"}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Str", "c": "b"}]]}]}]}
+{"format": "djot", "input": "{'a 'b'}\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "’a"}, {"t": "Space"}, {"t": "Quoted", "c": [{"t": "SingleQuote"}, [{"t": "Str", "c": "b"}]]}]}]}
+{"format": "djot", "input": "a  \\\nb\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]}]}
+{"format": "djot", "input": "[a \\\nb]{.c}\n", "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", ["c"], []], [{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]]}]}]}
+{"format": "djot", "input": ":   a\n", "blocks": [{"t": "DefinitionList", "c": [[[{"t": "Str", "c": "a"}], [[]]]]}]}
+{"format": "djot", "input": ":  a\n\n  b\n\n  c\n", "blocks": [{"t": "DefinitionList", "c": [[[{"t": "Str", "c": "a"}], [[{"t": "Para", "c": [{"t": "Str", "c": "b"}]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}]}]]]]}]}
+{"format": "djot", "input": "a\\\n{}\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "LineBreak"}]}]}
+{"format": "djot", "input": "'a \"b'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "’a"}, {"t": "Space"}, {"t": "Str", "c": "“b’"}]}]}
+{"format": "djot", "input": "\"a 'b\"\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "“a"}, {"t": "Space"}, {"t": "Str", "c": "’b“"}]}]}
+{"format": "djot", "input": "'a *b'\n", "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "’a"}, {"t": "Space"}, {"t": "Str", "c": "*b’"}]}]}
+{"format": "djot", "input": "::::\na\n:::\nb\n::::\nc\n", "blocks": [{"t": "Div", "c": [["", [], []], [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": ":::\n- a\n  :::\n  b\n:::\nc\n", "blocks": [{"t": "Div", "c": [["", [], []], [{"t": "BulletList", "c": [[{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}]]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "b"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}, {"t": "SoftBreak"}, {"t": "Str", "c": "c"}]}]}
+{"format": "djot", "input": ":::\n::::\na\n:::\nb\n::::\nc\n:::\n", "blocks": [{"t": "Div", "c": [["", [], []], []]}, {"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}, {"t": "SoftBreak"}, {"t": "Str", "c": "::::"}, {"t": "SoftBreak"}, {"t": "Str", "c": "c"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}]}]}
+{"format": "djot", "input": "- a\n\n  :::\n  b\n  :::\n  c\n", "blocks": [{"t": "BulletList", "c": [[{"t": "Para", "c": [{"t": "Str", "c": "a"}]}, {"t": "Div", "c": [["", [], []], [{"t": "Para", "c": [{"t": "Str", "c": "b"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "c"}]}]]}]}
+{"format": "djot", "input": ":::\na\n::: c\nb\n", "blocks": [{"t": "Div", "c": [["", [], []], [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": ":::"}, {"t": "Space"}, {"t": "Str", "c": "c"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]}]]}]}

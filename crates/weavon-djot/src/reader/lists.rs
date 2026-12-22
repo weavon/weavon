@@ -120,6 +120,36 @@ fn roman_value(text: &str) -> Option<i64> {
     (total > 0).then_some(total)
 }
 
+/// Takes the text of a paragraph, also from the `Div` with its position.
+fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
+    match block {
+        Block::Para(text) => Some(std::mem::take(text)),
+        Block::Div(b)
+            if b.0
+                .attributes
+                .iter()
+                .all(|(key, _)| matches!(key.as_str(), "wrapper" | "data-pos"))
+                && b.0.classes.is_empty()
+                && b.0.get("wrapper").is_some() =>
+        {
+            take_paragraph(b.1.first_mut()?)
+        }
+        _ => None,
+    }
+}
+
+/// A blank line after a list or a heading does not make the outer list loose.
+fn takes_blank_line(block: &Block) -> bool {
+    match block {
+        Block::BulletList(_)
+        | Block::OrderedList(..)
+        | Block::DefinitionList(_)
+        | Block::Header(_) => true,
+        Block::Div(b) => b.0.has_class("section") && b.1.last().is_some_and(takes_blank_line),
+        _ => false,
+    }
+}
+
 impl<'s> State<'_, 's> {
     pub(super) fn list(
         &mut self,
@@ -148,6 +178,9 @@ impl<'s> State<'_, 's> {
             let mut has_definition = false;
             while let Some(next) = lines.get(cursor).copied() {
                 let trimmed = next.trim();
+                if self.closes_div(trimmed.text) {
+                    break;
+                }
                 if trimmed.text.is_empty() {
                     blank = true;
                     body.push(next);
@@ -165,7 +198,7 @@ impl<'s> State<'_, 's> {
                             .saturating_sub(next.column),
                     ));
                     blank = false;
-                } else if !blank && !block_start(trimmed.text) {
+                } else if !blank && list_marker(trimmed.text).is_none() {
                     body.push(trimmed);
                 } else {
                     break;
@@ -176,20 +209,18 @@ impl<'s> State<'_, 's> {
                 line.trim().column == base_column
                     && list_marker(line.trim().text).is_some_and(|m| m.same_list(marker))
             });
-            if blank && another {
-                loose = true;
-            }
+            let separated = blank && another;
+            loose |= separated && marker.kind == ':';
             while body.last().is_some_and(|line| line.text.trim().is_empty()) {
                 body.pop();
             }
             if marker.kind == ':' {
-                let split = body
-                    .iter()
-                    .position(|line| line.text.trim().is_empty())
-                    .unwrap_or(body.len());
-                let term = self.inline_lines(&body[..split], depth + 1)?;
-                let definition = self.blocks(body.get(split..).unwrap_or_default(), depth + 1)?;
-                definitions.push((term, vec![definition]));
+                let mut definition = self.blocks(&body, depth + 1)?;
+                let term = definition.first_mut().and_then(take_paragraph);
+                if term.is_some() {
+                    definition.remove(0);
+                }
+                definitions.push((term.unwrap_or_default(), vec![definition]));
             } else if current.task {
                 if let Some(line) = body.first_mut() {
                     let checked = line.text.starts_with("[x]") || line.text.starts_with("[X]");
@@ -213,6 +244,13 @@ impl<'s> State<'_, 's> {
             } else {
                 items.push(self.list_item(&body, depth + 1)?);
             }
+            if let Some(item) = items.last() {
+                loose |= separated && !item.last().is_none_or(takes_blank_line)
+                    || body.iter().any(|line| line.text.trim().is_empty())
+                        && item
+                            .windows(2)
+                            .any(|pair| !pair.iter().any(takes_blank_line));
+            }
         }
         if marker.kind == ':' {
             if !loose {
@@ -224,10 +262,6 @@ impl<'s> State<'_, 's> {
             }
             return Ok((Block::DefinitionList(definitions), cursor));
         }
-        loose |= items.iter().any(|item| {
-            item.windows(2)
-                .any(|pair| matches!(pair, [Block::Para(_), Block::Para(_)]))
-        });
         if !loose {
             for item in &mut items {
                 make_plain(item);
@@ -254,6 +288,11 @@ impl<'s> State<'_, 's> {
                     .iter()
                     .position(|line| line.text.trim().is_empty())
                     .map_or(lines.len(), |offset| start + offset);
+                let stop = if self.one_line(first.text) {
+                    start + 1
+                } else {
+                    stop
+                };
                 for line in lines.get_mut(start..stop).unwrap_or_default() {
                     *line = line.trim();
                 }

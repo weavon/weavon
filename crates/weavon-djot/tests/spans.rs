@@ -99,8 +99,8 @@ fn lists_and_tables_have_exact_spans() {
         spans("djot", text),
         [
             "/0 BulletList 1:1-6:7 - one\n- *two*\n\n  \t``` x\n  \tcode\n  \t```",
-            "/0/0/0 Plain 1:3-1:6 one",
-            "/0/1/0 Plain 2:3-2:8 *two*",
+            "/0/0/0 Para 1:3-1:6 one",
+            "/0/1/0 Para 2:3-2:8 *two*",
             "/0/1/0/0 Strong 2:3-2:8 *two*",
             "/0/1/1 CodeBlock 4:4-6:7 ``` x\n  \tcode\n  \t```",
             "/1 OrderedList 8:1-9:10 1. a\n   1. _b_",
@@ -127,6 +127,24 @@ fn lists_and_tables_have_exact_spans() {
             "/5/0/1/1 Para 29:3-29:9 _more_",
             "/5/0/1/1/0 Emph 29:3-29:9 _more_",
             "/5/0/3 Link 25:10-25:15 [r][]",
+        ]
+    );
+}
+
+#[test]
+fn joined_marks_and_removed_spaces_keep_exact_spans() {
+    let text = "`a` *b*{*c `d`*}  \\\n{} _e_ [f](g)\n{} ^h^\n";
+    assert_eq!(
+        spans("djot", text),
+        [
+            "/0 Para 1:1-3:7 `a` *b*{*c `d`*}  \\\n{} _e_ [f](g)\n{} ^h^",
+            "/0/0 Code 1:1-1:4 `a`",
+            "/0/2 Strong 1:5-1:17 *b*{*c `d`*}",
+            "/0/2/3 Code 1:12-1:15 `d`",
+            "/0/3 LineBreak 1:19-2:1 \\\n",
+            "/0/4 Emph 2:4-2:7 _e_",
+            "/0/6 Link 2:8-2:14 [f](g)",
+            "/0/8 Superscript 3:4-3:7 ^h^",
         ]
     );
 }

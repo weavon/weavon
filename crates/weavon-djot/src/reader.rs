@@ -7,11 +7,9 @@ use weavon_ast::{
     ListNumberStyle, Pandoc, Row, Table, TableBody, Target,
     walk::{VisitorMut, walk_mut},
 };
-use weavon_core::{
-    Context, Extension, LogMessage, ReaderOptions, SourcePos, Sources, shared::stringify,
-};
+use weavon_core::{Context, Extension, LogMessage, ReaderOptions, SourcePos, Sources};
 
-use crate::{attrs, depth_error, identifier, inlines, size_error};
+use crate::{attrs, depth_error, heading_text, identifier, inlines, size_error};
 
 mod lists;
 mod references;
@@ -67,6 +65,8 @@ struct State<'a, 's> {
     notes: Vec<(String, Vec<Line<'s>>)>,
     budget: usize,
     table_cells: usize,
+    /// The width of the fence of the innermost open `Div`.
+    div: Option<usize>,
 }
 
 pub(crate) fn read(
@@ -140,6 +140,7 @@ fn parse(
         headings: HashMap::new(),
         references: Vec::new(),
         notes: Vec::new(),
+        div: None,
     };
     let mut blocks = state.blocks(&lines, 0)?;
     state.resolve(&mut blocks, 0)?;
@@ -196,6 +197,7 @@ impl<'s> State<'_, 's> {
 
     fn blocks(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
+        let outer_div = self.div;
         let mut frames = vec![Frame {
             depth,
             ..Frame::default()
@@ -285,6 +287,7 @@ impl<'s> State<'_, 's> {
                 }
                 continue;
             }
+            self.div = frame.div.as_ref().map(|(width, ..)| *width);
             let (node, next) = self.one(
                 lines,
                 cursor,
@@ -295,7 +298,7 @@ impl<'s> State<'_, 's> {
             if let (Block::Header(b), Some(attr)) = (&node.block, node.heading) {
                 let (level, _, title) = &**b;
                 let level = *level;
-                let text = stringify(title);
+                let text = heading_text(title);
                 self.close_sections(&mut frame.sections, &mut frame.blocks, level)?;
                 self.check_depth(frame.depth + frame.sections.len() + 1)?;
                 frame.sections.push(Section {
@@ -318,6 +321,7 @@ impl<'s> State<'_, 's> {
             return Ok(Vec::new());
         };
         self.close_sections(&mut root.sections, &mut root.blocks, 0)?;
+        self.div = outer_div;
         Ok(root.blocks)
     }
 
@@ -436,12 +440,17 @@ impl<'s> State<'_, 's> {
             }
         } else if let Some((level, text)) = headline(line.text) {
             let mut parts = vec![line.tail(line.text.len() - text.len())];
+            parts.retain(|line| !line.text.is_empty());
             while let Some(next) = lines.get(cursor).copied() {
                 let next = next.trim();
-                if next.text.is_empty() || block_start(next.text) {
+                if next.text.is_empty() || self.closes_div(next.text) {
                     break;
                 }
-                parts.push(next);
+                parts.push(
+                    next.tail(
+                        headline(next.text).map_or(0, |(_, text)| next.text.len() - text.len()),
+                    ),
+                );
                 cursor += 1;
             }
             heading = Some(std::mem::take(&mut attr));
@@ -509,7 +518,7 @@ impl<'s> State<'_, 's> {
             let mut parts = vec![line];
             while let Some(next) = lines.get(cursor).copied() {
                 let next = next.trim();
-                if next.text.is_empty() || (block_start(next.text) && !horizontal(next.text)) {
+                if next.text.is_empty() || self.one_line(line.text) || self.closes_div(next.text) {
                     break;
                 }
                 parts.push(next);
@@ -544,6 +553,19 @@ impl<'s> State<'_, 's> {
             },
             cursor,
         ))
+    }
+
+    /// Tells if a line is the end of the innermost open `Div`.
+    fn closes_div(&self, text: &str) -> bool {
+        self.div.is_some_and(|open| {
+            fence(text, ':').is_some_and(|(width, name)| width >= open && name.is_empty())
+        })
+    }
+
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ends a paragraph
+    /// that starts with a brace at the end of its first line.
+    fn one_line(&self, text: &str) -> bool {
+        text.starts_with('{') && self.context.compat_mode().is_compat()
     }
 
     fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {
@@ -649,7 +671,8 @@ fn set_pos(attr: &mut Attr, first: (usize, usize), last: (usize, usize)) {
 
 fn headline(text: &str) -> Option<(i64, &str)> {
     let count = text.bytes().take_while(|b| *b == b'#').count();
-    if count > 0 && weavon_core::shared::str_from(text, count).starts_with(char::is_whitespace) {
+    let rest = weavon_core::shared::str_from(text, count);
+    if count > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)) {
         Some((
             count as i64,
             weavon_core::shared::str_from(text, count).trim_start(),
@@ -665,12 +688,9 @@ fn fence(text: &str, marker: char) -> Option<(usize, &str)> {
 }
 
 fn horizontal(text: &str) -> bool {
-    let Some(marker @ ('*' | '-')) = text.chars().next() else {
-        return false;
-    };
     let mut count = 0;
     for c in text.chars() {
-        if c == marker {
+        if matches!(c, '*' | '-') {
             count += 1;
         } else if !c.is_whitespace() {
             return false;
