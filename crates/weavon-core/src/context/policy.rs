@@ -2,6 +2,7 @@
 
 use crate::shared::text_from;
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
@@ -12,10 +13,11 @@ use crate::byte_source::ByteSource;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
 
-use super::files::{is_plain_file_name, is_windows_device_name};
+use super::files::{is_plain_file_name, is_windows_device_name, too_large};
 use super::{
-    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
-    ProcessRequest, StandardStream, Timestamp,
+    Accounts, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost,
+    Host, NativeHost, PathKind, PathTimes, ProcessOutput, ProcessRequest, ScopedNativeHost,
+    StandardStream, Timestamp,
 };
 
 /// The system access that a [`PolicyHost`] permits.
@@ -130,8 +132,14 @@ impl CapabilityPolicy {
 /// leave a root. A read or a write uses the canonical path of the check,
 /// and a read accepts only a regular file, so that a FIFO or a device
 /// cannot stop a read. After a read, the host checks the canonical path
-/// again and refuses the bytes when it changed. The host cannot prevent
-/// each race in which another process changes a link during the access.
+/// again and refuses the bytes when it changed.
+///
+/// Another process can put a link in the place of a file or a folder during
+/// an access. When the inner host is [`NativeHost`], [`ConfiguredNativeHost`],
+/// [`GuardedNativeHost`] or [`ScopedNativeHost`], a read follows no such link
+/// on Unix, and no such link in the place of the file on other systems. The
+/// host cannot prevent this race for a different inner host or for an access
+/// that is not a read of a file.
 #[derive(Debug)]
 pub struct PolicyHost<H> {
     inner: H,
@@ -213,16 +221,22 @@ impl<H: Host> PolicyHost<H> {
         ensure_regular_dyn(self.inner.as_dyn(), canonical)
     }
 
-    /// Reads a permitted regular file through its canonical path. The
-    /// canonical path must be the same after the read.
+    /// Reads a permitted regular file: with `read_file` from an open file
+    /// when the inner host reads the real file system, or with `read` through
+    /// the canonical path. The canonical path must be the same after the read.
     fn read_checked<T>(
         &mut self,
         path: &str,
+        read_file: impl FnOnce(File) -> io::Result<T>,
         read: impl FnOnce(&mut H, &str) -> io::Result<T>,
     ) -> io::Result<T> {
         let canonical = self.permitted(path, Access::Read)?;
         self.ensure_regular(&canonical)?;
-        let bytes = read(&mut self.inner, &canonical)?;
+        let bytes = if reads_real_files::<H>() {
+            read_file(open_permitted(&self.read_roots, &canonical)?)?
+        } else {
+            read(&mut self.inner, &canonical)?
+        };
         match self.permitted(path, Access::Read) {
             Ok(again) if again == canonical => Ok(bytes),
             _ => Err(denied(path, "read of a changed path")),
@@ -250,6 +264,97 @@ impl<H: Host> PolicyHost<H> {
     fn ensure_writable_regular(&mut self, path: &str) -> io::Result<()> {
         ensure_writable_regular_dyn(self.inner.as_dyn(), path)
     }
+}
+
+/// Tells whether `H` reads the real file system with no layer of its own. A
+/// host that wraps another one can record or replace the bytes, so a read
+/// must go through it.
+fn reads_real_files<H>() -> bool {
+    use std::any::type_name;
+    [
+        type_name::<NativeHost>(),
+        type_name::<ConfiguredNativeHost>(),
+        type_name::<GuardedNativeHost>(),
+        type_name::<ScopedNativeHost>(),
+    ]
+    .contains(&type_name::<H>())
+}
+
+/// Opens the regular file at the canonical path of a check. A link that
+/// took the place of the file after the check gives an error. On Unix, a link
+/// in the place of a folder below the root also gives an error.
+#[inline(never)]
+fn open_permitted(roots: &[PathBuf], canonical: &str) -> io::Result<File> {
+    let path = Path::new(canonical);
+    let file = super::open_regular_nofollow(path)?;
+    #[cfg(unix)]
+    {
+        let below_root = roots
+            .iter()
+            .find_map(|root| Some((root.as_path(), path.strip_prefix(root).ok()?)));
+        if let Some((root, below)) = below_root
+            && !is_file_below(&file, root, below)?
+        {
+            return Err(denied(canonical, "read of a changed path"));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = roots;
+    Ok(file)
+}
+
+/// Tells whether `file` is the file at the path `below` in the folder
+/// `root`. The walk opens each folder in the folder before it and follows no
+/// link, so a swap of a folder cannot lead it out of the root.
+#[cfg(unix)]
+fn is_file_below(file: &File, root: &Path, below: &Path) -> io::Result<bool> {
+    use nix::fcntl::{AtFlags, OFlag, open, openat};
+    use nix::sys::stat::{Mode, fstat, fstatat};
+    // These flags need only the permission to search a folder, not to list it.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const SEARCH: OFlag = OFlag::O_PATH;
+    #[cfg(target_vendor = "apple")]
+    const SEARCH: OFlag = OFlag::O_SEARCH;
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    const SEARCH: OFlag = OFlag::O_RDONLY;
+    let flags = SEARCH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let (Some(folders), Some(name)) = (below.parent(), below.file_name()) else {
+        return Ok(true);
+    };
+    let mut folder = open(root, flags, Mode::empty())?;
+    for part in folders {
+        folder = openat(&folder, part, flags, Mode::empty())?;
+    }
+    let found = fstatat(&folder, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+    let opened = fstat(file)?;
+    Ok((found.st_dev, found.st_ino) == (opened.st_dev, opened.st_ino))
+}
+
+fn read_open_file(file: File, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let limit = max_bytes.map_or(u64::MAX, |max| (max as u64).saturating_add(1));
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    match max_bytes {
+        Some(max) if bytes.len() > max => Err(too_large(max)),
+        _ => Ok(bytes),
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn open_file_source(file: File, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+    let source = super::FileByteSource::from_file(file)?;
+    if source.len() > max_bytes {
+        return Err(too_large(max_bytes));
+    }
+    Ok(Box::new(source))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_file_source(file: File, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    let bytes = read_open_file(file, Some(limit))?;
+    Ok(Box::new(crate::byte_source::SliceSource(bytes)))
 }
 
 #[inline(never)]
@@ -507,33 +612,35 @@ impl<H: Host> Host for PolicyHost<H> {
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, None)
-        })
+        self.read_regular_file(path, None)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, Some(max_bytes))
-        })
+        self.read_regular_file(path, Some(max_bytes))
     }
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| read_open_file(file, max_bytes),
+            |inner, canonical| inner.read_regular_file(canonical, max_bytes),
+        )
     }
 
     fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.open_regular_file(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| open_file_source(file, max_bytes),
+            |inner, canonical| inner.open_regular_file(canonical, max_bytes),
+        )
     }
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_font(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| read_open_file(file, Some(max_bytes)),
+            |inner, canonical| inner.read_font(canonical, max_bytes),
+        )
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
@@ -1033,6 +1140,23 @@ mod tests {
         assert!(results.iter().all(|counts| counts[0] > 0), "{results:?}");
         assert!(results.iter().all(|counts| counts[1] == 0), "{results:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_passes_a_folder_that_only_permits_a_search() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("search");
+        let folder = root.join("sub");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.md"), "a").unwrap();
+        let mode = |mode| std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode));
+        mode(0o111).unwrap();
+        let policy = CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let read = PolicyHost::new(NativeHost, policy).read_file(&text(&folder.join("a.md")));
+        mode(0o755).unwrap();
+        assert_eq!(read.unwrap(), b"a");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
