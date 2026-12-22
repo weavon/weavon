@@ -3,10 +3,10 @@
   "schema": 1,
   "weavonVersion": "0.3.2",
   "pandocVersion": "3.14",
-  "siteCommit": "0ce1977",
+  "siteCommit": "41bbdc4",
   "measuredRelease": "v0.3.2",
   "measuredDate": "2026-12-21",
-  "generatedDate": "2026-12-13",
+  "generatedDate": "2026-12-22",
   "sources": [
     "spec/capabilities.json",
     "spec/baseline.json",

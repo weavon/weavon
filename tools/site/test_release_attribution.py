@@ -41,9 +41,9 @@ FIGURE = re.compile(
             re.escape(f"{_BYTES / 1e6:.2f} MB"),
             re.escape(f"{_BYTES / 2**20:.2f} MiB"),
             re.escape(f"{_BYTES:,}"),
-            rf"\b{re.escape(D.ratio_num(_SPEED['speedGeomean']))}\s*[x×]",
+            rf"\b{re.escape(D.ratio_num(_SPEED['speedGeomean']))}\s*[x×](?!\w)",
             rf"\b(?:{_MIN})\s*[x×]?\s*to\s*(?:{_MAX})\b",
-            rf"\b(?:{_MAX})\s*[x×]",
+            rf"\b(?:{_MAX})\s*[x×](?!\w)",
             *(rf"(?<![\d.,]){re.escape(figure)}" for figure in sorted(measured_figures())),
         ]
     )
@@ -188,6 +188,13 @@ def live_claims() -> dict[str, list[str]]:
 
 
 class ReleaseAttributionTest(unittest.TestCase):
+    def test_a_ratio_is_not_a_count_before_a_format_name(self) -> None:
+        for ratio in (D.ratio_num(_SPEED["speedGeomean"]), D.ratio_num(_SPEED["speedMax"])):
+            with self.subTest(ratio=ratio):
+                self.assertIsNone(FIGURE.search(f"read {ratio} of {ratio} xlsx"))
+                for claim in (f"{ratio}x faster", f"{ratio} x", f"{ratio}×"):
+                    self.assertIsNotNone(FIGURE.search(claim))
+
     def test_size_and_speed_name_the_measured_release(self) -> None:
         for name, units in claims().items():
             for unit in units:

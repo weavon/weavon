@@ -1,0 +1,4937 @@
+{
+  "schema_version": 2,
+  "kind": "weavon-benchmark-result",
+  "measured_utc": "2026-12-22T03:33:38Z",
+  "platform_id": "macos-arm64",
+  "weavon": {
+    "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+    "commit": "41bbdc4b3bd28f93251314496dbd6c2b802cecfb",
+    "short_commit": "41bbdc4",
+    "dirty": false,
+    "profile": "dist",
+    "binary_bytes": 11359856,
+    "binary_sha256": "3ef4b01155ffe8dd0c109bb172e504ba50af56ae1c85fa51ed67fee8f65422fe",
+    "shared_libs": [
+      "/usr/lib/libSystem.B.dylib"
+    ]
+  },
+  "machine": {
+    "os": "Darwin 24.6.0",
+    "os_family": "macos",
+    "arch": "arm64",
+    "platform": "macOS-15.8.3-arm64-arm-64bit-Mach-O",
+    "cpu_model": "Apple M1 (Virtual)",
+    "core_count": 3,
+    "memory_bytes": 7516192768,
+    "python": "3.13.17",
+    "load_avg_start": [
+      7.458,
+      16.676,
+      14.492
+    ],
+    "hardware_model": "VirtualMac2,1",
+    "perflevels": [
+      {
+        "name": "Standard",
+        "cores": 3
+      }
+    ],
+    "ci_runner": "macos15",
+    "load_avg_end": [
+      1.525,
+      6.256,
+      10.146
+    ]
+  },
+  "tools": {
+    "weavon": {
+      "name": "weavon",
+      "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+      "version_lines": [
+        "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "Features: +server +lua +pdf-edit +office-edit +index"
+      ],
+      "binary_bytes": 11359856,
+      "sha256": "3ef4b01155ffe8dd0c109bb172e504ba50af56ae1c85fa51ed67fee8f65422fe",
+      "shared_libs": [
+        "/usr/lib/libSystem.B.dylib"
+      ]
+    },
+    "pandoc": {
+      "name": "pandoc",
+      "version": "pandoc 3.14",
+      "version_lines": [
+        "pandoc 3.14",
+        "Features: +server +lua",
+        "Scripting engine: Lua 5.4"
+      ],
+      "binary_bytes": 196964448,
+      "sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98",
+      "shared_libs": [
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libcharset.1.dylib",
+        "/usr/lib/libffi.dylib",
+        "/usr/lib/libiconv.2.dylib"
+      ]
+    },
+    "weavon-embedded": {
+      "name": "weavon-embedded",
+      "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+      "version_lines": [
+        "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "Features: +server +lua +pdf-edit +office-edit +index"
+      ],
+      "binary_bytes": 11359856,
+      "sha256": "3ef4b01155ffe8dd0c109bb172e504ba50af56ae1c85fa51ed67fee8f65422fe",
+      "shared_libs": [
+        "/usr/lib/libSystem.B.dylib"
+      ],
+      "input_kind": "markdown",
+      "external_engines": 0
+    },
+    "typst": {
+      "name": "typst",
+      "version": "typst 0.15.1 (9dfd3a08)",
+      "version_lines": [
+        "typst 0.15.1 (9dfd3a08)"
+      ],
+      "binary_bytes": 45029488,
+      "sha256": "7c4a136b377f3689400afe37b4f0fe3528d50faaa55cbb1106ac8a128f86ba1a",
+      "shared_libs": [
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libiconv.2.dylib"
+      ],
+      "input_kind": "typst",
+      "external_engines": 0
+    },
+    "pandoc-typst": {
+      "name": "pandoc-typst",
+      "version": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
+      "version_lines": [
+        "pandoc 3.14",
+        "typst 0.15.1 (9dfd3a08)"
+      ],
+      "binary_bytes": 241993936,
+      "sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98",
+      "engine_sha256": "7c4a136b377f3689400afe37b4f0fe3528d50faaa55cbb1106ac8a128f86ba1a",
+      "shared_libs": [
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libcharset.1.dylib",
+        "/usr/lib/libffi.dylib",
+        "/usr/lib/libiconv.2.dylib"
+      ],
+      "input_kind": "markdown",
+      "external_engines": 1
+    },
+    "tectonic": {
+      "name": "tectonic",
+      "version": "Tectonic 0.17.0",
+      "version_lines": [
+        "Tectonic 0.17.0"
+      ],
+      "binary_bytes": 53998928,
+      "sha256": "b52b5a730e2b0b33087304f7720f649603953f270a6b1c88bb031e1ae01f7f9c",
+      "shared_libs": [
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libiconv.2.dylib"
+      ],
+      "input_kind": "latex",
+      "external_engines": 1
+    },
+    "pandoc-tectonic": {
+      "name": "pandoc-tectonic",
+      "version": "pandoc 3.14 + Tectonic 0.17.0",
+      "version_lines": [
+        "pandoc 3.14",
+        "Tectonic 0.17.0"
+      ],
+      "binary_bytes": 250963376,
+      "sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98",
+      "engine_sha256": "b52b5a730e2b0b33087304f7720f649603953f270a6b1c88bb031e1ae01f7f9c",
+      "shared_libs": [
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+        "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libcharset.1.dylib",
+        "/usr/lib/libffi.dylib",
+        "/usr/lib/libiconv.2.dylib"
+      ],
+      "input_kind": "markdown",
+      "external_engines": 2
+    },
+    "node": {
+      "name": "node",
+      "version": "v22.14.0",
+      "version_lines": [
+        "v22.14.0"
+      ],
+      "binary_bytes": 108619024,
+      "sha256": "e2d4915d03eda6a2f00a09920e7eeb7a04ad123f9aaad61b1481179fe1bf50e0",
+      "shared_libs": [
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib"
+      ]
+    }
+  },
+  "settings": {
+    "suites": [
+      "cold-start",
+      "conversion",
+      "pdf",
+      "release-assets",
+      "wasm"
+    ],
+    "conversion_runs": 15,
+    "conversion_warmup": 2,
+    "pdf_runs": 11,
+    "pdf_warmup": 2,
+    "wasm_runs": 20,
+    "wasm_warmup": 3,
+    "interleaved": true,
+    "timeout_seconds": 120.0,
+    "expect_equal": true,
+    "command": "python3 tools/bench/suite.py --suites cold-start,conversion,pdf,release-assets,wasm"
+  },
+  "workloads": [
+    {
+      "id": "cold-start",
+      "suite": "cold-start",
+      "label": "Cold start (--version)",
+      "interleaved": true,
+      "input": null,
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--version"
+          ],
+          "input": null,
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            4.9374,
+            5.7536,
+            3.8142,
+            4.9794,
+            7.0045,
+            6.6441,
+            3.3437,
+            3.3016,
+            2.9306,
+            3.2398,
+            2.806,
+            3.3273,
+            2.6645,
+            3.5465,
+            3.364
+          ],
+          "median_ms": 3.364,
+          "spread_ms": {
+            "min": 2.6645,
+            "p25": 3.2707,
+            "p75": 4.9584,
+            "p95": 6.7522,
+            "max": 7.0045,
+            "iqr": 1.6877
+          },
+          "peak_memory_bytes": 2637824,
+          "peak_memory_mib": 2.52,
+          "peak_memory_max_bytes": 2637824,
+          "peak_memory_samples_bytes": [
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824
+          ],
+          "cpu_samples_ms": [
+            3.427,
+            5.145,
+            3.327,
+            4.347,
+            6.169,
+            5.354,
+            2.802,
+            2.751,
+            2.532,
+            2.729,
+            2.406,
+            2.739,
+            2.286,
+            2.912,
+            2.828
+          ],
+          "cpu_median_ms": 2.828,
+          "cpu_spread_ms": {
+            "min": 2.286,
+            "p25": 2.734,
+            "p75": 3.887,
+            "p95": 5.5985,
+            "max": 6.169,
+            "iqr": 1.153
+          },
+          "output_bytes": 340,
+          "output_sha256": "2dc0bc63f4ed1cfe1490505567e825efb1f0674e02b23cc4f15832ca0db882e3",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "--version"
+          ],
+          "input": null,
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            116.7767,
+            117.5488,
+            87.917,
+            36.3093,
+            95.7866,
+            33.2623,
+            114.2272,
+            55.206,
+            39.5565,
+            31.0818,
+            75.4383,
+            101.1497,
+            55.1478,
+            53.7083,
+            49.4445
+          ],
+          "median_ms": 55.206,
+          "spread_ms": {
+            "min": 31.0818,
+            "p25": 44.5005,
+            "p75": 98.4682,
+            "p95": 117.0083,
+            "max": 117.5488,
+            "iqr": 53.9677
+          },
+          "peak_memory_bytes": 35831808,
+          "peak_memory_mib": 34.17,
+          "peak_memory_max_bytes": 35897344,
+          "peak_memory_samples_bytes": [
+            35831808,
+            35831808,
+            35831808,
+            35831808,
+            35897344,
+            35831808,
+            35831808,
+            35651584,
+            35651584,
+            35831808,
+            35831808,
+            35831808,
+            35651584,
+            35651584,
+            35651584
+          ],
+          "cpu_samples_ms": [
+            29.861,
+            28.907,
+            26.335,
+            26.377,
+            28.288,
+            22.096,
+            21.644,
+            24.383,
+            23.03,
+            18.597,
+            22.598,
+            18.906,
+            22.36,
+            22.014,
+            20.456
+          ],
+          "cpu_median_ms": 22.598,
+          "cpu_spread_ms": {
+            "min": 18.597,
+            "p25": 21.829,
+            "p75": 26.356,
+            "p95": 29.1932,
+            "max": 29.861,
+            "iqr": 4.527
+          },
+          "output_bytes": 332,
+          "output_sha256": "a3dd6f4aa07a2b7b63dd862ade398770c628af75836036390a46e46b2bb6609f",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 16.411,
+        "ratio_median": 0.06094,
+        "paired_ratio_median": 0.0598,
+        "paired_ratio_spread": {
+          "min": 0.0293,
+          "p25": 0.0428,
+          "p75": 0.0736,
+          "p95": 0.1559,
+          "max": 0.1997,
+          "iqr": 0.0307
+        },
+        "rss_ratio": 13.584,
+        "output_equal": null
+      }
+    },
+    {
+      "id": "cm-json",
+      "suite": "conversion",
+      "label": "CommonMark to JSON",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.md",
+        "bytes": 1068682,
+        "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "commonmark",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            28.352,
+            36.2498,
+            29.4159,
+            21.4087,
+            21.4942,
+            23.3591,
+            24.1415,
+            22.7192,
+            23.5438,
+            27.5481,
+            26.0835,
+            30.0901,
+            29.0056,
+            23.9745,
+            24.4535
+          ],
+          "median_ms": 24.4535,
+          "spread_ms": {
+            "min": 21.4087,
+            "p25": 23.4515,
+            "p75": 28.6788,
+            "p95": 31.938,
+            "max": 36.2498,
+            "iqr": 5.2274
+          },
+          "peak_memory_bytes": 26853376,
+          "peak_memory_mib": 25.61,
+          "peak_memory_max_bytes": 27377664,
+          "peak_memory_samples_bytes": [
+            26853376,
+            26853376,
+            26853376,
+            26853376,
+            27099136,
+            27066368,
+            26853376,
+            26853376,
+            27115520,
+            27230208,
+            26853376,
+            26853376,
+            26853376,
+            27377664,
+            26853376
+          ],
+          "cpu_samples_ms": [
+            27.428,
+            35.233,
+            28.034,
+            20.578,
+            20.53,
+            22.43,
+            23.336,
+            21.911,
+            22.609,
+            26.517,
+            25.325,
+            29.085,
+            28.026,
+            22.957,
+            23.668
+          ],
+          "cpu_median_ms": 23.668,
+          "cpu_spread_ms": {
+            "min": 20.53,
+            "p25": 22.5195,
+            "p75": 27.727,
+            "p95": 30.9294,
+            "max": 35.233,
+            "iqr": 5.2075
+          },
+          "output_bytes": 6442265,
+          "output_sha256": "af732d20c62aa6e9220843747a5637f992b86ffc175700b4e97b23af24532ef4",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "commonmark",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            955.272,
+            979.2227,
+            1099.2137,
+            995.2132,
+            927.5019,
+            891.8703,
+            913.7703,
+            931.7193,
+            893.203,
+            1233.0955,
+            1465.2851,
+            1216.9075,
+            985.858,
+            887.6936,
+            1012.0482
+          ],
+          "median_ms": 979.2227,
+          "spread_ms": {
+            "min": 887.6936,
+            "p25": 920.6361,
+            "p75": 1055.6309,
+            "p95": 1302.7524,
+            "max": 1465.2851,
+            "iqr": 134.9949
+          },
+          "peak_memory_bytes": 246710272,
+          "peak_memory_mib": 235.28,
+          "peak_memory_max_bytes": 246890496,
+          "peak_memory_samples_bytes": [
+            246874112,
+            246890496,
+            246874112,
+            246857728,
+            246857728,
+            246693888,
+            246743040,
+            246693888,
+            246710272,
+            246710272,
+            246693888,
+            246710272,
+            246693888,
+            246874112,
+            246693888
+          ],
+          "cpu_samples_ms": [
+            889.661,
+            948.336,
+            1052.713,
+            962.404,
+            854.02,
+            852.747,
+            884.344,
+            852.637,
+            879.979,
+            1155.664,
+            1425.241,
+            1192.543,
+            957.535,
+            871.972,
+            963.441
+          ],
+          "cpu_median_ms": 948.336,
+          "cpu_spread_ms": {
+            "min": 852.637,
+            "p25": 875.9755,
+            "p75": 1008.077,
+            "p95": 1262.3524,
+            "max": 1425.241,
+            "iqr": 132.1015
+          },
+          "output_bytes": 6442265,
+          "output_sha256": "af732d20c62aa6e9220843747a5637f992b86ffc175700b4e97b23af24532ef4",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 40.044,
+        "ratio_median": 0.02497,
+        "paired_ratio_median": 0.0262,
+        "paired_ratio_spread": {
+          "min": 0.0178,
+          "p25": 0.0237,
+          "p75": 0.0269,
+          "p95": 0.0319,
+          "max": 0.037,
+          "iqr": 0.0032
+        },
+        "rss_ratio": 9.187,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "html-json",
+      "suite": "conversion",
+      "label": "HTML to JSON",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.html",
+        "bytes": 1029534,
+        "sha256": "d66dd0658ca7fd2c2f835eb87a067bb837a77bbeed628d49d47065184c057d33"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "html",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.html"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.html",
+            "bytes": 1029534,
+            "sha256": "d66dd0658ca7fd2c2f835eb87a067bb837a77bbeed628d49d47065184c057d33"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            15.7585,
+            14.725,
+            14.354,
+            20.5946,
+            26.3914,
+            18.4528,
+            16.3102,
+            17.3965,
+            18.2883,
+            23.427,
+            30.7043,
+            48.6083,
+            30.3375,
+            19.0221,
+            21.6923
+          ],
+          "median_ms": 19.0221,
+          "spread_ms": {
+            "min": 14.354,
+            "p25": 16.8533,
+            "p75": 24.9092,
+            "p95": 36.0755,
+            "max": 48.6083,
+            "iqr": 8.0558
+          },
+          "peak_memory_bytes": 20578304,
+          "peak_memory_mib": 19.62,
+          "peak_memory_max_bytes": 21020672,
+          "peak_memory_samples_bytes": [
+            20578304,
+            20578304,
+            20578304,
+            20578304,
+            20578304,
+            21020672,
+            20578304,
+            20578304,
+            20578304,
+            20578304,
+            20758528,
+            20758528,
+            20692992,
+            20578304,
+            20578304
+          ],
+          "cpu_samples_ms": [
+            14.867,
+            13.969,
+            13.597,
+            19.6,
+            25.536,
+            17.332,
+            15.596,
+            16.213,
+            17.49,
+            22.517,
+            29.062,
+            46.625,
+            28.539,
+            18.016,
+            20.672
+          ],
+          "cpu_median_ms": 18.016,
+          "cpu_spread_ms": {
+            "min": 13.597,
+            "p25": 15.9045,
+            "p75": 24.0265,
+            "p95": 34.3309,
+            "max": 46.625,
+            "iqr": 8.122
+          },
+          "output_bytes": 2767719,
+          "output_sha256": "8ab3263167b779f4664a72841504cee9199cc02e432be1d66ac71d3f71bc58e0",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "html",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.html"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.html",
+            "bytes": 1029534,
+            "sha256": "d66dd0658ca7fd2c2f835eb87a067bb837a77bbeed628d49d47065184c057d33"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            927.3229,
+            1008.7728,
+            843.8499,
+            1052.9289,
+            1453.4732,
+            1390.4575,
+            1314.3244,
+            1321.1478,
+            1206.3538,
+            1101.9325,
+            1160.5255,
+            1430.6959,
+            1158.3516,
+            1124.5962,
+            1243.3298
+          ],
+          "median_ms": 1160.5255,
+          "spread_ms": {
+            "min": 843.8499,
+            "p25": 1077.4307,
+            "p75": 1317.7361,
+            "p95": 1437.5291,
+            "max": 1453.4732,
+            "iqr": 240.3054
+          },
+          "peak_memory_bytes": 370671616,
+          "peak_memory_mib": 353.5,
+          "peak_memory_max_bytes": 432373760,
+          "peak_memory_samples_bytes": [
+            366297088,
+            432373760,
+            366313472,
+            431505408,
+            370671616,
+            361234432,
+            432373760,
+            370507776,
+            370573312,
+            370524160,
+            370688000,
+            370638848,
+            370688000,
+            370671616,
+            370835456
+          ],
+          "cpu_samples_ms": [
+            908.086,
+            917.877,
+            823.26,
+            954.035,
+            1298.19,
+            1243.542,
+            1245.111,
+            1259.071,
+            1112.128,
+            999.605,
+            1115.81,
+            1339.367,
+            1102.869,
+            1077.142,
+            1161.814
+          ],
+          "cpu_median_ms": 1112.128,
+          "cpu_spread_ms": {
+            "min": 823.26,
+            "p25": 976.82,
+            "p75": 1244.3265,
+            "p95": 1310.5431,
+            "max": 1339.367,
+            "iqr": 267.5065
+          },
+          "output_bytes": 2767719,
+          "output_sha256": "8ab3263167b779f4664a72841504cee9199cc02e432be1d66ac71d3f71bc58e0",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 61.009,
+        "ratio_median": 0.01639,
+        "paired_ratio_median": 0.017,
+        "paired_ratio_spread": {
+          "min": 0.0124,
+          "p25": 0.0149,
+          "p75": 0.0204,
+          "p95": 0.0287,
+          "max": 0.034,
+          "iqr": 0.0055
+        },
+        "rss_ratio": 18.013,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "json-json",
+      "suite": "conversion",
+      "label": "JSON to JSON",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.json",
+        "bytes": 1022439,
+        "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "json",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            7.4,
+            12.0131,
+            9.7373,
+            8.4208,
+            8.7891,
+            7.0257,
+            6.2223,
+            7.653,
+            6.9092,
+            15.0498,
+            10.2863,
+            13.5116,
+            8.6645,
+            11.4076,
+            8.1963
+          ],
+          "median_ms": 8.6645,
+          "spread_ms": {
+            "min": 6.2223,
+            "p25": 7.5265,
+            "p75": 10.8469,
+            "p95": 13.9731,
+            "max": 15.0498,
+            "iqr": 3.3204
+          },
+          "peak_memory_bytes": 6094848,
+          "peak_memory_mib": 5.81,
+          "peak_memory_max_bytes": 6225920,
+          "peak_memory_samples_bytes": [
+            6094848,
+            6144000,
+            6193152,
+            5865472,
+            5865472,
+            5865472,
+            5865472,
+            6094848,
+            5865472,
+            6094848,
+            6094848,
+            6225920,
+            6094848,
+            6225920,
+            5865472
+          ],
+          "cpu_samples_ms": [
+            6.73,
+            9.977,
+            8.24,
+            7.558,
+            8.198,
+            6.449,
+            5.804,
+            6.988,
+            6.356,
+            14.194,
+            9.023,
+            12.388,
+            7.639,
+            10.538,
+            7.029
+          ],
+          "cpu_median_ms": 7.639,
+          "cpu_spread_ms": {
+            "min": 5.804,
+            "p25": 6.859,
+            "p75": 9.5,
+            "p95": 12.9298,
+            "max": 14.194,
+            "iqr": 2.641
+          },
+          "output_bytes": 1022439,
+          "output_sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "json",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            140.0169,
+            160.891,
+            173.0667,
+            259.6864,
+            236.1138,
+            135.1409,
+            188.7163,
+            162.6235,
+            146.3653,
+            199.3583,
+            350.9114,
+            248.2034,
+            225.3124,
+            190.3483,
+            214.7189
+          ],
+          "median_ms": 190.3483,
+          "spread_ms": {
+            "min": 135.1409,
+            "p25": 161.7572,
+            "p75": 230.7131,
+            "p95": 287.0539,
+            "max": 350.9114,
+            "iqr": 68.9558
+          },
+          "peak_memory_bytes": 145326080,
+          "peak_memory_mib": 138.59,
+          "peak_memory_max_bytes": 145555456,
+          "peak_memory_samples_bytes": [
+            145162240,
+            145162240,
+            145555456,
+            145244160,
+            145342464,
+            145195008,
+            145326080,
+            145358848,
+            145178624,
+            145342464,
+            145473536,
+            145178624,
+            145162240,
+            145342464,
+            145342464
+          ],
+          "cpu_samples_ms": [
+            126.377,
+            151.932,
+            160.357,
+            226.368,
+            183.147,
+            126.873,
+            169.508,
+            126.634,
+            131.717,
+            158.649,
+            271.36,
+            170.641,
+            157.295,
+            167.062,
+            201.496
+          ],
+          "cpu_median_ms": 160.357,
+          "cpu_spread_ms": {
+            "min": 126.377,
+            "p25": 141.8245,
+            "p75": 176.894,
+            "p95": 239.8656,
+            "max": 271.36,
+            "iqr": 35.0695
+          },
+          "output_bytes": 1022439,
+          "output_sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 21.969,
+        "ratio_median": 0.04552,
+        "paired_ratio_median": 0.0472,
+        "paired_ratio_spread": {
+          "min": 0.0293,
+          "p25": 0.0377,
+          "p75": 0.0553,
+          "p95": 0.0749,
+          "max": 0.0755,
+          "iqr": 0.0176
+        },
+        "rss_ratio": 23.844,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "json-html",
+      "suite": "conversion",
+      "label": "JSON to HTML",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.json",
+        "bytes": 1022439,
+        "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "json",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            11.8065,
+            10.8586,
+            10.7327,
+            11.1773,
+            10.4268,
+            10.5617,
+            10.607,
+            11.7845,
+            12.074,
+            9.9308,
+            9.8186,
+            11.352,
+            11.7465,
+            11.1392,
+            11.241
+          ],
+          "median_ms": 11.1392,
+          "spread_ms": {
+            "min": 9.8186,
+            "p25": 10.5844,
+            "p75": 11.5493,
+            "p95": 11.8867,
+            "max": 12.074,
+            "iqr": 0.9649
+          },
+          "peak_memory_bytes": 10076160,
+          "peak_memory_mib": 9.61,
+          "peak_memory_max_bytes": 10338304,
+          "peak_memory_samples_bytes": [
+            10321920,
+            10076160,
+            10076160,
+            10338304,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160,
+            10076160
+          ],
+          "cpu_samples_ms": [
+            10.982,
+            10.233,
+            10.103,
+            10.552,
+            9.886,
+            9.984,
+            10.021,
+            11.175,
+            11.214,
+            9.355,
+            9.257,
+            10.748,
+            11.165,
+            10.54,
+            10.654
+          ],
+          "cpu_median_ms": 10.54,
+          "cpu_spread_ms": {
+            "min": 9.257,
+            "p25": 10.0025,
+            "p75": 10.865,
+            "p95": 11.1867,
+            "max": 11.214,
+            "iqr": 0.8625
+          },
+          "output_bytes": 377009,
+          "output_sha256": "985cffc46fe1f29adddaf5d3b78d3a3fafebba5e0a04a11cab1df655be1fbacb",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "json",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            353.8272,
+            325.2192,
+            279.8734,
+            298.4917,
+            261.9742,
+            278.2551,
+            341.9814,
+            281.5238,
+            317.9415,
+            293.6548,
+            279.4621,
+            298.2303,
+            317.3833,
+            313.291,
+            298.2911
+          ],
+          "median_ms": 298.2911,
+          "spread_ms": {
+            "min": 261.9742,
+            "p25": 280.6986,
+            "p75": 317.6624,
+            "p95": 345.5351,
+            "max": 353.8272,
+            "iqr": 36.9638
+          },
+          "peak_memory_bytes": 159531008,
+          "peak_memory_mib": 152.14,
+          "peak_memory_max_bytes": 159858688,
+          "peak_memory_samples_bytes": [
+            159858688,
+            159498240,
+            159645696,
+            159629312,
+            159465472,
+            159514624,
+            159629312,
+            159514624,
+            159465472,
+            159531008,
+            159645696,
+            159645696,
+            159531008,
+            159481856,
+            159645696
+          ],
+          "cpu_samples_ms": [
+            307.072,
+            269.545,
+            265.605,
+            285.187,
+            248.04,
+            262.637,
+            309.361,
+            269.228,
+            301.769,
+            257.807,
+            256.666,
+            282.318,
+            289.89,
+            299.009,
+            276.18
+          ],
+          "cpu_median_ms": 276.18,
+          "cpu_spread_ms": {
+            "min": 248.04,
+            "p25": 264.121,
+            "p75": 294.4495,
+            "p95": 307.7587,
+            "max": 309.361,
+            "iqr": 30.3285
+          },
+          "output_bytes": 377009,
+          "output_sha256": "985cffc46fe1f29adddaf5d3b78d3a3fafebba5e0a04a11cab1df655be1fbacb",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 26.779,
+        "ratio_median": 0.03734,
+        "paired_ratio_median": 0.0374,
+        "paired_ratio_spread": {
+          "min": 0.031,
+          "p25": 0.0344,
+          "p75": 0.0381,
+          "p95": 0.0404,
+          "max": 0.0419,
+          "iqr": 0.0036
+        },
+        "rss_ratio": 15.833,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "json-html-nohl",
+      "suite": "conversion",
+      "label": "JSON to HTML, no highlighting",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.json",
+        "bytes": 1022439,
+        "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "json",
+            "-t",
+            "html",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            7.3617,
+            11.7277,
+            11.9633,
+            9.1682,
+            9.548,
+            10.7086,
+            10.922,
+            16.4217,
+            12.6919,
+            8.5934,
+            8.7527,
+            8.5062,
+            8.7835,
+            14.4064,
+            8.4484
+          ],
+          "median_ms": 9.548,
+          "spread_ms": {
+            "min": 7.3617,
+            "p25": 8.673,
+            "p75": 11.8455,
+            "p95": 15.011,
+            "max": 16.4217,
+            "iqr": 3.1725
+          },
+          "peak_memory_bytes": 9519104,
+          "peak_memory_mib": 9.08,
+          "peak_memory_max_bytes": 10010624,
+          "peak_memory_samples_bytes": [
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            10010624,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104,
+            9519104
+          ],
+          "cpu_samples_ms": [
+            6.882,
+            10.762,
+            11.077,
+            8.508,
+            8.824,
+            9.714,
+            10.092,
+            15.633,
+            11.861,
+            7.893,
+            8.079,
+            7.841,
+            8.142,
+            13.468,
+            7.54
+          ],
+          "cpu_median_ms": 8.824,
+          "cpu_spread_ms": {
+            "min": 6.882,
+            "p25": 7.986,
+            "p75": 10.9195,
+            "p95": 14.1175,
+            "max": 15.633,
+            "iqr": 2.9335
+          },
+          "output_bytes": 319265,
+          "output_sha256": "c8918c6b3957b233e1f6262ea87e0063880ac39d41fdd70768fff3922a0af578",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "json",
+            "-t",
+            "html",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            311.0761,
+            293.471,
+            276.0891,
+            285.6378,
+            277.5355,
+            342.4579,
+            356.9808,
+            316.1703,
+            278.1012,
+            328.9531,
+            293.4864,
+            256.207,
+            247.3693,
+            269.5878,
+            350.8997
+          ],
+          "median_ms": 293.471,
+          "spread_ms": {
+            "min": 247.3693,
+            "p25": 276.8123,
+            "p75": 322.5617,
+            "p95": 352.724,
+            "max": 356.9808,
+            "iqr": 45.7494
+          },
+          "peak_memory_bytes": 153616384,
+          "peak_memory_mib": 146.5,
+          "peak_memory_max_bytes": 153829376,
+          "peak_memory_samples_bytes": [
+            153534464,
+            153747456,
+            153518080,
+            153616384,
+            153567232,
+            153829376,
+            153681920,
+            153763840,
+            153731072,
+            153583616,
+            153501696,
+            153698304,
+            153665536,
+            153501696,
+            153534464
+          ],
+          "cpu_samples_ms": [
+            239.266,
+            278.046,
+            266.269,
+            269.521,
+            257.707,
+            258.131,
+            302.139,
+            299.116,
+            263.438,
+            270.641,
+            244.275,
+            237.392,
+            233.704,
+            261.658,
+            279.71
+          ],
+          "cpu_median_ms": 263.438,
+          "cpu_spread_ms": {
+            "min": 233.704,
+            "p25": 250.991,
+            "p75": 274.3435,
+            "p95": 300.0229,
+            "max": 302.139,
+            "iqr": 23.3525
+          },
+          "output_bytes": 319265,
+          "output_sha256": "c8918c6b3957b233e1f6262ea87e0063880ac39d41fdd70768fff3922a0af578",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 30.736,
+        "ratio_median": 0.03253,
+        "paired_ratio_median": 0.0332,
+        "paired_ratio_spread": {
+          "min": 0.0237,
+          "p25": 0.0302,
+          "p75": 0.0416,
+          "p95": 0.0524,
+          "max": 0.0534,
+          "iqr": 0.0115
+        },
+        "rss_ratio": 16.138,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "json-latex",
+      "suite": "conversion",
+      "label": "JSON to LaTeX",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.json",
+        "bytes": 1022439,
+        "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "json",
+            "-t",
+            "latex",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            12.4408,
+            12.2725,
+            11.6158,
+            11.2326,
+            11.7982,
+            12.0288,
+            11.6131,
+            11.4653,
+            14.9124,
+            10.9939,
+            13.5616,
+            11.7142,
+            12.0785,
+            11.733,
+            11.4971
+          ],
+          "median_ms": 11.733,
+          "spread_ms": {
+            "min": 10.9939,
+            "p25": 11.5551,
+            "p75": 12.1755,
+            "p95": 13.9668,
+            "max": 14.9124,
+            "iqr": 0.6204
+          },
+          "peak_memory_bytes": 9682944,
+          "peak_memory_mib": 9.23,
+          "peak_memory_max_bytes": 9879552,
+          "peak_memory_samples_bytes": [
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9879552,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944,
+            9682944
+          ],
+          "cpu_samples_ms": [
+            11.278,
+            11.556,
+            10.86,
+            10.527,
+            10.943,
+            11.294,
+            10.846,
+            10.792,
+            14.046,
+            10.319,
+            12.535,
+            10.979,
+            11.314,
+            10.965,
+            10.793
+          ],
+          "cpu_median_ms": 10.965,
+          "cpu_spread_ms": {
+            "min": 10.319,
+            "p25": 10.8195,
+            "p75": 11.304,
+            "p95": 12.9883,
+            "max": 14.046,
+            "iqr": 0.4845
+          },
+          "output_bytes": 238919,
+          "output_sha256": "59044e1f094025866f1f0b3afbe83fdb9496403147ae8bb3cc36613296f6d3c4",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "json",
+            "-t",
+            "latex",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            329.5258,
+            366.9275,
+            384.2175,
+            311.7677,
+            336.6557,
+            282.8876,
+            344.7225,
+            366.3453,
+            313.5267,
+            308.4778,
+            345.5627,
+            317.6229,
+            300.4295,
+            306.9723,
+            286.9115
+          ],
+          "median_ms": 317.6229,
+          "spread_ms": {
+            "min": 282.8876,
+            "p25": 307.7251,
+            "p75": 345.1426,
+            "p95": 372.1145,
+            "max": 384.2175,
+            "iqr": 37.4176
+          },
+          "peak_memory_bytes": 158007296,
+          "peak_memory_mib": 150.69,
+          "peak_memory_max_bytes": 158203904,
+          "peak_memory_samples_bytes": [
+            157990912,
+            157990912,
+            158007296,
+            158171136,
+            157990912,
+            158171136,
+            158171136,
+            158203904,
+            158007296,
+            158171136,
+            158203904,
+            158007296,
+            158171136,
+            157990912,
+            158007296
+          ],
+          "cpu_samples_ms": [
+            276.33,
+            330.73,
+            294.641,
+            289.587,
+            296.865,
+            263.962,
+            291.66,
+            303.729,
+            295.455,
+            279.19,
+            329.52,
+            297.468,
+            281.45,
+            268.471,
+            264.45
+          ],
+          "cpu_median_ms": 291.66,
+          "cpu_spread_ms": {
+            "min": 263.962,
+            "p25": 277.76,
+            "p75": 297.1665,
+            "p95": 329.883,
+            "max": 330.73,
+            "iqr": 19.4065
+          },
+          "output_bytes": 238919,
+          "output_sha256": "59044e1f094025866f1f0b3afbe83fdb9496403147ae8bb3cc36613296f6d3c4",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 27.071,
+        "ratio_median": 0.03694,
+        "paired_ratio_median": 0.0369,
+        "paired_ratio_spread": {
+          "min": 0.0302,
+          "p25": 0.0344,
+          "p75": 0.0396,
+          "p95": 0.044,
+          "max": 0.0476,
+          "iqr": 0.0053
+        },
+        "rss_ratio": 16.318,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "json-latex-nohl",
+      "suite": "conversion",
+      "label": "JSON to LaTeX, no highlighting",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.json",
+        "bytes": 1022439,
+        "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "json",
+            "-t",
+            "latex",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            9.5798,
+            12.3154,
+            9.3612,
+            10.8499,
+            11.5087,
+            17.0636,
+            15.5533,
+            15.9753,
+            19.363,
+            16.2775,
+            15.9151,
+            69.5904,
+            14.0517,
+            16.5725,
+            12.1375
+          ],
+          "median_ms": 15.5533,
+          "spread_ms": {
+            "min": 9.3612,
+            "p25": 11.8231,
+            "p75": 16.425,
+            "p95": 34.4312,
+            "max": 69.5904,
+            "iqr": 4.6019
+          },
+          "peak_memory_bytes": 9125888,
+          "peak_memory_mib": 8.7,
+          "peak_memory_max_bytes": 9486336,
+          "peak_memory_samples_bytes": [
+            9125888,
+            9125888,
+            9125888,
+            9125888,
+            9125888,
+            9388032,
+            9388032,
+            9388032,
+            9404416,
+            9125888,
+            9125888,
+            9486336,
+            9388032,
+            9125888,
+            9125888
+          ],
+          "cpu_samples_ms": [
+            8.878,
+            11.309,
+            8.618,
+            9.935,
+            10.722,
+            14.349,
+            13.705,
+            14.451,
+            17.336,
+            15.443,
+            14.511,
+            18.969,
+            13.135,
+            14.922,
+            11.111
+          ],
+          "cpu_median_ms": 13.705,
+          "cpu_spread_ms": {
+            "min": 8.618,
+            "p25": 10.9165,
+            "p75": 14.7165,
+            "p95": 17.8259,
+            "max": 18.969,
+            "iqr": 3.8
+          },
+          "output_bytes": 219294,
+          "output_sha256": "ca9e75a7de29b4e52962556010444f187ffc8332e153175a005fb6a31b4aecb6",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "json",
+            "-t",
+            "latex",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.json"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.json",
+            "bytes": 1022439,
+            "sha256": "833c24698800a21fd07436f8b329aeef86150e897fccda5daabf50f7fc6f7fb7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            277.4943,
+            251.686,
+            237.031,
+            271.9808,
+            329.6765,
+            407.3738,
+            410.3498,
+            401.9612,
+            381.9633,
+            318.0208,
+            332.511,
+            553.2934,
+            354.4568,
+            408.0723,
+            533.0754
+          ],
+          "median_ms": 354.4568,
+          "spread_ms": {
+            "min": 237.031,
+            "p25": 297.7576,
+            "p75": 407.7231,
+            "p95": 539.1408,
+            "max": 553.2934,
+            "iqr": 109.9655
+          },
+          "peak_memory_bytes": 156237824,
+          "peak_memory_mib": 149.0,
+          "peak_memory_max_bytes": 156532736,
+          "peak_memory_samples_bytes": [
+            156172288,
+            156418048,
+            156205056,
+            156221440,
+            156237824,
+            156352512,
+            156172288,
+            156237824,
+            156532736,
+            156237824,
+            156188672,
+            156188672,
+            156352512,
+            156352512,
+            156352512
+          ],
+          "cpu_samples_ms": [
+            225.766,
+            230.827,
+            217.436,
+            231.627,
+            310.86,
+            363.838,
+            350.274,
+            361.356,
+            345.397,
+            298.678,
+            290.491,
+            404.682,
+            343.146,
+            371.869,
+            411.551
+          ],
+          "cpu_median_ms": 343.146,
+          "cpu_spread_ms": {
+            "min": 217.436,
+            "p25": 261.059,
+            "p75": 362.597,
+            "p95": 406.7427,
+            "max": 411.551,
+            "iqr": 101.538
+          },
+          "output_bytes": 219294,
+          "output_sha256": "ca9e75a7de29b4e52962556010444f187ffc8332e153175a005fb6a31b4aecb6",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 22.79,
+        "ratio_median": 0.04388,
+        "paired_ratio_median": 0.0399,
+        "paired_ratio_spread": {
+          "min": 0.0228,
+          "p25": 0.0387,
+          "p75": 0.0484,
+          "p95": 0.0736,
+          "max": 0.1258,
+          "iqr": 0.0097
+        },
+        "rss_ratio": 17.12,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "md-html",
+      "suite": "conversion",
+      "label": "Markdown to HTML",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.md",
+        "bytes": 1068682,
+        "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            37.3627,
+            36.1628,
+            32.7491,
+            31.8857,
+            26.7616,
+            30.9939,
+            29.2476,
+            29.4429,
+            29.4961,
+            42.8972,
+            30.0226,
+            42.9096,
+            46.1022,
+            29.9556,
+            28.6738
+          ],
+          "median_ms": 30.9939,
+          "spread_ms": {
+            "min": 26.7616,
+            "p25": 29.4695,
+            "p75": 36.7627,
+            "p95": 43.8674,
+            "max": 46.1022,
+            "iqr": 7.2932
+          },
+          "peak_memory_bytes": 30474240,
+          "peak_memory_mib": 29.06,
+          "peak_memory_max_bytes": 33374208,
+          "peak_memory_samples_bytes": [
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30474240,
+            30670848,
+            30474240,
+            30474240,
+            33374208,
+            30474240,
+            30474240
+          ],
+          "cpu_samples_ms": [
+            36.453,
+            35.263,
+            31.795,
+            30.965,
+            25.929,
+            30.074,
+            28.435,
+            28.566,
+            28.703,
+            41.908,
+            29.154,
+            41.647,
+            39.511,
+            29.018,
+            27.851
+          ],
+          "cpu_median_ms": 30.074,
+          "cpu_spread_ms": {
+            "min": 25.929,
+            "p25": 28.6345,
+            "p75": 35.858,
+            "p95": 41.7253,
+            "max": 41.908,
+            "iqr": 7.2235
+          },
+          "output_bytes": 2516684,
+          "output_sha256": "6988bb68784aa3977e807db809321115ca2721af0be1166878689ade0174083e",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            3268.7412,
+            3397.5435,
+            3172.8665,
+            2941.9779,
+            3183.5137,
+            3122.7153,
+            3207.3896,
+            3112.2342,
+            3437.0182,
+            2995.0388,
+            3516.1443,
+            3855.939,
+            2889.9351,
+            2823.4464,
+            2996.7829
+          ],
+          "median_ms": 3172.8665,
+          "spread_ms": {
+            "min": 2823.4464,
+            "p25": 2995.9109,
+            "p75": 3333.1424,
+            "p95": 3618.0827,
+            "max": 3855.939,
+            "iqr": 337.2315
+          },
+          "peak_memory_bytes": 304644096,
+          "peak_memory_mib": 290.53,
+          "peak_memory_max_bytes": 304693248,
+          "peak_memory_samples_bytes": [
+            304480256,
+            304480256,
+            304644096,
+            304644096,
+            304480256,
+            304644096,
+            304480256,
+            304660480,
+            304644096,
+            304693248,
+            304660480,
+            304480256,
+            304529408,
+            304660480,
+            304480256
+          ],
+          "cpu_samples_ms": [
+            3228.866,
+            3359.297,
+            3108.671,
+            2876.13,
+            3134.641,
+            3091.882,
+            3164.27,
+            3041.596,
+            3356.958,
+            2972.265,
+            3505.019,
+            3771.654,
+            2799.292,
+            2784.76,
+            2976.373
+          ],
+          "cpu_median_ms": 3108.671,
+          "cpu_spread_ms": {
+            "min": 2784.76,
+            "p25": 2974.319,
+            "p75": 3292.912,
+            "p95": 3585.0095,
+            "max": 3771.654,
+            "iqr": 318.593
+          },
+          "output_bytes": 2516684,
+          "output_sha256": "6988bb68784aa3977e807db809321115ca2721af0be1166878689ade0174083e",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 102.371,
+        "ratio_median": 0.00977,
+        "paired_ratio_median": 0.0103,
+        "paired_ratio_spread": {
+          "min": 0.0084,
+          "p25": 0.0093,
+          "p75": 0.011,
+          "p95": 0.0148,
+          "max": 0.016,
+          "iqr": 0.0017
+        },
+        "rss_ratio": 9.997,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "md-html-nohl",
+      "suite": "conversion",
+      "label": "Markdown to HTML, no highlighting",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.md",
+        "bytes": 1068682,
+        "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            29.3373,
+            27.6265,
+            30.6435,
+            24.3413,
+            24.1625,
+            21.6433,
+            21.5763,
+            29.2219,
+            48.6065,
+            23.7878,
+            24.701,
+            23.3198,
+            22.6153,
+            22.4558,
+            22.9749
+          ],
+          "median_ms": 24.1625,
+          "spread_ms": {
+            "min": 21.5763,
+            "p25": 22.7951,
+            "p75": 28.4242,
+            "p95": 36.0324,
+            "max": 48.6065,
+            "iqr": 5.6291
+          },
+          "peak_memory_bytes": 29638656,
+          "peak_memory_mib": 28.27,
+          "peak_memory_max_bytes": 32489472,
+          "peak_memory_samples_bytes": [
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29671424,
+            32489472,
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29638656,
+            29638656
+          ],
+          "cpu_samples_ms": [
+            28.395,
+            26.488,
+            29.297,
+            23.456,
+            23.405,
+            20.864,
+            20.828,
+            27.622,
+            47.039,
+            22.829,
+            23.922,
+            22.524,
+            21.835,
+            21.668,
+            22.137
+          ],
+          "cpu_median_ms": 23.405,
+          "cpu_spread_ms": {
+            "min": 20.828,
+            "p25": 21.986,
+            "p75": 27.055,
+            "p95": 34.6196,
+            "max": 47.039,
+            "iqr": 5.069
+          },
+          "output_bytes": 2129000,
+          "output_sha256": "553fa889c5ca911e58da3ea2f6289b524096f8f040a63b79ee34dd022bd3e871",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "--syntax-highlighting=none",
+            "benchmarks/inputs/suite-1m.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.md",
+            "bytes": 1068682,
+            "sha256": "cb10e82fc5b3920ad34c4230fb3737a2664eb2187c97ecf38d2d7054abcd92f7"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            3474.5343,
+            3092.2553,
+            2768.9194,
+            2569.7583,
+            2582.8641,
+            2486.9002,
+            3091.7463,
+            3221.987,
+            3508.1118,
+            3624.1487,
+            2790.5958,
+            2762.5587,
+            2716.4771,
+            2725.6185,
+            2715.5325
+          ],
+          "median_ms": 2768.9194,
+          "spread_ms": {
+            "min": 2486.9002,
+            "p25": 2716.0048,
+            "p75": 3157.1211,
+            "p95": 3542.9229,
+            "max": 3624.1487,
+            "iqr": 441.1164
+          },
+          "peak_memory_bytes": 273350656,
+          "peak_memory_mib": 260.69,
+          "peak_memory_max_bytes": 273530880,
+          "peak_memory_samples_bytes": [
+            273530880,
+            273350656,
+            273399808,
+            273350656,
+            273530880,
+            273530880,
+            273350656,
+            273350656,
+            273350656,
+            273530880,
+            273514496,
+            273350656,
+            273350656,
+            273367040,
+            273350656
+          ],
+          "cpu_samples_ms": [
+            3452.105,
+            3077.599,
+            2742.4,
+            2497.051,
+            2558.771,
+            2477.61,
+            2999.484,
+            3149.887,
+            3482.82,
+            3576.721,
+            2724.08,
+            2709.927,
+            2711.328,
+            2714.182,
+            2650.162
+          ],
+          "cpu_median_ms": 2724.08,
+          "cpu_spread_ms": {
+            "min": 2477.61,
+            "p25": 2680.0445,
+            "p75": 3113.743,
+            "p95": 3510.9903,
+            "max": 3576.721,
+            "iqr": 433.6985
+          },
+          "output_bytes": 2129000,
+          "output_sha256": "553fa889c5ca911e58da3ea2f6289b524096f8f040a63b79ee34dd022bd3e871",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 114.596,
+        "ratio_median": 0.00873,
+        "paired_ratio_median": 0.0087,
+        "paired_ratio_spread": {
+          "min": 0.0066,
+          "p25": 0.0083,
+          "p75": 0.0093,
+          "p95": 0.0119,
+          "max": 0.0139,
+          "iqr": 0.0009
+        },
+        "rss_ratio": 9.223,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "latex-json",
+      "suite": "conversion",
+      "label": "LaTeX to JSON",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-1m.tex",
+        "bytes": 1010689,
+        "sha256": "411f52201d84a7f36c3b6df82b6afc21ba236f0b148f3b3bd8e3483f5f19441d"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "latex",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.tex"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.tex",
+            "bytes": 1010689,
+            "sha256": "411f52201d84a7f36c3b6df82b6afc21ba236f0b148f3b3bd8e3483f5f19441d"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            39.1659,
+            40.505,
+            40.0211,
+            38.7179,
+            38.3502,
+            37.9308,
+            38.6922,
+            36.8024,
+            36.3994,
+            43.7406,
+            40.2771,
+            34.7415,
+            39.4695,
+            38.6724,
+            37.9306
+          ],
+          "median_ms": 38.6922,
+          "spread_ms": {
+            "min": 34.7415,
+            "p25": 37.9307,
+            "p75": 39.7453,
+            "p95": 41.4757,
+            "max": 43.7406,
+            "iqr": 1.8146
+          },
+          "peak_memory_bytes": 22249472,
+          "peak_memory_mib": 21.22,
+          "peak_memory_max_bytes": 22904832,
+          "peak_memory_samples_bytes": [
+            22249472,
+            22249472,
+            22609920,
+            22249472,
+            22249472,
+            22249472,
+            22511616,
+            22249472,
+            22249472,
+            22544384,
+            22904832,
+            22249472,
+            22560768,
+            22249472,
+            22446080
+          ],
+          "cpu_samples_ms": [
+            38.21,
+            39.315,
+            39.067,
+            37.761,
+            37.475,
+            37.008,
+            37.791,
+            35.933,
+            35.54,
+            42.853,
+            39.397,
+            33.981,
+            38.609,
+            37.526,
+            36.969
+          ],
+          "cpu_median_ms": 37.761,
+          "cpu_spread_ms": {
+            "min": 33.981,
+            "p25": 36.9885,
+            "p75": 38.838,
+            "p95": 40.4338,
+            "max": 42.853,
+            "iqr": 1.8495
+          },
+          "output_bytes": 4255827,
+          "output_sha256": "8caacda0e47756e1d545dabe3cd8bf5a5dd8bb1d85297b88bd92408ac12e344f",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "latex",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-1m.tex"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-1m.tex",
+            "bytes": 1010689,
+            "sha256": "411f52201d84a7f36c3b6df82b6afc21ba236f0b148f3b3bd8e3483f5f19441d"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            859.3449,
+            898.551,
+            889.084,
+            946.8807,
+            944.0488,
+            899.6169,
+            838.4198,
+            906.3557,
+            799.2121,
+            869.5642,
+            934.3267,
+            856.0651,
+            896.3822,
+            924.414,
+            908.1443
+          ],
+          "median_ms": 898.551,
+          "spread_ms": {
+            "min": 799.2121,
+            "p25": 864.4546,
+            "p75": 916.2792,
+            "p95": 944.8984,
+            "max": 946.8807,
+            "iqr": 51.8246
+          },
+          "peak_memory_bytes": 160038912,
+          "peak_memory_mib": 152.62,
+          "peak_memory_max_bytes": 160219136,
+          "peak_memory_samples_bytes": [
+            160038912,
+            160022528,
+            160219136,
+            160022528,
+            160055296,
+            160219136,
+            160055296,
+            160022528,
+            160038912,
+            160055296,
+            160055296,
+            160038912,
+            160219136,
+            160038912,
+            160038912
+          ],
+          "cpu_samples_ms": [
+            804.765,
+            863.785,
+            883.996,
+            907.97,
+            924.858,
+            871.281,
+            819.656,
+            843.441,
+            760.099,
+            857.701,
+            888.817,
+            820.36,
+            839.341,
+            874.804,
+            875.669
+          ],
+          "cpu_median_ms": 863.785,
+          "cpu_spread_ms": {
+            "min": 760.099,
+            "p25": 829.8505,
+            "p75": 879.8325,
+            "p95": 913.0364,
+            "max": 924.858,
+            "iqr": 49.982
+          },
+          "output_bytes": 4255827,
+          "output_sha256": "8caacda0e47756e1d545dabe3cd8bf5a5dd8bb1d85297b88bd92408ac12e344f",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 23.223,
+        "ratio_median": 0.04306,
+        "paired_ratio_median": 0.0431,
+        "paired_ratio_spread": {
+          "min": 0.0406,
+          "p25": 0.0413,
+          "p75": 0.0453,
+          "p95": 0.0474,
+          "max": 0.0503,
+          "iqr": 0.004
+        },
+        "rss_ratio": 7.193,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "docx-json",
+      "suite": "conversion",
+      "label": "DOCX (106 KB) to JSON",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/suite-106k.docx",
+        "bytes": 105909,
+        "sha256": "312ebdb2c451cd274ec3bfc27dd705c58ba7e464d22c662784defdb8c222b398"
+      },
+      "tools": {
+        "weavon": {
+          "tool": "weavon",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--compat=pandoc-3.14",
+            "-f",
+            "docx",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-106k.docx"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-106k.docx",
+            "bytes": 105909,
+            "sha256": "312ebdb2c451cd274ec3bfc27dd705c58ba7e464d22c662784defdb8c222b398"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            34.2487,
+            30.5129,
+            30.7056,
+            32.3691,
+            32.3944,
+            32.1453,
+            32.5715,
+            32.3203,
+            32.5531,
+            32.6235,
+            32.7532,
+            32.7558,
+            32.746,
+            37.5003,
+            35.0763
+          ],
+          "median_ms": 32.5715,
+          "spread_ms": {
+            "min": 30.5129,
+            "p25": 32.3447,
+            "p75": 32.7545,
+            "p95": 35.8035,
+            "max": 37.5003,
+            "iqr": 0.4098
+          },
+          "peak_memory_bytes": 16531456,
+          "peak_memory_mib": 15.77,
+          "peak_memory_max_bytes": 16531456,
+          "peak_memory_samples_bytes": [
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456,
+            16531456
+          ],
+          "cpu_samples_ms": [
+            33.433,
+            29.819,
+            30.016,
+            31.455,
+            31.546,
+            31.218,
+            31.812,
+            31.354,
+            31.49,
+            31.666,
+            31.94,
+            31.895,
+            31.876,
+            36.551,
+            34.298
+          ],
+          "cpu_median_ms": 31.666,
+          "cpu_spread_ms": {
+            "min": 29.819,
+            "p25": 31.4045,
+            "p75": 31.9175,
+            "p95": 34.9739,
+            "max": 36.551,
+            "iqr": 0.513
+          },
+          "output_bytes": 2642167,
+          "output_sha256": "c3730896d93343b3eebe8a25872409ac9c6fd280925f3c61bd241c97d3b46d53",
+          "peak_memory_method": "wait4"
+        },
+        "pandoc": {
+          "tool": "pandoc",
+          "version": "pandoc 3.14",
+          "command": [
+            "pandoc",
+            "-f",
+            "docx",
+            "-t",
+            "json",
+            "benchmarks/inputs/suite-106k.docx"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/suite-106k.docx",
+            "bytes": 105909,
+            "sha256": "312ebdb2c451cd274ec3bfc27dd705c58ba7e464d22c662784defdb8c222b398"
+          },
+          "runs": 15,
+          "warmup": 2,
+          "samples_ms": [
+            1884.7098,
+            1567.1572,
+            1475.0052,
+            1637.1779,
+            1557.5138,
+            1619.3121,
+            1673.3277,
+            1647.2384,
+            1558.4972,
+            1622.124,
+            1642.1998,
+            1610.9135,
+            1622.2385,
+            2003.5425,
+            1692.559
+          ],
+          "median_ms": 1622.2385,
+          "spread_ms": {
+            "min": 1475.0052,
+            "p25": 1589.0354,
+            "p75": 1660.2831,
+            "p95": 1920.3596,
+            "max": 2003.5425,
+            "iqr": 71.2477
+          },
+          "peak_memory_bytes": 379224064,
+          "peak_memory_mib": 361.66,
+          "peak_memory_max_bytes": 380387328,
+          "peak_memory_samples_bytes": [
+            379142144,
+            380207104,
+            379125760,
+            379322368,
+            379125760,
+            380207104,
+            379305984,
+            379224064,
+            379191296,
+            379142144,
+            379191296,
+            380256256,
+            380387328,
+            380223488,
+            379142144
+          ],
+          "cpu_samples_ms": [
+            1861.656,
+            1495.291,
+            1405.562,
+            1559.686,
+            1536.691,
+            1531.452,
+            1653.794,
+            1621.319,
+            1553.013,
+            1569.707,
+            1624.664,
+            1587.984,
+            1606.309,
+            1886.932,
+            1667.369
+          ],
+          "cpu_median_ms": 1587.984,
+          "cpu_spread_ms": {
+            "min": 1405.562,
+            "p25": 1544.852,
+            "p75": 1639.229,
+            "p95": 1869.2388,
+            "max": 1886.932,
+            "iqr": 94.377
+          },
+          "output_bytes": 2642167,
+          "output_sha256": "c3730896d93343b3eebe8a25872409ac9c6fd280925f3c61bd241c97d3b46d53",
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "pandoc",
+        "candidate_tool": "weavon",
+        "speedup_median": 49.805,
+        "ratio_median": 0.02008,
+        "paired_ratio_median": 0.0199,
+        "paired_ratio_spread": {
+          "min": 0.0182,
+          "p25": 0.0195,
+          "p75": 0.0205,
+          "p95": 0.0208,
+          "max": 0.0209,
+          "iqr": 0.0009
+        },
+        "rss_ratio": 22.94,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "pdf-cold-start",
+      "suite": "pdf",
+      "label": "PDF engines cold start (--version)",
+      "interleaved": true,
+      "input": null,
+      "tools": {
+        "weavon-embedded": {
+          "tool": "weavon-embedded",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "--version"
+          ],
+          "input": null,
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            2.9093,
+            4.442,
+            3.3458,
+            3.3389,
+            2.8985,
+            3.106,
+            3.6619,
+            3.197,
+            3.5598,
+            3.7879,
+            3.3524
+          ],
+          "median_ms": 3.3458,
+          "spread_ms": {
+            "min": 2.8985,
+            "p25": 3.1515,
+            "p75": 3.6109,
+            "p95": 4.115,
+            "max": 4.442,
+            "iqr": 0.4594
+          },
+          "peak_memory_bytes": 2637824,
+          "peak_memory_mib": 2.52,
+          "peak_memory_max_bytes": 2785280,
+          "peak_memory_samples_bytes": [
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2637824,
+            2785280,
+            2637824,
+            2637824,
+            2637824
+          ],
+          "cpu_samples_ms": [
+            2.372,
+            3.652,
+            2.718,
+            2.749,
+            2.43,
+            2.527,
+            2.935,
+            2.666,
+            2.899,
+            3.088,
+            2.732
+          ],
+          "cpu_median_ms": 2.732,
+          "cpu_spread_ms": {
+            "min": 2.372,
+            "p25": 2.5965,
+            "p75": 2.917,
+            "p95": 3.37,
+            "max": 3.652,
+            "iqr": 0.3205
+          },
+          "peak_memory_method": "wait4"
+        },
+        "typst": {
+          "tool": "typst",
+          "version": "typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "typst",
+            "--version"
+          ],
+          "input": null,
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            4.8307,
+            9.8295,
+            5.3841,
+            5.3459,
+            4.338,
+            5.1729,
+            5.5522,
+            5.5474,
+            5.8441,
+            5.9643,
+            5.6405
+          ],
+          "median_ms": 5.5474,
+          "spread_ms": {
+            "min": 4.338,
+            "p25": 5.2594,
+            "p75": 5.7423,
+            "p95": 7.8969,
+            "max": 9.8295,
+            "iqr": 0.4829
+          },
+          "peak_memory_bytes": 5603328,
+          "peak_memory_mib": 5.34,
+          "peak_memory_max_bytes": 5603328,
+          "peak_memory_samples_bytes": [
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328,
+            5603328
+          ],
+          "cpu_samples_ms": [
+            4.007,
+            8.201,
+            4.399,
+            4.337,
+            3.619,
+            4.207,
+            4.579,
+            4.521,
+            4.676,
+            4.868,
+            4.629
+          ],
+          "cpu_median_ms": 4.521,
+          "cpu_spread_ms": {
+            "min": 3.619,
+            "p25": 4.272,
+            "p75": 4.6525,
+            "p95": 6.5345,
+            "max": 8.201,
+            "iqr": 0.3805
+          },
+          "peak_memory_method": "wait4"
+        },
+        "pandoc-typst": {
+          "tool": "pandoc-typst",
+          "version": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "pandoc",
+            "--version"
+          ],
+          "input": null,
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            32.9293,
+            49.0667,
+            97.1332,
+            96.2822,
+            96.5569,
+            102.7785,
+            86.1633,
+            61.0487,
+            68.1234,
+            48.6067,
+            44.7969
+          ],
+          "median_ms": 68.1234,
+          "spread_ms": {
+            "min": 32.9293,
+            "p25": 48.8367,
+            "p75": 96.4196,
+            "p95": 99.9558,
+            "max": 102.7785,
+            "iqr": 47.5829
+          },
+          "peak_memory_bytes": 35651584,
+          "peak_memory_mib": 34.0,
+          "peak_memory_max_bytes": 35864576,
+          "peak_memory_samples_bytes": [
+            35864576,
+            35831808,
+            35831808,
+            35651584,
+            35651584,
+            35651584,
+            35651584,
+            35651584,
+            35651584,
+            35651584,
+            35651584
+          ],
+          "cpu_samples_ms": [
+            17.084,
+            21.744,
+            18.511,
+            17.648,
+            16.487,
+            17.718,
+            19.337,
+            19.717,
+            19.03,
+            18.581,
+            18.308
+          ],
+          "cpu_median_ms": 18.511,
+          "cpu_spread_ms": {
+            "min": 16.487,
+            "p25": 17.683,
+            "p75": 19.1835,
+            "p95": 20.7305,
+            "max": 21.744,
+            "iqr": 1.5005
+          },
+          "peak_memory_method": "wait4"
+        },
+        "tectonic": {
+          "tool": "tectonic",
+          "version": "Tectonic 0.17.0",
+          "command": [
+            "tectonic",
+            "--version"
+          ],
+          "input": null,
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            7.6948,
+            9.5025,
+            6.8547,
+            6.5523,
+            6.323,
+            7.5513,
+            7.5719,
+            7.6565,
+            6.8701,
+            6.8806,
+            6.7392
+          ],
+          "median_ms": 6.8806,
+          "spread_ms": {
+            "min": 6.323,
+            "p25": 6.797,
+            "p75": 7.6142,
+            "p95": 8.5986,
+            "max": 9.5025,
+            "iqr": 0.8172
+          },
+          "peak_memory_bytes": 6324224,
+          "peak_memory_mib": 6.03,
+          "peak_memory_max_bytes": 6324224,
+          "peak_memory_samples_bytes": [
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224,
+            6324224
+          ],
+          "cpu_samples_ms": [
+            6.164,
+            8.061,
+            5.65,
+            5.429,
+            5.269,
+            6.343,
+            6.289,
+            6.321,
+            5.754,
+            5.692,
+            5.574
+          ],
+          "cpu_median_ms": 5.754,
+          "cpu_spread_ms": {
+            "min": 5.269,
+            "p25": 5.612,
+            "p75": 6.305,
+            "p95": 7.202,
+            "max": 8.061,
+            "iqr": 0.693
+          },
+          "peak_memory_method": "wait4"
+        },
+        "pandoc-tectonic": {
+          "tool": "pandoc-tectonic",
+          "version": "pandoc 3.14 + Tectonic 0.17.0",
+          "command": [
+            "pandoc",
+            "--version"
+          ],
+          "input": null,
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            49.6999,
+            40.3701,
+            56.378,
+            39.2874,
+            45.6258,
+            41.3697,
+            30.3629,
+            115.5825,
+            37.3419,
+            52.252,
+            53.6995
+          ],
+          "median_ms": 45.6258,
+          "spread_ms": {
+            "min": 30.3629,
+            "p25": 39.8287,
+            "p75": 52.9758,
+            "p95": 85.9802,
+            "max": 115.5825,
+            "iqr": 13.147
+          },
+          "peak_memory_bytes": 35831808,
+          "peak_memory_mib": 34.17,
+          "peak_memory_max_bytes": 36012032,
+          "peak_memory_samples_bytes": [
+            35831808,
+            35651584,
+            35651584,
+            35831808,
+            35831808,
+            35651584,
+            35717120,
+            35831808,
+            36012032,
+            35831808,
+            35651584
+          ],
+          "cpu_samples_ms": [
+            18.239,
+            23.468,
+            18.952,
+            17.481,
+            17.434,
+            18.583,
+            18.875,
+            20.082,
+            20.374,
+            19.575,
+            18.095
+          ],
+          "cpu_median_ms": 18.875,
+          "cpu_spread_ms": {
+            "min": 17.434,
+            "p25": 18.167,
+            "p75": 19.8285,
+            "p95": 21.921,
+            "max": 23.468,
+            "iqr": 1.6615
+          },
+          "peak_memory_method": "wait4"
+        }
+      },
+      "comparison": {
+        "candidate_tool": "weavon-embedded",
+        "vs": {
+          "typst": {
+            "baseline_tool": "typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 1.658,
+            "ratio_median": 0.60313,
+            "paired_ratio_median": 0.6091,
+            "paired_ratio_spread": {
+              "min": 0.4519,
+              "p25": 0.5974,
+              "p75": 0.6299,
+              "p95": 0.6639,
+              "max": 0.6682,
+              "iqr": 0.0325
+            },
+            "rss_ratio": 2.124,
+            "output_equal": null
+          },
+          "pandoc-typst": {
+            "baseline_tool": "pandoc-typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 20.361,
+            "ratio_median": 0.04911,
+            "paired_ratio_median": 0.0523,
+            "paired_ratio_spread": {
+              "min": 0.03,
+              "p25": 0.0345,
+              "p75": 0.0764,
+              "p95": 0.0894,
+              "max": 0.0905,
+              "iqr": 0.0418
+            },
+            "rss_ratio": 13.516,
+            "output_equal": null
+          },
+          "tectonic": {
+            "baseline_tool": "tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 2.056,
+            "ratio_median": 0.48627,
+            "paired_ratio_median": 0.4836,
+            "paired_ratio_spread": {
+              "min": 0.3781,
+              "p25": 0.438,
+              "p75": 0.5035,
+              "p95": 0.5343,
+              "max": 0.5505,
+              "iqr": 0.0655
+            },
+            "rss_ratio": 2.398,
+            "output_equal": null
+          },
+          "pandoc-tectonic": {
+            "baseline_tool": "pandoc-tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 13.637,
+            "ratio_median": 0.07333,
+            "paired_ratio_median": 0.0725,
+            "paired_ratio_spread": {
+              "min": 0.0277,
+              "p25": 0.0609,
+              "p75": 0.0902,
+              "p95": 0.1153,
+              "max": 0.1206,
+              "iqr": 0.0293
+            },
+            "rss_ratio": 13.584,
+            "output_equal": null
+          }
+        }
+      }
+    },
+    {
+      "id": "pdf-short-note",
+      "suite": "pdf",
+      "label": "Short note (1 page)",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/pdf/short-note.md",
+        "bytes": 934,
+        "sha256": "a8d03cdf500bee71cff6b53b46e86e5b3d408501bc3bef94b762dc950ced8183"
+      },
+      "tools": {
+        "weavon-embedded": {
+          "tool": "weavon-embedded",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "benchmarks/inputs/pdf/short-note.md",
+            "--pdf-engine=embedded",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/short-note.md",
+            "bytes": 934,
+            "sha256": "a8d03cdf500bee71cff6b53b46e86e5b3d408501bc3bef94b762dc950ced8183"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            39.7515,
+            39.3271,
+            37.0187,
+            37.661,
+            37.7149,
+            38.6393,
+            40.8501,
+            37.5171,
+            38.2033,
+            38.4189,
+            37.7934
+          ],
+          "median_ms": 38.2033,
+          "spread_ms": {
+            "min": 37.0187,
+            "p25": 37.688,
+            "p75": 38.9832,
+            "p95": 40.3008,
+            "max": 40.8501,
+            "iqr": 1.2952
+          },
+          "peak_memory_bytes": 11255808,
+          "peak_memory_mib": 10.73,
+          "peak_memory_max_bytes": 11419648,
+          "peak_memory_samples_bytes": [
+            11419648,
+            11403264,
+            11403264,
+            11206656,
+            11091968,
+            11386880,
+            11091968,
+            11255808,
+            11091968,
+            11419648,
+            11091968
+          ],
+          "cpu_samples_ms": [
+            39.06,
+            38.654,
+            36.305,
+            36.878,
+            37.091,
+            37.901,
+            40.126,
+            36.821,
+            37.535,
+            37.776,
+            37.182
+          ],
+          "cpu_median_ms": 37.535,
+          "cpu_spread_ms": {
+            "min": 36.305,
+            "p25": 36.9845,
+            "p75": 38.2775,
+            "p95": 39.593,
+            "max": 40.126,
+            "iqr": 1.293
+          },
+          "output_bytes": 31150,
+          "output_sha256": "771ccd950da50e1aa11fe9dabdadbe1c4c280fcdf25daf859cda3309bfaea2eb",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 31150,
+          "pdf_pages": 1
+        },
+        "typst": {
+          "tool": "typst",
+          "version": "typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "typst",
+            "compile",
+            "benchmarks/inputs/pdf/short-note.typ",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/short-note.typ",
+            "bytes": 977,
+            "sha256": "c03d7fad25b2ac44544ff8a907d4e0d199d77341a5f73bd423b91f3d9281c86f"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            104.5097,
+            92.9089,
+            90.0123,
+            94.1703,
+            91.2083,
+            92.1119,
+            104.5832,
+            96.8733,
+            96.144,
+            93.8041,
+            88.6466
+          ],
+          "median_ms": 93.8041,
+          "spread_ms": {
+            "min": 88.6466,
+            "p25": 91.6601,
+            "p75": 96.5087,
+            "p95": 104.5464,
+            "max": 104.5832,
+            "iqr": 4.8486
+          },
+          "peak_memory_bytes": 40189952,
+          "peak_memory_mib": 38.33,
+          "peak_memory_max_bytes": 42270720,
+          "peak_memory_samples_bytes": [
+            40665088,
+            40124416,
+            39731200,
+            40189952,
+            41861120,
+            42270720,
+            42188800,
+            40812544,
+            39665664,
+            39731200,
+            39731200
+          ],
+          "cpu_samples_ms": [
+            103.509,
+            92.427,
+            89.46,
+            93.468,
+            90.492,
+            91.597,
+            100.08,
+            96.131,
+            95.454,
+            93.216,
+            88.123
+          ],
+          "cpu_median_ms": 93.216,
+          "cpu_spread_ms": {
+            "min": 88.123,
+            "p25": 91.0445,
+            "p75": 95.7925,
+            "p95": 101.7945,
+            "max": 103.509,
+            "iqr": 4.748
+          },
+          "output_bytes": 40645,
+          "output_sha256": "9f3fcfa8599ef73dd45c15bee296494472cf7e9aa3de2620f11f43cb14d3de33",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 40645,
+          "pdf_pages": 1
+        },
+        "pandoc-typst": {
+          "tool": "pandoc-typst",
+          "version": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "pandoc",
+            "benchmarks/inputs/pdf/short-note.md",
+            "--pdf-engine=typst",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/short-note.md",
+            "bytes": 934,
+            "sha256": "a8d03cdf500bee71cff6b53b46e86e5b3d408501bc3bef94b762dc950ced8183"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            153.821,
+            188.93,
+            208.709,
+            199.0027,
+            204.8205,
+            138.734,
+            219.3238,
+            212.2977,
+            147.6403,
+            149.8505,
+            143.192
+          ],
+          "median_ms": 188.93,
+          "spread_ms": {
+            "min": 138.734,
+            "p25": 148.7454,
+            "p75": 206.7647,
+            "p95": 215.8107,
+            "max": 219.3238,
+            "iqr": 58.0193
+          },
+          "peak_memory_bytes": 113164288,
+          "peak_memory_mib": 107.92,
+          "peak_memory_max_bytes": 113262592,
+          "peak_memory_samples_bytes": [
+            113164288,
+            112967680,
+            113229824,
+            113115136,
+            113262592,
+            113033216,
+            113246208,
+            113033216,
+            113164288,
+            113065984,
+            113197056
+          ],
+          "cpu_samples_ms": [
+            140.076,
+            126.018,
+            129.241,
+            125.433,
+            125.058,
+            128.64,
+            141.634,
+            136.747,
+            130.113,
+            130.962,
+            131.631
+          ],
+          "cpu_median_ms": 130.113,
+          "cpu_spread_ms": {
+            "min": 125.058,
+            "p25": 127.329,
+            "p75": 134.189,
+            "p95": 140.855,
+            "max": 141.634,
+            "iqr": 6.86
+          },
+          "output_bytes": 40616,
+          "output_sha256": "aa0305faa5e3e240a61c4a54f32b331ed49ff67dc98560da2b3ba6b00157952e",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 40616,
+          "pdf_pages": 1
+        },
+        "tectonic": {
+          "tool": "tectonic",
+          "version": "Tectonic 0.17.0",
+          "command": [
+            "tectonic",
+            "-o",
+            "<outdir>",
+            "benchmarks/inputs/pdf/short-note.tex"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/short-note.tex",
+            "bytes": 1216,
+            "sha256": "96e652bae6407d72c735d1374da23743cb6b56fa0c59c5762247bbfa9eee87a8"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            316.7153,
+            267.9119,
+            262.7478,
+            287.7902,
+            276.0139,
+            285.9371,
+            274.6211,
+            309.8312,
+            266.8782,
+            260.7418,
+            255.9983
+          ],
+          "median_ms": 274.6211,
+          "spread_ms": {
+            "min": 255.9983,
+            "p25": 264.813,
+            "p75": 286.8637,
+            "p95": 313.2733,
+            "max": 316.7153,
+            "iqr": 22.0507
+          },
+          "peak_memory_bytes": 236617728,
+          "peak_memory_mib": 225.66,
+          "peak_memory_max_bytes": 241598464,
+          "peak_memory_samples_bytes": [
+            239910912,
+            236208128,
+            241598464,
+            235503616,
+            232488960,
+            235503616,
+            236617728,
+            239501312,
+            237010944,
+            235569152,
+            238239744
+          ],
+          "cpu_samples_ms": [
+            314.5,
+            264.0,
+            258.701,
+            283.859,
+            273.781,
+            281.452,
+            269.677,
+            307.038,
+            263.22,
+            259.053,
+            251.732
+          ],
+          "cpu_median_ms": 269.677,
+          "cpu_spread_ms": {
+            "min": 251.732,
+            "p25": 261.1365,
+            "p75": 282.6555,
+            "p95": 310.769,
+            "max": 314.5,
+            "iqr": 21.519
+          },
+          "output_bytes": 27164,
+          "output_sha256": "b3de106eadae41546581e720cfb29b658cfe7caa8989ddd36ce32476975ebc60",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 27164,
+          "pdf_pages": 1
+        },
+        "pandoc-tectonic": {
+          "tool": "pandoc-tectonic",
+          "version": "pandoc 3.14 + Tectonic 0.17.0",
+          "command": [
+            "pandoc",
+            "benchmarks/inputs/pdf/short-note.md",
+            "--pdf-engine=tectonic",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/short-note.md",
+            "bytes": 934,
+            "sha256": "a8d03cdf500bee71cff6b53b46e86e5b3d408501bc3bef94b762dc950ced8183"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            1465.707,
+            1518.3336,
+            1344.4718,
+            1350.5349,
+            1437.4135,
+            1606.3231,
+            1483.7022,
+            1360.6128,
+            1352.6217,
+            1400.7433,
+            1428.0235
+          ],
+          "median_ms": 1428.0235,
+          "spread_ms": {
+            "min": 1344.4718,
+            "p25": 1356.6173,
+            "p75": 1474.7046,
+            "p95": 1562.3284,
+            "max": 1606.3231,
+            "iqr": 118.0874
+          },
+          "peak_memory_bytes": 267550720,
+          "peak_memory_mib": 255.16,
+          "peak_memory_max_bytes": 285130752,
+          "peak_memory_samples_bytes": [
+            270155776,
+            285130752,
+            256065536,
+            274923520,
+            267550720,
+            266633216,
+            255344640,
+            283230208,
+            266256384,
+            280969216,
+            261423104
+          ],
+          "cpu_samples_ms": [
+            1435.147,
+            1420.897,
+            1302.266,
+            1330.732,
+            1363.535,
+            1560.752,
+            1397.648,
+            1338.744,
+            1329.196,
+            1349.076,
+            1367.912
+          ],
+          "cpu_median_ms": 1363.535,
+          "cpu_spread_ms": {
+            "min": 1302.266,
+            "p25": 1334.738,
+            "p75": 1409.2725,
+            "p95": 1497.9495,
+            "max": 1560.752,
+            "iqr": 74.5345
+          },
+          "output_bytes": 28307,
+          "output_sha256": "ca18b701c761e77395fe958308da2919e96dfecc64a0eb3c8610fe59245e60e1",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 28307,
+          "pdf_pages": 1
+        }
+      },
+      "comparison": {
+        "candidate_tool": "weavon-embedded",
+        "vs": {
+          "typst": {
+            "baseline_tool": "typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 2.455,
+            "ratio_median": 0.40727,
+            "paired_ratio_median": 0.4096,
+            "paired_ratio_spread": {
+              "min": 0.3804,
+              "p25": 0.394,
+              "p75": 0.4165,
+              "p95": 0.4248,
+              "max": 0.4263,
+              "iqr": 0.0225
+            },
+            "rss_ratio": 3.571,
+            "output_equal": null
+          },
+          "pandoc-typst": {
+            "baseline_tool": "pandoc-typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 4.945,
+            "ratio_median": 0.20221,
+            "paired_ratio_median": 0.2082,
+            "paired_ratio_spread": {
+              "min": 0.1767,
+              "p25": 0.1852,
+              "p75": 0.2586,
+              "p95": 0.2712,
+              "max": 0.2785,
+              "iqr": 0.0734
+            },
+            "rss_ratio": 10.054,
+            "output_equal": null
+          },
+          "tectonic": {
+            "baseline_tool": "tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 7.188,
+            "ratio_median": 0.13911,
+            "paired_ratio_median": 0.1409,
+            "paired_ratio_spread": {
+              "min": 0.1211,
+              "p25": 0.133,
+              "p75": 0.1471,
+              "p95": 0.1482,
+              "max": 0.1488,
+              "iqr": 0.0141
+            },
+            "rss_ratio": 21.022,
+            "output_equal": null
+          },
+          "pandoc-tectonic": {
+            "baseline_tool": "pandoc-tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 37.38,
+            "ratio_median": 0.02675,
+            "paired_ratio_median": 0.0274,
+            "paired_ratio_spread": {
+              "min": 0.0241,
+              "p25": 0.0263,
+              "p75": 0.0275,
+              "p95": 0.028,
+              "max": 0.0282,
+              "iqr": 0.0012
+            },
+            "rss_ratio": 23.77,
+            "output_equal": null
+          }
+        }
+      }
+    },
+    {
+      "id": "pdf-tech-report",
+      "suite": "pdf",
+      "label": "Technical report (8 sections, tables, code, math)",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/pdf/tech-report.md",
+        "bytes": 13043,
+        "sha256": "d1fbd3ba80e25a29041fb0af081acc23396af7f54cb6635ea3be0a7e19b5f317"
+      },
+      "tools": {
+        "weavon-embedded": {
+          "tool": "weavon-embedded",
+          "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+          "command": [
+            "weavon",
+            "benchmarks/inputs/pdf/tech-report.md",
+            "--pdf-engine=embedded",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/tech-report.md",
+            "bytes": 13043,
+            "sha256": "d1fbd3ba80e25a29041fb0af081acc23396af7f54cb6635ea3be0a7e19b5f317"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            61.695,
+            64.5204,
+            60.3815,
+            61.7947,
+            61.8934,
+            59.6732,
+            63.9845,
+            81.0202,
+            62.0827,
+            64.4995,
+            58.759
+          ],
+          "median_ms": 61.8934,
+          "spread_ms": {
+            "min": 58.759,
+            "p25": 61.0383,
+            "p75": 64.242,
+            "p95": 72.7703,
+            "max": 81.0202,
+            "iqr": 3.2037
+          },
+          "peak_memory_bytes": 12058624,
+          "peak_memory_mib": 11.5,
+          "peak_memory_max_bytes": 13320192,
+          "peak_memory_samples_bytes": [
+            11714560,
+            12058624,
+            12582912,
+            12058624,
+            11714560,
+            12075008,
+            11714560,
+            13320192,
+            12058624,
+            12124160,
+            11714560
+          ],
+          "cpu_samples_ms": [
+            61.05,
+            63.709,
+            59.666,
+            61.133,
+            61.062,
+            59.016,
+            63.297,
+            76.744,
+            60.954,
+            63.37,
+            58.115
+          ],
+          "cpu_median_ms": 61.062,
+          "cpu_spread_ms": {
+            "min": 58.115,
+            "p25": 60.31,
+            "p75": 63.3335,
+            "p95": 70.2265,
+            "max": 76.744,
+            "iqr": 3.0235
+          },
+          "output_bytes": 135375,
+          "output_sha256": "97247d825c989a406356927e96fb7505007bc1c04b7c2f32bc38e9a2ad3309c5",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 135375,
+          "pdf_pages": 10
+        },
+        "typst": {
+          "tool": "typst",
+          "version": "typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "typst",
+            "compile",
+            "benchmarks/inputs/pdf/tech-report.typ",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/tech-report.typ",
+            "bytes": 12825,
+            "sha256": "940c106860f416c45ddb27dd671f208f737e55108557eff9eab386616a5b789d"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            138.7786,
+            132.3877,
+            123.3683,
+            120.7197,
+            122.305,
+            124.6904,
+            124.1056,
+            139.2055,
+            129.2657,
+            129.5677,
+            120.6054
+          ],
+          "median_ms": 124.6904,
+          "spread_ms": {
+            "min": 120.6054,
+            "p25": 122.8367,
+            "p75": 130.9777,
+            "p95": 138.9921,
+            "max": 139.2055,
+            "iqr": 8.141
+          },
+          "peak_memory_bytes": 50135040,
+          "peak_memory_mib": 47.81,
+          "peak_memory_max_bytes": 55590912,
+          "peak_memory_samples_bytes": [
+            50135040,
+            50380800,
+            49905664,
+            49971200,
+            54984704,
+            49872896,
+            49905664,
+            55590912,
+            50462720,
+            50085888,
+            50675712
+          ],
+          "cpu_samples_ms": [
+            140.384,
+            135.651,
+            124.537,
+            121.985,
+            124.448,
+            125.557,
+            125.331,
+            140.641,
+            132.144,
+            130.578,
+            124.236
+          ],
+          "cpu_median_ms": 125.557,
+          "cpu_spread_ms": {
+            "min": 121.985,
+            "p25": 124.4925,
+            "p75": 133.8975,
+            "p95": 140.5125,
+            "max": 140.641,
+            "iqr": 9.405
+          },
+          "output_bytes": 170778,
+          "output_sha256": "98e075eedecf5436b27dec509e3e4b62be2fa89e3a7ecf18fdb98867d77d5391",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 170778,
+          "pdf_pages": 7
+        },
+        "pandoc-typst": {
+          "tool": "pandoc-typst",
+          "version": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
+          "command": [
+            "pandoc",
+            "benchmarks/inputs/pdf/tech-report.md",
+            "--pdf-engine=typst",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/tech-report.md",
+            "bytes": 13043,
+            "sha256": "d1fbd3ba80e25a29041fb0af081acc23396af7f54cb6635ea3be0a7e19b5f317"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            309.5116,
+            243.5629,
+            218.5641,
+            273.1888,
+            221.8408,
+            203.7008,
+            219.6348,
+            232.39,
+            258.7113,
+            215.1104,
+            217.6995
+          ],
+          "median_ms": 221.8408,
+          "spread_ms": {
+            "min": 203.7008,
+            "p25": 218.1318,
+            "p75": 251.1371,
+            "p95": 291.3502,
+            "max": 309.5116,
+            "iqr": 33.0053
+          },
+          "peak_memory_bytes": 115605504,
+          "peak_memory_mib": 110.25,
+          "peak_memory_max_bytes": 115818496,
+          "peak_memory_samples_bytes": [
+            115638272,
+            115621888,
+            115589120,
+            115818496,
+            115638272,
+            115605504,
+            115589120,
+            115605504,
+            115736576,
+            115572736,
+            115589120
+          ],
+          "cpu_samples_ms": [
+            210.619,
+            204.476,
+            201.246,
+            205.215,
+            192.756,
+            193.845,
+            206.627,
+            216.564,
+            203.041,
+            207.267,
+            200.458
+          ],
+          "cpu_median_ms": 204.476,
+          "cpu_spread_ms": {
+            "min": 192.756,
+            "p25": 200.852,
+            "p75": 206.947,
+            "p95": 213.5915,
+            "max": 216.564,
+            "iqr": 6.095
+          },
+          "output_bytes": 177571,
+          "output_sha256": "d37b7fa2cab077f63412960ee538da088bf4ef76daf04b5326c4c648f5b9a414",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 177571,
+          "pdf_pages": 9
+        },
+        "tectonic": {
+          "tool": "tectonic",
+          "version": "Tectonic 0.17.0",
+          "command": [
+            "tectonic",
+            "-o",
+            "<outdir>",
+            "benchmarks/inputs/pdf/tech-report.tex"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/tech-report.tex",
+            "bytes": 14221,
+            "sha256": "5687e1cc57a65b4d0488ac00350bf4524e64905df73545b003699e7d48b80af7"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            338.703,
+            303.2104,
+            290.2788,
+            360.3521,
+            295.0497,
+            290.8232,
+            331.9049,
+            309.4097,
+            355.8591,
+            312.8213,
+            291.9688
+          ],
+          "median_ms": 309.4097,
+          "spread_ms": {
+            "min": 290.2788,
+            "p25": 293.5092,
+            "p75": 335.3039,
+            "p95": 358.1056,
+            "max": 360.3521,
+            "iqr": 41.7947
+          },
+          "peak_memory_bytes": 238780416,
+          "peak_memory_mib": 227.72,
+          "peak_memory_max_bytes": 245301248,
+          "peak_memory_samples_bytes": [
+            230244352,
+            240041984,
+            237109248,
+            240664576,
+            230211584,
+            236257280,
+            238780416,
+            245301248,
+            242728960,
+            237322240,
+            239714304
+          ],
+          "cpu_samples_ms": [
+            334.24,
+            301.412,
+            287.786,
+            354.754,
+            291.292,
+            288.325,
+            328.019,
+            304.698,
+            351.306,
+            309.178,
+            289.418
+          ],
+          "cpu_median_ms": 304.698,
+          "cpu_spread_ms": {
+            "min": 287.786,
+            "p25": 290.355,
+            "p75": 331.1295,
+            "p95": 353.03,
+            "max": 354.754,
+            "iqr": 40.7745
+          },
+          "output_bytes": 64485,
+          "output_sha256": "fbc1786a3a389c9a1a1a35412f34ed035ecf5a5ed54f9c11af0c0fa565827c41",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 64485,
+          "pdf_pages": 9
+        },
+        "pandoc-tectonic": {
+          "tool": "pandoc-tectonic",
+          "version": "pandoc 3.14 + Tectonic 0.17.0",
+          "command": [
+            "pandoc",
+            "benchmarks/inputs/pdf/tech-report.md",
+            "--pdf-engine=tectonic",
+            "-o",
+            "<out.pdf>"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/pdf/tech-report.md",
+            "bytes": 13043,
+            "sha256": "d1fbd3ba80e25a29041fb0af081acc23396af7f54cb6635ea3be0a7e19b5f317"
+          },
+          "runs": 11,
+          "warmup": 2,
+          "samples_ms": [
+            1541.7458,
+            1659.5775,
+            1545.311,
+            1554.955,
+            1480.1949,
+            1495.0674,
+            1563.633,
+            1502.2733,
+            1501.3973,
+            1555.1573,
+            1517.9175
+          ],
+          "median_ms": 1541.7458,
+          "spread_ms": {
+            "min": 1480.1949,
+            "p25": 1501.8353,
+            "p75": 1555.0561,
+            "p95": 1611.6053,
+            "max": 1659.5775,
+            "iqr": 53.2208
+          },
+          "peak_memory_bytes": 272498688,
+          "peak_memory_mib": 259.88,
+          "peak_memory_max_bytes": 277676032,
+          "peak_memory_samples_bytes": [
+            272760832,
+            259997696,
+            273055744,
+            277676032,
+            262029312,
+            271958016,
+            264798208,
+            265863168,
+            275480576,
+            273858560,
+            272498688
+          ],
+          "cpu_samples_ms": [
+            1470.017,
+            1559.261,
+            1470.628,
+            1506.794,
+            1463.376,
+            1469.776,
+            1477.564,
+            1497.969,
+            1473.533,
+            1495.318,
+            1502.269
+          ],
+          "cpu_median_ms": 1477.564,
+          "cpu_spread_ms": {
+            "min": 1463.376,
+            "p25": 1470.3225,
+            "p75": 1500.119,
+            "p95": 1533.0275,
+            "max": 1559.261,
+            "iqr": 29.7965
+          },
+          "output_bytes": 71407,
+          "output_sha256": "bdaf86fdbd3245526a692336e63bdeaeec73ee1d127945c40c3e502329a39e0d",
+          "peak_memory_method": "wait4",
+          "pdf_bytes": 71407,
+          "pdf_pages": 10
+        }
+      },
+      "comparison": {
+        "candidate_tool": "weavon-embedded",
+        "vs": {
+          "typst": {
+            "baseline_tool": "typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 2.015,
+            "ratio_median": 0.49638,
+            "paired_ratio_median": 0.4894,
+            "paired_ratio_spread": {
+              "min": 0.4446,
+              "p25": 0.4838,
+              "p75": 0.509,
+              "p95": 0.5488,
+              "max": 0.582,
+              "iqr": 0.0252
+            },
+            "rss_ratio": 4.158,
+            "output_equal": null
+          },
+          "pandoc-typst": {
+            "baseline_tool": "pandoc-typst",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 3.584,
+            "ratio_median": 0.279,
+            "paired_ratio_median": 0.2763,
+            "paired_ratio_spread": {
+              "min": 0.1993,
+              "p25": 0.2525,
+              "p75": 0.2921,
+              "p95": 0.3242,
+              "max": 0.3486,
+              "iqr": 0.0397
+            },
+            "rss_ratio": 9.587,
+            "output_equal": null
+          },
+          "tectonic": {
+            "baseline_tool": "tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 4.999,
+            "ratio_median": 0.20004,
+            "paired_ratio_median": 0.2052,
+            "paired_ratio_spread": {
+              "min": 0.1715,
+              "p25": 0.1875,
+              "p75": 0.2089,
+              "p95": 0.2374,
+              "max": 0.2619,
+              "iqr": 0.0214
+            },
+            "rss_ratio": 19.802,
+            "output_equal": null
+          },
+          "pandoc-tectonic": {
+            "baseline_tool": "pandoc-tectonic",
+            "candidate_tool": "weavon-embedded",
+            "speedup_median": 24.91,
+            "ratio_median": 0.04015,
+            "paired_ratio_median": 0.04,
+            "paired_ratio_spread": {
+              "min": 0.0387,
+              "p25": 0.0394,
+              "p75": 0.0414,
+              "p95": 0.0479,
+              "max": 0.0539,
+              "iqr": 0.002
+            },
+            "rss_ratio": 22.598,
+            "output_equal": null
+          }
+        }
+      }
+    },
+    {
+      "id": "wasm-instantiate",
+      "suite": "wasm",
+      "label": "WASM compile and instantiate",
+      "interleaved": true,
+      "input": null,
+      "tools": {
+        "weavon-wasm-dist": {
+          "tool": "weavon-wasm-dist",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "createWeavon",
+            "core-dist"
+          ],
+          "input": null,
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            8.3108,
+            8.5411,
+            8.1445,
+            8.3406,
+            8.0333,
+            8.4651,
+            8.0813,
+            8.2202,
+            8.1283,
+            12.8671,
+            12.4705,
+            8.2731,
+            8.3372,
+            8.7133,
+            8.4931,
+            8.227,
+            7.9957,
+            8.1065,
+            10.0439,
+            8.168
+          ],
+          "median_ms": 8.2919,
+          "spread_ms": {
+            "min": 7.9957,
+            "p25": 8.1405,
+            "p75": 8.5051,
+            "p95": 12.4903,
+            "max": 12.8671,
+            "iqr": 0.3646
+          },
+          "peak_memory_bytes": 111255552,
+          "peak_memory_mib": 106.1,
+          "peak_memory_max_bytes": 113786880,
+          "peak_memory_samples_bytes": [
+            87031808,
+            100728832,
+            106561536,
+            108740608,
+            109363200,
+            111853568,
+            112492544,
+            109445120,
+            110051328,
+            112230400,
+            112836608,
+            110166016,
+            110772224,
+            112902144,
+            113524736,
+            110952448,
+            111558656,
+            113786880,
+            113278976,
+            111771648
+          ],
+          "peak_memory_method": "node-rss"
+        },
+        "weavon-wasm-dist-wasm": {
+          "tool": "weavon-wasm-dist-wasm",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "createWeavon",
+            "core-dist-wasm"
+          ],
+          "input": null,
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            8.049,
+            8.5179,
+            7.7097,
+            10.8697,
+            8.0195,
+            8.2551,
+            8.2557,
+            10.6799,
+            7.8607,
+            10.4614,
+            12.7008,
+            14.0525,
+            7.7636,
+            8.308,
+            10.177,
+            7.836,
+            7.9612,
+            8.0948,
+            8.0266,
+            7.6655
+          ],
+          "median_ms": 8.1749,
+          "spread_ms": {
+            "min": 7.6655,
+            "p25": 7.9361,
+            "p75": 10.2481,
+            "p95": 12.7684,
+            "max": 14.0525,
+            "iqr": 2.312
+          },
+          "peak_memory_bytes": 110870528,
+          "peak_memory_mib": 105.73,
+          "peak_memory_max_bytes": 113606656,
+          "peak_memory_samples_bytes": [
+            93306880,
+            99827712,
+            107380736,
+            102940672,
+            110116864,
+            110919680,
+            113262592,
+            108806144,
+            110821376,
+            111591424,
+            113606656,
+            109543424,
+            111525888,
+            112295936,
+            113229824,
+            110346240,
+            112312320,
+            113180672,
+            110395392,
+            111149056
+          ],
+          "peak_memory_method": "node-rss"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "weavon-wasm-dist-wasm",
+        "candidate_tool": "weavon-wasm-dist",
+        "speedup_median": 0.986,
+        "ratio_median": 1.01431,
+        "paired_ratio_median": 1.0149,
+        "paired_ratio_spread": {
+          "min": 0.5887,
+          "p25": 0.9811,
+          "p75": 1.0515,
+          "p95": 1.2311,
+          "max": 1.2513,
+          "iqr": 0.0704
+        },
+        "rss_ratio": 0.997,
+        "output_equal": null
+      }
+    },
+    {
+      "id": "wasm-md-html",
+      "suite": "wasm",
+      "label": "WASM Markdown to HTML (122 KB)",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/doc-x100.md",
+        "bytes": 122012,
+        "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+      },
+      "tools": {
+        "weavon-wasm-dist": {
+          "tool": "weavon-wasm-dist",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "convert",
+            "core-dist",
+            "--from=markdown",
+            "--to=html",
+            "benchmarks/inputs/doc-x100.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/doc-x100.md",
+            "bytes": 122012,
+            "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+          },
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            6.196,
+            6.396,
+            5.7733,
+            6.3686,
+            5.2379,
+            5.4403,
+            5.0037,
+            5.2899,
+            5.0944,
+            4.925,
+            4.9115,
+            5.2514,
+            4.9093,
+            4.9875,
+            5.1543,
+            4.9627,
+            4.7432,
+            5.1039,
+            4.9484,
+            5.0652
+          ],
+          "median_ms": 5.0991,
+          "spread_ms": {
+            "min": 4.7432,
+            "p25": 4.9591,
+            "p75": 5.3275,
+            "p95": 6.37,
+            "max": 6.396,
+            "iqr": 0.3684
+          },
+          "peak_memory_bytes": 147202048,
+          "peak_memory_mib": 140.38,
+          "peak_memory_max_bytes": 151584768,
+          "peak_memory_samples_bytes": [
+            142327808,
+            144457728,
+            145178624,
+            147292160,
+            147996672,
+            142147584,
+            142704640,
+            144556032,
+            145260544,
+            147324928,
+            148029440,
+            150126592,
+            150847488,
+            144867328,
+            145424384,
+            147111936,
+            147668992,
+            149340160,
+            149897216,
+            151584768
+          ],
+          "output_bytes": 269834,
+          "output_sha256": "256481877b5d86ccb3cc99bdfb88f5100ed9699e10970aaa6f42bb061481a880",
+          "peak_memory_method": "node-rss"
+        },
+        "weavon-wasm-dist-wasm": {
+          "tool": "weavon-wasm-dist-wasm",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "convert",
+            "core-dist-wasm",
+            "--from=markdown",
+            "--to=html",
+            "benchmarks/inputs/doc-x100.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/doc-x100.md",
+            "bytes": 122012,
+            "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+          },
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            7.3508,
+            7.5495,
+            6.8509,
+            6.7771,
+            6.4143,
+            6.85,
+            6.5465,
+            6.3599,
+            6.3709,
+            6.2543,
+            6.323,
+            6.1883,
+            6.4962,
+            6.0744,
+            6.3166,
+            6.4565,
+            6.1478,
+            6.1706,
+            6.5333,
+            6.181
+          ],
+          "median_ms": 6.3926,
+          "spread_ms": {
+            "min": 6.0744,
+            "p25": 6.2378,
+            "p75": 6.6041,
+            "p95": 7.3607,
+            "max": 7.5495,
+            "iqr": 0.3663
+          },
+          "peak_memory_bytes": 146259968,
+          "peak_memory_mib": 139.48,
+          "peak_memory_max_bytes": 151027712,
+          "peak_memory_samples_bytes": [
+            143032320,
+            143736832,
+            145883136,
+            146587648,
+            148684800,
+            141574144,
+            143278080,
+            143851520,
+            145948672,
+            146636800,
+            148733952,
+            149438464,
+            143753216,
+            144310272,
+            145981440,
+            146538496,
+            148226048,
+            148783104,
+            150454272,
+            151027712
+          ],
+          "output_bytes": 269834,
+          "output_sha256": "256481877b5d86ccb3cc99bdfb88f5100ed9699e10970aaa6f42bb061481a880",
+          "peak_memory_method": "node-rss"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "weavon-wasm-dist-wasm",
+        "candidate_tool": "weavon-wasm-dist",
+        "speedup_median": 1.254,
+        "ratio_median": 0.79766,
+        "paired_ratio_median": 0.8163,
+        "paired_ratio_spread": {
+          "min": 0.7557,
+          "p25": 0.7755,
+          "p75": 0.8345,
+          "p95": 0.8532,
+          "max": 0.9397,
+          "iqr": 0.059
+        },
+        "rss_ratio": 0.994,
+        "output_equal": true
+      }
+    },
+    {
+      "id": "wasm-cm-html",
+      "suite": "wasm",
+      "label": "WASM CommonMark to HTML (122 KB)",
+      "interleaved": true,
+      "input": {
+        "path": "benchmarks/inputs/doc-x100.md",
+        "bytes": 122012,
+        "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+      },
+      "tools": {
+        "weavon-wasm-dist": {
+          "tool": "weavon-wasm-dist",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "convert",
+            "core-dist",
+            "--from=commonmark",
+            "--to=html",
+            "benchmarks/inputs/doc-x100.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/doc-x100.md",
+            "bytes": 122012,
+            "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+          },
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            3.9484,
+            3.9605,
+            3.657,
+            3.7701,
+            3.6966,
+            4.0559,
+            3.596,
+            3.7629,
+            3.7878,
+            3.7118,
+            3.5712,
+            4.0446,
+            4.2644,
+            4.1105,
+            4.8973,
+            4.0794,
+            4.0078,
+            5.4695,
+            3.9899,
+            3.9721
+          ],
+          "median_ms": 3.9663,
+          "spread_ms": {
+            "min": 3.5712,
+            "p25": 3.7501,
+            "p75": 4.0618,
+            "p95": 4.9259,
+            "max": 5.4695,
+            "iqr": 0.3116
+          },
+          "peak_memory_bytes": 152133632,
+          "peak_memory_mib": 145.09,
+          "peak_memory_max_bytes": 157515776,
+          "peak_memory_samples_bytes": [
+            149372928,
+            150061056,
+            150274048,
+            150929408,
+            151142400,
+            151961600,
+            152305664,
+            153337856,
+            153681920,
+            154730496,
+            155074560,
+            156123136,
+            156467200,
+            157515776,
+            150831104,
+            151470080,
+            151699456,
+            152403968,
+            152649728,
+            145866752
+          ],
+          "output_bytes": 195964,
+          "output_sha256": "000a6ee4b05aca394dc8c363eb19292071e6de97d14c6096b29258f91c8f1f23",
+          "peak_memory_method": "node-rss"
+        },
+        "weavon-wasm-dist-wasm": {
+          "tool": "weavon-wasm-dist-wasm",
+          "version": "weavon-wasm 0.3.2 (node v22.14.0)",
+          "command": [
+            "node",
+            "crates/weavon-wasm/js/weavon.mjs",
+            "convert",
+            "core-dist-wasm",
+            "--from=commonmark",
+            "--to=html",
+            "benchmarks/inputs/doc-x100.md"
+          ],
+          "input": {
+            "path": "benchmarks/inputs/doc-x100.md",
+            "bytes": 122012,
+            "sha256": "a4a0d3eef5f8aa3d937521ece1710ba018deb3e16928d79a5c094a1e0513aaf7"
+          },
+          "runs": 20,
+          "warmup": 3,
+          "samples_ms": [
+            4.8429,
+            4.9687,
+            4.861,
+            4.5536,
+            4.8885,
+            4.5986,
+            4.5741,
+            4.5907,
+            4.846,
+            4.5703,
+            4.456,
+            4.8364,
+            4.9849,
+            4.963,
+            5.0033,
+            4.8132,
+            4.9546,
+            4.8963,
+            4.9523,
+            6.3901
+          ],
+          "median_ms": 4.8535,
+          "spread_ms": {
+            "min": 4.456,
+            "p25": 4.5966,
+            "p75": 4.9567,
+            "p95": 5.0726,
+            "max": 6.3901,
+            "iqr": 0.3601
+          },
+          "peak_memory_bytes": 152051712,
+          "peak_memory_mib": 145.01,
+          "peak_memory_max_bytes": 157155328,
+          "peak_memory_samples_bytes": [
+            149602304,
+            149815296,
+            150487040,
+            150700032,
+            151388160,
+            151617536,
+            152649728,
+            152993792,
+            154025984,
+            154370048,
+            155418624,
+            155762688,
+            156811264,
+            157155328,
+            151044096,
+            151257088,
+            151928832,
+            152174592,
+            152879104,
+            146866176
+          ],
+          "output_bytes": 195964,
+          "output_sha256": "000a6ee4b05aca394dc8c363eb19292071e6de97d14c6096b29258f91c8f1f23",
+          "peak_memory_method": "node-rss"
+        }
+      },
+      "comparison": {
+        "baseline_tool": "weavon-wasm-dist-wasm",
+        "candidate_tool": "weavon-wasm-dist",
+        "speedup_median": 1.224,
+        "ratio_median": 0.8172,
+        "paired_ratio_median": 0.8137,
+        "paired_ratio_spread": {
+          "min": 0.6216,
+          "p25": 0.7944,
+          "p75": 0.8391,
+          "p95": 0.9857,
+          "max": 1.1171,
+          "iqr": 0.0447
+        },
+        "rss_ratio": 0.999,
+        "output_equal": true
+      }
+    }
+  ],
+  "release_assets": {
+    "tag": "v0.3.2",
+    "repo": "weavon/weavon",
+    "source": "github-release",
+    "checksums_sha256": "013dd43d547d8b094146a389ff27988524e7ea37dbfccd88024318d1209871a7",
+    "targets": [
+      {
+        "platform": "macOS ARM64",
+        "target": "aarch64-apple-darwin",
+        "archive_name": "weavon-v0.3.2-aarch64-apple-darwin.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 7669099,
+        "archive_sha256": "17165ec79c0a1af85f15673a01d5303f0ed7dfdf8464b162e012b5106c00167c",
+        "binary_name": "weavon",
+        "binary_bytes": 11359856,
+        "binary_sha256": "3ef4b01155ffe8dd0c109bb172e504ba50af56ae1c85fa51ed67fee8f65422fe"
+      },
+      {
+        "platform": "macOS x86_64",
+        "target": "x86_64-apple-darwin",
+        "archive_name": "weavon-v0.3.2-x86_64-apple-darwin.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 8588716,
+        "archive_sha256": "6c5f30e6b4876e2d95c1d24f81c0089b9d7d9d78d50407a5610cd74143d40169",
+        "binary_name": "weavon",
+        "binary_bytes": 15231736,
+        "binary_sha256": "136525b376ce60e4bd79a5f244d2cd84edf135b08558e5f2a565fe75cefc488b"
+      },
+      {
+        "platform": "Linux ARM64 (glibc)",
+        "target": "aarch64-unknown-linux-gnu",
+        "archive_name": "weavon-v0.3.2-aarch64-unknown-linux-gnu.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 7981083,
+        "archive_sha256": "6d798cc2793da64becfea83db407d26dc96d3be8cc183cbe0f687f245d85a8da",
+        "binary_name": "weavon",
+        "binary_bytes": 11778688,
+        "binary_sha256": "b7fc1ea2973a0b8f0693d1c4b20be21b23461ac26681ba59893a46fbbd7102db"
+      },
+      {
+        "platform": "Linux ARM64 (static musl)",
+        "target": "aarch64-unknown-linux-musl",
+        "archive_name": "weavon-v0.3.2-aarch64-unknown-linux-musl.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 8057389,
+        "archive_sha256": "3b558e7ac614fdf6adee5393076092b66a5ce7cead553544cfca935b8e3e3c83",
+        "binary_name": "weavon",
+        "binary_bytes": 11688096,
+        "binary_sha256": "e46c54f60a66d646a95fa5e72ee90bc0aead7f8e30c3f64d1fa183c69a822c3a"
+      },
+      {
+        "platform": "Linux x86_64 (glibc)",
+        "target": "x86_64-unknown-linux-gnu",
+        "archive_name": "weavon-v0.3.2-x86_64-unknown-linux-gnu.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 8689673,
+        "archive_sha256": "848363283791c439af92ecd895d13e401e6d53badca9bec8fd862354977c728b",
+        "binary_name": "weavon",
+        "binary_bytes": 14358888,
+        "binary_sha256": "69d518d008429d4a093ebac0de3c18f8535b58e617420b37755059476100c064"
+      },
+      {
+        "platform": "Linux x86_64 (static musl)",
+        "target": "x86_64-unknown-linux-musl",
+        "archive_name": "weavon-v0.3.2-x86_64-unknown-linux-musl.tar.gz",
+        "archive_ext": ".tar.gz",
+        "archive_bytes": 8826082,
+        "archive_sha256": "1db0a79b96d2ab790ada0da27828a60b2ccc39a1c17a72fe0504c217853e1a8c",
+        "binary_name": "weavon",
+        "binary_bytes": 14775816,
+        "binary_sha256": "e2fdf6f2621d96b0085faca521a90a36ab2efad7262a0b7ba6267d14b0ddf590"
+      },
+      {
+        "platform": "Windows x86_64",
+        "target": "x86_64-pc-windows-msvc",
+        "archive_name": "weavon-v0.3.2-x86_64-pc-windows-msvc.zip",
+        "archive_ext": ".zip",
+        "archive_bytes": 8762020,
+        "archive_sha256": "92f5db52bcf80481eea0c924f81c9cc408882e97c93b972f79776dee196345d9",
+        "binary_name": "weavon.exe",
+        "binary_bytes": 15788544,
+        "binary_sha256": "ee5f9fedb28e612a6d44e589662a74868643c1d76f61d5fab8bedfbe1d4a117d"
+      }
+    ]
+  },
+  "wasm_bundles": [
+    {
+      "id": "core-dist",
+      "label": "Core (Markdown and HTML, dist)",
+      "profile": "dist",
+      "features": [
+        "core-bundle"
+      ],
+      "raw_bytes": 5128057,
+      "gzip_bytes": 2132793,
+      "sha256": "8e5da9d9bbac95ccacc57062728c6d7e52f6ff57032560b88728fa5928c23db9"
+    },
+    {
+      "id": "pdf-dist-wasm",
+      "label": "Core plus PDF (dist-wasm, --features pdf)",
+      "profile": "dist-wasm",
+      "features": [
+        "core-bundle",
+        "pdf"
+      ],
+      "raw_bytes": 6894063,
+      "gzip_bytes": 2995835,
+      "sha256": "b4ed6d3aef911508d3a9aad05d0da54eecf04626e15edae07d7b78d1230274df"
+    },
+    {
+      "id": "core-dist-wasm",
+      "label": "Core (Markdown and HTML, dist-wasm)",
+      "profile": "dist-wasm",
+      "features": [
+        "core-bundle"
+      ],
+      "raw_bytes": 4866916,
+      "gzip_bytes": 2046189,
+      "sha256": "1ba8c39034afbe82963ffa5682d7b61da21ce2838b1d45735680bb8d51e215c8"
+    }
+  ]
+}
