@@ -489,6 +489,35 @@ fn bash_words_are_linear() {
     }
 }
 
+/// In these lines, a pattern can start at each place and does not end. The last
+/// number is the largest work for each byte.
+#[test]
+fn lines_without_an_end_are_linear() {
+    let cases = [
+        ("markdown", "", "__a ", "", 16),
+        ("asciidoc", "", "\u{e9}", "", 12),
+        ("asciidoc", "", "\u{e9}", "@\u{e9}", 12),
+        ("rust", "", "\u{e9}", "", 24),
+        ("julia", "", "\u{e9}", "", 16),
+        ("sass", "", "\\\\", "", 48),
+        ("scss", "", "-", "", 48),
+        ("cpp", "\"", "{0:", "\"", 4),
+        ("cpp", "u8\"", "a", "", 4),
+    ];
+    for (lang, start, unit, end, limit) in cases {
+        let units = unit.repeat(4_000);
+        let text = format!("{start}{units}{end}{units}");
+        let Some((steps, _)) = regex_steps_of(lang, &text) else {
+            unreachable!("{lang} tokenizes");
+        };
+        let bytes = text.len();
+        assert!(
+            steps <= limit * bytes,
+            "{lang} {unit:?}: {steps} steps for {bytes} bytes"
+        );
+    }
+}
+
 /// The regular expression work of an AsciiDoc paragraph line grows
 /// linearly with the line, and stays far below the line budget.
 #[test]

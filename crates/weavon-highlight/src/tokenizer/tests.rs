@@ -531,6 +531,52 @@ fn a_passed_deadline_stops_before_the_first_line() {
     );
 }
 
+fn in_time(rule: &str, text: &str, millis: u64) -> Result<Lines, HighlightError> {
+    let reg = registry("", &format!("{NORMAL}{rule}</context>")).unwrap();
+    let syntax = reg.get("Tiny").unwrap();
+    let deadline = Instant::now().checked_add(std::time::Duration::from_millis(millis));
+    highlight_with_deadline(&reg, syntax, text, 64, deadline)
+}
+
+#[test]
+fn a_deadline_stops_inside_a_line() {
+    let cases = [
+        (
+            r#"<DetectChar char="a" attribute="Alert"/>"#,
+            "a ",
+            1_000_000,
+        ),
+        (
+            r#"<RegExpr String="a+b" attribute="Alert"/>"#,
+            "ab ",
+            1_000_000,
+        ),
+        (
+            r#"<RegExpr String="(a*)(a*)(a*)\1\2c" attribute="Alert"/>"#,
+            "a",
+            5_000,
+        ),
+    ];
+    for (rule, unit, count) in cases {
+        let result = in_time(rule, &unit.repeat(count), 1);
+        assert!(result == Err(HighlightError::DeadlinePassed), "{rule}");
+    }
+}
+
+/// The end of the match is behind more work than there is between two checks
+/// of the deadline.
+#[test]
+fn a_later_deadline_keeps_a_long_match() {
+    let text = format!("{}c", "ab".repeat(200_000));
+    for pattern in ["(?:a|b)*c", "(a|b)*c", "[ab]*c"] {
+        let rule = format!(r#"<RegExpr String="{pattern}" attribute="Alert"/>"#);
+        assert!(
+            in_time(&rule, &text, 3_600_000) == Ok(vec![line(&[(Alert, &text)])]),
+            "{pattern}"
+        );
+    }
+}
+
 #[test]
 fn dynamic_string_detect_highlights_long_lines_past_loop_limit() {
     let contexts = r##"
