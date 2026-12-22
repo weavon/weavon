@@ -10,11 +10,12 @@ use weavon_ast::{
     walk::walk_inlines_mut,
 };
 use weavon_core::{
-    Context, Error, FormatId, Result, WriterOptions,
+    Context, Error, FormatId, WriterOptions,
     shared::{is_haskell_space, stringify_meta},
 };
 
 use crate::schema::{NumberFormat, budget_error, charge, encode};
+use crate::{BoxError, CrateResult as Result};
 
 type Map = Vec<(String, Json)>;
 
@@ -33,53 +34,16 @@ enum Json {
     Raw(String),
 }
 
-struct Notebook {
-    cells: Vec<Cell>,
-    nbformat: u8,
-    nbformat_minor: u8,
-    metadata: Map,
+fn field(map: &mut Map, key: &str, value: Json) {
+    map.push((key.to_owned(), value));
 }
 
-enum Cell {
-    Markdown {
-        metadata: Map,
-        source: Vec<String>,
-        attachments: Vec<(String, Map)>,
-        id: String,
-    },
-    Code {
-        execution_count: Option<i64>,
-        metadata: Map,
-        outputs: Vec<CellOutput>,
-        source: Vec<String>,
-        id: String,
-    },
-    Raw {
-        metadata: Map,
-        source: Vec<String>,
-        id: String,
-    },
+fn string(text: &str) -> Json {
+    Json::String(text.to_owned())
 }
 
-enum CellOutput {
-    Stream {
-        name: String,
-        text: Vec<String>,
-    },
-    Error {
-        ename: String,
-        evalue: String,
-        traceback: Vec<String>,
-    },
-    ExecuteResult {
-        execution_count: Option<i64>,
-        metadata: Map,
-        data: Map,
-    },
-    DisplayData {
-        metadata: Map,
-        data: Map,
-    },
+fn number(value: Option<i64>) -> Json {
+    Json::Raw(value.map_or_else(|| "null".to_owned(), |value| value.to_string()))
 }
 
 pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
@@ -124,9 +88,7 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
             blocks = &blocks[run..];
         }
         if let Some((first, rest)) = blocks.split_first() {
-            if let Some(cell) = writer.cell(first)? {
-                cells.push(cell);
-            }
+            cells.extend(writer.cell(first)?);
             blocks = rest;
         }
     }
@@ -134,25 +96,22 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     if let Some(MetaValue::MetaMap(map)) = doc.meta.get("jupyter") {
         for (key, value) in map {
             if !matches!(key.as_str(), "nbformat" | "nbformat_minor") {
-                metadata.push((
-                    key.to_string(),
-                    meta_json(value, 0, writer.context.limits.max_nesting_depth)?,
-                ));
+                let value = meta_json(value, 0, writer.context.limits.max_nesting_depth)?;
+                field(&mut metadata, key, value);
             }
         }
     }
-    let notebook = Notebook {
-        cells,
-        nbformat: 4,
-        nbformat_minor: 5,
-        metadata,
-    };
+    let mut notebook = Map::new();
+    field(&mut notebook, "cells", Json::Array(cells));
+    field(&mut notebook, "nbformat", number(Some(4)));
+    field(&mut notebook, "nbformat_minor", number(Some(5)));
+    field(&mut notebook, "metadata", Json::Object(metadata));
     let mut output = BoundedWriter {
         limit: output_limit,
         out: String::new(),
         depth: 0,
     };
-    output.write_notebook(&notebook)?;
+    output.write_map(&notebook)?;
     output.push('\n')?;
     Ok(output.out.into_text())
 }
@@ -211,245 +170,44 @@ impl BoundedWriter {
         Ok(())
     }
 
-    fn write_i64(&mut self, value: i64) -> Result<()> {
-        self.push_str(&value.to_string())
-    }
-
-    fn begin_field(&mut self, first: &mut bool, key: &str) -> Result<()> {
-        if !*first {
-            self.push(',')?;
-        }
-        *first = false;
-        self.newline_indent(self.depth)?;
-        self.write_string(key)?;
-        self.push_str(": ")
-    }
-
-    #[inline(never)]
-    fn begin_elem(&mut self, first: &mut bool) -> Result<()> {
-        if !*first {
-            self.push(',')?;
-        }
-        *first = false;
-        self.newline_indent(self.depth)
-    }
-
-    #[inline(never)]
-    fn open_container(&mut self, open: char) -> Result<bool> {
-        self.push(open)?;
-        self.depth += 1;
-        Ok(true)
-    }
-
-    #[inline(never)]
-    fn close_container(&mut self, close: char, first: bool) -> Result<()> {
-        self.depth -= 1;
-        if !first {
-            self.newline_indent(self.depth)?;
-        }
-        self.push(close)
-    }
-
-    fn write_string_array(&mut self, items: &[String]) -> Result<()> {
-        let mut first = self.open_container('[')?;
-        for item in items {
-            self.begin_elem(&mut first)?;
-            self.write_string(item)?;
-        }
-        self.close_container(']', first)
-    }
-
-    fn write_notebook(&mut self, notebook: &Notebook) -> Result<()> {
-        let mut first = self.open_container('{')?;
-        self.begin_field(&mut first, "cells")?;
-        let mut cell_first = self.open_container('[')?;
-        for cell in &notebook.cells {
-            self.begin_elem(&mut cell_first)?;
-            self.write_cell(cell)?;
-        }
-        self.close_container(']', cell_first)?;
-        self.begin_field(&mut first, "nbformat")?;
-        self.write_i64(i64::from(notebook.nbformat))?;
-        self.begin_field(&mut first, "nbformat_minor")?;
-        self.write_i64(i64::from(notebook.nbformat_minor))?;
-        self.begin_field(&mut first, "metadata")?;
-        self.write_map(&notebook.metadata)?;
-        self.close_container('}', first)
-    }
-
-    fn write_cell(&mut self, cell: &Cell) -> Result<()> {
-        let mut first = self.open_container('{')?;
-        match cell {
-            Cell::Markdown {
-                metadata,
-                source,
-                attachments,
-                id,
-            } => {
-                self.begin_field(&mut first, "cell_type")?;
-                self.write_string("markdown")?;
-                self.begin_field(&mut first, "metadata")?;
-                self.write_map(metadata)?;
-                self.begin_field(&mut first, "source")?;
-                self.write_string_array(source)?;
-                if !attachments.is_empty() {
-                    self.begin_field(&mut first, "attachments")?;
-                    let mut att_first = self.open_container('{')?;
-                    for (name, bundle) in attachments {
-                        self.begin_field(&mut att_first, name)?;
-                        self.write_map(bundle)?;
-                    }
-                    self.close_container('}', att_first)?;
-                }
-                self.begin_field(&mut first, "id")?;
-                self.write_string(id)?;
-            }
-            Cell::Code {
-                execution_count,
-                metadata,
-                outputs,
-                source,
-                id,
-            } => {
-                self.begin_field(&mut first, "cell_type")?;
-                self.write_string("code")?;
-                self.begin_field(&mut first, "execution_count")?;
-                match execution_count {
-                    Some(n) => self.write_i64(*n)?,
-                    None => self.push_str("null")?,
-                }
-                self.begin_field(&mut first, "metadata")?;
-                self.write_map(metadata)?;
-                self.begin_field(&mut first, "outputs")?;
-                let mut out_first = self.open_container('[')?;
-                for output in outputs {
-                    self.begin_elem(&mut out_first)?;
-                    self.write_output(output)?;
-                }
-                self.close_container(']', out_first)?;
-                self.begin_field(&mut first, "source")?;
-                self.write_string_array(source)?;
-                self.begin_field(&mut first, "id")?;
-                self.write_string(id)?;
-            }
-            Cell::Raw {
-                metadata,
-                source,
-                id,
-            } => {
-                self.begin_field(&mut first, "cell_type")?;
-                self.write_string("raw")?;
-                self.begin_field(&mut first, "metadata")?;
-                self.write_map(metadata)?;
-                self.begin_field(&mut first, "source")?;
-                self.write_string_array(source)?;
-                self.begin_field(&mut first, "id")?;
-                self.write_string(id)?;
-            }
-        }
-        self.close_container('}', first)
-    }
-
-    fn write_output(&mut self, output: &CellOutput) -> Result<()> {
-        let mut first = self.open_container('{')?;
-        match output {
-            CellOutput::Stream { name, text } => {
-                self.begin_field(&mut first, "output_type")?;
-                self.write_string("stream")?;
-                self.begin_field(&mut first, "name")?;
-                self.write_string(name)?;
-                self.begin_field(&mut first, "text")?;
-                self.write_string_array(text)?;
-            }
-            CellOutput::Error {
-                ename,
-                evalue,
-                traceback,
-            } => {
-                self.begin_field(&mut first, "output_type")?;
-                self.write_string("error")?;
-                self.begin_field(&mut first, "ename")?;
-                self.write_string(ename)?;
-                self.begin_field(&mut first, "evalue")?;
-                self.write_string(evalue)?;
-                self.begin_field(&mut first, "traceback")?;
-                self.write_string_array(traceback)?;
-            }
-            CellOutput::ExecuteResult {
-                execution_count,
-                metadata,
-                data,
-            } => {
-                self.begin_field(&mut first, "output_type")?;
-                self.write_string("execute_result")?;
-                self.begin_field(&mut first, "execution_count")?;
-                match execution_count {
-                    Some(value) => self.write_i64(*value)?,
-                    None => self.push_str("null")?,
-                }
-                self.begin_field(&mut first, "metadata")?;
-                self.write_map(metadata)?;
-                self.begin_field(&mut first, "data")?;
-                self.write_map(data)?;
-            }
-            CellOutput::DisplayData { metadata, data } => {
-                self.begin_field(&mut first, "output_type")?;
-                self.write_string("display_data")?;
-                self.begin_field(&mut first, "metadata")?;
-                self.write_map(metadata)?;
-                self.begin_field(&mut first, "data")?;
-                self.write_map(data)?;
-            }
-        }
-        self.close_container('}', first)
-    }
-
     fn write_map(&mut self, map: &Map) -> Result<()> {
-        enum Frame<'a> {
-            Object {
-                iter: std::slice::Iter<'a, (String, Json)>,
-                had_items: bool,
-            },
-            Array {
-                iter: std::slice::Iter<'a, Json>,
-                had_items: bool,
-            },
+        struct Frame<'a> {
+            fields: std::slice::Iter<'a, (String, Json)>,
+            items: std::slice::Iter<'a, Json>,
+            close: char,
+            first: bool,
         }
 
-        self.push('{')?;
-        self.depth += 1;
-        let mut frames = vec![Frame::Object {
-            iter: map.iter(),
-            had_items: false,
-        }];
+        let mut open = Some((map.as_slice(), &[][..], '}'));
+        let mut frames: Vec<Frame<'_>> = Vec::new();
         loop {
-            let next = match frames.last_mut() {
-                Some(Frame::Object { iter, had_items }) => iter.next().map(|(k, v)| {
-                    let first = !*had_items;
-                    *had_items = true;
-                    (first, Some(k.as_str()), v)
-                }),
-                Some(Frame::Array { iter, had_items }) => iter.next().map(|v| {
-                    let first = !*had_items;
-                    *had_items = true;
-                    (first, None, v)
-                }),
-                None => return Ok(()),
+            if let Some((fields, items, close)) = open.take() {
+                self.push(if close == '}' { '{' } else { '[' })?;
+                self.depth += 1;
+                frames.push(Frame {
+                    fields: fields.iter(),
+                    items: items.iter(),
+                    close,
+                    first: true,
+                });
+            }
+            let Some(frame) = frames.last_mut() else {
+                return Ok(());
             };
-            let Some((first, key, value)) = next else {
-                let (close, had_items) = match frames.pop() {
-                    Some(Frame::Object { had_items, .. }) => ('}', had_items),
-                    Some(Frame::Array { had_items, .. }) => (']', had_items),
-                    None => return Ok(()),
-                };
+            let (key, value) = if let Some((key, value)) = frame.fields.next() {
+                (Some(key), value)
+            } else if let Some(value) = frame.items.next() {
+                (None, value)
+            } else {
                 self.depth -= 1;
-                if had_items {
+                if !frame.first {
                     self.newline_indent(self.depth)?;
                 }
-                self.push(close)?;
+                self.push(frame.close)?;
+                frames.pop();
                 continue;
             };
-            if !first {
+            if !std::mem::take(&mut frame.first) {
                 self.push(',')?;
             }
             self.newline_indent(self.depth)?;
@@ -458,22 +216,8 @@ impl BoundedWriter {
                 self.push_str(": ")?;
             }
             match value {
-                Json::Object(inner) => {
-                    self.push('{')?;
-                    self.depth += 1;
-                    frames.push(Frame::Object {
-                        iter: inner.iter(),
-                        had_items: false,
-                    });
-                }
-                Json::Array(items) => {
-                    self.push('[')?;
-                    self.depth += 1;
-                    frames.push(Frame::Array {
-                        iter: items.iter(),
-                        had_items: false,
-                    });
-                }
+                Json::Object(fields) => open = Some((fields, &[], '}')),
+                Json::Array(items) => open = Some((&[], items, ']')),
                 Json::String(text) => self.write_string(text)?,
                 Json::Bool(flag) => self.push_str(if *flag { "true" } else { "false" })?,
                 Json::Raw(raw) => self.write_raw_fragment(raw)?,
@@ -600,37 +344,32 @@ impl NotebookWriter<'_> {
         }
     }
 
-    fn cell(&mut self, block: &Block) -> Result<Option<Cell>> {
-        let Block::Div(b) = block else {
+    fn cell(&mut self, block: &Block) -> Result<Option<Json>> {
+        let (Block::Div(b), Some(kind)) = (block, cell_kind(block)) else {
             return Ok(None);
         };
         let (attr, blocks) = &**b;
-        let cell = match cell_kind(block) {
-            Some("markdown") => self.markdown(attr, blocks)?,
-            Some("code") => {
+        let mut cell = Map::new();
+        field(&mut cell, "cell_type", string(kind));
+        let source = match kind {
+            "markdown" => return self.markdown(attr, blocks).map(Some),
+            "code" => {
                 let (source, body) = match blocks.split_first() {
-                    Some((Block::CodeBlock(b), remainder)) => {
-                        let (_, source) = &**b;
-                        (source.as_str(), remainder)
-                    }
+                    Some((Block::CodeBlock(b), body)) => (b.1.as_str(), body),
                     _ => ("", blocks.as_slice()),
                 };
                 charge(&mut self.budget, source.len())?;
                 let mut outputs = Vec::new();
                 for block in body {
-                    if let Some(output) = self.output(block)? {
-                        outputs.push(output);
-                    }
+                    outputs.extend(self.output(block)?);
                 }
-                Cell::Code {
-                    execution_count: count(attr),
-                    metadata: finish_map(self.attrs(attr, true)?),
-                    outputs,
-                    source: lines(source),
-                    id: self.id(&attr.id),
-                }
+                let metadata = finish_map(self.attrs(attr, true)?);
+                field(&mut cell, "execution_count", number(count(attr)));
+                field(&mut cell, "metadata", Json::Object(metadata));
+                field(&mut cell, "outputs", Json::Array(outputs));
+                source
             }
-            Some("raw") => {
+            _ => {
                 let [Block::RawBlock(b)] = blocks.as_slice() else {
                     return Ok(None);
                 };
@@ -638,20 +377,16 @@ impl NotebookWriter<'_> {
                 charge(&mut self.budget, source.len())?;
                 let mut metadata = Map::new();
                 if format.0 != FormatId::Ipynb {
-                    metadata.push((
-                        "raw_mimetype".into(),
-                        Json::String(mime_for_format(&format.0).unwrap_or(&format.0).into()),
-                    ));
+                    let mime = mime_for_format(&format.0).unwrap_or(&format.0);
+                    field(&mut metadata, "raw_mimetype", string(mime));
                 }
-                Cell::Raw {
-                    metadata,
-                    source: lines(source),
-                    id: self.id(&attr.id),
-                }
+                field(&mut cell, "metadata", Json::Object(metadata));
+                source
             }
-            _ => return Ok(None),
         };
-        Ok(Some(cell))
+        field(&mut cell, "source", json_lines(source));
+        field(&mut cell, "id", Json::String(self.id(&attr.id)));
+        Ok(Some(Json::Object(cell)))
     }
 
     fn attrs(&mut self, attr: &Attr, skip_count: bool) -> Result<Map> {
@@ -661,7 +396,7 @@ impl NotebookWriter<'_> {
                 continue;
             }
             charge(&mut self.budget, key.len())?;
-            out.push((key.to_string(), self.attr_value(value)?));
+            field(&mut out, key, self.attr_value(value)?);
         }
         Ok(out)
     }
@@ -679,16 +414,16 @@ impl NotebookWriter<'_> {
             Ok(json)
         } else {
             charge(&mut self.budget, value.len())?;
-            Ok(Json::String(value.into()))
+            Ok(string(value))
         }
     }
 
-    fn markdown(&mut self, attr: &Attr, blocks: &[Block]) -> Result<Cell> {
+    fn markdown(&mut self, attr: &Attr, blocks: &[Block]) -> Result<Json> {
         let mut doc = Pandoc {
             meta: Meta::default(),
             blocks: blocks.to_vec(),
         };
-        let mut attachments: Vec<(String, Map)> = Vec::new();
+        let mut attachments = Map::new();
         let mut status = Ok(());
         let native = self.context.compat_mode().is_native();
         walk_inlines_mut(&mut doc, |inline| {
@@ -703,8 +438,8 @@ impl NotebookWriter<'_> {
             {
                 let (_, _, target) = &mut **b;
                 if !attachments.iter().any(|(k, _)| k == target.url.as_str()) {
-                    status = self.image(&target.url).map(|(mime, data)| {
-                        attachments.push((target.url.to_string(), vec![(mime, data)]));
+                    status = self.image(&target.url).map(|image| {
+                        field(&mut attachments, &target.url, Json::Object(vec![image]));
                     });
                 }
                 target.url.insert_str(0, "attachment:");
@@ -719,106 +454,94 @@ impl NotebookWriter<'_> {
         let bytes = output.into_bytes();
         charge(&mut self.budget, bytes.len())?;
         let source = String::from_utf8(bytes).map_err(|_| budget_error())?;
-        Ok(Cell::Markdown {
-            metadata: finish_map(self.attrs(attr, false)?),
-            source: lines(source.trim_end_matches(is_haskell_space)),
-            attachments,
-            id: self.id(&attr.id),
-        })
+        let mut cell = Map::new();
+        field(&mut cell, "cell_type", string("markdown"));
+        let metadata = finish_map(self.attrs(attr, false)?);
+        field(&mut cell, "metadata", Json::Object(metadata));
+        let source = json_lines(source.trim_end_matches(is_haskell_space));
+        field(&mut cell, "source", source);
+        if !attachments.is_empty() {
+            field(&mut cell, "attachments", Json::Object(attachments));
+        }
+        field(&mut cell, "id", Json::String(self.id(&attr.id)));
+        Ok(Json::Object(cell))
     }
 
-    fn output(&mut self, block: &Block) -> Result<Option<CellOutput>> {
+    fn output(&mut self, block: &Block) -> Result<Option<Json>> {
         let Block::Div(b) = block else {
             return Ok(None);
         };
         let (attr, blocks) = &**b;
-        if !attr.has_class("output") {
+        let kinds = ["stream", "error", "execute_result", "display_data"];
+        let kind = kinds.into_iter().find(|kind| attr.has_class(kind));
+        let (true, Some(kind)) = (attr.has_class("output"), kind) else {
             return Ok(None);
-        }
-        if attr.has_class("stream") || attr.has_class("error") {
+        };
+        let mut output = Map::new();
+        field(&mut output, "output_type", string(kind));
+        if matches!(kind, "stream" | "error") {
             let Some(code) = blocks.iter().find_map(|block| match block {
-                Block::CodeBlock(b) => {
-                    let (_, code) = &**b;
-                    Some(code)
-                }
+                Block::CodeBlock(b) => Some(&b.1),
                 _ => None,
             }) else {
                 return Ok(None);
             };
             charge(&mut self.budget, code.len())?;
-            if attr.has_class("stream") {
-                let Some(name) = attr
-                    .classes
-                    .iter()
-                    .find(|class| !matches!(class.as_str(), "output" | "stream"))
+            let key = if kind == "stream" {
+                let mut classes = attr.classes.iter();
+                let Some(name) =
+                    classes.find(|class| !matches!(class.as_str(), "output" | "stream"))
                 else {
                     return Ok(None);
                 };
-                return Ok(Some(CellOutput::Stream {
-                    name: name.to_string(),
-                    text: lines(code),
-                }));
-            }
-            return Ok(Some(CellOutput::Error {
-                ename: attr.get("ename").unwrap_or_default().into(),
-                evalue: attr.get("evalue").unwrap_or_default().into(),
-                traceback: lines(code),
-            }));
+                field(&mut output, "name", string(name));
+                "text"
+            } else {
+                for key in ["ename", "evalue"] {
+                    field(&mut output, key, string(attr.get(key).unwrap_or_default()));
+                }
+                "traceback"
+            };
+            field(&mut output, key, json_lines(code));
+            return Ok(Some(Json::Object(output)));
         }
-        let execute = attr.has_class("execute_result");
-        if !execute && !attr.has_class("display_data") {
-            return Ok(None);
-        }
+        let execute = kind == "execute_result";
         let mut metadata = self.attrs(attr, execute)?;
         let mut data = Map::new();
         for block in blocks {
-            match block {
+            let (mime, source) = match block {
                 Block::CodeBlock(b) if b.0.has_class("json") => {
-                    let (_, source) = &**b;
-                    if let Some(json) = self.parse_json(source)? {
-                        data.push(("application/json".into(), json));
+                    if let Some(json) = self.parse_json(&b.1)? {
+                        field(&mut data, "application/json", json);
                     }
+                    continue;
                 }
-                Block::CodeBlock(b) => {
-                    let (_, source) = &**b;
-                    charge(&mut self.budget, source.len())?;
-                    data.push(("text/plain".into(), json_lines(source)));
-                }
-                Block::RawBlock(b) => {
-                    let (format, source) = &**b;
-                    if let Some(mime) = mime_for_format(&format.0) {
-                        charge(&mut self.budget, source.len())?;
-                        data.push((mime.into(), json_lines(source)));
-                    }
-                }
+                Block::CodeBlock(b) => ("text/plain", &b.1),
+                Block::RawBlock(b) => match mime_for_format(&b.0.0) {
+                    Some(mime) => (mime, &b.1),
+                    None => continue,
+                },
                 Block::Para(inlines) | Block::Plain(inlines) => {
                     if let [Inline::Image(b)] = inlines.as_slice() {
-                        let (attr, _, target) = &**b;
-                        let (mime, value) = self.image(&target.url)?;
-                        data.push((mime, value));
-                        metadata.extend(self.attrs(attr, false)?);
+                        data.push(self.image(&b.2.url)?);
+                        metadata.extend(self.attrs(&b.0, false)?);
                     }
+                    continue;
                 }
-                _ => {}
-            }
+                _ => continue,
+            };
+            charge(&mut self.budget, source.len())?;
+            field(&mut data, mime, json_lines(source));
         }
-        let metadata = finish_map(metadata);
-        let data = finish_map(data);
-        Ok(Some(if execute {
-            CellOutput::ExecuteResult {
-                execution_count: if self.context.compat_mode().is_native()
-                    && attr.get("execution_count") == Some("null")
-                {
-                    None
-                } else {
-                    Some(count(attr).unwrap_or_default())
-                },
-                metadata,
-                data,
-            }
-        } else {
-            CellOutput::DisplayData { metadata, data }
-        }))
+        if execute {
+            let null = self.context.compat_mode().is_native()
+                && attr.get("execution_count") == Some("null");
+            let count = (!null).then(|| count(attr).unwrap_or_default());
+            field(&mut output, "execution_count", number(count));
+        }
+        field(&mut output, "metadata", Json::Object(finish_map(metadata)));
+        field(&mut output, "data", Json::Object(finish_map(data)));
+        Ok(Some(Json::Object(output)))
     }
 
     fn image(&mut self, url: &str) -> Result<(String, Json)> {
@@ -848,13 +571,14 @@ impl NotebookWriter<'_> {
                 weavon_core::LocalResource::Path(name)
                 | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
                 weavon_core::LocalResource::InvalidFileUri => {
-                    return Err(Error::ResourceNotFound(url.into_text()));
+                    return Err(Error::ResourceNotFound(url.into_text()).into());
                 }
                 weavon_core::LocalResource::InvalidScheme => {
                     return Err(Error::Http {
                         url: url.into_text(),
                         message: weavon_core::invalid_scheme_message(url).into_text(),
-                    });
+                    }
+                    .into());
                 }
             };
             let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -919,17 +643,8 @@ fn mime_for_format(format: &str) -> Option<&'static str> {
     }
 }
 
-fn lines(source: &str) -> Vec<String> {
-    source.split_inclusive('\n').map(str::to_owned).collect()
-}
-
 fn json_lines(source: &str) -> Json {
-    Json::Array(
-        source
-            .split_inclusive('\n')
-            .map(|line| Json::String(line.into()))
-            .collect(),
-    )
+    Json::Array(source.split_inclusive('\n').map(string).collect())
 }
 
 fn meta_json(value: &MetaValue, depth: usize, max_depth: usize) -> Result<Json> {
@@ -940,7 +655,7 @@ fn meta_json(value: &MetaValue, depth: usize, max_depth: usize) -> Result<Json> 
         MetaValue::MetaMap(map) => {
             let mut fields = Vec::with_capacity(map.len());
             for (key, value) in map {
-                fields.push((key.to_string(), meta_json(value, depth + 1, max_depth)?));
+                field(&mut fields, key, meta_json(value, depth + 1, max_depth)?);
             }
             Json::Object(fields)
         }
@@ -956,8 +671,8 @@ fn meta_json(value: &MetaValue, depth: usize, max_depth: usize) -> Result<Json> 
     })
 }
 
-fn depth_error() -> Error {
-    Error::App("Notebook exceeds the nesting limit".into_text())
+fn depth_error() -> BoxError {
+    weavon_core::error::app_err("Notebook exceeds the nesting limit").into()
 }
 
 fn check_depth(doc: &Pandoc, limit: usize) -> Result<()> {

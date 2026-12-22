@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, str_from, text_from};
 
+use crate::CrateResult as Result;
 use crate::place::{Place, field};
 use crate::schema::{
     Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
@@ -16,9 +17,7 @@ use weavon_ast::{
     source::{NodeKind, NodePath, SourceMap, SourceSpan},
     walk::walk_inlines_mut,
 };
-use weavon_core::{
-    Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Result, Sources,
-};
+use weavon_core::{Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Sources};
 
 type Decoded<T> = std::result::Result<T, Fault>;
 
@@ -47,6 +46,15 @@ fn optional<'a, T>(
 
 fn string(value: JsonValue<'_>) -> Option<&str> {
     value.as_str()
+}
+
+fn push(attr: &mut Attr, key: &str, value: &str) {
+    attr.attributes.push((text_from(key), text_from(value)));
+}
+
+fn attr(id: &str, classes: &[&str]) -> Attr {
+    let classes = classes.iter().map(|class| text_from(class)).collect();
+    Attr::new(id, classes, Vec::new())
 }
 
 pub(crate) fn read(
@@ -239,7 +247,7 @@ impl Notebook<'_> {
         } else {
             required(cell, "metadata", object)?
         };
-        let mut attr = Attr::new(id, vec!["cell".into_text(), kind.into_text()], Vec::new());
+        let mut attr = attr(id, &["cell", kind]);
         let blocks = match kind {
             "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
                 self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
@@ -253,7 +261,7 @@ impl Notebook<'_> {
                 let mut prefix = 0;
                 if kind == "heading" {
                     let level = required(cell, "level", integer)?.clamp(1, 6) as usize;
-                    source = format!("{} {source}", "#".repeat(level));
+                    source.insert_str(0, str_from("###### ", 6 - level));
                     prefix = level + 1;
                     *attr.classes.at_mut(1) = "markdown".into_text();
                 }
@@ -271,19 +279,19 @@ impl Notebook<'_> {
                 let attachments = optional(cell, "attachments", object)?.unwrap_or_default();
                 let mut media: Decoded<()> = Ok(());
                 let native = self.context.compat_mode().is_native();
-                let mut resolved = HashMap::<String, Text>::new();
+                let mut resolved = HashMap::<String, String>::new();
                 walk_inlines_mut(&mut blocks, |inline| {
                     if let Inline::Image(b) = inline
                         && let Some(name) = b.2.url.strip_prefix("attachment:")
                     {
                         if let Some(path) = resolved.get(name) {
-                            b.2.url = path.clone();
+                            b.2.url = text_from(path);
                             return;
                         }
                         let mut path = if attr.id.is_empty() {
-                            text_from(name)
+                            name.to_owned()
                         } else {
-                            format!("{}-{name}", attr.id).into_text()
+                            weavon_ast::join_text!(attr.id, "-", name)
                         };
                         let name_decoded = decode_percent_bytes(name, name.len())
                             .and_then(|bytes| String::from_utf8(bytes).ok());
@@ -299,15 +307,16 @@ impl Notebook<'_> {
                                     let content = text(bytes).ok_or_else(invalid)?;
                                     let content_path = native
                                         && (attr.id.is_empty()
-                                            || self.context.media.get(path.as_str()).is_some());
+                                            || self.context.media.get(&path).is_some());
                                     let target = (!content_path).then_some(path.as_str());
-                                    path = self.media(mime, content, target)?.into_text();
+                                    path = self.media(mime, content, target)?;
                                 }
                                 Ok(())
                             })();
                         }
-                        resolved.insert(name.to_owned(), path.clone());
-                        b.2.url = path;
+                        let url = text_from(&path);
+                        resolved.insert(name.to_owned(), path);
+                        b.2.url = url;
                     }
                 });
                 media?;
@@ -326,18 +335,13 @@ impl Notebook<'_> {
                     },
                     integer,
                 )? {
-                    attr.attributes
-                        .push(("execution_count".into_text(), count.to_string().into_text()));
+                    push(&mut attr, "execution_count", &count.to_string());
                 }
                 if legacy && cell.get("language").is_some() {
                     let language = required(cell, "language", string)?;
-                    attr.attributes
-                        .push(("language".into_text(), language.into_text()));
+                    push(&mut attr, "language", language);
                 }
-                let code = Block::code_block(
-                    Attr::new("", vec![language.into_text()], vec![]),
-                    source.into_text(),
-                );
+                let code = Block::code_block(self::attr("", &[language]), source.into_text());
                 let mut blocks = vec![code];
                 let mut places = place.get("outputs").children().into_iter();
                 for output in required(cell, "outputs", array)? {
@@ -382,7 +386,7 @@ impl Notebook<'_> {
         let all = self.options.ipynb_output == IpynbOutput::All
             || self.options.output_format.as_deref() == Some(FormatId::Ipynb.as_str());
         let none = self.options.ipynb_output == IpynbOutput::None;
-        let mut attr = Attr::new("", vec!["output".into_text(), kind.into_text()], vec![]);
+        let mut attr = attr("", &["output", kind]);
         let blocks = weavon_ast::match_name! { kind,
             "stream" | "error" => {
                 let text = if kind == "stream" {
@@ -391,8 +395,7 @@ impl Notebook<'_> {
                     required(output, "text", text)?
                 } else {
                     for key in ["ename", "evalue"] {
-                        attr.attributes
-                            .push((key.into_text(), required(output, key, string)?.into_text()));
+                        push(&mut attr, key, required(output, key, string)?);
                     }
                     let mut trace = String::new();
                     for line in required(output, "traceback", array)? {
@@ -427,11 +430,11 @@ impl Notebook<'_> {
                         && self.context.compat_mode().is_native()
                         && (output.get(key)).is_some_and(|count| count.kind() == JsonKind::Null)
                     {
-                        "null".into_text()
+                        "null".to_owned()
                     } else {
-                        required(output, key, integer)?.to_string().into_text()
+                        required(output, key, integer)?.to_string()
                     };
-                    attr.attributes.push(("execution_count".into_text(), count));
+                    push(&mut attr, "execution_count", &count);
                 }
                 let metadata = if legacy {
                     optional(output, "metadata", object)?.unwrap_or_default()
@@ -510,7 +513,7 @@ impl Notebook<'_> {
                     } else if is_json(mime) {
                         source = place.span();
                         Block::code_block(
-                            Attr::new("", vec!["json".into_text()], vec![]),
+                            self::attr("", &["json"]),
                             encode(raw, NumberFormat::Compact, &mut self.budget)?.into_text(),
                         )
                     } else if mime == "text/plain" {
