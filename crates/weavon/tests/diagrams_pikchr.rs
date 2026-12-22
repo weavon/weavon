@@ -723,6 +723,105 @@ fn diagrams_pikchr_stops_at_the_limits() {
     }
 }
 
+#[test]
+fn diagrams_pikchr_a_number_that_is_too_large_gives_a_message() {
+    let cases = [
+        ("box wid 1e308 * 10", "a number is too large"),
+        (
+            "boxwid = 1e308; box wid 1000% wid 0%",
+            "a number is too large",
+        ),
+        (
+            "box at (1e308, 1e308) + (1e308, 1e308) - (1e308, 1e308) - (1e308, 1e308)",
+            "a number is too large",
+        ),
+        (
+            "box at (1e308, 0) + (1e308, 0) - (1e308, 0)",
+            "a number is too large",
+        ),
+        (
+            "box at (1e308, 0) + 1e308, 0 - 1e308, 0",
+            "a number is too large",
+        ),
+        (
+            "dot; x = 1 between (-1e308, 0) and (1e308, 0).x",
+            "a number is too large",
+        ),
+        (
+            "circlerad = 1e308; circle; x = last circle.diameter",
+            "a number is too large",
+        ),
+        (
+            "margin = 1e308; leftmargin = 1e308; box \"hi\"",
+            "the size limit",
+        ),
+        ("scale = 1e308; box \"hi\"", "the size limit"),
+        ("file wid 1e308 ht 1e308", "the size limit"),
+        ("arrow from (1e308,0) to (-1e308,0)", "the size limit"),
+        ("box at (1e20, 0)", "the size limit"),
+        ("box \"far\" at (0, -1e20)", "the size limit"),
+        ("arrowht = 1e308; arrow", "the size limit"),
+        ("arc rad 1e200", "the size limit"),
+    ];
+    for (source, message) in cases {
+        let error =
+            render_diagram_svg("pikchr", source, &DiagramOptions::default()).expect_err(source);
+        assert!(error.contains(message), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn diagrams_pikchr_an_empty_drawing_has_only_its_margin() {
+    for source in ["x = 1", "margin = 1; leftmargin = 1e308"] {
+        assert_eq!(attribute(&svg(source), "viewBox"), Some("-16 -16 32 32"));
+    }
+}
+
+#[test]
+fn diagrams_pikchr_a_negative_size_variable_counts_as_zero() {
+    let cases = [
+        ("box", "boxwid = -2; boxht = -3; box"),
+        ("box with a corner", "boxrad = -2; box"),
+        ("circle", "circlerad = -2; circle"),
+        ("oval", "ovalwid = -2; ovalht = -3; oval"),
+        ("dot", "dotrad = -2; dot"),
+        ("ellipse", "ellipsewid = -2; ellipseht = -3; ellipse"),
+        ("cylinder", "cylwid = -2; cylht = -3; cylinder"),
+        ("cylinder rim", "cylrad = -2; cylinder"),
+        ("file", "filewid = -2; fileht = -3; filerad = -1; file"),
+        ("diamond", "diamondwid = -2; diamondht = -3; diamond"),
+    ];
+    for (name, source) in cases {
+        let drawing = draw(name, "pikchr", &format!("dot; right; {source}; dot"));
+        for size in ["width", "height", "rx", "ry"] {
+            assert!(
+                !drawing.contains(&format!(" {size}=\"-")),
+                "{name}: {drawing}"
+            );
+        }
+    }
+    // A zero size keeps the next object at the same place.
+    for source in [
+        "linewid = -2; line; dot",
+        "movewid = -2; move; dot",
+        "arcrad = -2; arc; dot",
+        "boxwid = -2; box; dot",
+    ] {
+        let first = svg("dot; right; line wid 0; dot");
+        let dots = |svg: &str| {
+            tags(svg, "ellipse")
+                .iter()
+                .map(|tag| (number(tag, "cx"), number(tag, "cy")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            dots(&svg(&format!("dot; {source}"))),
+            dots(&first),
+            "{source}"
+        );
+    }
+}
+
 /// Words and signs that reach different parts of the parser.
 const TOKENS: &[&str] = &[
     "\n",
@@ -752,6 +851,7 @@ const TOKENS: &[&str] = &[
     "-1",
     "1e9",
     "1e300",
+    "-1e308",
     "0.0001",
     "50%",
     "2nd ",
@@ -789,6 +889,11 @@ const TOKENS: &[&str] = &[
     "define ",
     "$1",
     "scale = ",
+    "boxwid = ",
+    "circlerad = ",
+    "thickness = ",
+    "charwid = ",
+    "margin = ",
     "down ",
     "left ",
     "vertex of ",

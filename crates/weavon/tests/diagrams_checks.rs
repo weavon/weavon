@@ -114,14 +114,18 @@ pub(crate) fn check_svg(name: &str, svg: &str) {
         );
     }
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
-    for tag in body.split('<').filter(|tag| tag.starts_with("rect ")) {
+    for tag in body.split('<') {
         let value = |name| number(tag, name).unwrap_or(0.0);
-        assert!(value("width") >= 0.0 && value("height") >= 0.0, "{tag}");
+        let round = |rx, ry| [value("cx") - rx, value("cy") - ry, 2.0 * rx, 2.0 * ry];
+        let [x, y, width, height] = match tag.split(' ').next() {
+            Some("rect") => [value("x"), value("y"), value("width"), value("height")],
+            Some("circle") => round(value("r"), value("r")),
+            Some("ellipse") => round(value("rx"), value("ry")),
+            _ => continue,
+        };
+        assert!(width >= 0.0 && height >= 0.0, "{name}: {tag}");
         assert!(
-            value("x") >= left
-                && value("y") >= top
-                && value("x") + value("width") <= right
-                && value("y") + value("height") <= bottom,
+            x >= left && y >= top && x + width <= right && y + height <= bottom,
             "{name}: {tag} is outside {view:?}"
         );
     }
