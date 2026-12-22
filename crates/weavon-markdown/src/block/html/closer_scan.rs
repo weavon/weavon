@@ -207,6 +207,7 @@ struct ScanLine<'l> {
     starts_block: bool,
     indent: usize,
     container_end: usize,
+    clock: &'l Clock,
 }
 
 #[derive(Clone, Copy)]
@@ -331,11 +332,15 @@ impl<'a> CloserScan<'a> {
         let mut no_fence_closer = fences_rc.write_ref();
         let mut index = index_rc.write_ref();
         let off = tokens.offset;
+        let clock = parser.clock();
         let mut st = RunState {
             block_start: true,
             ..RunState::default()
         };
         for (j, line) in lines.iter().enumerate() {
+            if !clock.can_read() {
+                return None;
+            }
             let t = line.t();
             // The loop over the bytes below counts its own steps.
             crate::step(1);
@@ -401,6 +406,7 @@ impl<'a> CloserScan<'a> {
                 starts_block,
                 indent,
                 container_end: st.container.unwrap_or(usize::MAX),
+                clock: &clock,
             };
             let bytes = t.as_bytes();
             st.only_tags_before = st.byte_index == 0;

@@ -161,6 +161,7 @@ impl<'a> CloserScan<'a> {
                 line.container_end,
                 at.block_can_start,
                 st.raw_ends(raw_ends),
+                line.clock,
             )
         {
             if end.0 > j {

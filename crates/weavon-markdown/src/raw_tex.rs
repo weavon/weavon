@@ -5,6 +5,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::ucd;
 use weavon_core::shared::text_from;
 use weavon_latex_reader::{CommandClass, RawKind, RawTex};
+use weavon_markdown_core::block::Clock;
 
 fn valid_overlay(body: &str) -> bool {
     if weavon_ast::is_name!(
@@ -27,9 +28,17 @@ fn valid_overlay(body: &str) -> bool {
 
 /// The TeX scanner accepts any single-line angle group. Hide invalid openers
 /// from the scanner. Each replacement keeps the original byte offsets.
-fn overlay_input(text: &str) -> Cow<'_, str> {
+/// Returns `None` when `can_read` returns `false`.
+fn overlay_input<'t>(text: &'t str, can_read: &mut dyn FnMut() -> bool) -> Option<Cow<'t, str>> {
+    if !can_read() {
+        return None;
+    }
+    crate::step(text.len());
     let mut input = Cow::Borrowed(text);
     for (open, _) in text.match_indices('<') {
+        if !can_read() {
+            return None;
+        }
         let rest = text.at(open + 1..);
         if let Some(close) = rest.find(['<', '>', '\r', '\n'])
             && (rest.as_bytes().copy_at(close) == b'<'
@@ -38,7 +47,7 @@ fn overlay_input(text: &str) -> Cow<'_, str> {
             input.to_mut().replace_range(open..open + 1, "!");
         }
     }
-    input
+    Some(input)
 }
 
 /// Tells whether `text` starts with `\par`, which ends inline text where no
@@ -48,8 +57,8 @@ pub(super) fn is_par(text: &str) -> bool {
         .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
 }
 
-pub(super) fn parse_command(text: &str) -> Option<RawTex> {
-    let input = overlay_input(text);
+pub(super) fn parse_command(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
+    let input = overlay_input(text, can_read)?;
     let mut raw = weavon_latex_reader::raw_tex_inline(&input)?;
     if matches!(input, Cow::Owned(_)) {
         raw.text = text_from(text.get(..raw.len)?);
@@ -70,8 +79,7 @@ pub(super) fn inline_command(text: &str) -> Option<RawTex> {
         return None;
     }
     let short = prefix(text, 64);
-    crate::step(short.len());
-    let raw = parse_command(short);
+    let raw = parse_command(short, &mut || true);
     if short.len() == text.len() {
         return raw;
     }
@@ -84,17 +92,17 @@ pub(super) fn inline_command(text: &str) -> Option<RawTex> {
         return raw;
     }
     let window = prefix(text, crate::inline::RAW_TEX_WINDOW);
-    crate::step(window.len());
     if window.contains('}') || (partial_overlay && window.at(short.len()..).contains('>')) {
-        parse_command(window)
+        parse_command(window, &mut || true)
     } else {
         raw
     }
 }
 
-pub(super) fn block_commands(text: &str) -> Option<(usize, usize)> {
-    let input = overlay_input(text);
-    let (end, raw) = weavon_latex_reader::raw_tex_block(&input)?;
+pub(super) fn block_commands(text: &str, clock: &Clock) -> Option<(usize, usize)> {
+    let can_read = &mut || clock.can_read();
+    let input = overlay_input(text, can_read)?;
+    let (end, raw) = weavon_latex_reader::raw_tex_block_until(&input, can_read)?;
     Some((end, raw.len()))
 }
 

@@ -1,6 +1,7 @@
 //! The block phase and the driver of the reader.
 
 use weavon_core::shared::{IntoText, text_from};
+mod clock;
 pub mod code;
 pub mod containers;
 pub mod headings;
@@ -13,6 +14,7 @@ mod pending;
 pub mod references;
 mod starts;
 
+pub use clock::Clock;
 pub use code::fence_open;
 pub use containers::{closes_fence, container_content, div_fence};
 pub use headings::is_setext_underline;
@@ -486,23 +488,6 @@ impl Parser {
         self.read_error.is_none()
     }
 
-    #[cold]
-    #[inline(never)]
-    fn check_deadline_slow(&mut self) {
-        if self.deadline_steps.is_multiple_of(256) {
-            if self
-                .cancel
-                .as_ref()
-                .is_some_and(weavon_core::CancelToken::is_cancelled)
-            {
-                self.read_error = Some(Error::Cancelled);
-            } else {
-                self.read_error = weavon_core::Context::check_deadline_at(self.deadline).err();
-            }
-        }
-        self.deadline_steps = self.deadline_steps.wrapping_add(1);
-    }
-
     /// Stops the read with an error. `can_read` then returns `false`.
     pub fn fail(&mut self, error: Error) {
         if self.read_error.is_none() {
@@ -566,7 +551,9 @@ impl Parser {
         if self.has_spans {
             (self.cold.span_blocks_done)(self);
         }
-        if let Some(error) = self.read_error.take() {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
             return Err(error);
         }
         // The metadata text is read after all references are known, but
@@ -583,7 +570,9 @@ impl Parser {
         }
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
         self.resolve_document(&mut blocks, &top_resolve);
-        if let Some(error) = self.read_error.take() {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
             return Err(error);
         }
         let mut doc = Pandoc { meta, blocks };

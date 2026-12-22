@@ -53,6 +53,7 @@ pub(in super::super) fn raw_tex_commands(
     first: &str,
     rest: &[Ln],
     ends: &mut RawEnds,
+    clock: &Clock,
 ) -> Option<(usize, usize, Text)> {
     let may_span_lines = first.starts_with("\\parbox") || first.starts_with("\\makeatletter");
     // The text that the parse reads, where a line break before arguments
@@ -108,7 +109,7 @@ pub(in super::super) fn raw_tex_commands(
         // The comment before arguments is a part of the space before them.
         let space = comment.filter(|_| args.is_some());
         if k == budget {
-            if !commands_reach_end(&parsed, space, &groups, in_group || args.is_some()) {
+            if !commands_reach_end(&parsed, space, &groups, in_group || args.is_some(), clock) {
                 break;
             }
             budget *= 2;
@@ -131,8 +132,7 @@ pub(in super::super) fn raw_tex_commands(
         last = content;
         kept_open = args.and_then(|(open, only)| only.then_some(open));
     }
-    crate::step(parsed.len());
-    let (end, raw_len) = crate::raw_tex::block_commands(&parsed)?;
+    let (end, raw_len) = crate::raw_tex::block_commands(&parsed, clock)?;
     // The raw TeX is a part of the text; it keeps the line breaks.
     let raw = text_from(joined.get(..raw_len)?);
     let before = joined.get(..end)?;
@@ -155,6 +155,7 @@ fn commands_reach_end(
     space: Option<(usize, usize)>,
     groups: &Groups,
     arguments_follow: bool,
+    clock: &Clock,
 ) -> bool {
     let mut text = String::with_capacity(parsed.len() + groups.open.len());
     text.push_str(parsed);
@@ -168,8 +169,7 @@ fn commands_reach_end(
             .rev()
             .map(|&b| if b == b'{' { '}' } else { ']' }),
     );
-    crate::step(text.len());
-    match crate::raw_tex::block_commands(&text) {
+    match crate::raw_tex::block_commands(&text, clock) {
         Some((end, _)) => {
             end >= text
                 .get(..parsed.len())
@@ -390,7 +390,7 @@ impl<'t> TexBlocks<'t> {
     /// Tells whether raw TeX that Pandoc reads as a block in a paragraph
     /// starts at byte `i`: a command of class `Block` or an environment that
     /// is not math, with its end.
-    pub(in super::super) fn starts_at(&mut self, i: usize) -> bool {
+    pub(in super::super) fn starts_at(&mut self, i: usize, clock: &Clock) -> bool {
         let rest = self.text.get(i..).unwrap_or("");
         let name = rest.get(1..).unwrap_or("");
         let name = name.at(..name
@@ -408,8 +408,7 @@ impl<'t> TexBlocks<'t> {
             && self.long_commands_left > 0
         {
             self.long_commands_left -= 1;
-            crate::step(rest.len());
-            raw = crate::raw_tex::parse_command(rest);
+            raw = crate::raw_tex::parse_command(rest, &mut || clock.can_read());
         }
         raw.is_some_and(|raw| raw.kind == RawKind::Command(CommandClass::Block))
     }
@@ -510,11 +509,14 @@ impl Cold<'_> {
         {
             return Ok(None);
         }
+        let clock = self.clock();
         let Some((line, col, raw)) = raw_tex_commands(
             s,
             lines.get(1..).unwrap_or(&[]),
             &mut self.cold_state_mut().raw_ends,
+            &clock,
         ) else {
+            self.can_read_now();
             return Ok(None);
         };
         self.phase2_extra += 1;

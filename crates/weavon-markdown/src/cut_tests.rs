@@ -1,7 +1,7 @@
 //! Text that ends at a block tag or at raw TeX that is a block, where no
 //! block can follow. Pandoc drops the text after the cut.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use weavon_core::{Context, Error, ReaderOptions, default_extensions};
 
@@ -69,12 +69,17 @@ fn a_cut_keeps_the_folders_of_the_raw_tex_blocks_at_the_cut() {
     }
 }
 
-fn line_cut_after_the_deadline(text: &str) -> (Option<usize>, Option<Error>, u64) {
+/// `steps_done` is the number of deadline checks that the parser has made.
+fn line_cut_after_the_deadline(
+    text: &str,
+    steps_done: usize,
+) -> (Option<usize>, Option<Error>, u64) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
     let mut parser = crate::block::new_parser(&options, "", 128);
     parser.split_budget = text.len();
     parser.deadline = Some(Instant::now());
+    parser.deadline_steps = steps_done;
     crate::STEPS.with(|steps| steps.set(0));
     let cut = crate::block::Cold(&mut parser).line_cut(text);
     (
@@ -88,13 +93,48 @@ fn line_cut_after_the_deadline(text: &str) -> (Option<usize>, Option<Error>, u64
 fn the_scan_for_a_cut_stops_at_the_deadline() {
     for unit in [r"\a ", r"[\a ", r"<b>\a "] {
         let work = |n: usize| {
-            let (cut, error, steps) = line_cut_after_the_deadline(&unit.repeat(n));
+            let (cut, error, steps) = line_cut_after_the_deadline(&unit.repeat(n), 0);
             assert_eq!(cut, None, "{unit}");
             assert!(matches!(error, Some(Error::Timeout)), "{unit}: {error:?}");
             steps
         };
         let line = |n: usize| (unit.len() * n) as u64;
         assert!(work(20_000) < line(20_000) + 1_000, "{unit}");
+    }
+}
+
+#[test]
+fn the_scan_of_a_long_command_stops_at_the_deadline() {
+    let text = format!("{}{}", r"\section{".repeat(16), "<a ".repeat(20_000));
+    let (cut, error, steps) = line_cut_after_the_deadline(&text, 1);
+    assert_eq!(cut, None);
+    assert!(matches!(error, Some(Error::Timeout)), "{error:?}");
+    assert!(steps < 2 * text.len() as u64, "{steps} steps");
+}
+
+/// A command at the start of a block starts one scan of all commands after
+/// it. The scan needs much more time than the deadline gives.
+#[test]
+fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
+    let commands = r"\a ".repeat(40_000);
+    for (construct, input) in [
+        ("paragraph", format!("x\n\n{commands}\n")),
+        ("paragraphs", format!("x\n\n{commands}\n\n{commands}\n")),
+        ("term", format!("x\n\n{commands}\n:   d\n")),
+        ("list item", format!("x\n\n- {commands}\n")),
+        ("block quote", format!("x\n\n> {commands}\n")),
+        ("div", format!("x\n\n<div>\n\n{commands}\n\n</div>\n")),
+        (
+            "letters",
+            format!("x\n\n\\makeatletter {}\n", r"\a@b ".repeat(40_000)),
+        ),
+    ] {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        let mut context = Context::pure();
+        context.set_deadline(Some(Instant::now() + Duration::from_millis(3)));
+        let result = crate::read_markdown(&input, "", &options, &mut context);
+        assert!(matches!(result, Err(Error::Timeout)), "{construct}");
     }
 }
 

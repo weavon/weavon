@@ -175,6 +175,7 @@ fn raw_tex_block_end(
     scope: usize,
     at_block_lead: bool,
     raw_ends: &mut RawEnds,
+    clock: &Clock,
 ) -> Option<Pos> {
     use weavon_latex_reader::CommandClass;
     let t = lines.get(from.0)?.t();
@@ -205,7 +206,7 @@ fn raw_tex_block_end(
     }
     let bound = scope.min(lines.len());
     let after = lines.get(from.0 + 1..bound).unwrap_or(&[]);
-    let (rel_line, col, _) = super::cold_blocks::raw_tex_commands(rest, after, raw_ends)?;
+    let (rel_line, col, _) = super::cold_blocks::raw_tex_commands(rest, after, raw_ends, clock)?;
     let end_byte = if rel_line == 0 { from.1 + col } else { col };
     Some((from.0 + rel_line, end_byte))
 }
@@ -327,6 +328,7 @@ impl Cold<'_> {
             at: 0,
         };
         let mut tokens = TokenIndex::default();
+        let clock = self.clock();
         // The text of a bracket ends at a block tag of its own, so the first
         // cut counts only when no bracket around it closes.
         let mut cut = None;
@@ -335,7 +337,7 @@ impl Cold<'_> {
         let mut j = 0;
         while let Some(&b) = bytes.get(i) {
             crate::step(1);
-            if !self.can_read() || (cut.is_some() && brackets.is_empty()) {
+            if !clock.can_read() || (cut.is_some() && brackets.is_empty()) {
                 break;
             }
             while offsets.get(j + 1).is_some_and(|start| *start <= i) {
@@ -372,7 +374,7 @@ impl Cold<'_> {
             }
             match b {
                 b'\\' => {
-                    if tex && i >= from && blocks.starts_at(i) {
+                    if tex && i >= from && blocks.starts_at(i, &clock) {
                         cut = cut.or(Some(i));
                         i += 2;
                         continue;
@@ -397,7 +399,7 @@ impl Cold<'_> {
                 _ => i += 1,
             }
         }
-        cut.filter(|_| self.can_read())
+        if self.can_read_now() { cut } else { None }
     }
 
     /// Returns the byte offset where the inline text `text` ends when no
@@ -492,6 +494,7 @@ impl Cold<'_> {
                     &mut raw_ends,
                     |open, close, rest| results.push((open, close, rest)),
                 );
+                self.can_read_now();
                 let cs = self.cold_state_mut();
                 cs.raw_ends = raw_ends;
                 for ((open, open_pos), close, rest) in results {

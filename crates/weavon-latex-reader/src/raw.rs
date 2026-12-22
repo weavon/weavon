@@ -128,6 +128,15 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
 /// command of class `Block` or `BlockOrInline`. Returns the number of bytes
 /// that the block uses and its text, without white space at the ends.
 pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
+    raw_tex_block_until(text, &mut || true)
+}
+
+/// Does the work of [`raw_tex_block`] and calls `can_read` before each
+/// command. Returns `None` when `can_read` returns `false`.
+pub fn raw_tex_block_until(
+    text: &str,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<(usize, Text)> {
     let text = bounded(text);
     let mut pos = 0;
     // The end of the last command in `text`, and the length of `out` there.
@@ -138,6 +147,9 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
     let mut at_letter = false;
     let mut complete_line = None;
     loop {
+        if !can_read() {
+            return None;
+        }
         let rest = text.get(pos..)?;
         let (len, raw, block) = match raw_tex_with_letters(rest, at_letter) {
             Some(RawTex {
@@ -756,6 +768,21 @@ mod tests {
 
     fn raw(text: &str) -> Option<(usize, Text, RawKind)> {
         raw_tex_inline(text).map(|r| (r.len, r.text, r.kind))
+    }
+
+    #[test]
+    fn a_block_scan_stops_between_two_commands() {
+        let text = r"\foo \foo \foo";
+        let read = |limit: usize| {
+            let mut commands = 0;
+            raw_tex_block_until(text, &mut || {
+                commands += 1;
+                commands <= limit
+            })
+        };
+        assert_eq!(read(2), None);
+        assert_eq!(read(3), raw_tex_block(text));
+        assert!(read(3).is_some());
     }
 
     #[test]
