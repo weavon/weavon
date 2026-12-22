@@ -201,7 +201,7 @@ impl Lists {
                 };
                 push_number(&mut text, format, counts[at].unwrap_or(start(at)));
             } else {
-                text.push(symbols.char(c));
+                text.push(label_form(symbols.char(c)));
             }
         }
         Some(text)
@@ -237,6 +237,20 @@ fn number_format(name: &str) -> NumberFormat {
         _ => NumberFormat::Other {
             name: name.into_text(),
         },
+    }
+}
+
+/// The PDF writer selects its fonts from the text of the document tree, and
+/// a label is not in the tree. This gives a bullet that only the symbol font
+/// has the nearest form of the text font, because the writer shows `?` for it.
+fn label_form(c: char) -> char {
+    match c {
+        '➢' | '➣' | '▸' | '‣' => '►',
+        '❖' | '◆' | '⬥' | '⬧' | '⟡' => '♦',
+        '⚫' => '●',
+        '⚪' | '◉' | '◎' => '○',
+        '⇒' => '→',
+        _ => c,
     }
 }
 

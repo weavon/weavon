@@ -1,7 +1,7 @@
 ### Fixed
 
 - Break the line at a `w:br` outside a run when native mode reads a Word file. Weavon dropped the break and joined the two parts of the text.
-- Read text and list labels in Symbol, Wingdings, Wingdings 2, Wingdings 3, and Webdings as the Unicode symbols that Word shows. A PDF of a Word file showed `?` for many of them.
+- Read text and list labels in Symbol, Wingdings, Wingdings 2, Wingdings 3, and Webdings as the Unicode symbols that Word shows. A list label in a PDF gets the nearest symbol that the PDF font has. A PDF of a Word file showed `?` for many of them.
 - Match the symbols and the list bullets of Pandoc for these fonts in compat mode.
 - Give the paragraphs of a table cell the spacing, the indents, and the text format of the table style when Weavon writes a PDF of a Word file.
 - Put the text after a positional tab of a Word header or footer at the centre or the right of the PDF page.
