@@ -707,9 +707,14 @@ impl<'h> Engine<'h> {
 
 const MAX_UTC_OFFSET_MINUTES: i32 = 24 * 60 - 1;
 
+/// The year of `\pdfcreationdate` has four digits.
+const MAX_YEAR: i64 = 9_999;
+
 fn local_time(time: Timestamp) -> ((i64, u8, u8), i64) {
     const DAY: i64 = 86_400;
     let offset = i64::from(time.utc_offset_minutes) * 60;
     let seconds = time.unix_seconds.saturating_add(offset);
-    (civil_date(seconds.div_euclid(DAY)), seconds.rem_euclid(DAY))
+    let (year, month, day) = civil_date(seconds.div_euclid(DAY));
+    let year = year.clamp(0, MAX_YEAR);
+    ((year, month, day), seconds.rem_euclid(DAY))
 }
