@@ -1,4 +1,4 @@
-use super::pdf_cases::{Page, binary_pdf, flate_stream, hidden};
+use super::pdf_cases::{Page, binary_pdf, flate_stream, hidden, stream};
 use super::*;
 
 /// More values than one page or one document may hold.
@@ -366,6 +366,52 @@ fn a_png_predictor_with_wide_samples_does_not_hide_text() {
             );
             assert_invisible(&label, &dict, &data);
         }
+    }
+}
+
+#[test]
+fn a_predictor_applies_only_to_the_filter_of_its_parameters() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let hex = |text: &str| -> String { text.bytes().map(|byte| format!("{byte:02X}")).collect() };
+    let sub = |data: &str| png_filtered(data.as_bytes(), 12, 3, |_| 1);
+    let parms = "<< /Predictor 12 /Colors 3 /Columns 4 >>";
+    // A viewer ignores the byte 1, and a predictor takes it as a row filter.
+    let marked = format!("\u{1} {text}");
+    let one_row = format!("<< /Predictor 12 /Columns {} >>", marked.len() - 1);
+    for (dict, data) in [
+        (format!("/Filter /FlateDecode /DP {parms}"), sub(&text)),
+        (
+            format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms [{parms} null]"),
+            sub(&hex(&text)),
+        ),
+        (
+            format!("/Filter /FlateDecode /DecodeParms [null {one_row}]"),
+            marked.clone().into_bytes(),
+        ),
+        (
+            format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms [null {one_row}]"),
+            hex(&marked).into_bytes(),
+        ),
+    ] {
+        assert_invisible(&dict, &dict, &data);
+    }
+    let plain = one_page(vec![
+        stream(&format!("/DecodeParms {one_row}"), &marked).into_bytes(),
+    ]);
+    assert_rule(&plain, None, "SHIELD-PDF-INVISIBLE");
+    for dict in [
+        format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms {one_row}"),
+        format!("/Filter [/FlateDecode] /DP << /Predictor 1 >> /DecodeParms {one_row}"),
+    ] {
+        let report = report(
+            &one_page(vec![flate_stream(&dict, marked.as_bytes(), 1)]),
+            None,
+        );
+        assert!(
+            has_note(&report, "predictor"),
+            "{dict}: {}",
+            report.render_human()
+        );
     }
 }
 
