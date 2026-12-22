@@ -154,11 +154,12 @@ programs, and `--compat=pandoc` serve only the Pandoc routes.
    tree, the structure tree, the XMP metadata, the cross-reference table,
    and the trailer. Content and image streams use Flate compression.
    `embedded/page_import.rs` handles `--pdf-prepend` and `--pdf-append` page
-   merging. `assembly.rs` then joins the structure trees of these files with
-   `merge_tags` of `weavon-cos`, and it settles the PDF/UA-1 claim.
+   merging.
 4. `embedded.rs` and `embedded/presets.rs` read the settings (`papersize`,
    `margin`, `fontsize`, `pagestyle`, and preset styles) from template
    variables and document metadata.
+5. `assembly.rs` joins the structure trees of the merged files with
+   `merge_tags` of `weavon-cos`, and it settles the PDF/UA-1 claim.
 
 The engine runs no program and reads only the host clock, so it works with
 a sandboxed host. `SOURCE_DATE_EPOCH` fixes the dates and the file
