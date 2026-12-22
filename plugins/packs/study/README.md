@@ -133,6 +133,9 @@ An input that passes a cap ends with the failure `Limit`.
 | Entries of a package | `MAX_ENTRIES` in `src/lib.rs` |
 | The collection, before and after decompression | `MAX_COLLECTION_BYTES` in `src/lib.rs` |
 | Compression ratio of the collection | `ratio` of `LIMITS` in `src/anki/mod.rs` |
+| Tables and other objects of a collection, and the size of their descriptions | `MAX_OBJECTS` and `MAX_SCHEMA_BYTES` in `src/sqlite/read.rs` |
+| SQL statement of one table | `MAX_STATEMENT_BYTES` in `src/sqlite/read.rs` |
+| Columns of one table, and values in one row | `MAX_COLUMNS` in `src/sqlite/read.rs` |
 | Notes of a collection. The cap of the cards is 8 times this number. | `MAX_NOTES` in `src/lib.rs` |
 | Inlines and blocks of one field | `MAX_NODES` in `weavon-plugin-kit/src/markup.rs` |
 | Size of a quiz file | `MAX_QUIZ_BYTES` in `src/quiz/mod.rs` |

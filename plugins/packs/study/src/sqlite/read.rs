@@ -15,6 +15,15 @@ type Result<T> = std::result::Result<T, Failure>;
 /// The largest number of pages from the root of a table to a leaf. A page
 /// has two cells or more, so a file cannot need more.
 const MAX_LEVELS: usize = 32;
+/// The largest number of values in one row, and of columns in one table. A
+/// table of Anki has 18 columns or less.
+pub(super) const MAX_COLUMNS: usize = 64;
+/// The largest number of tables, indexes, and other objects.
+const MAX_OBJECTS: usize = 1 << 10;
+/// The largest size in bytes of the rows that describe all objects.
+const MAX_SCHEMA_BYTES: usize = 32 << 10;
+/// The largest size in bytes of the SQL statement that describes one table.
+const MAX_STATEMENT_BYTES: usize = 4 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -43,6 +52,11 @@ impl Table {
             .position(|column| column.eq_ignore_ascii_case(name))
             .ok_or(Failure::Malformed)
     }
+}
+
+fn spend(left: &mut usize, count: usize) -> Result<()> {
+    *left = left.checked_sub(count).ok_or(Failure::Limit)?;
+    Ok(())
 }
 
 fn array<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N]> {
@@ -198,16 +212,23 @@ impl<'a> Database<'a> {
             },
         };
         let mut found = None;
+        let (mut objects_left, mut bytes_left) = (MAX_OBJECTS, MAX_SCHEMA_BYTES);
         self.rows(&schema, &mut |row| {
+            spend(&mut objects_left, 1)?;
+            spend(&mut bytes_left, row.payload.len())?;
             let is = |column: usize, text: &str| {
                 row.text(column)
                     .is_some_and(|value| value.eq_ignore_ascii_case(text))
             };
-            if is(0, "table") && is(1, name) {
+            if found.is_none() && is(0, "table") && is(1, name) {
                 let root = row.int(3).and_then(|root| u32::try_from(root).ok());
+                let statement = row.text(4).ok_or(Failure::Malformed)?;
+                if statement.len() > MAX_STATEMENT_BYTES {
+                    return Err(Failure::Limit);
+                }
                 found = Some(Table {
                     root: root.ok_or(Failure::Malformed)?,
-                    columns: schema::columns(&row.text(4).ok_or(Failure::Malformed)?)?,
+                    columns: schema::columns(&statement)?,
                 });
             }
             Ok(())
@@ -358,6 +379,9 @@ impl<'a> Walk<'_, 'a> {
             };
             let len = usize::try_from(len).map_err(|_| Failure::Malformed)?;
             let end = start.checked_add(len).filter(|&end| end <= payload.len());
+            if self.cells.len() == MAX_COLUMNS {
+                return Err(Failure::Limit);
+            }
             self.cells.push(Cell { kind, start, len });
             start = end.ok_or(Failure::Malformed)?;
         }
