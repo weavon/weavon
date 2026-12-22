@@ -14,6 +14,8 @@ use weavon_core::{Context, Writer, WriterOptions};
 
 const DEPTH: usize = 4_500;
 
+const FORMATS: [&str; 5] = ["dokuwiki", "mediawiki", "jira", "xwiki", "zimwiki"];
+
 type List = fn(Vec<Block>) -> Block;
 
 const LISTS: [(List, &str); 3] = [
@@ -77,63 +79,77 @@ fn two_paragraphs() -> Vec<Block> {
     vec![Block::Para(text("y")), Block::Para(text("z"))]
 }
 
-/// Each line has the indent of its level, so the output size is not linear in
+/// Each line has the markers of its levels, so the output size is not linear in
 /// the depth.
 #[test]
-fn deep_dokuwiki_lists_are_fast() {
-    for (list, kind) in LISTS {
-        for last in [paragraph(), two_paragraphs()] {
-            let blocks = last.len();
-            let (output, time) = write("dokuwiki", nested(list, DEPTH, last), u64::MAX);
-            assert!(output.is_ok(), "{kind} {blocks}: {output:?}");
+fn deep_lists_are_fast() {
+    for format in FORMATS {
+        for (list, kind) in LISTS {
+            for last in [paragraph(), two_paragraphs()] {
+                let blocks = last.len();
+                let (output, time) = write(format, nested(list, DEPTH, last), u64::MAX);
+                assert!(output.is_ok(), "{format} {kind} {blocks}: {output:?}");
+                assert!(
+                    time < Duration::from_millis(500),
+                    "{format} {kind} {blocks}: {time:?}"
+                );
+            }
+        }
+    }
+}
+
+/// These lists have no markers of the outer levels.
+#[test]
+fn deep_lists_without_markers_take_linear_time() {
+    for (format, list, last) in [
+        ("mediawiki", 0, two_paragraphs()),
+        ("mediawiki", 1, two_paragraphs()),
+        ("mediawiki", 2, two_paragraphs()),
+        ("xwiki", 2, paragraph()),
+        ("zimwiki", 2, paragraph()),
+    ] {
+        let (list, kind) = LISTS[list];
+        let (_, small) = write(format, nested(list, DEPTH / 4, last.clone()), u64::MAX);
+        let (output, large) = write(format, nested(list, DEPTH, last), u64::MAX);
+        assert!(output.is_ok(), "{format} {kind}: {output:?}");
+        assert!(
+            large < small * 6 + Duration::from_millis(40),
+            "{format} {kind}: {small:?} and {large:?}"
+        );
+    }
+}
+
+#[test]
+fn deep_lists_stop_at_the_size_limit() {
+    for format in FORMATS {
+        for (list, kind) in LISTS {
+            let doc = nested(list, DEPTH, paragraph());
+            let (output, time) = write(format, doc, 20_000);
+            assert_eq!(
+                output.err().as_deref(),
+                Some("Wiki output size limit exceeded"),
+                "{format} {kind}"
+            );
             assert!(
-                time < Duration::from_millis(1_500),
-                "{kind} {blocks}: {time:?}"
+                time < Duration::from_millis(100),
+                "{format} {kind}: {time:?}"
             );
         }
     }
 }
 
-/// Two paragraphs make each list an HTML list, which has no indent.
 #[test]
-fn deep_mediawiki_html_lists_take_linear_time() {
-    for (list, kind) in LISTS {
-        let small = nested(list, DEPTH / 4, two_paragraphs());
-        let (_, small) = write("mediawiki", small, u64::MAX);
-        let large = nested(list, DEPTH, two_paragraphs());
-        let (output, large) = write("mediawiki", large, u64::MAX);
-        assert!(output.is_ok(), "{kind}: {output:?}");
-        assert!(
-            large < small * 6 + Duration::from_millis(40),
-            "{kind}: {small:?} and {large:?}"
-        );
-    }
-}
-
-#[test]
-fn a_deep_dokuwiki_list_stops_at_the_size_limit() {
-    for (list, kind) in LISTS {
-        let doc = nested(list, DEPTH, two_paragraphs());
-        let (output, time) = write("dokuwiki", doc, 100_000);
-        assert_eq!(
-            output.err().as_deref(),
-            Some("Wiki output size limit exceeded"),
-            "{kind}"
-        );
-        assert!(time < Duration::from_millis(500), "{kind}: {time:?}");
-    }
-}
-
-#[test]
-fn one_long_item_in_a_dokuwiki_list_stops_at_the_size_limit() {
+fn one_long_item_stops_at_the_size_limit() {
     let words = vec![Block::Plain(text("word")); 1_000];
-    for (list, kind) in LISTS {
-        let doc = nested(list, 0, words.clone());
-        let (output, _) = write("dokuwiki", doc, 2_000);
-        assert_eq!(
-            output.err().as_deref(),
-            Some("Wiki output size limit exceeded"),
-            "{kind}"
-        );
+    for format in FORMATS {
+        for (list, kind) in LISTS {
+            let doc = nested(list, 0, words.clone());
+            let (output, _) = write(format, doc, 2_000);
+            assert_eq!(
+                output.err().as_deref(),
+                Some("Wiki output size limit exceeded"),
+                "{format} {kind}"
+            );
+        }
     }
 }
