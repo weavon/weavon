@@ -5,7 +5,6 @@ use weavon_ast::walk::query_inlines;
 
 mod grid;
 mod rows;
-mod story;
 
 use grid::REPEATED;
 use rows::{Repeat, TableRow};

@@ -12,6 +12,7 @@ use crate::source::{
     Float, FloatContent, LineRule, PagePlace, Span, SpanStyle, Story, StoryBlock, StoryCell,
     StoryPara, StoryTable, signed_points,
 };
+use crate::tags::DOCUMENT;
 
 /// The narrowest column of a story, in points.
 const MIN_COLUMN: f64 = 12.0;
@@ -84,11 +85,7 @@ enum Tab {
 
 impl Layout<'_, '_> {
     /// Draws the header and the footer of the page `index`.
-    pub(in crate::layout) fn story_layer(
-        &mut self,
-        index: usize,
-        count: usize,
-    ) -> Result<DisplayList> {
+    pub(super) fn story_layer(&mut self, index: usize, count: usize) -> Result<DisplayList> {
         let settings = self.s;
         let stories = &settings.source.stories;
         let place = self.page_place(index);

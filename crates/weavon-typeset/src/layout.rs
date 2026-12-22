@@ -90,6 +90,7 @@ mod paint;
 mod paragraph;
 mod ruby;
 mod settings;
+mod story;
 mod table;
 mod table_widths;
 mod text_show;
