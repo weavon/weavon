@@ -34,14 +34,14 @@ impl BinaryReader for EpubReader {
 }
 
 #[derive(Default)]
-struct Item<'a> {
-    id: &'a str,
-    href: &'a str,
-    mime: &'a str,
-    properties: &'a str,
+pub(crate) struct Item<'a> {
+    pub id: &'a str,
+    pub href: &'a str,
+    pub mime: &'a str,
+    pub properties: &'a str,
 }
 
-fn archive_error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn archive_error(error: impl std::fmt::Display) -> Error {
     crate::parse_err_fmt(format_args!("Couldn't extract ePub file: {error}"))
 }
 
@@ -101,34 +101,52 @@ fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
     }
 }
 
-fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let mode = context.compat_mode();
-    let mut archive =
-        Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode).map_err(
-            |err| {
-                err.native_refusal("EPUB", mode)
-                    .unwrap_or_else(|| archive_error(err))
-            },
-        )?;
-    let mut xml_budget = XmlBudget::for_document(context);
-    xml_budget.limits.max_depth = xml_budget.limits.max_depth.min(tree::STACK_DEPTH);
-    let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &xml_budget)?;
-    let rootfile = container
-        .child(CONTAINER_NS, "rootfiles")
-        .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
-        .ok_or_else(|| {
-            Error::Parse(weavon_core::shared::text_owned(weavon_data::concat3(
-                "Unable to find element: QName {qName = \"rootfile\", qURI = Just \"",
-                CONTAINER_NS,
-                "\", qPrefix = Nothing}",
-            )))
-        })?;
-    let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
-    let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
-    let package = document(&entry(&mut archive, &opf)?, &opf, &xml_budget)?;
-    let dir = path::parent(&opf);
-    let metadata = package.child_local("metadata");
-    let items: Vec<_> = package
+/// The archive of a book with its package document.
+pub(crate) struct Package<'a> {
+    pub archive: Archive<'a>,
+    pub budget: XmlBudget,
+    /// The path of the package document in the archive.
+    pub path: String,
+    pub root: XmlElement,
+}
+
+impl<'a> Package<'a> {
+    pub(crate) fn open(bytes: &'a [u8], context: &Context) -> Result<Self> {
+        let mode = context.compat_mode();
+        let mut archive =
+            Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode)
+                .map_err(|err| {
+                    err.native_refusal("EPUB", mode)
+                        .unwrap_or_else(|| archive_error(err))
+                })?;
+        let mut budget = XmlBudget::for_document(context);
+        budget.limits.max_depth = budget.limits.max_depth.min(tree::STACK_DEPTH);
+        let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &budget)?;
+        let rootfile = container
+            .child(CONTAINER_NS, "rootfiles")
+            .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
+            .ok_or_else(|| {
+                Error::Parse(weavon_core::shared::text_owned(weavon_data::concat3(
+                    "Unable to find element: QName {qName = \"rootfile\", qURI = Just \"",
+                    CONTAINER_NS,
+                    "\", qPrefix = Nothing}",
+                )))
+            })?;
+        let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
+        let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
+        let root = document(&entry(&mut archive, &opf)?, &opf, &budget)?;
+        Ok(Self {
+            archive,
+            budget,
+            path: opf,
+            root,
+        })
+    }
+}
+
+/// Returns the files of the book.
+pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
+    package
         .child_local("manifest")
         .into_iter()
         .flat_map(|manifest| manifest.children_local("item"))
@@ -138,7 +156,19 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
             mime: item.attr_unqualified("media-type").unwrap_or_default(),
             properties: item.attr_unqualified("properties").unwrap_or_default(),
         })
-        .collect();
+        .collect()
+}
+
+fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    let Package {
+        mut archive,
+        budget: xml_budget,
+        path: opf,
+        root: package,
+    } = Package::open(bytes, context)?;
+    let dir = path::parent(&opf);
+    let metadata = package.child_local("metadata");
+    let items = manifest(&package);
     let mut by_id: Vec<(&str, &Item)> = items.iter().map(|item| (item.id, item)).collect();
     by_id.sort_cold_by_key(|&(id, _)| id);
     let spine: Vec<_> = package

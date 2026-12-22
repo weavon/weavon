@@ -130,7 +130,8 @@ pub(super) fn documents(
     }
     weavon_data::push3(&mut nav, "</ol></", nav_tag, ">\n");
     ncx.push_str("  </navMap>\n</ncx>\n");
-    if modern && (options.epub_title_page || cover.is_some() || options.table_of_contents) {
+    if modern && (native || options.epub_title_page || cover.is_some() || options.table_of_contents)
+    {
         nav.push_str("<nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"hidden\">\n  <ol>\n");
         if options.epub_title_page {
             nav.push_str("    <li>\n      <a href=\"text/title_page.xhtml\" epub:type=\"titlepage\">Title Page</a>\n    </li>\n");
@@ -140,6 +141,9 @@ pub(super) fn documents(
         }
         if options.table_of_contents {
             nav.push_str("    <li>\n      <a href=\"#toc\" epub:type=\"toc\">Table of Contents</a>\n    </li>\n");
+        }
+        if native {
+            nav.push_str("    <li>\n      <a href=\"text/ch001.xhtml\" epub:type=\"bodymatter\">Start of Content</a>\n    </li>\n");
         }
         nav.push_str("  </ol>\n</nav>\n");
     }

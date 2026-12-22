@@ -40,6 +40,9 @@ pub(super) struct Content {
     pub script: bool,
     pub animation: bool,
     pub math: bool,
+    pub headings: bool,
+    /// Whether a page has a heading two or more levels below the last one.
+    pub skipped_level: bool,
 }
 
 /// The parts of the check that all pages share.
@@ -125,6 +128,7 @@ impl Conform {
             label: String::new(),
             description: None,
             loose: false,
+            level: 0,
         };
         writer.page.text.reserve(source.len());
         let mut rest = tokens.tokens.iter().peekable();
@@ -199,6 +203,8 @@ struct Writer<'a, 'b> {
     description: Option<String>,
     /// Whether the body has text or inline elements outside of a block.
     loose: bool,
+    /// The level of the last heading.
+    level: u8,
 }
 
 type Attributes<'a> = &'a [BorrowedAttr<'a>];
@@ -509,6 +515,11 @@ impl<'a> Writer<'a, '_> {
                     }
                 }
             }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                let level = name.as_bytes().last().map_or(0, |level| level - b'0');
+                self.conform.content.skipped_level |= self.level != 0 && level > self.level + 1;
+                self.level = level;
+            }
             "audio" => self.conform.content.audio = true,
             "video" => self.conform.content.video = true,
             "script" => {
@@ -698,7 +709,10 @@ impl<'a> Writer<'a, '_> {
             return;
         }
         let (target, fragment) = url.split_once('#').unwrap_or((url, ""));
-        if target.is_empty() && fragment.is_empty() {
+        // EPUB permits no link to a media file. The HTML writer puts one in
+        // each `video` and `audio` element.
+        let media = target.trim_start_matches("../");
+        if (target.is_empty() && fragment.is_empty()) || self.conform.media.contains(media) {
             return;
         }
         let page = if target.is_empty() {

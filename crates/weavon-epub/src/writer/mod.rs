@@ -1,3 +1,4 @@
+mod accessibility;
 mod chapters;
 mod conform;
 mod css;
@@ -20,7 +21,6 @@ use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use self::chapters::Chapter;
 use self::conform::Conform;
-#[cfg(test)]
 pub(crate) use self::metadata::language_tag;
 use self::metadata::{DC, Form, Metadata, OPF};
 use self::page::Page;
@@ -191,13 +191,16 @@ fn write(
         &pages, nav_body, &metadata, &doc.meta, options, context, version,
     )?;
     let mut nav = Page::new("nav.xhtml", nav);
+    let mut content = None;
     if native {
         let media = resources.media.iter().map(|file| file.href.clone());
         let pages = chapters
             .iter_mut()
             .chain(title_page.as_mut().map(|(page, _)| page))
             .chain([&mut nav]);
-        Conform::new(modern, media).book(pages, cover_page.as_mut(), context);
+        let mut found = Conform::new(modern, media).book(pages, cover_page.as_mut(), context);
+        found.headings = !headings.is_empty();
+        content = Some(found);
     }
     let (cover, body_media) = if cover_page.is_some() {
         resources
@@ -207,7 +210,12 @@ fn write(
     } else {
         (None, resources.media.as_slice())
     };
-    metadata.append_package_metadata(&doc.meta, cover.map(|item| item.id.as_str()), form);
+    metadata.append_package_metadata(
+        &doc.meta,
+        cover.map(|item| item.id.as_str()),
+        form,
+        content.as_ref(),
+    );
     let files = Files {
         styles: &styles,
         chapters,

@@ -6,7 +6,8 @@ use weavon_core::{
     shared::{civil_date, meta_context::normalize_date, stringify, stringify_meta},
 };
 
-use super::escape_package as escape;
+use super::conform::Content;
+use super::{accessibility, escape_package as escape};
 
 pub(super) const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(super) const OPF: &str = "http://www.idpf.org/2007/opf";
@@ -22,7 +23,14 @@ impl Form {
     /// Writes one property of the package, or of the element `refines`.
     /// EPUB 2 has no element to refine another element, so a native EPUB 2
     /// book leaves such a property out.
-    fn property(self, xml: &mut String, refines: &str, key: &str, id: &str, value: &str) {
+    pub(super) fn property(
+        self,
+        xml: &mut String,
+        refines: &str,
+        key: &str,
+        id: &str,
+        value: &str,
+    ) {
         let attribute = |name: &'static str, value: &str| {
             if value.is_empty() {
                 String::new()
@@ -271,6 +279,7 @@ impl Metadata {
         meta: &Meta,
         cover_id: Option<&str>,
         form: Form,
+        content: Option<&Content>,
     ) {
         let Form { modern, native } = form;
         let xml = &mut self.xml;
@@ -311,44 +320,10 @@ impl Metadata {
             let position = scalar(position);
             form.property(xml, "#epub-collection-1", "group-position", "", &position);
         }
-        if modern {
-            let defaults: [(&str, &str, &[&str]); 4] = [
-                ("accessModes", "schema:accessMode", &["textual"]),
-                (
-                    "accessModeSufficient",
-                    "schema:accessModeSufficient",
-                    &["textual"],
-                ),
-                (
-                    "accessibilityFeatures",
-                    "schema:accessibilityFeature",
-                    &[
-                        "alternativeText",
-                        "readingOrder",
-                        "structuralNavigation",
-                        "tableOfContents",
-                    ],
-                ),
-                (
-                    "accessibilityHazards",
-                    "schema:accessibilityHazard",
-                    &["none"],
-                ),
-            ];
-            for (key, property, default) in defaults {
-                if let Some(MetaValue::MetaList(values)) = meta.get(key) {
-                    for value in values {
-                        form.property(xml, "", property, "", &scalar(value));
-                    }
-                } else {
-                    for value in default {
-                        form.property(xml, "", property, "", value);
-                    }
-                }
-            }
-            if let Some(summary) = meta.get("accessibilitySummary") {
-                form.property(xml, "", "schema:accessibilitySummary", "", &scalar(summary));
-            }
+        match content {
+            Some(content) => accessibility::append(xml, meta, form, content),
+            None if modern => accessibility::append_compat(xml, meta, form),
+            None => {}
         }
     }
 }
@@ -441,7 +416,7 @@ fn publication_languages<'a>(
     (language, languages)
 }
 
-fn values(value: &MetaValue) -> impl Iterator<Item = &MetaValue> {
+pub(super) fn values(value: &MetaValue) -> impl Iterator<Item = &MetaValue> {
     match value {
         MetaValue::MetaList(values) => values.as_slice(),
         other => std::slice::from_ref(other),
@@ -459,7 +434,7 @@ fn field(value: &MetaValue, key: &str) -> Option<String> {
 }
 
 /// Returns the text of a value. Pandoc reads a list or a map as empty text.
-fn scalar(value: &MetaValue) -> String {
+pub(super) fn scalar(value: &MetaValue) -> String {
     match value {
         MetaValue::MetaList(_) | MetaValue::MetaMap(_) => String::new(),
         _ => stringify_meta(value).into_string(),
