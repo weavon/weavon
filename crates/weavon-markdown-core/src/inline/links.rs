@@ -7,32 +7,17 @@ mod citations;
 
 pub use citations::CiteGroup;
 
-struct LinkDestination<'s> {
-    url: DestinationUrl<'s>,
-    needs_slow: bool,
+/// The source ranges of a link target in parentheses.
+struct LinkTarget {
+    url: Range<usize>,
+    /// The URL is in `<` and `>`.
+    angled: bool,
+    title: Option<Range<usize>>,
     end: usize,
 }
 
-enum DestinationUrl<'s> {
-    Built(Text),
-    Borrowed(&'s str),
-}
-
-impl DestinationUrl<'_> {
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Built(buf) => buf.as_str(),
-            Self::Borrowed(url) => url,
-        }
-    }
-
-    fn into_scratch(self) -> Option<Text> {
-        match self {
-            Self::Built(buf) => Some(buf),
-            Self::Borrowed(_) => None,
-        }
-    }
-}
+/// The length of a link target that needs no lookup in the `find` tables.
+const SHORT_TARGET: usize = 128;
 
 impl Inl<'_, '_> {
     /// Returns the `)` that matches the `(` at `open`. One pass with a stack
@@ -213,24 +198,31 @@ impl Inl<'_, '_> {
         if self.in_link && !image {
             return false;
         }
-        let Some((destination, title, end)) = self.link_target(close) else {
+        let Some(target) = self.link_target(close) else {
             return false;
         };
-        self.i = end;
-        let url_raw = destination.url.as_str();
-        let url = if !destination.needs_slow {
-            text_from(url_raw)
-        } else {
-            let url_clean: Cow<'_, str> = if url_raw.contains(['\n', '\u{a0}']) {
-                Cow::Owned(url_raw.replace(['\n', '\u{a0}'], " "))
+        self.i = target.end;
+        let raw = self.slice(target.url.start, target.url.end);
+        let url = if raw.bytes().any(is_special_in_url) {
+            let spaced = if target.angled {
+                Cow::Borrowed(raw)
             } else {
-                Cow::Borrowed(url_raw)
+                Cow::Owned(single_spaces(raw))
             };
-            let unescaped = unescape_cow(&url_clean);
-            let decoded = decode_entities_cow(&unescaped);
-            text_from(escape_uri_cow(&decoded).as_ref())
+            let spaced = if spaced.contains(['\n', '\u{a0}']) {
+                Cow::Owned(spaced.replace(['\n', '\u{a0}'], " "))
+            } else {
+                spaced
+            };
+            let unescaped = unescape_cow(&spaced);
+            text_from(escape_uri_cow(&decode_entities_cow(&unescaped)).as_ref())
+        } else {
+            text_from(raw)
         };
-        self.give_back_scratch(destination.url.into_scratch());
+        let title = target
+            .title
+            .map(|title| link_title(self.slice(title.start, title.end)))
+            .unwrap_or_default();
         let attr = self
             .trailing_attr(Extension::LinkAttributes)
             .unwrap_or_default();
@@ -246,73 +238,6 @@ impl Inl<'_, '_> {
         }
         out.push(link);
         true
-    }
-
-    #[inline]
-    fn link_title(&self, k: usize) -> Option<(Text, usize)> {
-        if !matches!(self.s.byte(k), Some(b'"' | b'\'')) {
-            return Some((Text::default(), k));
-        }
-        let close_q = self.s.byte(k).unwrap_or(b'"');
-        let mut j = k + 1;
-        let mut found = None;
-        let bytes = self.s.bytes();
-        let hi = self.s.hi;
-        let mut title_needs_slow = false;
-        while j < hi {
-            let b = bytes.copy_at(j);
-            if b == b'\\' {
-                if j + 1 >= hi {
-                    break;
-                }
-                title_needs_slow = true;
-                j = self.s.next_pos(j + 1);
-                continue;
-            }
-            if b == close_q {
-                let mut m = j + 1;
-                while m < hi && matches!(bytes[m], b' ' | b'\n') {
-                    m += 1;
-                }
-                if self.s.byte(m) == Some(b')') {
-                    found = Some((j, m));
-                    break;
-                }
-            }
-            if b == b'\n' || b == b'&' || b >= 0x80 {
-                title_needs_slow = true;
-            }
-            j += 1;
-        }
-        let (end, paren) = found?;
-        let slice = self.slice(k + 1, end);
-        if slice.chars().next().is_some_and(char::is_whitespace)
-            || slice
-                .chars()
-                .next_back()
-                .is_some_and(|c| c != '\n' && c.is_whitespace())
-        {
-            return None;
-        }
-        let title = if !title_needs_slow {
-            text_from(slice)
-        } else {
-            let replaced: Cow<'_, str> = if slice.contains('\u{a0}') {
-                Cow::Owned(slice.replace('\u{a0}', " "))
-            } else {
-                Cow::Borrowed(slice)
-            };
-            let lines_title = title_lines(&replaced)?;
-            let unescaped = unescape_cow(&lines_title);
-            text_from(decode_entities_cow(&unescaped).as_ref())
-        };
-        Some((title, paren))
-    }
-
-    fn give_back_scratch(&mut self, scratch: Option<Text>) {
-        if let Some(s) = scratch {
-            self.p.scratch = s;
-        }
     }
 
     pub fn reference_link(
@@ -494,52 +419,75 @@ impl Inl<'_, '_> {
     }
 }
 
-impl<'s> Inl<'_, 's> {
-    fn link_target(&mut self, close: usize) -> Option<(LinkDestination<'s>, Text, usize)> {
-        if self.s.byte(close + 2) != Some(b'<') && self.paren_close(close + 1).is_none() {
+impl Inl<'_, '_> {
+    /// Finds the target of a link after its text, which ends at `close`. The
+    /// tables of the text keep each long search, so that many brackets before
+    /// one target stay linear.
+    fn link_target(&mut self, close: usize) -> Option<LinkTarget> {
+        if !self.p.can_read() {
             return None;
         }
-        let mut k = close + 2;
-        while let Some(c) = self.s.char_at(k) {
-            if !c.is_whitespace() {
-                break;
-            }
-            k += c.len_utf8();
-        }
-        let destination = if self.s.byte(k) == Some(b'<') {
-            self.angle_destination(k)
+        let open = close + 1;
+        let mut start = open + 1;
+        let paren = if self.s.byte(start) == Some(b'<') {
+            None
         } else {
-            self.bare_destination(k)
+            Some(self.paren_close(open)?)
         };
-        let destination = destination?;
-        k = destination.end;
-        while let Some(c) = self.s.char_at(k) {
-            if !c.is_whitespace() {
-                break;
+        while let Some(c) = self.s.char_at(start).filter(|c| c.is_whitespace()) {
+            start += c.len_utf8();
+        }
+        let angled = self.s.byte(start) == Some(b'<');
+        let (url, next) = if angled {
+            start += 1;
+            let end = self.find(Find::Char('>'), start)?;
+            if self
+                .find(Find::Char('\n'), start)
+                .is_some_and(|line| line < end)
+            {
+                return None;
             }
-            k += c.len_utf8();
-        }
-        let Some((title, k)) = self.link_title(k) else {
-            self.give_back_scratch(destination.url.into_scratch());
-            return None;
+            (start..end, self.find(Find::NotSpace, end + 1)?)
+        } else {
+            let paren = paren?;
+            let stop = if paren - close <= SHORT_TARGET {
+                self.scan_find(Find::UrlStop, start + 1, paren)
+            } else {
+                self.find(Find::UrlStop, start + 1)
+            };
+            let stop = stop.map_or(paren, |stop| stop.min(paren));
+            (start..stop, stop)
         };
-        if self.s.byte(k) != Some(b')') {
-            self.give_back_scratch(destination.url.into_scratch());
-            return None;
-        }
-        Some((destination, title, k + 1))
+        let (title, end) = match self.s.byte(next)? {
+            b')' => (None, next),
+            quote @ (b'"' | b'\'') => {
+                let start = next + 1;
+                let end = self.find(Find::TitleEnd(quote), start)?;
+                let paren = self.find(Find::Char(')'), end)?;
+                let is_space = |c: Option<char>| c.is_some_and(char::is_whitespace);
+                if end > start
+                    && (is_space(self.s.char_at(start))
+                        || self.s.byte(end - 1) != Some(b'\n') && is_space(self.s.char_before(end)))
+                {
+                    return None;
+                }
+                (Some(start..end), paren)
+            }
+            _ => return None,
+        };
+        Some(LinkTarget {
+            url,
+            angled,
+            title,
+            end: end + 1,
+        })
     }
 
     /// Tells whether the bracket at `close` belongs to a link, a reference
     /// link or a bracketed span, also when the reference has no definition.
     pub fn bracket_continues(&mut self, close: usize) -> bool {
         match self.s.byte(close + 1) {
-            Some(b'(') => {
-                let target = self.link_target(close);
-                let found = target.is_some();
-                self.give_back_scratch(target.and_then(|(target, ..)| target.url.into_scratch()));
-                found
-            }
+            Some(b'(') => self.link_target(close).is_some(),
             Some(b'{') if self.ext(Extension::BracketedSpans) => self.attrs_at(close + 1).is_some(),
             Some(b'[') => self.second_label(close).is_some_and(|(open, _)| {
                 self.s.byte(open + 1) != Some(b'^') || !self.ext(Extension::Footnotes)
@@ -547,177 +495,45 @@ impl<'s> Inl<'_, 's> {
             _ => false,
         }
     }
+}
 
-    #[inline]
-    fn angle_destination(&mut self, k: usize) -> Option<LinkDestination<'s>> {
-        let mut url_needs_slow = false;
-        let mut j = k + 1;
-        let bytes = self.s.bytes();
-        let hi = self.s.hi;
-        if self.angle_miss.0 == hi && self.angle_miss.1.contains(&j) {
-            return None;
-        }
-        while j < hi && !matches!(bytes[j], b'>' | b'\n') {
-            let b = bytes[j];
-            if b >= 0x7F
-                || b <= b' '
-                || matches!(
-                    b,
-                    b'\\' | b'&' | b'<' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
-                )
-            {
-                url_needs_slow = true;
-            }
-            j += 1;
-        }
-        crate::step(j - k);
-        if self.s.byte(j) != Some(b'>') {
-            self.angle_miss = (hi, k + 1..j + 1);
-            return None;
-        }
-        Some(LinkDestination {
-            url: DestinationUrl::Borrowed(self.slice(k + 1, j)),
-            needs_slow: url_needs_slow,
-            end: j + 1,
-        })
-    }
+/// Tells whether a URL with this byte can differ from its source text.
+fn is_special_in_url(b: u8) -> bool {
+    b <= b' ' || b >= 0x7F || b"\\&<>|\"{}[]^`".contains(&b)
+}
 
-    #[inline]
-    fn bare_destination(&mut self, mut k: usize) -> Option<LinkDestination<'s>> {
-        let mut url_scratch: Option<Text> = None;
-        let mut url_needs_slow = false;
-        let bytes = self.s.bytes();
-        let hi = self.s.hi;
-        let mut depth = 0usize;
-        let mut part_start = k;
-        loop {
-            if k >= hi {
-                self.give_back_scratch(url_scratch);
-                return None;
-            }
-            let b = bytes.copy_at(k);
-            match b {
-                b'\\' => {
-                    if k + 1 >= hi {
-                        self.give_back_scratch(url_scratch);
-                        return None;
-                    }
-                    url_needs_slow = true;
-                    k = self.s.next_pos(k + 1);
-                }
-                b'(' => {
-                    depth += 1;
-                    k += 1;
-                }
-                b')' if depth == 0 => break,
-                b')' => {
-                    depth -= 1;
-                    k += 1;
-                }
-                b if b < 0x80 => {
-                    if is_ascii_unicode_whitespace(b) {
-                        let mut m = k + 1;
-                        while let Some(ch) = self.s.char_at(m) {
-                            if !ch.is_whitespace() {
-                                break;
-                            }
-                            m += ch.len_utf8();
-                        }
-                        if matches!(self.s.byte(m), Some(b'"' | b'\'' | b')')) {
-                            break;
-                        }
-                        let Some(slice) = self.s.slice(part_start..k) else {
-                            self.give_back_scratch(url_scratch);
-                            return None;
-                        };
-                        crate::step(slice.len());
-                        let buf = url_scratch.get_or_insert_with(|| {
-                            let mut s = std::mem::take(&mut self.p.scratch);
-                            s.clear();
-                            s
-                        });
-                        buf.push_str(slice);
-                        buf.push(' ');
-                        url_needs_slow = true;
-                        part_start = m;
-                        k = m;
-                    } else {
-                        if b < 0x20
-                            || b == 0x7F
-                            || matches!(
-                                b,
-                                b'&' | b'<'
-                                    | b'>'
-                                    | b'|'
-                                    | b'"'
-                                    | b'{'
-                                    | b'}'
-                                    | b'['
-                                    | b']'
-                                    | b'^'
-                                    | b'`'
-                            )
-                        {
-                            url_needs_slow = true;
-                        }
-                        k += 1;
-                    }
-                }
-                _ => {
-                    url_needs_slow = true;
-                    let Some(ch) = self.s.char_at(k) else {
-                        self.give_back_scratch(url_scratch);
-                        return None;
-                    };
-                    if ch.is_whitespace() {
-                        let mut m = k + ch.len_utf8();
-                        while let Some(c2) = self.s.char_at(m) {
-                            if !c2.is_whitespace() {
-                                break;
-                            }
-                            m += c2.len_utf8();
-                        }
-                        if matches!(self.s.byte(m), Some(b'"' | b'\'' | b')')) {
-                            break;
-                        }
-                        let Some(slice) = self.s.slice(part_start..k) else {
-                            self.give_back_scratch(url_scratch);
-                            return None;
-                        };
-                        crate::step(slice.len());
-                        let buf = url_scratch.get_or_insert_with(|| {
-                            let mut s = std::mem::take(&mut self.p.scratch);
-                            s.clear();
-                            s
-                        });
-                        buf.push_str(slice);
-                        buf.push(' ');
-                        part_start = m;
-                        k = m;
-                    } else {
-                        k += ch.len_utf8();
-                    }
-                }
-            }
+/// Replaces each run of white space in a URL with one space. White space
+/// after a backslash stays, and white space at the end goes.
+fn single_spaces(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    let mut spaced = false;
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            spaced = true;
+            continue;
         }
-        let Some(slice) = self.s.slice(part_start..k) else {
-            self.give_back_scratch(url_scratch);
-            return None;
-        };
-        crate::step(slice.len());
-        let url = match url_scratch {
-            Some(mut buf) => {
-                buf.push_str(slice);
-                DestinationUrl::Built(buf)
-            }
-            None => DestinationUrl::Borrowed(slice),
-        };
-        Some(LinkDestination {
-            url,
-            needs_slow: url_needs_slow,
-            end: k,
-        })
+        if std::mem::take(&mut spaced) {
+            out.push(' ');
+        }
+        out.push(c);
+        if c == '\\' {
+            out.extend(chars.next());
+        }
     }
+    out
+}
+
+/// Makes the text of a link title from its source.
+fn link_title(raw: &str) -> Text {
+    if !raw
+        .bytes()
+        .any(|b| matches!(b, b'\\' | b'\n' | b'&') || b >= 0x80)
+    {
+        return text_from(raw);
+    }
+    let lines = title_lines(&raw.replace('\u{a0}', " "));
+    text_from(&decode_entities_cow(&unescape_cow(&lines)))
 }
 
 pub fn bare_email_len(s: &str) -> Option<usize> {
@@ -756,17 +572,12 @@ pub fn is_email(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
 }
 
-/// Makes the text of a link title: a line break and the spaces around it
-/// are one space. A line break before the first visible character makes no
-/// title.
-fn title_lines(raw: &str) -> Option<String> {
+/// Joins the lines of a link title: a line break and the spaces around it
+/// are one space.
+fn title_lines(raw: &str) -> String {
     let mut parts = raw.split('\n');
-    let first = parts.next().unwrap_or("");
-    let mut out = first.to_string();
+    let mut out = parts.next().unwrap_or("").to_string();
     for part in parts {
-        if out.trim_matches(SPACE).is_empty() {
-            return None;
-        }
         out.truncate_at(out.trim_end_matches(SPACE).len());
         let part = part.trim_start_matches(SPACE);
         if !part.is_empty() {
@@ -774,7 +585,7 @@ fn title_lines(raw: &str) -> Option<String> {
             out.push_str(part);
         }
     }
-    Some(out)
+    out
 }
 
 /// Matches `char::is_whitespace` for ASCII bytes (including U+000B vertical tab).

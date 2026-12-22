@@ -1,7 +1,8 @@
 //! Literal inline token boundaries used by the block and inline scans.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use weavon_core::shared::text_from;
 
 use weavon_core::{Extension, Extensions};
@@ -30,6 +31,7 @@ enum Mark {
     CommentEnd,
     MathEnd(usize, u8),
     TitleEnd(u8),
+    UrlStop,
     Visible,
 }
 
@@ -116,8 +118,8 @@ pub struct TokenIndex {
     /// The positions of the backtick runs, by run length.
     ticks: HashMap<usize, Vec<Stored>>,
     blanks: Vec<usize>,
-    /// The opening parentheses (after `]`) that have a matching closing parenthesis.
-    parens: HashSet<Stored>,
+    /// The closing parenthesis of each opening parenthesis after `]`.
+    parens: HashMap<Stored, Stored>,
     paren_stack: Vec<(Stored, bool)>,
     /// The unescaped quotes with only white space after them up to the
     /// lines read so far: the first visible byte after them decides whether
@@ -128,10 +130,12 @@ pub struct TokenIndex {
     tex_ends: HashMap<Text, (Vec<Stored>, Vec<Stored>)>,
     /// The positions of the TeX comment signs of each line.
     tex_signs: HashMap<usize, Vec<usize>>,
+    /// The start and the end of the last white space that `skip_space` passed.
+    last_space: Cell<(Stored, Stored)>,
 }
 
 /// The number of marks that have a slot in `TokenIndex::slots`.
-const SLOTS: usize = 17;
+const SLOTS: usize = 18;
 
 /// Returns the slot of `mark` in `TokenIndex::slots`. The index keeps only
 /// the bytes that a scan looks for. `Ticks` has its own map and the scan for
@@ -155,6 +159,7 @@ fn slot(mark: Mark) -> Option<usize> {
         Mark::TitleEnd(b'"') => 14,
         Mark::TitleEnd(b'\'') => 15,
         Mark::Byte(b']') => 16,
+        Mark::UrlStop => 17,
         _ => return None,
     })
 }
@@ -256,6 +261,9 @@ impl TokenIndex {
                 slashes = 0;
                 continue;
             }
+            if stops_url(bytes, i) {
+                self.push(Mark::UrlStop, at(i));
+            }
             match b {
                 b'<' | b'}' | b']' => self.push(Mark::Byte(b), at(i)),
                 b'>' => {
@@ -320,7 +328,7 @@ impl TokenIndex {
                     if let Some((open, after_bracket)) = self.paren_stack.pop()
                         && after_bracket
                     {
-                        self.parens.insert(open);
+                        self.parens.insert(open, at(i));
                     }
                 }
                 _ => {}
@@ -657,6 +665,11 @@ impl TokenIndex {
     }
 
     fn skip_space(&self, view: View<'_>, mut p: Position) -> Option<Position> {
+        let from = view.stored(p);
+        let (start, end) = self.last_space.get();
+        if start <= from && from < end && end.0 < view.end() {
+            return Some(view.position(end));
+        }
         loop {
             let t = view.text(p.0)?;
             while t
@@ -668,6 +681,10 @@ impl TokenIndex {
                 crate::step(1);
             }
             if p.1 < t.len() {
+                let end = view.stored(p);
+                if end != from {
+                    self.last_space.set((from, end));
+                }
                 return Some(p);
             }
             p = (p.0 + 1, 0);
@@ -677,6 +694,17 @@ impl TokenIndex {
     fn char_at(view: View<'_>, p: Position) -> Option<char> {
         view.text(p.0)?.get(p.1..)?.chars().next()
     }
+}
+
+/// Tells whether the quote or `)` at `i` ends a URL with no `<`: white space
+/// that no backslash escapes comes before it.
+fn stops_url(bytes: &[u8], i: usize) -> bool {
+    let (before, rest) = bytes.split_at(i);
+    matches!(rest.first(), Some(b'"' | b'\'' | b')'))
+        && before.split_last().is_none_or(|(space, before)| {
+            space.is_ascii_whitespace()
+                && before.iter().rev().take_while(|b| **b == b'\\').count() % 2 == 0
+        })
 }
 
 /// Returns the name of the math environment whose `\begin` starts `s`.
@@ -749,6 +777,7 @@ fn plain_next(view: View<'_>, from: Position, mark: Mark, stop_at_blank: bool) -
                         }
                     }
                 }
+                Mark::UrlStop => stops_url(bytes, i),
                 Mark::Visible => !matches!(b, b' ' | b'\t' | b'\r'),
             };
             if (j, i) >= from && matches {

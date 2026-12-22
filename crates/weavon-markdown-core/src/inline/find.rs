@@ -30,50 +30,34 @@ impl<'s> Inl<'_, 's> {
     }
 
     pub fn find_in_buffer(&mut self, kind: Find, from: usize) -> Option<usize> {
-        if let Some(slot) = find_slot(kind) {
-            let bit = 1u32 << slot;
-            let known_empty = {
-                let tables = self.ix.tables.borrow();
-                if (tables.finds_valid & bit) != 0 {
-                    let (start, result) = tables.finds_fast[slot];
-                    if from >= start && result.is_none_or(|r| r >= from) {
-                        return result;
-                    }
-                    if result.is_none() && from < start {
-                        start
-                    } else {
-                        self.s.len()
-                    }
-                } else {
-                    self.s.len()
-                }
-            };
-            let result = self.scan_find(kind, from, known_empty);
-            let mut tables = self.ix.tables.borrow_mut();
-            tables.finds_fast[slot] = (from, result);
-            tables.finds_valid |= bit;
-            return result;
-        }
-        let known_empty = {
+        let slot = find_slot(kind);
+        let known = {
             let tables = self.ix.tables.borrow();
-            match tables.finds_extra.get(&kind) {
-                Some(&(start, result)) if from >= start && result.is_none_or(|r| r >= from) => {
-                    return result;
+            match slot {
+                Some(slot) => {
+                    (tables.finds_valid & (1 << slot) != 0).then(|| tables.finds_fast[slot])
                 }
-                Some(&(start, None)) if from < start => start,
-                _ => self.s.len(),
+                None => tables.finds_extra.get(&kind).copied(),
             }
         };
-        let result = self.scan_find(kind, from, known_empty);
-        self.ix
-            .tables
-            .borrow_mut()
-            .finds_extra
-            .insert(kind, (from, result));
+        let result = match known {
+            Some((start, result)) if from >= start && result.is_none_or(|r| r >= from) => {
+                return result;
+            }
+            Some((start, result)) if from < start => self.scan_find(kind, from, start).or(result),
+            _ => self.scan_find(kind, from, self.s.len()),
+        };
+        let mut tables = self.ix.tables.borrow_mut();
+        if let Some(slot) = slot {
+            tables.finds_fast[slot] = (from, result);
+            tables.finds_valid |= 1 << slot;
+        } else {
+            tables.finds_extra.insert(kind, (from, result));
+        }
         result
     }
 
-    fn scan_find(&self, kind: Find, from: usize, limit: usize) -> Option<usize> {
+    pub(super) fn scan_find(&self, kind: Find, from: usize, limit: usize) -> Option<usize> {
         let bytes = self.s.bytes();
         let limit = limit.min(self.s.hi);
         if from >= limit {
@@ -185,6 +169,36 @@ impl<'s> Inl<'_, 's> {
                 }
                 hit
             }
+            Find::NotSpace => self
+                .s
+                .all
+                .get(from..limit)?
+                .char_indices()
+                .find_map(|(rel, c)| (!c.is_whitespace()).then_some(from + rel)),
+            Find::UrlStop => next_accepted(
+                bytes,
+                from,
+                limit,
+                |b| matches!(b, b'"' | b'\'' | b')'),
+                |at| {
+                    self.s
+                        .char_before(at)
+                        .is_some_and(|c| c.is_whitespace() && !self.escaped(at - c.len_utf8()))
+                },
+            ),
+            Find::TitleEnd(quote) => next_accepted(
+                bytes,
+                from,
+                limit,
+                |b| b == quote,
+                |at| {
+                    let mut next = at + 1;
+                    while matches!(self.s.byte(next), Some(b' ' | b'\n')) {
+                        next += 1;
+                    }
+                    self.s.byte(next) == Some(b')') && !self.escaped(at)
+                },
+            ),
             Find::Ender(c, n) => {
                 let target = c as u8;
                 next_accepted(

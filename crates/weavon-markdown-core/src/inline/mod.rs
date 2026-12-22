@@ -110,9 +110,6 @@ pub struct Inl<'p, 's> {
     sequence: Option<(MemoKey, usize)>,
     /// The most recent successful contents of each nested quote type.
     quote_suffixes: [Option<(MemoKey, usize)>; 2],
-    /// The window end and the starts of the last `<` link destination that
-    /// found no `>`. A scan from any of these starts stops at the same line end.
-    angle_miss: (usize, Range<usize>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +162,12 @@ pub enum Find {
     Unescaped(char),
     /// A white-space character.
     Space,
+    /// A character that is no white space.
+    NotSpace,
+    /// A quote or `)` after white space, which ends a URL with no `<`.
+    UrlStop,
+    /// An unescaped quote that ends a link title: `)` comes next.
+    TitleEnd(u8),
     /// A run of the emphasis delimiter that can close an emphasis.
     Ender(char, usize),
 }
@@ -228,7 +231,6 @@ impl<'p, 's> Inl<'p, 's> {
             spare,
             sequence: None,
             quote_suffixes: [None; 2],
-            angle_miss: (0, 0..0),
         }
     }
 
