@@ -288,9 +288,7 @@ impl<'a> Render<'a> {
             Block::Div(b) => {
                 let (attr, children) = &**b;
                 if attr.get("wrapper") == Some("1") && children.len() == 1 {
-                    let mut attr = attr.clone();
-                    attr.attributes.retain(|(k, _)| k != "wrapper");
-                    block_attr(&attr).above(self.blocks(children, next)?)
+                    block_attr(&without_wrapper(attr)).above(self.blocks(children, next)?)
                 } else if (self.allow_section_div || attr.has_class("section"))
                     && !attr
                         .classes
@@ -612,9 +610,7 @@ impl<'a> Render<'a> {
                 let (attr, nodes) = &**b;
                 let contents = self.inlines(nodes, next)?;
                 if attr.get("wrapper") == Some("1") {
-                    let mut attr = attr.clone();
-                    attr.attributes.retain(|(key, _)| key != "wrapper");
-                    contents + attributes(&attr, "")
+                    contents + attributes(&without_wrapper(attr), "")
                 } else if attr.id.is_empty()
                     && attr.attributes.is_empty()
                     && attr.classes.as_slice() == ["mark"]
@@ -679,26 +675,18 @@ impl<'a> Render<'a> {
         depth: usize,
     ) -> Result<Doc> {
         let mut attr = attr.clone();
+        for (class, scheme) in [("uri", ""), ("email", "mailto:")] {
+            if !image
+                && attr.has_class(class)
+                && let Some(address) = target.url.strip_prefix(scheme)
+                && stringify(nodes) == address
+            {
+                attr.classes.retain(|name| name != class);
+                return Ok(layout::literal(weavon_data::concat3("<", address, ">"))
+                    + attributes(&attr, &target.title));
+            }
+        }
         let url = target.url.replace('\\', "\\\\");
-        if !image && attr.has_class("uri") && stringify(nodes) == target.url {
-            attr.classes.retain(|class| class != "uri");
-            return Ok(layout::literal(weavon_data::concat3("<", &target.url, ">"))
-                + attributes(&attr, &target.title));
-        }
-        if !image
-            && attr.has_class("email")
-            && target
-                .url
-                .strip_prefix("mailto:")
-                .is_some_and(|mail| stringify(nodes) == mail)
-        {
-            attr.classes.retain(|class| class != "email");
-            return Ok(layout::literal(weavon_data::concat3(
-                "<",
-                weavon_core::shared::str_from(&target.url, 7),
-                ">",
-            )) + attributes(&attr, &target.title));
-        }
         let attr = attributes(&attr, &target.title);
         let start = if image { "![" } else { "[" };
         let label = self.inlines(nodes, depth)?;
@@ -868,6 +856,12 @@ fn needs_braces(nodes: &[Inline]) -> bool {
         false
     };
     atoms(nodes, false).next().is_none() || edge(false) || edge(true)
+}
+
+fn without_wrapper(attr: &Attr) -> Attr {
+    let mut attr = attr.clone();
+    attr.attributes.retain(|(key, _)| key != "wrapper");
+    attr
 }
 
 fn is_raw_djot(format: &weavon_ast::Format) -> bool {

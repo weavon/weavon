@@ -85,9 +85,7 @@ pub(crate) fn read(
     expand_tabs(&source, options.tab_stop, &mut |_, _, c| expanded.push(c));
     let doc = parse(&expanded, options, context, size, false)?;
     if context.track_source_spans() {
-        let mut second = Context::pure();
-        second.limits = context.limits;
-        let positioned = parse(&expanded, options, &mut second, size, true)?;
+        let positioned = parse(&expanded, options, context, size, true)?;
         let spans = context.span_table_mut();
         trace::record(
             &source,

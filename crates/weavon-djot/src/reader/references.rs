@@ -231,7 +231,7 @@ impl<'s> State<'_, 's> {
                             id.len().saturating_add(1 + EXPANSION_OVERHEAD),
                         )?;
                         target.url = weavon_core::shared::text_owned(weavon_data::concat2("#", id));
-                    } else {
+                    } else if !self.exact {
                         self.context.report(LogMessage::ReferenceNotFound(
                             label,
                             SourcePos::new("", 0, 0),

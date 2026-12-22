@@ -1,5 +1,5 @@
-use weavon_ast::Block;
 use weavon_ast::slicing::EditExt as _;
+use weavon_ast::{Block, SortCold as _};
 use weavon_layout::{self as layout, Doc};
 
 use super::Render;
@@ -20,7 +20,7 @@ impl Render<'_> {
     pub(super) fn notes(&mut self) -> Result<Vec<Doc>> {
         self.allow_section_div = false;
         if self.compat {
-            self.notes.sort_by(|a, b| {
+            self.notes.sort_cold_by(|a, b| {
                 (a.heading.is_none(), &a.heading).cmp(&(b.heading.is_none(), &b.heading))
             });
         }
