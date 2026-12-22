@@ -11,7 +11,8 @@ use weavon_ast::{
 };
 use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
-use weavon_core::{Context, FormatId, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
+use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
     Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
     literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vcat, vfill, vsep,
@@ -32,7 +33,7 @@ pub(super) fn write(
         options,
         width: width.min(limit),
         notes: Vec::new(),
-        registry: None,
+        highlighter: None,
         padding: 0,
         table_limit_exceeded: false,
         raw_ansi,
@@ -288,7 +289,7 @@ struct Renderer<'a> {
     /// Each note's body, whether it has no text at all, and whether it ends
     /// with a line break.
     notes: Vec<(Doc, bool, bool)>,
-    registry: Option<Cow<'static, weavon_highlight::Registry>>,
+    highlighter: Option<(Cow<'static, Registry>, Style)>,
     padding: usize,
     table_limit_exceeded: bool,
     /// Pandoc leaves out raw `ansi` content.
@@ -470,24 +471,37 @@ impl Renderer<'_> {
     }
 
     fn highlights(&self, attr: &weavon_ast::Attr) -> bool {
-        self.options.highlight_method != weavon_core::HighlightMethod::None
-            && !attr.classes.is_empty()
+        !matches!(
+            self.options.highlight_method,
+            HighlightMethod::None | HighlightMethod::Idiomatic
+        ) && !attr.classes.is_empty()
             && self
-                .registry
-                .as_deref()
-                .is_some_and(|registry| registry.lookup_classes(&attr.classes).is_some())
+                .highlighter
+                .as_ref()
+                .is_some_and(|(registry, _)| registry.lookup_classes(&attr.classes).is_some())
     }
 
     fn code_block(&mut self, attr: &weavon_ast::Attr, code: &str) -> Doc {
-        if !attr.classes.is_empty()
-            && self.options.highlight_method != weavon_core::HighlightMethod::None
+        if self.options.highlight_method == HighlightMethod::Idiomatic {
+            self.context.report(LogMessage::CouldNotHighlight(
+                "no idiomatic highlighting in ANSI".into(),
+            ));
+        } else if !attr.classes.is_empty() && self.options.highlight_method != HighlightMethod::None
         {
-            let registry = self.registry.get_or_insert_with(|| {
-                super::highlight::registry(self.options).unwrap_or_else(|error| {
+            let (registry, style) = self.highlighter.get_or_insert_with(|| {
+                let mut report = |error: crate::BoxError| {
                     self.context
                         .report(LogMessage::CouldNotHighlight(error.to_string().into()));
-                    Cow::Borrowed(weavon_highlight::Registry::embedded())
-                })
+                };
+                let registry = super::highlight::registry(self.options).unwrap_or_else(|error| {
+                    report(error);
+                    Cow::Borrowed(Registry::embedded())
+                });
+                let style = super::highlight::theme(self.options).unwrap_or_else(|error| {
+                    report(error);
+                    Style::default()
+                });
+                (registry, style)
             });
             match super::highlight::code(
                 registry,
@@ -497,7 +511,7 @@ impl Renderer<'_> {
                 self.context.limits.max_nesting_depth,
             ) {
                 Some(Ok(result)) => {
-                    return nest(4, literal(highlighted(&result.lines, attr))) + blankline();
+                    return nest(4, literal(highlighted(&result.lines, attr, style))) + blankline();
                 }
                 Some(Err(error)) => self
                     .context
@@ -803,63 +817,107 @@ fn script(value: &str, superscript: bool) -> Option<String> {
         .collect()
 }
 
-fn highlighted(lines: &[weavon_highlight::SourceLine], attr: &weavon_ast::Attr) -> String {
-    const RESET: &str = "\x1b[0m";
-    const BASE: &str = "\x1b[22;23;24m";
+fn highlighted(
+    lines: &[weavon_highlight::SourceLine],
+    attr: &weavon_ast::Attr,
+    style: &Style,
+) -> String {
+    let plain = TokenStyle::default();
+    let base = style_escape(style, &plain);
+    let number_escape = style_escape(
+        style,
+        &TokenStyle {
+            color: style.line_number_color,
+            background: style.line_number_background_color,
+            ..plain
+        },
+    );
     let numbered = attr.has_class("numberLines") || attr.has_class("number-lines");
     let mut number: i64 = attr
         .get("startFrom")
         .and_then(|n| n.parse().ok())
         .unwrap_or(1);
-    let mut out = weavon_data::concat3(RESET, RESET, BASE);
+    let mut out = weavon_data::concat2(RESET, &base);
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
             out.push('\n');
         }
         if numbered {
-            let _ = write!(out, "\x1b[37;22;23;24m{number}{RESET}{BASE}\t");
+            let _ = write!(out, "{number_escape}{number}{base}\t");
             number = number.saturating_add(1);
         }
         for (token, source) in line {
-            let (color, bold, italic) = token_ansi(*token);
-            if color == 0 {
-                out.push_str(RESET);
-            } else {
-                let _ = write!(
-                    out,
-                    "\x1b[{color};{};{};24m",
-                    if bold { 1 } else { 22 },
-                    if italic { 3 } else { 23 }
-                );
-            }
-            if color == 0 {
-                out.push_str(BASE);
-            }
+            out.push_str(&style_escape(
+                style,
+                style.token_styles.get(token).unwrap_or(&plain),
+            ));
             out.push_str(source);
-            out.push_str(RESET);
-            out.push_str(BASE);
+            out.push_str(&base);
         }
     }
     out.push_str(RESET);
     out
 }
 
-fn token_ansi(token: weavon_highlight::TokenType) -> (u8, bool, bool) {
-    use weavon_highlight::TokenType::*;
-    match token {
-        Keyword | ControlFlow | Import => (32, true, false),
-        BuiltIn | Other => (32, false, false),
-        DecVal | BaseN | Float | String | Char | SpecialChar | VerbatimString => (36, false, false),
-        Comment | Documentation => (90, false, true),
-        Annotation | CommentVar | Information | Warning => (90, true, true),
-        Function | Variable => (34, false, false),
-        Constant | DataType => (31, false, false),
-        Error | Alert => (31, true, false),
-        Attribute | Preprocessor => (33, false, false),
-        Operator => (90, false, false),
-        SpecialString => (35, false, false),
-        Extension | RegionMarker | Normal => (0, false, false),
+const RESET: &str = "\x1b[0m";
+
+/// The escape sequence that selects `token`. The colours of the code block
+/// take the place of the colours that `token` does not set.
+fn style_escape(style: &Style, token: &TokenStyle) -> String {
+    let mut out = String::new();
+    let colors = [
+        (token.color.or(style.default_color), 0),
+        (token.background.or(style.background_color), 10),
+    ];
+    if colors.iter().all(|(color, _)| color.is_none()) {
+        out.push_str(RESET);
     }
+    out.push_str("\x1b[");
+    for (color, offset) in colors {
+        if let Some(color) = color {
+            let _ = write!(out, "{};", terminal_color(color) + offset);
+        }
+    }
+    let _ = write!(
+        out,
+        "{};{};{}m",
+        if token.bold { 1 } else { 22 },
+        if token.italic { 3 } else { 23 },
+        if token.underline { 4 } else { 24 }
+    );
+    out
+}
+
+/// The foreground code of the nearest of the 16 terminal colours. The
+/// distance is the sum of the differences of the three parts.
+fn terminal_color(color: weavon_highlight::Color) -> u8 {
+    const COLORS: [(u8, u32); 16] = [
+        (30, 0x00_00_00),
+        (31, 0x80_00_00),
+        (32, 0x00_80_00),
+        (33, 0x80_80_00),
+        (34, 0x00_00_80),
+        (35, 0x80_00_80),
+        (36, 0x00_80_80),
+        (37, 0xc0_c0_c0),
+        (90, 0x80_80_80),
+        (91, 0xff_00_00),
+        (92, 0x00_ff_00),
+        (93, 0xff_ff_00),
+        (94, 0x00_00_ff),
+        (95, 0xff_00_ff),
+        (96, 0x00_ff_ff),
+        (97, 0xff_ff_ff),
+    ];
+    COLORS
+        .iter()
+        .min_by_key(|(_, hex)| {
+            let other = weavon_highlight::Color::from_hex(*hex);
+            u16::from(color.r.abs_diff(other.r))
+                + u16::from(color.g.abs_diff(other.g))
+                + u16::from(color.b.abs_diff(other.b))
+        })
+        .map_or(30, |(code, _)| *code)
 }
 
 #[cfg(test)]
