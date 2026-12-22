@@ -1,5 +1,6 @@
 //! The properties of XMP metadata (ISO 16684-1) and their schemas.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::claims::{PDFA_ID, PDFUA_ID};
@@ -168,7 +169,10 @@ pub(crate) struct Text {
 pub struct Xmp {
     pub(crate) properties: Vec<Property>,
     pub(crate) texts: Vec<Text>,
-    declared: Vec<String>,
+    /// The number of the extension schema of each namespace.
+    extensions: HashMap<String, usize>,
+    /// Each property name, with the number of its extension schema.
+    declared: HashSet<(String, usize)>,
 }
 
 struct Reader {
@@ -176,7 +180,14 @@ struct Reader {
     level: usize,
     rdf: usize,
     property: Option<Property>,
-    entry: Option<(usize, usize)>,
+    extension: usize,
+    declaration: Option<Declaration>,
+}
+
+struct Declaration {
+    level: usize,
+    start: usize,
+    is_namespace: bool,
 }
 
 impl Reader {
@@ -270,36 +281,62 @@ impl Reader {
             if self.level == self.rdf + 3 && is_array {
                 property.array = name.local.as_bytes()[0];
             }
-            if property.name.is(EXTENSION, "schemas")
-                && (name.is(EXTENSION_SCHEMA, "namespaceURI")
-                    || name.is(EXTENSION_PROPERTY, "name"))
-            {
-                self.entry = Some((self.level, property.value.len()));
+            if property.name.is(EXTENSION, "schemas") {
+                if self.level == self.rdf + 4 {
+                    self.extension += 1;
+                }
+                if let Some(is_namespace) = declares_namespace(name) {
+                    self.declaration = Some(Declaration {
+                        level: self.level,
+                        start: property.value.len(),
+                        is_namespace,
+                    });
+                }
+                for attribute in attributes {
+                    if let Some(is_namespace) = declares_namespace(&attribute.name) {
+                        self.declare(&attribute.value, is_namespace);
+                    }
+                }
             }
         }
     }
 
+    fn declare(&mut self, text: &str, is_namespace: bool) {
+        let text = text.trim().to_owned();
+        if is_namespace {
+            self.xmp.extensions.insert(text, self.extension);
+        } else {
+            self.xmp.declared.insert((text, self.extension));
+        }
+    }
+
     fn close(&mut self, place: Range<usize>) {
-        let Some(property) = &mut self.property else {
+        let Some(mut property) = self.property.take() else {
             return;
         };
-        if let Some((level, start)) = self.entry
-            && level == self.level
+        if let Some(declaration) = &self.declaration
+            && declaration.level == self.level
         {
-            let text = property.value.get(start..).unwrap_or_default();
-            self.xmp.declared.push(text.trim().to_owned());
-            self.entry = None;
+            let text = property.value.get(declaration.start..).unwrap_or_default();
+            self.declare(text, declaration.is_namespace);
+            self.declaration = None;
         }
-        if self.level == self.rdf + 4 {
-            property.value.push('\n');
-        } else if self.level == self.rdf + 2
-            && let Some(mut property) = self.property.take()
-        {
+        if self.level == self.rdf + 2 {
             property.value = property.value.trim().to_owned();
             property.place.end = place.end;
             self.xmp.properties.push(property);
+            return;
         }
+        if self.level == self.rdf + 4 {
+            property.value.push('\n');
+        }
+        self.property = Some(property);
     }
+}
+
+fn declares_namespace(name: &QName) -> Option<bool> {
+    let is_namespace = name.is(EXTENSION_SCHEMA, "namespaceURI");
+    (is_namespace || name.is(EXTENSION_PROPERTY, "name")).then_some(is_namespace)
 }
 
 impl Xmp {
@@ -315,7 +352,8 @@ impl Xmp {
             level: 0,
             rdf: 0,
             property: None,
-            entry: None,
+            extension: 0,
+            declaration: None,
         };
         read(packet, limits, &mut |event| reader.event(event))?;
         Ok(reader.xmp)
@@ -376,7 +414,11 @@ impl Xmp {
         }
         self.properties.iter().find_map(|property| {
             let name = &property.name;
-            let is_declared = |text: &str| self.declared.iter().any(|known| known == text);
+            let is_declared = || {
+                let extension = self.extensions.get(&*name.namespace);
+                extension
+                    .is_some_and(|&number| self.declared.contains(&(name.local.clone(), number)))
+            };
             let reason = match types_of(name) {
                 Some("") if *name.namespace != *PDFUA_ID => return None,
                 Some(types) if !types.is_empty() => {
@@ -385,7 +427,7 @@ impl Xmp {
                     }
                     "has a value of another type"
                 }
-                _ if is_declared(&name.namespace) && is_declared(&name.local) => return None,
+                _ if is_declared() => return None,
                 _ if names_of(&name.namespace) == "*" => return None,
                 _ => "belongs to no schema",
             };
