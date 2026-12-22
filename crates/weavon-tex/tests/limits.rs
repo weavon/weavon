@@ -544,14 +544,17 @@ fn a_formula_a_word_and_a_pattern_pay_for_each_item_that_they_read() {
     for (program, reads) in [
         (r"\setbox3\hbox{$\hbox{\unhcopy1}\over x$}", 4),
         (r"\setbox3\hbox{$\left.\letters\right.$}", 6),
+        (r"\setbox3\hbox{$\left.\letters\over x\right.$}", 7),
         (r"\setbox3\hbox{$\mathchoice{}{\letters}{}{}$}", 6),
         (r"\setbox3\hbox{$\accents$}", 22),
         (r"\setbox3\hbox{$\delimiters$}", 41),
         (r"\setbox3\hbox{$\left\big\rule\right.$}", 4),
         (r"\setbox3\vbox{\hbox{\unhcopy1\mark{}}}", 3),
         (r"\setbox3\vbox{\hbox{\vadjust{\unhcopy1}}}", 6),
-        (r"\unvcopy5 ", 3),
+        (r"\setbox3\vbox{\hbox{\vadjust{\unvcopy4}}}", 4),
+        (r"\hbox{}\unvcopy5 ", 6),
         (r"\setbox6\copy4 \setbox3\vsplit6 to1pt", 4),
+        (r"\setbox6\copy5 \setbox3\vsplit6 to1pt", 3),
         (r"\setbox3\vsplit3 to1pt", 1),
         (r"\insert7{}\hbox{}\penalty-10000 ", 2),
         (r"\insert8{\unvcopy4}\hbox{}\penalty-10000 ", 6),
@@ -566,14 +569,14 @@ fn a_formula_a_word_and_a_pattern_pay_for_each_item_that_they_read() {
         ),
         (r"\advance\language1 \the\toks1 ", 24),
         (r"\ifx\letters\others\fi", 1),
+        (r"\shipout\hbox{\leaders\hbox to1pt{}\hskip\dimen0}", 6),
         (r"\expandafter\ends\letters!", 2),
         (r"\immediate\write16{\pdfmatch{(\letters)*}{y}}", 7),
         (r"\immediate\write16{\pdfmatch{(\letters)}{y}}", 5),
-        (r"\immediate\write16{\pdfmatch{[\letters]}{y}}", 6),
+        (r"\immediate\write16{\pdfmatch{[[:\letters:]]}{y}}", 4),
         (r"\immediate\write16{\pdfmatch{\choices x}{y}}", 34),
     ] {
         let extra = steps_for_1_000_items(setup, program).expect("the run ends");
-        eprintln!("{program} {extra}");
         assert!(
             extra >= 1_000 * reads,
             "{program}: {extra} steps for 1,000 more items"
