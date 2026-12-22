@@ -225,6 +225,22 @@ fn a_text_stops_at_the_limit_of_the_output() {
 }
 
 #[test]
+fn each_kind_of_output_counts_for_the_limit() {
+    let limits = Limits {
+        output_bytes: 1_000,
+        ..Limits::default()
+    };
+    for kind in [r"\message{}", r"\immediate\openout1=x ", "x"] {
+        assert_eq!(result(kind, limits).err(), None, "{kind}");
+        assert_eq!(
+            result(&kind.repeat(1_001), limits),
+            Err(Halt::Limit(Limit::OutputBytes)),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn each_command_that_saves_a_value_obeys_the_limit() {
     let with_saved = |saved_values| Limits {
         saved_values,
