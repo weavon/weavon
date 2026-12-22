@@ -282,3 +282,31 @@ fn symbols(heads: &[Heading], lines: &Lines<'_>, end: usize) -> String {
     }
     weavon_data::concat3("[", &(items.join(",")), "]")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::document::Doc;
+    use super::*;
+
+    #[test]
+    fn symbols_of_each_level_need_a_constant_stack() {
+        const COUNT: usize = 5000;
+        let heads: Vec<Heading> = (1..=COUNT)
+            .map(|level| Heading {
+                level,
+                id: String::new(),
+                title: "a".to_owned(),
+                start: 0,
+                end: 1,
+            })
+            .collect();
+        let build = move || {
+            let doc = Doc::new("untitled:a", "a".to_owned(), None);
+            symbols(&heads, &doc.lines(false), 1)
+        };
+        let thread = std::thread::Builder::new().stack_size(2 << 20);
+        let out = thread.spawn(build).unwrap().join().unwrap();
+        assert_eq!(out.matches(r#""children":["#).count(), COUNT);
+        assert!(out.ends_with(&format!("{}]", "]}".repeat(COUNT))));
+    }
+}

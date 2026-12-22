@@ -196,6 +196,92 @@ fn lsp_capabilities_utf8_columns_after_the_client_asks_for_them() {
     assert_eq!(symbols[0]["name"], "😀c");
 }
 
+/// Returns `(depth, name, first line, last line)` of each symbol in text order.
+fn outline(client: &mut Client, uri: &str) -> Vec<(usize, String, u64, u64)> {
+    let symbols = document(client, "textDocument/documentSymbol", uri);
+    let mut out = Vec::new();
+    let mut open = vec![(1, symbols.as_array().unwrap().iter())];
+    while let Some((depth, list)) = open.last_mut() {
+        let depth = *depth;
+        let Some(symbol) = list.next() else {
+            open.pop();
+            continue;
+        };
+        let line = |end: &str| symbol["range"][end]["line"].as_u64().unwrap();
+        let name = symbol["name"].as_str().unwrap().to_owned();
+        out.push((depth, name, line("start"), line("end")));
+        open.push((depth + 1, symbol["children"].as_array().unwrap().iter()));
+    }
+    out
+}
+
+#[test]
+fn lsp_capabilities_document_symbols_nest_by_heading_level() {
+    let mut client = client();
+    let cases = [
+        ("org", "* A\n*** B\n** C\n* D\n"),
+        ("asciidoc", "= T\n\n== A\n\n==== B\n\n=== C\n\n== D\n"),
+        ("typst", "= A\n=== B\n== C\n= D\n"),
+        ("mediawiki", "= A =\n=== B ===\n== C ==\n= D =\n"),
+        ("markdown", "# A\n### B\n## C\n# D\n"),
+        (
+            "rst",
+            "A\n=\n\nB\n-\n\nC\n-\n\nD\n=\n\nE\n-\n\nF\n~\n\nG\n^\n",
+        ),
+    ];
+    for (format, text) in cases {
+        let uri = format!("untitled:symbols.{format}");
+        client.open(&uri, format, text);
+        let found = outline(&mut client, &uri);
+        let found: Vec<(usize, &str)> = found
+            .iter()
+            .map(|(depth, name, ..)| (*depth, name.as_str()))
+            .collect();
+        let expected: &[(usize, &str)] = match format {
+            "asciidoc" => &[(1, "T"), (2, "A"), (3, "B"), (3, "C"), (2, "D")],
+            "rst" => &[
+                (1, "A"),
+                (2, "B"),
+                (2, "C"),
+                (1, "D"),
+                (2, "E"),
+                (3, "F"),
+                (4, "G"),
+            ],
+            _ => &[(1, "A"), (2, "B"), (2, "C"), (1, "D")],
+        };
+        assert_eq!(found, expected, "{format}");
+    }
+}
+
+#[test]
+fn lsp_capabilities_document_symbols_have_a_limited_depth() {
+    const COUNT: usize = 5000;
+    let mut client = client();
+    let text: String = (1..=COUNT)
+        .map(|level| format!("{} H{level}\n", "*".repeat(level)))
+        .collect();
+    client.open("untitled:deep.org", "org", &text);
+    let found = outline(&mut client, "untitled:deep.org");
+    assert_eq!(found.len(), COUNT);
+    let end = COUNT as u64;
+    let first: Vec<(usize, &str, u64, u64)> = found[..7]
+        .iter()
+        .map(|(depth, name, start, end)| (*depth, name.as_str(), *start, *end))
+        .collect();
+    let expected = [
+        (1, "H1", 0, end),
+        (2, "H2", 1, end),
+        (3, "H3", 2, end),
+        (4, "H4", 3, end),
+        (5, "H5", 4, end),
+        (6, "H6", 5, 6),
+        (6, "H7", 6, 7),
+    ];
+    assert_eq!(first, expected);
+    assert_eq!(found[COUNT - 1], (6, format!("H{COUNT}"), end - 1, end));
+}
+
 #[test]
 fn lsp_capabilities_folding_ranges_of_sections_and_blocks() {
     let mut client = client();

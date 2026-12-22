@@ -18,26 +18,29 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    /// Starts a server and sends `initialize`.
+    /// Starts a server with one workspace folder.
     pub(crate) fn start(root: Option<&Path>, capabilities: Value) -> Self {
+        let folders = root.map(|root| json!([{"uri": uri(root), "name": "w"}]));
+        Self::start_with(json!({"capabilities": capabilities, "workspaceFolders": folders}))
+    }
+
+    /// Starts a server and sends `initialize` with some parameters.
+    pub(crate) fn start_with(params: Value) -> Self {
         let (server_input, input) = std::io::pipe().unwrap();
         let (output, mut server_output) = std::io::pipe().unwrap();
-        let server = std::thread::spawn(move || {
+        let thread = std::thread::Builder::new().stack_size(2 << 20);
+        let server = thread.spawn(move || {
             weavon_server::serve_lsp(Box::new(server_input), &mut server_output, None).unwrap()
         });
         let mut client = Client {
             input: Some(input),
             output: BufReader::new(output),
-            server: Some(server),
+            server: Some(server.unwrap()),
             next_id: 0,
             capabilities: Value::Null,
             diagnostics: Value::Null,
         };
-        let folders = root.map(|root| json!([{"uri": uri(root), "name": "w"}]));
-        let result = client.request(
-            "initialize",
-            json!({"capabilities": capabilities, "workspaceFolders": folders}),
-        );
+        let result = client.request("initialize", params);
         client.capabilities = result["capabilities"].clone();
         client.notify("initialized", json!({}));
         client
