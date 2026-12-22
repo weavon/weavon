@@ -84,9 +84,10 @@ fn a_new_zip64_offset_keeps_the_name_and_the_other_fields() {
     };
     assert!(copy.len() == PLAIN + 12);
     let at: usize = kani::any_where(|at| *at < copy.len());
+    let version_needed = u16::from_le_bytes([central[6], central[7]]).max(45);
     let field = [1, 0, 8, 0];
     let expected = match at {
-        VERSION_NEEDED_AT | 7 => copy[at],
+        VERSION_NEEDED_AT | 7 => version_needed.to_le_bytes()[at - VERSION_NEEDED_AT],
         EXTRA_LEN_AT => 12,
         31 => 0,
         LOCAL_HEADER_OFFSET_AT..=45 => 0xFF,
