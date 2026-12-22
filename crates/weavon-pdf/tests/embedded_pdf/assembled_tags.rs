@@ -1,6 +1,8 @@
 use super::*;
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Object};
+use weavon_cos::{
+    CosDoc, CosLimits, Dict, IncrementalWriter, Object, StandardClaims, parse_object,
+};
 use weavon_pdf::{
     ComplianceStandard, check_pdf_compliance, write_embedded_pdf_from_writer_options_with_assembly,
 };
@@ -251,6 +253,94 @@ fn assembly_tagged_claims_need_a_claim_of_each_file() {
     .to_string();
     assert!(error.contains("PDF/UA-1"), "{error}");
     assert!(error.contains("prepended PDF #2"), "{error}");
+}
+
+fn claims(pdf: &[u8]) -> StandardClaims {
+    let source = SliceSource(pdf);
+    StandardClaims::of(&CosDoc::open(&source, CosLimits::default()).unwrap()).unwrap()
+}
+
+/// Asserts that an assembly with `file` makes no PDF/A claim, and that it
+/// stops when the caller names PDF/A.
+fn assert_no_archive_claim(file: &[u8], reason: &str) {
+    for is_prepended in [true, false] {
+        let files = |variables: &[(&str, &str)], context: &mut Context| {
+            let (this, other) = (vec![file.to_vec()], vec![render(&part("Annex"))]);
+            let (before, after) = if is_prepended {
+                (this, other)
+            } else {
+                (other, this)
+            };
+            assembled(variables, before, after, context)
+        };
+        let mut context = Context::pure();
+        let pdf = files(&[], &mut context).unwrap();
+        assert_eq!(claims(&pdf).pdfa, None);
+        let warning = context
+            .diagnostics()
+            .iter()
+            .find(|diagnostic| diagnostic.code == "W_PDF_ASSEMBLY_NON_PDFA")
+            .unwrap();
+        assert!(warning.message.contains(reason), "{}", warning.message);
+
+        for name in ["pdfa-2b", "pdfa-2u", "pdfa-2u,pdfua-1"] {
+            let error = files(&[("pdf-standard", name)], &mut Context::pure()).unwrap_err();
+            assert!(error.to_string().contains(reason), "{name} {error}");
+        }
+    }
+}
+
+#[test]
+fn an_assembly_claims_pdfa_only_when_each_file_claims_it() {
+    let mut options = WriterOptions::default();
+    options.variables.insert("pdf-standard", "pdfua-1");
+    let file =
+        write_embedded_pdf_from_writer_options(&part("Cover"), &options, &mut Context::pure())
+            .unwrap();
+    assert_no_archive_claim(&file, "PDF #1 does not claim");
+    let mut context = Context::pure();
+    let pdf = assembled(&[], vec![file], Vec::new(), &mut context).unwrap();
+    assert!(claims(&pdf).is_pdfua1());
+    assert_passes(&pdf, ComplianceStandard::PdfUa1);
+
+    options.variables.insert("pdf-standard", "pdfa-2b");
+    let file =
+        write_embedded_pdf_from_writer_options(&part("Cover"), &options, &mut Context::pure())
+            .unwrap();
+    let mut assemble = |name| {
+        assembled(
+            &[("pdf-standard", name)],
+            vec![file.clone()],
+            Vec::new(),
+            &mut context,
+        )
+    };
+    assert_passes(&assemble("pdfa-2b").unwrap(), ComplianceStandard::PdfA2b);
+    assert!(assemble("pdfa-2u").is_err());
+}
+
+#[test]
+fn an_annotation_that_pdfa_does_not_permit_removes_the_claim() {
+    for entries in [
+        "/Subtype /Square /F 4",
+        "/Subtype /Square /F 0 /AP <</N 1 0 R>>",
+        "/Subtype /Link",
+        "/Subtype /Link /F 6",
+    ] {
+        let file = with_page(render(&part("Cover")), |writer, page| {
+            let annotation =
+                format!("<</Type /Annot /Rect [10 10 50 50] /Contents (x) {entries}>>");
+            let annotation = parse_object(annotation.as_bytes(), &CosLimits::default()).unwrap();
+            let mut all = page.get(b"Annots").unwrap().as_array().unwrap().to_vec();
+            all.push(Object::Ref(writer.add_object(annotation)));
+            page.insert("Annots", Object::Array(all));
+        });
+        let report = check_pdf_compliance(&file, ComplianceStandard::PdfA2u);
+        let failed = report.checks.iter().filter(|check| !check.passed);
+        let failed: Vec<&str> = failed.map(|check| &*check.id).collect();
+        assert_eq!(failed, ["pdfa.annotations"], "{entries}");
+        assert_no_archive_claim(&file, "pdfa.annotations");
+    }
 }
 
 #[test]
