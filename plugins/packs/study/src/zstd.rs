@@ -13,7 +13,8 @@ const MAGIC: u32 = 0xFD2F_B528;
 const SKIPPABLE: u32 = 0x184D_2A50;
 const MAX_BLOCK: usize = 128 << 10;
 const MAX_HUFFMAN_BITS: u32 = 11;
-/// The last of the 256 byte values has no weight in the data.
+/// There is a symbol for each value of a byte, and the data has no weight for
+/// the last symbol.
 const MAX_WEIGHTS: usize = 255;
 /// Before it decompresses a frame, the reader takes memory for the size in the
 /// header, but at most this number of times the compressed data. The size can be
