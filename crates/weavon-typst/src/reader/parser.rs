@@ -68,6 +68,7 @@ pub(super) fn parse<'a>(source: &'a str, name: &str, depth: usize) -> Result<Vec
     (Parser {
         source,
         pos: 0,
+        line: (0, 0),
         max_depth: depth,
     }
     .markup(None, depth)
@@ -97,6 +98,8 @@ pub(super) fn error(source: &str, pos: usize, message: &str) -> Error {
 struct Parser<'a> {
     source: &'a str,
     pos: usize,
+    /// The position of the last list item, and the start of its line.
+    line: (usize, usize),
     max_depth: usize,
 }
 
@@ -475,8 +478,11 @@ impl<'a> Parser<'a> {
     fn list_mark(&mut self, c: char, marks: &mut Vec<Mark<'a>>, depth: usize) -> Result<bool> {
         let start = self.pos;
         // The next lines of the item start after this column.
-        let before = weavon_core::shared::str_to(self.source, start).bytes();
-        let indent = before.rev().take(256).take_while(|c| *c != b'\n').count();
+        let (known, line) = self.line;
+        let since = weavon_core::shared::str_range(self.source, known, start);
+        let line = since.rfind('\n').map_or(line, |at| known + at + 1);
+        self.line = (start, line);
+        let indent = start - line;
         let marker = if c.is_ascii_digit() {
             self.scan(|c| c.is_ascii_digit());
             if self.take(".") {
