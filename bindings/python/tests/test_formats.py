@@ -37,7 +37,7 @@ class FormatsTest(unittest.TestCase):
                 self.assertIn(expected, weavon.convert(source, "json", source_format).lower())
 
     def test_the_names_of_compat_mode_are_a_part_of_the_names_of_native_mode(self) -> None:
-        native, compat = weavon.formats(), weavon.formats("pandoc-3.14")
+        native, compat = weavon.formats(), weavon.formats("pandoc")
         for kind in ("input", "output"):
             self.assertLess(set(compat[kind]), set(native[kind]))
         self.assertEqual(weavon.compat.get_pandoc_formats(), (compat["input"], compat["output"]))

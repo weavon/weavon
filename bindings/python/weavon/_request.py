@@ -106,25 +106,6 @@ _HOST_OPTIONS = ("read_file", "fetch", "progress", "cancel_token")
 _TEXT_FIELDS = frozenset({"template", "old", "new"})
 
 
-def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatMode:
-    if compat is None:
-        return CompatMode(mode)
-    if isinstance(compat, int) and not isinstance(compat, bool):
-        if compat in (0, 1):
-            return CompatMode(compat)
-        raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.14).", 1)
-    if compat == "native":
-        return CompatMode.NATIVE
-    # "pandoc-3.13" is an alias of "pandoc-3.14".
-    if compat in ("pandoc", "pandoc-3.14", "pandoc-3.13"):
-        return CompatMode.PANDOC_3_14
-    raise WeavonInvalidArgError('compat must be "native", "pandoc", or "pandoc-3.14".', 1)
-
-
-def mode_name(mode: CompatMode) -> str:
-    return "native" if mode == CompatMode.NATIVE else "pandoc-3.14"
-
-
 def check_not_cancelled(cancel_token: Any) -> None:
     if cancel_token is not None and cancel_token.is_cancelled():
         raise WeavonCancelledError("The conversion was cancelled.", 5)

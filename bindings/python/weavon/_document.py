@@ -7,9 +7,9 @@ import json
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from ._errors import WeavonConvertError, WeavonInvalidArgError, native_only
-from ._ffi import CompatMode, Source, _c_string, _size, _source_bytes, default_client
+from ._ffi import CompatMode, Source, _c_string, _size, _source_bytes, default_client, mode_name, resolve_mode
 from ._host import HostCalls
-from ._request import _native_mod, check_not_cancelled, mode_name, resolve_mode
+from ._request import _native_mod, check_not_cancelled
 from .ast import Block, Document, Inline, MetaValue, Node, stringify, walk
 
 _BLOCK_TYPES = frozenset({

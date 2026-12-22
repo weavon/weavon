@@ -45,8 +45,10 @@ from ._ffi import (
     _decode_text,
     _size,
     default_client,
+    mode_name,
+    resolve_mode,
 )
-from ._request import ConvertOptions, _native_mod, check_not_cancelled, given_options, mode_name, resolve_mode, run_native
+from ._request import ConvertOptions, _native_mod, check_not_cancelled, given_options, run_native
 from .ast import Attr, Block, Document, Inline, MetaValue, Node, Target, stringify, walk
 
 __version__ = "0.3.2"
