@@ -1,0 +1,5 @@
+### Fixed
+
+- Report the error text and the position of Pandoc for YAML metadata that is not valid.
+- Read YAML metadata with a value whose anchor and tag are on separate lines, and with an anchor name that has a Unicode space.
+- Refuse a tab between a YAML indicator and a block collection, and a key of more than one line in a flow sequence, as Pandoc does.

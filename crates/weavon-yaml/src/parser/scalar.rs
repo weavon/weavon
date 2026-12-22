@@ -1,7 +1,5 @@
-use super::flow::{is_flow_indicator, key_kind_message, opened_collections, starts_item};
-use super::{Context, Parsed, Parser, Result, Scalar, Stop, Style, YamlError, shown};
-
-pub(super) const CONTINUED_SCALAR: &str = "unexpected ':', this line continues the scalar from the line above, check the indentation and the line above";
+use super::flow::{is_flow_indicator, opened_collections, starts_item};
+use super::{Context, Parsed, Parser, Result, Scalar, Stop, Style, YamlError};
 
 struct QuoteState {
     indent: usize,
@@ -15,33 +13,57 @@ impl Parser<'_, '_> {
     // separate functions, so that the frame of `block_content`, which is on
     // the stack once for each nesting level, stays small.
 
+    /// Reads a flow collection in block context. Before a separate `:`, it is
+    /// the first key of a mapping.
     pub(super) fn flow_content(
         &mut self,
-        open: char,
         start: usize,
+        col: usize,
         parent: isize,
+        context: Context,
         depth: usize,
     ) -> Result<Parsed> {
         self.flow.indent = usize::try_from(parent.saturating_add(1)).unwrap_or(0);
         let value = self.flow_collection(depth)?;
-        self.skip_spaces();
-        if self.peek() == Some(':') && matches!(self.peek_second(), None | Some(' ' | '\t' | '\n'))
-        {
-            return Err(self.path_error(start, key_kind_message(open)));
+        if let Some(mapping) = self.mapping_from(start, col, context, depth)? {
+            return Ok(mapping);
         }
-        if let Err(pos) = self.finish_line() {
-            let c = self.peek().unwrap_or(' ');
-            let message = if matches!(c, '@' | '`' | '%') {
-                format!(
-                    "unexpected {}, a plain scalar cannot start with it, quote the value",
-                    shown(c)
-                )
-            } else {
-                format!("unexpected {} after the end of a flow collection", shown(c))
-            };
-            return Err(self.error(pos, message));
+        if self.finish_line().is_err() {
+            return Err(self.unexpected_after(None));
         }
         Ok(Parsed::Node(value, start))
+    }
+
+    /// Reads the block mapping whose first key is the node from `start` to the
+    /// position, when a `:` follows the node.
+    pub(super) fn mapping_from(
+        &mut self,
+        start: usize,
+        col: usize,
+        context: Context,
+        depth: usize,
+    ) -> Result<Option<Parsed>> {
+        let end = self.pos;
+        self.skip_spaces();
+        if self.peek() != Some(':') {
+            self.pos = end;
+            return Ok(None);
+        }
+        if !matches!(self.peek_second(), None | Some(' ' | '\t' | '\n')) {
+            if context.own_line() {
+                self.bump();
+                return Err(self.unexpected_after_colon());
+            }
+            return Err(self.unexpected_after(None));
+        }
+        if self.slice(start, end).contains('\n') {
+            return Err(self.error(self.pos, "unexpected ':', a key must be on a single line"));
+        }
+        if !context.own_line() {
+            return Err(self.unexpected_colon());
+        }
+        self.pos = start;
+        Ok(Some(Parsed::Node(self.block_mapping(col, depth)?, start)))
     }
 
     pub(super) fn quoted_content(
@@ -53,43 +75,13 @@ impl Parser<'_, '_> {
         context: Context,
         depth: usize,
     ) -> Result<Parsed> {
-        let after_key = !context.own_line();
         let indent = usize::try_from(parent.saturating_add(1)).unwrap_or(0);
         let text = self.quoted(quote, indent)?;
-        let end = self.pos;
-        self.skip_spaces();
-        if self.peek() == Some(':') && matches!(self.peek_second(), None | Some(' ' | '\t' | '\n'))
-        {
-            if self.source_has_break(start) {
-                return Err(self.error(self.pos, "unexpected ':', a key must be on a single line"));
-            }
-            if after_key {
-                return Err(self.colon_after_key(self.pos, context));
-            }
-            self.pos = start;
-            return Ok(Parsed::Node(self.block_mapping(col, depth)?, start));
+        if let Some(mapping) = self.mapping_from(start, col, context, depth)? {
+            return Ok(mapping);
         }
-        self.pos = end;
-        if let Err(pos) = self.finish_line() {
-            let c = self.peek().unwrap_or(' ');
-            let message = if c == '#' {
-                "unexpected '#', a comment needs a space before it".to_string()
-            } else if pos > end {
-                format!("unexpected {} after the end of a quoted scalar", shown(c))
-            } else if !(c.is_alphanumeric() || matches!(c, '\\' | '"')) {
-                format!("unexpected {}", shown(c))
-            } else if quote == '"' {
-                format!(
-                    "unexpected {} after a double-quoted scalar, write \\\" for a quote inside it",
-                    shown(c)
-                )
-            } else {
-                format!(
-                    "unexpected {} after a single-quoted scalar, write '' for a quote inside it",
-                    shown(c)
-                )
-            };
-            return Err(self.error(pos, message));
+        if self.finish_line().is_err() {
+            return Err(self.unexpected_after(None));
         }
         Ok(Parsed::Scalar(Scalar {
             text,
@@ -173,7 +165,8 @@ impl Parser<'_, '_> {
             let line_start = self.pos;
             let (end, next_stop) = self.scan_plain(false);
             if let Stop::Colon(colon) = next_stop {
-                return Err(self.error(colon, CONTINUED_SCALAR));
+                self.pos = colon;
+                return Err(self.unexpected_colon());
             }
             if empty_lines == 0 {
                 text.push(' ');
@@ -192,10 +185,8 @@ impl Parser<'_, '_> {
             self.skip_blank_lines();
             let n = self.rest().bytes().take_while(|b| *b == b' ').count();
             if !self.eof() && n as isize > parent {
-                return Err(self.error(
-                    self.pos + n,
-                    "a comment ends a plain scalar, so this line cannot continue it",
-                ));
+                self.pos += n;
+                return Err(self.unexpected_line(Some(&text)));
             }
             self.pos = line_start;
         }
@@ -390,9 +381,9 @@ impl Parser<'_, '_> {
             let at = self.pos;
             match self.bump() {
                 None => return Err(self.error(state.start, "unterminated double-quoted scalar")),
-                Some('"') => return state.violation.map_or(Ok(out), Err),
+                Some('"') => return self.end_quoted(out, state),
                 Some('\n') => {
-                    self.fold_quoted_continuation(&mut out, floor, &mut state)?;
+                    self.fold_quoted_continuation(&mut out, floor, &mut state);
                     floor = out.len();
                 }
                 Some('\\') => {
@@ -404,7 +395,7 @@ impl Parser<'_, '_> {
                         }
                         Some('\n') => loop {
                             // An escaped line break keeps the empty lines after it.
-                            self.quote_line(&mut state)?;
+                            self.quote_line(&mut state);
                             self.skip_spaces();
                             if self.peek() != Some('\n') {
                                 break;
@@ -480,9 +471,9 @@ impl Parser<'_, '_> {
                     out.push('\'');
                     floor = out.len();
                 }
-                Some('\'') => return state.violation.map_or(Ok(out), Err),
+                Some('\'') => return self.end_quoted(out, state),
                 Some('\n') => {
-                    self.fold_quoted_continuation(&mut out, floor, &mut state)?;
+                    self.fold_quoted_continuation(&mut out, floor, &mut state);
                     floor = out.len();
                 }
                 Some(c) => out.push(c),
@@ -490,18 +481,13 @@ impl Parser<'_, '_> {
         }
     }
 
-    fn fold_quoted_continuation(
-        &mut self,
-        out: &mut String,
-        floor: usize,
-        state: &mut QuoteState,
-    ) -> Result<()> {
+    fn fold_quoted_continuation(&mut self, out: &mut String, floor: usize, state: &mut QuoteState) {
         while out.len() > floor && out.ends_with([' ', '\t']) {
             out.pop();
         }
         let mut empty_lines = 0;
         loop {
-            self.quote_line(state)?;
+            self.quote_line(state);
             self.skip_spaces();
             if self.peek() == Some('\n') {
                 self.pos += 1;
@@ -515,7 +501,6 @@ impl Parser<'_, '_> {
         } else {
             out.push_str(&"\n".repeat(empty_lines));
         }
-        Ok(())
     }
 
     /// Checks the indentation of a continuation line of a quoted scalar. The
@@ -523,37 +508,49 @@ impl Parser<'_, '_> {
     /// spaces than the indentation of the parent node, and a tab cannot stand
     /// in their place.
     ///
-    /// Pandoc reports a bad line only when the scalar ends; a line that looks
-    /// like a mapping key ends the scalar as unterminated.
-    fn quote_line(&self, state: &mut QuoteState) -> Result<()> {
+    /// Pandoc reports a bad line only when the scalar ends.
+    fn quote_line(&self, state: &mut QuoteState) {
         let n = self.rest().bytes().take_while(|b| *b == b' ').count();
         if n >= state.indent || state.violation.is_some() {
-            return Ok(());
+            return;
         }
         let after = self.rest().get(n..).unwrap_or("");
         let line = after.split('\n').next().unwrap_or("");
-        let content = line.trim_start_matches([' ', '\t']);
-        if content.is_empty() {
-            // An empty line can have spaces, but no tab in the indentation.
-            if after.starts_with('\t') {
-                state.violation =
-                    Some(self.error(self.pos + n, "tabs cannot be used for indentation"));
-            }
-            return Ok(());
-        }
-        let kind = state.kind;
-        if content.contains(": ") || content.ends_with(':') {
-            return Err(self.error(state.start, format!("unterminated {kind}-quoted scalar")));
-        }
-        state.violation = Some(if after.starts_with('\t') {
-            self.error(self.pos + n, "tabs cannot be used for indentation")
+        let message = if after.starts_with('\t') {
+            "tabs cannot be used for indentation".to_string()
+        } else if line.is_empty() {
+            return;
+        } else {
+            format!(
+                "invalid indentation of a line in a {}-quoted scalar",
+                state.kind
+            )
+        };
+        state.violation = Some(self.error(self.pos + n, message));
+    }
+
+    /// Ends a quoted scalar. When a line in it has too little indentation and
+    /// text that cannot follow a scalar comes after it, Pandoc takes the quote
+    /// as the start of a different scalar.
+    fn end_quoted(&self, text: String, state: QuoteState) -> Result<String> {
+        let Some(violation) = state.violation else {
+            return Ok(text);
+        };
+        let rest = self.rest();
+        let after = rest.trim_start_matches([' ', '\t']);
+        let ends = match after.chars().next() {
+            None | Some('\n' | ':' | ',' | ']' | '}') => true,
+            Some('#') => after.len() < rest.len(),
+            Some(_) => false,
+        };
+        Err(if ends {
+            violation
         } else {
             self.error(
-                self.pos + n,
-                format!("invalid indentation of a line in a {kind}-quoted scalar"),
+                state.start,
+                format!("unterminated {}-quoted scalar", state.kind),
             )
-        });
-        Ok(())
+        })
     }
 }
 

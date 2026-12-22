@@ -22,9 +22,9 @@ pub struct Located {
 pub struct YamlError {
     /// The error.
     pub error: Box<Located>,
-    /// A second position that the error refers to, for example the first key
-    /// of a duplicate key.
-    pub note: Option<Box<Located>>,
+    /// The positions and the errors that Pandoc shows after the error, for
+    /// example the first key of a duplicate key.
+    pub more: Vec<Located>,
 }
 
 /// The place where the YAML text comes from. It decides the first line of the
@@ -57,7 +57,7 @@ impl YamlError {
     pub(crate) fn new(error: Located) -> Self {
         YamlError {
             error: Box::new(error),
-            note: None,
+            more: Vec::new(),
         }
     }
 
@@ -105,9 +105,9 @@ impl YamlError {
     fn display(&self, name: &str, offset: usize) -> String {
         let mut out = String::new();
         render(&mut out, &self.error, name, offset);
-        if let Some(note) = &self.note {
+        for located in &self.more {
             out.push('\n');
-            render(&mut out, note, name, offset);
+            render(&mut out, located, name, offset);
         }
         out
     }
@@ -175,6 +175,17 @@ impl fmt::Display for YamlError {
 
 impl std::error::Error for YamlError {}
 
+/// Returns `true` for a character that Pandoc shows in an error text. It shows
+/// the code of each other character.
+pub(crate) fn is_printable(c: char) -> bool {
+    if c.is_whitespace() {
+        return !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+    }
+    // After a letter, the standard library escapes a combining mark only when
+    // it is not printable.
+    matches!(c, '"' | '\'' | '\\') || format!("a{c}").escape_debug().count() == 2
+}
+
 /// Finds the line and the column of a byte position. Positions mostly come
 /// in increasing order, so the index keeps the last answer and counts on from
 /// it on the same line.
@@ -231,6 +242,11 @@ impl<'a> LineIndex<'a> {
             .nth(mark.column.saturating_sub(1))
             .map_or(rest.len(), |(i, _)| i);
         start + offset
+    }
+
+    /// Returns the text from a mark on.
+    pub(crate) fn after(&self, mark: Mark) -> &'a str {
+        self.text.get(self.position(mark)..).unwrap_or("")
     }
 
     /// Returns the text of the line of a position.
