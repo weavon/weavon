@@ -264,6 +264,7 @@ fn compound_contexts(lang: Lang) -> Lang {
             quotes(expansions(
                 c.rule(M::Spaces, Normal, Stay)
                     .rule(M::Char('#'), Comment, Push("Comment"))
+                    .rule(M::LineContinue('\\'), DataType, Stay)
                     .rule(M::Re(r"\\."), DataType, Stay)
                     .rule(
                         M::Re(concat!("esac", keyword_end!())),
@@ -508,7 +509,10 @@ fn expansion_contexts(lang: Lang) -> Lang {
         braced_words(c.rule(M::Char('}'), Variable, Pop(1))).line_end(Pop(1))
     })
     .context("Parameter Pattern", Normal, |c| {
-        parameter_pattern(c, PopPush(1, "Parameter Path Pattern"))
+        parameter_pattern(
+            c.rule(M::Re(r"\\."), DataType, Stay),
+            PopPush(1, "Parameter Path Pattern"),
+        )
     })
     .context("Parameter Path Pattern", Normal, |c| {
         parameter_pattern(c, Stay).line_end(Pop(1))
@@ -704,6 +708,11 @@ fn command(lang: Lang, names: &'static Names) -> Lang {
             .rule(M::Re(r"\[(?=\s|$)"), BuiltIn, PopPush(1, SINGLE_TEST.start))
             .rule(M::Re(concat!("coproc", keyword_end!())), BuiltIn, Stay)
             .rule(M::Re(concat!("[.:]", keyword_end!())), BuiltIn, to_args)
+            .rule(
+                M::Re(concat!("let", word_end!())),
+                BuiltIn,
+                PopPush(1, "Let"),
+            )
             .rule(M::Kw("builtins"), BuiltIn, to_args)
             .rule(M::Kw("unixcommands"), Function, to_args)
             .rule(M::Kw("control flow"), ControlFlow, to_args)
@@ -726,6 +735,14 @@ fn command(lang: Lang, names: &'static Names) -> Lang {
 fn arguments(lang: Lang) -> Lang {
     lang.context("Arguments", Normal, |c| {
         argument_rules(c.rule(M::Char('`'), Keyword, Push("Backtick")))
+    })
+    .context("Let", Normal, |c| {
+        argument_rules(
+            c.rule(M::Re("[0-9]+#"), DataType, Push("Base Number"))
+                .rule(M::Re("[0-9]+"), DecVal, Stay)
+                .rule(M::Re(r"[A-Za-z_]\w*"), Variable, Stay)
+                .rule(M::Re(r"[-+*/%=!^~?:,\[\]]+"), Operator, Stay),
+        )
     })
     .context("Backtick Arguments", Normal, |c| {
         argument_rules(c.rule_with(M::Char('`'), Keyword, Pop(1), opts().lookahead()))
@@ -827,12 +844,12 @@ fn search_pattern(c: Ctx) -> Ctx {
 
 #[cold]
 fn parameter_pattern(c: Ctx, after_path: Switch) -> Ctx {
-    expansions(
+    quotes(expansions(
         c.rule(M::Char('}'), Variable, Pop(1))
             .rule(M::AnyOf("*?"), Preprocessor, after_path)
             .rule(M::Char('/'), Normal, after_path)
             .rule(M::LineContinue('\\'), DataType, Stay),
-    )
+    ))
 }
 
 #[cold]
@@ -869,11 +886,14 @@ fn quotes(c: Ctx) -> Ctx {
 
 #[cold]
 fn arithmetic(c: Ctx) -> Ctx {
-    c.rule(M::Char('('), Normal, Push("Arithmetic Parentheses"))
+    let c = c.rule(M::Char('`'), Keyword, Push("Backtick"));
+    quotes(expansions(c))
+        .rule(M::Char('('), Normal, Push("Arithmetic Parentheses"))
         .rule(M::Re("[0-9]+#"), DataType, Push("Base Number"))
         .rule(M::Re("[0-9]+"), DecVal, Stay)
-        .rule(M::Re(r"\$?[A-Za-z_]\w*"), Variable, Stay)
-        .rule(M::Re(r"[-+*/%<>=!&|^~?:,]+"), Operator, Stay)
+        .rule(M::Re(r"\$?[A-Za-z_]\w*|\$[0-9#?@*$!-]"), Variable, Stay)
+        .rule(M::Re(r"[-+*/%<>=!&|^~?:,\[\]]+"), Operator, Stay)
+        .rule(M::Char('#'), Error, Stay)
 }
 
 #[cold]

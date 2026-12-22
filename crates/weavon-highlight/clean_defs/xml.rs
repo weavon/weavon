@@ -47,7 +47,12 @@ pub(crate) fn syntax() -> Syntax {
         })
         .context("CDATA", Normal, |c| c.rule(M::Str("]]>"), BaseN, Pop(1)))
         .context("Start Tag", Keyword, |c| {
-            c.rule(M::Re(name!()), Keyword, PopPush(1, "Tag"))
+            c.rule(M::Re(name!()), Keyword, PopPush(1, "Tag Name End"))
+        })
+        .context("Tag Name End", Normal, |c| {
+            c.rule(M::Re(r#"[^\s/>"'][^\s/>"'=]*"#), Error, Stay)
+                .fallthrough(PopPush(1, "Tag"))
+                .line_end(PopPush(1, "Tag"))
         })
         .context("Tag", Error, |c| {
             attributes(c).rule(M::Re("/?>"), Normal, Pop(1))
@@ -56,7 +61,7 @@ pub(crate) fn syntax() -> Syntax {
             c.rule(M::Spaces, Normal, Stay)
                 .rule(M::Char('='), Other, PopPush(1, "Attribute Value"))
                 .rule(M::Char('>'), Error, Pop(2))
-                .fallthrough(Pop(1))
+                .rule(M::Re(r"\S"), Error, Stay)
         })
         .context("End Tag", Keyword, |c| {
             c.rule(M::Re(name!()), Keyword, PopPush(1, "End Tag Rest"))
@@ -105,8 +110,15 @@ pub(crate) fn syntax() -> Syntax {
                 .rule(M::Char('>'), DataType, Pop(1))
         })
         .context("Declaration", Normal, |c| {
-            c.rule(M::Re(r#""[^"]*"|'[^']*'"#), String, Stay)
+            c.rule(M::Char('"'), String, Push("Double Quoted Literal"))
+                .rule(M::Char('\''), String, Push("Single Quoted Literal"))
                 .rule(M::Char('>'), DataType, Pop(1))
+        })
+        .context("Double Quoted Literal", String, |c| {
+            literal(c.rule(M::Char('"'), String, Pop(1)))
+        })
+        .context("Single Quoted Literal", String, |c| {
+            literal(c.rule(M::Char('\''), String, Pop(1)))
         })
         .build()
 }
@@ -120,6 +132,15 @@ fn attributes(c: Ctx) -> Ctx {
         .rule(M::Char('='), Other, Push("Attribute Value"))
         .rule(M::Char('"'), String, Push("Double Quoted"))
         .rule(M::Char('\''), String, Push("Single Quoted"))
+}
+
+/// A quoted value of a declaration.
+#[cold]
+fn literal(c: Ctx) -> Ctx {
+    entities(
+        c.rule(M::Re(concat!("%", name!(), ";")), DecVal, Stay)
+            .rule(M::Char('<'), Error, Stay),
+    )
 }
 
 /// Character and entity references; any other `&` is an error.

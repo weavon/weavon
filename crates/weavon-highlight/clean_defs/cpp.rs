@@ -5,8 +5,8 @@
 //! `GCCExtensions`, the words of the GNU compilers.
 
 use super::c::{
-    CONTROL_FLOW, DEFINE, FORMAT, HEADER, OPERATORS, attribute, code, directive_comments,
-    shared_contexts, string, suffix_end,
+    CONTROL_FLOW, DEFINE, FORMAT, HEADER, OPERATORS, attribute, code, directive_comments, disabled,
+    disabled_block, shared_contexts, string, suffix_end,
 };
 use super::{Ctx, Lang, M, Switch::*, opts};
 use crate::syntax::Syntax;
@@ -135,6 +135,23 @@ fn family(lang: Lang, qt: bool) -> Syntax {
             directive_comments(c.rule(M::Re(HEADER), Import, PopPush(1, "Directive End")))
         })
         // Text after a complete directive is an error.
+        .context("Disabled", Comment, |c| {
+            disabled(
+                c.rule_with(
+                    M::Re(r"#\s*else\b"),
+                    Preprocessor,
+                    Pop(1),
+                    opts().first_non_space(),
+                )
+                .rule_with(
+                    M::Re(r"#\s*elif\b"),
+                    Preprocessor,
+                    Pop(1),
+                    opts().first_non_space().lookahead(),
+                ),
+            )
+        })
+        .context("Disabled Block", Comment, disabled_block)
         .context("Directive End", Preprocessor, |c| {
             directive_comments(c.rule(M::Spaces, Preprocessor, Stay))
                 .fallthrough(PopPush(1, "Unknown Directive"))
@@ -198,6 +215,7 @@ fn directives(c: Ctx) -> Ctx {
             opts().first_non_space(),
         )
     };
+    let c = line(c, r"#\s*if\s+0\s*(?=$|//)", "Disabled");
     let c = line(c, r"#\s*include(?:_next)?\b\s*", "Include");
     let c = line(c, r"#\s*embed\b\s*", "Embed");
     let c = line(c, DEFINE, "Define");

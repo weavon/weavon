@@ -249,11 +249,20 @@ fn number_and_keyword_contexts(lang: Lang) -> Lang {
     })
     .context("FindKeywords", Normal, |c| {
         c.rule(M::Re(r"default(?=\s*:)"), ControlFlow, Stay)
+            .rule(
+                M::Re(FUNCTION_DEFINITION),
+                Keyword,
+                Push("Function Definition"),
+            )
             .rule(M::Kw("controlflow"), ControlFlow, Stay)
             .rule(M::Kw("module"), Import, Stay)
             .rule(M::Kw("primitives"), Keyword, Push("NoRegExp"))
             .rule(M::Kw("keywords"), Keyword, Stay)
             .rule(M::Kw("reserved"), Keyword, Stay)
+    })
+    .context("Function Definition", Function, |c| {
+        c.rule(M::Spaces, Normal, Stay)
+            .rule(M::Re(IDENT), Function, Pop(1))
     })
     .context("FindBuiltins", Normal, |c| {
         c.rule(M::Kw("builtins"), BuiltIn, Push("NoRegExp"))
@@ -354,7 +363,24 @@ fn object_member_contexts(lang: Lang) -> Lang {
             .rule(M::Re(r"default(?=\s*:)"), ControlFlow, Stay)
             .rule(M::Kw("object keywords"), Keyword, Stay)
             .rule(M::Re(MEMBER), DataType, Stay)
+            .rule_with(
+                M::Re(r"\?[.?]"),
+                Normal,
+                Push("Optional Value"),
+                opts().lookahead(),
+            )
             .include("Normal")
+    })
+    // After `?.` or `??`, the word before the next `:` on the line is not a
+    // member name.
+    .context("Optional Value", Normal, |c| {
+        c.rule_with(M::AnyOf(":}"), Normal, Pop(1), opts().lookahead())
+            .rule(M::Char('{'), Normal, PopPush(1, "Object"))
+            .rule(M::Str("?."), Operator, Push("MemberName"))
+            .rule(M::Str("??"), Operator, Stay)
+            .rule(M::Char('?'), Operator, PopPush(1, "ConditionalExpression"))
+            .include("Normal")
+            .line_end(Pop(1))
     })
     // The `:` ends the expression, and the includer then handles it:
     // JavaScript React starts an element after `: `.
@@ -372,6 +398,10 @@ fn object_dot(c: super::Ctx, member: &'static str) -> super::Ctx {
 
 /// An identifier: ASCII letters, `_`, `$` and each character above ASCII.
 const IDENT: &str = r"[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*";
+
+/// `function` before a name and its parameters.
+const FUNCTION_DEFINITION: &str =
+    r"\bfunction(?=\s+[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*\s*\()";
 
 /// An identifier before a call or a tagged template.
 const CALL: &str = r"[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*(?=\s*[(`])";

@@ -56,6 +56,17 @@ pub(crate) fn syntax() -> Syntax {
                 .line_end(Pop(1))
         })
         .context("String", String, string)
+        .context("Disabled", Comment, |c| {
+            disabled_strings(disabled(c.rule_with(
+                M::Re(r"#\s*(?:else|elifn?(?:def)?)\b"),
+                Preprocessor,
+                Pop(1),
+                opts().first_non_space(),
+            )))
+        })
+        .context("Disabled Block", Comment, |c| {
+            disabled_strings(disabled_block(c))
+        })
         .build()
 }
 
@@ -66,10 +77,21 @@ fn words(c: Ctx) -> Ctx {
         .rule(M::Kw("types"), DataType, Stay)
 }
 
+#[cold]
+fn disabled_strings(c: Ctx) -> Ctx {
+    c.rule(M::Char('"'), String, Push("String"))
+}
+
 /// The preprocessor lines of C.
 #[cold]
 fn directives(c: Ctx) -> Ctx {
     c.rule_with(
+        M::Re(r"#\s*if\s+0\s*$"),
+        Preprocessor,
+        Push("Disabled"),
+        opts().first_non_space(),
+    )
+    .rule_with(
         M::Re(r"#\s*(?i:include)(?:_next)?\b\s*"),
         Preprocessor,
         Push("Include"),
@@ -138,6 +160,41 @@ pub(super) fn suffix_end(c: Ctx) -> Ctx {
     c.rule(M::Re(r"[\w.']+"), Error, Pop(1))
         .fallthrough(Pop(1))
         .line_end(Pop(1))
+}
+
+/// The code between `#if 0` and its `#else` or `#endif`.
+#[cold]
+pub(super) fn disabled(c: Ctx) -> Ctx {
+    nested_disabled(c.rule_with(
+        M::Re(r"#\s*endif\b"),
+        Preprocessor,
+        Pop(1),
+        opts().first_non_space().lookahead(),
+    ))
+}
+
+/// A conditional block in disabled code.
+#[cold]
+pub(super) fn disabled_block(c: Ctx) -> Ctx {
+    nested_disabled(c.rule_with(
+        M::Re(r"#\s*endif\b"),
+        Comment,
+        Pop(1),
+        opts().first_non_space(),
+    ))
+}
+
+#[cold]
+fn nested_disabled(c: Ctx) -> Ctx {
+    c.rule_with(
+        M::Re(r"#\s*if(?:n?def)?\b"),
+        Comment,
+        Push("Disabled Block"),
+        opts().first_non_space(),
+    )
+    .rule(M::Spaces, Comment, Stay)
+    .rule(M::Str("/*"), Comment, Push("Block Comment"))
+    .include("##Comments")
 }
 
 /// A line continuation and the comments of a preprocessor line.
