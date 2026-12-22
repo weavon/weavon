@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use weavon_ast::slicing::SliceExt as _;
@@ -38,7 +38,7 @@ mod requests;
 mod scan;
 mod workspace;
 
-use document::{Doc, Lines, uri_path};
+use document::{Doc, Lines, canonical, uri_path};
 #[cfg(test)]
 use document::{path_uri, token};
 use references::{BibEntry, BibReader};
@@ -325,8 +325,12 @@ impl Lsp<'_> {
         if call.method == "workspace/didChangeWatchedFiles" {
             // The next refresh reads a file without a stamp again.
             for change in call.param("changes").iter().flat_map(|list| list.items()) {
-                let uri = str_at(Some(change), &["uri"]).unwrap_or_default();
-                if let Some(doc) = self.files.iter_mut().find(|doc| doc.uri == uri) {
+                let path = str_at(Some(change), &["uri"]).and_then(uri_path);
+                let path = path.and_then(|path| canonical(&path));
+                let path = path.as_deref().map(Path::as_os_str);
+                if let Ok(at) = self.files.binary_search_by(|doc| doc.path().cmp(&path))
+                    && let Some(doc) = self.files.get_mut(at)
+                {
                     doc.stamp = None;
                 }
             }
@@ -371,7 +375,7 @@ impl Lsp<'_> {
                     },
                     _ => return,
                 }
-        notices.push(self.diagnose(uri));
+        notices.extend(self.diagnose(uri));
         if let (Some(preview), Some(doc)) = (self.preview, self.doc(uri)) {
             preview.update(
                 &uri_path(uri).unwrap_or_default().to_string_lossy(),
@@ -412,11 +416,10 @@ impl Lsp<'_> {
         out
     }
 
-    fn diagnose(&mut self, uri: &str) -> String {
+    /// Returns the diagnostics notification of an open document.
+    fn diagnose(&mut self, uri: &str) -> Option<String> {
         let mut cx = self.context(None, uri);
-        let Some(doc) = self.doc_mut(uri) else {
-            return String::new();
-        };
+        let doc = self.doc_mut(uri)?;
         let read = doc.parse(&mut cx);
         let known = self.bibliography(uri, None).map(|entries| {
             let mut keys = std::collections::BTreeSet::new();
@@ -427,9 +430,7 @@ impl Lsp<'_> {
         });
         let path = uri_path(uri);
         let utf8 = self.utf8;
-        let Some(doc) = self.doc_mut(uri) else {
-            return String::new();
-        };
+        let doc = self.doc_mut(uri)?;
         doc.diagnostics = match read {
             Ok((read, offsets)) => {
                 let folder = path.as_ref().and_then(|path| path.parent());
@@ -472,7 +473,10 @@ impl Lsp<'_> {
             json_str(uri),
             items.join(",")
         );
-        rpc::notification("textDocument/publishDiagnostics", &params)
+        Some(rpc::notification(
+            "textDocument/publishDiagnostics",
+            &params,
+        ))
     }
 }
 

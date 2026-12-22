@@ -165,7 +165,7 @@ pub(super) fn path_uri(path: &Path) -> String {
 }
 
 /// Returns the canonical path of a file that possibly does not exist yet.
-fn canonical(path: &Path) -> Option<PathBuf> {
+pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok().or_else(|| {
         Some(
             std::fs::canonicalize(path.parent()?)
