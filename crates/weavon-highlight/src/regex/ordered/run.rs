@@ -13,7 +13,11 @@ fn slot(start: usize, end: usize) -> Option<(u32, u32)> {
     Some((u32::try_from(start).ok()?, u32::try_from(end - start).ok()?))
 }
 
+/// The most tries of a call. The calls that need more share an allowance of
+/// [`LONG_TRIES_PER_BYTE`] for each byte of the line, because a match of a
+/// long text needs a try for each of its parts.
 const MAX_TRIES: usize = 1 << 16;
+const LONG_TRIES_PER_BYTE: usize = 16;
 
 const MAX_CONTEXTS: usize = 64;
 const MAX_CONTEXT_TEXT: usize = 64;
@@ -29,6 +33,7 @@ impl Program {
         memory: &mut LineMemory,
         base: usize,
     ) -> (Result<Option<RegexMatch>, Bail>, usize) {
+        let allowance = LONG_TRIES_PER_BYTE * (base + input.len());
         let mut run = Run {
             input,
             base,
@@ -41,6 +46,7 @@ impl Program {
             arrivals: Arrivals::default(),
             dropped: false,
             tries: 0,
+            max_tries: MAX_TRIES + allowance.saturating_sub(memory.long_tries),
             steps: 0,
             limit: Limit::new(max_steps, memory.deadline),
             depth: 0,
@@ -62,6 +68,9 @@ impl Program {
                     .collect(),
             }))
         });
+        if run.tries > MAX_TRIES {
+            run.memory.long_tries += run.tries;
+        }
         (found, run.steps)
     }
 }
@@ -132,6 +141,7 @@ struct Run<'i> {
     /// The set search possibly drops the state of the current path.
     dropped: bool,
     tries: usize,
+    max_tries: usize,
     steps: usize,
     limit: Limit,
     depth: usize,
@@ -171,7 +181,7 @@ impl Run<'_> {
     #[inline(always)]
     fn try_choice(&mut self) -> Result<(), Bail> {
         self.tries += 1;
-        if self.tries > MAX_TRIES {
+        if self.tries > self.max_tries {
             return Err(Bail::Stopped);
         }
         Ok(())

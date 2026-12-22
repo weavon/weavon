@@ -501,6 +501,7 @@ pub struct LineMemory {
     pub deadline: Option<Instant>,
     pub probe: HashSet<(usize, usize)>,
     pub slow: HashSet<usize>,
+    pub long_tries: usize,
     pub contexts: Vec<Context>,
     pub long_runs: Vec<LongRun>,
     pub failed_runs: Vec<FailedRun>,
@@ -560,6 +561,7 @@ impl LineMemory {
         if !self.failed_loops.is_empty() {
             self.failed_loops.clear();
         }
+        self.long_tries = 0;
         self.contexts.clear();
         self.long_runs.clear();
         self.failed_runs.clear();
