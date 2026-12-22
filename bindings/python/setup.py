@@ -5,9 +5,10 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
-from setuptools import setup
+from setuptools import Distribution, setup
 from setuptools.command.build_py import build_py
 
 PACKAGE = Path(__file__).resolve().parent
@@ -49,4 +50,16 @@ class BuildWithExtension(build_py):
             shutil.copy2(compile_extension(), folder / "weavon" / EXTENSION)
 
 
-setup(cmdclass={"build_py": BuildWithExtension})
+class DistributionWithExtension(Distribution):
+    def has_ext_modules(self) -> bool:
+        return builds_extension()
+
+
+# setuptools refuses the stable ABI on a free-threaded Python 3.14 (python/cpython issue 111506).
+STABLE_ABI = builds_extension() and not sysconfig.get_config_var("Py_GIL_DISABLED")
+
+setup(
+    distclass=DistributionWithExtension,
+    cmdclass={"build_py": BuildWithExtension},
+    options={"bdist_wheel": {"py_limited_api": "cp39"}} if STABLE_ABI else {},
+)
