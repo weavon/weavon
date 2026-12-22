@@ -30,6 +30,7 @@ use crate::rpc::{
     self, Call, FrameReader, Framing, INVALID_REQUEST, REQUEST_CANCELLED, quote as json_str,
 };
 
+mod attributes;
 mod document;
 mod features;
 mod format;

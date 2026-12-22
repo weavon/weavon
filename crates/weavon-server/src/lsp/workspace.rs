@@ -406,7 +406,7 @@ impl Lsp<'_> {
         let (doc, mark) = *self.definitions(&self.all(), uri, at).first()?;
         if mark.kind == Kind::Entry {
             let mut entries = bib_entries(&doc.text).into_iter();
-            let e = entries.find(|entry| entry.start == mark.start)?;
+            let e = entries.find(|entry| entry.start == mark.id.start)?;
             return Some(weavon_data::concat_slices(&[
                 "**@", &e.key, "**: ", &e.author, " (", &e.year, "). *", &e.title, "*",
             ]));
@@ -489,7 +489,7 @@ impl Lsp<'_> {
             let doc = docs.iter().find(|doc| doc.uri == uri);
             let start = match mark.kind {
                 Kind::Heading => mark.full.start,
-                _ => mark.start,
+                _ => mark.id.start,
             };
             let range = doc.map(|doc| doc.lines(self.utf8).range(start, mark.full.end));
             return Ok(weavon_data::concat5(
@@ -541,13 +541,12 @@ impl Lsp<'_> {
                 changes.push_str(":[");
                 last = &doc.uri;
             }
-            let end = mark.full.end;
             let lines = doc.lines(self.utf8);
             changes.push_str(&if mark.kind == Kind::Heading {
                 let (range, text) = with_id(&doc.text, mark, new_name);
                 lines.edit(range.start, range.end, &text)
             } else {
-                lines.edit(mark.start, end, new_name)
+                lines.edit(mark.id.start, mark.id.end, new_name)
             });
         }
         Ok(weavon_data::concat3("{\"changes\":{", &changes, "]}}"))

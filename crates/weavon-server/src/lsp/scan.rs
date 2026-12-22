@@ -1,6 +1,5 @@
 //! The identifiers of a source text and the places that use them.
 
-use std::collections::BTreeSet;
 use std::ops::Range;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -9,6 +8,7 @@ use weavon::FormatId;
 use weavon::ast::source::NodeKind;
 use weavon_core::shared::percent_decode;
 
+use super::attributes::attribute_lists;
 use super::document::{Parsed, key_char};
 use super::references::bib_entries;
 
@@ -47,9 +47,9 @@ pub(super) struct Mark {
     pub(super) name: String,
     /// The byte range of the full mark, for example `@key` or `a.md#id`.
     pub(super) full: Range<usize>,
-    /// The byte offset of the identifier, which ends at the end of `full`. For
-    /// a heading, the offset where [`with_id`] changes the line.
-    pub(super) start: usize,
+    /// The byte range of the identifier. For a heading with no identifier in
+    /// an attribute list, the empty range where [`with_id`] adds one.
+    pub(super) id: Range<usize>,
 }
 
 /// The text before an identifier, the characters that end the identifier,
@@ -73,7 +73,7 @@ const MAX_MARK: usize = 1 << 10;
 pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Vec<Mark> {
     let mut scan = Scan {
         text,
-        code: code(text, format, parsed),
+        hidden: code(text, format, parsed),
         out: Vec::new(),
     };
     let mut lists = Vec::new();
@@ -92,10 +92,21 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         Some(FormatId::Typst) => TYPST,
         Some(FormatId::Html) => HTML,
         _ => {
-            lists = attribute_lists(text, format == Some(FormatId::CommonmarkX));
+            let raw = parsed
+                .nodes
+                .iter()
+                .filter(|(kind, _)| matches!(kind, NodeKind::RawInline | NodeKind::RawBlock));
+            let mut opaque = scan.hidden.clone();
+            opaque.extend(raw.map(|(_, range)| range.clone()));
+            opaque.sort_cold_by_key(|range| range.start);
+            lists = attribute_lists(text, format, &opaque);
             for id in lists.iter().filter_map(|list| list.id.clone()) {
-                scan.push(Kind::Label, id.start - 1, id.start, id.end);
+                let sign = usize::from(text.at(..id.start).ends_with('#'));
+                scan.push(Kind::Label, id.start - sign, id.start, id.end);
             }
+            let full = lists.iter().map(|list| list.full.clone());
+            scan.hidden.extend(full);
+            scan.hidden.sort_cold_by_key(|range| range.start);
             MARKDOWN
         }
     };
@@ -125,18 +136,19 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             let line = line.unwrap_or_default();
             let end = heading.start + line.len();
             let last = heading.start + line.trim_end().len();
-            let list = lists.binary_search_by_key(&last, |list| list.end).ok();
+            let list = lists.binary_search_by_key(&last, |list| list.full.end).ok();
             let list = list.filter(|_| inlines.binary_search(&last).is_err());
-            let place = list.map(|index| {
+            let id = list.map(|index| {
                 let list = lists.at(index);
-                list.id.as_ref().map_or(list.start, |id| id.start)
+                let start = list.full.start + 1;
+                list.id.clone().unwrap_or(start..start)
             });
             scan.out.push(Mark {
                 kind: Kind::Heading,
                 file: String::new(),
                 name: heading.id.clone(),
                 full: heading.start..end,
-                start: place.unwrap_or(end),
+                id: id.unwrap_or(end..end),
             });
         }
     }
@@ -144,122 +156,24 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
     scan.out
 }
 
-struct AttributeList {
-    /// The byte offset after the opening brace.
-    start: usize,
-    /// The byte range of the identifier that the format keeps.
-    id: Option<Range<usize>>,
-    /// The byte offset after the closing brace.
-    end: usize,
-}
-
-/// Returns the attribute lists of a text in text order. A list has no blank
-/// line. `first_id` tells if the first identifier of a list applies, and not
-/// the last one.
-fn attribute_lists(text: &str, first_id: bool) -> Vec<AttributeList> {
-    let mut lists = Vec::new();
-    let mut visited = BTreeSet::new();
-    let (mut at, mut end) = (0, 0);
-    for line in text.split_inclusive('\n') {
-        end += line.len();
-        if end < text.len() && !line.trim_start_matches(is_margin).is_empty() {
-            continue;
-        }
-        let block = text.at(..end);
-        while let Some(open) = block.at(at..).find('{') {
-            let before = block.at(..at + open);
-            let escapes = before.len() - before.trim_end_matches('\\').len();
-            at += open + 1;
-            if escapes % 2 == 0
-                && let Some(list) = attribute_list(block, at, first_id, &mut visited)
-            {
-                at = list.end;
-                lists.push(list);
-            }
-        }
-        at = end;
-    }
-    lists
-}
-
-/// Tells if a character can come before the text of a line in a block quote.
-fn is_margin(c: char) -> bool {
-    c == '>' || c.is_whitespace()
-}
-
-/// Reads the attribute list whose text starts at `start`. An attribute in
-/// `visited` is part of a text that is not a list, thus no list has it.
-fn attribute_list(
-    text: &str,
-    start: usize,
-    first_id: bool,
-    visited: &mut BTreeSet<usize>,
-) -> Option<AttributeList> {
-    let (mut at, mut id) = (start, None);
-    loop {
-        let rest = text.at(at..);
-        let mut item = rest.trim_start();
-        let space = rest.at(..rest.len() - item.len());
-        if space.contains('\n') {
-            item = item.trim_start_matches(is_margin);
-        }
-        let from = text.len() - item.len();
-        if item.starts_with('}') {
-            let end = from + 1;
-            return Some(AttributeList { start, id, end });
-        }
-        if at > start && space.is_empty() || !visited.insert(from) {
-            return None;
-        }
-        at = from + attribute_len(item)?;
-        if item.starts_with('#') && !(first_id && id.is_some()) {
-            id = Some(from + 1..at);
-        }
-    }
-}
-
-/// Returns the number of bytes of the attribute at the start of a text.
-fn attribute_len(text: &str) -> Option<usize> {
-    let first = text.chars().next()?;
-    let tail = text.at(first.len_utf8()..);
-    let name = tail.find(|c: char| !c.is_alphanumeric() && !"-_:.".contains(c));
-    let name = name.unwrap_or(tail.len());
-    match first {
-        '#' | '.' if name > 0 => return Some(1 + name),
-        '-' if name == 0 => return Some(1),
-        _ if first == '_' || first.is_alphabetic() => {}
-        _ => return None,
-    }
-    let value = tail.at(name..).strip_prefix('=')?;
-    let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
-        let end = |c: char| c.is_whitespace() || matches!(c, '{' | '}');
-        return Some(text.len() - value.len() + value.find(end).unwrap_or(value.len()));
-    };
-    let value = value.at(1..);
-    let mut escaped = false;
-    let end = value.find(|c| {
-        let end = c == quote && !escaped;
-        escaped = c == '\\' && !escaped;
-        end
-    })?;
-    Some(text.len() - value.len() + end + 1)
-}
-
 /// Returns the byte range and the new text of the edit that gives a heading
 /// an identifier.
 pub(super) fn with_id(text: &str, heading: &Mark, id: &str) -> (Range<usize>, String) {
-    let start = heading.start;
-    if start == heading.full.end {
-        return (start..start, weavon_data::concat3(" {#", id, "}"));
-    }
-    let ends = |c: char| c.is_whitespace() || c == '}';
-    let rest = text.at(start..);
-    if text.at(..start).ends_with('#') {
-        let len = rest.find(ends).unwrap_or(rest.len());
-        return (start..start + len, id.to_owned());
-    }
-    let space = if rest.starts_with(ends) { "" } else { " " };
-    (start..start, weavon_data::concat3("#", id, space))
+    let place = heading.id.clone();
+    let new = if place.start == heading.full.end {
+        weavon_data::concat3(" {#", id, "}")
+    } else if text.at(..place.start).ends_with('{') {
+        let rest = text.at(place.end..);
+        let space = if rest.starts_with(|c: char| c.is_whitespace() || c == '}') {
+            ""
+        } else {
+            " "
+        };
+        weavon_data::concat3("#", id, space)
+    } else {
+        id.to_owned()
+    };
+    (place, new)
 }
 
 /// Returns the byte ranges of code, math and comments. Their text holds no
@@ -271,12 +185,16 @@ fn code(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Vec<Range<usiz
         let node = text.get(range.clone()).unwrap_or_default();
         match kind {
             NodeKind::CodeBlock => {
-                let first = node.find('\n').unwrap_or(node.len());
+                // An indented code block has no line for its markup.
+                let markup = ["```", "~~~", "<", "\\"]
+                    .iter()
+                    .any(|start| node.starts_with(start));
+                let line = node.find('\n').unwrap_or(node.len());
+                let first = if markup { line } else { 0 };
                 out.push(range.start + first..range.end);
             }
             NodeKind::Code => {
-                let last = node.rfind('`').unwrap_or(node.len());
-                out.push(range.start..range.start + last);
+                out.push(range.start..range.start + code_len(node));
             }
             NodeKind::Math => out.push(range.clone()),
             NodeKind::RawInline | NodeKind::RawBlock if node.starts_with("<!--") => {
@@ -308,6 +226,21 @@ fn code(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Vec<Range<usiz
     out
 }
 
+/// Returns the length of inline code without its attributes.
+fn code_len(node: &str) -> usize {
+    let ticks = |text: &str| text.len() - text.trim_start_matches('`').len();
+    let open = ticks(node);
+    let mut at = open;
+    while let Some(next) = node.at(at..).find('`') {
+        let run = ticks(node.at(at + next..));
+        at += next + run;
+        if run == open {
+            return at;
+        }
+    }
+    node.len()
+}
+
 /// Returns the byte offset of the first `close` character, line end or text
 /// end. The result is `None` when the first [`MAX_MARK`] bytes have none.
 fn end_of(text: &str, close: &str) -> Option<usize> {
@@ -319,21 +252,22 @@ fn end_of(text: &str, close: &str) -> Option<usize> {
 
 struct Scan<'t> {
     text: &'t str,
-    code: Vec<Range<usize>>,
+    /// The sorted byte ranges that hold no mark.
+    hidden: Vec<Range<usize>>,
     out: Vec<Mark>,
 }
 
 impl Scan<'_> {
     fn push(&mut self, kind: Kind, full: usize, start: usize, end: usize) {
-        let after = self.code.partition_point(|range| range.start <= start);
-        let hidden = after > 0 && self.code.at(after - 1).end > start;
+        let after = self.hidden.partition_point(|range| range.start <= start);
+        let hidden = after > 0 && self.hidden.at(after - 1).end > start;
         if start < end && !hidden {
             self.out.push(Mark {
                 kind,
                 file: String::new(),
                 name: self.text.at(start..end).to_owned(),
                 full: full..end,
-                start,
+                id: start..end,
             });
         }
     }
@@ -447,39 +381,7 @@ impl Scan<'_> {
         {
             mark.file = percent_decode(file.split('?').next().unwrap_or_default());
             mark.name = percent_decode(name);
-            mark.start = end - name.len();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attribute_lists_follow_the_pandoc_syntax() {
-        let cases: [(&str, &[(&str, &str)]); 13] = [
-            ("# A \\{#a}", &[]),
-            ("# A {#a,.b}", &[]),
-            ("# A {#a/b}", &[]),
-            ("# A {#a", &[]),
-            ("# A {#a} {.b #c}", &[("{#a}", "a"), ("{.b #c}", "c")]),
-            ("{k=\"{#b}\" #a}", &[("{k=\"{#b}\" #a}", "a")]),
-            ("{k=\"a\\\"} b\" #c}", &[("{k=\"a\\\"} b\" #c}", "c")]),
-            ("{#new{.a}", &[("{.a}", "")]),
-            ("{#a k=\"b\nc\"}", &[("{#a k=\"b\nc\"}", "a")]),
-            ("{#a k=\"b\n\nc\" }", &[]),
-            ("> {#a\n>\n> .b}", &[]),
-            ("{k=\"a {#b}", &[("{#b}", "b")]),
-            ("{k='{#a .b", &[]),
-        ];
-        for (text, expected) in cases {
-            let lists = attribute_lists(text, false);
-            let lists = lists.into_iter().map(|list| {
-                let id = list.id.unwrap_or_default();
-                (text.at(list.start - 1..list.end), text.at(id))
-            });
-            assert_eq!(lists.collect::<Vec<_>>(), expected, "{text}");
+            mark.id.start = end - name.len();
         }
     }
 }
