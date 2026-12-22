@@ -245,7 +245,9 @@ impl Writer<'_> {
         let label = nowrap(self.inline_list(&image.label, 0)?);
         let end = crate::concat_slices(&["| image:: ", &image.url]);
         let options = image_options(&image.attr, None, image.target.as_deref());
-        Ok(wrap(".. |", label, &end) + cr() + options)
+        // A template removes the last line end of a body, but not inside `nest`.
+        // Pandoc keeps that line end here.
+        Ok(wrap(".. |", label, &end) + nest(0, cr() + options))
     }
 }
 
