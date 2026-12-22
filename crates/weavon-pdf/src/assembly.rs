@@ -12,7 +12,7 @@ use weavon_core::shared::stringify_meta;
 use weavon_core::templates::Val;
 use weavon_core::{Context, Diagnostic, Result, WriterOptions};
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Indirect, ParsePolicy, TagSources, claims_pdfua1, merge_tags,
+    CosDoc, CosError, CosLimits, Indirect, ParsePolicy, StandardClaims, TagSources, merge_tags,
 };
 
 use crate::compliance::{ComplianceReport, ComplianceStandard, check_pdf_compliance_in};
@@ -436,7 +436,7 @@ fn unclaimed(
 ) -> std::result::Result<Option<String>, CosError> {
     for (kind, files) in [("prepended", before), ("appended", after)] {
         for (index, file) in files.iter().enumerate() {
-            if !claims_pdfua1(file)? {
+            if !StandardClaims::of(file)?.is_pdfua1() {
                 return Ok(Some(join_text!(kind, " PDF #", index + 1)));
             }
         }

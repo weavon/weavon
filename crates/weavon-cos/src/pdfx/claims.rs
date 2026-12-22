@@ -10,73 +10,43 @@ use crate::object::Indirect;
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 
-/// The standards that the XMP metadata of a file claims. A packet that
-/// cannot be read makes no claim.
-struct Claims {
-    pdfa: Option<PdfA>,
-    /// The part of PDF/UA.
-    pdfua: Option<String>,
+/// The standards that the XMP metadata of a PDF claims.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StandardClaims {
+    /// The PDF/A claim.
+    pub pdfa: Option<PdfAClaim>,
+    /// The part of PDF/UA, for example `1`.
+    pub pdfua: Option<String>,
 }
 
-struct PdfA {
-    part: String,
-    conformance: String,
+/// A PDF/A claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PdfAClaim {
+    /// The part of PDF/A, for example `2`.
+    pub part: String,
+    /// The conformance level, for example `U`. PDF/A-4 has none.
+    pub conformance: String,
 }
 
-impl PdfA {
+impl PdfAClaim {
     /// Returns `true` when a file that satisfies `self` satisfies `other`.
-    fn covers(&self, other: &PdfA) -> bool {
+    fn covers(&self, other: &PdfAClaim) -> bool {
         let rank = |level: &str| ["B", "U", "A"].iter().position(|&known| known == level);
         let (own, needed) = (rank(&self.conformance), rank(&other.conformance));
         self.part == other.part
             && (self.conformance == other.conformance || (needed.is_some() && own > needed))
     }
-}
 
-impl Claims {
-    fn of(doc: &CosDoc<'_>) -> Result<Self> {
-        let xmp = Xmp::of(doc, &doc.catalog()?)?.unwrap_or_default();
-        let text = |namespace, name| xmp.get(namespace, name).map(str::to_owned);
-        Ok(Claims {
-            pdfa: text(PDFA_ID, "part").map(|part| PdfA {
-                part,
-                conformance: text(PDFA_ID, "conformance").unwrap_or_default(),
-            }),
-            pdfua: text(PDFUA_ID, "part"),
-        })
-    }
-}
-
-/// Returns `true` when the XMP metadata of `doc` claims a part of PDF/A or
-/// PDF/UA. Both standards need each font of the text in the file.
-pub(crate) fn needs_embedded_fonts(doc: &CosDoc<'_>) -> Result<bool> {
-    let claims = Claims::of(doc)?;
-    Ok(claims.pdfa.is_some() || claims.pdfua.is_some())
-}
-
-/// Returns `true` when the XMP metadata of `doc` claims PDF/UA-1. A packet
-/// that cannot be read makes no claim.
-///
-/// # Errors
-///
-/// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]. A
-/// stream with damaged data makes no claim.
-pub fn claims_pdfua1(doc: &CosDoc<'_>) -> Result<bool> {
-    Ok(Claims::of(doc)?.pdfua.as_deref() == Some("1"))
-}
-
-/// Returns an XMP packet with the PDF/A claim of `doc` and no other
-/// property, or `None` when `doc` does not claim PDF/A-1, PDF/A-2 or PDF/A-3.
-///
-/// # Errors
-///
-/// The errors of [`claims_pdfua1`].
-pub fn pdfa_packet(doc: &CosDoc<'_>) -> Result<Option<String>> {
-    let claim = Claims::of(doc)?.pdfa.filter(|claim| {
-        ["1", "2", "3"].contains(&&*claim.part) && ["A", "B", "U"].contains(&&*claim.conformance)
-    });
-    Ok(claim.map(|PdfA { part, conformance }| {
-        format!(
+    /// Returns an XMP packet with this claim and no other property, or
+    /// `None` for a claim of another part than PDF/A-1, PDF/A-2 and PDF/A-3.
+    pub fn packet(&self) -> Option<String> {
+        let PdfAClaim { part, conformance } = self;
+        if !matches!(&**part, "1" | "2" | "3") || !matches!(&**conformance, "A" | "B" | "U") {
+            return None;
+        }
+        Some(format!(
             "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
              <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
              <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
@@ -84,26 +54,60 @@ pub fn pdfa_packet(doc: &CosDoc<'_>) -> Result<Option<String>> {
              <pdfaid:part>{part}</pdfaid:part>\
              <pdfaid:conformance>{conformance}</pdfaid:conformance>\
              </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>"
-        )
-    }))
+        ))
+    }
 }
 
-/// Writes `doc` to `out` with an incremental update that removes the PDF/UA
-/// claim from its XMP metadata. The other properties stay.
+impl StandardClaims {
+    /// Reads the claims of `doc`. A packet that cannot be read makes no
+    /// claim.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]. A
+    /// stream with damaged data makes no claim.
+    pub fn of(doc: &CosDoc<'_>) -> Result<Self> {
+        let xmp = Xmp::of(doc, &doc.catalog()?)?.unwrap_or_default();
+        let text = |namespace, name| xmp.get(namespace, name).map(str::to_owned);
+        Ok(StandardClaims {
+            pdfa: text(PDFA_ID, "part").map(|part| PdfAClaim {
+                part,
+                conformance: text(PDFA_ID, "conformance").unwrap_or_default(),
+            }),
+            pdfua: text(PDFUA_ID, "part"),
+        })
+    }
+
+    /// Returns `true` when the file claims PDF/UA-1.
+    pub fn is_pdfua1(&self) -> bool {
+        self.pdfua.as_deref() == Some("1")
+    }
+
+    /// The XMP namespaces of the claims.
+    fn namespaces(&self) -> Vec<&'static str> {
+        let pdfa = self.pdfa.as_ref().map(|_| PDFA_ID);
+        let pdfua = self.pdfua.as_ref().map(|_| PDFUA_ID);
+        pdfa.into_iter().chain(pdfua).collect()
+    }
+}
+
+/// Writes `doc` to `out` with an incremental update that removes each claim
+/// of `broken` from its XMP metadata. The other properties stay.
 ///
 /// # Errors
 ///
 /// [`CosError::Malformed`](crate::CosError::Malformed) when the metadata is
 /// not an XMP packet, and the errors of [`IncrementalWriter::new`] and
 /// [`IncrementalWriter::write_to`].
-pub fn remove_pdfua_claim(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
+pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
     let catalog = doc.catalog()?;
     if let Some((Some(r), Indirect::Stream(packet))) = follow(doc, catalog.get(b"Metadata"))? {
-        let text = Xmp::without(&doc.decode_stream(&packet)?, &[PDFUA_ID], doc.limits())?;
+        let data = doc.decode_stream(&packet)?;
+        let text = Xmp::without(&data, &broken.namespaces(), doc.limits())?;
         let mut dict = packet.dict;
-        for key in ["Filter", "DecodeParms"] {
-            dict.remove(key.as_bytes());
+        for key in [&b"Filter"[..], b"DecodeParms"] {
+            dict.remove(key);
         }
         writer.set_stream(r, dict, text.into_bytes());
     }
@@ -117,30 +121,28 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
     others: impl Iterator<Item = &'d CosDoc<'s>>,
 ) -> Result<Option<String>> {
-    let own = Claims::of(doc)?;
+    let mut broken = StandardClaims::default();
+    let own = StandardClaims::of(doc)?;
     let channels = intent_channels(doc)?;
-    let (mut keeps_pdfa, mut keeps_pdfua) = (true, true);
     for other in others {
-        let claims = Claims::of(other)?;
-        let pdfa = own.pdfa.as_ref().zip(claims.pdfa);
-        keeps_pdfua &= claims.pdfua == own.pdfua;
-        keeps_pdfa &= pdfa.is_some_and(|(own, other)| other.covers(own))
-            && intent_channels(other)?.is_none_or(|other| Some(other) == channels);
+        let claims = StandardClaims::of(other)?;
+        if claims.pdfua != own.pdfua {
+            broken.pdfua.clone_from(&own.pdfua);
+        }
+        let covers = |own| claims.pdfa.as_ref().is_some_and(|other| other.covers(own));
+        let has_intent = intent_channels(other)?.is_none_or(|other| Some(other) == channels);
+        if !(has_intent && own.pdfa.as_ref().is_some_and(covers)) {
+            broken.pdfa.clone_from(&own.pdfa);
+        }
     }
-    let mut stale = Vec::new();
-    if own.pdfa.is_some() && !keeps_pdfa {
-        stale.push(PDFA_ID);
-    }
-    if own.pdfua.is_some() && !keeps_pdfua {
-        stale.push(PDFUA_ID);
-    }
-    if stale.is_empty() {
+    if broken == StandardClaims::default() {
         return Ok(None);
     }
     let Some((_, Indirect::Stream(packet))) = follow(doc, doc.catalog()?.get(b"Metadata"))? else {
         return Ok(None);
     };
-    Xmp::without(&doc.decode_stream(&packet)?, &stale, doc.limits()).map(Some)
+    let data = doc.decode_stream(&packet)?;
+    Xmp::without(&data, &broken.namespaces(), doc.limits()).map(Some)
 }
 
 /// The number of channels of the ICC profile of the output intent.

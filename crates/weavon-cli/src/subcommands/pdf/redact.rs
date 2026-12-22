@@ -4,12 +4,12 @@ use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::{Error, Result};
 use weavon_cos::{
     CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
-    RedactTarget, RedactionReport, pdfa_packet, redact_pdf, verify_redaction,
+    RedactTarget, RedactionReport, StandardClaims, redact_pdf, verify_redaction,
 };
 
-use super::MAX_BYTES;
 use super::edit::{failed, limits};
 use super::flags::{Flags, usage};
+use super::{MAX_BYTES, claims};
 use crate::subcommands::publish::read;
 
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
@@ -65,20 +65,21 @@ fn damaged(error: CosError) -> Error {
 /// Removes each term from the pages and the strings of a PDF and keeps the
 /// layout, the images and the form fields. With `scrub_metadata`, the
 /// document information and the XMP metadata of the catalog go too, except
-/// the PDF/A claim.
+/// the PDF/A claim. The text is the message of [`claims::settle`].
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
     ignore_case: bool,
     scrub_metadata: bool,
-) -> Result<Vec<u8>> {
-    let mut source = SliceSource(input);
+) -> Result<(Vec<u8>, Option<String>)> {
+    let input = [SliceSource(input)];
+    let mut scrubbed = None;
     if scrub_metadata {
-        let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
-        let bytes = without_metadata(&doc).map_err(failed)?;
-        source = SliceSource(bytes);
+        let doc = CosDoc::open(&input[0], limits(false)).map_err(damaged)?;
+        scrubbed = Some(SliceSource(without_metadata(&doc).map_err(failed)?));
     }
-    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
+    let source = scrubbed.as_ref().unwrap_or(&input[0]);
+    let doc = CosDoc::open(source, limits(false)).map_err(damaged)?;
     let targets: Vec<RedactTarget> = terms
         .iter()
         .filter(|term| !term.trim().is_empty())
@@ -94,7 +95,8 @@ pub(crate) fn redact_in_place(
             "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
         ));
     }
-    Ok(out)
+    let messages = claims::settle(&input, &mut out)?;
+    Ok((out, messages))
 }
 
 fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> {
@@ -118,7 +120,8 @@ fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> 
         if let Object::Ref(r) = metadata {
             writer.free_object(r);
         }
-        if let Some(packet) = pdfa_packet(doc)? {
+        let claim = StandardClaims::of(doc)?.pdfa;
+        if let Some(packet) = claim.and_then(|claim| claim.packet()) {
             let mut dict = Dict::new();
             dict.insert("Type", Object::Name("Metadata".into()));
             dict.insert("Subtype", Object::Name("XML".into()));

@@ -5,7 +5,7 @@ use crate::forms::{FieldTree, TerminalField};
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
-use crate::pdfx::claims::needs_embedded_fonts;
+use crate::pdfx::StandardClaims;
 use crate::serialize::write_object;
 use crate::stamp_font::EmbeddedFont;
 
@@ -44,10 +44,12 @@ pub(crate) struct Fallback<'f> {
 
 impl<'f> Fallback<'f> {
     pub(crate) fn new(overlay: &Overlay<'_, '_>, font: Option<&'f EmbeddedFont>) -> Result<Self> {
+        // PDF/A and PDF/UA need each font of the text in the file.
+        let claims = StandardClaims::of(overlay.doc())?;
         Ok(Fallback {
             font,
             embedded: None,
-            needs_embedded_fonts: font.is_some() && needs_embedded_fonts(overlay.doc())?,
+            needs_embedded_fonts: font.is_some() && claims != StandardClaims::default(),
         })
     }
 

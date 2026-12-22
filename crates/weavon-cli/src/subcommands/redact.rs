@@ -199,12 +199,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let noted = context.diagnostics().len();
     let bytes =
         if spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some() {
-            pdf_in_place(
-                input_bytes,
-                &rule,
-                &outcome.redacted_tokens,
-                scrubs_metadata,
-            )?
+            let tokens = &outcome.redacted_tokens;
+            let (bytes, messages) = pdf_in_place(input_bytes, &rule, tokens, scrubs_metadata)?;
+            if let Some(messages) = messages.filter(|_| !json_on_stderr) {
+                note(&messages);
+            }
+            bytes
         } else {
             redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
         };
@@ -254,7 +254,7 @@ fn pdf_in_place(
     rule: &RedactOptions,
     tokens: &[String],
     scrubs_metadata: bool,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<String>)> {
     #[cfg(feature = "pdf-edit")]
     if rule.replacement.is_none() && !rule.typed_placeholders {
         return super::pdf::redact::redact_in_place(

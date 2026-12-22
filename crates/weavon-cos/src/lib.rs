@@ -111,9 +111,9 @@ pub use {
     pages::Page,
     parser::parse_object,
     pdfx::{
-        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
-        PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
-        claims_pdfua1, pdfa_packet, remove_pdfua_claim,
+        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfAClaim,
+        PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, check_facturx,
+        check_pdfx, check_pdfx_source, remove_claims,
     },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,

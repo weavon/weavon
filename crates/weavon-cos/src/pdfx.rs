@@ -1,4 +1,4 @@
-pub(crate) mod claims;
+mod claims;
 mod color;
 mod content;
 mod document;
@@ -21,7 +21,7 @@ use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
 pub(crate) use claims::shared_packet;
-pub use claims::{claims_pdfua1, pdfa_packet, remove_pdfua_claim};
+pub use claims::{PdfAClaim, StandardClaims, remove_claims};
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;

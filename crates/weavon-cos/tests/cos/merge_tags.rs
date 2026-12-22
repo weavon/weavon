@@ -1,6 +1,6 @@
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, Dict, Indirect, ObjRef, Object, TagSources, claims_pdfua1, merge_tags,
+    CosDoc, CosError, Dict, Indirect, ObjRef, Object, StandardClaims, TagSources, merge_tags,
 };
 
 use crate::common::{Pdf, no_repair};
@@ -195,7 +195,7 @@ fn the_new_packet_is_the_metadata_of_the_file() {
         let out = merge(&combined(false), &[&attached], metadata).unwrap();
         let source = SliceSource(&out[..]);
         let doc = CosDoc::open(&source, no_repair()).unwrap();
-        assert_eq!(claims_pdfua1(&doc).unwrap(), claim);
+        assert_eq!(StandardClaims::of(&doc).unwrap().is_pdfua1(), claim);
     }
 }
 

@@ -11,7 +11,8 @@ use weavon_cos::{
 use super::MAX_BYTES;
 use super::flags::{Flags, bad, usage};
 use super::forms::{self, Setting};
-use super::redact;
+use super::{claims, redact};
+use crate::subcommands::document::note;
 use crate::subcommands::publish::{Destination, Wording, read};
 
 pub(super) enum Edit<'a> {
@@ -284,8 +285,11 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
-    let broken = super::claims::settle(&job.op, &sources, &mut bytes)?;
-    let revisions = 1 + usize::from(broken.is_some());
+    let broken_claims = match job.op {
+        Edit::Rotate(..) | Edit::Crop(..) | Edit::Info(..) | Edit::Repair | Edit::Optimize => None,
+        _ => claims::settle(&sources, &mut bytes)?,
+    };
+    let revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);
     let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
         let result = SliceSource(saved);
@@ -299,17 +303,15 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         }
         Ok(())
     })?;
-    if let Some(broken) = broken {
-        let note = weavon::ast::join_text!("The new PDF does not claim PDF/UA-1. ", broken, "\n");
-        let _ = crate::stderr::text(&note);
+    if let Some(messages) = broken_claims {
+        note(&messages);
     }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
-        let note = weavon::ast::join_text!(
+        note(&weavon::ast::join_text!(
             "The undo copy ",
             undo.display(),
-            " keeps the removed text.\n"
-        );
-        let _ = crate::stderr::text(&note);
+            " keeps the removed text."
+        ));
     }
     Ok(0)
 }
