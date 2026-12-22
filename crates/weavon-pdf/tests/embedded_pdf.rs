@@ -1170,3 +1170,5 @@ mod tables_and_toc;
 mod tagging;
 #[path = "embedded_pdf/word_layout.rs"]
 mod word_layout;
+#[path = "embedded_pdf/xmp_schemas.rs"]
+mod xmp_schemas;

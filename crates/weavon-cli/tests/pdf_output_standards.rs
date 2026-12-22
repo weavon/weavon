@@ -258,6 +258,44 @@ fn a_pdf_with_no_metadata_after_a_redaction_keeps_the_archive_standard() {
     }
 }
 
+fn packet(path: &Path) -> String {
+    let surface = extract_pdf_audit_surface(&std::fs::read(path).unwrap()).unwrap();
+    surface.xmp_metadata.unwrap_or_default()
+}
+
+#[test]
+fn a_redaction_of_a_metadata_value_with_a_syntax_removes_the_whole_property() {
+    let work = Work::new("typed");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let before = packet(&work.0.join("a.pdf"));
+    let date = before.split("<xmp:CreateDate>").nth(1).unwrap();
+    let (day, time) = (&date[4..10], &date[10..16]);
+    for (term, gone, kept) in [
+        (
+            day,
+            "xmp:CreateDate",
+            "<dc:format>application/pdf</dc:format>",
+        ),
+        (
+            time,
+            "xmp:ModifyDate",
+            "<dc:format>application/pdf</dc:format>",
+        ),
+        ("application/pdf", "dc:format", "xmp:CreateDate"),
+    ] {
+        let term = format!("--term={term}");
+        work.ok(".", &["pdf", "redact", "a.pdf", &term, "-o", "out.pdf"]);
+        let path = work.0.join("out.pdf");
+        let after = packet(&path);
+        assert!(!after.contains(gone), "{term} {after}");
+        assert!(after.contains(kept), "{term} {after}");
+        assert!(claims(&path).pdfa.is_some(), "{term}");
+        check(&path, ComplianceStandard::All);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 #[test]
 fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
     let work = Work::new("merge-claims");
