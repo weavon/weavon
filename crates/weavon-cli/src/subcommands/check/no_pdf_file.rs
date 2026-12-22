@@ -1,14 +1,16 @@
 //! The options of `pdf_file.rs` in a build without the `pdf-edit` feature.
 
+use std::marker::PhantomData;
+
 use weavon::{Diagnostic, Result};
 
 use super::Detail;
 use crate::subcommands::args::Args;
 
 #[derive(Default)]
-pub(super) struct PdfChecks;
+pub(super) struct PdfChecks<'a>(PhantomData<&'a str>);
 
-impl PdfChecks {
+impl PdfChecks<'_> {
     pub(super) fn option(&mut self, _: &mut Args<'_>, name: &str, _: Option<&str>) -> Result<bool> {
         match name {
             "--signatures" | "--trust" | "--pdfx" | "--facturx" => Err(crate::opt_err_fmt(

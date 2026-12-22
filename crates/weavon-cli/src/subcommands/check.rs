@@ -184,8 +184,6 @@ struct Detail {
     text: String,
 }
 
-/// Writes the results of `details` with the report. The JSON output is an
-/// object, also without an audit.
 fn write_with_details(
     details: &[Detail],
     report: &Report,
@@ -286,43 +284,58 @@ fn parse_checks(value: &str) -> CliResult<u8> {
         .map_err(Into::into)
 }
 
-#[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+struct Request<'a> {
+    settings: Settings,
+    format: DiagnosticFormat,
+    fail_on: Option<FailOn>,
+    checks: Option<u8>,
+    pdf_checks: PdfChecks<'a>,
+    citations: CitationCheck<'a>,
+    preflight: bool,
+    overlay: Option<String>,
+    input: Option<String>,
+    bundle: Option<&'a str>,
+    signing_key: Option<&'a str>,
+    verify_key: Option<&'a str>,
+}
+
+fn parse(arguments: &[String]) -> Result<Request<'_>> {
     let mut args = Args::new("check", KNOWN, arguments);
-    let mut settings = Settings::default();
-    let mut format = DiagnosticFormat::Human;
-    let mut fail_on = FailOn::ERROR;
-    let mut fail_on_set = false;
-    let mut checks = None;
-    let mut pdf_checks = PdfChecks::default();
-    let mut citations = CitationCheck::default();
-    let mut preflight = false;
-    let mut overlay = None;
-    let mut input = None;
-    let mut bundle = None;
-    let mut signing_key = None;
-    let mut verify_key = None;
+    let mut request = Request {
+        settings: Settings::default(),
+        format: DiagnosticFormat::Human,
+        fail_on: None,
+        checks: None,
+        pdf_checks: PdfChecks::default(),
+        citations: CitationCheck::default(),
+        preflight: false,
+        overlay: None,
+        input: None,
+        bundle: None,
+        signing_key: None,
+        verify_key: None,
+    };
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => settings.from = Some(args.value(name, value)?),
-                "-t" | "--to" => settings.to = Some(args.value(name, value)?),
+                "-f" | "--from" => request.settings.from = Some(args.value(name, value)?),
+                "-t" | "--to" => request.settings.to = Some(args.value(name, value)?),
                 "--preflight" => {
                     args.flag(name, value)?;
-                    preflight = true;
+                    request.preflight = true;
                 },
-                "--overlay" => overlay = Some(args.value(name, value)?),
+                "--overlay" => request.overlay = Some(args.value(name, value)?),
                 "--contact-sheet" => {
                     args.flag(name, value)?;
-                    settings.native.contact_sheet = true;
+                    request.settings.native.contact_sheet = true;
                 },
-                "--evidence" => bundle = Some(evidence::bundle(args.text(name, value)?)?),
-                "--signing-key" => signing_key = Some(args.text(name, value)?),
-                "--verify-key" => verify_key = Some(args.text(name, value)?),
-                "--checks" => checks = Some(parse_checks(args.text(name, value)?)?),
+                "--evidence" => request.bundle = Some(evidence::bundle(args.text(name, value)?)?),
+                "--signing-key" => request.signing_key = Some(args.text(name, value)?),
+                "--verify-key" => request.verify_key = Some(args.text(name, value)?),
+                "--checks" => request.checks = Some(parse_checks(args.text(name, value)?)?),
                 "--format" | "--diagnostics" => {
                     let value = args.text(name, value)?;
-                    format = DiagnosticFormat::parse(value).ok_or_else(|| {
+                    request.format = DiagnosticFormat::parse(value).ok_or_else(|| {
                         option_error(weavon::ast::join_text!(
                             "weavon check: unknown ", name, " value '", value,
                             "'. The values are human, json and sarif."
@@ -330,36 +343,54 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     })?;
                 },
                 "--fail-on" => {
-                    fail_on = FailOn::parse("check", args.text(name, value)?)?;
-                    fail_on_set = true;
+                    request.fail_on = Some(FailOn::parse("check", args.text(name, value)?)?);
                 },
                 "--sandbox" => {
                     args.flag(name, value)?;
-                    settings.sandbox = true;
+                    request.settings.sandbox = true;
                 },
                 "--data-dir" => {
-                    settings.data_dir = Some(args.value(name, value)?);
+                    request.settings.data_dir = Some(args.value(name, value)?);
                 },
                 "-V" | "--variable" | "-M" | "--metadata" => {
-                    push_value(&mut settings, name, args.text(name, value)?);
+                    push_value(&mut request.settings, name, args.text(name, value)?);
                 },
                 _ => {
-                    if !pdf_checks.option(&mut args, name, value)?
-                        && !citations.option(&mut args, name, value)?
+                    if !request.pdf_checks.option(&mut args, name, value)?
+                        && !request.citations.option(&mut args, name, value)?
                     {
                         return Err(args.unknown(name));
                     }
                 },
             },
             Arg::Positional(path) => {
-                if input.is_some() {
+                if request.input.is_some() {
                     return Err(args.extra(&path));
                 }
-                input = Some(path);
+                request.input = Some(path);
             }
         }
     }
+    Ok(request)
+}
 
+#[inline(never)]
+pub(super) fn run(arguments: &[String]) -> Result<i32> {
+    let Request {
+        mut settings,
+        format,
+        fail_on: wanted_fail_on,
+        checks,
+        pdf_checks,
+        citations,
+        preflight,
+        overlay,
+        input,
+        bundle,
+        signing_key,
+        verify_key,
+    } = parse(arguments)?;
+    let fail_on = wanted_fail_on.unwrap_or(FailOn::ERROR);
     let own_checks = [pdf_checks.names()?, citations.names()?].concat();
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
         return Err(crate::opt_err(
@@ -368,14 +399,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     if preflight && (checks.is_some() || bundle.is_some() || !own_checks.is_empty()) {
         return Err(crate::opt_err(
-            "Use --preflight without another check and without --evidence.",
+            "Use --preflight without --checks or --evidence, and without another check.",
         ));
     }
     let check_flags = checks.is_some()
         || !own_checks.is_empty()
         || settings.from.is_some()
         || settings.to.is_some()
-        || fail_on_set
+        || wanted_fail_on.is_some()
         || settings.sandbox
         || settings.data_dir.is_some()
         || !settings.variables.is_empty()
