@@ -6,7 +6,8 @@ use weavon_scene::{
     FieldKind, FontFace, Indent, LabelSuffix, Length, LevelDef, LineSpacing, ListDef, ListInstance,
     ListLevel, ListMark, ListRef, NonEmpty, Orientation, PageMargins, PageSetup, PageSize,
     ParaFormat, ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder,
-    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, WordSection,
+    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, TabAlign, TabStop, TabStops,
+    WordSection,
 };
 
 use super::*;
@@ -521,7 +522,11 @@ fn a_word_header_and_footer_keep_their_text_and_page_fields() {
     runs.push(text(" of "));
     runs.extend(field("NUMPAGES", FieldKind::NumPages, "9"));
     let header = b.header().unwrap();
-    let mut para = Paragraph::new(defaults.para, defaults.run);
+    let mut tabs = ParaFormat::default();
+    let stop = |pos, align| TabStop::new(SignedLength::points(pos), align);
+    let stops = vec![stop(234, TabAlign::Center), stop(468, TabAlign::End)];
+    tabs.tabs = TabStops::from_source(stops);
+    let mut para = Paragraph::new(b.para_format(tabs).unwrap(), defaults.run);
     para.runs = runs
         .into_iter()
         .map(|kind| Run::new(kind, defaults.run))

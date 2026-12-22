@@ -150,3 +150,20 @@ fn a_word_table_has_the_width_of_the_source_and_stays_on_the_page() {
     assert_eq!(table_edges(&[50, 150], percent(50)), (72.0, 306.0));
     assert_eq!(table_edges(&[230, 230], percent(100)), (72.0, 532.0));
 }
+
+/// Word has a default stop at each multiple of `w:defaultTabStop`.
+#[test]
+fn a_tab_with_no_tab_stop_in_a_word_header_goes_to_the_default_stop() {
+    let mut settings = DocSettings::default();
+    settings.default_tab = Length::points(50);
+    for (settings, step) in [(DocSettings::default(), 36.0), (settings, 50.0)] {
+        let mut word = Word::with(settings);
+        let tab = || RunKind::Tab;
+        let kinds = vec![tab(), run_text("One"), tab(), tab(), run_text("Two")];
+        word.section.headers.default = word.story(true, kinds);
+        word.body(line_format(), "Body");
+        let page = &word.pages()[0];
+        let x = |text: &str| text_xy(page, &format!("({text}) Tj")).unwrap().0;
+        assert_eq!((x("One"), x("Two")), (72.0 + step, 72.0 + 3.0 * step));
+    }
+}

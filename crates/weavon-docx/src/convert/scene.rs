@@ -592,8 +592,17 @@ impl SceneFill {
                 text: text.into_text(),
             };
             let kind = match child.local() {
-                "t" => text(&symbols.text(&child.text_cow())),
-                "delText" if self.keeps_deleted_runs => text(&symbols.text(&child.text_cow())),
+                "delText" if !self.keeps_deleted_runs => continue,
+                "t" | "delText" => {
+                    let shown = child.text_cow();
+                    for (at, part) in symbols.text(&shown).split('\t').enumerate() {
+                        if at > 0 {
+                            out.runs.push(Run::new(RunKind::Tab, format));
+                        }
+                        out.runs.push(Run::new(text(part), format));
+                    }
+                    continue;
+                }
                 "sym" => {
                     let symbol = child.attr_w(ns.w_uri, "char").and_then(|hex| {
                         SymbolDecoder::native(child.attr_w(ns.w_uri, "font")).sym(hex)

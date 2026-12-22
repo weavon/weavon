@@ -390,6 +390,31 @@ fn letterhead() -> Docx {
     docx
 }
 
+/// Google Docs writes a tab as a character of the text.
+#[test]
+fn a_tab_character_in_the_text_is_a_tab() -> TestResult {
+    let text = "<w:p><w:r><w:t>Left\tPage </w:t><w:t>\t</w:t><w:t/></w:r></w:p>";
+    let mut docx = letterhead();
+    docx.pages[0].1 = text.to_owned();
+    let scene = docx.scene()?;
+    let header = first_section(&scene)?.headers.default.ok_or("no header")?;
+    let runs = &scene.para(paras(&scene, header)[0]).runs;
+    let kinds: Vec<_> = runs.iter().map(|run| run.kind.clone()).collect();
+    let text = |text: &str| RunKind::Text { text: text.into() };
+    let tab = || RunKind::Tab;
+    let expected = [
+        text("Left"),
+        tab(),
+        text("Page "),
+        text(""),
+        tab(),
+        text(""),
+        text(""),
+    ];
+    assert_eq!(kinds, expected);
+    Ok(())
+}
+
 #[test]
 fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
     let (doc, context) = letterhead().read(CompatMode::Native)?;

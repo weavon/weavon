@@ -362,7 +362,7 @@ impl Layout<'_, '_> {
             let width = line.as_ref().map_or(0.0, |line| line.width);
             let (mut stop, align) = match segment.tab {
                 None => (cursor, Align::Start),
-                Some(Tab::Next) => self.next_stop(para, cursor, column.w),
+                Some(Tab::Next) => self.next_stop(para, cursor),
                 Some(Tab::Column(Align::Center)) => (column.w / 2.0, Align::Center),
                 Some(Tab::Column(Align::End)) => (column.w, Align::End),
                 Some(Tab::Column(_)) => (0.0, Align::Start),
@@ -417,18 +417,10 @@ impl Layout<'_, '_> {
         out
     }
 
-    /// The tab stop after `cursor` in a column that is `w` wide. A paragraph
-    /// with no tab stops has one at the centre and one at the end, as in the
-    /// header style of Word.
-    fn next_stop(&self, para: &StoryPara, cursor: f64, w: f64) -> (f64, Align) {
+    /// The tab stop after `cursor`.
+    fn next_stop(&self, para: &StoryPara, cursor: f64) -> (f64, Align) {
         let after = |stop: &f64| *stop > cursor + 0.01;
-        let style = [(w / 2.0, Align::Center), (w, Align::End)];
-        let tabs = if para.tabs.is_empty() {
-            &style
-        } else {
-            para.tabs.as_slice()
-        };
-        let own = tabs.iter().copied().find(|(stop, _)| after(stop));
+        let own = para.tabs.iter().copied().find(|(stop, _)| after(stop));
         let hanging = Some(para.format.start).filter(after);
         match (own, hanging) {
             (Some(own), Some(start)) if start < own.0 => (start, Align::Start),
