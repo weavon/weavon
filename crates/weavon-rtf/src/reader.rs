@@ -4,12 +4,13 @@ mod destinations;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
-use weavon_core::{Context, LogMessage, MediaItem, ReaderOptions, Sources};
+use weavon_core::{Context, LogMessage, MediaItem, ReaderOptions, SourceSpan, Sources};
 
-use crate::blocks::{Budget, Flow, ListItem};
+use crate::blocks::{Budget, Flow, ListItem, Trace, Traced};
 use crate::lexer::{self, CodePage, Token};
 
 #[derive(Clone, Copy)]
@@ -60,8 +61,12 @@ const MONO: u8 = 128;
 #[derive(Default)]
 struct Runs {
     /// The parts of the paragraph with their marks.
-    parts: Vec<(u8, Vec<Inline>)>,
+    parts: Vec<(u8, SourceSpan, Vec<Inline>)>,
     text: String,
+    /// The source of `text`, and the source of the token that the reader reads.
+    span: SourceSpan,
+    at: SourceSpan,
+    traced: Traced,
     style: u8,
     /// The bookmark around each run. Native mode wraps all runs in one span instead.
     anchor: Option<String>,
@@ -82,21 +87,21 @@ impl Runs {
         } else {
             words(&text)
         };
-        self.push(items, self.style, link);
+        self.push(items, self.style, self.span, link);
     }
 
     fn note_run(&mut self, level: Option<i64>, style: u8) {
         self.first.get_or_insert((level, style)).1 &= style;
     }
 
-    fn push(&mut self, mut items: Vec<Inline>, style: u8, link: Option<&str>) {
+    fn push(&mut self, mut items: Vec<Inline>, style: u8, span: SourceSpan, link: Option<&str>) {
         if let Some(id) = &self.anchor {
             items = vec![Inline::span(Attr::new(id, vec![], vec![]), items)];
         }
         if let Some(url) = link {
             items = vec![Inline::link(Attr::default(), items, Target::new(url, ""))];
         }
-        self.parts.push((style, items));
+        self.parts.push((style, span, items));
     }
 
     fn set_style(&mut self, style: u8, link: Option<&str>) {
@@ -109,25 +114,67 @@ impl Runs {
     fn inline(&mut self, inline: Inline, style: u8, link: Option<&str>) {
         self.flush(link);
         if matches!(inline, Inline::LineBreak | Inline::Note(_)) {
-            self.parts.push((0, vec![inline]));
+            self.parts.push((0, self.at, vec![inline]));
         } else {
-            self.push(vec![inline], style, link);
+            self.push(vec![inline], style, self.at, link);
         }
     }
 
     fn take(&mut self, link: Option<&str>) -> Vec<Inline> {
         self.flush(link);
         let mut inlines = Vec::new();
-        for (style, mut items) in std::mem::take(&mut self.parts) {
+        let mut outer = 0;
+        for (style, span, mut items) in std::mem::take(&mut self.parts) {
             for (flag, mark) in MARKS {
                 if style & !self.plain & flag != 0 {
                     items = vec![mark(items)];
                 }
             }
-            append(&mut inlines, items);
+            let traced = &mut self.traced;
+            traced.span = if traced.span.is_empty() {
+                span
+            } else {
+                traced.span.cover(span)
+            };
+            let mut records = nested_kinds(&items);
+            if append(&mut inlines, items) {
+                records.remove(0);
+                if let Some((_, whole)) = traced.inlines.get_mut(outer) {
+                    *whole = whole.cover(span);
+                }
+            } else {
+                outer = traced.inlines.len();
+            }
+            traced
+                .inlines
+                .extend(records.into_iter().map(|kind| (kind, span)));
         }
         inlines
     }
+}
+
+/// The kinds of the inlines that hold a whole part, from the outermost to the innermost.
+fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
+    let mut kinds = Vec::new();
+    let mut items = items;
+    while let [item] = items
+        && !matches!(item, Inline::Str(_) | Inline::Space | Inline::LineBreak)
+    {
+        kinds.push(NodeKind::of_inline(item));
+        items = match item {
+            Inline::Strong(inner)
+            | Inline::Emph(inner)
+            | Inline::Strikeout(inner)
+            | Inline::Superscript(inner)
+            | Inline::Subscript(inner)
+            | Inline::SmallCaps(inner)
+            | Inline::Underline(inner) => inner,
+            Inline::Link(link) => &link.1,
+            Inline::Span(span) => &span.1,
+            _ => &[],
+        };
+    }
+    kinds
 }
 
 type Mark = fn(Vec<Inline>) -> Inline;
@@ -143,8 +190,8 @@ const MARKS: [(u8, Mark); 7] = [
     (BOLD, Inline::Strong),
 ];
 
-/// Appends a run and joins its outer mark with the same mark before it.
-fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
+/// Appends a run. Returns `true` when its outer mark joins the same mark before it.
+fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
     if let (Some(last), [first]) = (items.last_mut(), &mut run[..])
         && std::mem::discriminant(last) == std::mem::discriminant(first)
         && let (
@@ -163,8 +210,10 @@ fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
         ) = (last, first)
     {
         before.append(after);
+        true
     } else {
         items.append(&mut run);
+        false
     }
 }
 
@@ -231,7 +280,7 @@ struct Output {
     runs: Runs,
     inlines: Vec<Inline>,
     bookmark: Option<String>,
-    marker: bool,
+    marker: Option<SourceSpan>,
     high_surrogate: Option<u16>,
     prose: bool,
     para: Paragraph,
@@ -408,11 +457,17 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         )));
     }
     let input = sources.concat();
-    let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth)?;
+    let mut trace = Trace {
+        recorder: context.span_recorder(),
+        ..Trace::default()
+    };
+    let ranges = trace.recorder.is_some().then_some(&mut trace.tokens);
+    let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth, ranges)?;
     let mut parser = Parser {
         budget: Budget {
             depth: context.limits.max_nesting_depth,
             cells_left: context.limits.max_table_cells,
+            trace,
         },
         context,
         definitions: Definitions::default(),
@@ -421,6 +476,8 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         default_font: 0,
     };
     let (blocks, _) = parser.blocks(&tokens, 0, tokens.len(), State::default(), true)?;
+    let recorder = parser.budget.trace.recorder.take();
+    parser.context.store_spans(recorder, &blocks);
     for (path, item) in parser.media {
         parser.context.media.insert(path, item);
     }
@@ -452,6 +509,7 @@ impl Parser<'_> {
         let outline = outline.filter(|_| !compat || output.para.list.is_none());
         output.runs.plain = outline.map_or(0, |_| marks & (BOLD | ITALIC));
         let (items, content) = output.inlines(link);
+        let mut traced = std::mem::take(&mut output.runs.traced);
         let shown = compat && content && (outline.is_some() || output.para.list.is_some());
         if items.is_empty() && !shown {
             return Ok(());
@@ -473,20 +531,26 @@ impl Parser<'_> {
             block
         };
         let level = output.para.list_level;
-        let marker = std::mem::take(&mut output.marker);
+        let marker = output.marker.take();
+        traced.item = marker.map_or(traced.span, |marker| marker.cover(traced.span));
         let list = output.para.list.and_then(|id| {
             let props = self.definitions.list(id, level);
             (compat || props.is_some()).then(|| ListItem {
                 id,
                 level,
                 separate: compat,
-                marker: marker || self.definitions.legacy.iter().any(|(k, _)| *k == id),
+                marker: marker.is_some() || self.definitions.legacy.iter().any(|(k, _)| *k == id),
                 ordered: props.and_then(Level::attributes),
             })
         });
-        output
-            .flow
-            .paragraph(block, output.para.table, list, depth, &mut self.budget)
+        output.flow.paragraph(
+            block,
+            output.para.table,
+            list,
+            depth,
+            &traced,
+            &mut self.budget,
+        )
     }
 
     fn style(&self, state: State) -> u8 {
@@ -511,6 +575,12 @@ impl Parser<'_> {
             output.para = state.para;
             output.runs.note_run(state.para.level, style);
             output.runs.set_style(style, link);
+            let at = self.budget.trace.at;
+            output.runs.span = if output.runs.text.is_empty() {
+                at
+            } else {
+                output.runs.span.cover(at)
+            };
             if state.uppercase {
                 output
                     .runs
@@ -532,6 +602,7 @@ impl Parser<'_> {
             output.prose |= style & MONO == 0;
             output.para = state.para;
             output.runs.note_run(state.para.level, style);
+            output.runs.at = self.budget.trace.at;
             output.runs.inline(inline, style, link);
         }
     }
@@ -555,6 +626,7 @@ impl Parser<'_> {
         let mut skip = 0;
         while index < end {
             let token = tokens.copy_at(index);
+            self.budget.trace.at = self.token_span(index);
             index += 1;
             if skip > 0 {
                 match token {
@@ -585,6 +657,7 @@ impl Parser<'_> {
             match token {
                 Token::Open(close) => {
                     let (name, content, starred) = destination(tokens, index, close);
+                    self.budget.trace.at = self.budget.trace.at.cover(self.token_span(close));
                     // The oracle reads a note only when its group has no star.
                     let ignored =
                         starred && name == "footnote" && self.context.compat_mode().is_compat();
@@ -672,6 +745,11 @@ impl Parser<'_> {
             }
         }
         Ok(())
+    }
+
+    fn token_span(&self, index: usize) -> SourceSpan {
+        let spans = &self.budget.trace.tokens;
+        spans.get(index).copied().unwrap_or_default()
     }
 
     fn apply_style(

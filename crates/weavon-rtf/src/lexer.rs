@@ -2,7 +2,7 @@ mod windows;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::Error;
+use weavon_core::{Error, SourceSpan};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Token<'a> {
@@ -15,7 +15,12 @@ pub(crate) enum Token<'a> {
     Symbol(char),
 }
 
-pub(crate) fn tokenize(input: &str, max_depth: usize) -> Result<Vec<Token<'_>>> {
+/// Splits the input into tokens. Adds the byte range of each token to `ranges`.
+pub(crate) fn tokenize<'a>(
+    input: &'a str,
+    max_depth: usize,
+    mut ranges: Option<&mut Vec<SourceSpan>>,
+) -> Result<Vec<Token<'a>>> {
     let mut tokens = Vec::new();
     let mut groups = Vec::new();
     let mut skipped_depth = None;
@@ -149,6 +154,9 @@ pub(crate) fn tokenize(input: &str, max_depth: usize) -> Result<Vec<Token<'_>>> 
             skipped_depth = Some(groups.len());
         }
         tokens.push(token);
+        if let Some(ranges) = &mut ranges {
+            ranges.push(SourceSpan::from_range(start..pos).unwrap_or_default());
+        }
     }
     if !groups.is_empty() {
         return Err(crate::BoxError::from(parse_error(input, input.len())));
@@ -280,7 +288,7 @@ mod tests {
     fn validates_opaque_destinations_without_retaining_their_payload() {
         let payload = r"{\ignored\bin3 a}b}";
         let input = format!(r"{{\rtf1{{\*\datafield {}}}X}}", payload.repeat(8192));
-        let Ok(tokens) = tokenize(&input, 3) else {
+        let Ok(tokens) = tokenize(&input, 3, None) else {
             panic!("Expected a valid opaque destination");
         };
         assert_eq!(tokens.len(), 8);
@@ -294,8 +302,8 @@ mod tests {
                 Token::Text("X")
             ]
         ));
-        assert!(tokenize(&input, 2).is_err());
-        assert!(tokenize(r"{\rtf1{\*\datafield \'zz}}", 3).is_err());
+        assert!(tokenize(&input, 2, None).is_err());
+        assert!(tokenize(r"{\rtf1{\*\datafield \'zz}}", 3, None).is_err());
     }
 
     #[test]

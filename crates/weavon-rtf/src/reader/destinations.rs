@@ -26,6 +26,7 @@ impl Parser<'_> {
         output: &mut Output,
         link: Option<&str>,
     ) -> Result<bool> {
+        let at = self.budget.trace.at;
         weavon_ast::match_name! { name,
             "fonttbl" => self.fonts(tokens, start, end),
             "stylesheet" => self.stylesheet(tokens, start, end),
@@ -80,7 +81,7 @@ impl Parser<'_> {
             },
             "listtext" | "pntext" => {
                 self.paragraph(output, link)?;
-                output.marker = true;
+                output.marker = Some(at);
             },
             "info" => self.info(tokens, start, end, state)?,
             "generator" => self.metadata(name, tokens, start, end, state)?,
@@ -127,6 +128,7 @@ impl Parser<'_> {
                 output.inline_depth = output.inline_depth.max(note_depth + 1);
                 output.para = state.para;
                 output.runs.note_run(state.para.level, 0);
+                output.runs.at = at;
                 output.runs.inline(Inline::Note(blocks), 0, link);
             },
             "field" => {
@@ -299,10 +301,8 @@ impl Parser<'_> {
         end: usize,
         state: State,
     ) -> Result<()> {
-        let mut output = Box::<Output>::default();
-        self.walk(tokens, start, end, state, &mut output, None, false)?;
-        self.meta
-            .insert(name, MetaValue::MetaInlines(output.inlines(None).0));
+        let inlines = self.content(tokens, start, end, state)?;
+        self.meta.insert(name, MetaValue::MetaInlines(inlines));
         Ok(())
     }
 
@@ -313,9 +313,24 @@ impl Parser<'_> {
         end: usize,
         state: State,
     ) -> Result<String> {
+        let inlines = self.content(tokens, start, end, state)?;
+        Ok((weavon_core::shared::stringify(&inlines)).into_string())
+    }
+
+    /// The inlines of a destination that is not in the document body.
+    fn content(
+        &mut self,
+        tokens: &[Token<'_>],
+        start: usize,
+        end: usize,
+        state: State,
+    ) -> Result<Vec<Inline>> {
         let mut output = Box::<Output>::default();
-        self.walk(tokens, start, end, state, &mut output, None, false)?;
-        Ok((weavon_core::shared::stringify(&output.inlines(None).0)).into_string())
+        let recorder = self.budget.trace.recorder.take();
+        let result = self.walk(tokens, start, end, state, &mut output, None, false);
+        self.budget.trace.recorder = recorder;
+        result?;
+        Ok(output.inlines(None).0)
     }
 
     fn field(
