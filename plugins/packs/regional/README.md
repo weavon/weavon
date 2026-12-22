@@ -112,18 +112,18 @@ An input that passes a cap ends with the failure `Limit`.
 
 These caps do not end the run. An equation with more groups in each other than `MAX_DEPTH` in `src/hwp/equation.rs` stays a script. A drawing with more lines than `MAX_SEGMENTS`, or a grid with more places than `MAX_PLACES`, in `src/rules.rs` gives text and no table.
 
-## Fuel
+## Fuel and memory
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can reach the memory limit before `MAX_STREAM_BYTES`.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |
 | One word of a Hangul document with simple paragraphs | approximately 1,050 | 23,000 words | 47,000 words |
 | One word of an Ichitaro document with simple paragraphs | approximately 1,250 | 20,000 words | 40,000 words |
 | One cell of a Hangul table with one short word | approximately 6,200 | 4,000 cells | 8,000 cells |
-| One OFD page with 40 lines of 20 characters | approximately 2 million | 12 pages | 25 pages |
+| One OFD page with 40 lines of 20 characters | approximately 1.5 million | 16 pages | 32 pages |
 
-Most of the fuel of an OFD document is for the decompression and the scan of its XML files. An OFD invoice with one page and its tags uses 10 million to 20 million. A document with several invoice pages can need more fuel than the default limit gives.
+Most of the fuel of an OFD document is for the decompression and the scan of its XML files. An OFD invoice with one page and its tags uses 8 million to 15 million. A document with several invoice pages can need more fuel than the restricted limit gives.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

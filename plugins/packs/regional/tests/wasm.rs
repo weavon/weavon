@@ -45,7 +45,7 @@ fn damaged_files_end_with_their_status_in_the_restricted_memory() {
             (Err(PluginError::PluginReturned(returned)), _) => {
                 assert_eq!(returned, status, "{name}");
             }
-            (Err(PluginError::OutOfFuel), _) => {
+            (Err(PluginError::OutOfFuel | PluginError::MemoryLimit), _) => {
                 assert_eq!(status, Failure::Limit.status(), "{name}");
             }
             (Err(error), _) => panic!("{name}: {error:?}"),

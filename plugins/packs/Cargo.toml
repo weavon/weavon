@@ -88,3 +88,9 @@ opt-level = 3
 
 [profile.release.package.weavon-core]
 opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
