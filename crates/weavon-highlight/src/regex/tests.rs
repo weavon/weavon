@@ -637,11 +637,13 @@ fn path_order_matches_haskell() {
 
 #[test]
 fn groups_take_first_definition() {
-    let groups = compile("(?|(a)|(b))", true, false).map(|r| capturing_groups(&r));
+    let groups = compile("(?|(a)|(b))(?1)", true, false).map(|r| capturing_groups(&r));
     let first = groups.ok().and_then(|g| g.get(&1).cloned());
     assert_eq!(
         first,
-        Some(mconcat(vec![Regex::MatchChar(CharPred::is('a'))]))
+        Some(super::compile::mconcat(vec![Regex::MatchChar(
+            CharPred::is('a')
+        )]))
     );
 }
 

@@ -1070,7 +1070,8 @@ mod tests {
             .split('\u{c}')
             .filter_map(|part| part.split_once('\n'))
         {
-            let original = parse_definition(path, text).unwrap();
+            let mut original = parse_definition(path, text).unwrap();
+            builtin::inline_nested_includes(&mut original);
             let meta = builtins().iter().find(|meta| meta.path() == path).unwrap();
             let compact = parse_builtin(meta).unwrap();
             assert!(original == compact, "{path}");

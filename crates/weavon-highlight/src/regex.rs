@@ -6,6 +6,7 @@ mod compile;
 #[cfg(test)]
 mod fast_tests;
 mod match_set;
+mod ordered;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -19,7 +20,7 @@ pub(crate) use weavon_highlight_core::regex::{DeadEnds, is_word_char};
 use weavon_highlight_core::tokenizer::Prefix2;
 
 pub(crate) use compile::compile_expression;
-use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, mconcat, too_large};
+use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, too_large};
 pub(crate) use match_set::match_budgeted;
 #[cfg(test)]
 pub(crate) use search::with_probe_check;
@@ -48,12 +49,17 @@ pub(crate) fn compile(
                 .as_ref()
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
     });
+    let mut groups = capturing_groups(&expression);
+    let fast = fast::Fast::new(&expression);
+    if fast.is_none() {
+        ordered::register(&expression, &mut groups);
+    }
     Ok(Compiled {
-        groups: capturing_groups(&expression),
+        groups,
         first,
         second: second_chars_of_match(&expression),
         must_have,
-        fast: fast::Fast::new(&expression),
+        fast,
         ordered: ordered_search_applies(&expression),
         probe: probe_applies(&expression),
         expression,
@@ -194,26 +200,38 @@ fn nullable_first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> Opt
 
 /// The capturing groups of a pattern by number, with the whole pattern at
 /// key 0. For a number that occurs more than once (`(?|...)`), the first
-/// group in pattern order wins, as with Haskell's left-biased union.
+/// group in pattern order wins, as with Haskell's left-biased union. Only a
+/// subroutine call reads a group, so a pattern without calls has no groups.
 #[cold]
 #[inline(never)]
 pub(crate) fn capturing_groups(re: &Regex) -> HashMap<usize, Regex> {
-    let mut groups = HashMap::new();
-    let mut stack = vec![re];
+    let mut captures = Vec::new();
+    let mut calls = false;
+    let mut stack = Vec::with_capacity(16);
+    stack.push(re);
     while let Some(node) = stack.pop() {
         match node {
             Regex::MatchCapture(i, inner) => {
-                groups.entry(*i).or_insert_with(|| inner.as_ref().clone());
+                captures.push((*i, inner));
                 stack.push(inner);
             }
             Regex::MatchAlt(a, b) => {
                 stack.push(b);
                 stack.push(a);
             }
-            _ => stack.extend(children(node).iter().rev()),
+            _ => {
+                calls |= matches!(node, Regex::Subroutine(_));
+                stack.extend(children(node).iter().rev());
+            }
         }
     }
-    groups.insert(0, re.clone());
+    let mut groups = HashMap::new();
+    if calls {
+        for (i, inner) in captures {
+            groups.entry(i).or_insert_with(|| inner.as_ref().clone());
+        }
+        groups.insert(0, re.clone());
+    }
     groups
 }
 
@@ -233,7 +251,8 @@ pub(crate) fn substitute_dynamic<'c>(
     let mut bytes = 0;
     let mut replacements = Vec::new();
     // The result tree and group 0 each contain the full pattern.
-    let mut pending = vec![(re, 1, 2, true)];
+    let mut pending = Vec::with_capacity(16);
+    pending.push((re, 1, 2, true));
     while let Some((node, depth, copies, substitute)) = pending.pop() {
         let (size, depth) = match node {
             Regex::MatchDynamic(n) if substitute => {
@@ -284,15 +303,17 @@ pub(crate) fn substitute_dynamic<'c>(
     // `MAX_TREE_DEPTH` levels deep.
     let mut out = re.clone();
     let mut replacements = replacements.into_iter();
-    let mut stack = vec![&mut out];
+    let mut stack = Vec::with_capacity(16);
+    stack.push(&mut out);
     while let Some(node) = stack.pop() {
         if matches!(node, Regex::MatchDynamic(_)) {
             let Some(text) = replacements.next() else {
                 return Ok(None);
             };
-            *node = mconcat(
+            *node = Regex::MatchConcat(
                 text.chars()
                     .map(|c| Regex::MatchChar(CharPred::is(c)))
+                    .chain([Regex::MatchNull])
                     .collect(),
             );
             continue;

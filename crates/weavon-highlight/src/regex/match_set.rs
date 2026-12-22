@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use super::characters::{is_word_char, simple_lower};
 use super::compile::mconcat;
 use super::search::Cont;
-use super::{CharPred, Direction, Regex, RegexMatch, Search};
+use super::{CharPred, Direction, Regex, RegexMatch, Search, ordered};
 
 /// Maximum recursion depth of the matcher, which recurses on the syntax tree
 /// and on subroutine calls. A deeper recursion stops the call with no match.
@@ -22,6 +22,12 @@ pub(super) const MAX_EXEC_STACK: usize = 384 * 1024;
 /// skylighting does (its `sizeLimit`).
 pub(super) const SIZE_LIMIT: usize = 2000;
 
+/// After a failed call of a program with more steps than this, the rest of the
+/// line uses the search with the probe. The probe remembers the failed states
+/// of the line, so the work stays linear when each position of a long line
+/// fails late.
+const MAX_FAILED_STEPS: usize = 512;
+
 /// Finds a match within the work budget and returns the number of steps used.
 #[cold]
 #[inline(never)]
@@ -31,8 +37,50 @@ pub(crate) fn match_budgeted(
     input: &str,
     search: Search<'_>,
 ) -> (Option<RegexMatch>, usize) {
-    let (found, stats) = run_match_stats(groups, re, input, search);
-    (found, stats.steps)
+    if fails_at_first_char(re, input) {
+        return (None, 1);
+    }
+    let key = std::ptr::from_ref(re) as usize;
+    let mut steps = 0;
+    if (search.ordered || search.probe)
+        && !search.dead_ends.1.contains(&key)
+        && let Some(program) = ordered::program(groups, re)
+    {
+        match program.run(input, search.max_steps) {
+            (Ok(found), steps) => {
+                if found.is_none() && steps > MAX_FAILED_STEPS {
+                    search.dead_ends.1.insert(key);
+                }
+                return (found, steps);
+            }
+            (Err(ordered::Bail), used) => {
+                steps = used.min(search.max_steps);
+                search.dead_ends.1.insert(key);
+            }
+        }
+    }
+    let max_steps = search.max_steps - steps;
+    let (found, stats) = run_match_stats(
+        groups,
+        re,
+        input,
+        Search {
+            max_steps,
+            ..search
+        },
+    );
+    (found, steps + stats.steps)
+}
+
+/// True when `re` starts with one character that `input` does not start with.
+fn fails_at_first_char(re: &Regex, input: &str) -> bool {
+    let mut first = re;
+    while let Regex::MatchConcat(items) = first
+        && let Some(item) = items.first()
+    {
+        first = item;
+    }
+    matches!(first, Regex::MatchChar(p) if !input.chars().next().is_some_and(|c| p.matches(c)))
 }
 
 pub(super) struct MatchStats {

@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use super::{BUILTIN_COUNT, HOT_PREFIX_LEN, INDEX_RAW_LEN};
 use crate::clean;
-use crate::syntax::Syntax;
+use crate::syntax::{Matcher, Rule, Syntax};
 use weavon_core::lzma_decompress_prefix;
 
 /// The solid LZMA1 stream of compact binary syntax definitions, ordered with
@@ -377,11 +377,76 @@ pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
         let prefix = lzma_decompress_prefix(SYNTAX_BLOB, end)?;
         expand_syntax(prefix.get(start..end)?)?
     };
-    clean::decode(
+    let mut syntax = clean::decode(
         meta.name(),
         meta.short_name(),
         meta.path(),
         meta.extensions(),
         &bytes,
-    )
+    )?;
+    inline_nested_includes(&mut syntax);
+    Some(syntax)
+}
+
+/// The most rules that the index of one context covers.
+const MAX_INDEXED_RULES: usize = 64;
+
+/// Replaces the `IncludeRules` in the contexts that other contexts include.
+/// The tokenizer tests the rules of an included context with one lookup of
+/// the next character when that context has no includes. Each rule already
+/// has the attribute of its own context, so the tokens stay the same.
+pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
+    let plain_target = |rule: &Rule| match &rule.matcher {
+        Matcher::IncludeRules((name, target))
+            if *name == syntax.name && !rule.include_attribute =>
+        {
+            Some(target.clone())
+        }
+        _ => None,
+    };
+    let mut pending: Vec<String> = syntax
+        .contexts
+        .values()
+        .flat_map(|context| context.rules.iter().filter_map(plain_target))
+        .collect();
+    weavon_ast::SortCold::sort_cold(pending.as_mut_slice());
+    pending.dedup();
+    // Each pass handles the contexts whose includes have no includes left. A
+    // cycle never gets there and keeps its includes.
+    loop {
+        let before = pending.len();
+        pending.retain(|name| {
+            let Some(rules) = without_includes(syntax, name) else {
+                return true;
+            };
+            if rules.len() <= MAX_INDEXED_RULES
+                && let Some(context) = syntax.contexts.get_mut(name)
+            {
+                context.rules = rules;
+            }
+            false
+        });
+        if pending.len() == before {
+            return;
+        }
+    }
+}
+
+/// The rules of a context with the rules of each included context in place.
+/// `None` when an included context has includes or is in another syntax.
+fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
+    let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
+    let mut rules = Vec::new();
+    for rule in &syntax.contexts.get(name)?.rules {
+        let Matcher::IncludeRules((other, target)) = &rule.matcher else {
+            rules.push(rule.clone());
+            continue;
+        };
+        let included = &syntax.contexts.get(target)?.rules;
+        if *other != syntax.name || rule.include_attribute || included.iter().any(is_include) {
+            return None;
+        }
+        rules.extend_from_slice(included);
+    }
+    Some(rules)
 }

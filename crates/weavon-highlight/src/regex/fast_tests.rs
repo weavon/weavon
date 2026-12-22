@@ -1,7 +1,7 @@
 use super::fast::*;
 use std::collections::BTreeMap;
 
-use super::{DeadEnds, Search, match_budgeted};
+use super::{Compiled, DeadEnds, Search, match_budgeted, ordered};
 use crate::registry::Registry;
 use crate::syntax::{Matcher, Rule};
 
@@ -11,7 +11,7 @@ const SAMPLES: &str = include_str!("../../data/samples.txt");
 type Found = (usize, BTreeMap<usize, (usize, usize)>);
 
 /// The result of the set search alone, with a large budget.
-fn set_search(c: &super::Compiled, input: &str) -> Option<Found> {
+fn set_search(c: &Compiled, input: &str) -> Option<Found> {
     let (found, _) = match_budgeted(
         &c.groups,
         &c.expression,
@@ -25,6 +25,20 @@ fn set_search(c: &super::Compiled, input: &str) -> Option<Found> {
         },
     );
     found.map(|m| (m.len, m.captures.into_iter().collect()))
+}
+
+/// The result of the fast matcher, or of the depth-first matcher for a
+/// pattern that the fast one rejects. `Err` when no matcher applies, and
+/// `Ok(None)` when the matcher gives up.
+fn quick_search(c: &Compiled, input: &str) -> Result<Option<Option<Found>>, ()> {
+    if let Some(f) = &c.fast {
+        return Ok(fast_search(f, input));
+    }
+    let program = ordered::program(&c.groups, &c.expression).ok_or(())?;
+    let (found, _) = program.run(input, 10_000_000);
+    Ok(found
+        .ok()
+        .map(|found| found.map(|m| (m.len, m.captures.into_iter().collect()))))
 }
 
 fn fast_search(f: &Fast, input: &str) -> Option<Option<Found>> {
@@ -52,10 +66,48 @@ impl Lcg {
     }
 }
 
-/// Compares the matcher with the set search on each text of up to six
-/// characters over a small alphabet, for patterns near the limits of
-/// [`check`]. Some of them must give `None`: there the set search keeps
-/// a state of a worse path.
+/// Compares the matchers with the set search on each text of up to six
+/// characters over an alphabet, and gives the patterns that a matcher
+/// accepts with the number of texts where it gives up.
+fn compare_on_short_texts<'p>(patterns: &[&'p str], alphabet: &[char]) -> Vec<(&'p str, usize)> {
+    let mut texts = vec![String::new()];
+    let mut level = vec![String::new()];
+    for _ in 0..6 {
+        level = level
+            .iter()
+            .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+            .collect();
+        texts.extend(level.iter().cloned());
+    }
+    let mut failures = Vec::new();
+    let mut accepted = Vec::new();
+    for &pattern in patterns {
+        let Ok(compiled) = super::compile(pattern, true, false) else {
+            failures.push(format!("{pattern:?} does not compile"));
+            continue;
+        };
+        if quick_search(&compiled, "").is_err() {
+            continue;
+        }
+        let mut bails = 0;
+        for text in &texts {
+            let Ok(Some(got)) = quick_search(&compiled, text) else {
+                bails += 1;
+                continue;
+            };
+            let want = set_search(&compiled, text);
+            if got != want && failures.len() < 20 {
+                failures.push(format!("{pattern:?} on {text:?}: {got:?}, set {want:?}"));
+            }
+        }
+        accepted.push((pattern, bails));
+    }
+    assert_eq!(failures, Vec::<String>::new());
+    accepted
+}
+
+/// The patterns are near the limits of [`check`]. Some of them must give
+/// `None`: there the set search keeps a state of a worse path.
 #[test]
 fn fast_matcher_agrees_on_all_short_texts() {
     let patterns = [
@@ -79,49 +131,57 @@ fn fast_matcher_agrees_on_all_short_texts() {
         r"[^a]*a",
         r"(?:a+)?b",
     ];
-    let alphabet = ['a', 'b', '1', '.', 'e', '_', '\u{e9}'];
-    let mut texts = vec![String::new()];
-    let mut level = vec![String::new()];
-    for _ in 0..6 {
-        level = level
-            .iter()
-            .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
-            .collect();
-        texts.extend(level.iter().cloned());
-    }
-    let mut failures = Vec::new();
-    let mut accepted = Vec::new();
-    for pattern in patterns {
-        let Ok(compiled) = super::compile(pattern, true, false) else {
-            failures.push(format!("{pattern:?} does not compile"));
-            continue;
-        };
-        let Some(f) = &compiled.fast else { continue };
-        accepted.push(pattern);
-        for text in &texts {
-            let Some(got) = fast_search(f, text) else {
-                continue;
-            };
-            let want = set_search(&compiled, text);
-            if got != want && failures.len() < 20 {
-                failures.push(format!(
-                    "{pattern:?} on {text:?}: fast {got:?}, set {want:?}"
-                ));
-            }
-        }
-    }
-    assert_eq!(failures, Vec::<String>::new());
+    let found = compare_on_short_texts(&patterns, &['a', 'b', '1', '.', 'e', '_', '\u{e9}']);
+    let accepted: Vec<&str> = found.into_iter().map(|(pattern, _)| pattern).collect();
     // The number patterns of the clean-room languages are accepted;
     // the patterns with a worse kept state are not.
     assert!(accepted.contains(&patterns[6]) && accepted.contains(&patterns[7]));
-    assert!(!accepted.contains(&patterns[0]) && !accepted.contains(&patterns[1]));
+    for pattern in &patterns[..2] {
+        let compiled = super::compile(pattern, true, false);
+        assert!(compiled.is_ok_and(|c| c.fast.is_none()), "{pattern:?}");
+    }
 }
 
-/// Compares the matcher with the set search for each pattern of the
+/// The patterns have look-behind assertions, back references, and
+/// repetitions of more than one character, as in the definitions of Log File
+/// and AsciiDoc.
+#[test]
+fn ordered_matcher_agrees_on_all_short_texts() {
+    let patterns = [
+        r"(?:(?!ab|b_).)++",
+        r"(?:[^a_]|(?!\b(?:ab|b)\b)[a_])*+",
+        r"(?:a(?!b)|(?!_|ab).)+",
+        r"(?<=^|[ab])_\w*?_(?!\w)",
+        r"(?<![ab])b+|_(?<=a_)b",
+        r"(?<=^|\W)([_*]{1,2})\w.*?\1(?!\w)",
+        r"(a|b)(_?)\1\2",
+        r"(?:(a)|b_)+\1",
+        r"(?:ab|a_|b)+?_",
+        r"(?:a[ab]*_)*b",
+        r"(?:(?!_).)*?b|a",
+        r"(?>(?:ab|a)+)b",
+        r"(?=(a+))(?:\1b)+",
+        r"(?!(?:a|ab)+_).+",
+        r"(?:a|b(?=(_)))+\1",
+        r"(?:\*\w|(?<=a)b|a)+$",
+        r"\b(?:ab?)+\b",
+        r"(?:a?_?)+b",
+        r"(?:[^_*]|_.)*a(?:[^_*]|_.)*",
+        r"a(?:\w|[^\x00-\x7f])*(?!b)",
+        r"(?:(?!_a).)+a",
+    ];
+    let found = compare_on_short_texts(&patterns, &['a', 'b', '_', '*', ' ', '\u{e9}']);
+    // The Log File and AsciiDoc shapes never need the set search.
+    for pattern in &patterns[..4] {
+        assert!(found.contains(&(pattern, 0)), "{pattern:?} of {found:?}");
+    }
+}
+
+/// Compares the matchers with the set search for each pattern of the
 /// embedded definitions, at each position of the sample lines of the
 /// language and on generated text.
 #[test]
-fn fast_matcher_agrees_with_the_set_search() {
+fn matchers_agree_with_the_set_search() {
     let registry = Registry::embedded();
     let mut by_lang: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for part in SAMPLES.split('\u{c}').skip(1) {
@@ -131,7 +191,7 @@ fn fast_matcher_agrees_with_the_set_search() {
             .or_default()
             .extend(code.lines());
     }
-    let (mut patterns, mut fast, mut runs, mut bails) = (0, 0, 0, 0);
+    let (mut patterns, mut fast, mut ordered, mut runs, mut bails) = (0, 0, 0, 0, 0);
     let mut failures = Vec::new();
     let mut rng = Lcg(7);
     for (lang, lines) in &by_lang {
@@ -155,8 +215,11 @@ fn fast_matcher_agrees_with_the_set_search() {
                 continue;
             };
             patterns += 1;
-            let Some(f) = &compiled.fast else { continue };
-            fast += 1;
+            if quick_search(compiled, "").is_err() {
+                continue;
+            }
+            fast += usize::from(compiled.fast.is_some());
+            ordered += usize::from(compiled.fast.is_none());
             let mut inputs: Vec<String> = Vec::new();
             for line in lines {
                 for (i, c) in line.char_indices() {
@@ -171,23 +234,24 @@ fn fast_matcher_agrees_with_the_set_search() {
             }
             for input in &inputs {
                 runs += 1;
-                let Some(got) = fast_search(f, input) else {
+                let Ok(Some(got)) = quick_search(compiled, input) else {
                     bails += 1;
                     continue;
                 };
                 let want = set_search(compiled, input);
                 if got != want && failures.len() < 20 {
                     failures.push(format!(
-                        "{lang}: {:?} on {input:?}: fast {got:?}, set {want:?}",
+                        "{lang}: {:?} on {input:?}: {got:?}, set {want:?}",
                         re.source
                     ));
                 }
             }
         }
     }
-    eprintln!("patterns {patterns}, fast {fast}, runs {runs}, bails {bails}");
+    eprintln!("patterns {patterns}, fast {fast}, ordered {ordered}, runs {runs}, bails {bails}");
     assert_eq!(failures, Vec::<String>::new());
     assert!(fast * 2 > patterns, "{fast} of {patterns}");
+    assert!(ordered > 0);
 }
 
 #[test]
