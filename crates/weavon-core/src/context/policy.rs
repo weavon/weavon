@@ -770,7 +770,7 @@ impl<H: Host> Host for PolicyHost<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{NativeHost, PureHost};
+    use crate::context::{NativeHost, PureHost, ScopedNativeHost};
 
     /// A new empty directory for one test, in canonical form.
     fn scratch(name: &str) -> PathBuf {
@@ -944,6 +944,94 @@ mod tests {
         std::os::unix::fs::symlink(root.join("loop"), root.join("loop")).unwrap();
         assert!(host.write_file(&text(&root.join("loop")), b"x").is_err());
         assert!(!dir.join("outside/new.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A read of this size takes longer than two swaps.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const RACE_BYTES: usize = 1 << 20;
+
+    /// Reads `path` 2,000 times while a second thread runs `swap`. Returns
+    /// the number of good reads and of reads of a file outside the root.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn race<H: Host>(host: &mut PolicyHost<H>, path: &Path, swap: impl Fn() + Sync) -> [usize; 2] {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let path = text(path);
+        let is_done = AtomicBool::new(false);
+        let mut counts = [0, 0];
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // Different pauses let the swaps hit each step of a read.
+                let pause = |nanos| {
+                    let start = std::time::Instant::now();
+                    while start.elapsed().as_nanos() < nanos {
+                        std::hint::spin_loop();
+                    }
+                };
+                let mut turn = 0;
+                while !is_done.load(Ordering::Relaxed) {
+                    turn += 1;
+                    swap();
+                    pause(turn * 7_919 % 20_000);
+                    swap();
+                    pause(turn * 15_013 % 50_000);
+                }
+            });
+            for round in 0..2000 {
+                let bytes = match round % 4 {
+                    0 => host.read_file(&path),
+                    1 => host.read_file_limited(&path, RACE_BYTES),
+                    2 => host.read_font(&path, RACE_BYTES),
+                    _ => host
+                        .open_regular_file(&path, RACE_BYTES as u64)
+                        .and_then(|source| {
+                            let mut bytes = vec![0; usize::try_from(source.len()).unwrap()];
+                            source.read_exact_at(0, &mut bytes)?;
+                            Ok(bytes)
+                        }),
+                };
+                if let Ok(bytes) = bytes {
+                    assert_eq!(bytes.len(), RACE_BYTES);
+                    counts[usize::from(bytes[0] == b'o')] += 1;
+                }
+            }
+            is_done.store(true, Ordering::Relaxed);
+        });
+        counts
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_read_during_a_link_swap_gives_no_file_outside_the_root() {
+        let dir = scratch("race");
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("outside/a.md"), "o".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(root.join("sub/a.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(root.join("race.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::os::unix::fs::symlink("../outside/a.md", root.join("file-link")).unwrap();
+        std::os::unix::fs::symlink("../outside", root.join("folder-link")).unwrap();
+        let exchange = |path: &Path, link: &str| {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            renameat_with(CWD, path, CWD, root.join(link), RenameFlags::EXCHANGE).unwrap();
+        };
+        let file = root.join("race.md");
+        let swap_file = || exchange(&file, "file-link");
+        let folder = root.join("sub");
+        let swap_folder = || exchange(&folder, "folder-link");
+        let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let mut native = PolicyHost::new(NativeHost, policy());
+        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let results = [
+            race(&mut native, &file, swap_file),
+            race(&mut native, &folder.join("a.md"), swap_folder),
+            race(&mut scoped, &file, swap_file),
+            race(&mut scoped, &folder.join("a.md"), swap_folder),
+        ];
+        println!("[inside, outside] of 2000 reads: {results:?}");
+        assert!(results.iter().all(|counts| counts[0] > 0), "{results:?}");
+        assert!(results.iter().all(|counts| counts[1] == 0), "{results:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
