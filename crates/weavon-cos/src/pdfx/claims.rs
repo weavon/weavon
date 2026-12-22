@@ -13,3 +13,15 @@ pub(crate) fn needs_embedded_fonts(doc: &CosDoc<'_>) -> Result<bool> {
         .iter()
         .any(|namespace| xmp.get(namespace, "part").is_some()))
 }
+
+/// Returns `true` when the XMP metadata of `doc` claims PDF/UA-1. A packet
+/// that cannot be read makes no claim.
+///
+/// # Errors
+///
+/// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]. A
+/// stream with damaged data makes no claim.
+pub fn claims_pdfua1(doc: &CosDoc<'_>) -> Result<bool> {
+    let xmp = Xmp::of(doc, &doc.catalog()?)?.unwrap_or_default();
+    Ok(xmp.get(PDFUA_ID, "part") == Some("1"))
+}

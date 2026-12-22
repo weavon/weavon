@@ -90,7 +90,7 @@ mod xref;
 
 #[cfg(feature = "document")]
 pub use {
-    assemble::{extract_pages, merge_documents, repair_document},
+    assemble::{TagSources, extract_pages, merge_documents, merge_tags, repair_document},
     doc::CosDoc,
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,
@@ -113,6 +113,7 @@ pub use {
     pdfx::{
         CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
         PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
+        claims_pdfua1,
     },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,

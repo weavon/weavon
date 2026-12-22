@@ -20,6 +20,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
+pub use claims::claims_pdfua1;
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;

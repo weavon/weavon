@@ -64,9 +64,20 @@ fn resolve_with_holder(source: Source<'_, '_>, value: Object) -> Result<(Option<
     }
 }
 
+/// Which source gives the entries of the catalog that a file has one time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lead {
+    /// The first source.
+    First,
+    /// The source with this index. It also gives `/Lang`, and it is marked
+    /// when it has no `/MarkInfo`.
+    Main(usize),
+}
+
 pub(super) fn assemble<'a, 's>(
     copier: &mut Copier<'a, 's>,
     sources: &[Source<'a, 's>],
+    lead: Lead,
     catalog: &mut Dict,
     limits: &CosLimits,
 ) -> Result<()> {
@@ -88,22 +99,26 @@ pub(super) fn assemble<'a, 's>(
         };
         inputs.push((source, input, lang));
     }
+    let same_lang =
+        |a: &Option<PdfString>, b: &PdfString| a.as_ref().is_some_and(|a| a.bytes == b.bytes);
+    let at = match lead {
+        Lead::First => 0,
+        Lead::Main(at) => at,
+    };
     let shared = inputs
-        .first()
-        .and_then(|(_, _, lang)| lang.as_ref())
-        .filter(|first| {
-            inputs
-                .iter()
-                .all(|(_, _, lang)| lang.as_ref().is_some_and(|lang| lang.bytes == first.bytes))
-        })
-        .cloned();
+        .get(at)
+        .and_then(|(_, _, lang)| lang.clone())
+        .filter(|shared| {
+            lead != Lead::First || inputs.iter().all(|(_, _, lang)| same_lang(lang, shared))
+        });
     if let Some(lang) = &shared {
         catalog.insert("Lang", Object::String(lang.clone()));
     }
     for (source, mut input, lang) in inputs {
         limits.check()?;
-        let mut marked = false;
-        if let Some(value) = input.remove(b"MarkInfo") {
+        let mark_info = input.remove(b"MarkInfo");
+        let mut marked = mark_info.is_none() && lead == Lead::Main(source.index);
+        if let Some(value) = mark_info {
             let Object::Dict(info) = resolve(source, value)? else {
                 return Err(invalid());
             };
@@ -139,14 +154,16 @@ pub(super) fn assemble<'a, 's>(
         let Object::Dict(dict) = resolve(source, value)? else {
             return Err(invalid());
         };
-        if source.index == 0 {
+        if source.index == at {
             for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
-                if let Some(value) = input.get(key.as_bytes()) {
+                if catalog.get(key.as_bytes()).is_none()
+                    && let Some(value) = input.get(key.as_bytes())
+                {
                     catalog.insert(key, copier.remap(source, value)?);
                 }
             }
         }
-        let lang = lang.filter(|_| shared.is_none());
+        let lang = lang.filter(|lang| !same_lang(&shared, lang));
         parts.push(tree.part(copier, source, dict, to, lang, limits)?);
     }
     for part in parts {
@@ -289,7 +306,13 @@ impl Tree {
                         };
                         let key = copier.parent_key(source, owner, name)?;
                         self.bind(key as usize, mcid, target, limits)?;
-                        kids.push(copier.remap(source, &item)?);
+                        let mut item = copier.remap(source, &item)?;
+                        if mcid.is_some()
+                            && let Some(form) = copier.content_form(source, owner)?
+                        {
+                            item = in_form(item, copier.remap(source, &Object::Ref(owner))?, form);
+                        }
+                        kids.push(item);
                     }
                 }
             }
@@ -533,6 +556,9 @@ impl Tree {
                                 Some(Object::Ref(stream))
                                     if source.doc.get_object(*stream)?.as_stream().is_some() =>
                                 {
+                                    if copier.omitted(source, *stream) {
+                                        continue;
+                                    }
                                     *stream
                                 }
                                 Some(_) => return Err(invalid()),
@@ -583,6 +609,23 @@ impl Tree {
         keep_ancestors(&mut nodes, limits)?;
         Ok(nodes)
     }
+}
+
+/// Returns the marked-content reference of `item`, which is a number or a
+/// reference to page content, for content that is in `form` of `page`.
+fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
+    let mut content = match item {
+        Object::Dict(content) => content,
+        mcid => {
+            let mut content = Dict::new();
+            content.insert("Type", Object::Name("MCR".into()));
+            content.insert("Pg", page);
+            content.insert("MCID", mcid);
+            content
+        }
+    };
+    content.insert("Stm", Object::Ref(form));
+    Object::Dict(content)
 }
 
 fn keep_ancestors(nodes: &mut [Element], limits: &CosLimits) -> Result<()> {

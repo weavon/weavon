@@ -248,14 +248,11 @@ fn raw_streams(pdf: &[u8]) -> Vec<RawStream> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(start) = find(pdf, b">>\nstream\n", from) {
-        let dict_start = rfind(&pdf[..start], b"<< /Length ").unwrap();
+        let dict_start = rfind(&pdf[..start], b" obj\n").unwrap() + 5;
         let dict = String::from_utf8_lossy(&pdf[dict_start..start + 2]).into_owned();
-        let length: usize = dict[11..]
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let (_, length) = dict.split_once("/Length ").unwrap();
+        let length = length.split([' ', '>']).next().unwrap();
+        let length: usize = length.parse().unwrap();
         let data_start = start + 10;
         let data = data_start..data_start + length;
         assert!(pdf[data.end..].starts_with(b"\nendstream"), "stream length");
@@ -327,10 +324,13 @@ fn check_structure(pdf: &[u8]) -> usize {
     let line_end = table.iter().position(|&byte| byte == b'\n').unwrap();
     let size: usize = text(&table[..line_end]).parse().unwrap();
     let entries = &table[line_end + 1..];
-    assert_eq!(&entries[..20], b"0000000000 65535 f \n");
+    let ends_line = |end: &[u8]| end == b" \n" || end == b"\r\n";
+    assert_eq!(&entries[..18], b"0000000000 65535 f");
+    assert!(ends_line(&entries[18..20]));
     for number in 1..size {
         let entry = &entries[number * 20..number * 20 + 20];
-        assert_eq!(&entry[10..], b" 00000 n \n", "entry {number}");
+        assert_eq!(&entry[10..18], b" 00000 n", "entry {number}");
+        assert!(ends_line(&entry[18..]), "entry {number}");
         let offset: usize = text(&entry[..10]).parse().unwrap();
         let expected = format!("{number} 0 obj\n");
         assert!(
@@ -339,9 +339,9 @@ fn check_structure(pdf: &[u8]) -> usize {
         );
     }
     let trailer = text(&entries[size * 20..]);
-    assert!(trailer.starts_with("trailer\n<< "), "trailer");
+    assert!(trailer.starts_with("trailer\n<<"), "trailer");
     assert!(trailer.contains(&format!("/Size {size} ")));
-    assert!(trailer.contains("/Root 1 0 R") && trailer.contains("/Info 3 0 R"));
+    assert!(trailer.contains("/Root 1 0 R") && trailer.contains("/Info "));
     assert!(trailer.contains("/ID [<"));
 
     let streams = raw_streams(pdf);
@@ -485,7 +485,8 @@ fn content_streams(pdf: &[u8]) -> Vec<String> {
     raw_streams(pdf)
         .into_iter()
         .filter(|stream| {
-            stream.dict.ends_with(" /Filter /FlateDecode >>") && !stream.dict.contains("/Subtype")
+            let names = stream.dict.matches('/').count();
+            stream.dict.contains("/Filter /FlateDecode") && names == 3
         })
         .map(|stream| String::from_utf8(inflate(&pdf[stream.data])).unwrap())
         .filter(|content| !content.contains("begincmap"))

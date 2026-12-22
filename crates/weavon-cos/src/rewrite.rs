@@ -56,6 +56,7 @@ pub(crate) struct Copier<'a, 's> {
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     parent_keys: BTreeMap<(usize, ObjRef), (&'static str, i64)>,
     dropped: BTreeSet<(usize, ObjRef)>,
+    stand_ins: BTreeMap<usize, BTreeMap<ObjRef, (Source<'a, 's>, ObjRef)>>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
     bodies: BTreeMap<u32, Body<'s>>,
@@ -77,6 +78,7 @@ impl<'a, 's> Copier<'a, 's> {
             pages: BTreeMap::new(),
             parent_keys: BTreeMap::new(),
             dropped: BTreeSet::new(),
+            stand_ins: BTreeMap::new(),
             copied: BTreeMap::new(),
             queue: VecDeque::new(),
             bodies: BTreeMap::new(),
@@ -135,6 +137,14 @@ impl<'a, 's> Copier<'a, 's> {
         self.pages.insert((source.index, from), to);
     }
 
+    pub(crate) fn check(&self) -> Result<()> {
+        self.limits.check()
+    }
+
+    pub(crate) fn has_page(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
+        self.pages.contains_key(&(source.index, r))
+    }
+
     pub(crate) fn selected(&self, source: Source<'a, 's>, page: ObjRef) -> Result<bool> {
         self.pages
             .get(&(source.index, page))
@@ -142,8 +152,54 @@ impl<'a, 's> Copier<'a, 's> {
             .ok_or_else(|| CosError::malformed(0, "a structure element names an unknown page"))
     }
 
-    pub(crate) fn omitted(&self, source: Source<'a, 's>, annot: ObjRef) -> bool {
-        self.dropped.contains(&(source.index, annot))
+    /// Returns `true` when the new file does not have the annotation or the
+    /// stream `r`.
+    pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
+        match self.stand_ins.get(&source.index) {
+            Some(stand_ins) => !stand_ins.contains_key(&r),
+            None => self.dropped.contains(&(source.index, r)),
+        }
+    }
+
+    /// Puts `to` of `other` in the place of `from`, for a source whose pages
+    /// are also in `other`. Returns `false` when `from` has a stand-in.
+    pub(crate) fn stand_in(
+        &mut self,
+        source: Source<'a, 's>,
+        from: ObjRef,
+        other: Source<'a, 's>,
+        to: ObjRef,
+    ) -> bool {
+        match self.stand_ins.entry(source.index).or_default().entry(from) {
+            Entry::Vacant(entry) => {
+                entry.insert((other, to));
+                true
+            }
+            Entry::Occupied(_) => false,
+        }
+    }
+
+    fn stand_in_of(
+        &self,
+        source: Source<'a, 's>,
+        from: ObjRef,
+    ) -> Option<(Source<'a, 's>, ObjRef)> {
+        self.stand_ins.get(&source.index)?.get(&from).copied()
+    }
+
+    /// Returns the stream of the new file that holds the marked content of
+    /// `page`, when the content is in a form XObject and not in the page.
+    pub(crate) fn content_form(
+        &mut self,
+        source: Source<'a, 's>,
+        page: ObjRef,
+    ) -> Result<Option<ObjRef>> {
+        match self.stand_in_of(source, page) {
+            Some((other, to)) if !self.pages.contains_key(&(other.index, to)) => {
+                self.enqueue(other, to).map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn parent_key(
@@ -152,6 +208,7 @@ impl<'a, 's> Copier<'a, 's> {
         from: ObjRef,
         name: &'static str,
     ) -> Result<i64> {
+        let (source, from) = self.stand_in_of(source, from).unwrap_or((source, from));
         let next = self.parent_keys.len() as i64;
         let (kind, key) = *self
             .parent_keys
@@ -238,6 +295,7 @@ impl<'a, 's> Copier<'a, 's> {
         if self.dropped.contains(&(source.index, r)) {
             return Ok(Object::Null);
         }
+        let (source, r) = self.stand_in_of(source, r).unwrap_or((source, r));
         Ok(Object::Ref(self.enqueue(source, r)?))
     }
 
@@ -403,6 +461,16 @@ impl<'a, 's> Copier<'a, 's> {
         dict.get(b"Subtype").is_some()
             && dict.get(b"Rect").is_some()
             && dict.get_ref(b"P").is_some_and(dropped)
+    }
+
+    pub(crate) fn put_stream(
+        &mut self,
+        source: Source<'a, 's>,
+        r: ObjRef,
+        stream: Stream,
+    ) -> Result<()> {
+        let body = self.stream_body(source, r, stream)?;
+        self.set_body(r.num, body)
     }
 
     pub(crate) fn write(

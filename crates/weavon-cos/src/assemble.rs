@@ -1,4 +1,7 @@
 mod structure;
+mod tags;
+
+pub use tags::{TagSources, merge_tags};
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -153,7 +156,7 @@ fn assemble(
         .enumerate()
         .map(|(index, part)| Source::plain(index, part.doc))
         .collect();
-    let mut kids: Vec<(Source<'_, '_>, &Page, ObjRef)> = Vec::new();
+    let mut kids: Vec<NewPage<'_, '_, '_>> = Vec::new();
     for (&source, part) in sources.iter().zip(parts) {
         if let Some(root) = part.doc.root() {
             copier.redirect(source, root, Object::Ref(catalog));
@@ -178,29 +181,16 @@ fn assemble(
     let mut catalog_dict = Dict::new();
     catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
     catalog_dict.insert("Pages", Object::Ref(pages_root));
-    structure::assemble(&mut copier, &sources, &mut catalog_dict, limits)?;
+    let lead = structure::Lead::First;
+    structure::assemble(&mut copier, &sources, lead, &mut catalog_dict, limits)?;
     let outline = match outlines {
         Outlines::Merge => Outline::plan(&mut copier, &sources, limits)?,
         Outlines::Drop => None,
     };
-    for &(source, page, to) in &kids {
-        let mut dict = page.materialized();
-        dict.remove(b"Parent");
-        copier.set_parent_key(source, page.r, &mut dict);
-        let mut dict = copier.remap_dict(source, &dict)?;
-        dict.insert("Parent", Object::Ref(pages_root));
-        copier.put(to, &Object::Dict(dict))?;
-    }
+    write_pages(&mut copier, &kids, pages_root)?;
     let outline = outline
         .map(|outline| outline.write(&mut copier))
         .transpose()?;
-    let count = kids.len() as i64;
-    let kids = kids.into_iter().map(|(_, _, to)| Object::Ref(to)).collect();
-    let mut pages_dict = Dict::new();
-    pages_dict.insert("Type", Object::Name(Name::from("Pages")));
-    pages_dict.insert("Kids", Object::Array(kids));
-    pages_dict.insert("Count", Object::Int(count));
-    copier.put(pages_root, &Object::Dict(pages_dict))?;
     let info = match sources.first() {
         Some(&source) => copier.copy_info(source, source.doc.trailer().get(b"Info"))?,
         None => None,
@@ -228,6 +218,31 @@ fn assemble(
     };
     copier.write(version, &trailer, Layout::Plain, out)?;
     Ok(())
+}
+
+/// A page of a source and its object in the new file.
+type NewPage<'p, 'a, 's> = (Source<'a, 's>, &'p Page, ObjRef);
+
+fn write_pages<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    pages: &[NewPage<'_, 'a, 's>],
+    root: ObjRef,
+) -> Result<()> {
+    let mut kids = Vec::with_capacity(pages.len());
+    for &(source, page, to) in pages {
+        let mut dict = page.materialized();
+        dict.remove(b"Parent");
+        copier.set_parent_key(source, page.r, &mut dict);
+        let mut dict = copier.remap_dict(source, &dict)?;
+        dict.insert("Parent", Object::Ref(root));
+        copier.put(to, &Object::Dict(dict))?;
+        kids.push(Object::Ref(to));
+    }
+    let mut dict = Dict::new();
+    dict.insert("Type", Object::Name(Name::from("Pages")));
+    dict.insert("Count", Object::Int(kids.len() as i64));
+    dict.insert("Kids", Object::Array(kids));
+    copier.put(root, &Object::Dict(dict))
 }
 
 /// The `/P` entry of an annotation is optional, and many files have widgets

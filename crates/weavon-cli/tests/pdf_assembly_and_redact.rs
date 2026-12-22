@@ -423,18 +423,18 @@ fn cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs() {
     ]);
     assert_eq!(r.code, 0, "a2u check failed: {}", r.stderr);
 
-    // Fails when checking PDF/UA-1 on a PDF/A-only output
+    // Fails when checking PDF/UA-1 on an output without the claim
     let r_fail = w.run(&[
         "doc.md",
         "--pdf-engine=embedded",
-        "--pdf-standard=a-2u",
+        "--pdf-standard=none",
         "--pdf-check=pdfua-1",
         "-o",
-        "a2u_fail.pdf",
+        "no_claim.pdf",
     ]);
     assert_ne!(
         r_fail.code, 0,
-        "PDF/A-only output must fail --pdf-check=pdfua-1"
+        "output without the claim must fail --pdf-check=pdfua-1"
     );
     assert!(
         r_fail.stderr.contains("pdfua.xmp_metadata"),
@@ -1052,17 +1052,21 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
         "cover.pdf must not be duplicated when weavon.yaml is loaded"
     );
 
-    // 2. Explicit `--pdf-standard=ua-1` + `--pdf-prepend` must fail cleanly.
+    // 2. Explicit `--pdf-standard=ua-1` + `--pdf-prepend` of a file with no
+    // PDF/UA-1 claim must fail cleanly and name the file.
+    let r = w.run(&["cover.md", "--pdf-standard=none", "-o", "no_claim.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
     let r_ua = w.run(&[
         "body.md",
         "--pdf-engine=embedded",
         "--pdf-standard=ua-1",
-        "--pdf-prepend=cover.pdf",
+        "--pdf-prepend=no_claim.pdf",
         "-o",
         "ua_attach.pdf",
     ]);
-    assert_ne!(r_ua.code, 0, "PDF/UA-1 with --pdf-prepend must be rejected");
-    assert!(r_ua.stderr.contains("PDF/UA-1"), "{}", r_ua.stderr);
+    assert_ne!(r_ua.code, 0, "PDF/UA-1 needs the claim of each file");
+    let message = "prepended PDF #1 does not claim PDF/UA-1";
+    assert!(r_ua.stderr.contains(message), "{}", r_ua.stderr);
 
     // 3. Invalid `--pdf-check` combo (markdown input without PDF output) must error upfront.
     let r_bad_check = w.run(&["body.md", "--pdf-check"]);

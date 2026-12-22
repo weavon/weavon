@@ -6,7 +6,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use weavon::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Object, parse_object};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+
+const DOCUMENT: &str = "---\ntitle: Contract\nlang: en\n---\n\n\
+    # Terms\n\nThe client Ann Lee pays by 1 May. Write to ann@example.org.\n\n\
+    - [The price list](https://example.org/prices)\n\n\
+    | Item | Price |\n|:-----|------:|\n| Desk | 20 |\n\n\
+    ## Delivery\n\nThe carrier brings each item in one week.\n";
 
 struct Work(PathBuf);
 
@@ -59,5 +67,125 @@ fn each_project_template_builds_a_pdf_that_passes_each_check() {
         pdfs.retain(|path| path.extension().is_some_and(|kind| kind == "pdf"));
         assert_eq!(pdfs.len(), 1, "{name}");
         check(&pdfs[0], ComplianceStandard::All);
+    }
+}
+
+/// Returns `pdf` with a tagged text field `name` on its first page.
+fn with_text_field(pdf: &[u8]) -> Vec<u8> {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    let object = |text: String| parse_object(text.as_bytes(), &CosLimits::default()).unwrap();
+    let dict = |value: &Object| -> Dict { doc.resolve(value).unwrap().dict().unwrap().clone() };
+    let with = |list: Option<&Object>, items: &[Object]| {
+        let list = list.map(|list| doc.resolve(list).unwrap());
+        let old = list.as_ref().and_then(|list| list.as_object()?.as_array());
+        Object::Array([old.unwrap_or_default(), items].concat())
+    };
+
+    let root_ref = doc.root().unwrap();
+    let mut root = dict(&Object::Ref(root_ref));
+    let tree_ref = root.get_ref(b"StructTreeRoot").unwrap();
+    let mut tree = dict(&Object::Ref(tree_ref));
+    let top_ref = tree.get_ref(b"K").unwrap();
+    let mut top = dict(&Object::Ref(top_ref));
+    let page_ref = doc.pages().unwrap()[0].r;
+    let mut page = dict(&Object::Ref(page_ref));
+    let key = tree.get_int(b"ParentTreeNextKey").unwrap();
+
+    let (page_num, top_num) = (page_ref.num, top_ref.num);
+    let field = edit.add_object(object(format!(
+        "<</Type /Annot /Subtype /Widget /FT /Tx /T (name) /TU (Name) /Rect [72 20 272 40] \
+         /F 4 /P {page_num} 0 R /StructParent {key}>>"
+    )));
+    let element = edit.add_object(object(format!(
+        "<</Type /StructElem /S /Form /P {top_num} 0 R \
+         /K <</Type /OBJR /Pg {page_num} 0 R /Obj {} 0 R>>>>",
+        field.num
+    )));
+    let (field, element) = (Object::Ref(field), Object::Ref(element));
+
+    page.insert(
+        "Annots",
+        with(page.get(b"Annots"), std::slice::from_ref(&field)),
+    );
+    page.insert("Tabs", Object::Name("S".into()));
+    top.insert("K", with(top.get(b"K"), std::slice::from_ref(&element)));
+    let mut parents = dict(tree.get(b"ParentTree").unwrap());
+    parents.insert(
+        "Nums",
+        with(parents.get(b"Nums"), &[Object::Int(key), element]),
+    );
+    tree.insert("ParentTree", Object::Dict(parents));
+    tree.insert("ParentTreeNextKey", Object::Int(key + 1));
+    let mut form = Dict::new();
+    form.insert("Fields", Object::Array(vec![field]));
+    form.insert("DA", object("(/Helv 12 Tf 0 g)".to_owned()));
+    root.insert("AcroForm", Object::Dict(form));
+    for (r, dict) in [
+        (page_ref, page),
+        (top_ref, top),
+        (tree_ref, tree),
+        (root_ref, root),
+    ] {
+        edit.set_object(r, Object::Dict(dict));
+    }
+    let mut out = Vec::new();
+    edit.write_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn each_command_that_writes_a_pdf_keeps_both_standards() {
+    let work = Work::new("commands");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    work.ok(".", &["doc.md", "-V", "title=Annex", "-o", "b.pdf"]);
+    let form = with_text_field(&std::fs::read(work.0.join("a.pdf")).unwrap());
+    std::fs::write(work.0.join("form.pdf"), form).unwrap();
+    work.ok(".", &["pdf", "merge", "a.pdf", "b.pdf", "-o", "two.pdf"]);
+
+    let commands: &[&[&str]] = &[
+        &["pdf", "rotate", "two.pdf", "90"],
+        &["pdf", "crop", "two.pdf", "20", "20", "500", "700"],
+        &["pdf", "set-info", "two.pdf", "Author", "Ann"],
+        &["pdf", "extract", "two.pdf", "2"],
+        &["pdf", "reorder", "two.pdf", "2,1"],
+        &["pdf", "merge", "two.pdf", "a.pdf"],
+        &["pdf", "repair", "two.pdf"],
+        &["pdf", "optimize", "two.pdf"],
+        &["pdf", "stamp", "two.pdf", "--text", "DRAFT"],
+        &["pdf", "fill", "form.pdf", "--set", "name=Ann Lee"],
+        &[
+            "pdf",
+            "fill",
+            "form.pdf",
+            "--set",
+            "name=Ann Lee",
+            "--flatten",
+        ],
+        &["pdf", "redact", "two.pdf", "--term", "Ann Lee"],
+        &["redact", "a.pdf", "--profile", "pii", "--term", "Ann Lee"],
+        &["redact", "doc.md", "--profile", "pii", "--term", "Ann Lee"],
+        &["doc.md", "--pdf-prepend=b.pdf"],
+        &["doc.md", "--pdf-append=b.pdf"],
+        &[
+            "doc.md",
+            "--pdf-prepend=two.pdf",
+            "--pdf-append=b.pdf",
+            "--pdf-bates=C-0001",
+        ],
+        &["doc.md", "--pdf-watermark=DRAFT"],
+        &["doc.md", "--pdf-standard=pdfa-2u"],
+        &[
+            "doc.md",
+            "--pdf-standard=pdfa-2u,pdfua-1",
+            "--pdf-prepend=b.pdf",
+        ],
+    ];
+    for (index, command) in commands.iter().enumerate() {
+        let out = format!("out-{index}.pdf");
+        work.ok(".", &[command, &["-o", &out][..]].concat());
+        check(&work.0.join(out), ComplianceStandard::All);
     }
 }

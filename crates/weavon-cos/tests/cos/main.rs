@@ -18,6 +18,7 @@ mod footer;
 mod form_tags;
 mod forms;
 mod incremental;
+mod merge_tags;
 mod objstm;
 mod optimize;
 mod pages;

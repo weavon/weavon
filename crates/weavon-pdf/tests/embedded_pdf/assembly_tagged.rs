@@ -100,6 +100,7 @@ fn order_of(names: &[&str]) -> Vec<String> {
         .iter()
         .flat_map(|name| {
             [
+                format!("{name} title"),
                 format!("H1 {name} heading"),
                 format!("{name} item"),
                 format!("{name} link"),
@@ -121,12 +122,8 @@ fn assembly_tagged_files_keep_pdfua1_and_the_reading_order() {
 
     assert_passes(&pdf, ComplianceStandard::All);
     assert!(!codes(&context).iter().any(|code| code == UNTAGGED));
-    let order: Vec<String> = reading_order(&pdf)
-        .into_iter()
-        .filter(|text| text != "Body title")
-        .collect();
     assert_eq!(
-        order,
+        reading_order(&pdf),
         order_of(&["Cover", "Preface", "Body", "Annex", "Index"])
     );
 }
