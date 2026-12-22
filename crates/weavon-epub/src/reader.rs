@@ -1,12 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
-use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlError, XmlOptions, XmlParseError};
+use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_inlines_mut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
@@ -83,24 +82,6 @@ pub(crate) fn xml_error(error: &XmlParseError, name: &str) -> Error {
     })
 }
 
-/// Refuses a chapter that uses an external entity of its internal DTD
-/// subset. The HTML reader keeps such a reference as text, so the chapter
-/// goes through the XML parser, which refuses it as for each other XML part.
-fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
-    let has_subset = text.find("<!DOCTYPE").is_some_and(|start| {
-        weavon_core::shared::xml_scan::doctype_subset(text.as_bytes().at(start..)).is_some()
-    });
-    if !has_subset {
-        return Ok(());
-    }
-    match budget.parse(text, XmlOptions::default()) {
-        Err(err) => err
-            .native_refusal("EPUB")
-            .map_or(Ok(()), |refusal| Err(refusal.into())),
-        Ok(_) => Ok(()),
-    }
-}
-
 pub(crate) struct Package<'a> {
     pub archive: Archive<'a>,
     pub xml: BookXml,
@@ -158,7 +139,7 @@ pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
 fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let Package {
         mut archive,
-        xml,
+        mut xml,
         path: opf,
         root: package,
     } = Package::open(bytes, context, tree::STACK_DEPTH)?;
@@ -242,7 +223,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
         let text = utf8(&bytes)?;
         if context.compat_mode().is_native() {
-            refuse_external_entities(text, &xml.limits)?;
+            xml.check_entities(text)
+                .map_err(|error| xml_error(&error, &archive_path))?;
         }
         let sources = if options.extensions.contains(Extension::EpubHtmlExts) {
             Sources::from_text(xhtml::select_switches(text, depth)?.into_owned())
