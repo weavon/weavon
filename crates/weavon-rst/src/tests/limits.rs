@@ -70,6 +70,16 @@ fn attribute(value: &str) -> Attr {
     attr
 }
 
+fn fails_at_output_limit(result: weavon_core::Result<Text>) -> bool {
+    matches!(result, Err(Error::App(text)) if text.contains("output limit"))
+}
+
+fn on_small_stack(test: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(2 << 20);
+    let thread = thread.spawn(test).expect("test thread");
+    thread.join().expect("bounded writer stack");
+}
+
 fn links_with_text_between(count: usize) -> Vec<Inline> {
     let link = || Inline::link(Attr::default(), vec![string("x")], Target::new("u", ""));
     (0..count).flat_map(|_| [link(), string("a")]).collect()
@@ -134,7 +144,7 @@ fn a_divided_link_repeats_its_address_up_to_a_limit() {
         &options,
         &mut Context::pure(),
     );
-    assert!(matches!(result, Err(Error::App(text)) if text.contains("output limit")));
+    assert!(matches!(result, Err(Error::App(text)) if text.contains("too much markup")));
 
     let url = "v".repeat(17 << 20);
     let image = Inline::image(
@@ -255,4 +265,157 @@ fn many_labels_keep_their_first_definition() {
     assert_eq!(count(".. |l", "| image:: one"), LABELS);
     assert_eq!(count(".. |image", "| image:: two"), LABELS);
     assert_eq!(text.matches(" <two>`__").count(), LABELS);
+}
+
+#[test]
+fn divided_markup_has_a_limit_on_its_copies() {
+    let link = |inner, url: &str| Inline::link(Attr::default(), inner, Target::new(url, ""));
+    let in_markup = |inlines: Vec<Inline>, layers| {
+        let inlines = (0..layers).fold(inlines, |inner, _| {
+            vec![Inline::Emph(vec![Inline::Strong(inner)])]
+        });
+        doc(vec![Block::Para(inlines)])
+    };
+    let options = WriterOptions::default();
+    for (links, layers) in [(17, 10), (15, 20)] {
+        let inner = vec![link(vec![string("x")], "a"), link(vec![string("y")], "b")];
+        let inlines = (0..links).fold(inner, |inner, index| {
+            vec![link(inner, &format!("u{index}"))]
+        });
+        let doc = in_markup(inlines, layers);
+        let result = render(&doc, &options, &mut Context::pure());
+        assert!(
+            matches!(result, Err(Error::App(text)) if text.contains("too much markup")),
+            "{links} {layers}"
+        );
+    }
+
+    let links = vec![link(vec![string("x")], "u"); 4_000];
+    let mut context = Context::pure();
+    context.limits.max_output_size = 1_024;
+    let result = render(&in_markup(links, 30), &options, &mut context);
+    assert!(matches!(result, Err(Error::App(text)) if text.contains("too much markup")));
+
+    let links = vec![link(vec![string("x")], "u"); 50_000];
+    let text = render(&in_markup(links, 1), &options, &mut Context::pure()).expect("RST output");
+    assert_eq!(text.matches("`x <u>`__").count(), 50_000);
+
+    let pair = || [Inline::Strong(vec![string("a")]), string("b")];
+    let text = (0..300_000).flat_map(|_| pair()).collect();
+    let text = render(&in_markup(text, 0), &options, &mut Context::pure()).expect("RST output");
+    assert_eq!(text.matches("**a**\\ b").count(), 300_000);
+}
+
+#[test]
+fn nested_tables_apply_the_depth_limit_on_a_small_stack() {
+    fn tables(depth: usize) -> Block {
+        (0..depth).fold(para("a"), |block, _| {
+            table(1, ColWidth::ColWidthDefault, vec![row(vec![block])])
+        })
+    }
+    fn in_metadata(lists: usize, block: Block) -> Pandoc {
+        let mut doc = doc(Vec::new());
+        let value = (0..lists).fold(MetaValue::MetaBlocks(vec![block]), |value, _| {
+            MetaValue::MetaList(vec![value])
+        });
+        doc.meta.insert("m", value);
+        doc
+    }
+    on_small_stack(|| {
+        let mut list_tables = WriterOptions::default();
+        list_tables.list_tables = true;
+        let too_deep = |doc: Pandoc, options: &WriterOptions, case: &str| {
+            let result = render(&doc, options, &mut Context::pure());
+            assert!(
+                matches!(&result, Err(Error::Parse(text)) if text.contains("too deeply")),
+                "{case}"
+            );
+            weavon_ast::drop_deep(doc);
+        };
+        for options in [WriterOptions::default(), body_template(), list_tables] {
+            for depth in [126, 200, 5_000] {
+                too_deep(doc(vec![tables(depth)]), &options, "table");
+            }
+            let deep = doc(vec![tables(60)]);
+            assert!(render(&deep, &options, &mut Context::pure()).is_ok());
+        }
+        too_deep(in_metadata(120, tables(120)), &body_template(), "metadata");
+        too_deep(in_metadata(120, tables(8)), &body_template(), "metadata");
+        let deep = in_metadata(60, tables(30));
+        assert!(render(&deep, &body_template(), &mut Context::pure()).is_ok());
+    });
+}
+
+#[test]
+fn a_table_without_columns_applies_the_cell_and_output_limits() {
+    let rows = |count| {
+        let rows = vec![Row::default(); count];
+        doc(vec![table(0, ColWidth::ColWidthDefault, rows)])
+    };
+    let options = WriterOptions::default();
+    let result = render(&rows(1_000_000), &options, &mut Context::pure());
+    assert!(matches!(result, Err(Error::Parse(text)) if text.contains("cell limit")));
+
+    let mut context = Context::pure();
+    context.limits.max_output_size = 500;
+    let text = render(&rows(100), &options, &mut context).expect("RST output");
+    assert_eq!(text, "|  |\n".repeat(100));
+    assert!(fails_at_output_limit(render(
+        &rows(101),
+        &options,
+        &mut context
+    )));
+}
+
+#[test]
+fn a_table_can_use_the_whole_output_limit() {
+    let lines = Block::LineBlock(vec![vec![string("é")]; 3]);
+    let rows = vec![
+        row(vec![lines, para("b")]),
+        row(vec![para("漢字"), para("d")]),
+    ];
+    for width in [0.5, 0.0] {
+        let doc = doc(vec![table(2, ColWidth::ColWidth(width), rows.clone())]);
+        let options = WriterOptions::default();
+        let mut context = Context::pure();
+        let text = render(&doc, &options, &mut context).expect("RST output");
+        context.limits.max_output_size = text.len() as u64;
+        assert_eq!(
+            render(&doc, &options, &mut context).expect("RST output"),
+            text
+        );
+        context.limits.max_output_size -= 1;
+        assert!(fails_at_output_limit(render(&doc, &options, &mut context)));
+    }
+}
+
+#[test]
+fn a_tall_cell_stops_at_a_cancel() {
+    let lines = vec![vec![string("a")]; 40_000];
+    let mut cells = vec![para("b"); 100];
+    cells.push(Block::LineBlock(lines));
+    let doc = doc(vec![table(
+        101,
+        ColWidth::ColWidthDefault,
+        vec![row(cells)],
+    )]);
+    let options = WriterOptions::default();
+    let start = std::time::Instant::now();
+    render(&doc, &options, &mut Context::pure()).expect("RST output");
+    let whole = start.elapsed();
+
+    let mut context = Context::pure();
+    let token = CancelToken::default();
+    context.set_cancel_token(Some(token.clone()));
+    let start = std::time::Instant::now();
+    let cancel = std::thread::spawn(move || {
+        std::thread::sleep(whole / 4);
+        token.cancel();
+    });
+    assert!(matches!(
+        render(&doc, &options, &mut context),
+        Err(Error::Cancelled)
+    ));
+    assert!(start.elapsed() < whole * 3 / 4);
+    cancel.join().expect("cancel thread");
 }
