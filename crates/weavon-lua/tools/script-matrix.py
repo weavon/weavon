@@ -29,6 +29,10 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPLAY = os.path.join(HERE, "..", "tests", "replay")
@@ -144,6 +148,7 @@ def main():
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not pandoc or "GHCRTS" not in os.environ:
         sys.exit("set WEAVON_ORACLE_PANDOC and GHCRTS first")
+    checked_oracle(pandoc)
     parts = [
         "# The oracle matrix of the script entrances.\n",
         "# `tools/script-matrix.py` writes this file. Do not edit it.\n",

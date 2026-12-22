@@ -32,6 +32,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HEADER = "@@@ "
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -88,6 +92,7 @@ def main():
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not pandoc or "GHCRTS" not in os.environ:
         sys.exit("set WEAVON_ORACLE_PANDOC and GHCRTS first")
+    checked_oracle(pandoc)
     name = sys.argv[1] if len(sys.argv) > 1 else "cases"
     if name not in ("cases", "walk", "modules", "system", "convert",
                     "mediabag", "log", "layout", "zip", "image", "simple-table", "run-filter"):

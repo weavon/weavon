@@ -26,9 +26,14 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PANDOC = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(PANDOC)
 FILE_NAME = "m.yaml"
 
 

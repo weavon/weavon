@@ -2042,12 +2042,6 @@
     },
     {
       "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "\"counts the probe contexts that give the bytes of Pandoc 3.14:\",",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
       "text": "a limit of 60 seconds. The tool sets `GHCRTS` to `-M3g` for each oracle process.",
       "class": "not-a-fact",
       "reason": "tool, binding, or test timeout, repetition count, or diagnostic wording (60 seconds)"
@@ -5601,18 +5595,6 @@
     {
       "path": "crates/weavon-latex-reader/tests/pandoc_314_parity.rs",
       "text": "//! in this file was captured from the live Pandoc 3.14 oracle.",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "sys.stderr.write(f\"Querying Pandoc 3.14 oracle for {len(missing)} uncached cases...\\n\")",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "\"Made by `tools/latex_diff.py table-live` from the Pandoc 3.14 oracle results. Do not edit.\",",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },

@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use cases::{ExpectedFile, Outcome, Stdin, Unit};
 use exec::Program;
-use oracle::{DeclaredOracle, record, verify_oracle};
+use oracle::{DECLARED_ORACLE, DeclaredOracle, record, verify_oracle};
 use run::{run, show};
 
 pub use run::{BaselineCheck, check_baseline};
@@ -229,7 +229,9 @@ impl Session {
             .config
             .oracle
             .clone()
-            .ok_or("set WEAVON_ORACLE_PANDOC or --oracle to the Pandoc 3.14 program")?;
+            .ok_or_else(|| {
+                format!("set WEAVON_ORACLE_PANDOC or --oracle to the program that {DECLARED_ORACLE} declares")
+            })?;
         Ok(Program {
             binary,
             timeout: self.config.timeout,

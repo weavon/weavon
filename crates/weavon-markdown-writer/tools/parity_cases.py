@@ -14,10 +14,15 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "tests", "parity_cases.jsonl")
-P = os.environ.get("WEAVON_ORACLE_PANDOC", "pandoc")
+P = os.environ.get("WEAVON_ORACLE_PANDOC")
+checked_oracle(P)
 
 # The command-line form of each option of `tests/parity.rs`.
 FLAGS = {

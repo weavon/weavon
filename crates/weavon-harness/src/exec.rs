@@ -405,8 +405,8 @@ impl Program {
             .env("LC_ALL", "en_US.UTF-8")
             .env("TZ", "UTC")
             .env("SOURCE_DATE_EPOCH", SOURCE_DATE_EPOCH)
-            // ADR 28: Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode. Pandoc ignores the variable.
-            .env("WEAVON_COMPAT", "pandoc-3.14")
+            // ADR 28: Weavon runs in Pandoc compat mode. Pandoc ignores the variable.
+            .env("WEAVON_COMPAT", "pandoc")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -767,7 +767,7 @@ sys.exit(7)";
                 format!("PATH={path}"),
                 "SOURCE_DATE_EPOCH=1700000000".to_owned(),
                 "TZ=UTC".to_owned(),
-                "WEAVON_COMPAT=pandoc-3.14".to_owned(),
+                "WEAVON_COMPAT=pandoc".to_owned(),
             ]
         );
         fs::remove_dir_all(&dir).unwrap();
