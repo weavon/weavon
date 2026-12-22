@@ -67,13 +67,11 @@ pub(super) fn documents(
     };
     let mut entries = Vec::with_capacity(headings.len());
     for heading in headings {
-        let label = write_epub_chapter(
-            &[Block::Plain(without_links(&heading.inlines))],
-            &fragment_options,
-            context,
-            version,
-        )?
-        .body;
+        let label = [Block::Plain(without_links(&heading.inlines))];
+        let mut label = write_epub_chapter(&label, &fragment_options, context, version)?.body;
+        if !native && label.ends_with("<br />") {
+            label.push('\n');
+        }
         if native && heading.number.is_none() && label.trim().is_empty() {
             continue;
         }

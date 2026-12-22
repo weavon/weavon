@@ -46,6 +46,8 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
 #[cfg(test)]
+mod compat_tests;
+#[cfg(test)]
 mod native_tests;
 #[cfg(test)]
 mod tests;
