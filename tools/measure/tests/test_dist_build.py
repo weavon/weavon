@@ -1,11 +1,15 @@
 import json
 import os
 import re
+import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
@@ -15,12 +19,13 @@ import dist_build
 import workflow_yaml
 
 LEDGER = ROOT / "tools/measure/size_ledger.py"
-CALL = '$(python -B tools/measure/dist_build.py rustflags "$TARGET")'
+CALL = 'python -B tools/measure/dist_build.py build --target "$TARGET"'
 OUTLINER = "-Cllvm-args=-enable-machine-outliner"
 SIZE_FLAG = re.compile(r"-C(?:llvm-args|force-frame-pointers)=\S+")
 BUILD_STEPS = {
     ".github/workflows/release.yml": "Build the stripped binary",
     ".github/workflows/benchmarks.yml": "Build stripped Weavon dist binary",
+    ".github/workflows/speed-probe.yml": "Build the measured Weavon dist binary",
 }
 
 
@@ -37,6 +42,12 @@ def stub(folder: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
+def elf(*alignments: int) -> bytes:
+    headers = [struct.pack("<IIQQQQQQ", kind, 0, 0, 0, 0, 0, 0, align) for kind, align in [(4, 4), *((1, a) for a in alignments)]]
+    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 183, 1, 0, 64, 0, 0, 64, 56, len(headers), 0, 0, 0)
+    return head + b"".join(headers)
+
+
 def write_fake_cargo(folder: Path, with_bytes: int, without_bytes: int) -> None:
     script = folder / "fake_cargo.py"
     script.write_text(
@@ -46,6 +57,7 @@ def write_fake_cargo(folder: Path, with_bytes: int, without_bytes: int) -> None:
         "target = args[args.index('--target') + 1]\n"
         "out = Path(os.environ['CARGO_TARGET_DIR']) / target / 'dist'\n"
         "out.mkdir(parents=True, exist_ok=True)\n"
+        "assert 'CARGO_ENCODED_RUSTFLAGS' not in os.environ\n"
         f"n = {with_bytes} if {OUTLINER!r} in os.environ.get('RUSTFLAGS', '').split() else {without_bytes}\n"
         "(out / 'weavon').write_bytes(b'\\0' * n)\n",
         encoding="utf-8",
@@ -130,74 +142,104 @@ class AppleLinker(unittest.TestCase):
                 self.assertNotIn("fold", dist_build.rustflags(other))
 
 
-class PublishedBuildFlags(unittest.TestCase):
-    """The release and benchmark builds pass the size flags of the build that CI measures."""
+@dataclass(frozen=True)
+class Published:
+    cargo: list[str]
+    env: dict[str, str]
+    codesign: str
+    code: int
+    stderr: str
 
-    def published_flags(self, run: str, target: str) -> list[str]:
-        return self.published(run, target)[0]
+    @property
+    def size_flags(self) -> list[str]:
+        return SIZE_FLAG.findall(self.env["RUSTFLAGS"])
 
-    def published(self, run: str, target: str) -> tuple[list[str], str, str]:
-        bash = shutil.which("bash")
-        self.assertIsNotNone(bash, "bash must be available to run workflow build steps")
-        assert bash is not None
-        with tempfile.TemporaryDirectory(prefix="weavon-dist-flags-") as tmp:
-            folder = Path(tmp)
-            bin_dir = folder / "bin"
-            bin_dir.mkdir()
-            gcc_ld = folder / "sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld"
-            gcc_ld.mkdir(parents=True)
+
+def published(
+    run: str, target: str, program: bytes = elf(65536, 65536), *, caller: dict[str, str] | None = None, lld: bool = True
+) -> Published:
+    bash = shutil.which("bash")
+    if bash is None:
+        raise AssertionError("bash must be available to run workflow build steps")
+    with tempfile.TemporaryDirectory(prefix="weavon-dist-flags-") as tmp:
+        folder = Path(tmp)
+        bin_dir = folder / "bin"
+        bin_dir.mkdir()
+        gcc_ld = folder / "sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld"
+        gcc_ld.mkdir(parents=True)
+        if lld:
             stub(gcc_ld, "ld.lld", "exit 0\n")
-            sysroot_posix = to_bash_path(folder / "sysroot")
-            rustflags_posix = to_bash_path(folder / "rustflags")
-            deployment_posix = to_bash_path(folder / "deployment")
-            codesign_posix = to_bash_path(folder / "codesign")
-            python_posix = to_bash_path(Path(sys.executable))
-            stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo "{sysroot_posix}"\n')
-            stub(bin_dir, "cargo", (
-                f'printf "%s" "$RUSTFLAGS" > "{rustflags_posix}"\n'
-                f'printf "%s" "${{MACOSX_DEPLOYMENT_TARGET:-}}" > "{deployment_posix}"\n'
-                'mkdir -p "target/$TARGET/dist" && printf "#!/bin/sh\\n" > "target/$TARGET/dist/weavon"\n'
-                'chmod +x "target/$TARGET/dist/weavon"\n'
-            ))
-            stub(bin_dir, "python", f'exec "{python_posix}" "$@"\n')
-            stub(bin_dir, "codesign", f'printf "%s\\n" "$*" >> "{codesign_posix}"\n')
-            work_measure = folder / "work/tools/measure"
-            work_measure.mkdir(parents=True)
-            for tool in ("dist_build.py", "sign_arm64.sh"):
-                shutil.copy2(ROOT / "tools/measure" / tool, work_measure / tool)
-            path_val = f"{to_bash_path(bin_dir)}:/usr/bin:/bin"
-            env = {
-                "PATH": path_val,
-                "HOME": to_bash_path(folder),
-                "TARGET": target,
-                "EXE_EXT": "",
-                "MSYS_NO_PATHCONV": "1",
-            }
-            if os.name == "nt":
-                for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
-                    if key in os.environ:
-                        env[key] = os.environ[key]
-            done = subprocess.run([bash, "-eo", "pipefail", "-c", run], cwd=folder / "work", env=env, capture_output=True, text=True)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            flags = SIZE_FLAG.findall((folder / "rustflags").read_text(encoding="utf-8"))
-            codesign = folder / "codesign"
-            calls = codesign.read_text(encoding="utf-8") if codesign.exists() else ""
-            return flags, (folder / "deployment").read_text(encoding="utf-8"), calls
+        sysroot_posix = to_bash_path(folder / "sysroot")
+        call_posix = to_bash_path(folder / "call")
+        codesign_posix = to_bash_path(folder / "codesign")
+        python_posix = to_bash_path(Path(sys.executable))
+        content = program if target.startswith("aarch64-unknown-linux-") else b"#!/bin/sh\n"
+        (folder / "program").write_bytes(content)
+        stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo "{sysroot_posix}"\n')
+        stub(bin_dir, "cargo", (
+            f'{{ printf "%s\\0" "$@"; printf "\\0"; env -0; }} > "{call_posix}"\n'
+            'mkdir -p "target/$TARGET/dist"\n'
+            f'cp "{to_bash_path(folder / "program")}" "target/$TARGET/dist/weavon"\n'
+            'chmod +x "target/$TARGET/dist/weavon"\n'
+        ))
+        for name in ("python", "python3"):
+            stub(bin_dir, name, f'exec "{python_posix}" "$@"\n')
+        stub(bin_dir, "codesign", f'printf "%s\\n" "$*" >> "{codesign_posix}"\n')
+        for checkout in ("work", "work/weavon-src"):
+            for tool in ("tools/paths.py", "tools/measure/dist_build.py", "tools/measure/sign_arm64.sh"):
+                (folder / checkout / tool).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / tool, folder / checkout / tool)
+        env = {
+            "PATH": f"{to_bash_path(bin_dir)}:/usr/bin:/bin",
+            "HOME": to_bash_path(folder),
+            "TARGET": target,
+            "EXE_EXT": "",
+            "CANDIDATE": "base",
+            "MSYS_NO_PATHCONV": "1",
+            **(caller or {}),
+        }
+        if os.name == "nt":
+            for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+        done = subprocess.run([bash, "-eo", "pipefail", "-c", run], cwd=folder / "work", env=env, capture_output=True, text=True)
+        call = folder / "call"
+        argv, _, variables = (call.read_text(encoding="utf-8") if call.exists() else "").partition("\0\0")
+        codesign = folder / "codesign"
+        return Published(
+            cargo=argv.split("\0"),
+            env=dict(entry.split("=", 1) for entry in variables.split("\0") if "=" in entry),
+            codesign=codesign.read_text(encoding="utf-8") if codesign.exists() else "",
+            code=done.returncode,
+            stderr=done.stderr,
+        )
 
-    def test_each_published_target_gets_the_measured_size_flags(self) -> None:
+
+class PublishedBuild(unittest.TestCase):
+    def published(self, run: str, target: str) -> Published:
+        build = published(run, target)
+        self.assertEqual(build.code, 0, build.stderr)
+        return build
+
+    def test_each_published_target_builds_with_the_measured_recipe(self) -> None:
         for rel in BUILD_STEPS:
             run, targets = build_step(rel)
             for target in targets:
                 with self.subTest(workflow=rel, target=target):
-                    self.assertEqual(self.published_flags(run, target), measured_flags(target))
+                    build = self.published(run, target)
+                    command = dist_build.cargo_command(target)
+                    self.assertEqual(build.cargo, command[command.index("cargo") + 1:])
+                    self.assertEqual(build.size_flags, measured_flags(target))
+                    measured = dist_build.build_env(ROOT, target, {})
+                    for name in sorted(set(measured) - {"RUSTFLAGS"}):
+                        self.assertEqual(build.env.get(name), measured[name], name)
 
-    def test_each_published_target_gets_the_measured_deployment_target(self) -> None:
-        for rel in BUILD_STEPS:
-            run, targets = build_step(rel)
-            for target in targets:
-                with self.subTest(workflow=rel, target=target):
-                    measured = dist_build.build_env(ROOT, target, {}).get("MACOSX_DEPLOYMENT_TARGET", "")
-                    self.assertEqual(self.published(run, target)[1], measured)
+    def test_no_workflow_builds_the_program_without_the_recipe(self) -> None:
+        own = re.compile(r"cargo (?:build|rustc)\b.*--profile dist\s.*-p weavon-cli\b")
+        self.assertRegex('cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon', own)
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), own)
 
     def test_only_the_apple_silicon_program_is_resigned_with_16_kib_pages(self) -> None:
         program = "target/aarch64-apple-darwin/dist/weavon"
@@ -207,7 +249,7 @@ class PublishedBuildFlags(unittest.TestCase):
             for target in targets:
                 with self.subTest(workflow=rel, target=target):
                     expected = resign if target == "aarch64-apple-darwin" else ""
-                    self.assertEqual(self.published(run, target)[2], expected)
+                    self.assertEqual(self.published(run, target).codesign, expected)
 
     def test_merge_functions_only_on_measured_targets(self) -> None:
         flag = "-Cllvm-args=-enable-global-merge-func"
@@ -251,29 +293,94 @@ class PublishedBuildFlags(unittest.TestCase):
         run, _ = build_step(".github/workflows/release.yml")
         for target in ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"):
             with self.subTest(target=target):
-                self.assertIn(OUTLINER, self.published_flags(run, target))
+                self.assertIn(OUTLINER, self.published(run, target).size_flags)
                 self.assertIn(OUTLINER, measured_flags(target))
 
-    def test_planted_fault_release_build_without_the_size_flags(self) -> None:
+    def test_planted_fault_release_build_without_the_recipe(self) -> None:
         run, _ = build_step(".github/workflows/release.yml")
         self.assertIn(CALL, run)
-        self.assertEqual(self.published_flags(run.replace(CALL, ""), "x86_64-unknown-linux-gnu"), [])
+        plain = run.replace(CALL, 'cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon')
+        build = self.published(plain, "x86_64-unknown-linux-gnu")
+        self.assertNotIn("RUSTFLAGS", build.env)
+        self.assertNotIn("RUSTC_BOOTSTRAP", build.env)
+
+    def test_the_flags_of_the_caller_do_not_replace_the_recipe(self) -> None:
+        run, _ = build_step(".github/workflows/release.yml")
+        caller = {"CARGO_ENCODED_RUSTFLAGS": "-Cdebuginfo=2", "RUSTFLAGS": "-Ctarget-cpu=native"}
+        build = published(run, "aarch64-unknown-linux-musl", caller=caller)
+        self.assertEqual(build.code, 0, build.stderr)
+        self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", build.env)
+        flags = shlex.split(build.env["RUSTFLAGS"])
+        for flag in ("-Ctarget-cpu=native", "-Ctarget-feature=+crt-static", "-Zlocation-detail=none"):
+            self.assertIn(flag, flags)
+
+    def test_a_linux_build_without_the_bundled_linker_stops_before_cargo(self) -> None:
+        run, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                build = published(run, target, lld=False)
+                if "-unknown-linux-" in target:
+                    self.assertEqual(build.code, 1)
+                    self.assertRegex(build.stderr, r"^error: .*ld\.lld")
+                    self.assertEqual(build.cargo, [""])
+                else:
+                    self.assertEqual(build.code, 0, build.stderr)
+
+
+class Arm64LinuxPages(unittest.TestCase):
+    TARGETS = ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl")
+
+    def test_a_program_with_smaller_pages_fails_the_build(self) -> None:
+        run, _ = build_step(".github/workflows/release.yml")
+        for target in self.TARGETS:
+            for alignments, code in (((65536, 65536), 0), ((65536, 16384), 1), ((4096,), 1), ((), 1)):
+                with self.subTest(target=target, alignments=alignments):
+                    build = published(run, target, elf(*alignments))
+                    self.assertEqual(build.code, code, build.stderr)
+                    if code:
+                        self.assertIn("not to 65536", build.stderr)
+
+    def test_the_static_program_links_with_64_kib_pages(self) -> None:
+        flags = shlex.split(dist_build.build_env(ROOT, "aarch64-unknown-linux-musl", {})["RUSTFLAGS"])
+        self.assertEqual([flag for flag in flags if "max-page-size" in flag], ["-Clink-arg=-Wl,-z,max-page-size=65536"])
+
+
+class StandardLibrary(unittest.TestCase):
+    def test_the_recipe_names_only_crates_of_the_program(self) -> None:
+        """Cargo ignores the settings of a crate that does not exist."""
+        locked = {p["name"] for p in tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]}
+        self.assertEqual(set(dist_build.HOT_CRATES) - locked, {"core", "alloc", "std"})
+
+    def test_only_the_recipe_turns_on_unstable_compiler_options(self) -> None:
+        self.assertEqual(dist_build.build_env(ROOT, "x86_64-unknown-linux-gnu", {})["RUSTC_BOOTSTRAP"], "1")
+        for rel in ("Cargo.toml", ".cargo/config.toml", "Dockerfile", *(f".github/workflows/{p.name}" for p in (ROOT / ".github/workflows").glob("*.yml"))):
+            with self.subTest(file=rel):
+                self.assertNotRegex((ROOT / rel).read_text(encoding="utf-8"), r"RUSTC_BOOTSTRAP|cargo-features|\s-Z[a-z]")
+
+    def test_symbols_keep_the_debug_file_of_the_windows_linker(self) -> None:
+        target = "x86_64-pc-windows-msvc"
+        for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_DEBUG": "true"}, False)):
+            with self.subTest(environ=environ):
+                flags = shlex.split(dist_build.build_env(ROOT, target, environ)["RUSTFLAGS"])
+                self.assertEqual("-Clink-arg=/DEBUG:NONE" in flags, stripped)
+                self.assertIn("-Clink-arg=/OPT:ICF=5", flags)
 
 
 class Probe(unittest.TestCase):
     """`size_ledger.py --probe STEP` builds without and with STEP and reports the saving."""
 
-    def probe(self, with_bytes: int, without_bytes: int, *args: str) -> subprocess.CompletedProcess:
+    def probe(self, with_bytes: int, without_bytes: int, *args: str, **caller: str) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory(prefix="weavon-probe-") as tmp:
             folder = Path(tmp)
             bin_dir = folder / "bin"
             bin_dir.mkdir()
             write_fake_cargo(bin_dir, with_bytes, without_bytes)
-            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CARGO_TARGET_DIR": str(folder / "target")}
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CARGO_TARGET_DIR": str(folder / "target"), **caller}
             return subprocess.run([sys.executable, "-B", str(LEDGER), *args], env=env, capture_output=True, text=True)
 
     def test_the_probe_prints_the_bytes_that_the_step_saves(self) -> None:
-        done = self.probe(900, 1000, "--probe", "x86-64-linux-outliner", "--target", "x86_64-unknown-linux-gnu", "--json")
+        done = self.probe(900, 1000, "--probe", "x86-64-linux-outliner", "--target", "x86_64-unknown-linux-gnu", "--json",
+                          CARGO_ENCODED_RUSTFLAGS="-Cdebuginfo=2")
         self.assertEqual(done.returncode, 0, done.stderr)
         report = json.loads(done.stdout)
         self.assertEqual((report["without_bytes"], report["with_bytes"], report["saved_bytes"]), (1000, 900, 100))
