@@ -1,5 +1,8 @@
 use super::fast::*;
 use std::collections::BTreeMap;
+use std::time::Instant;
+
+use weavon_highlight_core::regex::DEADLINE_STEPS;
 
 use super::match_set::SIZE_LIMIT;
 use super::{Compiled, LineMemory, Search, match_budgeted, ordered};
@@ -228,6 +231,67 @@ fn assert_agrees_at_each_offset(compiled: &Compiled, program: &ordered::Program,
     }
 }
 
+fn random_pattern(rng: &mut Lcg, depth: usize) -> String {
+    const ATOMS: [&str; 16] = [
+        "a", "b", "_", ".", "[ab]", "[^_]", r"\w", "a", "b", r"\b", "^", "$", "(?<=a)", "(?<!b)",
+        r"\1", r"\2",
+    ];
+    const REPEATS: [&str; 9] = ["*", "+", "?", "*?", "+?", "??", "*+", "++", "{1,2}"];
+    if depth == 0 {
+        return ATOMS[rng.next(ATOMS.len())].to_string();
+    }
+    let part = |rng: &mut Lcg| random_pattern(rng, depth - 1);
+    match rng.next(12) {
+        0..5 => (0..2 + rng.next(3)).map(|_| part(rng)).collect(),
+        5..7 => format!("(?:{}|{})", part(rng), part(rng)),
+        7 => {
+            let open = ["(?=", "(?!", "(?>"][rng.next(3)];
+            format!("{open}{})", part(rng))
+        }
+        8 => format!("({})", part(rng)),
+        9 => format!("{}{}", ATOMS[rng.next(9)], REPEATS[rng.next(9)]),
+        _ => format!("(?:{}){}", part(rng), REPEATS[rng.next(9)]),
+    }
+}
+
+#[test]
+fn random_patterns_agree_with_the_set_search() {
+    let mut rng = Lcg(5);
+    let (mut fast, mut ordered, mut found) = (0, 0, 0);
+    for _ in 0..4_000 {
+        let pattern = random_pattern(&mut rng, 3);
+        let Ok(compiled) = super::compile(&pattern, true, false) else {
+            continue;
+        };
+        if ordered::program(&compiled.groups, &compiled.expression).is_none() {
+            continue;
+        }
+        fast += usize::from(compiled.fast.is_some());
+        ordered += usize::from(compiled.fast.is_none());
+        for _ in 0..4 {
+            let text: String = (0..24)
+                .map(|_| ['a', 'b', '_', 'a', 'b', '\u{e9}'][rng.next(6)])
+                .collect();
+            let mut memory = LineMemory::default();
+            for (at, _) in text.char_indices() {
+                let search = compiled.search_after_prefix_with(
+                    &text[at..],
+                    10_000_000,
+                    &mut memory,
+                    at,
+                    match_budgeted,
+                );
+                let got = search.0.map(|m| (m.len, m.captures.into_iter().collect()));
+                let want = set_search(&compiled, &text[at..]);
+                found += usize::from(want.is_some());
+                assert_eq!(got, want, "{pattern:?} on {text:?} at {at}");
+            }
+        }
+    }
+    eprintln!("{fast} fast patterns, {ordered} ordered patterns, {found} matches");
+    assert!(fast > 300 && ordered > 500 && found > 10_000);
+}
+
 #[test]
 fn ordered_matcher_loses_the_matches_that_the_set_search_loses() {
     let patterns = [
@@ -244,6 +308,128 @@ fn ordered_matcher_loses_the_matches_that_the_set_search_loses() {
             let text = format!("*a** \u{e9}*a** *a** {run}c");
             assert_agrees_at_each_offset(&compiled, &program, &text);
         }
+    }
+}
+
+#[test]
+fn ordered_matcher_loses_a_match_behind_a_failed_long_run() {
+    let patterns = [
+        r"(?:acb|)a+c",
+        r"(?:acb|)(?:a|bb)+c",
+        r"(?:acb|)(?:a|bb)*c",
+        r"(?:acb|)(?:a+|a)c",
+        r"(?:acb|)a+?c",
+    ];
+    for pattern in patterns {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        for length in [20, SIZE_LIMIT - 1, SIZE_LIMIT, SIZE_LIMIT + 1, 3_000] {
+            let text = format!("acb{}x", "a".repeat(length));
+            assert_agrees_at_each_offset(&compiled, &program, &text);
+        }
+    }
+}
+
+#[test]
+fn a_short_alternative_after_a_long_failure_is_linear() {
+    let cases = [
+        (r"[de]+de|d", "d"),
+        (r"[fg]*fg|f", "f"),
+        (r"(?:xy)+z|[de]+de|d", "d"),
+        (r"(?:a|b)+c|a", "a"),
+        (r"(?:d|e)+de|d", "d"),
+        (r"(?:d|e)*?de|d", "d"),
+        (r"(?:[de]+de|d)(?=d|$)", "d"),
+        (r"x*(?:[de]+de|(?:e|d)+e|d)(?=d|$)", "d"),
+        (r"([de]+)de|(d)", "d"),
+        (r"d+c|d", "d"),
+        (r"[de]++c|d", "d"),
+        (r"(?:[de]+?c|(?=(d+))\2c|d)", "d"),
+    ];
+    let count = 3 * SIZE_LIMIT;
+    for (pattern, unit) in cases {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        let text = unit.repeat(count);
+        let mut memory = LineMemory::default();
+        let mut steps = 0;
+        for at in 0..count {
+            let (found, used) = compiled.search_after_prefix_with(
+                &text[at..],
+                10_000_000,
+                &mut memory,
+                at,
+                match_budgeted,
+            );
+            steps += used;
+            assert_eq!(found.map(|m| m.len), Some(1), "{pattern} at {at}");
+            assert!(
+                steps <= 200 * count,
+                "{pattern}: {steps} steps for {at} characters"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_repeated_failure_keeps_little_memory() {
+    let cases = [
+        (r"\[\^[^\]]+\]", "[^a "),
+        (r"!\[[^\]]*\]\(", "![a "),
+        (r"\[[^\]]*\]", "[a "),
+    ];
+    for (pattern, unit) in cases {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        let text = unit.repeat(SIZE_LIMIT);
+        let mut memory = LineMemory::default();
+        for (at, _) in text.match_indices(unit) {
+            let (found, _) = compiled.search_after_prefix_with(
+                &text[at..],
+                10_000_000,
+                &mut memory,
+                at,
+                match_budgeted,
+            );
+            assert_eq!(found, None, "{pattern} at {at}");
+        }
+        let entries = memory.probe.len() + memory.failed_loops.len();
+        assert!(
+            entries <= text.len() / 32,
+            "{pattern}: {entries} for {} bytes",
+            text.len()
+        );
+    }
+}
+
+#[test]
+fn a_passed_deadline_stops_the_fast_matcher() {
+    let patterns = [
+        r"[ab]+",
+        r"a[ab]*",
+        r"a[ab]*c?",
+        r"aa[ab]+",
+        r"[ab]++c",
+        r"([ab]+)",
+        r"a(?:[ab]+|c)",
+    ];
+    let text = "a".repeat(20 * DEADLINE_STEPS);
+    for pattern in patterns {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        assert!(compiled.fast.is_some(), "{pattern}");
+        let search = |deadline| {
+            let mut memory = LineMemory {
+                deadline,
+                ..LineMemory::default()
+            };
+            compiled.search_after_prefix_with(&text, usize::MAX, &mut memory, 0, match_budgeted)
+        };
+        let (found, steps) = search(Some(Instant::now()));
+        assert_eq!(found, None, "{pattern}");
+        assert!(
+            (DEADLINE_STEPS..3 * DEADLINE_STEPS).contains(&steps),
+            "{pattern}: {steps}"
+        );
+        let (_, all) = search(None);
+        assert!(all >= text.len(), "{pattern}: {all}");
     }
 }
 

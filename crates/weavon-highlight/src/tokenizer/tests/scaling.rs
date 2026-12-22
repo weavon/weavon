@@ -496,6 +496,15 @@ fn lines_without_an_end_are_linear() {
         ("markdown", "", "__a ", "", 16),
         ("asciidoc", "", "\u{e9}", "", 12),
         ("asciidoc", "", "\u{e9}", "@\u{e9}", 12),
+        ("asciidoc", "", "+\u{e9} ", "", 100),
+        ("asciidoc", "", "+e\u{301} ", "", 100),
+        ("asciidoc", "", "+a ", "", 100),
+        ("asciidoc", "", "[\u{e9}]#\u{e9} ", "", 100),
+        ("asciidoc", "", "+a ++b +++c ", "", 100),
+        ("asciidoc", "", "[a]#b [c]*d `e _f ", "", 100),
+        ("markdown", "", "[^a ", "", 16),
+        ("markdown", "", "![a ", "", 16),
+        ("markdown", "", "[a ", "", 16),
         ("rust", "", "\u{e9}", "", 24),
         ("julia", "", "\u{e9}", "", 16),
         ("sass", "", "\\\\", "", 48),
@@ -503,10 +512,18 @@ fn lines_without_an_end_are_linear() {
         ("cpp", "\"", "{0:", "\"", 4),
         ("cpp", "u8\"", "a", "", 4),
     ];
+    let reg = Registry::embedded();
     for (lang, start, unit, end, limit) in cases {
         let units = unit.repeat(4_000);
         let text = format!("{start}{units}{end}{units}");
-        let Some((steps, _)) = regex_steps_of(lang, &text) else {
+        let steps = reg.lookup(lang).and_then(|syntax| {
+            let hooks = crate::regex::COLD_HOOKS;
+            let mut tk = Tokenizer::new(reg, hooks, syntax, &text, 128).ok()?;
+            tk.regex_steps_per_byte = 2 * limit;
+            tk.run(&text).ok()?;
+            Some(tk.regex_steps)
+        });
+        let Some(steps) = steps else {
             unreachable!("{lang} tokenizes");
         };
         let bytes = text.len();
