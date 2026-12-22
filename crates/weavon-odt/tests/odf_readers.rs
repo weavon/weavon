@@ -1,6 +1,6 @@
 //! The ODS, ODP, FODS and FODP readers. LibreOffice 26.8.3 wrote the files in `fixtures/`.
 
-use weavon_archive::zip::ArchiveWriter;
+use weavon_archive::zip::{ArchiveError, ArchiveWriter};
 use weavon_ast::{Block, Cell, Inline, MetaValue, Pandoc, Row};
 use weavon_core::shared::stringify;
 use weavon_core::{
@@ -506,4 +506,264 @@ fn a_package_needs_no_styles_and_no_metadata() {
     zip.write_stored("content.xml", content.as_bytes()).unwrap();
     let doc = read_bytes("ods", &zip.finish().unwrap(), &mut native()).unwrap();
     assert_eq!(outline(&doc.blocks), ["h2 #sheet-1 A", "th x"]);
+}
+
+const LOCAL_HEADER_SIZE: usize = 30;
+const PIXEL: &[u8] = b"GIF89a\x01\0\x01\0\0\0\0;";
+
+fn zip_error(error: ArchiveError) -> Error {
+    Error::App(error.to_string().into())
+}
+
+fn package_with_images(kind: &str, urls: &[&str], entry: (&str, &[u8])) -> Result<Vec<u8>> {
+    let image =
+        |url: &&str| format!(r#"<draw:frame><draw:image xlink:href="{url}"/></draw:frame>"#);
+    let images: String = urls.iter().map(image).collect();
+    let body = match kind {
+        "text" => format!("<text:p>{images}</text:p>"),
+        "spreadsheet" => format!(
+            "<table:table><table:table-row><table:table-cell><text:p>{images}</text:p></table:table-cell></table:table-row></table:table>"
+        ),
+        _ => format!("<draw:page>{images}</draw:page>"),
+    };
+    let content = flat("", &format!("<office:{kind}>{body}</office:{kind}>"))
+        .replace("office:document ", "office:document-content ")
+        .replace("office:document>", "office:document-content>");
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated(entry.0, entry.1).map_err(zip_error)?;
+    zip.write_stored("content.xml", content.as_bytes())
+        .map_err(zip_error)?;
+    let styles =
+        format!("<office:document-styles {NAMESPACES}><office:styles/></office:document-styles>");
+    zip.write_stored("styles.xml", styles.as_bytes())
+        .map_err(zip_error)?;
+    zip.finish().map_err(zip_error)
+}
+
+fn damage_first_entry(package: &mut [u8], name: &str) {
+    let data = LOCAL_HEADER_SIZE + name.len();
+    package[data] ^= 1;
+}
+
+fn image_urls(blocks: &[Block]) -> Vec<String> {
+    let inline = |inline: &Inline| match inline {
+        Inline::Image(image) => image.2.url.to_string(),
+        other => format!("{other:?}"),
+    };
+    let mut urls = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Para(text) | Block::Plain(text) => urls.extend(text.iter().map(inline)),
+            Block::Table(table) => {
+                let rows = table.head.rows.iter().flat_map(|row| &row.cells);
+                urls.extend(rows.flat_map(|cell| image_urls(&cell.content)));
+            }
+            _ => {}
+        }
+    }
+    urls
+}
+
+#[test]
+fn an_image_has_the_address_of_its_media_file() {
+    for (format, kind) in [
+        ("odt", "text"),
+        ("odp", "presentation"),
+        ("ods", "spreadsheet"),
+    ] {
+        let addresses = ["./Pictures/a.gif", "Pictures/a.gif", "./no.gif", "../b.gif"];
+        let bytes = package_with_images(kind, &addresses, ("Pictures/a.gif", PIXEL)).unwrap();
+        let mut context = native();
+        let doc = read_bytes(format, &bytes, &mut context).unwrap();
+        assert_eq!(
+            image_urls(&doc.blocks),
+            ["Pictures/a.gif", "Pictures/a.gif", "./no.gif", "b.gif"],
+            "{format}"
+        );
+        assert_eq!(context.media.get("Pictures/a.gif").unwrap().contents, PIXEL);
+    }
+    let address = "./Pictures/a.gif";
+    let bytes = package_with_images("text", &[address], ("Pictures/a.gif", PIXEL)).unwrap();
+    let doc = read_bytes("odt", &bytes, &mut Context::pure()).unwrap();
+    assert_eq!(image_urls(&doc.blocks), [address]);
+}
+
+#[test]
+fn an_image_over_a_limit_is_an_error_and_a_damaged_image_is_not() {
+    let name = "Pictures/bomb.png";
+    let zeros = vec![0; 12 << 20];
+    for (format, kind) in [
+        ("odt", "text"),
+        ("odp", "presentation"),
+        ("ods", "spreadsheet"),
+    ] {
+        let bytes = package_with_images(kind, &[name], (name, &zeros)).unwrap();
+        let result = read_bytes(format, &bytes, &mut native());
+        assert!(
+            matches!(&result, Err(Error::Parse(message)) if message.contains(name)),
+            "{format} {result:?}"
+        );
+        let mut context = limited(Limits {
+            max_resource_size: 2000,
+            ..Limits::restricted()
+        });
+        let bytes = package_with_images(kind, &[name], (name, &zeros[..2001])).unwrap();
+        assert!(
+            read_bytes(format, &bytes, &mut context).is_err(),
+            "{format}"
+        );
+
+        let mut bytes = package_with_images(kind, &[name], (name, PIXEL)).unwrap();
+        damage_first_entry(&mut bytes, name);
+        let doc = read_bytes(format, &bytes, &mut native()).unwrap();
+        assert_eq!(image_urls(&doc.blocks), [name], "{format}");
+    }
+    let bytes = package_with_images("text", &[name], (name, &zeros)).unwrap();
+    assert!(read_bytes("odt", &bytes, &mut Context::pure()).is_err());
+}
+
+#[test]
+fn a_cell_with_only_an_image_is_part_of_the_table() {
+    let image = r#"<text:p><draw:frame><draw:image xlink:href="a.png"/></draw:frame></text:p>"#;
+    let row = |cells: &str| format!("<table:table-row>{cells}</table:table-row>");
+    let cell = |content: &str| format!("<table:table-cell>{content}</table:table-cell>");
+    for (rows, expected) in [
+        (row(&cell(image)), vec!["th !<a.png >"]),
+        (
+            row(&(cell("<text:p>x</text:p>") + &cell(image))) + &row(&cell(image)),
+            vec!["th x | !<a.png >", "td !<a.png > | "],
+        ),
+        (row(&cell("<text:p><draw:line/></text:p>")), vec![]),
+    ] {
+        let text = sheets(
+            "",
+            &format!(r#"<table:table table:name="A">{rows}</table:table>"#),
+        );
+        let doc = read_text("fods", &text, &mut native()).unwrap();
+        assert_eq!(outline(&doc.blocks)[1..], expected);
+    }
+}
+
+#[test]
+fn a_flat_file_with_an_external_entity_is_refused_by_its_format_name() {
+    for (format, kind) in [
+        ("fodt", "text"),
+        ("fods", "spreadsheet"),
+        ("fodp", "presentation"),
+    ] {
+        let document = flat("", &format!("<office:{kind}>&x;</office:{kind}>"));
+        let text = format!(r#"<!DOCTYPE d [<!ENTITY x SYSTEM "file:///secret">]>{document}"#);
+        let result = read_text(format, &text, &mut native());
+        let start = format!(
+            "The {} file uses the external entity",
+            format.to_uppercase()
+        );
+        assert!(
+            matches!(&result, Err(Error::Parse(message)) if message.starts_with(&start)),
+            "{result:?}"
+        );
+    }
+}
+
+fn style(name: &str, parent: &str, properties: &str) -> String {
+    format!(
+        r#"<style:style style:name="{name}" style:family="paragraph" style:parent-style-name="{parent}">{properties}</style:style>"#
+    )
+}
+
+fn styled(styles: &str, name: &str) -> Result<String> {
+    let text = format!(
+        r#"<office:text><text:p text:style-name="{name}"><text:span text:style-name="{name}">x</text:span></text:p></office:text>"#
+    );
+    let doc = read_text("fodt", &flat(styles, &text), &mut native())?;
+    let mut shown = String::new();
+    let mut blocks = doc.blocks;
+    while let Some(block) = blocks.pop() {
+        match block {
+            Block::BlockQuote(inner) => {
+                shown.push_str("quote ");
+                blocks = inner;
+            }
+            Block::Div(div) => {
+                shown.push_str(&format!("{} ", div.0.attributes[0].1));
+                blocks = div.1;
+            }
+            Block::CodeBlock(_) => shown.push_str("code"),
+            Block::Para(text) => {
+                for inline in text {
+                    match inline {
+                        Inline::Span(span) => shown.push_str(&span.0.attributes[0].1),
+                        other => shown.push_str(&stringify(&[other])),
+                    }
+                }
+            }
+            other => shown.push_str(&format!("{other:?}")),
+        }
+    }
+    Ok(shown)
+}
+
+const QUOTE: &str = r#"<style:paragraph-properties fo:margin-left="1cm"/>"#;
+const NO_QUOTE: &str = r#"<style:paragraph-properties fo:margin-left="0cm"/>"#;
+const RTL: &str = r#"<style:paragraph-properties style:writing-mode="rl-tb"/>"#;
+const FRENCH: &str = r#"<style:text-properties fo:language="fr"/>"#;
+const NO_LANGUAGE: &str = r#"<style:text-properties fo:language="none"/>"#;
+
+#[test]
+fn a_style_takes_each_missing_property_from_the_nearest_parent() {
+    let styles = [
+        style("rtl", "none", &(RTL.to_owned() + FRENCH)),
+        style("quote", "rtl", QUOTE),
+        style("both", "quote", NO_LANGUAGE),
+        style("flat", "both", NO_QUOTE),
+        style("code", "Preformatted_20_Text", ""),
+        style("late", "code", ""),
+    ]
+    .concat();
+    for (name, expected) in [
+        ("rtl", "rtl fr"),
+        ("quote", "quote fr"),
+        ("both", "quote x"),
+        ("flat", "rtl x"),
+        ("late", "code"),
+        ("none", "x"),
+        ("Preformatted_Text", "code"),
+    ] {
+        assert_eq!(styled(&styles, name).unwrap(), expected, "{name}");
+    }
+}
+
+#[test]
+fn styles_that_are_their_own_parents_share_their_properties() {
+    let styles = [
+        style("in", "a", ""),
+        style("a", "b", RTL),
+        style("b", "c", FRENCH),
+        style("c", "a", NO_LANGUAGE),
+        style("self", "self", FRENCH),
+    ]
+    .concat();
+    for (name, expected) in [
+        ("in", "rtl fr"),
+        ("a", "rtl fr"),
+        ("b", "rtl fr"),
+        ("c", "rtl x"),
+        ("self", "fr"),
+    ] {
+        assert_eq!(styled(&styles, name).unwrap(), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_style_gets_a_property_from_any_number_of_parents() {
+    let last = 5000;
+    let mut styles = style("s0", "none", &(QUOTE.to_owned() + FRENCH));
+    for number in 1..=last {
+        styles.push_str(&style(
+            &format!("s{number}"),
+            &format!("s{}", number - 1),
+            "",
+        ));
+    }
+    assert_eq!(styled(&styles, &format!("s{last}")).unwrap(), "quote fr");
 }
