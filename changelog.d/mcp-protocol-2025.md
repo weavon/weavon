@@ -10,4 +10,4 @@
 
 ### Fixed
 
-- `weavon mcp --root DIR` refuses a symbolic link that takes the place of a file during a read. On Linux and macOS, it also refuses a symbolic link that takes the place of a folder.
+- `weavon mcp --root DIR` refuses a symbolic link that takes the place of a file during a read. On Linux and macOS, it also refuses a symbolic link that takes the place of a folder, and a different folder that takes the place of the root folder during a read.

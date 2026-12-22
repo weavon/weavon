@@ -304,6 +304,30 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
         check_nofollow_symlink_metadata(path, &sym_meta)?;
         std::fs::File::open(path)?
     };
+    require_regular(file, path)
+}
+
+#[cfg(unix)]
+pub(super) fn open_regular_in(
+    folder: &std::os::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+) -> io::Result<std::fs::File> {
+    use nix::fcntl::{AtFlags, OFlag, openat};
+    use nix::sys::stat::{Mode, SFlag, fstatat};
+    let base = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let file = open_nonblock(
+        |nonblock| Ok(openat(folder, name, base | nonblock, Mode::empty())?.into()),
+        || {
+            fstatat(folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+                SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
+            })
+        },
+    )?;
+    require_regular(file, path)
+}
+
+fn require_regular(file: std::fs::File, path: &Path) -> io::Result<std::fs::File> {
     let meta = file.metadata()?;
     if meta.is_dir() {
         return Err(io::Error::new(
@@ -353,20 +377,7 @@ pub(super) fn open_real_regular_file(path: &str) -> io::Result<std::fs::File> {
     let file = open_nonblock_unix(Path::new(path), false)?;
     #[cfg(not(unix))]
     let file = std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))?;
-    let meta = file.metadata()?;
-    if meta.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::IsADirectory,
-            weavon_ast::join_text!(path, ": is a directory"),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            weavon_ast::join_text!(path, ": not a regular file"),
-        ));
-    }
-    Ok(file)
+    require_regular(file, Path::new(path))
 }
 
 pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
@@ -412,12 +423,6 @@ pub fn read_real_file_limited(path: &str, max_bytes: usize) -> io::Result<Vec<u8
 
 /// Opens a file with `O_NONBLOCK` on Unix so a FIFO without a writer never
 /// stalls the caller. When `nofollow` is `true`, also sets `O_NOFOLLOW`.
-///
-/// On macOS APFS, opening a freshly copied `UF_COMPRESSED` (`decmpfs`) regular
-/// file with `O_NONBLOCK` can transiently return `ENOATTR` (errno 93). Retry
-/// once with `O_NONBLOCK`, and if that still returns `ENOATTR` for a confirmed
-/// non-symlink regular file, fall back to a blocking open (still preserving
-/// `O_NOFOLLOW` when requested).
 #[cfg(unix)]
 fn open_nonblock_unix(path: &Path, nofollow: bool) -> io::Result<std::fs::File> {
     use nix::fcntl::OFlag;
@@ -427,35 +432,48 @@ fn open_nonblock_unix(path: &Path, nofollow: bool) -> io::Result<std::fs::File> 
     } else {
         OFlag::empty()
     };
-    let open_nb = || {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags((base_flags | OFlag::O_NONBLOCK).bits())
-            .open(path)
-    };
-    match open_nb() {
-        Ok(file) => Ok(file),
-        #[cfg(target_os = "macos")]
-        Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ENOATTR as i32) => {
-            match open_nb() {
-                Ok(file) => Ok(file),
-                Err(err2)
-                    if err2.raw_os_error() == Some(nix::errno::Errno::ENOATTR as i32)
-                        && std::fs::symlink_metadata(path)
-                            .is_ok_and(|meta| meta.file_type().is_file()) =>
-                {
-                    let mut opts = std::fs::OpenOptions::new();
-                    opts.read(true);
-                    if !base_flags.is_empty() {
-                        opts.custom_flags(base_flags.bits());
-                    }
-                    opts.open(path)
-                }
-                Err(err2) => Err(err2),
-            }
+    open_nonblock(
+        |nonblock| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags((base_flags | nonblock).bits())
+                .open(path)
+        },
+        || std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()),
+    )
+}
+
+/// On macOS APFS, opening a freshly copied `UF_COMPRESSED` (`decmpfs`) regular
+/// file with `O_NONBLOCK` can transiently return `ENOATTR` (errno 93). Retry
+/// once with `O_NONBLOCK`, and if that still returns `ENOATTR` for a file that
+/// `is_regular` confirms, fall back to a blocking open.
+#[cfg(unix)]
+fn open_nonblock(
+    open: impl Fn(nix::fcntl::OFlag) -> io::Result<std::fs::File>,
+    is_regular: impl Fn() -> bool,
+) -> io::Result<std::fs::File> {
+    use nix::fcntl::OFlag;
+    let file = open(OFlag::O_NONBLOCK);
+    #[cfg(not(target_os = "macos"))]
+    let _ = is_regular;
+    #[cfg(target_os = "macos")]
+    let file = {
+        let is_transient = |file: &io::Result<std::fs::File>| {
+            let code = file.as_ref().err().and_then(io::Error::raw_os_error);
+            code == Some(nix::errno::Errno::ENOATTR as i32)
+        };
+        let file = if is_transient(&file) {
+            open(OFlag::O_NONBLOCK)
+        } else {
+            file
+        };
+        if is_transient(&file) && is_regular() {
+            open(OFlag::empty())
+        } else {
+            file
         }
-        Err(err) => Err(err),
-    }
+    };
+    file
 }
 
 /// Canonicalizes `path` as [`std::fs::canonicalize`] does, but without the

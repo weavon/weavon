@@ -13,6 +13,9 @@ use crate::byte_source::ByteSource;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
 
+#[cfg(unix)]
+mod pinned_folder;
+
 use super::files::{is_plain_file_name, is_windows_device_name, too_large};
 use super::{
     Accounts, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost,
@@ -136,18 +139,46 @@ impl CapabilityPolicy {
 ///
 /// Another process can put a link in the place of a file or a folder during
 /// an access. When the inner host is [`NativeHost`], [`ConfiguredNativeHost`],
-/// [`GuardedNativeHost`] or [`ScopedNativeHost`], a read on Unix refuses a
-/// file that it reached through such a link, and a read on Windows refuses
-/// such a link in the place of the file. The host cannot prevent this race on
-/// other systems, for a different inner host, or for an access that is not a
-/// read of a file.
+/// [`GuardedNativeHost`] or [`ScopedNativeHost`], a read on Unix opens no
+/// file through such a link. [`PolicyHost::new`] records the device and the
+/// inode number of each read root that exists, and of the parent folder of
+/// each permitted file. A read on Unix also opens no file when the folder at
+/// that path has different numbers. A read on Windows refuses such a link in
+/// the place of the file. The host cannot prevent this race on other systems,
+/// for a different inner host, or for an access that is not a read of a file.
 #[derive(Debug)]
 pub struct PolicyHost<H> {
     inner: H,
     policy: CapabilityPolicy,
-    read_roots: Vec<PathBuf>,
-    read_files: Vec<PathBuf>,
+    read_rules: Vec<ReadRule>,
     write_roots: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
+struct ReadRule {
+    path: PathBuf,
+    is_root: bool,
+    #[cfg(unix)]
+    folder: Option<pinned_folder::PinnedFolder>,
+}
+
+impl ReadRule {
+    fn new(path: PathBuf, is_root: bool, has_real_files: bool) -> Self {
+        #[cfg(not(unix))]
+        let _ = has_real_files;
+        ReadRule {
+            #[cfg(unix)]
+            folder: has_real_files
+                .then(|| pinned_folder::PinnedFolder::nearest_existing(&path).ok())
+                .flatten(),
+            path,
+            is_root,
+        }
+    }
+
+    fn permits(&self, path: &Path) -> bool {
+        path == self.path || (self.is_root && path.starts_with(&self.path))
+    }
 }
 
 /// The kind of access that a path check is for.
@@ -175,14 +206,18 @@ impl<H: Host> PolicyHost<H> {
                 .filter_map(|path| resolve(inner, path))
                 .collect::<Vec<_>>()
         };
-        let read_roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
-        let read_files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
+        let roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
+        let files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
+        let roots = roots.into_iter().map(|root| (root, true));
+        let read_rules = roots
+            .chain(files.into_iter().map(|file| (file, false)))
+            .map(|(path, is_root)| ReadRule::new(path, is_root, reads_real_files::<H>()))
+            .collect();
         let write_roots = resolve_all(inner.as_dyn(), &mut policy.write_roots.iter());
         PolicyHost {
             inner,
             policy,
-            read_roots,
-            read_files,
+            read_rules,
             write_roots,
         }
     }
@@ -205,11 +240,12 @@ impl<H: Host> PolicyHost<H> {
     /// Returns the canonical form of `path` as text when the policy
     /// permits the access.
     fn permitted(&mut self, path: &str, access: Access) -> io::Result<String> {
-        let (roots, files): (&[PathBuf], &[PathBuf]) = match access {
-            Access::Read => (&self.read_roots, &self.read_files),
-            Access::Write => (&self.write_roots, &[]),
+        let (rules, roots) = (&self.read_rules, &self.write_roots);
+        let permits = |path: &Path| match access {
+            Access::Read => rules.iter().any(|rule| rule.permits(path)),
+            Access::Write => roots.iter().any(|root| path.starts_with(root)),
         };
-        permitted_dyn(self.inner.as_dyn(), roots, files, path, access)
+        permitted_dyn(self.inner.as_dyn(), &permits, path, access)
     }
 
     fn check(&mut self, path: &str, access: Access) -> io::Result<()> {
@@ -231,13 +267,13 @@ impl<H: Host> PolicyHost<H> {
         let canonical = self.permitted(path, Access::Read)?;
         self.ensure_regular(&canonical)?;
         let bytes = if reads_real_files::<H>() {
-            read_file(open_permitted(&self.read_roots, &canonical)?)?
+            read_file(open_permitted(&self.read_rules, &canonical)?)?
         } else {
             read(&mut self.inner, &canonical)?
         };
         match self.permitted(path, Access::Read) {
             Ok(again) if again == canonical => Ok(bytes),
-            _ => Err(denied(path, "read of a changed path")),
+            _ => Err(changed(path)),
         }
     }
 
@@ -277,53 +313,20 @@ fn reads_real_files<H>() -> bool {
     .contains(&type_name::<H>())
 }
 
+#[cfg(unix)]
 #[inline(never)]
-fn open_permitted(roots: &[PathBuf], canonical: &str) -> io::Result<File> {
+fn open_permitted(rules: &[ReadRule], canonical: &str) -> io::Result<File> {
     let path = Path::new(canonical);
-    let file = super::open_regular_nofollow(path)?;
-    #[cfg(unix)]
-    {
-        // A file that the policy permits alone has no read root.
-        let is_same = roots
-            .iter()
-            .map(PathBuf::as_path)
-            .chain([Path::new("/")])
-            .find_map(|root| Some((root, path.strip_prefix(root).ok()?)))
-            .map_or(Ok(false), |(root, below)| is_file_below(&file, root, below))?;
-        if !is_same {
-            return Err(denied(canonical, "read of a changed path"));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = roots;
-    Ok(file)
+    let rule = rules.iter().find(|rule| rule.permits(path));
+    let folder = rule.and_then(|rule| rule.folder.as_ref());
+    folder
+        .ok_or_else(|| changed(canonical))?
+        .open_file(canonical)
 }
 
-#[cfg(unix)]
-fn is_file_below(file: &File, root: &Path, below: &Path) -> io::Result<bool> {
-    use nix::fcntl::{AtFlags, OFlag, open, openat};
-    use nix::sys::stat::{Mode, fstat, fstatat};
-    // `O_PATH` and `O_SEARCH` open a folder that permits a search but not a
-    // list. `O_RDONLY` also needs the permission to list.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    const SEARCH: OFlag = OFlag::O_PATH;
-    #[cfg(target_vendor = "apple")]
-    const SEARCH: OFlag = OFlag::O_SEARCH;
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-    const SEARCH: OFlag = OFlag::O_RDONLY;
-    // `O_NOFOLLOW` checks only the last part of a path, so the walk opens each
-    // folder in the folder before it.
-    let flags = SEARCH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-    let (Some(folders), Some(name)) = (below.parent(), below.file_name()) else {
-        return Ok(true);
-    };
-    let mut folder = open(root, flags, Mode::empty())?;
-    for part in folders {
-        folder = openat(&folder, part, flags, Mode::empty())?;
-    }
-    let found = fstatat(&folder, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
-    let opened = fstat(file)?;
-    Ok((found.st_dev, found.st_ino) == (opened.st_dev, opened.st_ino))
+#[cfg(not(unix))]
+fn open_permitted(_rules: &[ReadRule], canonical: &str) -> io::Result<File> {
+    super::open_regular_nofollow(Path::new(canonical))
 }
 
 fn read_open_file(file: File, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
@@ -356,15 +359,12 @@ fn open_file_source(file: File, max_bytes: u64) -> io::Result<Box<dyn ByteSource
 #[inline(never)]
 fn permitted_dyn(
     inner: &mut dyn Host,
-    roots: &[PathBuf],
-    files: &[PathBuf],
+    permits: &dyn Fn(&Path) -> bool,
     path: &str,
     access: Access,
 ) -> io::Result<String> {
     resolve(inner, path)
-        .filter(|resolved| {
-            files.contains(resolved) || roots.iter().any(|root| resolved.starts_with(root))
-        })
+        .filter(|resolved| permits(resolved))
         .and_then(|resolved| resolved.to_str().map(str::to_owned))
         .ok_or_else(|| denied(path, access.name()))
 }
@@ -470,6 +470,10 @@ fn ensure_writable_regular_dyn(inner: &mut dyn Host, path: &str) -> io::Result<(
         }
         Err(error) => Err(error),
     }
+}
+
+fn changed(path: &str) -> io::Error {
+    denied(path, "read of a changed path")
 }
 
 fn denied(subject: &str, what: &str) -> io::Error {
@@ -873,7 +877,7 @@ impl<H: Host> Host for PolicyHost<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{NativeHost, PureHost, ScopedNativeHost};
+    use crate::context::PureHost;
 
     /// A new empty directory for one test, in canonical form.
     fn scratch(name: &str) -> PathBuf {
