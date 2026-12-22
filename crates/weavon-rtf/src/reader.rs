@@ -858,58 +858,50 @@ impl Parser<'_> {
                 }
             }
             "line" => self.inline(output, *state, Inline::LineBreak, link),
-            "cell" | "nestcell" => {
-                self.paragraph(output, link)?;
-                let depth = if name == "cell" {
-                    1
-                } else {
-                    state.para.table.max(2)
-                };
-                if depth > self.budget.depth {
-                    return Err(crate::BoxError::from(crate::app_err(
-                        "RTF tables are nested too deeply.",
-                    )));
-                }
-                output.flow.cell(depth, &mut self.budget)?;
-            }
-            "row" | "nestrow" => {
-                if state.para.table > 0 {
+            "cell" | "nestcell" | "row" | "nestrow" => {
+                let cell = name.ends_with("cell");
+                if cell || state.para.table > 0 {
                     self.paragraph(output, link)?;
                 }
-                let depth = if name == "row" {
-                    1
-                } else {
+                let depth = if name.starts_with("nest") {
                     state.para.table.max(2)
+                } else {
+                    1
                 };
                 if depth > self.budget.depth {
                     return Err(crate::BoxError::from(crate::app_err(
                         "RTF tables are nested too deeply.",
                     )));
                 }
-                output.flow.row(depth, &mut self.budget)?;
+                if cell {
+                    output.flow.cell(depth, &mut self.budget)?;
+                } else {
+                    output.flow.row(depth, &mut self.budget)?;
+                }
             }
             "tab" => self.text(output, *state, "\t", link),
-            "zwnj" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200c}", link)
+            _ => {
+                let text = weavon_ast::match_name! { name,
+                    "zwnj" => "\u{200c}",
+                    "zwj" => "\u{200d}",
+                    "ltrmark" => "\u{200e}",
+                    "rtlmark" => "\u{200f}",
+                    "emdash" => "—",
+                    "endash" => "–",
+                    "emspace" | "enspace" | "qmspace" => " ",
+                    "lquote" => "‘",
+                    "rquote" => "’",
+                    "ldblquote" => "“",
+                    "rdblquote" => "”",
+                    "bullet" => "•",
+                    _ => return Ok(()),
+                };
+                // Pandoc loses the joiners and the direction marks.
+                let lost = text.starts_with(|ch| ('\u{200c}'..='\u{200f}').contains(&ch));
+                if !lost || self.context.compat_mode().is_native() {
+                    self.text(output, *state, text, link);
+                }
             }
-            "zwj" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200d}", link)
-            }
-            "ltrmark" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200e}", link)
-            }
-            "rtlmark" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200f}", link)
-            }
-            "emdash" => self.text(output, *state, "—", link),
-            "endash" => self.text(output, *state, "–", link),
-            "emspace" | "enspace" | "qmspace" => self.text(output, *state, " ", link),
-            "lquote" => self.text(output, *state, "‘", link),
-            "rquote" => self.text(output, *state, "’", link),
-            "ldblquote" => self.text(output, *state, "“", link),
-            "rdblquote" => self.text(output, *state, "”", link),
-            "bullet" => self.text(output, *state, "•", link),
-            _ => {}
         }
         Ok(())
     }
