@@ -28,6 +28,7 @@ mod cff;
 mod collection;
 mod color;
 mod embedding;
+mod emoji;
 mod error;
 mod face;
 mod facedata;

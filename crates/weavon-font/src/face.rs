@@ -180,6 +180,7 @@ pub(crate) mod tag {
     pub(crate) const NAME: [u8; 4] = *b"name";
     pub(crate) const CFF: [u8; 4] = *b"CFF ";
     pub(crate) const CFF2: [u8; 4] = *b"CFF2";
+    pub(crate) const MORX: [u8; 4] = *b"morx";
     pub(crate) const SBIX: [u8; 4] = *b"sbix";
     pub(crate) const CBDT: [u8; 4] = *b"CBDT";
     pub(crate) const CBLC: [u8; 4] = *b"CBLC";
