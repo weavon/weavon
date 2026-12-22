@@ -329,6 +329,28 @@ fn xlsx_to_pdf_gives_each_row_of_a_table_the_same_columns() {
 }
 
 #[test]
+fn xlsx_to_pdf_tags_only_the_part_of_a_page_that_has_cells() {
+    let tags = |sheet| {
+        let (pdf, _) = sheet_pdf(sheet);
+        let body = text(&pdf);
+        ["TR", "TH", "TD"].map(|tag| body.matches(&format!("/S /{tag}")).count())
+    };
+    assert_eq!(tags(last_cell_of_the_grid()), [1, 0, 1]);
+    let sheet = || sheet_of(["B2", "D3"].map(str::to_owned).into_iter());
+    assert_eq!(tags(sheet()), [2, 0, 6]);
+    let mut area = sheet();
+    area.print_areas = vec![CellRange::new(at("A1"), at("E4"))];
+    assert_eq!(tags(area), [4, 0, 20], "a print area has all its cells");
+
+    let cells = ["A1", "C1", "Z1", "B200"].map(str::to_owned);
+    let mut titles = sheet_of(cells.into_iter());
+    titles.title_rows = Some(Span::new(at("A1").row, at("A1").row));
+    let [rows, headers, _] = tags(titles);
+    assert_eq!(rows, 3, "the title row of two tables, and the last row");
+    assert_eq!(headers, (10 + 6) + 10, "each column of the printed pages");
+}
+
+#[test]
 fn xlsx_to_pdf_gives_generated_sheets_regular_tables() {
     let mut state = 1_u32;
     let mut pick = |values: u32| {
@@ -513,7 +535,7 @@ fn a_slide_deck_becomes_one_tagged_page_for_each_shown_slide() {
     assert!(body.contains("/ShadingType 2") && body.contains("/ShadingType 3"));
     assert!(body.contains("/URI (https://weavon.org)"));
     for (tag, count) in [("H1", 3), ("Table", 1), ("TH", 3), ("TD", 9)] {
-        let found = body.matches(&format!("/S /{tag} ")).count();
+        let found = body.matches(&format!("/S /{tag}")).count();
         assert_eq!(found, count, "{tag}");
     }
     let pages = content_streams(&pdf);
