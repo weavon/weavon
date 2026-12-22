@@ -4,13 +4,15 @@ use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
-use super::{BoxLayout, GROUP_PAD, compute_layout, group_title_extent};
+use super::{BoxLayout, GROUP_PAD, Rect, compute_layout, group_title_extent};
 
 struct Laid {
     group: usize,
     size: (f64, f64),
     members_from_center: Vec<(usize, (f64, f64))>,
     bends_from_center: Vec<(usize, Vec<(f64, f64)>)>,
+    /// The boxes of the group and of the groups in it.
+    boxes_from_center: Vec<(usize, Rect)>,
 }
 
 pub(super) struct Collapsed {
@@ -47,6 +49,20 @@ impl Collapsed {
         Ok(centers)
     }
 
+    /// Puts the box of each laid group into `group_boxes`.
+    pub(super) fn place_groups(&self, items: &[(f64, f64)], group_boxes: &mut [Option<Rect>]) {
+        for (block, center) in self
+            .blocks
+            .iter()
+            .zip(&items[self.sizes.len() - self.blocks.len()..])
+        {
+            for &(group, (x0, y0, x1, y1)) in &block.boxes_from_center {
+                group_boxes[group] =
+                    Some((center.0 + x0, center.1 + y0, center.0 + x1, center.1 + y1));
+            }
+        }
+    }
+
     pub(super) fn place_edges(
         &self,
         items: &[(f64, f64)],
@@ -75,25 +91,26 @@ impl Collapsed {
 
     pub(super) fn outer_groups(&self, groups: &[Group], budget: &Budget) -> StrResult<Vec<Group>> {
         let mut result = Vec::with_capacity(groups.len());
-        for group in groups {
+        for (index, group) in groups.iter().enumerate() {
             budget.step()?;
-            let mut members = Vec::with_capacity(group.members.len());
-            for &member in &group.members {
+            let laid = self
+                .blocks
+                .iter()
+                .flat_map(|block| &block.boxes_from_center)
+                .any(|&(group, _)| group == index);
+            let members = if laid { &[][..] } else { &group.members };
+            let mut mapped = Vec::with_capacity(members.len());
+            for &member in members {
                 budget.step()?;
                 if let Some(&item) = self.item_of.get(member) {
-                    members.push(item);
+                    mapped.push(item);
                 }
             }
-            members.sort_cold();
-            members.dedup();
-            if let [item] = members[..]
-                && item >= self.sizes.len() - self.blocks.len()
-            {
-                members.clear();
-            }
+            mapped.sort_cold();
+            mapped.dedup();
             result.push(Group {
                 title: group.title.clone(),
-                members,
+                members: mapped,
                 depth: group.depth,
             });
         }
@@ -279,11 +296,12 @@ fn layout_members(
             *slot = Some(local);
         }
     }
+    let depth = groups[group].depth;
     let mut local_groups: Vec<Group> = Vec::new();
     let mut group_of: Vec<Option<usize>> = vec![None; groups.len()];
     'group: for (index, inner) in groups.iter().enumerate() {
         budget.step()?;
-        if index == group || inner.members.is_empty() {
+        if inner.depth <= depth || inner.members.is_empty() {
             continue;
         }
         let mut mapped = Vec::new();
@@ -358,11 +376,20 @@ fn layout_members(
         }
         bends_from_center.push((edge, middle));
     }
+    let half = (size.0 / 2.0, size.1 / 2.0);
+    let mut boxes_from_center = vec![(group, (-half.0, -half.1, half.0, half.1))];
+    for (index, local) in group_of.iter().enumerate() {
+        if let Some((x0, y0, x1, y1)) = local.and_then(|local| inner.group_boxes[local]) {
+            let (start, end) = (offset((x0, y0)), offset((x1, y1)));
+            boxes_from_center.push((index, (start.0, start.1, end.0, end.1)));
+        }
+    }
     Ok(Laid {
         group,
         size,
         members_from_center,
         bends_from_center,
+        boxes_from_center,
     })
 }
 

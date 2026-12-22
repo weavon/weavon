@@ -3,10 +3,11 @@
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, Endpoint, compute_layout, rect_boundary, self_loop_points,
+    BoxLayout, Direction, EdgeLabel, End, Endpoint, Shape, compute_layout,
+    node_boxes as place_boxes, route,
 };
 use crate::diagrams::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Paint, Stroke, Svg, label_lines, label_size, text_width,
 };
 
 const COMP_HEADER_H: f64 = 28.0;
@@ -341,35 +342,31 @@ pub(super) fn draw_scope(
     }
 
     // Draw transitions in this scope.
-    for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
+    let pairs: Vec<(Endpoint, Endpoint)> = scope
+        .edges
+        .iter()
+        .map(|edge| (Endpoint::Node(edge.from), Endpoint::Node(edge.to)))
+        .collect();
+    let boxes = place_boxes(&sl.layout.node_center, &sl.sizes);
+    let routes = route(
+        scope.direction,
+        &pairs,
+        &sl.layout.edge_middle,
+        |end| state_end(scope, sl, end.node()?),
+        |index| scope.edges.get(index)?.label.as_deref(),
+        &boxes,
+        budget,
+    )?;
+    for (edge, points) in scope.edges.iter().zip(routes) {
         budget.step()?;
-        let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
-            sl.layout.node_center.get(edge.from),
-            sl.layout.node_center.get(edge.to),
-            sl.sizes.get(edge.from),
-            sl.sizes.get(edge.to),
-            scope.nodes.get(edge.from),
-            scope.nodes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let from_center = shift(fc);
-        let to_center = shift(tc);
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, fs)
-        } else {
-            let middle: Vec<(f64, f64)> = edge_mid.iter().map(|&p| shift(p)).collect();
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = state_boundary(fn_node, fs, from_center, first_toward);
-            let end = state_boundary(tn_node, ts, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, Stroke::Solid, None, Some(Marker::Arrow));
+        let points: Vec<(f64, f64)> = points.into_iter().map(shift).collect();
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            Stroke::Solid,
+            None,
+            Some(Marker::Arrow),
+        );
         if let Some(label) = &edge.label {
             edge_labels.push((points, label.clone()));
         }
@@ -423,25 +420,15 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
     }
 }
 
-fn state_boundary(
-    node: &NodeKind,
-    size: (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let radius = match node {
-        NodeKind::Start => Some(START_R),
-        NodeKind::End => Some(END_OUTER_R),
-        _ => None,
+/// The outline that a transition meets at a state.
+fn state_end(scope: &StateScope, sl: &ScopeLayout, index: usize) -> Option<End> {
+    let (shape, inset) = match scope.nodes.get(index)? {
+        NodeKind::Start | NodeKind::End => (Shape::Circle, 2.0),
+        NodeKind::Choice => (Shape::Diamond, 0.0),
+        NodeKind::ForkJoin => (Shape::Box, 2.0),
+        NodeKind::Simple { .. } | NodeKind::Composite { .. } => (Shape::Box, 0.0),
     };
-    if let Some(r) = radius {
-        let dx = toward.0 - center.0;
-        let dy = toward.1 - center.1;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1e-9 {
-            return center;
-        }
-        return (center.0 + dx * r / dist, center.1 + dy * r / dist);
-    }
-    rect_boundary(size, center, toward)
+    let mut end = sl.layout.node_end(index, &sl.sizes, shape)?;
+    end.size = (end.size.0 - inset * 2.0, end.size.1 - inset * 2.0);
+    Some(end)
 }

@@ -27,6 +27,8 @@ const TITLE_FONT: f64 = 16.0;
 /// The distance from the top of the content to the middle of a diagram
 /// title, in pixels.
 const TITLE_GAP: f64 = 12.0;
+/// The size of a round corner of a line, in pixels.
+const CORNER: f64 = 10.0;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint<'a> {
@@ -471,43 +473,60 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
+        self.bent_line(points, 0.0, paint, stroke, (start, end));
+    }
+
+    /// Adds an open polyline with a round corner at each bend.
+    pub(crate) fn polyline_rounded(
+        &mut self,
+        points: &[(f64, f64)],
+        paint: Paint<'_>,
+        stroke: Stroke,
+        start: Option<Marker>,
+        end: Option<Marker>,
+    ) {
+        self.bent_line(points, CORNER, paint, stroke, (start, end));
+    }
+
+    fn bent_line(
+        &mut self,
+        points: &[(f64, f64)],
+        corner: f64,
+        paint: Paint<'_>,
+        stroke: Stroke,
+        ends: (Option<Marker>, Option<Marker>),
+    ) {
         if points.len() < 2 {
             return;
         }
         for &(x, y) in points {
             self.include(x, y);
         }
-        self.body.push_str("<path d=\"");
-        for (index, &(x, y)) in points.iter().enumerate() {
-            if index > 0 {
-                self.body.push(' ');
-            }
-            self.body.push(if index == 0 { 'M' } else { 'L' });
-            push_num(&mut self.body, x);
-            self.body.push(' ');
-            push_num(&mut self.body, y);
-        }
-        self.body.push_str("\" fill=\"none\"");
+        let mut data = String::new();
+        push_polyline(&mut data, points, corner);
+        self.open_path(&data, paint, stroke, ends);
+    }
+
+    /// Adds an open path with optional markers at the start and the end.
+    /// The caller adds the box of the path.
+    fn open_path(
+        &mut self,
+        data: &str,
+        paint: Paint<'_>,
+        stroke: Stroke,
+        (start, end): (Option<Marker>, Option<Marker>),
+    ) {
+        push_parts(&mut self.body, &["<path d=\"", data, "\" fill=\"none\""]);
         paint.push(&mut self.body, self.theme.ink);
-        match stroke {
-            Stroke::Solid => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"1.5\"");
-                }
-            }
-            Stroke::Dashed => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"1.5\"");
-                }
-                if paint.dasharray.is_none() {
-                    self.body.push_str(" stroke-dasharray=\"5 4\"");
-                }
-            }
-            Stroke::Thick => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"3\"");
-                }
-            }
+        if paint.stroke_width.is_none() {
+            self.body.push_str(if stroke == Stroke::Thick {
+                " stroke-width=\"3\""
+            } else {
+                " stroke-width=\"1.5\""
+            });
+        }
+        if stroke == Stroke::Dashed && paint.dasharray.is_none() {
+            self.body.push_str(" stroke-dasharray=\"5 4\"");
         }
         for (marker, attribute) in [(start, "marker-start"), (end, "marker-end")] {
             if let Some(marker) = marker {
@@ -887,6 +906,45 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
         ),
     }
     out
+}
+
+/// Appends a path command with its points, for example `M1 2` or `Q1 2 3 4`.
+pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)]) {
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push(command);
+    for (index, &(x, y)) in points.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        push_num(out, x);
+        out.push(' ');
+        push_num(out, y);
+    }
+}
+
+/// Appends a polyline whose bends are curves of the size `corner`.
+fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
+    for (index, &point) in points.iter().enumerate() {
+        let neighbours = index
+            .checked_sub(1)
+            .map(|i| points[i])
+            .zip(points.get(index + 1));
+        match neighbours.filter(|_| corner > 0.0) {
+            Some((before, &after)) => {
+                let toward = |other: (f64, f64)| {
+                    let (dx, dy) = (other.0 - point.0, other.1 - point.1);
+                    let length = dx.hypot(dy).max(1e-9);
+                    let part = (corner / length).min(0.5);
+                    (point.0 + dx * part, point.1 + dy * part)
+                };
+                push_command(out, 'L', &[toward(before)]);
+                push_command(out, 'Q', &[point, toward(after)]);
+            }
+            None => push_command(out, if index == 0 { 'M' } else { 'L' }, &[point]),
+        }
+    }
 }
 
 fn push_point_list(out: &mut String, points: &[(f64, f64)]) {

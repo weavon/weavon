@@ -1703,12 +1703,16 @@ pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
-        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
-            .split(['M', 'L', ' '])
+        // A round corner is `L start Q corner end`. All its points are on the
+        // bent line, so each command gives its points.
+        let points: Vec<(f64, f64)> = part[..part.find('"').unwrap_or(0)]
+            .split(['M', 'L', 'Q', ' '])
             .filter(|token| !token.is_empty())
             .map(|token| token.parse().unwrap())
+            .collect::<Vec<f64>>()
+            .chunks(2)
+            .map(|p| (p[0], p[1]))
             .collect();
-        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
         segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
     }
     segments

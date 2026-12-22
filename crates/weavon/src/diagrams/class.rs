@@ -12,13 +12,13 @@ use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label,
-    node_boxes, one_line, place_edge_labels, rect_boundary, self_loop_points,
+    Direction, Endpoint, Group, Limits, MAX_GROUPS, Shape, check_label, compute_layout,
+    draw_edge_label, node_boxes, one_line, place_edge_labels, route,
 };
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
 use super::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Paint, Stroke, Svg, label_lines, label_size, text_width,
 };
 use super::theme::Theme;
 
@@ -675,6 +675,8 @@ fn measure_note(text: &str) -> ClassMetrics {
     }
 }
 
+const END_LABEL_FONT: f64 = 11.0;
+
 /// Draws a relationship cardinality near the start or end of an edge.
 fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_start: bool) {
     let theme = svg.theme();
@@ -700,9 +702,21 @@ fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_sta
     }
     let (ux, uy) = (dx / length, dy / length);
     let step = 14.0_f64.min(length / 2.0);
-    let x = origin.0 + ux * step - uy * 8.0;
-    let y = origin.1 + uy * step + ux * 8.0;
-    svg.text_styled(x, y, label, Anchor::Middle, 11.0, theme.ink, false, false);
+    // The text is beside the line, also when it is wide.
+    let half = text_width(label) * (END_LABEL_FONT / FONT_SIZE) / 2.0;
+    let away = 4.0 + half * uy.abs() + END_LABEL_FONT / 2.0 * ux.abs();
+    let x = origin.0 + ux * step - uy * away;
+    let y = origin.1 + uy * step + ux * away;
+    svg.text_styled(
+        x,
+        y,
+        label,
+        Anchor::Middle,
+        END_LABEL_FONT,
+        theme.ink,
+        false,
+        false,
+    );
 }
 
 fn layout_and_draw(
@@ -781,30 +795,25 @@ fn layout_and_draw(
 
     // Relationships.
     let mut labels = Vec::new();
-    for (edge, middle) in diagram.edges.iter().zip(&layout.edge_middle) {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    let routes = route(
+        diagram.direction,
+        &layout_pairs,
+        &layout.edge_middle,
+        |end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        |index| diagram.edges.get(index)?.label.as_deref(),
+        &boxes,
+        budget,
+    )?;
+    for (edge, points) in diagram.edges.iter().zip(routes) {
         budget.step()?;
-        let (Some(&from_center), Some(&to_center), Some(&from_size), Some(&to_size)) = (
-            layout.node_center.get(edge.from),
-            layout.node_center.get(edge.to),
-            sizes.get(edge.from),
-            sizes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, edge.stroke, edge.start_marker, edge.end_marker);
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            edge.stroke,
+            edge.start_marker,
+            edge.end_marker,
+        );
         if let Some(label) = &edge.start_label {
             draw_endpoint_label(&mut svg, &points, label, true);
         }
@@ -837,7 +846,6 @@ fn layout_and_draw(
         budget,
     )?;
 
-    let boxes = node_boxes(&layout.node_center, &sizes);
     let placed = place_edge_labels(labels, &boxes, budget);
     budget.check()?;
     for ((x, y), label) in placed {
