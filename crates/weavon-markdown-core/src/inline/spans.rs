@@ -365,7 +365,7 @@ impl<'s> Inl<'_, 's> {
                 self.find(Find::Char('@'), open + 1)
                     .is_some_and(|at| at < close)
             }
-            // Oracle: `![@a][b]` has a citation after the `!`, `[@a][b]` has none.
+            // Oracle: `[@a]` is a citation group in `![@a][b]`, but not in `[@a][b]`.
             && (after == Some(b'[') && self.prev() == Some('!') && !self.escaped(self.i - 1)
                 || !self.bracket_continues(close))
             && let Some(group) = self.cite_group(open, close, false)

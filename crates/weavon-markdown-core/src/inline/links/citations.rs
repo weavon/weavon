@@ -1,8 +1,6 @@
 use super::*;
 use weavon_core::shared::IntoText;
 
-/// Returns the citation key without braces at the start of `s` (which starts
-/// with `@`) and the byte length used.
 fn bare_key(s: &str) -> Option<(Text, usize)> {
     let rest = s.strip_prefix('@')?;
     let bytes = rest.as_bytes();
@@ -87,7 +85,6 @@ fn cite_key_unicode(rest: &str) -> Option<(Text, usize)> {
     Some((rest.get(..len)?.into_text(), len + 1))
 }
 
-/// The number of bytes that a key with braces inside its braces can use.
 const NESTED_KEY_WINDOW: usize = 1024;
 
 /// Returns the length of a braced key up to its closing brace, where `s` is
@@ -105,15 +102,13 @@ fn braced_key_len(s: &str) -> Option<usize> {
     None
 }
 
-/// The citations of one pair of brackets.
 pub struct CiteGroup {
-    /// The text before the first `;` when it has no key: the locator of the
-    /// author-in-text citation before the brackets.
+    /// The text before the first `;` when that text has no key. It is the
+    /// locator of the author-in-text citation before the brackets.
     pub locator: Option<Vec<Inline>>,
     pub cites: Vec<Citation>,
 }
 
-/// What ends one part of a citation group.
 enum PartEnd {
     Key(CitationMode, Text),
     Separator,
@@ -128,7 +123,6 @@ impl Inl<'_, '_> {
         self.p.note_number
     }
 
-    /// Returns the citation key of the `@` at `at`, and the position after it.
     pub fn cite_key(&mut self, at: usize) -> Option<(Text, usize)> {
         if self.s.byte(at + 1) == Some(b'{') {
             let open = at + 2;
@@ -158,26 +152,24 @@ impl Inl<'_, '_> {
         Some((key, at + len))
     }
 
-    /// Parses the brackets `open..=close` as citations, or returns `None` and
-    /// leaves no trace. With `after_key`, the brackets follow an
-    /// author-in-text citation: they can start with its locator, and they
-    /// belong to its note.
+    /// With `after_key`, the brackets follow an author-in-text citation. They
+    /// can start with its locator, and they belong to its note.
     pub fn cite_group(&mut self, open: usize, close: usize, after_key: bool) -> Option<CiteGroup> {
         let miss = (open, after_key);
         let len = close - open;
-        if len > self.p.cite_budget || self.ix.tables.borrow().cite_misses.contains(&miss) {
+        if len > self.p.failed_cite_budget || self.ix.tables.borrow().cite_misses.contains(&miss) {
             return None;
         }
-        self.p.cite_budget -= len;
-        let trace = self.p.trace();
+        self.p.failed_cite_budget -= len;
+        let checkpoint = self.p.checkpoint();
         let spans = self.p.inline_sink.as_ref().map(|sink| sink.entries.len());
         let note = if after_key {
             self.p.note_number
         } else {
             self.cite_note_num()
         };
-        // The window holds the closing bracket: an emphasis opener that
-        // finds no closer takes the bracket, and the text is no citation.
+        // The window holds the closing bracket. An emphasis opener that finds
+        // no closer takes the bracket, and the text is no citation.
         let window = self.window(open + 1..close + 1);
         let ix = self.shared_index();
         let mut inner = Inl::new(&mut *self.p, window, ix, self.in_link, self.depth);
@@ -188,7 +180,7 @@ impl Inl<'_, '_> {
             sink.entries.truncate(len);
         }
         // After a locator, a bracket that can continue is no citation.
-        if self.p.trace().emphasis_failures != trace.emphasis_failures
+        if self.p.checkpoint().emphasis_failures != checkpoint.emphasis_failures
             || group.as_ref().is_some_and(|group| group.locator.is_some())
                 && (self.s.byte(open + 1) == Some(b'^')
                     || matches!(self.s.byte(close + 1), Some(b'(' | b'[' | b'{')))
@@ -196,10 +188,10 @@ impl Inl<'_, '_> {
             group = None;
         }
         if group.is_none() {
-            self.p.restore(trace);
+            self.p.restore(checkpoint);
             self.ix.tables.borrow_mut().cite_misses.insert(miss);
         } else {
-            self.p.cite_budget += len;
+            self.p.failed_cite_budget += len;
         }
         group
     }
@@ -244,8 +236,6 @@ impl Inl<'_, '_> {
         Some(CiteGroup { locator, cites })
     }
 
-    /// Reads inlines up to the next `;`, up to the bracket at `close` or, with
-    /// `keys`, up to the next citation key.
     fn cite_part(&mut self, close: usize, keys: bool) -> Option<(Vec<Inline>, PartEnd)> {
         let mut out = Vec::new();
         loop {
@@ -264,8 +254,8 @@ impl Inl<'_, '_> {
                     if self.s.byte(at) == Some(b'@')
                         && let Some((key, end)) = self.cite_key(at)
                     {
-                        // Oracle: `[[x]@a]` is no citation, `[[x](u)@a]` and
-                        // `[\]@a]` are.
+                        // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`
+                        // and `[\]@a]` are.
                         if self.prev() == Some(']')
                             && !self.escaped(start - 1)
                             && matches!(out.last(), Some(Inline::Str(_)))
@@ -294,7 +284,6 @@ impl Inl<'_, '_> {
         }
     }
 
-    /// Finishes the text after a key. White space before it gives one space.
     fn suffix(&mut self, spaced: bool, text: Vec<Inline>) -> Vec<Inline> {
         // A trailing abbreviation keeps its space as a no-break space.
         let mut out = trim_inlines(self.p.finish_inlines(text, Window::Content, true, true));
@@ -304,7 +293,6 @@ impl Inl<'_, '_> {
         out
     }
 
-    /// Moves over white space and tells whether there was any.
     fn skip_white_space(&mut self) -> bool {
         let start = self.i;
         while matches!(self.cur_byte(), Some(b' ' | b'\t' | b'\n')) {

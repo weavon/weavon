@@ -348,7 +348,6 @@ def meta_cases():
                 fields.sort()
                 case_id = f"season-{month or 'none'}-{season}-{day or 'none'}"
                 cases.append((case_id, native_doc("MetaList [" + ref(("id", S("a")), ("issued", ref(*fields))) + "]")))
-    # `date-parts` with the other fields of a date, and parts with a fraction.
     parts = lambda *texts: ("date-parts", "MetaList [MetaList [" + ",".join(map(S, texts)) + "]]")
     forms = {
         "year": [parts("2001", "2"), ("year", S("1999"))],

@@ -202,13 +202,12 @@ fn markup(bytes: &[u8], open_dtd_markup: bool) -> Result<(Kind, usize, usize, us
             }
             let body = bytes.get(9..).unwrap_or_default();
             let end = if open_dtd_markup {
-                // After one comment with no end, no later comment has an end.
-                let mut comments_end = true;
+                let mut later_comment_can_end = true;
                 doctype_end(body, |markup| {
-                    if comments_end && markup.starts_with(b"<!--") {
+                    if later_comment_can_end && markup.starts_with(b"<!--") {
                         let len = comment_len(markup);
-                        comments_end = len.is_some();
-                        if comments_end {
+                        later_comment_can_end = len.is_some();
+                        if later_comment_can_end {
                             return len;
                         }
                     }

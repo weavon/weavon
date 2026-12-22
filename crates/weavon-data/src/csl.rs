@@ -324,16 +324,15 @@ mod tests {
         // English and French give single ordinal numbers their own suffixes.
         let mut inventory = term_names("en-US");
         inventory.retain(|name| !name.starts_with("ordinal-"));
-        let mut full = 0;
-        for &tag in locale_tags() {
-            let missing: Vec<_> = inventory.difference(&term_names(tag)).copied().collect();
-            if missing.is_empty() {
-                full += 1;
-            } else {
-                assert!(!EXTENDED, "{tag}: {missing:?}");
-            }
-        }
-        assert_eq!(full, if EXTENDED { 60 } else { 7 });
+        let partial: Vec<_> = locale_tags()
+            .iter()
+            .filter_map(|tag| {
+                let missing: Vec<_> = inventory.difference(&term_names(tag)).copied().collect();
+                (!missing.is_empty()).then_some((tag, missing))
+            })
+            .collect();
+        let expected = if EXTENDED { 0 } else { 53 };
+        assert_eq!(partial.len(), expected, "{partial:?}");
     }
 
     #[test]

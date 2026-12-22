@@ -289,7 +289,6 @@ impl Parser {
         self.finish_inlines(out, kind, needs_join, maybe_abbrev)
     }
 
-    /// Joins and trims the inlines of a window of the kind `kind`.
     pub(super) fn finish_inlines(
         &mut self,
         mut out: Vec<Inline>,

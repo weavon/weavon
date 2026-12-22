@@ -495,8 +495,6 @@ impl Inl<'_, '_> {
 }
 
 impl<'s> Inl<'_, 's> {
-    /// Reads the `(url "title")` after the bracket at `close`, and returns the
-    /// destination, the title and the position after the parenthesis.
     fn link_target(&mut self, close: usize) -> Option<(LinkDestination<'s>, Text, usize)> {
         if self.s.byte(close + 2) != Some(b'<') && self.paren_close(close + 1).is_none() {
             return None;
