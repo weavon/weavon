@@ -16,8 +16,8 @@ use weavon_font::{LineBreakStrictness, WordBreak};
 use super::cjk::{
     self, BoundarySide, CjkClass, CjkGlueKind, PunctMetrics, TextAutospace, TextSpacingTrim,
 };
+use super::graphics::fit;
 use super::hyphen::{self, HyphenLang, Hyphens};
-use super::image::fit;
 use super::layout::{
     Align, Checkbox, Line, Piece, RubyPiece, Seg, SegBox, SegImage, StyleId, Typeset,
     grapheme_clusters, is_rtl, wrap_with_soft_hyphens,

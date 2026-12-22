@@ -20,16 +20,11 @@ pub(in super::super) struct Settings {
     pub(in super::super) color: Rgb,
     /// The deepest heading level that starts a new page, or 0.
     pub(in super::super) heading_break: usize,
-    pub(in super::super) fallback: PdfFallbackMode,
+    /// Compile raw LaTeX that the layout cannot typeset with
+    /// [`Graphics::fragment`].
+    pub(in super::super) compile_fragments: bool,
     /// The `\newcommand` macros for math.
     pub(in super::super) macros: Macros,
-    /// The LaTeX header includes, for fragments.
-    pub(in super::super) preamble: String,
-    /// PDF/A is active, so the images must fit the sRGB output intent.
-    pub(in super::super) pdfa: bool,
-    /// The image limit in MiB from `-V pdf-max-image-mib`, if the caller
-    /// gives one.
-    pub(in super::super) image_mib: Option<u64>,
     /// Horizontal alignment of body paragraphs.
     pub(in super::super) text_align: Align,
     /// Explicit document base direction (`dir: rtl` / `dir: ltr` or CSS `direction`).

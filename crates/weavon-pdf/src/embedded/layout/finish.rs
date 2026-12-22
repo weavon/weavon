@@ -500,58 +500,6 @@ impl<'d> Layout<'d, '_> {
             }
             pages.push(content);
         }
-        let mut images = self.images.take_images();
-        for image in &mut images {
-            if let Some(Form::Svg {
-                data,
-                limits,
-                source,
-            }) = &image.form
-            {
-                self.ctx.check_deadline()?;
-                let mut ops = String::new();
-                let budget = self.output_limit.saturating_sub(total_bytes);
-                let mut text = SvgText {
-                    fonts: &mut self.ts.fonts,
-                    pattern: false,
-                };
-                let emitted = parse_svg(data, limits).ok().and_then(|(scene, _)| {
-                    emit_pdf_with_resources(&scene, &mut ops, Some(&mut text), budget)
-                        .ok()
-                        .map(|resources| (scene.width, scene.height, resources))
-                });
-                if emitted.is_some() && text.pattern {
-                    self.ctx.emit_diagnostic(pattern_text_warning(source));
-                }
-                let (width, height, resources) = match emitted {
-                    Some(emitted) => emitted,
-                    None => {
-                        total_bytes += budget.min(MAX_PDF_OPS_BYTES);
-                        self.ctx.emit_diagnostic(
-                            Diagnostic::warning(
-                                "W_PDF_IMAGE_FALLBACK",
-                                cat3("The SVG image ", source, " exceeds the PDF content stream limit. The PDF shows a placeholder."),
-                            )
-                            .with_help("Simplify the SVG image, or convert it to PNG."),
-                        );
-                        ops.push_str("q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q\n");
-                        (1.0, 1.0, PdfResources::default())
-                    }
-                };
-                total_bytes = resources
-                    .patterns
-                    .iter()
-                    .fold(total_bytes.saturating_add(ops.len()), |total, p| {
-                        total.saturating_add(p.content.len())
-                    });
-                image.form = Some(Form::Vector {
-                    ops,
-                    width,
-                    height,
-                    resources,
-                });
-            }
-        }
         let page_sizes: Vec<(f64, f64)> = (0..count)
             .map(|i| {
                 let g = self.page_geom(i);
@@ -615,7 +563,6 @@ impl<'d> Layout<'d, '_> {
             annots,
             outlines: self.outlines,
             named_dests,
-            images,
             tree: self.tags.finish(count),
             fonts: self.ts.fonts,
         })

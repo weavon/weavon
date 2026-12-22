@@ -431,7 +431,7 @@ impl<'d> Layout<'d, '_> {
             Tex::Package { name, .. } => !latex_boundary::is_supported_package(name),
             _ => false,
         });
-        if unsupported && self.s.fallback == PdfFallbackMode::Fragment {
+        if unsupported && self.s.compile_fragments {
             return Ok((lh, false));
         }
         let mut pieces = Vec::new();

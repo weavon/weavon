@@ -4,7 +4,7 @@ use super::*;
 /// Measures text at `size`, using BiDi-aware shaping when RTL is present and
 /// replacing Unicode ballot boxes (`☐`, `☑`, `☒`) with their vector checkbox
 /// advance widths.
-pub(super) fn measure_text_with_checkboxes_dir(
+pub(in super::super) fn measure_text_with_checkboxes_dir(
     fonts: &mut Fonts,
     text: &str,
     font: Font,
@@ -76,7 +76,7 @@ pub(super) fn measure_text_with_checkboxes(
     clippy::too_many_arguments,
     reason = "one text-with-checkboxes draw needs each value"
 )]
-pub(super) fn draw_text_with_checkboxes(
+pub(in super::super) fn draw_text_with_checkboxes(
     fonts: &mut Fonts,
     out: &mut DisplayList,
     text: &str,

@@ -9,7 +9,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         settings: &'c Settings,
         context: &'c mut Context,
         fonts: Fonts,
-        images: ImageStore,
+        graphics: &'c mut dyn Graphics,
         max_depth: usize,
         output_limit: usize,
         canvas: Canvas,
@@ -48,7 +48,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             output_limit,
             canvas,
             page_top: top0,
-            images,
+            graphics,
             tags: Tagger::default(),
             ts: Typeset {
                 fonts,
@@ -931,13 +931,12 @@ impl<'d> Layout<'d, '_> {
         url: &str,
         style: &RunStyle,
     ) -> Result<Option<ImagePiece>> {
-        let Some(index) = self.images.load(self.ctx, url, alt)? else {
+        let Some(graphic) = self.graphics.image(self.ctx, url, alt)? else {
             return Ok(None);
         };
         let (_, content_w) = self.content_box();
         let content_h = self.top() - self.bottom();
-        let image = self.images.get(index);
-        let natural = image.natural;
+        let natural = graphic.natural;
         let (width, height) = requested_size(attr, natural, (content_w, content_h));
         let align = self.image_align(attr);
         let alt = if self.s.html.is_decorative(attr) {
@@ -946,14 +945,14 @@ impl<'d> Layout<'d, '_> {
             ImageAlt::Text(alt.to_owned())
         };
         Ok(Some(ImagePiece {
-            index,
+            index: graphic.index,
             width,
             height,
             alt,
             style: self.ts.intern(style)?,
             size: style.font_size(),
             align,
-            baseline: image.baseline.map(|b| b * height / natural.1.max(0.01)),
+            baseline: graphic.baseline.map(|b| b * height / natural.1.max(0.01)),
         }))
     }
 

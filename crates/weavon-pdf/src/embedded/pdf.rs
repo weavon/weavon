@@ -253,8 +253,15 @@ impl PdfFile {
 
 /// Writes the pages, the links, the outline, the images, the structure
 /// tree and the metadata as a PDF file.
+///
+/// The XObject names `/Im1`, `/Im2`, ... follow the order of `images`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pages and the images come from different stages"
+)]
 pub(super) fn assemble(
     rendered: &Rendered,
+    images: &[Image],
     info: &DocInfo,
     stamp: &Stamp,
     profile: Profile,
@@ -266,7 +273,7 @@ pub(super) fn assemble(
     check_attachments(profile, attachments, has_attachments, context)?;
 
     let mut file = PdfFile::new(context.limits.max_output_size);
-    let ids = ObjectIds::allocate(&mut file, rendered, attachments, stamps);
+    let ids = ObjectIds::allocate(&mut file, rendered, images, attachments, stamps);
     let ObjectIds {
         catalog,
         pages,
@@ -307,7 +314,7 @@ pub(super) fn assemble(
     }
     file.object(resources, &resource_dict)?;
 
-    for (image, &(id, alpha_id)) in rendered.images.iter().zip(image_ids) {
+    for (image, &(id, alpha_id)) in images.iter().zip(image_ids) {
         context.check_deadline()?;
         match &image.form {
             Some(form) => write_form(&mut file, form, id, resources, font_entries, maps)?,
@@ -484,6 +491,7 @@ impl ObjectIds {
     fn allocate(
         file: &mut PdfFile,
         rendered: &Rendered,
+        images: &[Image],
         attachments: &AssemblyDocs,
         stamps: &PageStamps,
     ) -> Self {
@@ -498,8 +506,7 @@ impl ObjectIds {
         let annot_ids = file.alloc_many(rendered.annots.len());
         let outline_root = (!rendered.outlines.is_empty()).then(|| file.alloc());
         let outline_ids = file.alloc_many(rendered.outlines.len());
-        let image_ids: Vec<(u32, Option<u32>)> = rendered
-            .images
+        let image_ids: Vec<(u32, Option<u32>)> = images
             .iter()
             .map(|image| (file.alloc(), image.alpha.as_ref().map(|_| file.alloc())))
             .collect();

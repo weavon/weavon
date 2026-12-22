@@ -19,6 +19,8 @@ mod css;
 mod display;
 pub(crate) mod font;
 mod font_index;
+mod fragment;
+mod graphics;
 mod html;
 mod hyphen;
 mod image;
@@ -33,6 +35,7 @@ mod page_import;
 mod pdf;
 mod presets;
 mod source;
+mod svg;
 mod system_fonts;
 mod tags;
 
@@ -46,12 +49,13 @@ use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
 
 pub use font_index::system_font_covering;
+pub use fragment::FRAGMENT_ENGINES;
 pub use html::{HtmlCoverage, visit_embedded_html};
-pub use latex_boundary::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
 
 use display::{Artifact, DisplayList, DrawOp, Saved};
 use font::{Font, FontFile, Fonts, Role};
+use image::{Image, ImageLimit, ImageStore};
 use latex_boundary::Macros;
 
 /// Maximum cumulative indirect objects copied across all external prepended/appended PDFs.
@@ -487,13 +491,11 @@ fn render(
     let mut settings = settings(&options, &sheet.page.default)?;
     configure_highlighting(&mut settings, &options, context)?;
     settings.heading_break = preset.map_or(0, PdfPreset::heading_break);
-    settings.fallback = fallback;
-    settings.pdfa = standards
+    settings.compile_fragments = fallback == PdfFallbackMode::Fragment;
+    let pdfa = standards
         .iter()
         .any(|standard| matches!(standard, PdfStandard::A2b | PdfStandard::A2u));
-    settings.image_mib = image_mib;
     settings.macros = preamble.macros.clone();
-    settings.preamble = preamble.source.clone();
     settings.lang = hyphen::HyphenLang::from_bcp47(&info.lang);
     settings.notes_title = translated_notes_title(&info.lang, context);
     settings.notes = layout::note_placement(notes.as_deref(), native, context);
@@ -578,7 +580,10 @@ fn render(
     let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
-    let mut rendered = layout_with_font_retry(doc, &effective_info, &settings, fonts, context)?;
+    let image_limit = ImageLimit::new(image_mib, context.limits.max_output_size);
+    let new_store = || ImageStore::new(pdfa, image_limit, preamble.source.clone());
+    let (mut rendered, images) =
+        layout_with_font_retry(doc, &effective_info, &settings, fonts, &new_store, context)?;
     let total_pages = attached_pages.saturating_add(rendered.pages.len());
     if total_pages > options.max_pages {
         return Err(pdf_err(format!(
@@ -606,6 +611,7 @@ fn render(
     }
     let bytes = pdf::assemble(
         &rendered,
+        &images,
         &effective_info,
         &stamp,
         profile,
@@ -626,6 +632,7 @@ fn render(
         scratch.set_conversion_limits(context.conversion_limits());
         return pdf::assemble(
             &rendered,
+            &images,
             &effective_info,
             &stamp,
             next_profile,
@@ -706,22 +713,31 @@ fn layout_with_font_retry(
     effective_info: &DocInfo,
     settings: &layout::Settings,
     mut fonts: Fonts,
+    new_store: &dyn Fn() -> ImageStore,
     context: &mut Context,
-) -> PdfResult<layout::Rendered> {
+) -> PdfResult<(layout::Rendered, Vec<Image>)> {
     let before_layout = context.diagnostics().len();
     let mut unusable = Vec::new();
-    let rendered = loop {
+    let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let laid_out = loop {
         context.check_deadline()?;
-        let rendered = layout::render(
+        let mut store = new_store();
+        let mut rendered = layout::render(
             doc,
             effective_info,
             settings,
             fonts,
             pdf::PAGE_CANVAS,
+            &mut store,
             context,
         )?;
+        let mut images = store.into_images();
+        let budget = rendered.pages.iter().fold(output_limit, |left, page| {
+            left.saturating_sub(page.byte_len())
+        });
+        svg::write_content_streams(&mut images, &mut rendered.fonts, budget, context)?;
         let Some((face, error)) = pdf::unusable_face(&rendered.fonts) else {
-            break rendered;
+            break (rendered, images);
         };
         context.truncate_diagnostics(before_layout);
         unusable.push(
@@ -739,7 +755,7 @@ fn layout_with_font_retry(
     unusable
         .into_iter()
         .for_each(|diagnostic| context.emit_diagnostic(diagnostic));
-    Ok(rendered)
+    Ok(laid_out)
 }
 
 fn document_stamp(context: &mut Context) -> pdf::Stamp {

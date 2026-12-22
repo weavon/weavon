@@ -284,6 +284,7 @@ impl DisplayList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded::graphics::NoGraphics;
     use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
     use crate::embedded::{Context, DocInfo, EmbeddedPdfOptions, Fonts, css, layout, settings};
     use weavon_ast::{Block, Inline, Pandoc};
@@ -504,6 +505,7 @@ mod tests {
             &settings(&options, &css::PageRule::default())?,
             Fonts::core()?,
             PAGE_CANVAS,
+            &mut NoGraphics,
             &mut context,
         )?;
         Ok(rendered.pages)

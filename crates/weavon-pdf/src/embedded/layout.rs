@@ -26,8 +26,7 @@ use weavon_ast::{
     MathType, MetaValue, QuoteType, Row, Table, Target,
 };
 use weavon_core::shared::{
-    sha256_hex, str_from, str_range, str_to, stringify, stringify_blocks, stringify_meta,
-    text_owned,
+    str_from, str_range, str_to, stringify, stringify_blocks, stringify_meta, text_owned,
 };
 use weavon_core::{CaptionPosition, Context, Diagnostic, NodePath};
 
@@ -40,10 +39,6 @@ use weavon_highlight::{
     Color as HlColor, HighlightError, Registry as HighlightRegistry, SourceLine,
     Style as HighlightStyle, TokenType,
 };
-use weavon_vector::{
-    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfResources, PdfTextEmitter, Stroke as VecStroke,
-    TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
-};
 
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
 use super::css::{
@@ -54,20 +49,15 @@ use super::css::{
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
+use super::graphics::{Graphics, fit, requested_size};
 use super::html::{CellRole, HtmlTables};
 use super::hyphen::{self, HyphenLang, Hyphens};
-use super::image::{Form, Image, ImageLimit, ImageStore, fit, requested_size};
 use super::inline_html::{self, Event, Tag};
 use super::knuth_plass::{self, BreakConfig};
 use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
-use super::page_import;
 use super::parse_points;
-use super::pdf::{
-    PAGE_CANVAS, cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, content_stream, push_num,
-    push_rect, push_u64,
-};
-use super::presets::PdfFallbackMode;
+use super::pdf::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num, push_rect, push_u64};
 use super::source::{BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Mark, StructTree, Tagger};
 use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
@@ -107,9 +97,8 @@ use bidi::{attr_direction, list_blocks_direction, paragraph_base_direction, visu
 use blocks::has_visible_piece;
 #[cfg(test)]
 use checkbox::checkbox_stroke_width;
-use checkbox::{
-    draw_text_with_checkboxes, measure_text_with_checkboxes, measure_text_with_checkboxes_dir,
-};
+use checkbox::measure_text_with_checkboxes;
+pub(super) use checkbox::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
 use code::{
     code_line_number_digits, code_start_from, has_number_lines, hl_color_to_rgb, is_dark_rgb,
     token_run_style,
@@ -128,7 +117,7 @@ pub(super) use line::{
 pub(super) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{SvgText, image_alt, pattern_text_warning, single_image};
+use media::{image_alt, single_image};
 use notes::Footnotes;
 pub(super) use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -211,8 +200,6 @@ pub(super) struct Rendered {
     pub(super) outlines: Vec<Outline>,
     /// Named destinations `(name, page_index, x, y)` sorted by name for `/Names /Dests`.
     pub(super) named_dests: Vec<(String, usize, f64, f64)>,
-    /// The images, in the order of their XObject names `/Im1`, `/Im2`, ...
-    pub(super) images: Vec<Image>,
     pub(super) tree: StructTree,
     /// The fonts with their used glyphs.
     pub(super) fonts: Fonts,
@@ -634,12 +621,11 @@ pub(super) fn render(
     settings: &Settings,
     mut fonts: Fonts,
     canvas: Canvas,
+    graphics: &mut dyn Graphics,
     context: &mut Context,
 ) -> Result<Rendered> {
     let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
     let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
-    let image_limit = ImageLimit::new(settings.image_mib, context.limits.max_output_size);
-    let mut images = ImageStore::new(settings.pdfa, image_limit);
 
     let needs_multi_pass = settings.sheet.has_target_counters()
         || settings.table_of_contents
@@ -650,7 +636,7 @@ pub(super) fn render(
             settings,
             context,
             fonts,
-            images,
+            graphics,
             max_depth,
             output_limit,
             canvas,
@@ -676,7 +662,7 @@ pub(super) fn render(
             settings,
             context,
             fonts,
-            images,
+            graphics,
             max_depth,
             output_limit,
             canvas,
@@ -721,7 +707,6 @@ pub(super) fn render(
         known_page_names = new_page_names;
         fonts = layout.ts.fonts;
         fonts.clear_pass_usage();
-        images = layout.images;
     }
 }
 
@@ -759,7 +744,7 @@ struct Layout<'d, 'c> {
     canvas: Canvas,
     /// The first line position of the current page, inside the open frames.
     page_top: f64,
-    images: ImageStore,
+    graphics: &'c mut dyn Graphics,
     tags: Tagger,
     ts: Typeset,
     formulas: Vec<Formula>,

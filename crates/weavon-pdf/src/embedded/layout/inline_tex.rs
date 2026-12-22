@@ -180,7 +180,7 @@ impl<'d> Layout<'d, '_> {
         }
         let shown: Vec<String> = shown.iter().map(|name| cat2("\\", name)).collect();
         let more = if more { ", ..." } else { "" };
-        let help = if self.s.fallback == PdfFallbackMode::Fragment {
+        let help = if self.s.compile_fragments {
             "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex, to typeset the whole document."
         } else {
             "Use --pdf-fallback=fragment to compile it with an external LaTeX engine, --pdf-fallback=document or --pdf-engine=lualatex to typeset the whole document with one."

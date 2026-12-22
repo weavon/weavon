@@ -359,7 +359,7 @@ impl<'d> Layout<'d, '_> {
             Tex::Package { name, .. } => !latex_boundary::is_supported_package(name),
             _ => false,
         });
-        if unsupported && self.s.fallback == PdfFallbackMode::Fragment {
+        if unsupported && self.s.compile_fragments {
             match self.fragment(text, x, w)? {
                 None => return Ok(()),
                 Some(reason) => self.defer(
@@ -411,7 +411,7 @@ impl<'d> Layout<'d, '_> {
                 }
                 Tex::Package { name, .. } => {
                     if !latex_boundary::is_supported_package(&name) {
-                        let help = if self.s.fallback == PdfFallbackMode::Fragment {
+                        let help = if self.s.compile_fragments {
                             "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex."
                         } else {
                             "Use --pdf-fallback=fragment or an external engine, for example --pdf-engine=lualatex."
@@ -456,51 +456,16 @@ impl<'d> Layout<'d, '_> {
     /// page as a vector figure. Returns the reason when it fails.
     pub(super) fn fragment(&mut self, source: &str, x: f64, w: f64) -> Result<Option<String>> {
         self.ctx.check_deadline()?;
-        let preamble = self.s.preamble.clone();
-        let mut key_bytes = Vec::with_capacity(preamble.len() + 1 + source.len());
-        key_bytes.extend_from_slice(preamble.as_bytes());
-        key_bytes.push(0);
-        key_bytes.extend_from_slice(source.as_bytes());
-        let key = sha256_hex(&key_bytes);
-
-        let (index, natural) = if let Some(cached) = self.images.fragment_cached(&key).cloned() {
-            match cached {
-                Ok(hit) => hit,
-                Err(reason) => return Ok(Some(reason)),
-            }
-        } else {
-            let pdf = match latex_boundary::compile_fragment(self.ctx, &preamble, source) {
-                Ok(pdf) => pdf,
-                Err(reason) => {
-                    self.images.cache_fragment(key, Err(reason.clone()));
-                    return Ok(Some(reason));
-                }
-            };
-            let limit = usize::try_from(self.ctx.limits.max_resource_size).unwrap_or(usize::MAX);
-            let page = match page_import::import_first_page(&pdf, 20_000, limit) {
-                Ok(page) => page,
-                Err(reason) => {
-                    let msg = cat2("the fragment PDF does not import: ", &reason);
-                    self.images.cache_fragment(key, Err(msg.clone()));
-                    return Ok(Some(msg));
-                }
-            };
-            let [x1, y1, x2, y2] = page.bbox;
-            let natural = (x2 - x1, y2 - y1);
-            let Some(index) = self.images.add_form(Form::Page(Box::new(page)), natural) else {
-                let msg = "the document has too many images".to_owned();
-                self.images.cache_fragment(key, Err(msg.clone()));
-                return Ok(Some(msg));
-            };
-            self.images.cache_fragment(key, Ok((index, natural)));
-            (index, natural)
+        let graphic = match self.graphics.fragment(self.ctx, source) {
+            Ok(graphic) => graphic,
+            Err(reason) => return Ok(Some(reason)),
         };
         let style = self.style(self.s.font_size);
         let alt: String = source.trim().chars().take(1000).collect();
         let piece = ImagePiece {
-            index,
-            width: natural.0,
-            height: natural.1,
+            index: graphic.index,
+            width: graphic.natural.0,
+            height: graphic.natural.1,
             alt: ImageAlt::Text(alt),
             style: self.ts.intern(&style)?,
             size: style.font_size(),
