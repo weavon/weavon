@@ -264,10 +264,21 @@ class Layouts:
             lambda: f"\\abovewithdelims{self.delimiter()}{self.delimiter()}{self.size(0, 3)} ",
         )
 
+    def margins(self):
+        """Gives the characters of two fonts a place in the margins."""
+        codes = "".join(
+            f"\\{self.pick('lpcode', 'rpcode')}\\{self.pick('rm', 'it')}`{character}="
+            f"{self.random.randint(-300, 1000)} "
+            for character in "aAbdfghloqstTvwy-.,;:()"
+            if self.chance(70)
+        )
+        return f"{codes}\\pdfprotrudechars={self.pick(1, 2)} "
+
     def program(self):
         lines = [
             "\\input fonts.inc \\input random.inc ",
             f"\\hsize={self.size(60, 200)} \\vsize={self.size(60, 300)} ",
+            self.margins() if self.chance(40) else "",
         ]
         for _ in range(self.random.randint(1, 4)):
             lines.append(self.many(self.parameter, 0, 5))

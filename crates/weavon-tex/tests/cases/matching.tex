@@ -1,0 +1,53 @@
+\input setup.inc
+\def\m#1#2#3{\say{\pdfmatch #3{#1}{#2} \pdflastmatch0/\pdflastmatch1/\pdflastmatch2/\pdflastmatch3/\pdflastmatch11/}}
+\begingroup \catcode`\@=0 \catcode`\<=1 \catcode`\>=2
+@catcode`@|=12 @catcode`@^=12 @catcode`@$=12 @catcode`@#=12 @catcode`@{=12 @catcode`@}=12 @catcode`@\=12
+@m<ab(cd)*ef(gh)(ij)><abefghij><subcount 3 >
+@m<ab(cd)*ef(gh)(ij)><abefghij><>
+@m<x><abc><>
+@m<a|ab|abc><xabcd><>
+@m<(a|ab)(c|bcd)><abcd><>
+@m<(a*)(ab)*(b*)><abb><>
+@m<(a*)*><b><>
+@m<(a*)+><aa><>
+@m<a{2,3}><aaaa><>
+@m<a{2}><aaaa><>
+@m<a{2,}><aaaaa><>
+@m<()><x><>
+@m<[]a]><]><>
+@m<[^]a]><]b><>
+@m<[a-c]+><xxabcz><>
+@m<[[:alpha:]]+><12abC3><>
+@m<[[:digit:][:upper:]]+><ab1C3x><>
+@m<[[:space:]][[:punct:]]><a (><>
+@m<[^[:alnum:]]><ab-><>
+@m<[a-]+><x-a-><>
+@m<[[.a.]b]+><cab><>
+@m<[[=a=]]><ba><>
+@m<^b><ab><>
+@m<b$><ab><>
+@m<^><ab><>
+@m<$><ab><>
+@m<\.><a.b><>
+@m<\(a\)><(a)><>
+@m<\{><{><>
+@m<A><xa><icase >
+@m<[A-C]+><xabc><icase >
+@m<[^a]><A><icase >
+@m<(a|b)*c><ababc><>
+@m<((a)|(b))*><ab><>
+@m<x*><aaxx><>
+@m<(x*)y?><aaxx><>
+@m<(^a)><a><>
+@m<(a$)><a><>
+@m<(a{2}){2}><aaaaa><>
+@m<(foo|foobar)(bar)?><foobar><>
+@m<(((((((((((a)))))))))))><a><>
+@m<(((((((((((a)))))))))))><a><subcount 12 >
+@m<^([^=]*)=(.*)$><name=a value><>
+@endgroup
+\say{\pdfmatch{b(c)}{abcd}\pdfmatch{x}{y}\pdflastmatch0 }
+\say{\pdfmatch subcount -1 {(a)(b)}{xab}\pdflastmatch2 \pdfmatch subcount 0 {(a)(b)}{xab}\pdflastmatch0 }
+\pdfmatch{b(c)}{abcd}{\setbox1\hbox{\pdfmatch{a}{a}}}\say{\pdflastmatch0 }\say{\pdflastmatch -1 }
+\say{\pdfmdfivesum{}, \pdfmdfivesum{abc}, \pdfmdfivesum file{setup.inc}, \pdfmdfivesum file{nofile}}
+\end

@@ -175,6 +175,26 @@ impl Metrics {
         }
     }
 
+    /// Removes the ligatures and the kerns of the font.
+    pub(crate) fn remove_ligatures(&mut self) {
+        for row in self.chars.iter_mut() {
+            if matches!(row.tag, Tag::Program(_)) {
+                row.tag = Tag::None;
+            }
+        }
+        self.boundary = None;
+        self.left_program = None;
+    }
+
+    /// Makes each character wider.
+    pub(crate) fn widen(&mut self, size: Scaled) {
+        // The width 0 belongs to the characters that the font does not have.
+        self.widths
+            .iter_mut()
+            .skip(1)
+            .for_each(|width| *width += size);
+    }
+
     /// Reads the metrics and the parameters of a font. Returns `None` for a
     /// file that is not a correct TFM file.
     pub(crate) fn read(

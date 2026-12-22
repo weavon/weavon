@@ -5,8 +5,7 @@ use crate::budget::MeteredVec;
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
 use crate::list::Mode;
-use crate::node::{KernKind, List, MathEdge, Node, Nodes};
-use crate::pack::BoxSpec;
+use crate::node::{KernKind, Margin, MathEdge, Node};
 use crate::primitives::{DimenParam, GlueParam, IntParam, Shape, ToksParam};
 use crate::scaled::{
     Glue, INFINITELY_BAD, MAX_DIMEN, Order, Scaled, badness, rounded_quotient, within,
@@ -76,9 +75,18 @@ struct Active {
     /// paragraph has none.
     at: Option<u32>,
     /// The sums of all nodes before the line, less the glue at the two sides.
-    start: Sums,
+    start: LineStart,
     short: Scaled,
     glue: Scaled,
+}
+
+/// The start of a line, after its discardable nodes.
+#[derive(Debug, Clone, Copy)]
+struct LineStart {
+    sums: Sums,
+    node: usize,
+    /// How far the first character goes into the margin.
+    protrusion: Scaled,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -145,6 +153,8 @@ struct Breaker {
     /// The value of `\lastlinefit`, or 0.
     last_line_fit: i32,
     fill: [Scaled; 4],
+    /// Tells if the search counts the characters in the margins.
+    protrudes: bool,
     active: MeteredVec<Active>,
     next_active: MeteredVec<Active>,
     breaks: MeteredVec<Break>,
@@ -162,11 +172,11 @@ struct Place {
 }
 
 /// The parts of the paragraph that the choice of its breaks gives.
-struct Broken {
-    breaks: Vec<Option<usize>>,
-    last_line: i32,
+pub(crate) struct Broken {
+    pub(crate) breaks: Vec<Option<usize>>,
+    pub(crate) last_line: i32,
     /// The change of `\parfillskip` for `\lastlinefit`.
-    fill: Option<Scaled>,
+    pub(crate) fill: Option<Scaled>,
 }
 
 impl Engine<'_> {
@@ -351,6 +361,7 @@ impl Engine<'_> {
             adjacent: self.vars.int(IntParam::AdjDemerits),
             last_line_fit: if fits_last_line { last_line_fit } else { 0 },
             fill: fill_sums,
+            protrudes: self.vars.int(IntParam::ProtrudeChars) >= 2,
             active: MeteredVec::new(&self.meter),
             next_active: MeteredVec::new(&self.meter),
             breaks: MeteredVec::new(&self.meter),
@@ -359,7 +370,7 @@ impl Engine<'_> {
 
     /// The number of the first line of the paragraph. The numbers of its other
     /// lines stay in the range of an integer.
-    fn first_line_number(&self) -> i32 {
+    pub(crate) fn first_line_number(&self) -> i32 {
         self.list.prev_graf.min(i32::MAX / 2) + 1
     }
 
@@ -387,6 +398,11 @@ impl Engine<'_> {
         let hyphen_penalty = self.vars.int(IntParam::HyphenPenalty);
         let ex_hyphen_penalty = self.vars.int(IntParam::ExHyphenPenalty);
         let mut sums = Sums::default();
+        let start = LineStart {
+            sums: sums.since(breaker.background),
+            node: 0,
+            protrusion: self.protrusion_of(breaker, nodes, Margin::Left)?.1,
+        };
         breaker.breaks.truncate(0);
         breaker.active.truncate(0);
         breaker.active.push(Active {
@@ -395,7 +411,7 @@ impl Engine<'_> {
             line: self.first_line_number(),
             demerits: 0,
             at: None,
-            start: sums.since(breaker.background),
+            start,
             short: Scaled::ZERO,
             glue: Scaled::ZERO,
         })?;
@@ -544,6 +560,7 @@ impl Engine<'_> {
         let mut old_line = 0;
         let mut width = Scaled::ZERO;
         let mut start = None;
+        let (last, protrusion) = self.line_end(nodes, breaker, place)?;
         for index in 0..=breaker.active.len() {
             let active = breaker.active.get(index).copied();
             let is_new_class = active.is_none_or(|active| active.line > old_line);
@@ -590,7 +607,11 @@ impl Engine<'_> {
                 };
             }
             let Some(active) = active else { break };
-            let line = place.sums.since(active.start);
+            let mut line = place.sums.since(active.start.sums);
+            line.width -= active.start.protrusion;
+            if last >= active.start.node {
+                line.width -= protrusion;
+            }
             let (badness, fit, short, glue) = breaker.judge(&line, width, active, place.node);
             let mut stays = true;
             let mut artificial = false;
@@ -652,23 +673,54 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// The sums before a line that starts after a break at `place`. The line
-    /// has no discardable nodes at its start.
-    fn line_start(&mut self, nodes: &[Node], breaker: &Breaker, place: Place) -> Run<Sums> {
+    fn protrusion_of(
+        &mut self,
+        breaker: &Breaker,
+        nodes: &[Node],
+        margin: Margin,
+    ) -> Run<(usize, Scaled)> {
+        match breaker.protrudes {
+            true => self.protrusion(nodes.iter(), margin),
+            false => Ok((0, Scaled::ZERO)),
+        }
+    }
+
+    /// Returns the last character of a line that ends with a break at `place`,
+    /// and how far it goes into the margin.
+    fn line_end(
+        &mut self,
+        nodes: &[Node],
+        breaker: &Breaker,
+        place: Place,
+    ) -> Run<(usize, Scaled)> {
+        let end = place.node.unwrap_or(nodes.len());
+        if let Some(Node::Discretionary(parts)) = nodes.get(end)
+            && !parts.pre.is_empty()
+        {
+            let (_, size) = self.protrusion_of(breaker, parts.pre.nodes(), Margin::Right)?;
+            return Ok((end, size));
+        }
+        let (after, size) = self.protrusion_of(breaker, &nodes[..end], Margin::Right)?;
+        Ok((end.saturating_sub(after + 1), size))
+    }
+
+    /// Finds the start of a line after a break at `place`. The line has no
+    /// discardable nodes at its start.
+    fn line_start(&mut self, nodes: &[Node], breaker: &Breaker, place: Place) -> Run<LineStart> {
         let mut start = place.sums;
         start.width -= place.pre_width;
         let mut index = place.node.unwrap_or(nodes.len());
+        let mut post = None;
         if let Some(Node::Discretionary(parts)) = nodes.get(index) {
             let end = (index + 1 + parts.replace).min(nodes.len());
             start.width += self.width_of_all(&nodes[index + 1..end]);
             start.width -= self.width_of_all(parts.post.nodes());
-            index = if parts.post.is_empty() {
-                end
-            } else {
-                nodes.len()
-            };
+            index = end;
+            post = Some(parts.post.nodes()).filter(|post| !post.is_empty());
         }
-        while let Some(node) = nodes.get(index) {
+        while let Some(node) = nodes.get(index)
+            && post.is_none()
+        {
             self.charge(1)?;
             match node {
                 Node::Glue(..) | Node::Leaders(_) => {
@@ -682,150 +734,12 @@ impl Engine<'_> {
             }
             index += 1;
         }
-        Ok(start.since(breaker.background))
-    }
-
-    /// Builds the lines of a paragraph.
-    fn build_lines(
-        &mut self,
-        nodes: Nodes,
-        shape: &LineShape,
-        broken: Broken,
-        first_line: u32,
-        before_display: bool,
-    ) -> Run<()> {
-        let mut nodes = nodes;
-        if let Some(change) = broken.fill
-            && let Some(Node::Glue(glue, _)) = nodes.last_mut()
-        {
-            glue.width += change;
-            glue.stretch = Scaled::ZERO;
-        }
-        self.charge(nodes.len())?;
-        self.pack_line = Some(first_line);
-        let penalties = self.line_penalties(before_display);
-        let first = self.first_line_number();
-        let count = broken.last_line;
-        let left = self.vars.glue(GlueParam::LeftSkip);
-        let right = Node::param(self.vars.glue(GlueParam::RightSkip), GlueParam::RightSkip);
-        let mut source = nodes.drain(..).enumerate().peekable();
-        let mut carried: List = List::default();
-        for (number, end) in broken.breaks.iter().enumerate() {
-            let number = first + number as i32;
-            let mut line = self.nodes();
-            if !left.is_zero() {
-                line.push(Node::param(left, GlueParam::LeftSkip))?;
-            }
-            let after_hyphen = !carried.is_empty();
-            line.extend(carried.nodes().iter().cloned())?;
-            carried = List::default();
-            if number > first && !after_hyphen {
-                // The nodes at the start of a line that are discardable go away.
-                let goes = |(index, node): &(usize, Node)| {
-                    Some(*index) != *end
-                        && match node {
-                            Node::Kern(_, kind) => *kind == KernKind::Explicit,
-                            node => !node.is_solid(),
-                        }
-                };
-                while source.next_if(goes).is_some() {}
-            }
-            while let Some((_, node)) = source.next_if(|(index, _)| Some(*index) != *end) {
-                line.push(node)?;
-            }
-            let mut breaks_at_hyphen = false;
-            match source.next().map(|(_, node)| node) {
-                None | Some(Node::Glue(..) | Node::Leaders(_)) => {}
-                Some(Node::Kern(_, kind)) => line.push(Node::Kern(Scaled::ZERO, kind))?,
-                Some(Node::Math(edge, _)) => line.push(Node::Math(edge, Scaled::ZERO))?,
-                Some(Node::Discretionary(parts)) => {
-                    let mut parts = parts.take();
-                    (0..parts.replace).for_each(|_| {
-                        source.next();
-                    });
-                    breaks_at_hyphen = true;
-                    carried = std::mem::take(&mut parts.post);
-                    let pre = std::mem::take(&mut parts.pre);
-                    parts.replace = 0;
-                    line.push(Node::Discretionary(self.hold(parts)?))?;
-                    line.extend(pre.nodes().iter().cloned())?;
-                }
-                Some(node) => line.push(node)?,
-            }
-            line.push(right.clone())?;
-            let (width, indent) = shape.line(number);
-            let mut moved = self.nodes();
-            let mut boxed = self.hpack_line(line, BoxSpec::To(width), &mut moved)?;
-            boxed.shift = indent;
-            let boxed = self.boxed(boxed)?;
-            self.last_line = Some(boxed.clone());
-            self.append_line(boxed)?;
-            self.list.nodes.extend(moved.drain(..))?;
-            let penalty = penalties.after(number, first, count, breaks_at_hyphen);
-            if number + 1 < count && penalty != 0 {
-                self.list.nodes.push(Node::Penalty(penalty))?;
-            }
-        }
-        self.list.prev_graf = count - 1;
-        self.pack_line = None;
-        Ok(())
-    }
-
-    fn line_penalties(&self, before_display: bool) -> LinePenalties {
-        let (widow, widows) = if before_display {
-            (IntParam::DisplayWidowPenalty, Shape::DisplayWidowPenalties)
-        } else {
-            (IntParam::WidowPenalty, Shape::WidowPenalties)
-        };
-        LinePenalties {
-            each: self.vars.int(IntParam::InterLinePenalty),
-            each_list: self.shape(Shape::InterLinePenalties),
-            club: self.vars.int(IntParam::ClubPenalty),
-            club_list: self.shape(Shape::ClubPenalties),
-            widow: self.vars.int(widow),
-            widow_list: self.shape(widows),
-            broken: self.vars.int(IntParam::BrokenPenalty),
-        }
-    }
-}
-
-struct LinePenalties {
-    each: i32,
-    each_list: Shared<i32>,
-    club: i32,
-    club_list: Shared<i32>,
-    widow: i32,
-    widow_list: Shared<i32>,
-    broken: i32,
-}
-
-impl LinePenalties {
-    /// The penalty after the line `number` of a paragraph. The last line has
-    /// the number `count - 1`.
-    fn after(&self, number: i32, first: i32, count: i32, breaks_at_hyphen: bool) -> i32 {
-        // The last number of a list applies to each line after it.
-        let listed = |list: &Shared<i32>, position: i32| {
-            let index = usize::try_from(position - 1).unwrap_or(0);
-            let items = list.items();
-            items.get(index).or(items.last()).copied()
-        };
-        let mut penalty = listed(&self.each_list, number).unwrap_or(self.each);
-        let club = listed(&self.club_list, number - first + 1);
-        penalty = penalty.wrapping_add(match club {
-            Some(club) => club,
-            None if number == first => self.club,
-            None => 0,
-        });
-        let widow = listed(&self.widow_list, count - number - 1);
-        penalty = penalty.wrapping_add(match widow {
-            Some(widow) => widow,
-            None if number + 2 == count => self.widow,
-            None => 0,
-        });
-        if breaks_at_hyphen {
-            penalty = penalty.wrapping_add(self.broken);
-        }
-        penalty
+        let text = post.unwrap_or(&nodes[index.min(nodes.len())..]);
+        Ok(LineStart {
+            sums: start.since(breaker.background),
+            node: index,
+            protrusion: self.protrusion_of(breaker, text, Margin::Left)?.1,
+        })
     }
 }
 

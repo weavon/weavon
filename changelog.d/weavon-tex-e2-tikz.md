@@ -4,3 +4,4 @@
 - `Engine::save_format` and `Engine::load_format` of `weavon-tex` save and load the state after a program such as `latex.ltx`, so a document does not have to run the LaTeX kernel first. A load checks the version, the digest and each value of the format.
 - The PGF driver `packs/latex/pgfsys-weavon.def` and the typed drawings of `weavon-tex` show the pictures of PGF and TikZ, with paths, colors, transformations, clips, patterns, shadings and opacity.
 - The folder `packs/latex/shims` has the packages `comment`, `nicefrac`, `units`, `mathrsfs`, `CJK`, `CJKutf8` and `xy` with the MIT licence for `weavon-tex`. A document that loads one of these packages runs without the original package.
+- `weavon-tex` has the commands of pdfTeX that the LaTeX package `microtype` needs, with characters in the margins of a line (`\pdfprotrudechars`), letter space (`\letterspacefont`) and `\pdfmatch`. The commands for font expansion have no effect.

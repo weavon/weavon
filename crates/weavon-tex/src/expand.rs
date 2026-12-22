@@ -1,5 +1,8 @@
+use weavon_core::shared::md5_parts;
+
 use crate::engine::{Cmd, Engine, Frame, Meaning, Run, Scanning};
 use crate::error::Problem;
+use crate::files::BYTES_PER_STEP;
 use crate::mouth::{Encoding, Origin, TOKENS_LINE_END};
 use crate::primitives::{Action, Expand, IntParam, Primitive};
 use crate::scaled::roman;
@@ -155,6 +158,20 @@ impl Engine<'_> {
                     std::cmp::Ordering::Greater => "1",
                 })
             }
+            Expand::PatternMatch => self.run_match(),
+            Expand::LastMatch => {
+                let number = self.scan_int()?;
+                self.write_last_match(number)
+            }
+            Expand::MdFiveSum => {
+                let is_file = self.keyword("file")?;
+                let text = self.scan_string()?;
+                self.write_digest(text, is_file)
+            }
+            Expand::LeftMarginKern | Expand::RightMarginKern => {
+                let register = self.scan_register()?;
+                self.write_margin_kern(code, register)
+            }
             Expand::EscapeString | Expand::EscapeName | Expand::EscapeHex | Expand::UnescapeHex => {
                 let text = self.scan_string()?;
                 let bytes = self.config.encoding.to_file_bytes(text);
@@ -290,6 +307,23 @@ impl Engine<'_> {
     pub(crate) fn scan_string(&mut self) -> Run<String> {
         let list = self.scan_text(true)?;
         self.text_of(list.tokens())
+    }
+
+    /// Runs `\pdfmdfivesum`. A file that does not exist has no digest.
+    fn write_digest(&mut self, text: String, is_file: bool) -> Run<()> {
+        let bytes = if is_file {
+            let name = self.config.encoding.to_host_text(text);
+            match self.open_file(&name)? {
+                Some(source) => source.into_text(),
+                None => return Ok(()),
+            }
+        } else {
+            self.config.encoding.to_file_bytes(text).into()
+        };
+        self.charge(bytes.len() / BYTES_PER_STEP)?;
+        let digest = md5_parts(&[&bytes]);
+        let digits: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
+        self.push_string(&digits)
     }
 
     fn scan_tokens(&mut self) -> Run<()> {

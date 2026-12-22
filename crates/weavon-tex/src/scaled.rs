@@ -64,6 +64,14 @@ impl Scaled {
         Scaled(self.0.wrapping_mul(count))
     }
 
+    /// `self * count / 1000`, with the rounding of pdfTeX. A positive result
+    /// is the nearest size, and a negative one goes toward zero.
+    pub(crate) fn thousandths(self, count: i32) -> Scaled {
+        let product = i64::from(self.0) * i64::from(count);
+        let size = (product + if product > 0 { 500 } else { 0 }) / 1000;
+        Scaled(size.clamp(-i64::from(i32::MAX), i64::from(i32::MAX)) as i32)
+    }
+
     /// `self * numerator / denominator`, rounded toward zero.
     pub(crate) fn ratio(self, numerator: i32, denominator: i32) -> Scaled {
         let product = i64::from(self.0) * i64::from(numerator);
@@ -133,12 +141,16 @@ pub(crate) struct Glue {
     pub shrink: Scaled,
     /// The unit of the shrink component.
     pub shrink_order: Order,
+    /// Tells that the glue does not come from a register or a parameter. At the
+    /// edge of a line, pdfTeX ignores only the zero glue of a register.
+    pub is_new: bool,
 }
 
 impl Glue {
     pub(crate) fn rigid(width: i32) -> Glue {
         Glue {
             width: Scaled(width),
+            is_new: true,
             ..Glue::default()
         }
     }
@@ -165,6 +177,7 @@ impl Glue {
             width: Scaled(self.width.0.wrapping_neg()),
             stretch: Scaled(self.stretch.0.wrapping_neg()),
             shrink: Scaled(self.shrink.0.wrapping_neg()),
+            is_new: true,
             ..self
         }
     }
@@ -205,6 +218,7 @@ impl Glue {
             stretch_order,
             shrink,
             shrink_order,
+            is_new: true,
         })
     }
 

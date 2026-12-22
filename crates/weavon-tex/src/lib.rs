@@ -23,6 +23,10 @@
 //!   has one. The `color` specials of dvips set the [`Ink`] of the text.
 //! - The packages in `packs/latex/shims` replace LaTeX packages that have only
 //!   a licence of the GPL. Their CJK text is an [`Item::Character`].
+//! - The commands of pdfTeX that work without a PDF file are available, for
+//!   example `\pdfprotrudechars`, `\letterspacefont` and `\pdfmatch`. The
+//!   commands `\pdffontexpand` and `\pdfadjustspacing` and the codes of the
+//!   space between words are correct input, but no line changes.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -74,8 +78,10 @@ mod fonts;
 mod format;
 mod formula;
 mod hyphen;
+mod lines;
 mod list;
 mod macros;
+mod matching;
 mod math;
 mod mlist;
 mod mouth;
@@ -84,6 +90,7 @@ mod pack;
 mod page;
 mod paragraph;
 mod primitives;
+mod protrusion;
 mod scaled;
 mod scan;
 mod ship;

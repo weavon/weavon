@@ -53,8 +53,14 @@ pub(crate) struct Font {
     pub(crate) skew_char: i32,
     pub(crate) dimens: MeteredVec<Scaled>,
     pub(crate) metrics: Metrics,
-    /// The TFM file, for a format.
+    /// The TFM file, for a format and for a copy of the font.
     file: MeteredVec<u8>,
+    /// The space that `\letterspacefont` adds to each character. A half of it
+    /// is before the character.
+    pub(crate) spacing: Scaled,
+    /// The end of the name of a font with such a space, for example `+50ls`.
+    suffix: Box<str>,
+    has_ligatures: bool,
 }
 
 impl Font {
@@ -69,7 +75,25 @@ impl Font {
             dimens,
             metrics: Metrics::empty(meter),
             file: MeteredVec::new(meter),
+            spacing: Scaled::ZERO,
+            suffix: "".into(),
+            has_ligatures: true,
         })
+    }
+
+    pub(crate) fn remove_ligatures(&mut self) {
+        self.has_ligatures = false;
+        self.metrics.remove_ligatures();
+    }
+
+    fn write_name(&self, out: &mut impl Write) -> fmt::Result {
+        out.write_str(&self.name)?;
+        out.write_str(&self.suffix)
+    }
+
+    fn add_spacing(&mut self, spacing: Scaled) {
+        self.spacing = spacing;
+        self.metrics.widen(spacing);
     }
 
     pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
@@ -79,6 +103,9 @@ impl Font {
         self.skew_char.save(out)?;
         out.text(&self.file)?;
         self.metrics.size.save(out)?;
+        self.spacing.save(out)?;
+        out.text(self.suffix.as_bytes())?;
+        self.has_ligatures.save(out)?;
         out.count(self.dimens.len())?;
         self.dimens.iter().try_for_each(|size| size.save(out))
     }
@@ -99,6 +126,13 @@ impl Font {
         if number != NULL_FONT as usize {
             let read = Metrics::read(&font.file, FontSize::At(size), &meter)?;
             (font.metrics, _) = read.ok_or(FormatError::Damaged)?;
+        }
+        font.add_spacing(Scaled::load(input)?);
+        let suffix = Rc::<str>::load(input)?;
+        meter.keep(suffix.len())?;
+        font.suffix = (*suffix).into();
+        if !bool::load(input)? {
+            font.remove_ligatures();
         }
         font.dimens.truncate(0);
         for _ in 0..input.count()? {
@@ -122,6 +156,7 @@ impl Font {
             width: self.text_dimen(FontDimen::Space),
             stretch: self.text_dimen(FontDimen::SpaceStretch),
             shrink: self.text_dimen(FontDimen::SpaceShrink),
+            is_new: true,
             ..Glue::default()
         }
     }
@@ -130,6 +165,12 @@ impl Font {
 /// The index of the font of a family in [`Scalars::MathFont`].
 pub(crate) fn family_index(size: MathFont, family: u32) -> u32 {
     size as u32 * (MAX_FAMILY as u32 + 1) + family
+}
+
+/// The index of a character of a font in the tables of
+/// [`FontTable`](crate::primitives::FontTable).
+pub(crate) fn font_code(font: u32, code: u32) -> u32 {
+    (font << 8) + code
 }
 
 impl Engine<'_> {
@@ -149,7 +190,7 @@ impl Engine<'_> {
 
     pub(crate) fn write_font_name(&self, out: &mut impl Write, font: u32) -> fmt::Result {
         let font = &self.fonts[font as usize];
-        out.write_str(&font.name)?;
+        font.write_name(out)?;
         if font.metrics.size != font.metrics.design_size {
             let mut size = " at ".to_owned();
             write_scaled(&mut size, font.metrics.size.0, "pt");
@@ -307,8 +348,70 @@ impl Engine<'_> {
             dimens,
             metrics,
             file: content,
+            spacing: Scaled::ZERO,
+            suffix: "".into(),
+            has_ligatures: true,
         })?;
         Ok(self.fonts.len() - 1)
+    }
+
+    /// Defines a name as a copy of a font. `spacing` is the space around each
+    /// character, in thousandths of an em. A copy with a space has the
+    /// parameters of the file, and a copy with no space has those of the font.
+    pub(crate) fn define_copy(
+        &mut self,
+        name: Name,
+        font: u32,
+        spacing: Option<i32>,
+        global: bool,
+    ) -> Run<()> {
+        let has_copy = font != NULL_FONT
+            && self.fonts.len() < MAX_FONTS
+            && self.fonts[font as usize].spacing == Scaled::ZERO;
+        if !has_copy {
+            self.report(Problem::NotAllowed, "font")?;
+            return self.define(name, Cmd::Font(font), global);
+        }
+        self.charge(self.fonts[font as usize].file.len() / size_of::<Scaled>())?;
+        let old = &self.fonts[font as usize];
+        let size = FontSize::At(old.metrics.size);
+        let Some((metrics, dimens)) = Metrics::read(&old.file, size, &self.meter)? else {
+            return Ok(());
+        };
+        let mut file = MeteredVec::new(&self.meter);
+        file.extend_from_slice(&old.file)?;
+        let mut copy = Font {
+            name: old.name.clone(),
+            identifier: Token::name(name),
+            hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
+            skew_char: self.vars.int(IntParam::DefaultSkewChar),
+            dimens,
+            metrics,
+            file,
+            spacing: Scaled::ZERO,
+            suffix: "".into(),
+            has_ligatures: true,
+        };
+        match spacing {
+            Some(thousandths) => {
+                let thousandths = thousandths.clamp(-1000, 1000);
+                let quad = old.text_dimen(FontDimen::Quad);
+                copy.suffix = format!("{thousandths:+}ls").into();
+                copy.add_spacing(quad.thousandths(thousandths));
+            }
+            None => {
+                copy.hyphen_char = old.hyphen_char;
+                copy.skew_char = old.skew_char;
+                copy.dimens.truncate(0);
+                copy.dimens.extend_from_slice(&old.dimens)?;
+                if !old.has_ligatures {
+                    copy.remove_ligatures();
+                }
+            }
+        }
+        self.meter.keep(copy.name.len() + copy.suffix.len())?;
+        self.fonts.push(copy)?;
+        self.define(name, Cmd::Font(self.fonts.len() as u32 - 1), global)
     }
 
     pub(crate) fn report_missing_char(&mut self, font: u16, code: u32) -> Run<()> {
@@ -319,7 +422,7 @@ impl Engine<'_> {
         self.write_paid(&mut text, |engine, out| {
             let ch = char::from_u32(code).unwrap_or('\0');
             write!(out, "Missing character: There is no {ch} in font ")?;
-            out.write_str(&engine.font(font).name)?;
+            engine.font(font).write_name(out)?;
             out.write_char('!')
         })?;
         self.add_message(text.into_string())

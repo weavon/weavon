@@ -234,6 +234,11 @@ fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
         r"\def\a{\ifnum\a}\a",
         r"\def\a{\expanded{\a}}\edef\b{\a}",
         r"\def\a{\pdfstrcmp{\a}}\a",
+        r"\def\a{\pdfmatch{\a}}\a",
+        r"\def\a{\pdfmatch{a}{\a}}\a",
+        r"\def\a{\pdflastmatch\a}\a",
+        r"\def\a{\pdfmdfivesum{\a}}\a",
+        r"\def\a{\leftmarginkern\a}\a",
         r"\def\a{\fontdimen\a}\dimen0=\a",
     ] {
         let (_, limit) = run(program, Limits::default());

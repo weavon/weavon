@@ -200,7 +200,22 @@
 >>4.5pt/42/1.0pt/3/wvtext at 20.0pt/\sy /\rm 
 >>2/60.0pt/5/-9/1000
 >>0/8.39954pt/-1/
->>\again=select font wvtext at 20.0pt
+>>\bigger=select font wvtext at 20.0pt
+>>wvtext at 9.0pt/wvtext+50ls/-1->/11->b
+> \box0=
+\hbox(6.9444+0.0)x61.25215
+.\again o
+.\again f
+.\again f
+.\again i
+.\again c
+.\again e
+.\glue 2.99997 plus 4.5 minus 0.99998
+.\loose o
+.\loose ^^N (ligature ffi)
+.\loose c
+.\loose e
+>>2/1
 > \box0=
 \vbox(174.2499+0.0)x15.0
 .\hbox(4.3055+0.0)x15.0, glue set - 0.7505
@@ -356,7 +371,7 @@
 ..\hbox(7.5+2.5)x3.33339
 ...\rm )
 .\mathoff
-! 11: Too late for \patterns
+! 13: Too late for \patterns
 page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
 455550 special 0 sp
 197515 wvtext 458752: 97@155101

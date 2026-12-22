@@ -393,3 +393,77 @@ fn the_creation_date_has_a_year_of_four_digits() {
         assert_eq!(found.as_deref(), Ok(date));
     }
 }
+
+/// Each program runs two times with a list of 200 nodes and with a list of
+/// 1,200 nodes. It must cost at least `reads` steps for each more node.
+#[test]
+fn a_command_pays_for_each_node_that_it_reads() {
+    let setup = |nodes: usize| {
+        let list = r"\penalty10000".repeat(nodes);
+        let [columns, marks, letters, words, moves] =
+            ["&", r"\mark{}", "x", "x ", "0 0 m "].map(|text| text.repeat(nodes));
+        format!(
+            r"\catcode`\&=4 \catcode`\$=3 \font\f=f \f \fontdimen22\f=0pt
+            \def\sizes#1{{\textfont#1=\f \scriptfont#1=\f \scriptscriptfont#1=\f}}
+            \sizes0\sizes1\sizes2\sizes3
+            \hsize=100pt \vsize=100pt \parindent=0pt \parfillskip=0pt \tolerance=10000
+            \showboxbreadth=9999 \showboxdepth=9 \deadcycles=-9999
+            \output={{\setbox0\box255 }}
+            \setbox1\hbox{{{list}}}\setbox2\vbox{{{list}}}
+            \def\x{{#}}\def\columns{{{columns}}}\def\marks{{{marks}}}
+            \def\letters{{{letters}}}\def\words{{{words}}}\def\moves{{{moves}}}"
+        )
+    };
+    for (program, reads) in [
+        (r"\setbox3\hbox{\unhcopy1}", 2),
+        (r"\setbox3\hbox{x\unhcopy1}", 2),
+        (r"\setbox3\vbox{\unvcopy2}", 2),
+        (r"\setbox3\vtop{\unvcopy2}", 2),
+        (r"\setbox4\copy2 \setbox3\vsplit4 to1pt", 3),
+        (r"\setbox3\vbox{\unhcopy1\par}", 7),
+        (r"\setbox3\vbox{\halign{##\cr\unhcopy1\cr}}", 3),
+        (r"\setbox3\hbox{\valign{##\cr\unvcopy2\cr}}", 3),
+        (r"\setbox3\vbox{\halign{##\cr\noalign{\unvcopy2}\cr}}", 4),
+        (r"\setbox3\vbox{\halign{&##\cr\columns\cr}}", 20),
+        (r"\setbox3\hbox{$\vcenter{\unvcopy2}$}", 2),
+        (r"\setbox3\hbox{\insert3{\unvcopy2}}", 2),
+        (r"\setbox3\hbox{\vadjust{\unvcopy2}}", 2),
+        (r"\setbox3\hbox{\discretionary{\unhcopy1}{}{}}", 2),
+        (r"\setbox3\vbox{\unhcopy1$$x$$}", 8),
+        (
+            r"\setbox3\vbox{$$\halign{##\cr\noalign{\unvcopy2}\cr}$$}",
+            4,
+        ),
+        (r"\setbox3\hbox{\letters}", 7),
+        (r"\setbox3\hbox{$\letters$}", 6),
+        (r"\setbox3\vbox{\letters\par}", 12),
+        (r"\setbox3\vbox{\words\par}", 47),
+        (r"\setbox3\vbox{\marks}", 4),
+        (r"\marks\penalty-10000 ", 8),
+        (r"\unvcopy2 \penalty-10000 ", 3),
+        (r"\shipout\copy1 ", 1),
+        (r"\shipout\copy2 ", 1),
+        (r"\setbox3\hbox{\special{weavon:pgf:\moves}}", 6),
+        (r"\shipout\hbox{\special{unknown:\moves}}", 12),
+        (r"\shipout\hbox{\special{weavon:pgf:\moves}}", 15),
+        (r"\showbox1 ", 16),
+        (r"\leftmarginkern1 ", 1),
+        (r"\pdfprotrudechars=1 \setbox3\vbox{\unhcopy1\par}", 9),
+        (r"\pdfprotrudechars=2 \setbox3\vbox{\unhcopy1\par}", 13),
+        (r"\immediate\write16{\pdfmatch{y}{\letters}}", 10),
+        (r"\immediate\write16{\pdfmatch{\letters}{y}}", 5),
+        (r"\immediate\write16{\pdfmatch{[\letters]}{y}}", 6),
+    ] {
+        let cost = |nodes: usize| {
+            let steps_of = |count: usize| {
+                steps(&format!("{}{}", setup(nodes), program.repeat(count))).expect("the run ends")
+            };
+            steps_of(2) - steps_of(1)
+        };
+        let extra = cost(1_200) - cost(200);
+        assert!(
+            extra >= 1_000 * reads,
+            "{program}: {extra} steps for 1,000 more nodes"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 use crate::engine::{Cmd, Engine, Run, Scanning};
 use crate::error::Problem;
-use crate::fonts::FontDimen;
+use crate::fonts::{FontDimen, font_code};
 use crate::list::Mode;
 use crate::mouth::Encoding;
 use crate::primitives::{
@@ -485,6 +485,11 @@ impl Engine<'_> {
                 }
             }
             Primitive::CodeTable(table) => Var::Scalar(table.into(), self.scan_char_code()? as u32),
+            Primitive::FontTable(table) => {
+                let font = self.scan_font()?;
+                let code = self.scan_range(u8::MAX.into(), Problem::BadCode)?;
+                Var::Scalar(table.into(), font_code(font, code))
+            }
             _ => return Ok(None),
         }))
     }

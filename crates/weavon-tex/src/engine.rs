@@ -15,6 +15,7 @@ use crate::files::ReadStream;
 use crate::fonts::{Font, NULL_FONT};
 use crate::hyphen::Hyphenation;
 use crate::list::{Group, GroupData, GroupKind, Level, Mode};
+use crate::matching::LastMatch;
 use crate::mouth::{Encoding, Lexed, Origin, Source};
 use crate::node::{BoxRef, Nodes};
 use crate::pack::BadBox;
@@ -185,6 +186,7 @@ pub struct Engine<'h> {
     pub(crate) page: PageBuilder,
     pub(crate) shipped: VecDeque<Page>,
     pub(crate) text_color: TextColor,
+    pub(crate) last_match: LastMatch,
     /// The value of `\badness`.
     pub(crate) last_badness: i32,
     /// The first input line of the paragraph or the alignment that the engine
@@ -237,6 +239,7 @@ impl<'h> Engine<'h> {
             hyphenation: Hyphenation::new(&meter),
             page: PageBuilder::new(&meter),
             text_color: TextColor::new(&meter),
+            last_match: LastMatch::none(&meter),
             meter,
             saved_values,
             meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined), &meters),

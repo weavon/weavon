@@ -249,6 +249,7 @@ impl Engine<'_> {
             stretch_order: order,
             shrink: Scaled(shrink << 16),
             shrink_order: order,
+            is_new: true,
         };
         Ok(Some(match (command, vertical) {
             (HSkip, false) | (VSkip, true) => self.scan_glue(false)?,
@@ -376,11 +377,14 @@ impl Engine<'_> {
     pub(crate) fn append_list(&mut self, list: List) -> Run<()> {
         if self.list.nodes.is_empty() {
             self.charge(list.nodes().len())?;
-            self.list.nodes = list.thaw(&self.meter)?;
+            let mut nodes = list.thaw(&self.meter)?;
+            self.remove_margin_kerns(&mut nodes)?;
+            self.list.nodes = nodes;
             return Ok(());
         }
         self.charge(list.nodes().len())?;
         let mut nodes = list.thaw(&self.meter)?;
+        self.remove_margin_kerns(&mut nodes)?;
         self.list.nodes.extend(nodes.drain(..))
     }
 

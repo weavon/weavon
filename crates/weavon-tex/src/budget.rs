@@ -20,7 +20,8 @@ pub struct Limits {
     /// approximately 654,000,000 steps.
     pub steps: u64,
     /// The largest nesting depth of expansions that wait for a different
-    /// expansion, for example `\csname` in `\csname`.
+    /// expansion, for example `\csname` in `\csname`, and of the groups in a
+    /// pattern of `\pdfmatch`.
     pub nesting: usize,
     /// The largest number of open token lists, macro calls and files.
     pub input_depth: usize,

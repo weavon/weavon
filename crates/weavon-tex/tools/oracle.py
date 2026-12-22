@@ -27,7 +27,9 @@ it has one line for each problem, with the line number and the text of the
 `Problem`. Last, it has the positions of the characters, rules and specials of
 each page.
 
-Three differences stay. The engine accepts character codes above 255. For
+Four differences stay. The engine accepts character codes above 255. A format
+of the engine keeps `\\lpcode` and the other codes of the characters of a font,
+and a format of `etex` does not. For
 `\\dimen1 287in\\ifdim1pt<2pt \\fi`, `etex` does not report that the dimension
 is too large, but it does when `\\relax` follows. The engine always reports it.
 For some calculations with the smallest number, -2147483648, `etex` keeps a
@@ -82,6 +84,7 @@ PROBLEMS = [
     ("Illegal magnification", "\\mag has a different value or is not from 1 to 32768"),
     ("Bad register code", "Bad register code"),
     ("Bad number", "Invalid code"),
+    ("Bad match number", "Invalid code"),
     ("Bad space factor", "Invalid code"),
     ("Bad \\prevgraf", "Invalid code"),
     ("Bad interaction mode", "Invalid code"),

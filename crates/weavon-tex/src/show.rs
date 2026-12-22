@@ -4,8 +4,8 @@ use std::fmt::{self, Write};
 
 use crate::engine::{Engine, Run};
 use crate::node::{
-    BoxKind, BoxNode, GlueKind, GlueSet, Glyph, KernKind, LeaderItem, LeaderKind, List, MathEdge,
-    Node, RUNNING, Rule, Unset, Whatsit,
+    BoxKind, BoxNode, GlueKind, GlueSet, Glyph, KernKind, LeaderItem, LeaderKind, List, Margin,
+    MathEdge, Node, RUNNING, Rule, Unset, Whatsit,
 };
 use crate::primitives::IntParam;
 use crate::scaled::{Glue, Order, Scaled, write_scaled};
@@ -263,6 +263,8 @@ impl Engine<'_> {
                 out.write_str(match kind {
                     KernKind::Accent => " (for accent)",
                     KernKind::Mu => "mu",
+                    KernKind::Margin(Margin::Left) => " (left margin)",
+                    KernKind::Margin(Margin::Right) => " (right margin)",
                     _ => "",
                 })
             }

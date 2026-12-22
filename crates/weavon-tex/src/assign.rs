@@ -5,8 +5,8 @@ use crate::error::Problem;
 use crate::list::{BoxUse, Mode};
 use crate::math::MAX_MATH_CHAR;
 use crate::primitives::{
-    Action, Arithmetic, Assign, BoxSize, CodeTable, Command, Definition, DimenParam, IntParam,
-    PageDimen, PageInt, Prefix, Primitive, Registers, Shape, Shorthand, ToksParam,
+    Action, Arithmetic, Assign, BoxSize, CodeTable, Command, Definition, DimenParam, FontTable,
+    IntParam, PageDimen, PageInt, Prefix, Primitive, Registers, Shape, Shorthand, ToksParam,
 };
 use crate::scaled::{MAX_DIMEN, Scaled, within};
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
@@ -20,6 +20,16 @@ impl CodeTable {
             CodeTable::SpaceFactor => 0..=0x7fff,
             CodeTable::Math => 0..=0x8000,
             CodeTable::Delimiter => i32::MIN..=0xff_ffff,
+        }
+    }
+}
+
+impl FontTable {
+    /// A value that is not in the range changes to the nearest one.
+    pub(crate) fn range(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            FontTable::Expansion => 0..=1000,
+            _ => -1000..=1000,
         }
     }
 }
@@ -139,6 +149,11 @@ impl Engine<'_> {
                 self.report(Problem::BadCode, value.coerced_int().to_string())?;
                 value = Value::Int(0);
             }
+            if let Cmd::Primitive(Primitive::FontTable(table)) = cmd {
+                let range = table.range();
+                let value = value.coerced_int().clamp(*range.start(), *range.end());
+                return self.vars.set(var, Value::Int(value), true);
+            }
             // The engine makes no PDF file, so a package that tests this
             // parameter has to use `\special`.
             if var == IntParam::PdfOutput.into() {
@@ -252,6 +267,30 @@ impl Engine<'_> {
             Assign::Font => self.define_font(global)?,
             Assign::FontDimen => self.assign_font_dimen()?,
             Assign::HyphenChar | Assign::SkewChar => self.assign_font_char(assign)?,
+            Assign::CopyFont => {
+                let name = self.scan_target()?;
+                let font = self.scan_font()?;
+                self.define_copy(name, font, None, global)?;
+            }
+            Assign::LetterSpaceFont => {
+                let name = self.scan_target()?;
+                let font = self.scan_font()?;
+                let spacing = self.scan_int()?;
+                self.define_copy(name, font, Some(spacing), global)?;
+            }
+            Assign::FontExpand => {
+                // The pages have no expanded characters, so only the syntax
+                // of the command is necessary.
+                self.scan_font()?;
+                for _ in 0..3 {
+                    self.scan_int()?;
+                }
+                self.keyword("autoexpand")?;
+            }
+            Assign::NoLigatures => {
+                let font = self.scan_font()?;
+                self.fonts[font as usize].remove_ligatures();
+            }
             Assign::BatchMode
             | Assign::NonStopMode
             | Assign::ScrollMode

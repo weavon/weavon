@@ -217,6 +217,10 @@ impl Source {
         })
     }
 
+    pub(crate) fn into_text(self) -> Rc<[u8]> {
+        self.text
+    }
+
     pub(crate) fn size(&self) -> usize {
         self.text.len()
     }

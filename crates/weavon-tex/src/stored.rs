@@ -11,7 +11,8 @@ use crate::math::MAX_MATH_CHAR;
 use crate::mouth::Encoding;
 use crate::node::{
     BoxKind, BoxNode, Discretionary, GlueKind, GlueSet, Glyph, Held, Insert, KernKind, Language,
-    LeaderItem, LeaderKind, Leaders, Ligature, List, Mark, MathEdge, Node, Nodes, Rule, Whatsit,
+    LeaderItem, LeaderKind, Leaders, Ligature, List, Margin, Mark, MathEdge, Node, Nodes, Rule,
+    Whatsit,
 };
 use crate::primitives::{GlueParam, Primitive};
 use crate::scaled::{Glue, Order, Scaled};
@@ -83,7 +84,7 @@ macro_rules! choices {
 records! {
     BoxNode { kind width height depth shift glue is_display list }
     Discretionary { pre post replace }
-    Glue { width stretch stretch_order shrink shrink_order }
+    Glue { width stretch stretch_order shrink shrink_order is_new }
     Glyph where |glyph, input| usize::from(glyph.font) < input.fonts; { font code }
     Insert { class size max_depth split_top cost list }
     Language { number left_min right_min }
@@ -101,7 +102,8 @@ choices! {
     Order { 0 Normal 1 Fil 2 Fill 3 Filll }
     BoxKind { 0 Horizontal 1 Vertical }
     GlueSet { 0 Natural 1 Stretch(order, ratio) 2 Shrink(order, ratio) }
-    KernKind { 0 Font 1 Explicit 2 Accent 3 Mu }
+    KernKind { 0 Font 1 Explicit 2 Accent 3 Mu 4 Margin(margin) }
+    Margin { 0 Left 1 Right }
     GlueKind { 0 Normal 1 Param(param) 2 NonScript 3 Mu }
     LeaderKind { 0 Aligned 1 Centered 2 Expanded }
     LeaderItem { 0 Box(boxed) 1 Rule(rule) }

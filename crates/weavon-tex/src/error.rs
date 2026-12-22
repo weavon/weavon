@@ -127,6 +127,7 @@ problems! {
     InfiniteShrink "Infinite glue shrinkage"
     BadHyphenation "Improper \\hyphenation"
     BadPatterns "Bad \\patterns"
+    BadMatchPattern "Invalid pattern of \\pdfmatch"
     LatePatterns "Too late for \\patterns"
     DuplicatePattern "Duplicate pattern"
     NotLetter "Not a letter"

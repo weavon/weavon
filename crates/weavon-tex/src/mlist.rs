@@ -189,6 +189,7 @@ fn glue_in_mu(glue: Glue, mu: Scaled) -> Glue {
         width: in_mu(glue.width, mu),
         stretch: change(glue.stretch, glue.stretch_order),
         shrink: change(glue.shrink, glue.shrink_order),
+        is_new: true,
         ..glue
     }
 }

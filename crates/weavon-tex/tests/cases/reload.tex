@@ -7,7 +7,9 @@
 \say{\the\fontdimen3\it/\the\hyphenchar\it/\the\fontdimen9\big/\the\skewchar\sy/\fontname\big/\the\textfont2/\the\font}
 \say{\the\parshape/\the\parshapedimen4/\the\interlinepenalties2/\the\clubpenalties1/\the\mag}
 \say{\the\deadcycles/\the\pagetotal/\the\lastnodetype/\topmark}
-\font\again=wvtext scaled 2000 \mean\again
+\font\bigger=wvtext scaled 2000 \mean\bigger
+\say{\fontname\again/\fontname\loose/\pdflastmatch0/\pdfmatch{b}{abc}\pdflastmatch0}\S{\hbox{\again office \loose office}}
+\say{\the\pdfprotrudechars/\the\pdfadjustspacing}\pdfprotrudechars=0
 \patterns{late}\parshape0 \clubpenalties0 \interlinepenalties0
 \S{\vbox{\hsize=15pt\hbadness=10000 \uchyph=1\pretolerance=-1 \tolerance=10000 \noindent\ abcd xyz table unbreakable. \language=7 qkq qqqq}}
 \S{\hbox{$a\plus\sqrt{b\over c}^2\left(\hat x\right)$}}

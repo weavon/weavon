@@ -42,6 +42,11 @@ family! {
         ScanTokens "scantokens"
         Expanded "expanded"
         StringCompare "pdfstrcmp"
+        PatternMatch "pdfmatch"
+        LastMatch "pdflastmatch"
+        MdFiveSum "pdfmdfivesum"
+        LeftMarginKern "leftmarginkern"
+        RightMarginKern "rightmarginkern"
         EscapeString "pdfescapestring"
         EscapeName "pdfescapename"
         EscapeHex "pdfescapehex"
@@ -161,6 +166,12 @@ family! {
         SavingHyphCodes "savinghyphcodes"
         TeXXeTState "TeXXeTstate"
         PdfOutput "pdfoutput"
+        ProtrudeChars "pdfprotrudechars"
+        AdjustSpacing "pdfadjustspacing"
+        AdjustInterwordGlue "pdfadjustinterwordglue"
+        PrependKern "pdfprependkern"
+        AppendKern "pdfappendkern"
+        TracingFonts "pdftracingfonts"
     }
 }
 
@@ -238,6 +249,21 @@ family! {
         SpaceFactor "sfcode"
         Math "mathcode"
         Delimiter "delcode"
+    }
+}
+
+family! {
+    /// The values of the characters of a font. An assignment to them is always
+    /// global.
+    pub(crate) enum FontTable {
+        LeftProtrusion "lpcode"
+        RightProtrusion "rpcode"
+        Expansion "efcode"
+        SpaceWidth "knbscode"
+        SpaceStretch "stbscode"
+        SpaceShrink "shbscode"
+        KernBefore "knbccode"
+        KernAfter "knaccode"
     }
 }
 
@@ -353,6 +379,10 @@ family! {
         FontDimen "fontdimen"
         HyphenChar "hyphenchar"
         SkewChar "skewchar"
+        CopyFont "pdfcopyfont"
+        LetterSpaceFont "letterspacefont"
+        FontExpand "pdffontexpand"
+        NoLigatures "pdfnoligatures"
         BatchMode "batchmode"
         NonStopMode "nonstopmode"
         ScrollMode "scrollmode"
@@ -587,7 +617,7 @@ macro_rules! primitives {
 }
 
 primitives! {
-    Expand Test IntParam DimenParam GlueParam ToksParam CodeTable Registers Shorthand
+    Expand Test IntParam DimenParam GlueParam ToksParam CodeTable FontTable Registers Shorthand
     Definition Prefix Arithmetic MathFont BoxSize Shape PageInt PageDimen Assign Query
     Action Command
 }

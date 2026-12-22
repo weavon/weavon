@@ -2,7 +2,7 @@ use crate::budget::{Meter, MeteredVec};
 use crate::error::Halt;
 use crate::format::{Formatted, Reader, Stored, Writer, require};
 use crate::node::BoxRef;
-use crate::primitives::{CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
+use crate::primitives::{CodeTable, DimenParam, FontTable, GlueParam, IntParam, ToksParam};
 use crate::scaled::{Glue, Scaled};
 use crate::token::{Cat, TokenList};
 
@@ -197,6 +197,14 @@ pub(crate) enum Scalars {
     DelimiterCode,
     MathFont,
     CurrentFont,
+    LeftProtrusion,
+    RightProtrusion,
+    Expansion,
+    SpaceWidth,
+    SpaceStretch,
+    SpaceShrink,
+    KernBefore,
+    KernAfter,
     DimenParam,
     Dimen,
 }
@@ -218,6 +226,21 @@ impl From<CodeTable> for Scalars {
             CodeTable::SpaceFactor => Scalars::SpaceFactorCode,
             CodeTable::Math => Scalars::MathCode,
             CodeTable::Delimiter => Scalars::DelimiterCode,
+        }
+    }
+}
+
+impl From<FontTable> for Scalars {
+    fn from(table: FontTable) -> Self {
+        match table {
+            FontTable::LeftProtrusion => Scalars::LeftProtrusion,
+            FontTable::RightProtrusion => Scalars::RightProtrusion,
+            FontTable::Expansion => Scalars::Expansion,
+            FontTable::SpaceWidth => Scalars::SpaceWidth,
+            FontTable::SpaceStretch => Scalars::SpaceStretch,
+            FontTable::SpaceShrink => Scalars::SpaceShrink,
+            FontTable::KernBefore => Scalars::KernBefore,
+            FontTable::KernAfter => Scalars::KernAfter,
         }
     }
 }
@@ -449,10 +472,18 @@ impl Vars {
                 MATH_FONT | CURRENT_FONT => {
                     usize::try_from(*value).is_ok_and(|font| font < input.fonts)
                 }
-                _ => CodeTable::ALL
-                    .iter()
-                    .find(|code| Scalars::from(**code) as usize == table)
-                    .is_none_or(|code| code.range().contains(value)),
+                _ => {
+                    let codes = CodeTable::ALL
+                        .iter()
+                        .map(|code| (Scalars::from(*code), code.range()));
+                    let fonts = FontTable::ALL
+                        .iter()
+                        .map(|code| (Scalars::from(*code), code.range()));
+                    codes
+                        .chain(fonts)
+                        .find(|(scalars, _)| *scalars as usize == table)
+                        .is_none_or(|(_, range)| range.contains(value))
+                }
             })?;
         self.glues.load(input, |_, _, _| true)?;
         self.lists.load(input, |_, _, _| true)?;
@@ -475,6 +506,7 @@ impl Vars {
 }
 
 const BIG_POINT: i32 = 65_782;
+const MOST_EXPANSION: i32 = 1000;
 
 /// The values that a TeX with no format has, from the TeXbook, chapter 7 and
 /// appendix B. The size of a pixel is the value of pdfTeX.
@@ -534,6 +566,8 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
             END_LINE => i32::from(b'\r'),
             _ => 0,
         }
+    } else if table == Scalars::Expansion as usize {
+        MOST_EXPANSION
     } else if table == Scalars::DimenParam as usize && index == DimenParam::PdfPxDimen as usize {
         BIG_POINT
     } else {

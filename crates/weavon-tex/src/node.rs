@@ -78,6 +78,12 @@ impl Nodes {
         self.items.push(node)
     }
 
+    pub(crate) fn insert(&mut self, index: usize, node: Node) -> Result<(), Halt> {
+        self.push(node)?;
+        self.items[index..].rotate_right(1);
+        Ok(())
+    }
+
     pub(crate) fn pop(&mut self) -> Option<Node> {
         self.items.pop()
     }
@@ -183,6 +189,14 @@ pub(crate) enum KernKind {
     Accent,
     /// `\mkern`.
     Mu,
+    /// The kern that moves an edge of a line into its margin.
+    Margin(Margin),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Margin {
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

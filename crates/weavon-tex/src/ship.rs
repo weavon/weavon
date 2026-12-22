@@ -238,7 +238,8 @@ impl Engine<'_> {
     }
 
     fn ship_glyph(&mut self, ship: &mut Shipper, font: u16, code: u8) -> Run<()> {
-        let at = ship.at;
+        let mut at = ship.at;
+        at.x += self.font(font).spacing.half();
         let glyph = Item::Glyph { font, code, at };
         ship.canvas.add_text(glyph, self.text_color.current)
     }

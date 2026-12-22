@@ -57,6 +57,17 @@ fn a_format_of_a_loaded_format_is_the_same() {
 }
 
 #[test]
+fn a_format_keeps_the_codes_of_the_characters_of_a_font() {
+    let program = r"\catcode`\{=1 \catcode`\}=2 \font\f=wvtext \lpcode\f`a=70 \rpcode\f`a=-7
+        \efcode\f`b=5 \knaccode\f`c=6 \dump";
+    let format = saved(program).expect("the run is complete");
+    let codes =
+        r"\the\lpcode\f`a,\the\rpcode\f`a,\the\efcode\f`b,\the\efcode\f`c,\the\knaccode\f`c";
+    let text = text_after(&format, Limits::default(), codes);
+    assert_eq!(text.as_deref(), Ok("70,-7,5,1000,6"));
+}
+
+#[test]
 fn a_run_that_is_not_complete_has_no_format() {
     for program in [r"\begingroup \end", r"\catcode`\{=1 \setbox1\hbox{"] {
         assert_eq!(saved(program), Err(FormatError::NotComplete), "{program}");
