@@ -422,6 +422,20 @@ fn xlsx_to_pdf_gives_the_same_file_each_time() {
 }
 
 #[test]
+fn xlsx_to_pdf_refuses_a_page_with_too_many_cells() {
+    let mut sheet = last_cell_of_the_grid();
+    sheet.default_height = RowHeight::Exact {
+        length: Length::hundredth_points(1),
+    };
+    let scale = weavon_scene::Scale::new(10_000).unwrap();
+    sheet.page.scaling = SheetScaling::Scale { scale };
+    let (doc, mut context) = workbook(sheet, vec![]);
+    let options = EmbeddedPdfOptions::default();
+    let error = write_embedded_pdf(&doc, &options, &mut context).unwrap_err();
+    assert!(error.to_string().contains("too many cells"), "{error}");
+}
+
+#[test]
 fn xlsx_to_pdf_skips_the_hidden_rows_of_a_page_before_the_deadline() {
     let mut sheet = last_cell_of_the_grid();
     let mut cells = sheet.grid.cells().to_vec();

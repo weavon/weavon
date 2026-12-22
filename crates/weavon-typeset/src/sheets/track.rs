@@ -112,6 +112,49 @@ impl Track {
         first.saturating_sub(1).clamp(self.first, end)..end
     }
 
+    pub(super) fn shown_runs(&self, range: Range<u32>) -> impl Iterator<Item = Range<u32>> {
+        let from = self.runs.partition_point(|run| run.first <= range.start);
+        let from = from.saturating_sub(1);
+        let ends = self.runs.iter().skip(from + 1).map(|run| run.first);
+        let runs = self.runs.iter().skip(from).zip(ends.chain([self.after()]));
+        runs.take_while(move |(run, _)| run.first < range.end)
+            .filter(|(run, _)| run.size > 0.0)
+            .map(move |(run, end)| run.first.max(range.start)..end.min(range.end))
+    }
+
+    /// The last index before `index` that is not hidden.
+    pub(super) fn shown_before(&self, index: u32) -> Option<u32> {
+        let index = index.min(self.after()).checked_sub(1)?;
+        let (run, _) = self.run(index);
+        let index = if run.size > 0.0 {
+            index
+        } else {
+            run.first.checked_sub(1)?
+        };
+        (index >= self.first).then_some(index)
+    }
+
+    /// The first index from `index` that is not hidden.
+    pub(super) fn shown_from(&self, index: u32) -> Option<u32> {
+        self.shown_runs(index..self.after()).next()?.next()
+    }
+
+    /// `index` is the first index from `first` that is not hidden.
+    pub(super) fn starts(&self, first: u32, index: u32) -> bool {
+        first == index || first >= self.first && self.shown_from(first) == Some(index)
+    }
+
+    /// `index` is the last index up to `last` that is not hidden.
+    pub(super) fn ends(&self, last: u32, index: u32) -> bool {
+        last == index || last <= self.last && self.shown_before(last + 1) == Some(index)
+    }
+
+    /// The index at the line after `index`, past the hidden indexes.
+    pub(super) fn next(&self, index: u32) -> u32 {
+        let next = index + 1;
+        self.shown_from(next).unwrap_or(next.max(self.after()))
+    }
+
     pub(super) fn bands_of<I: GridIndex>(&self, bands: &Bands, span: Span<I>) -> Range<u64> {
         let (from, to) = (self.start(span.first().get()), self.end(span.last().get()));
         if to <= from + SLACK {
@@ -372,6 +415,10 @@ mod tests {
     fn hidden_rows_have_no_place() {
         let rows = track(0, &[0.0, 10.0, 0.0, 0.0, 10.0]);
         assert_eq!(rows.between(0.0, 20.0), 1..5);
+        assert_eq!(rows.shown_runs(0..5).flatten().collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(rows.shown_from(2), Some(4));
+        assert_eq!(rows.shown_before(4), Some(1));
+        assert_eq!(rows.shown_before(1), None);
         assert_eq!(bands(&rows, 50.0, None, &[]).len(), 1);
         assert!(bands(&track(0, &[0.0]), 50.0, None, &[]).is_empty());
     }

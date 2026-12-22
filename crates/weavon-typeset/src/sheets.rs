@@ -2,6 +2,7 @@ mod cells;
 mod icon;
 mod pane;
 mod style;
+mod table;
 mod track;
 
 use std::collections::{BTreeSet, HashMap};
@@ -21,8 +22,9 @@ use crate::font::office::Metrics;
 use crate::layout::{Align, accepts_link};
 use crate::slides::stage::{Area, Stage, points, signed_points};
 use crate::slides::text::{self, Fit, Tagging, story_paras};
-use pane::TableTags;
+use pane::Tags;
 use style::Styles;
+use table::Table;
 use track::{Band, Bands, Track};
 
 const POINTS_PER_PIXEL: f64 = 0.75;
@@ -46,7 +48,14 @@ struct RangePlan {
     title_cols: Option<Track>,
     title_rows: Option<Track>,
     scale: f64,
-    pages: Vec<(Band, Band)>,
+    pages: Vec<SheetPage>,
+    tables: Vec<Table>,
+}
+
+struct SheetPage {
+    rows: Band,
+    cols: Band,
+    table: usize,
 }
 
 impl SheetPlan<'_> {
@@ -283,16 +292,30 @@ fn plan_range(
     let col_bands = cols.bands(stage.context, w, title_cols.as_ref(), col_breaks)?;
     let row_bands = rows.bands(stage.context, h, title_rows.as_ref(), row_breaks)?;
     let places = page_places(stage, (&rows, &row_bands), (&cols, &col_bands), shown)?;
+    let (tables, table_of) = table::tables(
+        stage.context,
+        &places,
+        (&rows, title_rows.as_ref(), &row_bands),
+        (&cols, title_cols.as_ref(), &col_bands),
+        sheet.grid.merges(),
+    )?;
     let mut places: Vec<(u64, u64)> = places.into_iter().collect();
     if sheet.page.order != PageOrder::OverThenDown {
         places.sort_cold_by_key(|(row, col)| (*col, *row));
     }
     let pages = places
         .into_iter()
-        .filter_map(|(row, col)| Some((row_bands.get(row)?, col_bands.get(col)?)))
+        .filter_map(|(row, col)| {
+            Some(SheetPage {
+                rows: row_bands.get(row)?,
+                cols: col_bands.get(col)?,
+                table: *table_of.get(&row)?,
+            })
+        })
         .collect();
     Ok(RangePlan {
         pages,
+        tables,
         cols,
         rows,
         title_cols,
@@ -362,13 +385,13 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     }
     let mut first_of_sheet = true;
     for range in &plan.ranges {
-        let mut tags = TableTags::default();
-        for &(rows, cols) in &range.pages {
+        let mut tags = Tags::default();
+        for sheet_page in &range.pages {
             stage.open_page(plan.page.0, plan.page.1)?;
             if first_of_sheet {
                 stage.outline(&plan.sheet.name);
             }
-            pane::draw_page(stage, plan, range, rows, cols, &mut tags)?;
+            pane::draw_page(stage, plan, range, sheet_page, &mut tags)?;
             draw_headers(stage, plan, first_of_sheet)?;
             stage.close_page()?;
             stage.page_number += 1;
