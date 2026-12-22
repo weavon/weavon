@@ -376,12 +376,16 @@ impl Engine<'_> {
 
     pub(crate) fn scan_glue(&mut self, mu: bool) -> Run<Glue> {
         let (negative, token) = self.scan_signs()?;
-        // As in TeX, the smallest number is its own negative.
+        // As in TeX, the smallest number is its own negative. A width that is
+        // too large thus stays negative after that number.
         let sign = |size: i32| if negative { size.wrapping_neg() } else { size };
         let width = match self.scan_number(token)? {
             Some(Value::Glue(glue)) => return self.finish_glue(glue, negative, mu),
             Some(Value::MuGlue(glue)) => return self.finish_glue(glue, negative, !mu),
-            Some(Value::Int(number)) => self.scan_length(Some(sign(number)), mu, false)?.0,
+            Some(Value::Int(number)) => match self.scan_length(Some(number), mu, false)?.0 {
+                size if number == i32::MIN && size == -MAX_DIMEN => size,
+                size => sign(size),
+            },
             Some(value) => sign(self.coerce_length(value, mu)?),
             None => {
                 self.back_some(token)?;
