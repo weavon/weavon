@@ -135,6 +135,10 @@ fn read_series(bar: bool, text: &str, line: usize) -> crate::StrResult<Series> {
     })
 }
 
+fn part_of_range(value: f64, low: f64, high: f64) -> f64 {
+    ((value - low) / (high - low)).clamp(0.0, 1.0)
+}
+
 /// The scales and the size of the drawing.
 struct Plot<'a> {
     x_title: &'a str,
@@ -218,7 +222,7 @@ impl<'a> Plot<'a> {
                 self.labels = ticks(low.min(*high), low.max(*high), step)
                     .into_iter()
                     .map(|tick| {
-                        let place = band / 2.0 + (tick - low) / (high - low) * span;
+                        let place = band / 2.0 + part_of_range(tick, *low, *high) * span;
                         (place, vec![tick_text(tick, step)])
                     })
                     .collect();
@@ -293,7 +297,7 @@ impl<'a> Plot<'a> {
 
     /// The place of a value on the value axis, from 0 at the category axis.
     fn along(&self, value: f64) -> f64 {
-        ((value - self.low) / (self.high - self.low)).clamp(0.0, 1.0) * VALUE_LENGTH
+        part_of_range(value, self.low, self.high) * VALUE_LENGTH
     }
 
     /// The point of a place on the category axis and on the value axis.

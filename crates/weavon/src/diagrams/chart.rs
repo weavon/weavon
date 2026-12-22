@@ -216,13 +216,17 @@ pub(super) fn text_size(lines: &[String], font: f64) -> (f64, f64) {
     (width * scale, height * scale)
 }
 
+/// The smallest distance between two axis ticks. A smaller one has too few
+/// digits, because the smallest positive `f64` is 5e-324.
+const SMALLEST_STEP: f64 = 1e-319;
+
 /// The distance between two axis ticks, for about `count` ticks between
 /// `low` and `high`. It is 1, 2 or 5 times a power of ten. The lower limit
 /// keeps the number of steps from zero small enough for an exact count.
 pub(super) fn tick_step(low: f64, high: f64, count: f64) -> f64 {
     let raw = ((high - low).abs() / count)
         .max(low.abs().max(high.abs()) * 1e-12)
-        .max(f64::MIN_POSITIVE);
+        .max(SMALLEST_STEP);
     let power = 10f64.powf(raw.log10().floor());
     let part = raw / power;
     let factor = if part <= 1.0 {
