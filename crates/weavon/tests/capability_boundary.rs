@@ -128,74 +128,114 @@ fn library_files(krate: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Each place where the compiler looks for `source`, which `file` names.
-fn places(file: &Path, source: &SourceFile) -> Vec<PathBuf> {
+/// The path that `file` gives relative to its own folder.
+fn relative_place(file: &Path, path: &str) -> PathBuf {
     let dir = file.parent().expect("a source file is in a folder");
-    match source {
-        SourceFile::At(path) => {
-            let mut place = PathBuf::new();
-            for part in dir.join(path).components() {
-                if part == Component::ParentDir {
-                    place.pop();
-                } else {
-                    place.push(part);
+    let mut place = PathBuf::new();
+    for part in dir.join(path).components() {
+        if part == Component::ParentDir {
+            place.pop();
+        } else {
+            place.push(part);
+        }
+    }
+    place
+}
+
+struct Sources {
+    scans: BTreeMap<PathBuf, Scan>,
+    /// Each file that a `#[path]` or an `include!` names. The compiler looks
+    /// for the modules of such a file in the folder of the file.
+    named_by_path: BTreeSet<PathBuf>,
+}
+
+impl Sources {
+    fn new(sources: impl Iterator<Item = (PathBuf, String)>) -> Self {
+        let scans: BTreeMap<PathBuf, Scan> = sources
+            .map(|(file, source)| (file, scan(&source)))
+            .collect();
+        let mut named_by_path = BTreeSet::new();
+        for (file, scan) in &scans {
+            let library = scan.library_files.iter().map(|(_, source)| source);
+            for source in library.chain(&scan.declared_for_tests) {
+                if let SourceFile::RelativePath(path) = source {
+                    named_by_path.insert(relative_place(file, path));
                 }
             }
-            vec![place]
         }
-        SourceFile::Module(name) => {
-            let stem = file.file_stem().unwrap_or_default();
-            let base = if ["lib", "main", "mod"].iter().any(|root| stem == *root) {
-                dir.join(name)
-            } else {
-                dir.join(stem).join(name)
-            };
-            vec![base.with_extension("rs"), base.join("mod.rs")]
+        Self {
+            scans,
+            named_by_path,
         }
-        SourceFile::Generated | SourceFile::Unknown(_) => Vec::new(),
+    }
+
+    fn places(&self, file: &Path, source: &SourceFile) -> Vec<PathBuf> {
+        let name = match source {
+            SourceFile::RelativePath(path) => return vec![relative_place(file, path)],
+            SourceFile::Module(name) => name,
+            SourceFile::Generated | SourceFile::Unresolved(_) => return Vec::new(),
+        };
+        let is_folder_root = ["lib.rs", "main.rs", "mod.rs"]
+            .iter()
+            .any(|root| file.ends_with(root));
+        let mut folders = Vec::new();
+        if is_folder_root || self.named_by_path.contains(file) {
+            folders.push(file.with_file_name(""));
+        }
+        if !is_folder_root {
+            folders.push(file.with_extension(""));
+        }
+        folders
+            .iter()
+            .map(|folder| folder.join(name))
+            .flat_map(|base| [base.with_extension("rs"), base.join("mod.rs")])
+            .collect()
+    }
+
+    /// A file outside each test module counts as library code, because the scan
+    /// can miss its declaration.
+    fn library_code(&self) -> BTreeSet<&Path> {
+        let test_places: Vec<PathBuf> = self
+            .scans
+            .iter()
+            .flat_map(|(file, scan)| iter::repeat(file).zip(&scan.declared_for_tests))
+            .flat_map(|(file, source)| self.places(file, source))
+            .flat_map(|place| {
+                let folder = if place.ends_with("mod.rs") {
+                    place.with_file_name("")
+                } else {
+                    place.with_extension("")
+                };
+                [place, folder]
+            })
+            .collect();
+        let is_root = |file: &Path| file.ends_with("src/lib.rs") || file.ends_with("src/main.rs");
+        let is_test = |file: &Path| test_places.iter().any(|place| file.starts_with(place));
+        let files = self.scans.keys().map(PathBuf::as_path);
+        let mut next: Vec<&Path> = files
+            .filter(|file| is_root(file) || !is_test(file))
+            .collect();
+        let mut library = BTreeSet::new();
+        while let Some(file) = next.pop() {
+            if library.insert(file) {
+                let files = self.scans[file].library_files.iter();
+                let places = files.flat_map(|(_, source)| self.places(file, source));
+                next.extend(
+                    places.filter_map(|place| Some(self.scans.get_key_value(&place)?.0.as_path())),
+                );
+            }
+        }
+        library
     }
 }
 
-/// Each file that a library build can compile. A file that no module declares
-/// is one of them, because the scan can miss its declaration.
-fn library_code(scans: &BTreeMap<PathBuf, Scan>) -> BTreeSet<&Path> {
-    let test_places: Vec<PathBuf> = scans
-        .iter()
-        .flat_map(|(file, scan)| iter::repeat(file).zip(&scan.test_files))
-        .flat_map(|(file, source)| places(file, source))
-        .flat_map(|place| {
-            let folder = if place.ends_with("mod.rs") {
-                place.with_file_name("")
-            } else {
-                place.with_extension("")
-            };
-            [place, folder]
-        })
-        .collect();
-    let is_root = |file: &Path| file.ends_with("src/lib.rs") || file.ends_with("src/main.rs");
-    let mut next: Vec<&Path> = scans
-        .keys()
-        .map(PathBuf::as_path)
-        .filter(|file| is_root(file) || !test_places.iter().any(|place| file.starts_with(place)))
-        .collect();
-    let mut library = BTreeSet::new();
-    while let Some(file) = next.pop() {
-        if library.insert(file) {
-            let files = scans[file].library_files.iter();
-            let places = files.flat_map(|(_, source)| places(file, source));
-            next.extend(places.filter_map(|place| Some(scans.get_key_value(&place)?.0.as_path())));
-        }
-    }
-    library
-}
-
-struct Use {
+struct Finding {
     file: String,
     line: usize,
     path: String,
 }
 
-fn ambient_uses(dir: &Path, krate: &str) -> Vec<Use> {
+fn ambient_uses(dir: &Path, krate: &str) -> Vec<Finding> {
     let sources = library_files(&dir.join(krate)).into_iter().map(|file| {
         let source = fs::read_to_string(&file).expect("read a source file");
         (file, source)
@@ -203,31 +243,29 @@ fn ambient_uses(dir: &Path, krate: &str) -> Vec<Use> {
     uses_in(dir, sources, has_clippy_rule(krate))
 }
 
-/// The uses in the source files of one crate in `dir`. A file that the library
-/// compiles and that no check reads is also a use. Clippy reads a file that the
-/// build script writes, when the crate has the Clippy rule.
+/// Clippy reads a file that the build script writes, when the crate has the
+/// Clippy rule.
 fn uses_in(
     dir: &Path,
     sources: impl Iterator<Item = (PathBuf, String)>,
     has_clippy_rule: bool,
-) -> Vec<Use> {
-    let scans: BTreeMap<PathBuf, Scan> = sources
-        .map(|(file, source)| (file, scan(&source)))
-        .collect();
+) -> Vec<Finding> {
+    let sources = Sources::new(sources);
     let mut uses = Vec::new();
-    for file in library_code(&scans) {
-        let scan = &scans[file];
+    for file in sources.library_code() {
+        let scan = &sources.scans[file];
         let unread = scan.library_files.iter().filter_map(|(line, source)| {
             let is_read = match source {
                 SourceFile::Generated => has_clippy_rule,
-                _ => places(file, source)
+                _ => sources
+                    .places(file, source)
                     .iter()
-                    .any(|place| scans.contains_key(place)),
+                    .any(|place| sources.scans.contains_key(place)),
             };
             let name = match source {
                 SourceFile::Generated => "include!".to_owned(),
                 SourceFile::Module(name) => format!("mod {name}"),
-                SourceFile::At(text) | SourceFile::Unknown(text) => text.clone(),
+                SourceFile::RelativePath(text) | SourceFile::Unresolved(text) => text.clone(),
             };
             (!is_read).then_some((*line, name))
         });
@@ -238,7 +276,7 @@ fn uses_in(
                 .iter()
                 .cloned()
                 .chain(unread)
-                .map(|(line, path)| Use {
+                .map(|(line, path)| Finding {
                     file: name.clone(),
                     line,
                     path,
@@ -248,8 +286,7 @@ fn uses_in(
     uses
 }
 
-/// The uses in a crate with the Clippy rule and these files, as `FILE: PATH`.
-fn uses_of_crate(files: &[(&str, &str)]) -> Vec<String> {
+fn uses_with_clippy_rule(files: &[(&str, &str)]) -> Vec<String> {
     uses_of(files, true)
 }
 
@@ -391,7 +428,7 @@ fn text_test_code_and_pure_types_are_not_a_use() {
 fn a_file_of_a_test_module_is_test_code() {
     const READ: &str = "use std::fs;";
     let source = "#[cfg(test)] mod tests; #[cfg(test)] #[path = \"a/b.rs\"] mod c; mod d;";
-    let found = uses_of_crate(&[
+    let found = uses_with_clippy_rule(&[
         ("src/lib.rs", source),
         ("src/tests.rs", READ),
         ("src/tests/more.rs", READ),
@@ -415,11 +452,11 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
     let found = ["a/src/seq.rs: std::fs::read"];
     let alias = "mod seq; #[cfg(test)] #[path = \"seq.rs\"] mod t;";
     assert_eq!(
-        uses_of_crate(&[("src/lib.rs", alias), ("src/seq.rs", READ)]),
+        uses_with_clippy_rule(&[("src/lib.rs", alias), ("src/seq.rs", READ)]),
         found
     );
     assert_eq!(
-        uses_of_crate(&[
+        uses_with_clippy_rule(&[
             (
                 "src/lib.rs",
                 "mod a; #[cfg(test)] #[path = \"seq.rs\"] mod t;"
@@ -433,7 +470,7 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
     for root in ["#[path = \"b.rs\"] mod a;", "include!(\"b.rs\");"] {
         let root = format!("{root} #[cfg(test)] #[path = \"seq.rs\"] mod t;");
         assert_eq!(
-            uses_of_crate(&[
+            uses_with_clippy_rule(&[
                 ("src/lib.rs", &root),
                 ("src/b.rs", "mod seq;"),
                 ("src/b/seq.rs", ""),
@@ -446,7 +483,7 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
     let conditional = "#[cfg_attr(windows, path = \"b.rs\")] mod seq; \
                        #[cfg(test)] #[path = \"seq.rs\"] mod t;";
     assert_eq!(
-        uses_of_crate(&[
+        uses_with_clippy_rule(&[
             ("src/lib.rs", conditional),
             ("src/b.rs", ""),
             ("src/seq.rs", READ),
@@ -454,7 +491,7 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
         found
     );
     assert_eq!(
-        uses_of_crate(&[
+        uses_with_clippy_rule(&[
             (
                 "src/lib.rs",
                 "mod seq; #[cfg(test)] #[path = \"lib.rs\"] mod t;"
@@ -464,7 +501,7 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
         found
     );
     assert_eq!(
-        uses_of_crate(&[
+        uses_with_clippy_rule(&[
             (
                 "src/lib.rs",
                 "mod a; #[path = \"b.rs\"] #[cfg(test)] mod t;"
@@ -507,7 +544,7 @@ fn a_library_compiles_only_files_that_the_scan_reads() {
         ("mod a { #[path = \"seq.rs\"] mod b; }", "mod in a block"),
     ] {
         assert_eq!(
-            uses_of_crate(&[("src/lib.rs", root), ("src/seq.rs", "")]),
+            uses_with_clippy_rule(&[("src/lib.rs", root), ("src/seq.rs", "")]),
             [format!("a/src/lib.rs: {expected}")],
             "{root}"
         );
@@ -522,7 +559,7 @@ fn a_library_compiles_only_files_that_the_scan_reads() {
         "include_str!(\"../data/a.txt\");",
     ] {
         assert_eq!(
-            uses_of_crate(&[("src/lib.rs", root), ("src/seq.rs", "")]),
+            uses_with_clippy_rule(&[("src/lib.rs", root), ("src/seq.rs", "")]),
             [""; 0],
             "{root}"
         );

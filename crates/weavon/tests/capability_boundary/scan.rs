@@ -1,5 +1,3 @@
-//! Reads the capabilities and the module files that one Rust source file names.
-
 use std::mem;
 
 /// The standard modules that reach out of the process.
@@ -203,26 +201,19 @@ fn after_item(tokens: &Tokens<'_>, mut at: usize) -> usize {
     at
 }
 
-/// What one source file uses.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
     pub(crate) ambient: Vec<(usize, String)>,
-    /// Each file that a library build compiles because of this file.
     pub(crate) library_files: Vec<(usize, SourceFile)>,
-    /// Each file that only a test build compiles because of this file.
-    pub(crate) test_files: Vec<SourceFile>,
+    pub(crate) declared_for_tests: Vec<SourceFile>,
 }
 
 #[derive(Debug)]
 pub(crate) enum SourceFile {
-    /// The file of `mod NAME;`.
     Module(String),
-    /// The path in `#[path = "..."]` or in `include!("...")`.
-    At(String),
-    /// A file that the build script writes.
+    RelativePath(String),
     Generated,
-    /// The path is not in the source text, or it depends on a block.
-    Unknown(String),
+    Unresolved(String),
 }
 
 pub(crate) fn scan(source: &str) -> Scan {
@@ -239,7 +230,7 @@ pub(crate) fn scan(source: &str) -> Scan {
             } else if !is(&tokens, at + 1, Token::Mark('!')) {
                 at = skip_test_item(&tokens, end, &mut paths, &mut scan);
             } else if let Some(&open) = blocks.last() {
-                let is_block = is(&tokens, open, Token::Mark('{')) && !is_macro(&tokens, open);
+                let is_block = is(&tokens, open, Token::Mark('{')) && !follows_bang(&tokens, open);
                 at = if is_block {
                     after_group(&tokens, open) - 1
                 } else {
@@ -269,7 +260,7 @@ pub(crate) fn scan(source: &str) -> Scan {
             // A macro can join `std` with a module name. `std.name` is a variable.
             Token::Ident("std")
                 if !is(&tokens, at + 1, Token::Mark('.'))
-                    && blocks.iter().any(|&open| is_macro(&tokens, open)) =>
+                    && blocks.iter().any(|&open| follows_bang(&tokens, open)) =>
             {
                 scan.ambient.push((line, "std".to_owned()));
             }
@@ -279,7 +270,7 @@ pub(crate) fn scan(source: &str) -> Scan {
                     if blocks.is_empty() {
                         file
                     } else {
-                        SourceFile::Unknown("mod in a block".to_owned())
+                        SourceFile::Unresolved("mod in a block".to_owned())
                     }
                 });
                 scan.library_files.extend(files.map(|file| (line, file)));
@@ -299,12 +290,10 @@ pub(crate) fn scan(source: &str) -> Scan {
     scan
 }
 
-/// `true` when the bracket at `open` holds the input of a macro.
-fn is_macro(tokens: &Tokens<'_>, open: usize) -> bool {
+fn follows_bang(tokens: &Tokens<'_>, open: usize) -> bool {
     open > 0 && is(tokens, open - 1, Token::Mark('!'))
 }
 
-/// The call or the path at `at`, when it ends in a function that reaches out.
 fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str) -> Option<String> {
     let before = tokens[..at].iter().rev().map(|&(_, token)| token);
     let before: Vec<Token<'_>> = before.take(2).collect();
@@ -327,7 +316,6 @@ fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str) -> Option<String> {
     }
 }
 
-/// A `path = "..."` in the attributes of a module.
 struct PathAttribute {
     file: SourceFile,
     /// `true` in a `cfg_attr`. Then the module can also use its usual file.
@@ -342,8 +330,8 @@ fn path_attribute(attribute: &Tokens<'_>) -> Option<PathAttribute> {
         .windows(2)
         .position(|pair| matches!(pair, [(_, Token::Ident("path")), (_, Token::Mark('='))]))?;
     let file = match attribute.get(at + 2) {
-        Some((_, Token::Text(path))) => SourceFile::At((*path).to_owned()),
-        _ => SourceFile::Unknown("#[path]".to_owned()),
+        Some((_, Token::Text(path))) => SourceFile::RelativePath((*path).to_owned()),
+        _ => SourceFile::Unresolved("#[path]".to_owned()),
     };
     Some(PathAttribute {
         file,
@@ -351,14 +339,13 @@ fn path_attribute(attribute: &Tokens<'_>) -> Option<PathAttribute> {
     })
 }
 
-/// Each file that the `mod` at `at`, with these attributes, can compile.
 fn module_files(tokens: &Tokens<'_>, at: usize, paths: Vec<PathAttribute>) -> Vec<SourceFile> {
     let name = match &tokens[at + 1..] {
         [(_, Token::Ident(name)), (_, Token::Mark(';')), ..] => {
             SourceFile::Module((*name).to_owned())
         }
         [(_, Token::Mark('$')), _, (_, Token::Mark(';')), ..] => {
-            SourceFile::Unknown("mod $".to_owned())
+            SourceFile::Unresolved("mod $".to_owned())
         }
         _ => return Vec::new(),
     };
@@ -367,9 +354,8 @@ fn module_files(tokens: &Tokens<'_>, at: usize, paths: Vec<PathAttribute>) -> Ve
     paths.chain(has_usual_file.then_some(name)).collect()
 }
 
-/// The file of the `include!` at `at`. `None` when `include` is a usual name.
 fn included_file(tokens: &Tokens<'_>, at: usize) -> Option<SourceFile> {
-    let unknown = SourceFile::Unknown("include!".to_owned());
+    let unknown = SourceFile::Unresolved("include!".to_owned());
     if is(tokens, at + 1, Token::Ident("as")) {
         return Some(unknown);
     }
@@ -385,7 +371,7 @@ fn included_file(tokens: &Tokens<'_>, at: usize) -> Option<SourceFile> {
         .collect();
     Some(match words[..] {
         [Token::Text(path)] | [Token::Text(path), Token::Mark(',')] => {
-            SourceFile::At(path.to_owned())
+            SourceFile::RelativePath(path.to_owned())
         }
         [
             Token::Ident("concat"),
@@ -416,7 +402,7 @@ fn skip_test_item(
     }
     let end = after_item(tokens, at);
     if let Some(at) = (at..end).find(|&at| is(tokens, at, Token::Ident("mod"))) {
-        scan.test_files
+        scan.declared_for_tests
             .extend(module_files(tokens, at, mem::take(paths)));
     }
     paths.clear();
