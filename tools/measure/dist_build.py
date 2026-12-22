@@ -27,7 +27,7 @@ class SizeStep:
 
     name: str
     prefix: str
-    flags: tuple[str, ...] | Callable[[], tuple[str, ...]]
+    flags: tuple[str, ...] | Callable[[str], tuple[str, ...]]
 
 
 def bundled_linkers(host: str) -> Path:
@@ -35,17 +35,17 @@ def bundled_linkers(host: str) -> Path:
     return Path(sysroot) / "lib/rustlib" / host / "bin/gcc-ld"
 
 
-def apple_link_flags(ld: Path, sdks: list[Path]) -> tuple[str, ...]:
+def apple_link_flags(target: str, ld: Path, sdks: list[Path]) -> tuple[str, ...]:
     """Use the first SDK that the Rust linker can read, starting with the selected SDK."""
     if not ld.is_file() or " " in str(ld):
         return ()
     link = [f"-fuse-ld={ld}", "-Wl,--icf=all,-fixup_chains"]
-    minimum = DEPLOYMENT_TARGETS["aarch64-apple-darwin"]
+    arch, minimum = APPLE_ARCHS[target], DEPLOYMENT_TARGETS[target]
     with tempfile.TemporaryDirectory() as tmp:
         for sdk in [None, *sdks]:
             args = link if sdk is None else [*link, "-isysroot", str(sdk)]
             command = [
-                "cc", "-arch", "arm64", f"-mmacosx-version-min={minimum}", *args,
+                "cc", "-arch", arch, f"-mmacosx-version-min={minimum}", *args,
                 "-x", "c", "-", "-o", str(Path(tmp) / "probe"),
             ]
             probe = subprocess.run(command, input=b"int main(void) { return 0; }\n", capture_output=True)
@@ -54,7 +54,7 @@ def apple_link_flags(ld: Path, sdks: list[Path]) -> tuple[str, ...]:
     return ()
 
 
-def apple_icf() -> tuple[str, ...]:
+def apple_icf(target: str) -> tuple[str, ...]:
     """Fold identical functions when the bundled linker supports the macOS SDK."""
     if sys.platform != "darwin" or not shutil.which("cc"):
         return ()
@@ -64,15 +64,20 @@ def apple_icf() -> tuple[str, ...]:
     linker = bundled_linkers(host) / "ld64.lld"
     sdks = Path("/Library/Developer/CommandLineTools/SDKs")
     alternatives = [] if os.environ.get("SDKROOT") else sorted(sdks.glob("MacOSX*.*.sdk"), reverse=True)
-    return apple_link_flags(linker, alternatives)
+    return apple_link_flags(target, linker, alternatives)
 
 
 MERGE_FUNCTIONS = ("-Cllvm-args=-enable-global-merge-func",)
+BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
     SizeStep("merge-functions", "x86_64-unknown-linux-gnu", MERGE_FUNCTIONS),
-    SizeStep("apple-silicon-icf", "aarch64-apple-darwin", apple_icf),
+    SizeStep("apple-icf", "aarch64-apple-darwin", apple_icf),
+    SizeStep("apple-icf", "x86_64-apple-darwin", apple_icf),
+    SizeStep("block-layout", "aarch64-apple-darwin", BLOCK_LAYOUT),
+    SizeStep("block-layout", "x86_64-apple-darwin", BLOCK_LAYOUT),
+    SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
     SizeStep("aarch64-outliner", "aarch64-", ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep(
@@ -84,6 +89,7 @@ SIZE_STEPS = (
 )
 
 
+APPLE_ARCHS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
 
 
@@ -96,7 +102,7 @@ def rustflags(target: str, without: str | None = None) -> list[str]:
     flags = []
     for step in steps_for(target):
         if step.name != without:
-            flags.extend(step.flags() if callable(step.flags) else step.flags)
+            flags.extend(step.flags(target) if callable(step.flags) else step.flags)
     return flags
 
 
