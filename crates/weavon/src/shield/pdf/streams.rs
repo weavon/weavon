@@ -7,7 +7,7 @@ use flate2::read::ZlibDecoder;
 use weavon_core::shared::png::decode_pixel_rows;
 use weavon_cos::{CosError, CosLimits, DataEnd, Filter, FilterParms, ParsePolicy, flate_len};
 
-use super::object::{Dict, Object, hex_bytes};
+use super::object::{Dict, Object, get, hex_bytes};
 use super::{Document, Message, Sink, Site};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,16 +127,48 @@ pub(super) struct Streams {
     /// A buffer to use again. The system can keep the memory of each buffer
     /// that the scan drops.
     pub(super) spare: Cell<Vec<u8>>,
-    /// The forms of a predictor that some viewers undo and other viewers ignore.
-    pub(super) disputed: RefCell<Vec<PredictorForm>>,
-    pub(super) undoes_disputed: bool,
+    pub(super) disputed: RefCell<Vec<DisputedForm>>,
+    pub(super) reads_disputed: bool,
 }
 
+impl Streams {
+    fn record(&self, form: DisputedForm) {
+        let mut disputed = self.disputed.borrow_mut();
+        if !disputed.contains(&form) {
+            disputed.push(form);
+        }
+    }
+}
+
+/// A form of a stream dictionary that some viewers read and other viewers
+/// ignore.
 #[derive(PartialEq, Eq)]
-pub(super) struct PredictorForm {
-    uses_dp_key: bool,
-    /// Not equal when only one of `/Filter` and the parameters is an array.
-    arrays: Ordering,
+pub(super) enum DisputedForm {
+    /// The keys `/F` and `/Filter` do not name the same filters.
+    OtherFilters,
+    Predictor {
+        uses_dp_key: bool,
+        /// Not equal when only one of the filters and the parameters is an
+        /// array.
+        arrays: Ordering,
+    },
+}
+
+/// The filters of a stream in the order to apply them.
+pub(super) struct Filters<'o> {
+    pub(super) names: Vec<&'o str>,
+    /// The PNG rows in the output of each filter, or `None` for a predictor
+    /// that the scan cannot undo.
+    rows: Option<Vec<Option<PngRows>>>,
+}
+
+impl Filters<'_> {
+    fn without_rows_if(mut self, is_disputed: bool) -> Self {
+        if is_disputed {
+            self.rows = Some(self.names.iter().map(|_| None).collect());
+        }
+        self
+    }
 }
 
 pub(super) struct Decoded<'a> {
@@ -181,11 +213,9 @@ impl<'a> Nesting<'a> {
 }
 
 impl<'a> Document<'a> {
-    /// Returns the names of the filters of a stream, in the order to apply them.
-    #[inline(never)]
-    pub(super) fn filters<'o>(&'o self, dict: &'o Dict) -> Vec<&'o str> {
+    fn filter_names<'o>(&'o self, dict: &'o Dict, key: &str) -> Vec<&'o str> {
         let mut names = Vec::new();
-        for item in self.items(dict, "Filter") {
+        for item in self.items(dict, key) {
             if let Some(name) = self.resolve(item).name() {
                 names.push(name);
             }
@@ -193,19 +223,48 @@ impl<'a> Document<'a> {
         names
     }
 
-    fn disputed_form(&self, dict: &Dict) -> Option<PredictorForm> {
+    #[inline(never)]
+    pub(super) fn filters<'o>(&'o self, dict: &'o Dict) -> Filters<'o> {
+        let has_other_filters = get(dict, "F").is_some()
+            && self.filter_names(dict, "F") != self.filter_names(dict, "Filter");
+        if has_other_filters {
+            self.streams.record(DisputedForm::OtherFilters);
+        }
+        let key = if has_other_filters { "F" } else { "Filter" };
+        let (filters, is_disputed) = self.filters_of(dict, key);
+        if self.streams.reads_disputed {
+            return filters;
+        }
+        if has_other_filters && !is_disputed {
+            let (filters, is_disputed) = self.filters_of(dict, "Filter");
+            return filters.without_rows_if(is_disputed);
+        }
+        filters.without_rows_if(is_disputed)
+    }
+
+    /// Reads the filters from `key`, and tells if some viewers ignore their
+    /// predictor.
+    fn filters_of<'o>(&'o self, dict: &'o Dict, key: &str) -> (Filters<'o>, bool) {
+        let names = self.filter_names(dict, key);
+        let rows = self.png_rows(dict, &names);
         let is_array = |key| matches!(self.value(dict, key), Some(Object::Array(_)));
         let uses_dp_key = self.items(dict, "DecodeParms").is_empty();
         let parms_key = if uses_dp_key { "DP" } else { "DecodeParms" };
-        let arrays = is_array("Filter").cmp(&is_array(parms_key));
-        (uses_dp_key || arrays.is_ne()).then_some(PredictorForm {
-            uses_dp_key,
-            arrays,
-        })
+        let arrays = is_array(key).cmp(&is_array(parms_key));
+        let has_predictor = rows
+            .as_ref()
+            .is_none_or(|rows| rows.iter().any(Option::is_some));
+        // A viewer that reads `/F` also reads `/DP`.
+        let is_disputed = has_predictor && (arrays.is_ne() || (uses_dp_key && key == "Filter"));
+        if is_disputed {
+            self.streams.record(DisputedForm::Predictor {
+                uses_dp_key,
+                arrays,
+            });
+        }
+        (Filters { names, rows }, is_disputed)
     }
 
-    /// Returns the PNG rows in the output of each filter, or `None` for a
-    /// predictor that the scan cannot undo.
     fn png_rows(&self, dict: &Dict, names: &[&str]) -> Option<Vec<Option<PngRows>>> {
         let [long, short] = ["DecodeParms", "DP"].map(|key| self.items(dict, key));
         let is_shared = names.len() > 1
@@ -241,22 +300,7 @@ impl<'a> Document<'a> {
                 pixel_bytes: pixel_bits.div_ceil(8),
             }))
         };
-        let rows: Option<Vec<_>> = names.iter().enumerate().map(rows).collect();
-        let has_predictor = rows
-            .as_ref()
-            .is_none_or(|rows| rows.iter().any(Option::is_some));
-        let Some(form) = self.disputed_form(dict).filter(|_| has_predictor) else {
-            return rows;
-        };
-        let mut disputed = self.streams.disputed.borrow_mut();
-        if !disputed.contains(&form) {
-            disputed.push(form);
-        }
-        if self.streams.undoes_disputed {
-            rows
-        } else {
-            Some(names.iter().map(|_| None).collect())
-        }
+        names.iter().enumerate().map(rows).collect()
     }
 
     pub(super) fn stream_data(
@@ -285,8 +329,8 @@ impl<'a> Document<'a> {
             bytes,
             streams: self.streams,
         };
-        let names = self.filters(dict);
-        let Some(rows) = self.png_rows(dict, &names) else {
+        let Filters { names, rows } = self.filters(dict);
+        let Some(rows) = rows else {
             sink.note(site, Message::Predictor);
             return None;
         };

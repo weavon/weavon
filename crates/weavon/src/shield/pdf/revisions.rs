@@ -1,7 +1,7 @@
 //! The object revisions that the cross-reference data selects (ISO 32000-1,
 //! clause 7.5).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_cos::is_whitespace;
 
@@ -23,8 +23,9 @@ pub(super) enum Entry {
 pub(super) struct Table {
     index: HashMap<usize, usize>,
     entries: Vec<Entry>,
-    found: bool,
-    corrupt: bool,
+    pub(super) found: bool,
+    pub(super) corrupt: bool,
+    not_at_offset: HashSet<usize>,
     startxref_end: usize,
 }
 
@@ -37,10 +38,38 @@ impl Table {
         });
     }
 
-    fn entry(&self, number: usize) -> Option<Entry> {
+    pub(super) fn entry(&self, number: usize) -> Option<Entry> {
         self.index
             .get(&number)
             .map(|&idx| self.entries.copy_at(idx))
+    }
+
+    pub(super) fn selects(&self, revision: &Revision) -> bool {
+        match self.entry(revision.number as usize) {
+            Some(Entry::Offset(offset)) => {
+                revision.source_stm.is_none() && revision.offset == offset
+            }
+            Some(Entry::Compressed(stm)) => {
+                revision.source_stm == Some(stm)
+                    && match self.entry(stm as usize) {
+                        Some(Entry::Offset(offset)) => {
+                            revision.offset == offset
+                                || self.not_at_offset.contains(&(stm as usize))
+                        }
+                        _ => true,
+                    }
+            }
+            Some(Entry::Free) => false,
+            None => true,
+        }
+    }
+
+    pub(super) fn object_streams(&self) -> HashSet<u32> {
+        let streams = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Compressed(stm) => Some(*stm),
+            _ => None,
+        });
+        streams.collect()
     }
 }
 
@@ -248,35 +277,29 @@ fn push_followups(document: &Document<'_>, dict: &Dict, stack: &mut Vec<usize>) 
 }
 
 #[inline(never)]
-pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_replacements: usize) {
-    let table = parse(document, sink);
+pub(super) fn load(document: &mut Document<'_>, sink: &mut Sink<'_>) -> Table {
+    let mut table = parse(document, sink);
     if !table.found {
         // The header of a later object stream identifies the object it replaces.
-        let ambiguous_dict = document
+        let is_ambiguous = document
             .older
-            .at(..direct_replacements)
             .iter()
             .any(|&index| matches!(document.revisions.at(index).object, Object::Dict(_)));
-        if ambiguous_dict {
+        if is_ambiguous {
             note(sink, Message::AmbiguousDictionary);
         }
-        return;
+        return table;
     }
     let mut by_offset = HashMap::new();
-    for (index, revision) in document.revisions.iter().enumerate() {
-        if revision.source_stm.is_none() {
-            by_offset.insert(revision.offset, index);
-        }
+    for revision in &document.revisions {
+        by_offset.insert(revision.offset, revision.number as usize);
     }
     let max_objects = sink.options.limits.max_archive_entries;
     for (number, entry_idx) in sorted(&table.index) {
         let Entry::Offset(off) = table.entries.copy_at(entry_idx) else {
             continue;
         };
-        let already = by_offset
-            .get(&off)
-            .is_some_and(|&idx| document.revisions.at(idx).number as usize == number);
-        if already {
+        if by_offset.get(&off) == Some(&number) {
             continue;
         }
         if document.room.full {
@@ -288,13 +311,14 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
             .flatten();
         document.room.settle_read(&lexer, off);
         let (Ok(num_u32), Some(object)) = (u32::try_from(number), object) else {
+            table.not_at_offset.insert(number);
             continue;
         };
         if document.revisions.len() >= max_objects {
             document.room.full = true;
             break;
         }
-        by_offset.insert(off, document.revisions.len());
+        by_offset.insert(off, number);
         document.revisions.push(Revision {
             number: num_u32,
             offset: off,
@@ -302,17 +326,21 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
             object,
         });
     }
+    select(document, &table);
+    table
+}
+
+#[inline(never)]
+pub(super) fn select(document: &mut Document<'_>, table: &Table) {
     document.current.clear();
     document.older.clear();
     for (index, revision) in document.revisions.iter().enumerate() {
         let number = revision.number as usize;
-        let selected = match table.entry(number) {
-            Some(Entry::Offset(off)) => by_offset.get(&off) == Some(&index),
-            Some(Entry::Compressed(stm)) => revision.source_stm == Some(stm),
-            Some(Entry::Free) => false,
-            None => true,
-        };
-        if selected {
+        let is_last = document
+            .current
+            .get(&number)
+            .is_none_or(|&current| document.revisions.at(current).offset <= revision.offset);
+        if table.selects(revision) && is_last {
             document.current.insert(number, index);
         }
     }
@@ -330,9 +358,6 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
         }
     }
     document.order_objects();
-    if table.corrupt && !document.older.is_empty() {
-        note(sink, Message::CorruptXref);
-    }
 }
 
 fn has_trailer_after(document: &Document<'_>, after: usize) -> bool {

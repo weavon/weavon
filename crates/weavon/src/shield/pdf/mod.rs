@@ -4,6 +4,7 @@ mod geometry;
 mod image;
 mod layers;
 mod object;
+mod object_streams;
 mod outside;
 mod revisions;
 mod room;
@@ -42,9 +43,6 @@ const MAX_DOCUMENT_FORMS: usize = 1 << 16;
 
 /// The most values and comments that the objects of one document may hold.
 const MAX_DOCUMENT_ITEMS: usize = 1 << 20;
-
-/// The limit counts an object of an object stream as this many values.
-const OBJECT_ITEMS: usize = 4;
 
 #[inline(never)]
 fn object_site(number: u32) -> Site {
@@ -165,19 +163,24 @@ pub(crate) fn scan_top(
     bytes: &[u8],
     trailing_archive: Option<Option<std::ops::Range<usize>>>,
 ) {
+    let budget = sink.options.limits.max_archive_size;
     let mut streams = Streams {
-        budget: Cell::new(sink.options.limits.max_archive_size),
+        budget: Cell::new(budget),
         spare: Cell::default(),
         disputed: RefCell::default(),
-        undoes_disputed: true,
+        reads_disputed: true,
     };
+    let decoded_left = sink.decoded_left;
     scan_nested(sink, bytes, Nesting::top(&streams), trailing_archive);
     if streams.disputed.get_mut().is_empty() {
         return;
     }
-    streams.undoes_disputed = false;
+    streams.reads_disputed = false;
+    streams.budget.set(budget);
+    let decoded_left = std::mem::replace(&mut sink.decoded_left, decoded_left);
     scan_nested(sink, bytes, Nesting::top(&streams), None);
-    // A viewer can undo the predictor of one form and ignore the other form.
+    sink.decoded_left = sink.decoded_left.min(decoded_left);
+    // Each reading applies all these forms or none, but a viewer can apply some.
     if streams.disputed.get_mut().len() > 1 {
         note(sink, Message::Predictor);
     }
@@ -316,9 +319,18 @@ impl<'a> Document<'a> {
         document.order_objects();
         document.fix_indirect_lengths();
         document.read_trailers();
-        let direct_replacements = document.older.len();
-        document.object_streams(sink);
-        revisions::apply(&mut document, sink, direct_replacements);
+        let last_copies = document.order.clone();
+        let table = revisions::load(&mut document, sink);
+        document.object_streams(sink, &table, last_copies);
+        if table.found {
+            revisions::select(&mut document, &table);
+        } else {
+            document.order_objects();
+        }
+        if table.corrupt && !document.older.is_empty() {
+            note(sink, Message::CorruptXref);
+        }
+        document.fix_indirect_lengths();
         document.layers = layers::Layers::read(&document);
         if document.room.too_deep {
             note(sink, Message::ObjectDepth);
@@ -330,26 +342,27 @@ impl<'a> Document<'a> {
     }
 
     fn fix_indirect_lengths(&mut self) {
-        let mut fixes = Vec::new();
-        for (index, revision) in self.revisions.iter().enumerate() {
-            let Object::Stream(dict, start, end) = &revision.object else {
-                continue;
-            };
-            let Some(Object::Ref(_)) = get(dict, "Length") else {
-                continue;
-            };
-            let Some(length) = self.whole(dict, "Length") else {
-                continue;
-            };
-            let new_end = start.saturating_add(length);
-            if new_end != *end && word_after(self.bytes, new_end, b"endstream").is_some() {
-                fixes.push((index, new_end));
-            }
+        for index in 0..self.revisions.len() {
+            self.fix_indirect_length(index);
         }
-        for (index, new_end) in fixes {
-            if let Object::Stream(_, _, ref mut end) = self.revisions[index].object {
-                *end = new_end;
-            }
+    }
+
+    fn fix_indirect_length(&mut self, index: usize) {
+        let Object::Stream(dict, start, end) = &self.revisions.at(index).object else {
+            return;
+        };
+        let Some(Object::Ref(_)) = get(dict, "Length") else {
+            return;
+        };
+        let Some(length) = self.whole(dict, "Length") else {
+            return;
+        };
+        let new_end = start.saturating_add(length);
+        if new_end != *end
+            && word_after(self.bytes, new_end, b"endstream").is_some()
+            && let Object::Stream(_, _, end) = &mut self.revisions[index].object
+        {
+            *end = new_end;
         }
     }
 
@@ -387,107 +400,6 @@ impl<'a> Document<'a> {
             }
         }
         entry.map(|(_, value)| value)
-    }
-
-    /// Reads the objects of each object stream. A later copy of an object
-    /// in the file replaces an earlier one, as an incremental update does
-    /// (ISO 32000-1, clause 7.5.6).
-    #[inline(never)]
-    fn object_streams(&mut self, sink: &mut Sink<'_>) {
-        let direct = self.revisions.len();
-        for i in 0..self.order.len() {
-            let index = self.order.at(i).1;
-            let Revision {
-                number: stm_number,
-                offset: position,
-                ref object,
-                ..
-            } = *self.revisions.at(index);
-            let Some(dict) = object.dict() else { continue };
-            if self.name(dict, "Type") != Some("ObjStm") {
-                continue;
-            }
-            let site = object_site(stm_number);
-            let Some(data) = self.stream_data(sink, object, &site) else {
-                continue;
-            };
-            let count = self.whole(dict, "N");
-            let first = self.whole(dict, "First");
-            let (Some(count), Some(first)) = (count, first) else {
-                sink.note(&site, crate::shield::Message::ObjectStreamHeader);
-                continue;
-            };
-            let mut header = Lexer::new(&data, 0, self.max_depth);
-            let mut offsets = HashMap::new();
-            let mut repeated = false;
-            for _ in 0..count.min(data.len()) {
-                let (Some(number), Some(offset)) = (header.next_float(), header.next_float())
-                else {
-                    break;
-                };
-                let (Some(key), Some(offset)) = (object::whole(number), object::whole(offset))
-                else {
-                    continue;
-                };
-                let Ok(inner) = u32::try_from(key) else {
-                    continue;
-                };
-                self.room.take(OBJECT_ITEMS);
-                if self.room.full {
-                    break;
-                }
-                let object = match offsets.get(&offset) {
-                    None => {
-                        offsets.insert(offset, key);
-                        let start = first.saturating_add(offset);
-                        let mut lexer = self.room.lexer(&data, start, self.max_depth);
-                        let object = lexer.object();
-                        self.room.settle_read(&lexer, start);
-                        object
-                    }
-                    Some(&same) => {
-                        repeated = true;
-                        u32::try_from(same)
-                            .ok()
-                            .filter(|&same| same != inner)
-                            .map(Object::Ref)
-                    }
-                };
-                if let Some(object) = object
-                    && self
-                        .current
-                        .get(&key)
-                        .is_none_or(|&index| self.revisions.at(index).offset < position)
-                {
-                    self.revisions.push(Revision {
-                        number: inner,
-                        offset: position,
-                        source_stm: Some(stm_number),
-                        object,
-                    });
-                    self.index_object(self.revisions.len() - 1);
-                }
-            }
-            self.room.too_deep |= header.too_deep;
-            let mut lexer = self.room.lexer(&data, 0, self.max_depth);
-            lexer.tokens.open_string = REREAD_UNCLOSED;
-            lexer.skip_to_end();
-            self.room.settle(&lexer);
-            let comments: Vec<_> = lexer.comments.iter().map(|&(_, text)| text).collect();
-            let comments = comments.join(&b'\n');
-            check(
-                sink,
-                rules::PDF_COMMENT,
-                &site,
-                &String::from_utf8_lossy(&comments),
-            );
-            if repeated {
-                sink.note(&site, Message::ObjectStreamOffset);
-            }
-        }
-        if self.revisions.len() != direct {
-            self.order_objects();
-        }
     }
 
     fn resolve<'o>(&'o self, mut object: &'o Object) -> &'o Object {
@@ -713,7 +625,7 @@ impl<'a> Document<'a> {
                 continue;
             }
             let raw = self.bytes.get(*start..*end).unwrap_or(&[]);
-            if get(dict, "Filter").is_none() && find(raw, b"BT").is_none() {
+            if self.filters(dict).names.is_empty() && find(raw, b"BT").is_none() {
                 continue;
             }
             let site = object_site(number);
