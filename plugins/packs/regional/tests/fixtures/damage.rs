@@ -1,9 +1,10 @@
+use weavon_plugin_kit::testing::EmptyBlock;
 use weavon_plugin_sdk::Failure;
 
 use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
 use super::jtd::{self, RECORD};
 use super::ofd::{self, Content, text};
-use super::{cfb, close_longest_chain, share_stream};
+use super::{cfb, close_longest_chain, le16, share_stream};
 
 const SUCCESS: i32 = 0;
 const MALFORMED: i32 = Failure::Malformed.status();
@@ -21,13 +22,44 @@ pub(crate) fn complete_files() -> [Vec<u8>; 3] {
 }
 
 fn container_cases() -> Vec<Case> {
-    [hwp::document(), jtd::document()]
+    let mut cases: Vec<Case> = [hwp::document(), jtd::document()]
         .into_iter()
         .map(|mut file| {
             close_longest_chain(&mut file);
             ("a sector chain that is a cycle", file, MALFORMED)
         })
-        .collect()
+        .collect();
+    let with_streams = |count: usize, name_len: usize| {
+        let names: Vec<String> = (0..count)
+            .map(|number| format!("{number:0name_len$}"))
+            .collect();
+        let mut streams = vec![("DocumentText", jtd::store(&[jtd::text_stream(&[], &[])]))];
+        streams.extend(names.iter().map(|name| (name.as_str(), Vec::new())));
+        cfb(&streams)
+    };
+    cases.extend([
+        (
+            "a compound file with some streams",
+            with_streams(500, 8),
+            SUCCESS,
+        ),
+        (
+            "a compound file with 6,000 streams",
+            with_streams(6_000, 6),
+            LIMIT,
+        ),
+        (
+            "a compound file with 8,200 streams",
+            with_streams(8_200, 6),
+            LIMIT,
+        ),
+        (
+            "a compound file with 1,000 long names",
+            with_streams(1_000, 31),
+            LIMIT,
+        ),
+    ]);
+    cases
 }
 
 fn hwp_cases() -> Vec<Case> {
@@ -74,6 +106,19 @@ fn hwp_cases() -> Vec<Case> {
         section[8..32 << 10].fill_with(|| numbers.below(256) as u8);
         hwp::deflate(&section)
     };
+    let long_sections = |count: usize| {
+        let mut section = hwp::skipped_record(1 << 20);
+        let mut numbers = Numbers::new(0xDEAD_BEEF_CAFE_BAB1);
+        section[8..6 << 10].fill_with(|| numbers.below(256) as u8);
+        hwp::with_sections(COMPRESSED, &vec![hwp::deflate(&section); count])
+    };
+    let empty_blocks = |block: EmptyBlock, count: usize| with_section(block.repeat(count));
+    let small_records =
+        |tag: u16, count: usize| hwp::deflate(&hwp::record(tag, 0, &[]).repeat(count));
+    let empty_text = [
+        hwp::record(hwp::PARA_HEADER, 0, &[]),
+        hwp::record(hwp::PARA_TEXT, 1, &le16(&[0])),
+    ];
     let compressed = hwp::deflate(&hwp::section(&[para(&"text ".repeat(500))]));
     let mut long_record = hwp::section(&[para("text")]);
     long_record.extend([0x42, 0, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -152,6 +197,60 @@ fn hwp_cases() -> Vec<Case> {
         (
             "sections that share one stream",
             shared(COMPRESSED, dense_section()),
+            LIMIT,
+        ),
+        ("16 long sections with no text", long_sections(16), LIMIT),
+        ("32 long sections with no text", long_sections(32), LIMIT),
+        (
+            "some stored blocks with no data",
+            empty_blocks(EmptyBlock::Stored, 100),
+            SUCCESS,
+        ),
+        (
+            "200,000 stored blocks with no data",
+            empty_blocks(EmptyBlock::Stored, 200_000),
+            LIMIT,
+        ),
+        (
+            "fixed blocks with no data",
+            empty_blocks(EmptyBlock::Fixed, 25_000),
+            LIMIT,
+        ),
+        (
+            "dynamic blocks with no data",
+            empty_blocks(EmptyBlock::Dynamic, 1_000),
+            LIMIT,
+        ),
+        (
+            "sections with one dynamic block and no data",
+            hwp::with_sections(COMPRESSED, &vec![EmptyBlock::Dynamic.repeat(1); 400]),
+            LIMIT,
+        ),
+        (
+            "records with no data",
+            with_section(small_records(hwp::PARA_TEXT, 200_000)),
+            LIMIT,
+        ),
+        (
+            "numberings with no data",
+            hwp::file(
+                COMPRESSED,
+                small_records(hwp::NUMBERING, 200_000),
+                hwp::deflate(&hwp::section(&[])),
+                Vec::new(),
+            ),
+            LIMIT,
+        ),
+        (
+            "paragraphs with no letter",
+            with_section(hwp::deflate(&empty_text.concat().repeat(60_000))),
+            LIMIT,
+        ),
+        (
+            "a paragraph with only control characters",
+            with_section(hwp::deflate(&hwp::section(&[
+                para("").units(&vec![0; 500_000])
+            ]))),
             LIMIT,
         ),
         (
@@ -402,6 +501,38 @@ fn jtd_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "4,096 pieces that share 200 events with no style",
+            with_streams(&[
+                jtd::piece_list(&[(0, 1); 4_096]),
+                jtd::text_stream(&[], &jtd::keep(0).repeat(200)),
+                vec![0; 1 << 20],
+            ]),
+            LIMIT,
+        ),
+        (
+            "a text with too many events with no style",
+            with_streams(&[jtd::text_stream(&[], &jtd::keep(0).repeat(400_000))]),
+            LIMIT,
+        ),
+        (
+            "a style with too many properties",
+            with_streams(&[jtd::text_stream(
+                &[],
+                &[&[0xFE][..], &[1, 0].repeat(700_000), &[0xFF, 0]].concat(),
+            )]),
+            LIMIT,
+        ),
+        (
+            "a text with only control characters",
+            jtd::jtd(&vec![0; 300_000]),
+            LIMIT,
+        ),
+        (
+            "a text with only paragraph ends",
+            jtd::jtd(&vec![jtd::PARAGRAPH_END; 100_000]),
+            LIMIT,
+        ),
+        (
             "a record that ends too early",
             jtd::jtd(&[RECORD, 0x10, 20, 0, 0]),
             MALFORMED,
@@ -480,6 +611,15 @@ fn ofd_cases() -> Vec<Case> {
                 _ => {}
             }
         }
+        ofd::zip(&files)
+    };
+    let with_entries = |entries: usize, pages: usize| {
+        let names: Vec<String> = (0..entries).map(|number| number.to_string()).collect();
+        let mut files = vec![
+            (ofd::ROOT, ofd::root(ofd::DOC_ID)),
+            ("Doc_0/Document.xml", ofd::document_xml("", pages, "")),
+        ];
+        files.extend(names.iter().map(|name| (name.as_str(), String::new())));
         ofd::zip(&files)
     };
     let grid: Vec<[f32; 4]> = (0..200)
@@ -577,6 +717,22 @@ fn ofd_cases() -> Vec<Case> {
             LIMIT,
         ),
         ("a tag with too many texts", tagged(500, 1, 500), LIMIT),
+        (
+            "a page with too much white space",
+            one_page(&" ".repeat(900_000)),
+            LIMIT,
+        ),
+        (
+            "a page with too many elements",
+            one_page(&"<a/>".repeat(100_000)),
+            LIMIT,
+        ),
+        ("an archive with 8,000 files", with_entries(8_000, 1), LIMIT),
+        (
+            "missing pages in an archive with many files",
+            with_entries(2_000, 2_000),
+            LIMIT,
+        ),
     ]
 }
 

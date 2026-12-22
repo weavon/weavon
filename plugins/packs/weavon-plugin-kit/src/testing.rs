@@ -22,6 +22,40 @@ use weavon_core::pack::{
 use weavon_core::{Context, PureHost};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
+/// Raw deflate data with no content. Each type of block has a string that ends
+/// at the end of a byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyBlock {
+    /// One stored block.
+    Stored,
+    /// Four blocks with the fixed codes.
+    Fixed,
+    /// One block with its own codes for 286 literals and 16 distances, and one
+    /// stored block.
+    Dynamic,
+}
+
+impl EmptyBlock {
+    const fn bytes(self) -> &'static [u8] {
+        match self {
+            EmptyBlock::Stored => &[0, 0, 0, 0xFF, 0xFF],
+            EmptyBlock::Fixed => &[0x02, 0x08, 0x20, 0x80, 0],
+            EmptyBlock::Dynamic => &[
+                0xEC, 0x0F, 0x05, 0x40, 0x10, 0x00, 0xC8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x9F, 0xFE, 0xFF,
+                0xFF, 0xFF, 0x7F, 0xF9, 0x9F, 0x47, 0x00, 0x00, 0x00, 0xFF, 0xFF,
+            ],
+        }
+    }
+
+    /// Deflate data with `count` strings of this block, and a last block.
+    pub fn repeat(self, count: usize) -> Vec<u8> {
+        let mut data = self.bytes().repeat(count);
+        data.extend([1, 0, 0, 0xFF, 0xFF]);
+        data
+    }
+}
+
 fn attr_text(attr: &Attr) -> String {
     let mut text = String::new();
     for class in &attr.classes {

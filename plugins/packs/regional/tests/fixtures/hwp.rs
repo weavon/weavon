@@ -15,11 +15,11 @@ pub(crate) const SUPERSCRIPT: u32 = 1 << 15;
 
 const FIRST_TAG: u16 = 0x10;
 const CHAR_SHAPE: u16 = FIRST_TAG + 5;
-const NUMBERING: u16 = FIRST_TAG + 7;
+pub(crate) const NUMBERING: u16 = FIRST_TAG + 7;
 const PARA_SHAPE: u16 = FIRST_TAG + 9;
 const STYLE: u16 = FIRST_TAG + 10;
 const DISTRIBUTE_DOC_DATA: u16 = FIRST_TAG + 12;
-const PARA_HEADER: u16 = FIRST_TAG + 50;
+pub(crate) const PARA_HEADER: u16 = FIRST_TAG + 50;
 pub(crate) const PARA_TEXT: u16 = FIRST_TAG + 51;
 const PARA_CHAR_SHAPE: u16 = FIRST_TAG + 52;
 const CTRL_HEADER: u16 = FIRST_TAG + 55;
@@ -258,10 +258,14 @@ pub(crate) fn table_with_a_cell_outside() -> Vec<u8> {
     hwp(&[para("").table(table.concat())])
 }
 
-pub(crate) fn skipped_record(len: usize) -> Vec<u8> {
+pub(crate) fn record(tag: u16, level: u32, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    Tree::new(FIRST_TAG, vec![0; len]).write(0, &mut out);
+    Tree::new(tag, data.to_vec()).write(level, &mut out);
     out
+}
+
+pub(crate) fn skipped_record(len: usize) -> Vec<u8> {
+    record(FIRST_TAG, 0, &vec![0; len])
 }
 
 pub(crate) fn section(text: &[Para]) -> Vec<u8> {
