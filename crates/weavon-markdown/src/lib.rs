@@ -668,6 +668,37 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_nested_citations_counts_as_expansion() {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (open, close) in [
+            ("[@a ", "]"),
+            ("@a [@b ", "]"),
+            ("@a [x; @b ", "]"),
+            ("-@a [@b ", "]"),
+            ("@a [x ", "]"),
+        ] {
+            for (depth, inner) in [(12, 1), (120, 25_000)] {
+                let text = format!(
+                    "{}{}{}",
+                    open.repeat(depth),
+                    "x ".repeat(inner),
+                    close.repeat(depth)
+                );
+                let result = read_markdown(&text, "", &options, &mut Context::pure());
+                if depth == 12 {
+                    assert!(result.is_ok(), "{open:?}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::App(_))),
+                        "{open:?} has no error"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn list_inside_blockquote_inside_list_item_matches_pandoc() {
         use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
         use weavon_core::CompatMode;

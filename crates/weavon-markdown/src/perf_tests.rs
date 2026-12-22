@@ -285,6 +285,44 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("link destinations of nested brackets", "markdown", |n| {
         format!("{}@a{} \"{}", "[".repeat(n), "](x".repeat(n), ")".repeat(n))
     }),
+    ("links before open angle destinations", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before one far angle bracket", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}>", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before open titles", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!(
+            "{}x{}{tail}{}",
+            "[ [a](x \"t\") ".repeat(n),
+            "](u \"".repeat(n),
+            ")".repeat(n)
+        )
+    }),
+    ("links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x> ) ".repeat(n), "](<x>".repeat(n))
+    }),
+    ("citation links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!(
+            "{}@b{}{tail}y",
+            "[ [@a](<x> ) ".repeat(n),
+            "](<x>".repeat(n)
+        )
+    }),
+    ("nested brackets with words", "markdown", |n| {
+        format!("{}{}", "[x ".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations with an empty part", "markdown", |n| {
+        format!("{}{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested locators with an empty part", "markdown", |n| {
+        format!("{}{}", "@a [x ".repeat(n), ";]".repeat(n))
+    }),
     ("text in nested locators", "markdown", |n| {
         format!(
             "{}{}{}",
