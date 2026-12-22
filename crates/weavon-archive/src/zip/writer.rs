@@ -10,9 +10,10 @@ use weavon_core::shared::civil_date;
 
 use super::raw::RawEntry;
 use super::{
-    ArchiveError, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX, LOCAL_SIG,
-    SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_EXTRA_ID,
-    ZIP64_LOCATOR_SIG, crc32_bytes, put16, put32, put64, write_error,
+    ArchiveError, ArchiveLimits, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX,
+    LOCAL_SIG, SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG,
+    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, excess_ratio, le_u32, put16,
+    put32, put64, write_error,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +161,7 @@ pub struct ArchiveWriter {
     names: HashSet<Vec<u8>>,
     max_input: u64,
     remaining_input: u64,
+    max_ratio: Option<u64>,
 }
 
 impl Default for ArchiveWriter {
@@ -183,6 +185,14 @@ impl ArchiveWriter {
             names: HashSet::new(),
             max_input: max,
             remaining_input: max,
+            max_ratio: None,
+        }
+    }
+
+    pub(super) fn for_reader(limits: ArchiveLimits) -> Self {
+        Self {
+            max_ratio: limits.max_ratio,
+            ..Self::with_input_limit(limits.max_total)
         }
     }
 
@@ -336,7 +346,10 @@ impl ArchiveWriter {
                 return Err(write_error(error.to_string()));
             }
             record.compressed = (self.out.len() - data_start) as u64;
-            if method == Method::Smallest && record.compressed >= uncompressed {
+            let above_max_ratio =
+                excess_ratio(self.max_ratio, uncompressed, record.compressed).is_some();
+            if above_max_ratio || (method == Method::Smallest && record.compressed >= uncompressed)
+            {
                 self.out.truncate(start);
                 record.method = STORED;
                 record.compressed = uncompressed;
@@ -374,7 +387,13 @@ impl ArchiveWriter {
             .ok()
             .filter(|&offset| offset != u32::MAX);
         let out = &mut self.out;
-        if count16.is_none() || size32.is_none() || offset32.is_none() {
+        // A ZIP64 locator has its place directly before the end record
+        // (APPNOTE.TXT 4.3.6). A copied comment there can look like one.
+        let ends_with_locator = out
+            .len()
+            .checked_sub(ZIP64_LOCATOR_LEN)
+            .is_some_and(|at| le_u32(out, at) == Some(ZIP64_LOCATOR_SIG));
+        if count16.is_none() || size32.is_none() || offset32.is_none() || ends_with_locator {
             let record = out.len() as u64;
             put32(out, ZIP64_EOCD_SIG);
             put64(out, (ZIP64_EOCD_LEN - 12) as u64);

@@ -1,4 +1,15 @@
-//! Links a filtered document to the layout model of its source.
+//! Links, compares, merges and checks documents on one alignment engine.
+//!
+//! * [`link`] links a filtered document to the layout model of its source.
+//! * [`doc_diff`] gives the changes between two documents as records.
+//! * [`merge3`] merges two edited copies of one document.
+//! * [`matrix`] puts the clauses of many documents side by side.
+//! * [`citations`] checks quotes and references against their sources.
+//!
+//! The last four engines take their caps from [`CompareLimits`] and call a
+//! check of the caller at regular intervals.
+//!
+//! # Links to the source
 //!
 //! A reader of a page format makes a [`SceneDoc`] beside the document tree.
 //! A Lua filter can then change the tree. [`link`] finds, for each block of
@@ -136,14 +147,27 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod address;
 mod chain;
+pub mod citations;
+mod compare;
+mod digest;
+pub mod doc_diff;
 mod draw;
 mod inline;
 mod linker;
+pub mod matrix;
+pub mod merge3;
+mod outline;
+mod pairing;
 mod seq;
 mod similar;
 #[cfg(test)]
 mod tests;
+
+pub use address::{Address, Step as AddressStep};
+pub use compare::{CompareError, CompareLimits};
+pub use digest::SemanticDigest;
 
 use weavon_ast::{Block, Pandoc, Text};
 use weavon_scene::tokens::{Markup, RunPos};

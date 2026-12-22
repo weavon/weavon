@@ -340,13 +340,22 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(());
         }
 
-        if let Some(tb) = frame.child(DRAW, "text-box") {
-            for p in tb.elements() {
-                if is_el(p, TEXT, "p") {
-                    let inner = self.convert_inlines_raw(p, depth + 1)?;
-                    out.extend(inner);
-                }
+        let Some(text_box) = frame.child(DRAW, "text-box") else {
+            return Ok(());
+        };
+        let mut paragraphs = text_box.elements().filter(|p| is_el(p, TEXT, "p"));
+        if self.context.compat_mode().is_compat() {
+            if let Some(first) = paragraphs.next() {
+                let inlines = self.convert_inlines_raw(first, depth + 1)?;
+                out.extend(captioned_image(inlines));
             }
+            return Ok(());
+        }
+        for (index, p) in paragraphs.enumerate() {
+            if index > 0 {
+                out.push(Inline::LineBreak);
+            }
+            out.extend(self.convert_inlines_raw(p, depth + 1)?);
         }
         Ok(())
     }
@@ -606,6 +615,22 @@ fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
     if !word.is_empty() {
         out.push(Inline::Str(word));
     }
+}
+
+/// Pandoc keeps only the first image of a text box, with the inlines after it
+/// as the caption.
+fn captioned_image(inlines: Vec<Inline>) -> Option<Inline> {
+    let mut rest = inlines.into_iter();
+    let mut image = rest.find_map(|inline| match inline {
+        Inline::Image(image) => Some(image),
+        _ => None,
+    })?;
+    image.2.title.insert_str(0, "fig:");
+    let caption = normalize_inlines(rest.collect());
+    if !caption.is_empty() {
+        image.1 = caption;
+    }
+    Some(Inline::Image(image))
 }
 
 /// Merges adjacent `Inline::Str` tokens (e.g. across transparent `<text:soft-page-break/>`

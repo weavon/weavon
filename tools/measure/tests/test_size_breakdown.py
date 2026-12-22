@@ -461,10 +461,16 @@ FAT_LTO_MAP = f"""# Path: weavon
 """
 
 
+def with_one_label(symbols: list[str], label: str) -> str:
+    rows = [line for line in FAT_LTO_MAP.splitlines() if line.split("] ")[-1] in symbols]
+    first = rows[0].replace("0x00000010", f"0x{16 * len(rows):08X}").replace(symbols[0], label)
+    return FAT_LTO_MAP.replace("\n".join(rows), first)
+
+
 class References(unittest.TestCase):
-    def report(self) -> dict:
+    def report(self, map_text: str = FAT_LTO_MAP) -> dict:
         with Files() as f:
-            return report(f.write("weavon", fat_lto_program()), "--map", f.write("weavon.map", FAT_LTO_MAP))["map"]
+            return report(f.write("weavon", fat_lto_program()), "--map", f.write("weavon.map", map_text))["map"]
 
     def test_code_and_pointers_give_the_crate_of_each_anonymous_piece(self):
         sections = self.report()["sections"]
@@ -474,6 +480,20 @@ class References(unittest.TestCase):
             "__DATA_CONST,__const": {"weavon_core": 16},
         })
         self.assertEqual([s["unattributed"] for s in sections.values()], [0, 0, 0])
+
+    def test_the_jump_tables_of_all_crates_under_one_section_label_go_to_the_crate_of_each_table(self):
+        linker_map = self.report(with_one_label(["l_anon.0", "l_anon.1", "l_anon.2"], "ltmp2"))
+        self.assertEqual(linker_map["sections"]["__TEXT,__const"]["crates"], {"weavon_core": 32, "other": 16, "weavon_pdf": 16})
+        tables = [(s["bytes"], s["crate"], s["via"]) for s in linker_map["symbols"] if s["symbol"] == "ltmp2"]
+        self.assertEqual(tables, [
+            (16, "other", ""), (16, "weavon_pdf", "__RNvCs1_10weavon_pdf6render"), (16, "weavon_core", "__RNvCs2_11weavon_core5parse"),
+        ])
+
+    def test_a_label_of_one_library_keeps_its_library(self):
+        text = with_one_label(["l_anon.1", "l_anon.2"], "ltmp3").replace("[  1] ltmp3", "[  2] ltmp3")
+        text = text.replace("# Sections:", "[  2] /t/build/weavonlua54-0123456789abcdef/out/liblua.a(lua_one.o)\n# Sections:")
+        crates = self.report(text)["sections"]["__TEXT,__const"]["crates"]
+        self.assertEqual(crates, {"weavonlua54": 32, "other": 16, "weavon_core": 16})
 
     def test_each_large_symbol_names_the_symbol_that_gave_its_crate(self):
         via = {s["symbol"]: (s["crate"], s["via"]) for s in self.report()["symbols"]}

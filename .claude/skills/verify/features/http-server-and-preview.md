@@ -20,7 +20,8 @@ Weavon serves a local HTTP conversion API (`weavon server`) for raw-byte convers
 
 Preconditions:
 
-- `WEAVON_BIN` points to a compiled `weavon` binary built with `+server` (confirmed by `doctor`).
+- `.claude/skills/verify/scripts/verify-weavon doctor` reports the path and version of the `weavon` program that you built.
+- `doctor` reports `"server": true`.
 - No prior `drive-server` or `drive-preview-*` process is active in `--work-dir`.
 
 - **Run HTTP server suite.** Execute `.claude/skills/verify/scripts/verify-weavon drive server`. The driver launches `weavon server` on a free loopback port, verifies `/healthz`, `/metrics`, `/v1/convert` (HTML and PDF), `/v1/diff`, `/v1/chunk`, `/v1/lint`, `POST /`, and `POST /v1/nonexistent` (404), then terminates the PID it started. All 10 checks report `PASS`.

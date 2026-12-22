@@ -298,6 +298,23 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
 
         let mut inlines = self.convert_inlines(el, depth + 1)?;
+        if self.context.compat_mode().is_compat()
+            && let [Inline::Image(image)] = inlines.as_mut_slice()
+            && let Some(title) = image.2.title.strip_prefix("fig:")
+        {
+            image.2.title = title.into();
+            let caption = Caption {
+                short: None,
+                long: vec![Block::Plain(image.1.clone())],
+            };
+            let content = vec![Block::Plain(inlines)];
+            out.push(RawBlock::Block(Block::figure(
+                Attr::default(),
+                caption,
+                content,
+            )));
+            return Ok(());
+        }
         let props = style_name
             .map(|sn| self.styles.direct_text_props(sn))
             .unwrap_or_default();

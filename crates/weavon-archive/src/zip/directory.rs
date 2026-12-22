@@ -7,9 +7,9 @@ use weavon_ast::sort::SortCold;
 
 use super::{
     ArchiveError, ArchiveOpenError, CENTRAL_LEN, CENTRAL_SIG, EOCD_LEN, EOCD_SIG, FLAG_UTF8,
-    Fields, LOCAL_SIG, MAX_COMMENT_LEN, SENTINEL32, UNICODE_PATH_EXTRA_ID, ZIP64_EOCD_LEN,
-    ZIP64_EOCD_SIG, ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, le_u16,
-    le_u32, le_u64,
+    Fields, LOCAL_SIG, MAX_COMMENT_LEN, SENTINEL16, SENTINEL32, UNICODE_PATH_EXTRA_ID,
+    ZIP64_EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG,
+    crc32_bytes, le_u16, le_u32, le_u64,
 };
 
 /// Returns the data of the first extra field with header `id`.
@@ -49,47 +49,94 @@ pub(super) fn eocd_start(bytes: &[u8]) -> (Option<usize>, usize) {
     (bytes.len().checked_sub(EOCD_LEN), first)
 }
 
-/// Returns the position of the ZIP64 end-of-central-directory record that the
-/// locator directly before `eocd` names, if both records are valid.
-pub(super) fn zip64_eocd(bytes: &[u8], eocd: usize) -> Option<usize> {
+pub(super) struct EndRecord {
+    count: u64,
+    pub(super) largest_count: u64,
+    size: u64,
+    offset: u64,
+    directory_end: usize,
+}
+
+impl EndRecord {
+    /// Reads the end record at `eocd` and its ZIP64 record. Returns `None`
+    /// when the ZIP64 record is damaged or describes a different directory
+    /// than the end record.
+    pub(super) fn read(bytes: &[u8], eocd: usize) -> Option<Self> {
+        let mut fields = Fields::at(bytes, eocd + 4)?;
+        let short16 = [fields.u16()?, fields.u16()?, fields.u16()?, fields.u16()?];
+        let short32 = [fields.u32()?, fields.u32()?];
+        let [_, _, disk_count, count] = short16.map(u64::from);
+        let [size, offset] = short32.map(u64::from);
+        let Some((record, locator)) = zip64_record(bytes, eocd) else {
+            return Some(Self {
+                count,
+                largest_count: count.max(disk_count),
+                size,
+                offset,
+                directory_end: eocd,
+            });
+        };
+
+        let mut fields = Fields::at(bytes, locator + 4)?;
+        let (record_disk, named, disks) = (fields.u32()?, fields.u64()?, fields.u32()?);
+        let mut fields = Fields::at(bytes, record + 4)?;
+        let record_size = fields.u64()?;
+        fields.take(4)?; // version made by, version needed
+        let [disk, directory_disk] = [fields.u32()?, fields.u32()?].map(u64::from);
+        let [disk_count, count] = [fields.u64()?, fields.u64()?];
+        let [size, offset] = [fields.u64()?, fields.u64()?];
+
+        // The record size does not count the signature and the size field
+        // (APPNOTE.TXT 4.3.14.1). The locator directly follows the record (4.3.6).
+        let ends_at_locator = record_size.checked_add(12) == Some((locator - record) as u64);
+        let one_disk = record_disk == 0 && disk == 0 && directory_disk == 0 && disks <= 1;
+        // A field of the end record holds the ZIP64 value, or the sentinel
+        // when the value is too large (APPNOTE.TXT 4.4.1.4).
+        let agrees = short16
+            .into_iter()
+            .zip([disk, directory_disk, disk_count, count])
+            .all(|(short, value)| short == SENTINEL16 || u64::from(short) == value)
+            && short32
+                .into_iter()
+                .zip([size, offset])
+                .all(|(short, value)| u64::from(short) == SENTINEL32 || u64::from(short) == value);
+        (named == record as u64 && ends_at_locator && one_disk && agrees).then_some(Self {
+            count,
+            largest_count: count.max(disk_count),
+            size,
+            offset,
+            directory_end: record,
+        })
+    }
+
+    /// Bytes in front of the archive, for example a self-extractor stub, move
+    /// every offset by the same amount.
+    fn directory<'a>(&self, bytes: &'a [u8]) -> Option<(&'a [u8], u64, u64)> {
+        let start = (self.directory_end as u64).checked_sub(self.size)?;
+        let prefix = start.checked_sub(self.offset)?;
+        let directory = bytes.get(usize::try_from(start).ok()?..self.directory_end)?;
+        Some((directory, start, prefix))
+    }
+
+    pub(super) fn has_room_for_each_entry(&self, bytes: &[u8]) -> bool {
+        self.directory(bytes).is_some_and(|(directory, ..)| {
+            self.largest_count <= (directory.len() / CENTRAL_LEN) as u64
+        })
+    }
+}
+
+fn zip64_record(bytes: &[u8], eocd: usize) -> Option<(usize, usize)> {
     let locator = eocd.checked_sub(ZIP64_LOCATOR_LEN)?;
     if le_u32(bytes, locator)? != ZIP64_LOCATOR_SIG {
         return None;
     }
-    let record = usize::try_from(le_u64(bytes, locator + 8)?).ok()?;
-    let fits = record
-        .checked_add(ZIP64_EOCD_LEN)
-        .is_some_and(|end| end <= locator);
-    (fits && le_u32(bytes, record)? == ZIP64_EOCD_SIG).then_some(record)
-}
-
-/// Pre-checks the raw end-of-central-directory (and ZIP64 record when present)
-/// entry count of every candidate before the central directory is parsed,
-/// preventing unbounded allocation on crafted archives.
-pub(super) fn precheck_eocd_entry_count(
-    bytes: &[u8],
-    max_entries: usize,
-) -> Result<(), ArchiveError> {
-    let (mut cursor, first) = eocd_start(bytes);
-    while let Some(eocd) = next_eocd(bytes, &mut cursor, first) {
-        let declared = match zip64_eocd(bytes, eocd) {
-            Some(record) => le_u64(bytes, record + 24)
-                .unwrap_or(0)
-                .max(le_u64(bytes, record + 32).unwrap_or(0)),
-            None => u64::from(
-                le_u16(bytes, eocd + 8)
-                    .unwrap_or(0)
-                    .max(le_u16(bytes, eocd + 10).unwrap_or(0)),
-            ),
-        };
-        if declared > max_entries as u64 {
-            return Err(ArchiveError::TooManyEntries {
-                count: usize::try_from(declared).unwrap_or(usize::MAX),
-                limit: max_entries,
-            });
-        }
-    }
-    Ok(())
+    let last = locator.checked_sub(ZIP64_EOCD_LEN)?;
+    let named = usize::try_from(le_u64(bytes, locator + 8)?).ok();
+    let record = [named, Some(last)]
+        .into_iter()
+        .flatten()
+        .find(|&record| record <= last && le_u32(bytes, record) == Some(ZIP64_EOCD_SIG))?;
+    Some((record, locator))
 }
 
 /// One central directory entry, with offsets relative to the input start.
@@ -118,26 +165,9 @@ pub(super) struct Directory<'a> {
     pub(super) start: u64,
 }
 
-/// Parses the central directory that the record at `eocd` describes.
-pub(super) fn parse_directory(bytes: &[u8], eocd: usize) -> Option<Directory<'_>> {
-    let mut fields = Fields::at(bytes, eocd + 10)?;
-    let mut count = u64::from(fields.u16()?);
-    let mut size = u64::from(fields.u32()?);
-    let mut offset = u64::from(fields.u32()?);
-    let mut end = eocd;
-    if let Some(record) = zip64_eocd(bytes, eocd) {
-        let mut fields = Fields::at(bytes, record + 32)?;
-        count = fields.u64()?;
-        size = fields.u64()?;
-        offset = fields.u64()?;
-        end = record;
-    }
-    // Bytes in front of the archive (for example a self-extractor stub) move
-    // every offset by the same amount.
-    let start = (end as u64).checked_sub(size)?;
-    let prefix = start.checked_sub(offset)?;
-    let directory = bytes.get(usize::try_from(start).ok()?..end)?;
-    let count = usize::try_from(count).ok()?;
+pub(super) fn parse_directory<'a>(bytes: &'a [u8], record: &EndRecord) -> Option<Directory<'a>> {
+    let (directory, start, prefix) = record.directory(bytes)?;
+    let count = usize::try_from(record.count).ok()?;
     if count > directory.len() / CENTRAL_LEN {
         return None;
     }

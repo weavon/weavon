@@ -38,6 +38,7 @@ pub(crate) mod steps {
 }
 mod error;
 mod parser;
+mod radix;
 mod resolve;
 
 pub use error::{Entrance, Located, YamlError};
@@ -953,10 +954,10 @@ mod tests {
         assert_eq!((deepest, deepest_pairs), (8, 4));
     }
 
-    /// Four times the digits give less than 12 times the steps, where the
-    /// conversion one digit at a time gives 16 times (I-YAML-07).
+    /// A conversion one digit at a time takes 16 times the steps for four
+    /// times the digits (I-YAML-07).
     #[test]
-    fn a_long_hexadecimal_or_octal_number_converts_in_less_than_quadratic_work() {
+    fn a_long_hexadecimal_or_octal_number_converts_in_almost_linear_work() {
         let digits = |n: usize, radix: u32| -> String {
             let mut x: u32 = 1;
             std::iter::repeat_with(|| {
@@ -1001,8 +1002,8 @@ mod tests {
                 );
                 steps
             };
-            let (small, large) = (steps(4_999), steps(19_999));
-            assert!(large < small * 12, "{prefix}: {small} and {large} steps");
+            let (small, large) = (steps(10_000), steps(40_000));
+            assert!(large < small * 8, "{prefix}: {small} and {large} steps");
         }
     }
 

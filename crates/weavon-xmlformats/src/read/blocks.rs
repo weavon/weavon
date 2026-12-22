@@ -163,7 +163,7 @@ impl<'a> Read<'a, '_> {
                     depth,
                 )?))
             },
-            "disp-formula" if !docbook => Self::display_formula,
+            "disp-formula" if !docbook => return self.display_formula(el, level, depth, out),
             "equation" | "informalequation" if docbook => |state, el, _, _| {
                 let equation = Block::Para(state.docbook_equation(el));
                 Ok(if name(el) == "informalequation" {
@@ -213,17 +213,27 @@ impl<'a> Read<'a, '_> {
         Ok(())
     }
 
-    fn display_formula(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
-        let mut content = self.blocks_skipping(
-            &el.children,
-            level,
-            depth,
-            &["label", "alternatives", "tex-math", "math"],
-        )?;
-        if let Some(math) = self.math(el) {
-            content.push(Block::Para(vec![math]));
+    fn display_formula(
+        &mut self,
+        el: &'a Element,
+        level: i64,
+        depth: usize,
+        out: &mut Vec<Block>,
+    ) -> Result<()> {
+        let has_math = el.elements().any(is_math);
+        let math = if has_math { self.math(el) } else { None };
+        let math = math.map(|math| Block::Para(vec![math]));
+        if has_math && self.context.compat_mode().is_compat() {
+            out.extend(math);
+            return Ok(());
         }
-        Ok(Block::div(class("disp-formula"), content))
+        let mut content =
+            self.blocks_skipping(&el.children, level, depth, &["label", "tex-math", "math"])?;
+        content.extend(math);
+        let mut attributes = id(el);
+        attributes.classes.push("disp-formula".into());
+        out.push(Block::div(attributes, content));
+        Ok(())
     }
 
     fn captioned_div(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
@@ -317,18 +327,10 @@ impl<'a> Read<'a, '_> {
                 }
             }
             "alternatives" if !docbook => {
-                if el
-                    .elements()
-                    .any(|child| matches!(name(child), "graphic" | "table"))
-                {
+                let Some(Inline::Math(_, tex)) = self.math(el) else {
                     return Ok(false);
-                }
-                if let Some(math) = self.math(el) {
-                    Block::Para(vec![math])
-                } else {
-                    self.inline_block(el, depth, out)?;
-                    return Ok(true);
-                }
+                };
+                Block::Para(vec![Inline::Math(MathType::DisplayMath, tex)])
             }
             "bridgehead" if docbook => {
                 Block::Para(vec![Inline::Strong(self.inlines(&el.children, depth)?)])

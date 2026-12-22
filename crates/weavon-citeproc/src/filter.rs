@@ -291,15 +291,16 @@ fn process_citations_inner(
             })
             .collect();
         if !entries.is_empty() {
-            insert_bibliography(doc, &style, entries);
+            insert_bibliography(doc, &style, entries, context.compat_mode().is_native());
         }
     }
     Ok(())
 }
 
 /// Puts the bibliography into the div `refs`, or at the end of the
-/// document after the `reference-section-title` heading.
-fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>) {
+/// document after the `reference-section-title` heading. In native mode, each
+/// JATS reference list gets its own entries.
+fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, native: bool) {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;
     let mut classes: Vec<weavon_ast::Text> = vec![tf("references"), tf("csl-bib-body")];
@@ -313,16 +314,50 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>) {
     if let Some(n) = style.options.line_spacing {
         attributes.push((tf("line-spacing"), to(n.to_string())));
     }
-    // Each div `refs` gets the entries (oracle).
+    let mut owners = std::collections::HashMap::new();
+    let mut groups = Vec::new();
+    if native {
+        walk::walk_blocks_mut(&mut doc.blocks, |block| {
+            if let Block::Div(b) = block
+                && let Some(ids) = b.0.get("x_jats_refs")
+            {
+                for id in ids.split_whitespace() {
+                    owners.entry(id.to_owned()).or_insert(groups.len());
+                }
+                groups.push(Vec::new());
+            }
+        });
+    }
+    if !groups.is_empty() {
+        for entry in &entries {
+            if let Block::Div(b) = entry
+                && let Some(id) = b.0.id.strip_prefix("ref-")
+            {
+                groups[owners.get(id).copied().unwrap_or(0)].push(entry);
+            }
+        }
+    }
+    let mut scoped = groups.into_iter();
+    // Each div `refs` without own references gets all entries (oracle).
     let mut found = false;
     walk::walk_blocks_mut(&mut doc.blocks, |block| {
         if let Block::Div(b) = block
-            && b.0.id == "refs"
+            && (b.0.id == "refs" || native && b.0.get("x_jats_refs").is_some())
         {
             let (attr, content) = &mut **b;
+            let source = if native && attr.get("x_jats_refs").is_some() {
+                attr.attributes.retain(|(key, _)| key != "x_jats_refs");
+                scoped.next()
+            } else {
+                None
+            };
             attr.classes.extend(classes.iter().cloned());
             attr.attributes.extend(attributes.iter().cloned());
-            content.extend(entries.iter().cloned());
+            if let Some(source) = source {
+                content.extend(source.into_iter().cloned());
+            } else {
+                content.extend(entries.iter().cloned());
+            }
             found = true;
         }
     });
@@ -395,6 +430,81 @@ mod tests {
                 .map(|e| e.to_string()),
             Some("File 'nope.bib' not found in resource path".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn native_reference_lists_keep_their_own_entries() -> Result<()> {
+        let reference = |id: &str| {
+            MetaValue::MetaMap(
+                [
+                    ("id".into(), MetaValue::MetaString(id.into())),
+                    ("title".into(), MetaValue::MetaString(id.into())),
+                ]
+                .into(),
+            )
+        };
+        let list = |id: &str, owned: &str| {
+            Block::div(
+                Attr::new(id, Vec::new(), vec![("x_jats_refs".into(), owned.into())]),
+                Vec::new(),
+            )
+        };
+        for (mode, expected) in [
+            (
+                weavon_core::CompatMode::Native,
+                [&["ref-a"][..], &["ref-b"][..]],
+            ),
+            (
+                weavon_core::CompatMode::Pandoc3_14,
+                [&["ref-a", "ref-b"][..], &[][..]],
+            ),
+        ] {
+            let mut doc = Pandoc::default();
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![reference("a"), reference("b")]),
+            );
+            let every_reference = weavon_ast::Citation {
+                id: "*".into(),
+                prefix: Vec::new(),
+                suffix: Vec::new(),
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.meta.insert(
+                "nocite",
+                MetaValue::MetaInlines(vec![Inline::cite(vec![every_reference], Vec::new())]),
+            );
+            doc.blocks = vec![list("refs", "a"), list("", "b")];
+            let hooks = Hooks {
+                find_resource: &mut |_, _| None,
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut Context::pure().with_compat(mode), &mut doc, hooks)?;
+            let entries: Vec<Vec<&str>> = doc
+                .blocks
+                .iter()
+                .map(|block| {
+                    let Block::Div(list) = block else {
+                        panic!("expected a reference list");
+                    };
+                    if mode.is_native() {
+                        assert!(list.0.get("x_jats_refs").is_none());
+                    }
+                    list.1
+                        .iter()
+                        .map(|entry| match entry {
+                            Block::Div(entry) => entry.0.id.as_str(),
+                            _ => panic!("expected a reference entry"),
+                        })
+                        .collect()
+                })
+                .collect();
+            assert_eq!(entries, expected, "{mode:?}");
+        }
         Ok(())
     }
 

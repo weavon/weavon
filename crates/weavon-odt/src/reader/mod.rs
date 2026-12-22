@@ -584,6 +584,119 @@ mod tests {
     }
 
     #[test]
+    fn native_text_box_paragraphs_keep_their_breaks() -> Result<()> {
+        use weavon_core::CompatMode;
+        for (middle, breaks) in [("", 1), ("<text:p/>", 2)] {
+            let body = format!(
+                r#"<text:p>Before <draw:frame><draw:text-box><text:p>First</text:p>{middle}<text:p>Second</text:p></draw:text-box></draw:frame> after</text:p>"#
+            );
+            let doc = flat(
+                "",
+                &body,
+                &mut Context::pure().with_compat(CompatMode::Native),
+            )?;
+            let mut inlines = vec![
+                Inline::Str("Before".into()),
+                Inline::Space,
+                Inline::Str("First".into()),
+            ];
+            inlines.extend(std::iter::repeat_n(Inline::LineBreak, breaks));
+            inlines.extend([
+                Inline::Str("Second".into()),
+                Inline::Space,
+                Inline::Str("after".into()),
+            ]);
+            assert_eq!(doc.blocks, [Block::Para(inlines)]);
+
+            let compat = flat("", &body, &mut Context::pure())?;
+            assert_eq!(
+                compat.blocks,
+                [Block::Para(vec![
+                    Inline::Str("Before".into()),
+                    Inline::Space,
+                    Inline::Str("after".into())
+                ])]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compat_text_box_gives_the_image_of_its_first_paragraph() -> Result<()> {
+        let frame = |content: &str| {
+            format!("<draw:frame><draw:text-box>{content}</draw:text-box></draw:frame>")
+        };
+        let picture = |name: &str| {
+            format!(r#"<draw:frame><draw:image xlink:href="Pictures/{name}.png"/></draw:frame>"#)
+        };
+        let (a, b) = (picture("a"), picture("b"));
+        let inner = frame(&format!("<text:p>{a}In</text:p>"));
+        let str = |text: &str| Inline::Str(text.into());
+        let image = |caption: Vec<Inline>, title: &str| {
+            Inline::image(
+                weavon_ast::Attr::default(),
+                caption,
+                weavon_ast::Target::new("Pictures/a.png", title),
+            )
+        };
+        for (content, expected) in [
+            (
+                format!("<text:p>{a}Cap</text:p>"),
+                Some(image(vec![str("Cap")], "fig:")),
+            ),
+            (
+                format!("<text:p>pre {a}Cap</text:p>"),
+                Some(image(vec![str("Cap")], "fig:")),
+            ),
+            (
+                format!("<text:p>{a}A</text:p><text:p>{b}B</text:p>"),
+                Some(image(vec![str("A")], "fig:")),
+            ),
+            (
+                format!("<text:p>{a}</text:p><text:p>Cap</text:p>"),
+                Some(image(vec![], "fig:")),
+            ),
+            (
+                format!("<text:p>t {inner}</text:p>"),
+                Some(image(vec![str("In")], "fig:fig:")),
+            ),
+            (
+                format!("<text:p>{inner}Out</text:p>"),
+                Some(image(vec![str("Out")], "fig:fig:")),
+            ),
+            (format!("<text:p>Cap</text:p><text:p>{a}</text:p>"), None),
+            (format!("<text:p/><text:p>{a}</text:p>"), None),
+        ] {
+            let body = format!("<text:p>x {} y</text:p>", frame(&content));
+            let doc = flat("", &body, &mut Context::pure())?;
+            let mut inlines = vec![str("x"), Inline::Space];
+            if let Some(image) = expected {
+                inlines.extend([image, Inline::Space]);
+            }
+            inlines.push(str("y"));
+            assert_eq!(doc.blocks, [Block::Para(inlines)], "{content}");
+        }
+
+        let alone = format!(
+            "<text:p>{}</text:p>",
+            frame(&format!("<text:p>pre {a}Cap</text:p><text:p>{b}</text:p>"))
+        );
+        let doc = flat("", &alone, &mut Context::pure())?;
+        assert_eq!(
+            doc.blocks,
+            [Block::figure(
+                weavon_ast::Attr::default(),
+                weavon_ast::Caption {
+                    short: None,
+                    long: vec![Block::Plain(vec![str("Cap")])],
+                },
+                vec![Block::Plain(vec![image(vec![str("Cap")], "")])],
+            )]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn text_box_figure_extracts_its_image_once() -> Result<()> {
         let mut context = Context::pure();
         let doc = flat(
