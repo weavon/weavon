@@ -41,13 +41,15 @@ pub(super) fn write_content_streams(
             outlines: &outlines,
             has_pattern: false,
         };
+        let keep_going = || context.check_deadline().is_ok();
         let emitted = parse_svg_with_effects(data, limits)
             .ok()
             .and_then(|(scene, _)| {
-                emit_pdf_with_effects(&scene, &mut ops, Some(&mut text), budget)
+                emit_pdf_with_effects(&scene, &mut ops, Some(&mut text), budget, &keep_going)
                     .ok()
                     .map(|resources| (scene.width, scene.height, resources))
             });
+        context.check_deadline()?;
         if emitted.is_some() && text.has_pattern {
             context.emit_diagnostic(pattern_text_warning(source));
         }

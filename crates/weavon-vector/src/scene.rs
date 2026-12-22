@@ -9,7 +9,8 @@ mod group;
 mod pattern;
 
 pub(crate) use group::{
-    Bounds, Extent, clip_bounds, intersect, items_bounds, rect_bounds, stroked_rect,
+    Bounds, Extent, FilterAreas, blur_reach, clipped, grown, intersect, items_bounds, moved,
+    rect_bounds, stroked_rect, union,
 };
 pub use group::{
     CompositeOperator, Filter, FilterEffect, FilterInput, FilterPrimitive, Group, Mask, MaskKind,
@@ -73,6 +74,18 @@ impl Transform {
             a1 * e2 + c1 * f2 + e1,
             b1 * e2 + d1 * f2 + f1,
         ])
+    }
+
+    /// Maps a direction, so the translation has no effect.
+    pub(crate) fn turn(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, ..] = self.0;
+        [a * x + c * y, b * x + d * y]
+    }
+
+    /// Maps an ellipse with these half axes and returns its half width and half height.
+    pub(crate) fn axis_lengths(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, ..] = self.0;
+        [(a * x).hypot(c * y), (b * x).hypot(d * y)]
     }
 
     /// Returns a translation matrix by `(tx, ty)`.

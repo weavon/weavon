@@ -2,16 +2,12 @@ use std::fmt::Write as _;
 
 use crate::raster::{Layer, LayerSource, rasterize_layer};
 use crate::scene::{
-    Extent, Filter, FilterEffect, FilterInput, Group, Item, MaskKind, Transform, items_bounds,
+    Extent, Filter, FilterEffect, Group, Item, MaskKind, Transform, clipped, items_bounds,
     rect_bounds,
 };
 
 use super::resources::{PdfSoftMask, PdfXObject, PdfXObjectData};
 use super::{Content, emit_clips, emit_items, is_valid_pdf_cm, write_cm, write_nums};
-
-/// Pixels for each unit of the stream in a filter result. A unit is 1/96 inch
-/// at the natural size of an SVG image, so this is 300 pixels for each inch.
-const FILTER_SCALE: f64 = 3.125;
 
 const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 
@@ -41,7 +37,7 @@ pub(super) fn emit_group(out: &mut Content<'_, '_>, group: &Group, base: Transfo
     };
     let form = transparency_group(out, content, |form| match &group.filter {
         None => emit_items(form, &group.items, Transform::identity()),
-        Some(filter) => emit_filtered(form, &group.items, filter),
+        Some(filter) => emit_filtered(form, group, filter),
     });
     let mask = group.mask.as_ref().map(|mask| {
         let area = bounds(&mask.items).unwrap_or([0.0; 4]);
@@ -69,36 +65,33 @@ pub(super) fn emit_group(out: &mut Content<'_, '_>, group: &Group, base: Transfo
 
 /// Writes the result of `filter` as an image. When the filter draws its source
 /// on top, as a shadow does, the source stays a drawing with real text.
-fn emit_filtered(form: &mut Content<'_, '_>, items: &[Item], filter: &Filter) {
+fn emit_filtered(form: &mut Content<'_, '_>, group: &Group, filter: &Filter) {
+    let has_source_on_top = filter.has_source_on_top();
     let mut below = filter.clone();
-    let mut has_source_on_top = false;
-    if let Some(last) = below.primitives.last_mut()
-        && last.region.is_none()
+    if has_source_on_top
+        && let Some(last) = below.primitives.last_mut()
         && let FilterEffect::Merge(inputs) = &mut last.effect
-        && inputs.last() == Some(&FilterInput::SourceGraphic)
     {
         inputs.pop();
-        has_source_on_top = true;
     }
     let source = LayerSource {
-        items,
+        items: &group.items,
         filter: Some(&below),
         clip: None,
         mask: None,
     };
-    let everything = [
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-        f64::INFINITY,
-        f64::INFINITY,
-    ];
     let outliner = form.text.as_deref().and_then(|text| text.outliner());
     let Some(state) = form.table.as_mut().and_then(|t| t.effects.as_mut()) else {
         return;
     };
-    let scale = FILTER_SCALE * state.scale;
-    let pixels = Transform::scale(scale, scale);
-    match rasterize_layer(source, pixels, everything, outliner, &mut state.raster) {
+    let scale = state.scale;
+    let visible = clipped(state.canvas, group.clip.as_deref(), Transform::identity());
+    let layer = visible.map_or(Ok(None), |visible| {
+        let pixels = Transform::scale(scale, scale);
+        let visible = visible.map(|v| v * scale);
+        rasterize_layer(source, pixels, visible, outliner, &mut state.raster)
+    });
+    match layer {
         Ok(Some(Layer { image, rect })) => {
             let place = rect.map(|v| v / scale);
             let size = (image.width, image.height);
@@ -108,7 +101,7 @@ fn emit_filtered(form: &mut Content<'_, '_>, items: &[Item], filter: &Filter) {
         Err(_) => form.exceeded = true,
     }
     if has_source_on_top {
-        emit_items(form, items, Transform::identity());
+        emit_items(form, &group.items, Transform::identity());
     }
 }
 

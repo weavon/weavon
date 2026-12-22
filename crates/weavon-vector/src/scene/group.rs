@@ -128,23 +128,117 @@ impl FilterEffect {
             Self::Merge(inputs) => inputs.clone(),
         }
     }
+
+    /// Whether the result can have color where each input is clear.
+    fn colors_clear_pixels(&self) -> bool {
+        match self {
+            Self::Flood(_) => true,
+            Self::ColorMatrix(_, matrix) => matrix[19] > 0.0,
+            Self::Composite {
+                operator: CompositeOperator::Arithmetic([.., constant]),
+                ..
+            } => *constant > 0.0,
+            _ => false,
+        }
+    }
+}
+
+/// One area for the source of a filter, and one for the result of each primitive.
+#[derive(Default)]
+pub(crate) struct FilterAreas {
+    pub(crate) source: Option<Bounds>,
+    pub(crate) results: Vec<Option<Bounds>>,
+}
+
+impl FilterAreas {
+    pub(crate) fn of(&self, input: FilterInput) -> Option<Bounds> {
+        match input {
+            FilterInput::Result(index) => self.results.get(index).copied().flatten(),
+            FilterInput::SourceGraphic | FilterInput::SourceAlpha => self.source,
+        }
+    }
+
+    /// The area of the last result, or of the source of a filter without primitives.
+    pub(crate) fn last(&self) -> Option<Bounds> {
+        self.results.last().copied().unwrap_or(self.source)
+    }
 }
 
 impl Filter {
-    pub(crate) fn reach(&self) -> f64 {
-        let [a, b, c, d, ..] = self.transform.0;
-        let scale = a.hypot(b).max(c.hypot(d));
-        let sum: f64 = self
-            .primitives
-            .iter()
-            .map(|primitive| match primitive.effect {
-                FilterEffect::Blur(_, [x, y]) => 3.0 * x.max(y),
-                FilterEffect::Offset(_, [dx, dy]) => dx.hypot(dy),
-                _ => 0.0,
-            })
-            .sum();
-        sum * scale
+    /// Whether the last step draws the content over the other results, as a shadow does.
+    pub(crate) fn has_source_on_top(&self) -> bool {
+        self.primitives.last().is_some_and(|last| {
+            let FilterEffect::Merge(inputs) = &last.effect else {
+                return false;
+            };
+            last.region.is_none() && inputs.last() == Some(&FilterInput::SourceGraphic)
+        })
     }
+
+    /// The areas that can have color when the content has color only in `source`.
+    /// `xform` maps scene coordinates to the space of the areas.
+    pub(crate) fn ink(&self, source: Option<Bounds>, xform: Transform) -> FilterAreas {
+        let xform = xform.multiply(self.transform);
+        let region = rect_bounds(self.region, xform);
+        let both = |a: Option<Bounds>, b: Option<Bounds>| intersect(a?, b?);
+        let mut ink = FilterAreas {
+            source: both(source, region),
+            results: Vec::with_capacity(self.primitives.len()),
+        };
+        for primitive in &self.primitives {
+            let limit = match primitive.region {
+                Some(part) => both(rect_bounds(part, xform), region),
+                None => region,
+            };
+            let area = match &primitive.effect {
+                effect if effect.colors_clear_pixels() => region,
+                FilterEffect::Blur(input, deviation) => ink
+                    .of(*input)
+                    .map(|area| grown(area, blur_reach(xform.axis_lengths(*deviation)))),
+                // The pixels move by a whole number.
+                FilterEffect::Offset(input, by) => ink
+                    .of(*input)
+                    .map(|area| grown(moved(area, xform.turn(*by)), [0.5; 2])),
+                FilterEffect::Composite {
+                    input,
+                    backdrop,
+                    operator: CompositeOperator::In,
+                } => both(ink.of(*input), ink.of(*backdrop)),
+                effect => effect
+                    .inputs()
+                    .into_iter()
+                    .fold(None, |area, input| union(area, ink.of(input))),
+            };
+            ink.results.push(both(area, limit));
+        }
+        ink
+    }
+}
+
+/// How far a blur with this standard deviation in pixels spreads color. It is
+/// never less than what the kernels of the rasterizer do.
+pub(crate) fn blur_reach(deviation: [f64; 2]) -> [f64; 2] {
+    deviation.map(|deviation| 3.0 * deviation + 2.0)
+}
+
+pub(crate) fn grown([x0, y0, x1, y1]: Bounds, [x, y]: [f64; 2]) -> Bounds {
+    [x0 - x, y0 - y, x1 + x, y1 + y]
+}
+
+pub(crate) fn moved([x0, y0, x1, y1]: Bounds, [x, y]: [f64; 2]) -> Bounds {
+    [x0 + x, y0 + y, x1 + x, y1 + y]
+}
+
+/// The part of `area` that the clip paths show.
+pub(crate) fn clipped(
+    area: Bounds,
+    clips: Option<&[ClipPath]>,
+    xform: Transform,
+) -> Option<Bounds> {
+    let clips = clips.unwrap_or_default();
+    clips.iter().try_fold(area, |area, clip| {
+        intersect(area, clip_bounds(clip, xform)?)
+    })
 }
 
 pub(crate) fn rect_bounds([x, y, w, h]: [f64; 4], xform: Transform) -> Option<Bounds> {
@@ -177,7 +271,7 @@ pub(crate) fn intersect(a: Bounds, b: Bounds) -> Option<Bounds> {
     (x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
 }
 
-pub(crate) fn clip_bounds(clip: &ClipPath, xform: Transform) -> Option<Bounds> {
+fn clip_bounds(clip: &ClipPath, xform: Transform) -> Option<Bounds> {
     let xform = xform.multiply(clip.transform);
     clip.paths.iter().fold(None, |bounds, (segs, _)| {
         union(bounds, segs_bounds(segs, xform))
@@ -247,7 +341,8 @@ fn item_bounds(item: &Item, xform: Transform, extent: Extent) -> Option<Bounds> 
         } => rect_bounds([*x, *y, *width, *height], xform.multiply(*transform)),
         Item::Group(group) => match &group.filter {
             Some(filter) if extent == Extent::Ink => {
-                rect_bounds(filter.region, xform.multiply(filter.transform))
+                let source = items_bounds(&group.items, xform, extent);
+                filter.ink(source, xform).last()
             }
             _ => items_bounds(&group.items, xform, extent),
         },

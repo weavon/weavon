@@ -1,6 +1,8 @@
+use std::cell::Cell;
+
 use super::pdf::effects_pdf;
 use crate::{
-    PdfResources, PdfTextEmitter, PdfXObjectData, Rgba8, SvgLimits, TextItem,
+    PdfResources, PdfTextEmitter, PdfXObjectData, Rgba8, SvgLimits, TextItem, VectorError,
     emit_pdf_with_effects, parse_svg, parse_svg_with_effects, render,
 };
 
@@ -210,7 +212,8 @@ fn a_filter_becomes_an_image_and_the_source_on_top_keeps_its_text() {
     let limits = SvgLimits::default();
     let (scene, _) = parse_svg_with_effects(svg(body).as_bytes(), &limits).unwrap();
     let (mut ops, mut text) = (String::new(), Text(Vec::new()));
-    let resources = emit_pdf_with_effects(&scene, &mut ops, Some(&mut text), 1 << 20).unwrap();
+    let resources =
+        emit_pdf_with_effects(&scene, &mut ops, Some(&mut text), 1 << 20, &|| true).unwrap();
     assert_eq!(text.0, ["Shadow"]);
     let [alpha, color, form] = resources.xobjects.as_slice() else {
         panic!("a soft mask, an image and a form: {:?}", resources.xobjects);
@@ -303,6 +306,122 @@ fn a_filter_value_that_is_no_number_is_the_default() {
     assert_eq!(arithmetic("inf"), arithmetic("0"));
     assert_eq!(arithmetic("1e60").width, 80);
     assert_eq!(filtered(r#"<feOffset dx="NaN"/>"#), filtered("<feOffset/>"));
+}
+
+#[test]
+fn the_caller_can_stop_a_drawing_at_each_step() {
+    let body = r##"<filter id="f"><feGaussianBlur stdDeviation="1"/><feOffset dx="2"/></filter>
+<g filter="url(#f)"><rect width="9" height="9"/><rect x="20" width="9" height="9" filter="url(#f)"/></g>"##;
+    let limits = SvgLimits::default();
+    let (scene, _) = parse_svg_with_effects(svg(body).as_bytes(), &limits).unwrap();
+    let draw = |steps: usize| {
+        let calls = Cell::new(0);
+        let keep_going = || {
+            calls.set(calls.get() + 1);
+            calls.get() <= steps
+        };
+        let mut ops = String::new();
+        let result = emit_pdf_with_effects(&scene, &mut ops, None, 1 << 20, &keep_going);
+        assert_eq!(result.is_err(), ops.is_empty());
+        (result.map(|_| ()), calls.get())
+    };
+    let (result, steps) = draw(usize::MAX);
+    assert_eq!(result, Ok(()));
+    assert!(
+        steps >= 7,
+        "the group, two shapes, two steps of two filters: {steps}"
+    );
+    for steps in 0..steps {
+        let stopped = Err(VectorError::LimitExceeded("deadline"));
+        assert_eq!(draw(steps).0, stopped, "{steps}");
+    }
+}
+
+/// Makes filter chains whose steps read the source and earlier results.
+fn filter_chain(seed: u32) -> String {
+    let mut state = seed.wrapping_mul(2_654_435_761) | 1;
+    let mut pick = |count: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % count
+    };
+    let mut chain = String::new();
+    for step in 0..2 + pick(4) {
+        let mut input = || match pick(step + 2) {
+            0 => "SourceGraphic".to_owned(),
+            1 => "SourceAlpha".to_owned(),
+            result => format!("r{}", result - 2),
+        };
+        let (a, b) = (input(), input());
+        let deviation = ["0.6 1.4", "1.8", "3 0", "2 5", "14"][pick(5)];
+        let (dx, dy) = (pick(90) as f64 - 45.0, pick(60) as f64 / 1.7 - 17.0);
+        let operator = ["over", "in", "out", "atop", "xor", "lighter"][pick(6)];
+        let matrix = [
+            r#"type="saturate" values="0.3""#,
+            r#"type="luminanceToAlpha""#,
+            r#"values="0 0 0 0 0.5  0 1 0 0 0  0 0 1 0 0  0 0 0 0.5 0.25""#,
+        ][pick(3)];
+        chain += &match pick(8) {
+            0 | 1 => {
+                format!(r#"<feGaussianBlur in="{a}" stdDeviation="{deviation}" result="r{step}"/>"#)
+            }
+            2 => format!(r#"<feOffset in="{a}" dx="{dx}" dy="{dy}" result="r{step}"/>"#),
+            3 => format!(
+                r##"<feFlood flood-color="#2060a0" x="10" y="5" width="50" height="90" result="r{step}"/>"##
+            ),
+            4 => format!(r#"<feColorMatrix in="{a}" {matrix} result="r{step}"/>"#),
+            5 => format!(
+                r#"<feComposite in="{a}" in2="{b}" operator="{operator}" result="r{step}"/>"#
+            ),
+            6 => format!(
+                r#"<feComposite in="{a}" in2="{b}" operator="arithmetic" k1="0.5" k2="0.3" k3="0.6" k4="{}" result="r{step}"/>"#,
+                [0.0, 0.1][pick(2)]
+            ),
+            _ => format!(
+                r#"<feMerge result="r{step}"><feMergeNode in="{a}"/><feMergeNode in="{b}"/></feMerge>"#
+            ),
+        };
+    }
+    chain
+}
+
+#[test]
+fn a_smaller_canvas_shows_the_same_pixels() {
+    let draw = |body: &str, [x, y, w, h]: [u32; 4]| {
+        let picture = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{x} {y} {w} {h}">{body}</svg>"#
+        );
+        let (scene, notices) =
+            parse_svg_with_effects(picture.as_bytes(), &SvgLimits::default()).unwrap();
+        assert!(notices.is_empty(), "{notices:?}");
+        render(&scene, 1.0, &SvgLimits::default(), None).unwrap()
+    };
+    let mut inked = 0;
+    for seed in 0..80 {
+        let chain = filter_chain(seed);
+        let body = format!(
+            r##"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="120">{chain}</filter>
+<g filter="url(#f)"><rect x="30" y="20" width="40" height="50" fill="#d04010"/><circle cx="100" cy="70" r="22" fill="#10a040" fill-opacity="0.7"/></g>"##
+        );
+        let whole = draw(&body, [0, 0, 160, 120]);
+        let part = draw(&body, [60, 40, 30, 20]);
+        inked += u32::from(part.data.iter().any(|value| *value > 0));
+        for (x, y) in (0..30).flat_map(|x| (0..20).map(move |y| (x, y))) {
+            let premultiplied = |image: &Rgba8, x: u32, y: u32| {
+                let [r, g, b, a] = image.pixel(x, y).unwrap().map(u32::from);
+                [r * a / 255, g * a / 255, b * a / 255, a]
+            };
+            let (a, b) = (
+                premultiplied(&whole, x + 60, y + 40),
+                premultiplied(&part, x, y),
+            );
+            let difference = a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(
+                difference <= Some(2),
+                "{seed} at {x} {y}: {a:?} {b:?}\n{chain}"
+            );
+        }
+    }
+    assert!(inked > 60, "{inked}");
 }
 
 #[test]

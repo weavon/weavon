@@ -10,7 +10,8 @@ pub(super) fn effects_pdf(body: &str) -> (String, PdfResources) {
     let (scene, notices) = parse_svg_with_effects(svg.as_bytes(), &SvgLimits::default()).unwrap();
     assert!(notices.is_empty(), "{notices:?}");
     let mut ops = String::new();
-    let resources = emit_pdf_with_effects(&scene, &mut ops, None, MAX_PDF_OPS_BYTES).unwrap();
+    let resources =
+        emit_pdf_with_effects(&scene, &mut ops, None, MAX_PDF_OPS_BYTES, &|| true).unwrap();
     assert_names_resolve(&ops, &resources);
     (ops, resources)
 }

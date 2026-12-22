@@ -7,8 +7,8 @@
 //! with a built-in ASCII vector stroke fallback.
 
 use crate::scene::{
-    ClipPath, Color, Fill, FillRule, Item, LineCap, LineJoin, Paint, PathSeg, Scene, Stroke,
-    TextAnchor, TextChunk, TextItem, Transform,
+    Bounds, ClipPath, Color, Fill, FillRule, Item, LineCap, LineJoin, Paint, PathSeg, Scene,
+    Stroke, TextAnchor, TextChunk, TextItem, Transform,
 };
 use crate::stroke_font::{fallback_text_advance, fallback_text_paths};
 use crate::svg_path::path_bounds;
@@ -19,10 +19,12 @@ mod fill;
 mod filter;
 mod flatten;
 mod group;
+mod plan;
 mod stroke;
 
 pub(crate) use fill::clamp_focus;
 pub(crate) use group::{Layer, LayerSource, rasterize_layer};
+pub(crate) use plan::Drawn;
 
 use fill::{PaintSampler, blit_image, rasterize_fill, rasterize_single_clip};
 use flatten::{Edge, flatten_to_edges, polygons_to_edges};
@@ -41,24 +43,42 @@ const MAX_TILE_PIXELS: f64 = 1024.0;
 /// Scanline strip height for analytic coverage accumulation.
 const STRIP_HEIGHT: usize = 64;
 
-pub(crate) struct FlattenBudget {
+pub(crate) struct FlattenBudget<'a> {
     remaining: usize,
     work_bytes: usize,
     layers: group::LayerBudget,
+    keep_going: &'a dyn Fn() -> bool,
 }
 
-impl Default for FlattenBudget {
+impl Default for FlattenBudget<'_> {
     fn default() -> Self {
         Self::new(MAX_TOTAL_FLATTENED_POINTS)
     }
 }
 
-impl FlattenBudget {
+impl<'a> FlattenBudget<'a> {
     fn new(max_points: usize) -> Self {
         Self {
             remaining: max_points,
             work_bytes: 0,
             layers: group::LayerBudget::default(),
+            keep_going: &|| true,
+        }
+    }
+
+    /// Makes a budget for work that ends when `keep_going` returns `false`.
+    pub(crate) fn until(keep_going: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            keep_going,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn check_deadline(&self) -> Result<(), VectorError> {
+        if (self.keep_going)() {
+            Ok(())
+        } else {
+            Err(VectorError::LimitExceeded("deadline"))
         }
     }
 
@@ -108,7 +128,7 @@ impl RasterScratch {
         root_xform: Transform,
         width: u32,
         height: u32,
-        budget: &mut FlattenBudget,
+        budget: &mut FlattenBudget<'_>,
     ) -> Result<bool, VectorError> {
         let Some(clips) = clips.filter(|c| !c.is_empty()) else {
             return Ok(false);
@@ -165,6 +185,22 @@ pub struct Rgba8 {
 }
 
 impl Rgba8 {
+    /// Makes a clear image for `area`, which has whole pixels.
+    fn clear(area: Option<Bounds>) -> Self {
+        let [x0, y0, x1, y1] = area.unwrap_or_default();
+        let (width, height) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let pixels = (width as usize).saturating_mul(height as usize);
+        Self {
+            width,
+            height,
+            data: vec![0; pixels.saturating_mul(4)],
+        }
+    }
+
+    fn area(&self) -> Bounds {
+        [0.0, 0.0, f64::from(self.width), f64::from(self.height)]
+    }
+
     /// Returns the `[r, g, b, a]` pixel at `(x, y)`, or `None` if out of bounds.
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
@@ -248,15 +284,20 @@ pub fn render(
     };
     let root_xform = Transform::scale(scale, scale).multiply(scene.view_box_transform());
     let mut budget = FlattenBudget::default();
+    let drawn = Drawn {
+        times: 1.0,
+        in_stream: false,
+    };
+    budget.share_layers(&scene.items, root_xform, image.area(), drawn);
     draw_items(&scene.items, root_xform, outliner, &mut budget, &mut image)?;
     Ok(image)
 }
 
 /// The image that receives the items, and what drawing an item needs.
-struct Canvas<'a> {
+struct Canvas<'a, 'b> {
     root_xform: Transform,
     outliner: Option<&'a dyn GlyphOutliner>,
-    budget: &'a mut FlattenBudget,
+    budget: &'a mut FlattenBudget<'b>,
     scratch: RasterScratch,
     image: &'a mut Rgba8,
 }
@@ -265,7 +306,7 @@ fn draw_items(
     items: &[Item],
     root_xform: Transform,
     outliner: Option<&dyn GlyphOutliner>,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
     image: &mut Rgba8,
 ) -> Result<(), VectorError> {
     let mut canvas = Canvas {
@@ -276,6 +317,7 @@ fn draw_items(
         image,
     };
     for item in items {
+        canvas.budget.check_deadline()?;
         match item {
             Item::Path {
                 segs,
@@ -327,7 +369,7 @@ fn draw_items(
     Ok(())
 }
 
-impl Canvas<'_> {
+impl Canvas<'_, '_> {
     fn draw_path(
         &mut self,
         segs: &[PathSeg],
@@ -461,7 +503,7 @@ fn paint_sampler<'p>(
     pixel_from_local: Transform,
     bounds: Option<[f64; 4]>,
     outliner: Option<&dyn GlyphOutliner>,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
 ) -> Result<PaintSampler<'p>, VectorError> {
     let Paint::Pattern(pattern) = paint else {
         return Ok(PaintSampler::new(paint, pixel_from_local, bounds));

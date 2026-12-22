@@ -173,7 +173,7 @@ fn the_dictionaries_of_shadings_count_to_the_byte_limit() {
     );
     let (scene, _) = parse_svg_with_effects(svg.as_bytes(), &SvgLimits::default()).unwrap();
     let mut ops = String::from("before");
-    let error = emit_pdf_with_effects(&scene, &mut ops, None, 300).unwrap_err();
+    let error = emit_pdf_with_effects(&scene, &mut ops, None, 300, &|| true).unwrap_err();
     assert!(matches!(error, VectorError::LimitExceeded(_)), "{error}");
     assert_eq!(ops, "before");
 }

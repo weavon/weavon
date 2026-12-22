@@ -1,30 +1,26 @@
 use std::f64::consts::TAU;
 
-use super::Rgba8;
+use super::plan::work_area;
+use super::{FlattenBudget, Rgba8};
+use crate::VectorError;
 use crate::scene::{
-    Color, CompositeOperator, Filter, FilterEffect, FilterInput, FilterPrimitive, Transform,
-    rect_bounds,
+    Bounds, Color, CompositeOperator, Filter, FilterAreas, FilterEffect, FilterInput,
+    FilterPrimitive, Transform, intersect, moved, rect_bounds,
 };
 
 type Premultiplied = [u16; 4];
 
 const ONE: f32 = 65_535.0;
 
+/// The pixels of `area`, which has whole pixels.
 struct Buffer {
+    area: Bounds,
     pixels: Vec<Premultiplied>,
     linear: bool,
 }
 
-pub(super) fn peak_buffers(filter: &Filter) -> usize {
-    let last_uses = last_uses(&filter.primitives);
-    let kept = |index: usize| {
-        let earlier = last_uses.iter().take(index);
-        earlier.filter(|last| **last >= index).count()
-    };
-    (0..last_uses.len()).map(kept).max().unwrap_or(0) + 2
-}
-
-fn last_uses(primitives: &[FilterPrimitive]) -> Vec<usize> {
+/// The index of the last primitive that reads each result.
+pub(super) fn last_uses(primitives: &[FilterPrimitive]) -> Vec<usize> {
     let mut last: Vec<usize> = (0..primitives.len()).collect();
     for (index, primitive) in primitives.iter().enumerate() {
         for input in primitive.effect.inputs() {
@@ -38,41 +34,68 @@ fn last_uses(primitives: &[FilterPrimitive]) -> Vec<usize> {
     last
 }
 
-pub(super) fn apply(filter: &Filter, source: Rgba8, xform: Transform) -> Rgba8 {
+/// Runs the primitives on `source`, which has the pixels of `areas.source`, and
+/// returns the pixels of the last area.
+pub(super) fn apply(
+    filter: &Filter,
+    areas: &FilterAreas,
+    source: Rgba8,
+    xform: Transform,
+    budget: &FlattenBudget<'_>,
+) -> Result<Rgba8, VectorError> {
+    let xform = xform.multiply(filter.transform);
     let last_uses = last_uses(&filter.primitives);
     let mut results: Vec<Option<Buffer>> = Vec::with_capacity(last_uses.len());
-    for (index, primitive) in filter.primitives.iter().enumerate() {
+    for (index, (primitive, area)) in filter.primitives.iter().zip(&areas.results).enumerate() {
+        let Some(area) = *area else {
+            results.push(None);
+            continue;
+        };
+        budget.check_deadline()?;
+        let linear = primitive.linear_rgb;
+        let work = work_area(&primitive.effect, area, areas, xform);
         let inputs = primitive.effect.inputs();
         let mut images = inputs.iter().enumerate().map(|(place, input)| {
-            let read_again = inputs.iter().skip(place + 1).any(|later| later == input);
             let FilterInput::Result(result) = *input else {
-                return from_source(&source, *input, primitive.linear_rgb);
+                return from_source(&source, areas.source, *input, linear, work);
             };
+            let read_again = inputs.iter().skip(place + 1).any(|later| later == input);
             let slot = results.get_mut(result);
             let buffer = if read_again || last_uses.get(result) != Some(&index) {
-                slot.and_then(|slot| slot.as_ref()).map(|kept| Buffer {
-                    pixels: kept.pixels.clone(),
-                    linear: kept.linear,
-                })
+                slot.and_then(|slot| slot.as_ref())
+                    .map(|kept| kept.part(work))
             } else {
-                slot.and_then(Option::take)
+                let last = slot.and_then(Option::take);
+                last.map(|last| {
+                    if last.area == work {
+                        last
+                    } else {
+                        last.part(work)
+                    }
+                })
             };
-            let mut buffer = buffer.unwrap_or_else(|| clear(&source, primitive.linear_rgb));
-            buffer.set_linear(primitive.linear_rgb);
+            let mut buffer = buffer.unwrap_or_else(|| Buffer::clear(work, linear));
+            buffer.set_linear(linear);
             buffer
         });
-        let first = images
-            .next()
-            .unwrap_or_else(|| clear(&source, primitive.linear_rgb));
-        let mut result = primitive.effect.run(first, images, &source, xform);
+        let first = images.next();
+        let first = first.unwrap_or_else(|| Buffer::clear(work, linear));
+        let mut result = primitive.effect.run(first, images, xform);
         if let Some(region) = primitive.region {
-            result.clear_outside(region, source.width as usize, xform);
+            result.clear_outside(region, xform);
         }
-        results.push(Some(result));
+        results.push(Some(if result.area == area {
+            result
+        } else {
+            result.part(area)
+        }));
     }
     match results.pop().flatten() {
-        Some(result) => result.into_rgba(source),
-        None => source,
+        Some(result) => {
+            drop(source);
+            Ok(result.into_rgba())
+        }
+        None => Ok(source),
     }
 }
 
@@ -81,19 +104,17 @@ impl FilterEffect {
         &self,
         mut image: Buffer,
         rest: impl Iterator<Item = Buffer>,
-        source: &Rgba8,
         xform: Transform,
     ) -> Buffer {
-        let [a, b, c, d, ..] = xform.0;
-        let (width, height) = (source.width as usize, source.height as usize);
         match self {
-            Self::Blur(_, [x, y]) => {
-                blur_lines(&mut image.pixels, width, 1, (a * x).hypot(c * y));
-                blur_lines(&mut image.pixels, height, width, (b * x).hypot(d * y));
+            Self::Blur(_, deviation) => {
+                let [across, down] = xform.axis_lengths(*deviation);
+                let (width, height) = image.size();
+                blur_lines(&mut image.pixels, width, 1, across);
+                blur_lines(&mut image.pixels, height, width, down);
             }
-            Self::Offset(_, [x, y]) => {
-                let (dx, dy) = (a * x + c * y, b * x + d * y);
-                image.pixels = offset(&image.pixels, width, [dx.round() as i64, dy.round() as i64]);
+            Self::Offset(_, by) => {
+                image.area = moved(image.area, xform.turn(*by).map(f64::round));
             }
             Self::ColorMatrix(_, matrix) => {
                 let matrix = matrix.map(|v| v as f32);
@@ -138,17 +159,43 @@ fn composite(operator: CompositeOperator, a: [f32; 4], b: [f32; 4]) -> [f32; 4] 
         CompositeOperator::Lighter => (1.0, 1.0),
         CompositeOperator::Arithmetic(k) => {
             let [k1, k2, k3, k4] = k.map(|v| v as f32);
-            let mut out: [f32; 4] =
+            let out: [f32; 4] =
                 std::array::from_fn(|i| k1 * a[i] * b[i] + k2 * a[i] + k3 * b[i] + k4);
+            // The product of a very large `k` and 0 is no number.
+            let out = out.map(|v| if v.is_nan() { 0.0 } else { v });
             let alpha = out[3].clamp(0.0, 1.0);
-            out = out.map(|v| v.clamp(0.0, alpha));
-            return out;
+            return out.map(|v| v.clamp(0.0, alpha));
         }
     };
     std::array::from_fn(|i| a[i] * keep_a + b[i] * keep_b)
 }
 
 impl Buffer {
+    fn clear(area: Bounds, linear: bool) -> Self {
+        let mut buffer = Self {
+            area,
+            pixels: Vec::new(),
+            linear,
+        };
+        let (width, height) = buffer.size();
+        buffer.pixels = vec![[0; 4]; width.saturating_mul(height)];
+        buffer
+    }
+
+    fn size(&self) -> (usize, usize) {
+        size(self.area)
+    }
+
+    fn part(&self, area: Bounds) -> Self {
+        let mut part = Self::clear(area, self.linear);
+        copy_shared(
+            (&self.pixels, self.area),
+            (&mut part.pixels, area),
+            |pixel| *pixel,
+        );
+        part
+    }
+
     fn blend(&mut self, other: &Self, mix: impl Fn([f32; 4], [f32; 4]) -> [f32; 4]) {
         for (pixel, other) in self.pixels.iter_mut().zip(&other.pixels) {
             *pixel = quantize(mix(unit(*pixel), unit(*other)));
@@ -166,24 +213,27 @@ impl Buffer {
         }
     }
 
-    fn clear_outside(&mut self, region: [f64; 4], width: usize, xform: Transform) {
+    fn clear_outside(&mut self, region: [f64; 4], xform: Transform) {
         let [x0, y0, x1, y1] = rect_bounds(region, xform).unwrap_or_default();
-        let inside = |v: usize, from: f64, to: f64| {
-            let center = v as f64 + 0.5;
+        let [left, top, ..] = self.area;
+        let inside = |v: usize, start: f64, from: f64, to: f64| {
+            let center = start + v as f64 + 0.5;
             from <= center && center < to
         };
+        let (width, _) = self.size();
         for (y, row) in self.pixels.chunks_exact_mut(width.max(1)).enumerate() {
-            let row_inside = inside(y, y0, y1);
+            let row_inside = inside(y, top, y0, y1);
             for (x, pixel) in row.iter_mut().enumerate() {
-                if !(row_inside && inside(x, x0, x1)) {
+                if !(row_inside && inside(x, left, x0, x1)) {
                     *pixel = [0; 4];
                 }
             }
         }
     }
 
-    fn into_rgba(mut self, mut target: Rgba8) -> Rgba8 {
+    fn into_rgba(mut self) -> Rgba8 {
         self.set_linear(false);
+        let mut target = Rgba8::clear(Some(self.area));
         let targets = target.data.as_chunks_mut::<4>().0.iter_mut();
         for (out, pixel) in targets.zip(self.pixels) {
             *out = straight(pixel).map(|v| (v * 255.0).round() as u8);
@@ -192,24 +242,53 @@ impl Buffer {
     }
 }
 
-fn clear(source: &Rgba8, linear: bool) -> Buffer {
-    Buffer {
-        pixels: vec![[0; 4]; source.data.len() / 4],
-        linear,
+fn size([x0, y0, x1, y1]: Bounds) -> (usize, usize) {
+    ((x1 - x0) as usize, (y1 - y0) as usize)
+}
+
+/// Copies the pixels that both areas have.
+fn copy_shared<S, T>(
+    (source, from): (&[S], Bounds),
+    (target, to): (&mut [T], Bounds),
+    convert: impl Fn(&S) -> T,
+) {
+    let Some(shared) = intersect(from, to) else {
+        return;
+    };
+    let start = |area: Bounds| size([area[0], area[1], shared[0], shared[1]]);
+    let ((from_x, from_y), (to_x, to_y)) = (start(from), start(to));
+    let (width, height) = size(shared);
+    let sources = source.chunks_exact(size(from).0.max(1)).skip(from_y);
+    let targets = target.chunks_exact_mut(size(to).0.max(1)).skip(to_y);
+    for (source, target) in sources.zip(targets).take(height) {
+        let source = source.iter().skip(from_x).take(width);
+        for (pixel, source) in target.iter_mut().skip(to_x).zip(source) {
+            *pixel = convert(source);
+        }
     }
 }
 
-fn from_source(source: &Rgba8, input: FilterInput, linear: bool) -> Buffer {
+fn from_source(
+    source: &Rgba8,
+    source_area: Option<Bounds>,
+    input: FilterInput,
+    linear: bool,
+    area: Bounds,
+) -> Buffer {
     let alpha_only = input == FilterInput::SourceAlpha;
-    let pixels = source.data.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| {
-        let color = if alpha_only { [0; 3] } else { [r, g, b] };
-        let [r, g, b] = color.map(|v| f32::from(v) / 255.0);
-        premultiplied([r, g, b, f32::from(a) / 255.0])
-    });
-    let mut buffer = Buffer {
-        pixels: pixels.collect(),
-        linear: linear && alpha_only,
-    };
+    let mut buffer = Buffer::clear(area, linear && alpha_only);
+    if let Some(source_area) = source_area {
+        let (pixels, _) = source.data.as_chunks::<4>();
+        copy_shared(
+            (pixels, source_area),
+            (&mut buffer.pixels, area),
+            |&[r, g, b, a]| {
+                let color = if alpha_only { [0; 3] } else { [r, g, b] };
+                let [r, g, b] = color.map(|v| f32::from(v) / 255.0);
+                premultiplied([r, g, b, f32::from(a) / 255.0])
+            },
+        );
+    }
     buffer.set_linear(linear);
     buffer
 }
@@ -270,31 +349,12 @@ fn map_runs(pixels: &mut [Premultiplied], map: impl Fn(Premultiplied) -> Premult
     }
 }
 
-fn offset(pixels: &[Premultiplied], width: usize, [dx, dy]: [i64; 2]) -> Vec<Premultiplied> {
-    let mut out = vec![[0; 4]; pixels.len()];
-    let width = width.max(1);
-    let from = |to: usize, by: i64| usize::try_from((to as i64).checked_sub(by)?).ok();
-    for (y, row) in out.chunks_exact_mut(width).enumerate() {
-        let Some(source) = from(y, dy).and_then(|y| pixels.chunks_exact(width).nth(y)) else {
-            continue;
-        };
-        for (x, pixel) in row.iter_mut().enumerate() {
-            if let Some(moved) = from(x, dx).and_then(|x| source.get(x)) {
-                *pixel = *moved;
-            }
-        }
-    }
-    out
-}
-
 fn blur_lines(pixels: &mut [Premultiplied], len: usize, step: usize, deviation: f64) {
     if deviation.is_nan() || deviation < 0.05 || len == 0 {
         return;
     }
-    let mut line: Vec<Premultiplied> = vec![[0; 4]; len];
-    let mut scratch = line.clone();
     // SVG permits three box blurs for a deviation of 2 or more.
-    let size = (deviation * 3.0 * TAU.sqrt() / 4.0 + 0.5).min(2.0 * len as f64) as usize;
+    let size = (deviation * 3.0 * TAU.sqrt() / 4.0 + 0.5).min(1e9) as usize;
     let half = size / 2;
     let boxes = if size.is_multiple_of(2) {
         [
@@ -306,14 +366,20 @@ fn blur_lines(pixels: &mut [Premultiplied], len: usize, step: usize, deviation: 
         [(half, half); 3]
     };
     let kernel = half_gaussian(deviation);
+    // One box can move color out of the line, and the next box moves it back.
+    let margin = if deviation < 2.0 { 0 } else { half.min(len) };
+    let mut line: Vec<Premultiplied> = vec![[0; 4]; len + 2 * margin];
+    let mut scratch = line.clone();
     let starts = pixels.len() / len;
     for index in 0..starts {
         let start = if step == 1 { index * len } else { index };
-        for (slot, pixel) in line.iter_mut().zip(pixels.iter().skip(start).step_by(step)) {
-            *slot = *pixel;
-        }
-        if line.iter().all(|pixel| *pixel == [0; 4]) {
+        let source = pixels.iter().skip(start).step_by(step).take(len);
+        if source.clone().all(|pixel| *pixel == [0; 4]) {
             continue;
+        }
+        line.fill([0; 4]);
+        for (slot, pixel) in line.iter_mut().skip(margin).zip(source) {
+            *slot = *pixel;
         }
         if deviation < 2.0 {
             convolve(&line, &mut scratch, &kernel);
@@ -325,7 +391,7 @@ fn blur_lines(pixels: &mut [Premultiplied], len: usize, step: usize, deviation: 
             }
         }
         let targets = pixels.iter_mut().skip(start).step_by(step);
-        for (pixel, slot) in targets.zip(&line) {
+        for (pixel, slot) in targets.zip(line.iter().skip(margin).take(len)) {
             *pixel = *slot;
         }
     }

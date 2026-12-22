@@ -150,7 +150,7 @@ pub(super) fn rasterize_single_clip(
     h: usize,
     deltas: &mut [f64],
     mask: &mut [u8],
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
 ) -> Result<(), VectorError> {
     let clip_xform = root_xform.multiply(clip.transform);
     for (cpath, rule) in clip.paths.iter() {

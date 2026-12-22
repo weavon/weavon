@@ -270,7 +270,10 @@ impl SvgParser<'_> {
                 default.get(index).copied()
             })
         });
-        let number = |name| -> Option<f64> { node.attr(name)?.trim().parse().ok() };
+        let number = |name| -> Option<f64> {
+            let value: f64 = node.attr(name)?.trim().parse().ok()?;
+            value.is_finite().then_some(value)
+        };
         let flood = || {
             let color = props.get("flood-color").and_then(|v| Color::parse(v));
             let opacity = props.get("flood-opacity").and_then(|v| parse_fraction(v));
