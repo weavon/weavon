@@ -182,8 +182,14 @@ pub(super) fn document_language(meta: &Meta, context: &mut Context) -> Option<La
     }
 }
 
-fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
+fn localize_styles(element: &mut xml::XmlElement, lang: &Lang, native: bool) {
     if is_el(element, STYLE, "text-properties") {
+        // Compatibility mode keeps the empty country that Pandoc writes.
+        if native && lang.region.is_none() {
+            element.attrs.retain(|(name, _)| {
+                name.ns.as_deref() != Some(ns::FO) || name.local.as_str() != "country"
+            });
+        }
         for (name, value) in &mut element.attrs {
             if name.ns.as_deref() == Some(ns::FO) {
                 match name.local.as_str() {
@@ -196,7 +202,7 @@ fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
     }
     for child in &mut element.children {
         if let XmlNode::Element(child) = child {
-            localize_styles(child, lang);
+            localize_styles(child, lang, native);
         }
     }
 }
@@ -218,7 +224,7 @@ pub(super) fn styles_xml(
     if let Some(reference) = reference {
         let mut root = parse_reference_xml(&reference, "styles.xml", context)?.root;
         if let Some(lang) = lang {
-            localize_styles(&mut root, lang);
+            localize_styles(&mut root, lang, context.compat_mode().is_native());
         }
         let index =
             match root.children.iter().position(
