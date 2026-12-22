@@ -34,6 +34,9 @@ pub(crate) fn cases() -> Vec<Case> {
         compression_cases(),
         overflow_cases(),
         schema_cases(),
+        row_cases(),
+        text_cases(),
+        block_cases(),
         quiz_cases(),
     ]
     .concat()
@@ -183,7 +186,7 @@ fn one_long_note(start: &[u8], pages: usize, next: u32) -> (Vec<u8>, usize) {
 /// A new package that has the old collection with one long note. The note
 /// continues on the page `next`, and each page after the old collection is zero.
 fn note_with_overflow(next: u32) -> Vec<u8> {
-    const RAW_LEN: usize = 5 * ZSTD_BLOCK;
+    const RAW_LEN: usize = 8 * ZSTD_BLOCK;
     let (mut raw, len) = one_long_note(&[], 14_000, next);
     raw.resize(RAW_LEN, 0);
     let zeros = len.div_ceil(ZSTD_BLOCK);
@@ -211,37 +214,429 @@ fn note_with_many_values() -> Vec<u8> {
 }
 
 fn varint(value: usize) -> Vec<u8> {
-    let digits = [21, 14, 7, 0].map(|shift| (value >> shift) as u8 | 0x80);
-    let mut digits = digits.to_vec();
-    digits[3] &= 0x7F;
-    digits
+    let last = value as u8 & 0x7F;
+    let shifts = [21, 14, 7].into_iter().filter(|shift| value >> shift > 0);
+    let digits = shifts.map(|shift| (value >> shift) as u8 | 0x80);
+    digits.chain([last]).collect()
+}
+
+/// The kind of a value in a record, and its bytes.
+type Value<'v> = (usize, &'v [u8]);
+
+fn text(value: &str) -> Value<'_> {
+    (13 + 2 * value.len(), value.as_bytes())
+}
+
+/// A cell of a leaf page, with the row number `row`.
+fn cell(row: u8, values: &[Value<'_>]) -> Vec<u8> {
+    let kinds: Vec<_> = values.iter().flat_map(|(kind, _)| varint(*kind)).collect();
+    let mut record = varint(1 + kinds.len());
+    record.extend(kinds);
+    record.extend(values.iter().flat_map(|(_, bytes)| *bytes));
+    [varint(record.len()), vec![row], record].concat()
+}
+
+const LARGE_PAGE: usize = 1 << 16;
+
+/// A page with `count` cells for each of `cells`. The cells of one text share
+/// their bytes.
+fn leaf(head: &[u8], count: usize, cells: &[Vec<u8>]) -> Vec<u8> {
+    const LEAF: u8 = 13;
+    let mut starts = Vec::new();
+    let mut start = LARGE_PAGE;
+    for cell in cells {
+        start -= cell.len();
+        starts.extend(vec![start as u16; count]);
+    }
+    let mut page = head.to_vec();
+    page.extend([LEAF, 0, 0]);
+    page.extend((starts.len() as u16).to_be_bytes());
+    page.extend([0; 3]);
+    page.extend(starts.iter().flat_map(|start| start.to_be_bytes()));
+    page.resize(start, 0);
+    page.extend(cells.iter().rev().flatten());
+    page
+}
+
+fn file_head() -> Vec<u8> {
+    const HEAD: usize = 100;
+    let mut head = entry(OLD, "collection.anki2")[..HEAD].to_vec();
+    head[16..18].copy_from_slice(&[0, 1]);
+    let utf8 = 1;
+    head[59] = utf8;
+    head
 }
 
 fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
-    const LEAF: u8 = 13;
-    const HEAD: usize = 100;
-    const PAGE: usize = 1 << 16;
-    let text = |value: &str| varint(13 + 2 * value.len());
-    let (null, byte) = (0, 1);
-    let kinds = [text("table"), text(name), vec![null, byte], text(statement)].concat();
-    let root = "\u{2}";
-    let values = ["table", name, root, statement].concat().into_bytes();
-    let record = [varint(4 + kinds.len()), kinds, values].concat();
-    let cell = [varint(record.len()), vec![1], record].concat();
-    let start = PAGE - cell.len();
-    let mut page = entry(OLD, "collection.anki2")[..HEAD].to_vec();
-    page[16..18].copy_from_slice(&[0, 1]);
-    let utf8 = 1;
-    page[59] = utf8;
-    page.extend([LEAF, 0, 0]);
-    page.extend((count as u16).to_be_bytes());
-    page.extend([0; 3]);
-    for _ in 0..count {
-        page.extend((start as u16).to_be_bytes());
+    let values = [
+        text("table"),
+        text(name),
+        (0, &[][..]),
+        (1, &[2]),
+        text(statement),
+    ];
+    old_package(&leaf(&file_head(), count, &[cell(1, &values)]))
+}
+
+/// A collection with these tables. Each table has its name, its columns, and
+/// its leaf pages.
+fn collection(tables: &[(&str, &str, Vec<Vec<u8>>)]) -> Vec<u8> {
+    const INTERIOR: u8 = 5;
+    let mut pages: Vec<Vec<u8>> = Vec::new();
+    let mut objects = Vec::new();
+    for (name, columns, leaves) in tables {
+        let first = pages.len() as u32 + 2;
+        pages.extend(leaves.iter().cloned());
+        let last = first + leaves.len() as u32 - 1;
+        let mut root = vec![INTERIOR, 0, 0];
+        root.extend((leaves.len() as u16 - 1).to_be_bytes());
+        root.extend([0; 3]);
+        root.extend(last.to_be_bytes());
+        let cells = root.len() + 2 * (leaves.len() - 1);
+        root.extend((0..leaves.len() - 1).flat_map(|at| ((cells + 5 * at) as u16).to_be_bytes()));
+        root.extend((first..last).flat_map(|child| [&child.to_be_bytes()[..], &[1]].concat()));
+        root.resize(LARGE_PAGE, 0);
+        pages.push(root);
+        let statement = format!("CREATE TABLE {name} ({columns})");
+        let root = [pages.len() as u8 + 1];
+        let values = [
+            text("table"),
+            text(name),
+            (0, &[][..]),
+            (1, &root),
+            text(&statement),
+        ];
+        objects.push(cell(1, &values));
     }
-    page.resize(start, 0);
-    page.extend(cell);
-    old_package(&page)
+    let mut file = leaf(&file_head(), 1, &objects);
+    file.extend(pages.concat());
+    file
+}
+
+/// A collection with one table description, which continues on `pages` pages.
+fn long_description(pages: usize) -> Vec<u8> {
+    let (note, _) = one_long_note(&[6, 0, 0, 0, 0, 0], pages, 2);
+    let root = &note[(NOTES_ROOT - 1) * PAGE..NOTES_ROOT * PAGE];
+    let (head, cell) = root.split_at(8);
+    const HEAD: usize = 100;
+    let mut file = note[..HEAD].to_vec();
+    file.extend(head);
+    let start = file.len() + 2;
+    file.extend((start as u16).to_be_bytes());
+    file.extend(&cell[4..]);
+    file.resize(PAGE, 0);
+    for page in 2..pages as u32 + 2 {
+        file.extend((page + 1).to_be_bytes());
+        file.resize(file.len() + PAGE - 4, 0);
+    }
+    old_package(&file)
+}
+
+const NOTES: &str = "id integer primary key, mid, tags, flds";
+const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data";
+const NAMES: &str = "id integer primary key, name";
+const FIELDS: &str = "ntid, name";
+
+type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
+
+/// The leaf pages of a table with these cells.
+fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut leaves = Vec::new();
+    let (mut page, mut size) = (Vec::new(), 8);
+    for cell in cells {
+        if size + cell.len() + 2 > LARGE_PAGE {
+            leaves.push(leaf(&[], 1, &std::mem::take(&mut page)));
+            size = 8;
+        }
+        size += cell.len() + 2;
+        page.push(cell);
+    }
+    leaves.push(leaf(&[], 1, &page));
+    leaves
+}
+
+fn note(kind: &[u8], fields: &str) -> Vec<u8> {
+    cell(1, &[(0, &[]), (kind.len(), kind), text(""), text(fields)])
+}
+
+fn notes(fields: &[String]) -> Table<'static> {
+    let cells = fields.iter().map(|fields| note(&[1], fields));
+    ("notes", NOTES, pages(cells))
+}
+
+fn card(note: &[u8], deck: u8) -> Vec<u8> {
+    let zero: Value<'_> = (8, &[]);
+    let kind = if note.len() == 6 { 5 } else { note.len() };
+    let mut values = vec![(0, &[][..]), (kind, note), (1, std::slice::from_ref(&deck))];
+    values.extend([
+        (1, &[2][..]),
+        (4, &[1, 2, 3, 4]),
+        (1, &[0]),
+        zero,
+        zero,
+        (2, &[1, 1]),
+    ]);
+    values.extend([zero; 8]);
+    values.push(text(""));
+    cell(1, &values)
+}
+
+fn one_card() -> Table<'static> {
+    ("cards", CARDS, pages([card(&[1], 1)]))
+}
+
+fn cards(count: u32, note: impl Fn(u32) -> u32) -> Table<'static> {
+    let id = |at| [&[1, 0x80], &note(at).to_be_bytes()[..]].concat();
+    ("cards", CARDS, pages((0..count).map(|at| card(&id(at), 1))))
+}
+
+fn settings(models: &str, count: usize) -> Table<'static> {
+    let row = cell(1, &[text(models), text("{}")]);
+    ("col", "models, decks", pages(vec![row; count]))
+}
+
+fn one_note() -> Table<'static> {
+    notes(&["a".to_owned()])
+}
+
+fn old_collection(notes: Table<'_>, cards: Table<'_>) -> Vec<u8> {
+    collection(&[notes, cards, settings("{}", 1)])
+}
+
+/// A new collection with these numbers of note types, fields, and decks.
+fn names(types: usize, fields: usize, decks: usize) -> Vec<u8> {
+    let name = cell(1, &[(0, &[]), text("a")]);
+    let field = cell(1, &[(1, &[1]), text("a")]);
+    old_package(&collection(&[
+        one_note(),
+        one_card(),
+        ("notetypes", NAMES, pages(vec![name.clone(); types])),
+        ("fields", FIELDS, pages(vec![field; fields])),
+        ("decks", NAMES, pages(vec![name; decks])),
+    ]))
+}
+
+fn row_cases() -> Vec<Case> {
+    // The largest number of rows of 3 bytes in 2.
+    let shared = |pages: usize, count: usize| vec![leaf(&[], count, &[vec![1, 1, 1]]); pages];
+    let one = |values: &[Value<'_>]| pages([cell(1, values)]);
+    let mixed = |at: u32| at.wrapping_mul(0x9E37_79B1);
+    let deck = "::".repeat(29_000);
+    let long_name = "a".repeat(60_000);
+    let each = |values: &dyn Fn(&[u8]) -> Vec<u8>| pages((1..=100).map(|id| values(&[id])));
+    let zeros = |pages: usize| {
+        let mut file = old_collection(one_note(), one_card());
+        file.resize(file.len() + pages * LARGE_PAGE, 0);
+        old_package(&file)
+    };
+    vec![
+        (
+            "note types that share their bytes",
+            old_package(&collection(&[
+                one_note(),
+                one_card(),
+                ("notetypes", NAMES, shared(11, 32_000)),
+                ("fields", FIELDS, shared(1, 1)),
+                ("decks", NAMES, shared(1, 1)),
+            ])),
+            LIMIT,
+        ),
+        (
+            "cards that share their bytes",
+            old_package(&old_collection(
+                one_note(),
+                ("cards", CARDS, shared(4, 27_500)),
+            )),
+            LIMIT,
+        ),
+        (
+            "notes that share their bytes",
+            old_package(&old_collection(
+                ("notes", NOTES, vec![leaf(&[], 20_000, &[note(&[1], "")])]),
+                one_card(),
+            )),
+            LIMIT,
+        ),
+        (
+            "three thousand cards",
+            old_package(&old_collection(one_note(), cards(3_000, |at| at / 2))),
+            SUCCESS,
+        ),
+        (
+            "too many cards",
+            old_package(&old_collection(one_note(), cards(12_000, |_| 1))),
+            LIMIT,
+        ),
+        (
+            "too many cards in a mixed order",
+            old_package(&old_collection(
+                one_note(),
+                cards(8_000, |at| mixed(at % 400)),
+            )),
+            LIMIT,
+        ),
+        ("too many note types", names(30_000, 1, 1), LIMIT),
+        ("too many field names", names(1, 30_000, 1), LIMIT),
+        ("too many decks", names(1, 1, 20_000), LIMIT),
+        (
+            "a deck in too many decks",
+            old_package(&collection(&[
+                one_note(),
+                one_card(),
+                ("notetypes", NAMES, one(&[(0, &[]), text("a")])),
+                ("fields", FIELDS, one(&[(1, &[1]), text("a")])),
+                ("decks", NAMES, one(&[(0, &[]), text(&deck)])),
+            ])),
+            LIMIT,
+        ),
+        (
+            "too many tables with a long name",
+            old_package(&collection(&[
+                (
+                    "notes",
+                    "id, mid, tags, flds",
+                    each(&|id| cell(1, &[(1, id), (1, &[1]), text(""), text("a")])),
+                ),
+                ("cards", CARDS, each(&|id| card(id, id[0]))),
+                ("notetypes", NAMES, one(&[(0, &[]), text(&long_name)])),
+                ("fields", FIELDS, one(&[(1, &[1]), text("a")])),
+                (
+                    "decks",
+                    "id, name",
+                    each(&|id| cell(1, &[(1, id), text(&format!("{}", id[0]))])),
+                ),
+            ])),
+            LIMIT,
+        ),
+        ("too many pages with no data", zeros(80), LIMIT),
+    ]
+}
+
+fn text_cases() -> Vec<Case> {
+    let of = |fields: &[String]| old_package(&old_collection(notes(fields), one_card()));
+    let of_settings = |models: &str, count: usize| {
+        old_package(&collection(&[
+            one_note(),
+            one_card(),
+            settings(models, count),
+        ]))
+    };
+    let mut short = vec!["\u{1F}".repeat(4_000)];
+    short.resize(1_000, "a".to_owned());
+    let types = (0..2_000).map(|id| format!("\"{id}\":{{\"name\":\"\",\"flds\":[]}}"));
+    let types = types.collect::<Vec<_>>().join(",");
+    vec![
+        (
+            "a note with too many empty fields",
+            of(&["\u{1F}".repeat(60_000), "\u{1F}".repeat(60_000)]),
+            LIMIT,
+        ),
+        ("too many notes with too few fields", of(&short), LIMIT),
+        (
+            "notes with only white space",
+            of(&vec![" ".repeat(60_000); 12]),
+            LIMIT,
+        ),
+        (
+            "notes with only empty elements",
+            of(&vec!["<b></b>".repeat(8_000); 2]),
+            LIMIT,
+        ),
+        (
+            "a note with many bold words",
+            of(&["<b>a</b> ".repeat(600)]),
+            SUCCESS,
+        ),
+        (
+            "tags with too many attributes",
+            of(&vec![format!("<b{}>", " a".repeat(29_000)); 6]),
+            LIMIT,
+        ),
+        (
+            "settings with too many numbers",
+            of_settings(
+                &format!(
+                    "{{\"1\":{{\"name\":\"\",\"flds\":[],\"a\":[{}0]}}}}",
+                    "0,".repeat(29_000)
+                ),
+                4,
+            ),
+            LIMIT,
+        ),
+        (
+            "settings with too many note types",
+            of_settings(&format!("{{{types}}}"), 6),
+            LIMIT,
+        ),
+        (
+            "settings with a long text",
+            of_settings(
+                &format!(
+                    "{{\"1\":{{\"name\":\"\",\"flds\":[],\"a\":\"{}\"}}}}",
+                    "a".repeat(60_000)
+                ),
+                20,
+            ),
+            LIMIT,
+        ),
+    ]
+}
+
+/// Zstandard blocks that need much more work than their size shows.
+fn block_cases() -> Vec<Case> {
+    const RLE_CODES: u8 = 0x54;
+    let file = old_collection(one_note(), one_card());
+    let after = |block: ZstdBlock, count: usize| {
+        let mut blocks = raw_blocks(&file);
+        blocks.resize(blocks.len() + count, block);
+        new_package(&zstd_frame(None, &blocks))
+    };
+    let compressed = |bytes: &[u8]| ZstdBlock::Compressed(bytes.to_vec());
+    let default_codes = [0, 1, 0, 0, 0, 2];
+    let long_codes = [0, 1, 0xA8, 0xF4, 0x3F, 0xF3, 0x1F, 0xF4, 0x3F, 0, 0, 0, 4];
+    let no_bits = [0, 255, 0, 0, RLE_CODES, 0, 0, 0, 1];
+    let huffman = {
+        const LITERALS: usize = 1 << 16;
+        const WEIGHTS: [u8; 2] = [128, 0x10];
+        let part = [&vec![0; LITERALS / 4 / 8][..], &[1]].concat();
+        let size = (part.len() as u16).to_le_bytes();
+        let body = [&WEIGHTS[..], &size, &size, &size, &part.repeat(4)].concat();
+        let sizes = 2 | 3 << 2 | (LITERALS as u64) << 4 | (body.len() as u64) << 22;
+        [&sizes.to_le_bytes()[..5], &body, &[0]].concat()
+    };
+    let empty_frame = zstd_frame(Some(0), &[ZstdBlock::Raw(Vec::new())]);
+    let frames = [zstd(&file), empty_frame.repeat(60_000)].concat();
+    let skipped = [0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0];
+    let skipped = [zstd(&file), skipped.repeat(160_000)].concat();
+    vec![
+        (
+            "blocks with the default codes and one sequence",
+            after(compressed(&default_codes), 1_000),
+            LIMIT,
+        ),
+        (
+            "blocks with the longest codes and one sequence",
+            after(compressed(&long_codes), 500),
+            LIMIT,
+        ),
+        (
+            "blocks with sequences of no bits",
+            after(compressed(&no_bits), 2),
+            LIMIT,
+        ),
+        (
+            "blocks with literals of one bit",
+            after(compressed(&huffman), 12),
+            LIMIT,
+        ),
+        (
+            "blocks with no data",
+            after(ZstdBlock::Raw(Vec::new()), 200_000),
+            LIMIT,
+        ),
+        ("frames with no data", new_package(&frames), LIMIT),
+        ("frames that the reader skips", new_package(&skipped), LIMIT),
+    ]
 }
 
 fn schema_cases() -> Vec<Case> {
@@ -256,6 +651,11 @@ fn schema_cases() -> Vec<Case> {
             LIMIT,
         ),
         ("too many tables", schema(1_025, "a", ""), LIMIT),
+        (
+            "a table description on too many pages",
+            long_description(10_000),
+            LIMIT,
+        ),
         (
             "a table with a long name",
             schema(1, &"a".repeat(60_000), ""),
