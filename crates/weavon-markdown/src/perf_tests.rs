@@ -230,8 +230,49 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("nested citation parts with no key", "markdown", |n| {
         format!("{}x{}", "[@a; ".repeat(n), "]".repeat(n))
     }),
-    ("nested citations", "markdown", |n| {
-        format!("{}x{}", "[@a ".repeat(n), "]".repeat(n))
+    ("text in nested citations", "markdown", |n| {
+        format!("{}{}{}", "[@a ".repeat(50), "x ".repeat(n), "]".repeat(50))
+    }),
+    ("nested citations that fail in emphasis", "markdown", |n| {
+        format!("{}@b{}", "[a; *x* ".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested citations that fail in open emphasis",
+        "markdown",
+        |n| format!("{}@b{}", "[@a *x ".repeat(n), "]*".repeat(n)),
+    ),
+    ("nested locators with no key", "markdown", |n| {
+        format!("{}@b{}", "@c [a; ".repeat(n), "; x]".repeat(n))
+    }),
+    ("link destinations before an open title", "markdown", |n| {
+        format!("{}\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations before a title", "markdown", |n| {
+        format!("{}\"t\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations in a link", "markdown", |n| {
+        format!("[{}\"{}](u)", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("nested link destinations in a link", "markdown", |n| {
+        format!("[{}{}](u)", "[@a](x ".repeat(n), "y)".repeat(n))
+    }),
+    ("angle link destinations in a link", "markdown", |n| {
+        format!("[{}> \"{}](u)", "[@a](<x ".repeat(n), ")".repeat(n))
+    }),
+    ("angle link destinations before spaces", "markdown", |n| {
+        format!("{}>{}x)", "[@a](<x".repeat(n), " ".repeat(n))
+    }),
+    ("open link titles", "markdown", |n| {
+        format!("{}{}", "[a](x \"".repeat(n), ")".repeat(n))
+    }),
+    ("link titles in a link", "markdown", |n| {
+        format!("[{}\")](u)", "[@a](x \"".repeat(n))
+    }),
+    ("link destinations after a citation key", "markdown", |n| {
+        format!("{}\"{}", "@b [@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations of nested brackets", "markdown", |n| {
+        format!("{}@a{} \"{}", "[".repeat(n), "](x".repeat(n), ")".repeat(n))
     }),
     ("nested locators", "markdown", |n| {
         format!("{}x{}", "@a [x ".repeat(n), "]".repeat(n))
