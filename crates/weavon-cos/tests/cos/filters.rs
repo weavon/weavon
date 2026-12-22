@@ -333,6 +333,36 @@ fn the_length_of_flate_data_stops_at_a_deadline_and_a_cancel() {
     }
 }
 
+/// Only a check at the input can stop the data with no output. Only a check at
+/// the output can stop the short data with much output.
+#[test]
+fn the_length_of_flate_data_stops_at_a_deadline_during_the_read() {
+    const OUTPUT: usize = 24 << 20;
+    let empty_blocks = [0, 0, 0, 0xFF, 0xFF].repeat(4_000_000);
+    let end = [1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 1];
+    let empty = [&[0x78, 0x01], &empty_blocks[..], &end].concat();
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(&vec![0; OUTPUT]).unwrap();
+    let large = encoder.finish().unwrap();
+    for (label, data, policy) in [
+        ("empty", &empty, ParsePolicy::Strict),
+        ("empty", &empty, ParsePolicy::Repair),
+        ("large", &large, ParsePolicy::Repair),
+    ] {
+        let limits = CosLimits {
+            policy,
+            max_decoded_len: OUTPUT as u64,
+            deadline: Some(Instant::now() + Duration::from_millis(2)),
+            ..CosLimits::default()
+        };
+        let (len, end) = flate_len(data, &limits);
+        assert!(
+            matches!(end, Err(CosError::Timeout)) && len < OUTPUT as u64,
+            "{label} {policy:?}: {len} {end:?}"
+        );
+    }
+}
+
 fn stored_blocks(len: usize) -> Vec<u8> {
     let mut data = vec![0x78, 0x01];
     for block in vec![b'a'; len].chunks(65535) {
