@@ -31,6 +31,10 @@ pub(super) fn order_layers(
     let borders = borders(layers, paths);
     let search = Search {
         layers,
+        parts: layers
+            .iter()
+            .map(|layer| parts(layer, paths, (0..layer.len()).collect(), 0))
+            .collect(),
         links: neighbours(layers, chains.iter().chain(&borders)),
         paths,
         budget,
@@ -83,8 +87,99 @@ fn borders(layers: &[Vec<Item>], paths: &[Vec<usize>]) -> Vec<Vec<(usize, usize)
     links
 }
 
+/// A part of a layer that stays together: one item, or all items of a group.
+enum Part {
+    Item(usize),
+    Group {
+        group: usize,
+        slots: Vec<usize>,
+        parts: Vec<Part>,
+    },
+}
+
+/// The parts of `slots`, which share their `level` outermost groups.
+fn parts(layer: &[Item], paths: &[Vec<usize>], slots: Vec<usize>, level: usize) -> Vec<Part> {
+    let mut found: Vec<Part> = Vec::new();
+    for slot in slots {
+        let outer = layer[slot]
+            .group
+            .and_then(|group| paths[group].get(level).copied());
+        let Some(outer) = outer else {
+            found.push(Part::Item(slot));
+            continue;
+        };
+        let known = found.iter_mut().find_map(|part| match part {
+            Part::Group { group, slots, .. } if *group == outer => Some(slots),
+            _ => None,
+        });
+        match known {
+            Some(slots) => slots.push(slot),
+            None => found.push(Part::Group {
+                group: outer,
+                slots: vec![slot],
+                parts: Vec::new(),
+            }),
+        }
+    }
+    for part in &mut found {
+        if let Part::Group {
+            slots,
+            parts: inner,
+            ..
+        } = part
+        {
+            *inner = parts(layer, paths, slots.clone(), level + 1);
+        }
+    }
+    found
+}
+
+/// Puts the slots of `parts` in the order of their keys into `out`. With a
+/// `rank`, the groups among the parts have the order of the rank.
+fn arrange_parts(parts: &[Part], keys: &[f64], rank: Option<&[f64]>, out: &mut Vec<usize>) {
+    let mut order: Vec<(f64, &Part)> = parts
+        .iter()
+        .map(|part| {
+            let key = match part {
+                Part::Item(slot) => keys[*slot],
+                Part::Group { slots, .. } => {
+                    slots.iter().map(|&slot| keys[slot]).sum::<f64>() / slots.len() as f64
+                }
+            };
+            (key, part)
+        })
+        .collect();
+    let by_key = |a: &(f64, &Part), b: &(f64, &Part)| a.0.total_cmp(&b.0);
+    if !order.is_sorted_by(|a, b| by_key(a, b).is_le()) {
+        order.sort_cold_by(by_key);
+    }
+    if let Some(rank) = rank {
+        let (at, mut groups): (Vec<usize>, Vec<(f64, &Part)>) = order
+            .iter()
+            .enumerate()
+            .filter_map(|(at, &(_, part))| match part {
+                Part::Group { group, .. } => Some((at, (rank[*group], part))),
+                Part::Item(_) => None,
+            })
+            .unzip();
+        groups.sort_cold_by(by_key);
+        for (at, group) in at.into_iter().zip(groups) {
+            order[at] = group;
+        }
+    }
+    for (_, part) in order {
+        match part {
+            Part::Item(slot) => out.push(*slot),
+            Part::Group { slots, .. } if slots.len() == 1 => out.extend(slots),
+            Part::Group { parts, .. } => arrange_parts(parts, keys, rank, out),
+        }
+    }
+}
+
 struct Search<'a> {
     layers: &'a [Vec<Item>],
+    /// The parts of each layer.
+    parts: Vec<Vec<Part>>,
     /// The neighbours in the layer above, and in the layer below.
     links: (Neighbours, Neighbours),
     paths: &'a [Vec<usize>],
@@ -142,69 +237,12 @@ impl Search<'_> {
     /// each group stays together.
     fn arrange(&self, layer: usize, keys: &[f64], rank: Option<&[f64]>) -> Vec<f64> {
         let mut order = Vec::with_capacity(keys.len());
-        self.arrange_level(
-            &self.layers[layer],
-            (0..keys.len()).collect(),
-            keys,
-            rank,
-            0,
-            &mut order,
-        );
+        arrange_parts(&self.parts[layer], keys, rank, &mut order);
         let mut place = vec![0.0; keys.len()];
         for (at, slot) in order.into_iter().enumerate() {
             place[slot] = at as f64;
         }
         place
-    }
-
-    /// Orders `slots`, which share their `level` outermost groups.
-    fn arrange_level(
-        &self,
-        layer: &[Item],
-        slots: Vec<usize>,
-        keys: &[f64],
-        rank: Option<&[f64]>,
-        level: usize,
-        out: &mut Vec<usize>,
-    ) {
-        let mut children: Vec<(Option<usize>, f64, Vec<usize>)> = Vec::new();
-        for slot in slots {
-            let group = layer[slot]
-                .group
-                .and_then(|group| self.paths[group].get(level).copied());
-            match children
-                .iter_mut()
-                .find(|child| group.is_some() && child.0 == group)
-            {
-                Some(child) => child.2.push(slot),
-                None => children.push((group, 0.0, vec![slot])),
-            }
-        }
-        for (_, key, members) in &mut children {
-            *key = members.iter().map(|&slot| keys[slot]).sum::<f64>() / members.len() as f64;
-        }
-        children.sort_cold_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some(rank) = rank {
-            let at: Vec<usize> = (0..children.len())
-                .filter(|&index| children[index].0.is_some())
-                .collect();
-            let mut groups: Vec<_> = at
-                .iter()
-                .map(|&index| std::mem::take(&mut children[index]))
-                .collect();
-            let rank_of = |group: Option<usize>| group.map_or(0.0, |group| rank[group]);
-            groups.sort_cold_by(|a, b| rank_of(a.0).total_cmp(&rank_of(b.0)));
-            for (index, group) in at.into_iter().zip(groups) {
-                children[index] = group;
-            }
-        }
-        for (group, _, members) in children {
-            if group.is_some() {
-                self.arrange_level(layer, members, keys, rank, level + 1, out);
-            } else {
-                out.extend(members);
-            }
-        }
     }
 
     fn arranged(&self, place: &Places, rank: Option<&[f64]>) -> Places {
@@ -278,15 +316,18 @@ fn mix(value: u64) -> u64 {
 /// The place that each slot wants: the mean or the median place of its
 /// neighbours, or its own place when it has none.
 fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &[f64], median: bool) -> Vec<f64> {
+    let mut at: Vec<f64> = Vec::new();
     links
         .iter()
         .zip(own)
         .map(|(list, &own)| {
-            let mut at: Vec<f64> = list.iter().map(|&slot| adjacent[slot]).collect();
+            at.clear();
+            at.extend(list.iter().map(|&slot| adjacent[slot]));
             if at.is_empty() {
                 return own;
             }
-            if median {
+            // The mean of two places is also their median.
+            if median && at.len() > 2 {
                 at.sort_cold_by(f64::total_cmp);
                 (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
             } else {
@@ -364,11 +405,7 @@ fn transpose_pass(
             (up.get(layer_index), above.last()),
             (down.get(layer_index), below.first()),
         ];
-        let mut order: Vec<usize> = (0..layer.len()).collect();
-        order.sort_cold_by(|&a, &b| {
-            let at = |slot: usize| layer_place.get(slot).copied().unwrap_or(0.0);
-            at(a).total_cmp(&at(b))
-        });
+        let mut order = slots_by_place(layer_place);
         let mut index = 0;
         while let (Some(&a), Some(&b)) = (order.get(index), order.get(index + 1)) {
             if budget.spent() {
@@ -404,6 +441,16 @@ fn transpose_pass(
     improved
 }
 
+/// The slots of a layer in the order of their places. The places are the
+/// numbers from 0, each one time.
+fn slots_by_place(place: &[f64]) -> Vec<usize> {
+    let mut order = vec![0; place.len()];
+    for (slot, &at) in place.iter().enumerate() {
+        order[at as usize] = slot;
+    }
+    order
+}
+
 /// The crossings of an order. `down` gives the neighbours below each slot.
 fn crossings(place: &[Vec<f64>], down: &Neighbours, budget: &Budget) -> usize {
     let mut total = 0;
@@ -411,31 +458,31 @@ fn crossings(place: &[Vec<f64>], down: &Neighbours, budget: &Budget) -> usize {
         let (Some(upper), Some(lower)) = (place.get(index), place.get(index + 1)) else {
             continue;
         };
-        let mut edges: Vec<(usize, usize)> = Vec::new();
-        for (slot, list) in lists.iter().enumerate() {
-            for &child in list {
+        // A Fenwick tree counts the edges from the earlier slots that end at
+        // or before a place.
+        let mut tree = vec![0usize; lower.len() + 1];
+        let mut seen = 0;
+        for slot in slots_by_place(upper) {
+            for &child in &lists[slot] {
                 if budget.spent() {
                     return total;
                 }
-                edges.push((upper[slot] as usize, lower[child] as usize));
+                let mut before = 0;
+                let mut at = lower[child] as usize + 1;
+                while at > 0 {
+                    before += tree[at];
+                    at &= at - 1;
+                }
+                total += seen - before;
             }
-        }
-        edges.sort_cold();
-        // A Fenwick tree counts the earlier edges that end at or before a place.
-        let mut tree = vec![0usize; lower.len() + 1];
-        for (seen, &(_, end)) in edges.iter().enumerate() {
-            let mut before = 0;
-            let mut at = end + 1;
-            while at > 0 {
-                before += tree[at];
-                at &= at - 1;
+            for &child in &lists[slot] {
+                let mut at = lower[child] as usize + 1;
+                while at < tree.len() {
+                    tree[at] += 1;
+                    at += at & at.wrapping_neg();
+                }
             }
-            total += seen - before;
-            at = end + 1;
-            while at < tree.len() {
-                tree[at] += 1;
-                at += at & at.wrapping_neg();
-            }
+            seen += lists[slot].len();
         }
     }
     total

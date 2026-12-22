@@ -130,33 +130,36 @@ impl Side {
     }
 }
 
+const NOWHERE: [f64; 2] = [f64::NEG_INFINITY; 2];
+
 /// Two values of each group in each layer, with the largest of all layers.
 struct Peaks {
-    /// A tree for each group. The second half has the values of the layers,
-    /// and entry `n` before it has the largest of the entries `2 * n` and
-    /// `2 * n + 1`. So entry 1 has the largest of all layers.
-    trees: Vec<Vec<[f64; 2]>>,
+    groups: usize,
+    /// A tree with one row of groups for each entry. The second half has the
+    /// rows of the layers, and row `n` before it has the largest values of
+    /// the rows `2 * n` and `2 * n + 1`. So row 1 has the largest of all.
+    rows: Vec<[f64; 2]>,
 }
-
-const NOWHERE: [f64; 2] = [f64::NEG_INFINITY; 2];
 
 impl Peaks {
     fn new(groups: usize, layers: usize) -> Peaks {
         Peaks {
-            trees: vec![vec![NOWHERE; 2 * layers]; groups],
+            groups,
+            rows: vec![NOWHERE; 2 * layers * groups],
         }
     }
 
     /// Replaces the values that the groups have in a layer.
     fn set(&mut self, layer: usize, row: &[[f64; 2]]) {
-        for (tree, &value) in self.trees.iter_mut().zip(row) {
-            let (mut at, mut value) = (tree.len() / 2 + layer, value);
-            while tree[at] != value {
-                tree[at] = value;
+        for (group, &value) in row.iter().enumerate() {
+            let mut value = value;
+            let mut at = self.rows.len() / self.groups / 2 + layer;
+            while self.rows[at * self.groups + group] != value {
+                self.rows[at * self.groups + group] = value;
                 if at == 1 {
                     break;
                 }
-                let other = tree[at ^ 1];
+                let other = self.rows[(at ^ 1) * self.groups + group];
                 value = [value[0].max(other[0]), value[1].max(other[1])];
                 at /= 2;
             }
@@ -164,7 +167,7 @@ impl Peaks {
     }
 
     fn top(&self, group: usize, side: Side) -> f64 {
-        self.trees[group][1][side as usize]
+        self.rows[self.groups + group][side as usize]
     }
 }
 
@@ -501,18 +504,20 @@ impl<'a> Bounds<'a> {
     /// The smallest value that an item can have on `side`, from the group
     /// boxes that reach over its layer.
     fn limit(&self, layer: usize, at: usize, side: Side) -> f64 {
-        if self.paths.is_empty() {
+        let items = &self.layers[layer];
+        let item = &items[self.orders[layer][at]];
+        let beside = self
+            .beside(layer, at, side)
+            .and_then(|slot| items[slot].group);
+        if item.group == beside {
             return f64::NEG_INFINITY;
         }
-        let item = &self.layers[layer][self.orders[layer][at]];
         let path = path_of(self.paths, item.group);
-        let before = self.beside(layer, at, side).map_or(&[][..], |slot| {
-            path_of(self.paths, self.layers[layer][slot].group)
-        });
-        let shared = common(path, before);
+        let beside = path_of(self.paths, beside);
+        let shared = common(path, beside);
         let limit = if shared < path.len() {
             self.border(path[path.len() - 1], side) + self.along_pad[side as usize]
-        } else if let Some(&sibling) = before.get(shared) {
+        } else if let Some(&sibling) = beside.get(shared) {
             self.far(sibling, side) + GROUP_GAP
         } else {
             return f64::NEG_INFINITY;
@@ -533,8 +538,7 @@ impl<'a> Bounds<'a> {
     }
 
     pub(super) fn shift(&mut self, by: f64) {
-        let items = self.reach.trees.iter_mut().flatten();
-        for reach in items.chain(&mut self.title_reach) {
+        for reach in self.reach.rows.iter_mut().chain(&mut self.title_reach) {
             reach[0] += by;
             reach[1] -= by;
         }
