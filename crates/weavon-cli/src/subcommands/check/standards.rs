@@ -6,7 +6,8 @@ use weavon::ast::json::JsonWriter;
 use weavon::byte_source::SliceSource;
 use weavon::{Diagnostic, Result, Severity};
 use weavon_cos::{
-    CheckFinding, CheckSeverity, CosDoc, PdfXProfile, PdfXRuleId, check_facturx, check_pdfx_source,
+    CheckFinding, CheckSeverity, CosDoc, ObjRef, PdfXProfile, PdfXRuleId, check_facturx,
+    check_pdfx_source,
 };
 
 use super::Detail;
@@ -82,101 +83,121 @@ pub(super) fn pdfx(
         });
     };
     let name = profile.unwrap_or("PDF/X");
-    diagnostics.extend(
-        report
-            .findings
-            .iter()
-            .map(|finding| diagnostic(name, finding)),
-    );
-    let mut json = JsonWriter::new();
-    json.object(|out| {
-        out.field_opt_str("profile", profile)
-            .field_bool("conforming", report.is_conforming());
-        findings(out, &report.findings);
-    });
-    Ok(Detail {
-        name: "pdfx",
-        json: json.into_string(),
-        text: summary(name, &report.findings),
-    })
+    let rows = rows(&report.findings);
+    let fields = [("profile", profile)];
+    Ok(detail("pdfx", &fields, name, name, &rows, diagnostics))
 }
 
 pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<Detail> {
     let source = SliceSource(file);
     let doc = CosDoc::open(&source, limits()).map_err(failed)?;
     let report = check_facturx(&doc).map_err(failed)?;
-    diagnostics.extend(
-        report
-            .findings
-            .iter()
-            .map(|finding| diagnostic("Factur-X", finding)),
-    );
-    let mut json = JsonWriter::new();
-    json.object(|out| {
-        out.field_opt_str("file_name", report.file_name.as_deref())
-            .field_opt_str("level", report.level.as_deref())
-            .field_bool("conforming", report.is_conforming());
-        findings(out, &report.findings);
-    });
-    let mut name = "Factur-X".to_owned();
-    for part in [&report.level, &report.file_name].into_iter().flatten() {
-        name.push(' ');
-        name.push_str(&line_text(part));
+    let (level, file_name) = (report.level.as_deref(), report.file_name.as_deref());
+    let mut title = "Factur-X".to_owned();
+    for part in [level, file_name].into_iter().flatten() {
+        title.push(' ');
+        title.push_str(&line_text(part));
     }
-    Ok(Detail {
-        name: "facturx",
-        json: json.into_string(),
-        text: summary(&name, &report.findings),
-    })
+    let rows = rows(&report.findings);
+    let fields = [("file_name", file_name), ("level", level)];
+    Ok(detail(
+        "facturx",
+        &fields,
+        "Factur-X",
+        &title,
+        &rows,
+        diagnostics,
+    ))
 }
 
-fn summary<R>(name: &str, findings: &[CheckFinding<R>]) -> String {
-    let is_error = |finding: &&CheckFinding<R>| finding.severity == CheckSeverity::Error;
-    let result = match findings.iter().filter(is_error).count() {
+/// A finding without the type of its rule, so both checks share the code that
+/// writes it.
+struct Row<'a> {
+    rule: String,
+    is_error: bool,
+    page: Option<usize>,
+    object: Option<ObjRef>,
+    message: &'a str,
+}
+
+fn rows<R: Display>(findings: &[CheckFinding<R>]) -> Vec<Row<'_>> {
+    findings
+        .iter()
+        .map(|finding| Row {
+            rule: finding.rule.to_string(),
+            is_error: finding.severity == CheckSeverity::Error,
+            page: finding.page,
+            object: finding.object,
+            message: &finding.message,
+        })
+        .collect()
+}
+
+/// Adds the rows to `diagnostics`. The JSON object starts with `fields`, and
+/// the text starts with `title`.
+fn detail(
+    key: &'static str,
+    fields: &[(&str, Option<&str>)],
+    name: &str,
+    title: &str,
+    rows: &[Row<'_>],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Detail {
+    diagnostics.extend(rows.iter().map(|row| diagnostic(name, row)));
+    let errors = rows.iter().filter(|row| row.is_error).count();
+    let result = match errors {
         0 => "conforms".to_owned(),
         1 => "does not conform (1 error)".to_owned(),
         count => format!("does not conform ({count} errors)"),
     };
-    format!("{name}: {result}\n")
+    let mut json = JsonWriter::new();
+    json.object(|out| {
+        for (field, value) in fields {
+            out.field_opt_str(field, *value);
+        }
+        out.field_bool("conforming", errors == 0)
+            .field("findings", |out| {
+                out.array(|out| {
+                    for row in rows {
+                        out.item(|out| write_row(out, row));
+                    }
+                });
+            });
+    });
+    Detail {
+        name: key,
+        json: json.into_string(),
+        text: format!("{title}: {result}\n"),
+    }
 }
 
-fn diagnostic<R: Display>(name: &str, finding: &CheckFinding<R>) -> Diagnostic {
-    let rule = finding.rule.to_string();
-    let severity = match finding.severity {
-        CheckSeverity::Error => Severity::Error,
-        _ => Severity::Warning,
+fn diagnostic(name: &str, row: &Row<'_>) -> Diagnostic {
+    let rule = &row.rule;
+    let severity = if row.is_error {
+        Severity::Error
+    } else {
+        Severity::Warning
     };
     let mut at = String::new();
-    if let Some(page) = finding.page {
+    if let Some(page) = row.page {
         at.push_str(&format!(", page {page}"));
     }
-    if let Some(object) = finding.object {
+    if let Some(object) = row.object {
         at.push_str(&format!(", object {}", object.num));
     }
     Diagnostic::new(
         weavon_data::concat2("W_", &rule.to_ascii_uppercase().replace('.', "_")),
         severity,
-        format!("{name} ({rule}{at}): {}", line_text(&finding.message)),
+        format!("{name} ({rule}{at}): {}", line_text(row.message)),
     )
 }
 
-fn findings<R: Display>(out: &mut JsonWriter, findings: &[CheckFinding<R>]) {
-    out.field("findings", |out| {
-        out.array(|out| {
-            for finding in findings {
-                out.item(|out| {
-                    out.object(|out| {
-                        let severity = match finding.severity {
-                            CheckSeverity::Error => "error",
-                            _ => "warning",
-                        };
-                        out.field_str("rule", &finding.rule.to_string())
-                            .field_str("severity", severity)
-                            .field_str("message", &finding.message);
-                        write_place(out, finding.page, finding.object);
-                    });
-                });
-            }
-        });
+fn write_row(out: &mut JsonWriter, row: &Row<'_>) {
+    out.object(|out| {
+        let severity = if row.is_error { "error" } else { "warning" };
+        out.field_str("rule", &row.rule)
+            .field_str("severity", severity)
+            .field_str("message", row.message);
+        write_place(out, row.page, row.object);
     });
 }
