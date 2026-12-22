@@ -59,8 +59,10 @@ impl<'a> Read<'a, '_> {
             };
             self.check(frame.depth)?;
             let Node::Element(el) = node else {
-                if let Node::Text(value) = node {
-                    text(&mut frame.plain, value, self.dialect != Dialect::Fb2);
+                if let Node::Text(value) = node
+                    && (self.dialect != Dialect::Fb2 || self.context.compat_mode().is_native())
+                {
+                    text(&mut frame.plain, value);
                 }
                 continue;
             };
@@ -134,7 +136,8 @@ impl<'a> Read<'a, '_> {
         let docbook = self.dialect.docbook();
         let tag = name(el);
         if tag == "p" && attr(el, "specific-use") == "wrapper" {
-            return self.container_children(el, level, depth, out);
+            let container = InlineContainer::JatsWrapper;
+            return self.split_children(el, level, depth, out, container);
         }
         let paragraph = match (tag, docbook) {
             ("p", false) => Some(InlineContainer::JatsParagraph),
@@ -153,7 +156,12 @@ impl<'a> Read<'a, '_> {
             "para" | "simpara" | "p" | "bibliomisc" => {
                 |state, el, _, depth| Ok(Block::Para(state.inlines(&el.children, depth)?))
             }
-            "blockquote" | "disp-quote" | "epigraph" => Self::quote,
+            "blockquote" | "disp-quote" | "epigraph" => {
+                if !docbook && let Some(title) = el.child_local("title") {
+                    self.block(title, level, depth, out)?;
+                }
+                Self::quote
+            }
             "itemizedlist" | "orderedlist" | "list" | "simplelist" | "calloutlist"
             | "procedure" | "substeps" => Self::list,
             "abstract" if docbook => |state, el, level, depth| {
@@ -197,6 +205,9 @@ impl<'a> Read<'a, '_> {
             }
         };
         let block = convert(self, el, level, depth)?;
+        if matches!(&block, Block::Para(content) if content.is_empty()) && tag != "equation" {
+            return Ok(());
+        }
         let block = if docbook
             && let Some(role) = el.attr_local("role")
             && (weavon_ast::is_name!(
@@ -340,9 +351,11 @@ impl<'a> Read<'a, '_> {
                 self.references(el, depth, out)?;
                 return Ok(true);
             }
-            "label" | "fn-group" | "titleabbrev" | "indexterm" | "processing-meta" | "title"
-            | "include" => return Ok(true),
-            _ if is_inline_element(tag, docbook) => {
+            "label" | "fn-group" | "titleabbrev" | "processing-meta" | "title" | "include" => {
+                return Ok(true);
+            }
+            "indexterm" if self.context.compat_mode().is_native() => return Ok(true),
+            _ if is_inline_element(tag, docbook) && self.context.compat_mode().is_native() => {
                 self.inline_block(el, depth, out)?;
                 return Ok(true);
             }
@@ -437,7 +450,9 @@ impl<'a> Read<'a, '_> {
     ) -> Result<()> {
         let inline_block = match container {
             InlineContainer::TableCell => Block::Plain,
-            InlineContainer::DocBookParagraph | InlineContainer::JatsParagraph => Block::Para,
+            InlineContainer::DocBookParagraph
+            | InlineContainer::JatsParagraph
+            | InlineContainer::JatsWrapper => Block::Para,
         };
         let mut start = 0;
         for (index, node) in el.children.iter().enumerate() {
@@ -450,7 +465,11 @@ impl<'a> Read<'a, '_> {
                     out.push(inline_block(inlines));
                 }
                 self.check(depth)?;
-                self.block(child, level, depth + 1, out)?;
+                if matches!(container, InlineContainer::JatsWrapper) && name(child) == "title" {
+                    out.push(Block::Para(self.inlines(&child.children, depth)?));
+                } else {
+                    self.block(child, level, depth + 1, out)?;
+                }
                 start = index + 1;
             }
         }
@@ -495,11 +514,13 @@ impl<'a> Read<'a, '_> {
             .or_else(|| el.child_local("index-title-group")?.child_local("title"))
             .or_else(|| el.child_local("toc-title-group")?.child_local("title"));
         if let Some(title) = title {
-            if attr(title, "suppress") != "yes" {
+            let text = self.inlines(&title.children, depth)?;
+            let is_dropped = text.is_empty() && !docbook && self.context.compat_mode().is_compat();
+            if attr(title, "suppress") != "yes" && !is_dropped {
                 out.push(Block::header(
                     weavon_data::parse_i64(attr(title, "display-as")).unwrap_or(level),
                     heading_attr(el, docbook),
-                    self.inlines(&title.children, depth)?,
+                    text,
                 ));
             }
         } else if docbook {
@@ -649,7 +670,7 @@ impl<'a> Read<'a, '_> {
             } else {
                 self.join_inlines(title.elements(), depth)?
             };
-            caption.long.push(Block::Plain(contents));
+            caption.long = plain_caption(contents);
         }
         let mut figure_alt = None;
         if self.dialect.jats() && self.context.compat_mode().is_native() {
@@ -725,12 +746,12 @@ impl<'a> Read<'a, '_> {
         depth: usize,
     ) -> Result<Vec<Inline>> {
         let mut lines = Vec::new();
-        for child in elements {
+        for (index, child) in elements.enumerate() {
             let line = self.inlines(&child.children, depth)?;
-            if !lines.is_empty() {
-                lines.push(Inline::LineBreak);
+            if index > 0 {
+                append(&mut lines, [Inline::LineBreak]);
             }
-            lines.extend(line);
+            append(&mut lines, line);
         }
         Ok(lines)
     }
@@ -768,6 +789,8 @@ pub(super) fn code_block(el: &Element) -> Block {
 enum InlineContainer {
     DocBookParagraph,
     JatsParagraph,
+    /// A paragraph that JATS uses as a container of blocks.
+    JatsWrapper,
     TableCell,
 }
 
@@ -776,6 +799,7 @@ impl InlineContainer {
         match self {
             Self::DocBookParagraph => docbook_nested_block(child),
             Self::JatsParagraph => jats_nested_block(child),
+            Self::JatsWrapper => true,
             Self::TableCell => {
                 jats_nested_block(child)
                     || weavon_ast::is_name!(

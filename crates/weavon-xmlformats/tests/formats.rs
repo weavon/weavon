@@ -138,12 +138,8 @@ fn native_jats_inline_formula_images_take_a_graphic_and_the_formula_alt_text()
         ]
     );
     let doc = read("jats", input, &mut Context::pure())?;
-    let mut compat = vec![Block::Para(vec![]); 4];
-    compat.push(Block::Para(vec![Inline::Math(
-        MathType::InlineMath,
-        "17+24".into(),
-    )]));
-    assert_eq!(doc.blocks, compat);
+    let math = Inline::Math(MathType::InlineMath, "17+24".into());
+    assert_eq!(doc.blocks, [Block::Para(vec![math])]);
     Ok(())
 }
 

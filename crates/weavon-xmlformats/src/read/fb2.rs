@@ -4,7 +4,7 @@ use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
 use super::metadata::name_parts;
-use super::{Element, Node, Read, attr, class, id, limit_error, name, words};
+use super::{Dialect, Element, Node, Read, attr, class, id, limit_error, name, words};
 
 impl<'a> Read<'a, '_> {
     pub(super) fn fb2_block(
@@ -16,7 +16,7 @@ impl<'a> Read<'a, '_> {
     ) -> Result<()> {
         let tag = name(el);
         let block = match tag {
-            "FictionBook" | "body" | "poem" => {
+            "FictionBook" | "body" | "poem" | "annotation" => {
                 if tag != "body" || attr(el, "name") != "notes" {
                     out.extend(self.blocks(&el.children, level, depth)?);
                 }
@@ -44,7 +44,14 @@ impl<'a> Read<'a, '_> {
                 self.inlines(&el.children, depth)?,
             ),
             "p" | "text-author" | "date" => Block::Para(self.inlines(&el.children, depth)?),
-            "cite" => Block::BlockQuote(self.blocks(&el.children, level, depth)?),
+            "cite" => {
+                let skip: &[&str] = if self.context.compat_mode().is_compat() {
+                    &["cite", "image"]
+                } else {
+                    &[]
+                };
+                Block::BlockQuote(self.blocks_skipping(&el.children, level, depth, skip)?)
+            }
             "epigraph" => Block::div(class("epigraph"), self.blocks(&el.children, level, depth)?),
             "stanza" => {
                 out.extend(self.blocks_skipping(&el.children, level, depth, &["v"])?);
@@ -70,6 +77,31 @@ impl<'a> Read<'a, '_> {
         };
         out.push(block);
         Ok(())
+    }
+
+    /// Pandoc passes over an element that is not in this list, and over a link
+    /// that is a direct child of a link.
+    pub(super) fn skips_fb2_inline(&mut self, el: &Element, in_link: bool) -> bool {
+        let tag = name(el);
+        let skips = self.dialect == Dialect::Fb2
+            && self.context.compat_mode().is_compat()
+            && (in_link && tag == "a"
+                || !weavon_ast::is_name!(
+                    tag,
+                    "strong"
+                        | "emphasis"
+                        | "strikethrough"
+                        | "sub"
+                        | "sup"
+                        | "code"
+                        | "image"
+                        | "a"
+                        | "style"
+                ));
+        if skips {
+            self.context.report(LogMessage::IgnoredElement(tag.into()));
+        }
+        skips
     }
 
     fn fb2_meta(&mut self, info: &'a Element, depth: usize) -> Result<()> {

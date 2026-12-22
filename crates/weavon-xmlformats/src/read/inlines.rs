@@ -4,7 +4,9 @@ use weavon_ast::slicing::SliceExt as _;
 impl<'a> Read<'a, '_> {
     pub(crate) fn inlines(&mut self, nodes: &'a [Node], depth: usize) -> Result<Vec<Inline>> {
         let mut result = self.inline_content(nodes, depth)?;
-        trim(&mut result);
+        if self.dialect != Dialect::Fb2 {
+            trim(&mut result);
+        }
         Ok(result)
     }
 
@@ -19,13 +21,18 @@ impl<'a> Read<'a, '_> {
             out: Vec<Inline>,
             depth: usize,
         }
+        let in_link = std::mem::take(&mut self.in_link);
         let mut stack = vec![Frame {
             nodes: nodes.iter(),
             wrap: None,
             out: Vec::new(),
             depth,
         }];
-        while let Some(frame) = stack.last_mut() {
+        loop {
+            let in_link = in_link && stack.len() == 1;
+            let Some(frame) = stack.last_mut() else {
+                break;
+            };
             match frame.nodes.next() {
                 Some(node) => {
                     self.check(frame.depth)?;
@@ -33,9 +40,8 @@ impl<'a> Read<'a, '_> {
                         Node::Text(value) if self.literal_layout => {
                             docbook::layout_text(&mut frame.out, value);
                         }
-                        Node::Text(value) => {
-                            text(&mut frame.out, value, self.dialect != Dialect::Fb2)
-                        }
+                        Node::Text(value) => text(&mut frame.out, value),
+                        Node::Element(el) if self.skips_fb2_inline(el, in_link) => {}
                         Node::Element(el) => {
                             let depth = frame.depth + 1;
                             if let Some(wrap) = inline_wrapper(el) {
@@ -59,11 +65,7 @@ impl<'a> Read<'a, '_> {
                         return Ok(finished.out);
                     };
                     if let Some(wrap) = finished.wrap {
-                        let mut content = finished.out;
-                        if self.dialect == Dialect::Fb2 {
-                            trim(&mut content);
-                        }
-                        append(&mut parent.out, [wrap(content)]);
+                        append(&mut parent.out, [wrap(finished.out)]);
                     }
                 }
             }
@@ -92,23 +94,7 @@ impl<'a> Read<'a, '_> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
         let item = match tag {
-            "indexterm" if docbook => {
-                let mut fields = Vec::new();
-                for child in el.elements() {
-                    fields.push((
-                        weavon_core::shared::text_from(name(child)),
-                        child.all_text(),
-                    ));
-                }
-                Inline::span(
-                    Attr::new(
-                        "",
-                        vec![weavon_core::shared::text_from("indexterm")],
-                        fields,
-                    ),
-                    Vec::new(),
-                )
-            }
+            "indexterm" if docbook => Inline::span(self.index_term(el), Vec::new()),
             "anchor" if docbook => Inline::span(id(el), Vec::new()),
             "phrase" if docbook && el.attr_local("role").is_some() => {
                 let role = attr(el, "role");
@@ -228,7 +214,14 @@ impl<'a> Read<'a, '_> {
                 Attr::default(),
                 weavon_core::shared::text_owned(docbook_literal(el)),
             ),
+            "code" if self.dialect == Dialect::Fb2 && self.context.compat_mode().is_compat() => {
+                Inline::code(Attr::default(), el.text())
+            }
             "monospace" | "code" | "literal" => Inline::code(Attr::default(), el.all_text()),
+            "style" if self.dialect == Dialect::Fb2 => Inline::span(
+                class(attr(el, "name")),
+                self.inline_content(&el.children, depth)?,
+            ),
             _ => {
                 if let Some(wrap) = inline_wrapper(el) {
                     wrap(self.inline_content(&el.children, depth)?)
@@ -240,6 +233,25 @@ impl<'a> Read<'a, '_> {
         };
         append(out, [item]);
         Ok(())
+    }
+
+    fn index_term(&self, el: &Element) -> Attr {
+        let mut result = id(el);
+        result.classes.push("indexterm".into());
+        result.classes.extend(el.attr_local("role").map(Text::from));
+        for key in ["role", "significance", "startref", "scope", "class"] {
+            if let Some(value) = el.attr_local(key) {
+                result.attributes.push((key.into(), value.into()));
+            }
+        }
+        if self.context.compat_mode().is_native() {
+            for child in el.elements() {
+                result
+                    .attributes
+                    .push((name(child).into(), child.all_text()));
+            }
+        }
+        result
     }
 
     fn inline_formula_image(&mut self, el: &'a Element, depth: usize) -> Result<Option<Inline>> {
@@ -305,11 +317,8 @@ impl<'a> Read<'a, '_> {
     fn link(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
-        let mut label = if docbook || self.dialect.jats() {
-            self.inline_content(&el.children, depth)?
-        } else {
-            self.inlines(&el.children, depth)?
-        };
+        self.in_link = true;
+        let mut label = self.inline_content(&el.children, depth)?;
         const XLINK: &str = "http://www.w3.org/1999/xlink";
         let destination = match tag {
             "link" if docbook => Some((el.attr_local("href"), attr(el, "linkend"), "")),
@@ -371,7 +380,7 @@ impl<'a> Read<'a, '_> {
             ));
         }
         let typ = attr(el, "ref-type");
-        let mut label = self.inlines(&el.children, depth)?;
+        let mut label = self.inline_content(&el.children, depth)?;
         if typ == "bibr" {
             let citations = key
                 .split_whitespace()

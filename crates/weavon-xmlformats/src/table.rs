@@ -4,7 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::*;
 
 use crate::limit_error;
-use crate::read::{Read, attr, id, name};
+use crate::read::{Read, attr, id, name, plain_caption};
 
 pub(crate) fn check_grid(rows: usize, cols: usize, limit: usize) -> Result<usize> {
     (rows
@@ -87,8 +87,10 @@ pub(crate) fn read<'a>(
         .map(|column| {
             let value = if cal {
                 attr(column, "colwidth").trim_end_matches('*')
-            } else {
+            } else if state.context.compat_mode().is_native() {
                 attr(column, "width").strip_suffix('%')?
+            } else {
+                return None;
             };
             value
                 .parse::<f64>()
@@ -179,7 +181,7 @@ pub(crate) fn read<'a>(
     };
     if let Some(caption) = el.child_local(if docbook { "title" } else { "caption" }) {
         table.caption.long = if docbook {
-            vec![Block::Plain(state.inlines(&caption.children, depth)?)]
+            plain_caption(state.inlines(&caption.children, depth)?)
         } else {
             state.blocks(&caption.children, level, depth)?
         };

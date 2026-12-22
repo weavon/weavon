@@ -105,6 +105,7 @@ fn read_xml_inner(
         work_left: MAX_WORK,
         work_limit: MAX_WORK,
         literal_layout: false,
+        in_link: false,
         expansions_left: MAX_EXPANSION_BYTES,
         note_costs: Vec::new(),
         table_cells_left: context.limits.max_table_cells,
@@ -136,6 +137,7 @@ pub(crate) struct Read<'a, 'c> {
     work_left: usize,
     work_limit: usize,
     literal_layout: bool,
+    in_link: bool,
     expansions_left: usize,
     note_costs: Vec<(&'a str, usize)>,
     pub(crate) table_cells_left: usize,
@@ -270,17 +272,25 @@ fn append(items: &mut Vec<Inline>, part: impl IntoIterator<Item = Inline>) {
 
 #[inline(never)]
 fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
+    use Inline::*;
     for item in part {
         match (items.last_mut(), item) {
-            (Some(Inline::Str(left)), Inline::Str(right)) => left.push_str(&right),
-            (Some(previous @ Inline::Space), Inline::SoftBreak) => *previous = Inline::SoftBreak,
-            (Some(Inline::Space | Inline::SoftBreak), Inline::Space | Inline::SoftBreak) => {}
+            (Some(Str(left)), Str(right)) => left.push_str(&right),
+            (Some(previous @ Space), SoftBreak) => *previous = SoftBreak,
+            (Some(previous @ (Space | SoftBreak)), LineBreak) => *previous = LineBreak,
+            (Some(Space | SoftBreak | LineBreak), Space | SoftBreak) => {}
+            (Some(Emph(left)), Emph(right))
+            | (Some(Strong(left)), Strong(right))
+            | (Some(Underline(left)), Underline(right))
+            | (Some(Strikeout(left)), Strikeout(right))
+            | (Some(Superscript(left)), Superscript(right))
+            | (Some(Subscript(left)), Subscript(right)) => left.extend(right),
             (_, item) => items.push(item),
         }
     }
 }
 
-fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
+fn text(items: &mut Vec<Inline>, mut value: &str) {
     while let Some(first) = value.chars().next() {
         let whitespace = space(first);
         let end = value
@@ -289,7 +299,7 @@ fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
         let (run, rest) = value.split_at(end);
         let item = if !whitespace {
             Inline::Str(weavon_core::shared::text_from(run))
-        } else if soft && run.contains(['\n', '\r']) {
+        } else if run.contains(['\n', '\r']) {
             Inline::SoftBreak
         } else {
             Inline::Space
@@ -301,8 +311,13 @@ fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
 
 fn words(value: &str) -> Vec<Inline> {
     let mut result = Vec::new();
-    text(&mut result, value, false);
+    text(&mut result, value);
     trim(&mut result);
+    for item in &mut result {
+        if *item == Inline::SoftBreak {
+            *item = Inline::Space;
+        }
+    }
     result
 }
 
@@ -375,6 +390,15 @@ impl<'a> Read<'a, '_> {
             .ok_or_else(|| limit_error("XML conversion work", self.work_limit))?;
         Ok(())
     }
+}
+
+/// The caption of a figure or a table. An empty title gives no block.
+pub(crate) fn plain_caption(title: Vec<Inline>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    if !title.is_empty() {
+        blocks.push(Block::Plain(title));
+    }
+    blocks
 }
 
 fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
