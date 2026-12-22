@@ -1,9 +1,3 @@
-//! The documents of the root as MCP resources.
-//!
-//! The URI `weavon://doc/PATH#PART` names a document, or one part of it. A
-//! read of a resource is a call of the tool `read`, so the root, the input
-//! limit, the deadline and the memory limit of a tool call apply.
-
 use std::path::Path;
 use std::time::Instant;
 
@@ -31,8 +25,6 @@ struct DocumentUri {
 }
 
 impl DocumentUri {
-    /// Decodes each percent escape one time. The path must stay in the root
-    /// as text, before the host resolves its links.
     fn parse(uri: &str) -> Result<Self, Fail> {
         let Some(document) = uri.strip_prefix(DOCUMENT) else {
             return Err((
@@ -48,7 +40,6 @@ impl DocumentUri {
                 weavon_data::concat2(&path, ": outside the workspace root, permission denied"),
             ));
         }
-        // A sheet name in an address has the escape `%23` for `#`.
         let part = percent_decode(part).replace('#', "%23");
         Ok(DocumentUri {
             path,
@@ -109,23 +100,20 @@ impl McpServer {
             Some("E_OPTION") => INVALID_PARAMS,
             _ => INTERNAL_ERROR,
         };
-        // A JSON-RPC error has no mark for untrusted text.
+        // `rpc::error` has no field that marks untrusted text.
         let message = text("message").filter(|_| member("untrusted").is_none());
         let message =
             message.unwrap_or("cannot read the document; the tool `read` gives the cause");
         Err((code, message.to_owned()))
     }
 
-    /// Returns a `resource_link` item, with a comma before it, for each
-    /// document that a result of `find` or `edit` names.
-    pub(super) fn resource_links(&self, out: &Out) -> String {
-        let mut links = String::new();
+    pub(super) fn resource_links(&self, out: &Out) -> Vec<String> {
         let Out::Members(members) = out else {
-            return links;
+            return Vec::new();
         };
         let json = weavon_data::concat3("{", members, "}");
         let Ok(tape) = rpc::parse(json.as_bytes()) else {
-            return links;
+            return Vec::new();
         };
         let root = tape.root();
         let is_written =
@@ -138,21 +126,23 @@ impl McpServer {
             .filter_map(|path| path.as_str())
             .collect();
         paths.dedup();
-        for path in paths {
-            let root = self.root.as_deref().unwrap_or_default();
+        let root = self.root.as_deref().unwrap_or_default();
+        let in_root = |path| {
             let relative = Path::new(path).strip_prefix(root);
-            let path = relative.ok().and_then(Path::to_str).unwrap_or(path);
-            if leaves_root(path) {
-                continue;
-            }
-            let mut uri = DOCUMENT.to_owned();
-            percent_encode(path, b"/-._~", &mut uri);
-            links.push_str(r#",{"type":"resource_link","uri":""#);
-            links.push_str(&uri);
-            links.push_str(r#"","name":"#);
-            links.push_str(&q(path));
-            links.push('}');
-        }
-        links
+            relative.ok().and_then(Path::to_str).unwrap_or(path)
+        };
+        paths
+            .into_iter()
+            .map(in_root)
+            .filter(|path| !leaves_root(path))
+            .map(|path| {
+                let mut uri = DOCUMENT.to_owned();
+                percent_encode(path, b"/-._~", &mut uri);
+                format!(
+                    r#"{{"type":"resource_link","uri":"{uri}","name":{}}}"#,
+                    q(path)
+                )
+            })
+            .collect()
     }
 }

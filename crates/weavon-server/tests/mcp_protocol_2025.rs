@@ -134,9 +134,7 @@ fn links(result: &Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Checks `value` against the JSON Schema keywords that Weavon uses, and
-/// refuses a different keyword and a member that the schema does not name.
-fn check(schema: &Value, value: &Value) -> Result<(), String> {
+fn check_closed(schema: &Value, value: &Value) -> Result<(), String> {
     let mut any_of = None;
     let mut properties = None;
     for (keyword, rule) in schema.as_object().ok_or("a schema is an object")? {
@@ -157,7 +155,7 @@ fn check(schema: &Value, value: &Value) -> Result<(), String> {
             "properties" => properties = Some(rule),
             "items" => {
                 for item in value.as_array().into_iter().flatten() {
-                    check(rule, item)?;
+                    check_closed(rule, item)?;
                 }
             }
             "required" => {
@@ -176,7 +174,7 @@ fn check(schema: &Value, value: &Value) -> Result<(), String> {
             let rule = properties
                 .get(name)
                 .ok_or(format!("{name} has no schema"))?;
-            check(rule, member).map_err(|error| format!("{name}: {error}"))?;
+            check_closed(rule, member).map_err(|error| format!("{name}: {error}"))?;
         }
     }
     match any_of {
@@ -185,7 +183,7 @@ fn check(schema: &Value, value: &Value) -> Result<(), String> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|f| check(f, value).is_err()) =>
+                .all(|f| check_closed(f, value).is_err()) =>
         {
             Err("no form of anyOf fits".to_owned())
         }
@@ -339,7 +337,11 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
             "{tool} {args}: {result}"
         );
         let root = &result["structuredContent"];
-        assert_eq!(check(schema(tool), root), Ok(()), "{tool} {args}: {root}");
+        assert_eq!(
+            check_closed(schema(tool), root),
+            Ok(()),
+            "{tool} {args}: {root}"
+        );
         let text = result["content"][0]["text"].as_str().unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(text).unwrap(),
@@ -351,13 +353,13 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
             .as_object_mut()
             .unwrap()
             .retain(|key, _| key.starts_with("schema"));
-        assert!(check(schema(tool), &empty).is_err(), "{tool}");
+        assert!(check_closed(schema(tool), &empty).is_err(), "{tool}");
     }
     let mut found = replies[1]["result"]["structuredContent"].clone();
     assert_eq!(found["skipped"], json!(["sub/bad.md"]));
     found["matches"][0]["line"] = json!("3");
     assert_eq!(
-        check(schema("find"), &found),
+        check_closed(schema("find"), &found),
         Err(r#"matches: line: "3" is not of type "integer""#.to_owned())
     );
 }

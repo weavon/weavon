@@ -1,6 +1,3 @@
-//! The output schemas of the listed tools. One table of fields for each
-//! tool gives its `outputSchema`.
-
 pub(super) struct Field {
     name: &'static str,
     shape: Shape,
@@ -11,17 +8,12 @@ enum Shape {
     Integer,
     Boolean,
     Texts,
-    /// An object. With no fields, the schema gives only its type.
     Object(&'static [Field]),
-    /// An array of objects.
     List(&'static [Field]),
 }
 
-/// The root object of a tool.
 pub(super) struct Output {
-    /// The fields that a result always has. A tool with more than one form
-    /// gives one of them.
-    forms: &'static [&'static [Field]],
+    required_any_of: &'static [&'static [Field]],
     optional: &'static [Field],
 }
 
@@ -56,7 +48,7 @@ const REVISION: Field = field(
 const LOCATION: Field = field("location", Shape::Object(&[]));
 
 pub(super) const FIND: Output = Output {
-    forms: &[&[
+    required_any_of: &[&[
         list(
             "matches",
             &[text("path"), integer("line"), text("text"), text("address")],
@@ -67,7 +59,7 @@ pub(super) const FIND: Output = Output {
 };
 
 pub(super) const INSPECT: Output = Output {
-    forms: &[&[
+    required_any_of: &[&[
         text("format"),
         integer("blocks"),
         field("metadata", Shape::Texts),
@@ -89,7 +81,7 @@ pub(super) const INSPECT: Output = Output {
 };
 
 pub(super) const READ: Output = Output {
-    forms: &[&[
+    required_any_of: &[&[
         text("text"),
         integer("tokens"),
         boolean("truncated"),
@@ -102,7 +94,7 @@ pub(super) const READ: Output = Output {
 };
 
 pub(super) const EDIT: Output = Output {
-    forms: &[&[
+    required_any_of: &[&[
         text("old_sha256"),
         text("new_sha256"),
         text("output_path"),
@@ -114,7 +106,7 @@ pub(super) const EDIT: Output = Output {
 };
 
 pub(super) const CHECK: Output = Output {
-    forms: &[&[
+    required_any_of: &[&[
         list(
             "findings",
             &[
@@ -135,13 +127,13 @@ pub(super) const CHECK: Output = Output {
 };
 
 pub(super) const CONVERT: Output = Output {
-    forms: &[&[text("text")], &[text("mime_type"), text("base64")]],
+    required_any_of: &[&[text("text")], &[text("mime_type"), text("base64")]],
     optional: &[],
 };
 
 impl Output {
     pub(super) fn push_json(&self, out: &mut String) {
-        let forms = || self.forms.iter().copied().chain([FAILURE]);
+        let forms = || self.required_any_of.iter().copied().chain([FAILURE]);
         out.push_str(r#"{"type":"object","properties":{"#);
         push_fields(
             out,

@@ -12,7 +12,6 @@ use schema::Output;
 
 mod schema;
 
-/// A tool that `tools/list` gives.
 struct Listed {
     tool: Tool,
     title: &'static str,
@@ -53,7 +52,7 @@ enum InputKind {
 enum Effect {
     ReadOnly,
     AdditiveIdempotent,
-    Destructive,
+    DestructiveIdempotent,
 }
 
 pub(super) enum Out {
@@ -238,7 +237,7 @@ const TOOLS: &[Listed] = &[
                 boolean("dry_run"),
             ],
             schema: "weavon.mcp.edit",
-            effect: Effect::Destructive,
+            effect: Effect::DestructiveIdempotent,
             open_world: false,
             run: McpServer::edit,
         },
@@ -437,10 +436,8 @@ impl Tool {
         let (read_only, destructive) = match self.effect {
             Effect::ReadOnly => (true, false),
             Effect::AdditiveIdempotent => (false, false),
-            Effect::Destructive => (false, true),
+            Effect::DestructiveIdempotent => (false, true),
         };
-        // `edit` refuses an output file that exists and an old hash, so a
-        // second call with the same arguments changes nothing.
         format!(
             r#"{{"title":{},"readOnlyHint":{read_only},"destructiveHint":{destructive},"idempotentHint":true,"openWorldHint":{}}}"#,
             q(title),
@@ -534,7 +531,7 @@ impl Tool {
                 let links = if names_documents && version >= ProtocolVersion::V2025_06_18 {
                     server.resource_links(&out)
                 } else {
-                    String::new()
+                    Vec::new()
                 };
                 success(self.schema, out, &links, version)
             }
@@ -553,7 +550,7 @@ impl Tool {
 /// Returns the result of a tool that succeeds. From `2025-06-18`,
 /// `structuredContent` holds the root object of ADR 0003, and `content`
 /// holds the same object as JSON text and then `links`.
-fn success(schema: &str, out: Out, links: &str, version: ProtocolVersion) -> String {
+fn success(schema: &str, out: Out, links: &[String], version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = match out {
             Out::Blob { bytes, mime_type } => format!(
@@ -619,7 +616,7 @@ pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
         Part::Json(&diagnostic),
         Part::Json("]"),
     ];
-    structured("weavon.diagnostics", error.untrusted, &members, "", true)
+    structured("weavon.diagnostics", error.untrusted, &members, &[], true)
 }
 
 fn meta(untrusted: bool) -> &'static str {
@@ -683,7 +680,7 @@ fn structured(
     schema: &str,
     untrusted: bool,
     members: &[Part<'_>],
-    links: &str,
+    links: &[String],
     is_error: bool,
 ) -> String {
     const CONTENT: &str = r#"{"content":[{"type":"text","text":""#;
@@ -708,13 +705,17 @@ fn structured(
         r#","isError":false}"#
     };
     let meta = meta(untrusted);
-    let content = CONTENT.len() + escaped + CONTENT_END.len() + links.len();
+    let link_bytes: usize = links.iter().map(|link| link.len() + 1).sum();
+    let content = CONTENT.len() + escaped + CONTENT_END.len() + link_bytes;
     let size = meta.len() + content + STRUCTURED.len() + len + end.len();
     let mut out = String::with_capacity(size);
     out.push_str(CONTENT);
     root().for_each(|part| part.write_escaped(&mut out));
     out.push_str(CONTENT_END);
-    out.push_str(links);
+    for link in links {
+        out.push(',');
+        out.push_str(link);
+    }
     out.push_str(STRUCTURED);
     root().for_each(|part| part.write(&mut out));
     out.push_str(meta);
@@ -1338,8 +1339,7 @@ mod tests {
         }
     }
 
-    /// The tokens of the names, the descriptions and the input schemas.
-    const MAX_MODEL_TOKENS: usize = 1000;
+    const MAX_NAME_DESCRIPTION_INPUT_TOKENS: usize = 1000;
     const MAX_TOOLS_LIST_TOKENS: usize = 3300;
 
     #[test]
@@ -1368,7 +1368,10 @@ mod tests {
         }
         let tokens = upper_token_estimate(&result);
         println!("{:<20} {:>6} {tokens:>7} {model:>7}", "all", result.len());
-        assert!(model <= MAX_MODEL_TOKENS, "{model} tokens for a model");
+        assert!(
+            model <= MAX_NAME_DESCRIPTION_INPUT_TOKENS,
+            "{model} tokens for a model"
+        );
         assert!(
             tokens <= MAX_TOOLS_LIST_TOKENS,
             "tools/list has {tokens} tokens"
