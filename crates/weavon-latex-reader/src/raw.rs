@@ -58,7 +58,7 @@ pub struct RawTex {
 
 /// Returns the class of the command `name` (without the backslash).
 pub fn command_class(name: &str) -> CommandClass {
-    if parse::is_block_only(name) || matches!(name, "titleformat" | "write") {
+    if parse::is_block_only(name) || matches!(name, "titleformat" | "write" | "par") {
         CommandClass::Block
     } else if weavon_ast::is_name!(
         name,
@@ -109,6 +109,10 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
                 "parbox" => scan.parbox()?,
                 "write" => scan.write_stream()?,
                 "graphicspath" => scan.graphicspath()?,
+                "par" => {
+                    scan.spaces();
+                    scan.options_with_spaces();
+                }
                 _ if class == CommandClass::Inline => scan.known_arguments(name)?,
                 _ => scan.unknown_arguments()?,
             }
@@ -125,7 +129,8 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
 /// Reads the raw TeX block of commands at the start of `text`, the lines of
 /// a paragraph. The commands are separated by spaces and single line ends.
 /// The block ends at the end of a line, or before text on the line of a
-/// command of class `Block` or `BlockOrInline`. Returns the number of bytes
+/// command of class `Block` or `BlockOrInline` with no command of class
+/// `Unknown` before it on that line. Returns the number of bytes
 /// that the block uses and its text, without white space at the ends.
 pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
     raw_tex_block_until(text, &mut || true)
@@ -143,9 +148,11 @@ pub fn raw_tex_block_until(
     let mut end = 0;
     let mut kept = 0;
     let mut out = Text::default();
-    let mut last_block = false;
+    // The last end where text can follow the block on its line. A command
+    // that needs the end of its line holds back the commands after it.
+    let mut settled = None;
+    let mut needs_line_end = false;
     let mut at_letter = false;
-    let mut complete_line = None;
     loop {
         if !can_read() {
             return None;
@@ -162,9 +169,9 @@ pub fn raw_tex_block_until(
                 text,
                 kind: RawKind::Definition,
             }) => (len, text, true),
-            // After the first command, a control symbol such as `\1` is a
-            // part of the block.
-            None if pos > 0 && command_name(rest).is_none() => {
+            // A control symbol such as `\1` is a part of the block when it
+            // follows a command that needs the end of its line.
+            None if needs_line_end && command_name(rest).is_none() => {
                 let Some(symbol) = rest
                     .chars()
                     .nth(1)
@@ -187,15 +194,21 @@ pub fn raw_tex_block_until(
         out.push_str(&raw);
         kept = out.trim_end_matches([' ', '\t']).len();
         pos += len;
-        last_block = block;
+        needs_line_end |= !block;
+        if !needs_line_end {
+            settled = Some((end, kept));
+        }
         // The gap to the next command: spaces and at most one line end.
         let after = text.get(pos..)?;
         let mut gap = after.len() - after.trim_start_matches([' ', '\t']).len();
         if after.get(gap..)?.starts_with('\n') {
-            complete_line = Some((end, kept));
+            settled = Some((end, kept));
+            needs_line_end = false;
             gap += 1;
             let next = after.get(gap..)?;
             gap += next.len() - next.trim_start_matches([' ', '\t']).len();
+        } else if needs_line_end && gap > 0 {
+            break;
         }
         if !after.get(gap..)?.starts_with('\\') {
             break;
@@ -208,8 +221,8 @@ pub fn raw_tex_block_until(
     }
     out.truncate(kept);
     let line_rest = text.get(end..)?.split('\n').next().unwrap_or("");
-    if !line_rest.trim_matches([' ', '\t']).is_empty() && !last_block {
-        let (end, kept) = complete_line?;
+    if !line_rest.trim_matches([' ', '\t']).is_empty() {
+        let (end, kept) = settled?;
         out.truncate(kept);
         return Some((end, out));
     }
@@ -868,6 +881,17 @@ mod tests {
         assert_eq!(raw_tex_block("\\centering text"), None);
         assert_eq!(raw_tex_block("\\emph{x}"), None);
         assert_eq!(raw_tex_block("\\foo\n{a} d"), Some((4, "\\foo".into())));
+        for (text, block) in [
+            (r"\section{q}\foo b", r"\section{q}"),
+            (r"\section{q} \foo \newpage b", r"\section{q}"),
+            (r"\section{q} \1", r"\section{q}"),
+            (r"\par{x}", r"\par"),
+            (r"\par [x] [y]{z}", r"\par [x] [y]"),
+            (r"\par* [x] [y]{z}", r"\par* [x] [y]"),
+        ] {
+            assert_eq!(raw_tex_block(text), Some((block.len(), block.into())));
+        }
+        assert_eq!(raw_tex_block(r"\foo{x} \newpage"), None);
     }
 
     #[test]

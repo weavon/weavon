@@ -413,7 +413,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let is_block = matches!(
             raw.kind,
             RawKind::Environment { math: false } | RawKind::Command(CommandClass::Block)
-        ) || crate::raw_tex::is_par(&raw.text);
+        );
         if is_block && self.window != Window::Text {
             // The inline text of a link, a span or a note ends at raw TeX
             // that is a block, as at a block tag.

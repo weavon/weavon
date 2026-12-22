@@ -368,7 +368,6 @@ pub(in super::super) struct TexBlocks<'t> {
     last_ends: Option<HashMap<&'t str, usize>>,
     environments: Option<TexText>,
     long_commands_left: usize,
-    no_block_follows: bool,
 }
 
 impl<'t> TexBlocks<'t> {
@@ -378,13 +377,7 @@ impl<'t> TexBlocks<'t> {
             last_ends: None,
             environments: None,
             long_commands_left: MAX_LONG_COMMANDS,
-            no_block_follows: false,
         }
-    }
-
-    pub(in super::super) fn with_no_block_after(mut self) -> Self {
-        self.no_block_follows = true;
-        self
     }
 
     /// Tells whether raw TeX that Pandoc reads as a block in a paragraph
@@ -400,7 +393,7 @@ impl<'t> TexBlocks<'t> {
             return self.environment_starts_at(i, rest);
         }
         if weavon_latex_reader::command_class(name) != CommandClass::Block {
-            return self.no_block_follows && crate::raw_tex::is_par(rest);
+            return false;
         }
         let mut raw = crate::raw_tex::inline_command(rest);
         if raw.is_none()

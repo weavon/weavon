@@ -297,10 +297,6 @@ impl Cold<'_> {
     /// of Pandoc stops there. A paragraph gives 1 for `from`, because the
     /// block parse reads a tag at its start.
     pub(super) fn inline_block_tag(&mut self, text: &str, from: usize) -> Option<usize> {
-        self.find_cut(text, from, TexBlocks::new(text))
-    }
-
-    fn find_cut(&mut self, text: &str, from: usize, mut blocks: TexBlocks<'_>) -> Option<usize> {
         let html = self.ext(Extension::RawHtml)
             && (self.ext(Extension::MarkdownInHtmlBlocks)
                 || self.ext(Extension::MarkdownAttribute));
@@ -328,6 +324,7 @@ impl Cold<'_> {
             at: 0,
         };
         let mut tokens = TokenIndex::default();
+        let mut blocks = TexBlocks::new(text);
         let clock = self.clock();
         // The text of a bracket ends at a block tag of its own, so the first
         // cut counts only when no bracket around it closes.
@@ -406,7 +403,7 @@ impl Cold<'_> {
     /// block can follow it. Pandoc reads the raw TeX blocks there before it
     /// drops the rest of the text, so their `\graphicspath` folders stay.
     pub(crate) fn line_cut(&mut self, text: &str) -> Option<usize> {
-        let end = self.find_cut(text, 0, TexBlocks::new(text).with_no_block_after())?;
+        let end = self.inline_block_tag(text, 0)?;
         self.keep_dropped_graphicspath(text.get(end..)?);
         Some(end)
     }

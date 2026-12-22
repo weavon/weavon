@@ -50,13 +50,6 @@ fn overlay_input<'t>(text: &'t str, can_read: &mut dyn FnMut() -> bool) -> Optio
     Some(input)
 }
 
-/// Tells whether `text` starts with `\par`, which ends inline text where no
-/// block can follow.
-pub(super) fn is_par(text: &str) -> bool {
-    text.strip_prefix("\\par")
-        .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
-}
-
 pub(super) fn parse_command(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
     let input = overlay_input(text, can_read)?;
     let mut raw = weavon_latex_reader::raw_tex_inline(&input)?;
