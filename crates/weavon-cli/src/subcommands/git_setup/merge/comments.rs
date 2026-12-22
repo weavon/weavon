@@ -293,23 +293,19 @@ pub(super) fn settle(
             .partition(|inline| is_start(inline));
         return Settled::Conflict([starts, ends]);
     };
-    let mut markers = Vec::new();
+    let mut markers = vec![Vec::new(); text.len() + 1];
     for (side, old) in [(our_markers, &*ours), (their_markers, &*theirs)] {
-        markers.extend(
-            side.into_iter()
-                .map(|(at, inline)| (new_place(at, &inline, old, text), inline)),
-        );
-    }
-    markers.sort_by_key(|(at, _)| *at);
-    let mut markers = markers.into_iter().peekable();
-    let mut settled = Vec::new();
-    for (at, inline) in text.iter().enumerate() {
-        while let Some((_, marker)) = markers.next_if(|(place, _)| *place <= at) {
-            settled.push(marker);
+        for (at, inline) in side {
+            if let Some(place) = markers.get_mut(new_place(at, &inline, old, text)) {
+                place.push(inline);
+            }
         }
-        settled.push(inline.clone());
     }
-    settled.extend(markers.map(|(_, marker)| marker));
+    let mut settled = Vec::new();
+    for (at, markers) in markers.into_iter().enumerate() {
+        settled.extend(markers);
+        settled.extend(text.get(at).cloned());
+    }
     Settled::Text(settled)
 }
 

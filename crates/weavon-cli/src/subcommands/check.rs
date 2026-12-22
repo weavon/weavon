@@ -532,8 +532,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         loss: conversion.loss,
     };
     let mut names = check_names(checks);
-    names.extend(own_checks);
-    names.sort_unstable();
+    for name in own_checks {
+        names.insert(names.partition_point(|other| *other < name), name);
+    }
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
         evidence::write(path, signing_key, &input, &bytes, &report, &names)?;
     }
