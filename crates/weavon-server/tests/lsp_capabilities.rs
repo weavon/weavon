@@ -310,6 +310,29 @@ fn lsp_capabilities_folding_ranges_of_sections_and_blocks() {
     assert_eq!(folds, expected);
 }
 
+#[test]
+fn lsp_capabilities_line_ends_do_not_change_a_position() {
+    let mut client = client();
+    let html = "<h1 id=\"a\">A</h1>\n\n<p>b\n<em>c\nd</em></p>\n\n<h2>E</h2>\n";
+    let text = SAMPLE.replace("# Three", "#### Three [x](#nope)");
+    for (language, text) in [("markdown", text.as_str()), ("html", html)] {
+        let mut results = Vec::new();
+        for text in [text.to_owned(), text.replace('\n', "\r\n")] {
+            for text in [text.clone(), format!("\u{feff}{text}")] {
+                client.open(URI, language, &text);
+                let mut found = state(&mut client, URI);
+                found[3].take();
+                results.push(found);
+            }
+        }
+        assert_ne!(results[0][0], json!([]), "{language}");
+        let problems = results[0][4].as_array().unwrap();
+        assert_eq!(problems.is_empty(), language == "html", "{problems:?}");
+        assert_eq!(results[0], results[2], "{language}");
+        assert_eq!(results[1], results[3], "{language}, byte order mark");
+    }
+}
+
 /// Decodes semantic tokens into `(type, text)`.
 fn tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, String)> {
     let legend = client.capabilities["semanticTokensProvider"]["legend"]["tokenTypes"].clone();
