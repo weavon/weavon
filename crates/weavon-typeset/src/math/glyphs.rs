@@ -5,7 +5,6 @@ use weavon_font::{GlyphId, MathAssembly, MathPart, MathStretch};
 
 use super::open_type::{Engine, Ink, MathBox};
 
-/// The most parts that one assembled symbol can have.
 const MAX_PARTS: usize = 512;
 
 /// The length that a stretched symbol needs, in em.
@@ -30,7 +29,7 @@ impl Engine<'_> {
             width: f64::from(self.face.advance(glyph)) * unit,
             ascent,
             descent,
-            italics: self
+            italics_correction: self
                 .table
                 .italics_correction(glyph)
                 .map_or(0.0, |value| f64::from(value) * unit),
@@ -38,9 +37,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Lays out `symbol` with the taller or wider forms of the math face. The
-    /// box keeps the position of the ink. Returns `None` when the face does
-    /// not have the symbol.
     pub(super) fn stretched(
         &self,
         symbol: char,
@@ -167,7 +163,7 @@ impl Engine<'_> {
         let mut out = MathBox {
             ascent: f64::NEG_INFINITY,
             descent: f64::NEG_INFINITY,
-            italics: f64::from(assembly.italics_correction()) * unit,
+            italics_correction: f64::from(assembly.italics_correction()) * unit,
             ..MathBox::default()
         };
         let mut parts = Vec::with_capacity(placed.len());

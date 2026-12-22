@@ -24,18 +24,15 @@ pub(super) struct Item {
 
 #[derive(Clone, Debug)]
 pub(super) enum Ink {
-    /// Glyphs of the math face, each with its character.
     Glyphs {
         size: f64,
         glyphs: Vec<(GlyphId, char)>,
     },
-    /// One symbol that the math face builds from parts.
     Assembly {
         size: f64,
         symbol: char,
         parts: Vec<(f64, f64, GlyphId)>,
     },
-    /// Text in the fonts of the body.
     Text {
         size: f64,
         text: String,
@@ -44,7 +41,6 @@ pub(super) enum Ink {
         width: f64,
         height: f64,
     },
-    /// A line from the position of the item.
     Line {
         to: (f64, f64),
         width: f64,
@@ -58,8 +54,7 @@ pub(super) struct MathBox {
     pub(super) ascent: f64,
     pub(super) descent: f64,
     pub(super) items: Vec<Item>,
-    /// The width that the slant of the last glyph adds.
-    pub(super) italics: f64,
+    pub(super) italics_correction: f64,
 }
 
 impl MathBox {
@@ -77,7 +72,6 @@ impl MathBox {
         }
     }
 
-    /// Adds `other` with its origin at (`x`, `y`). The width stays.
     fn place(&mut self, other: Self, x: f64, y: f64) {
         self.ascent = self.ascent.max(other.ascent + y);
         self.descent = self.descent.max(other.descent - y);
@@ -107,7 +101,6 @@ impl MathBox {
         self.ascent + self.descent
     }
 
-    /// The glyph and the size of a box that has only one glyph.
     fn nucleus(&self) -> Option<(GlyphId, f64)> {
         match self.items.as_slice() {
             [
@@ -124,7 +117,6 @@ impl MathBox {
     }
 }
 
-/// A math style of TeX. `level` counts the script levels.
 #[derive(Clone, Copy)]
 struct Style {
     display: bool,
@@ -156,7 +148,6 @@ impl Style {
     }
 }
 
-/// The side of the base on which a mark or a limit lies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Over,
@@ -172,7 +163,6 @@ pub(super) struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// Returns `None` when no face of `fonts` has a `MATH` table.
     pub(super) fn new(fonts: &'a Fonts) -> Option<Self> {
         let face = fonts.math_face()?;
         let table = face.math().ok()??;
@@ -185,8 +175,6 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// Lays out a formula. Returns `None` when the math face does not have a
-    /// necessary symbol.
     pub(super) fn formula(&self, node: &Node, display: bool) -> Option<MathBox> {
         let style = Style {
             display,
@@ -205,7 +193,6 @@ impl<'a> Engine<'a> {
         f64::from(percent.clamp(20, 100)) / 100.0
     }
 
-    /// Converts a value of the `MATH` table to em.
     fn em(&self, value: i16, style: Style) -> f64 {
         f64::from(value) / self.units_per_em * self.size(style)
     }
@@ -257,7 +244,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Lays out a part that a construct can leave out.
     fn optional(&self, node: Option<&Node>, style: Style) -> Option<Option<MathBox>> {
         match node {
             Some(node) => self.node(node, style).map(Some),
@@ -265,7 +251,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Lays out text in the fonts of the body.
     fn body_text(&self, text: &str, style: Style) -> MathBox {
         let size = self.size(style);
         let metrics = FaceMetrics(self.fonts).measure(MathFont::Roman, text, size);
@@ -284,8 +269,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Lays out characters of the math face, or all of them in the fonts of
-    /// the body when the math face does not have one.
     fn word(&self, text: &str, style: Style) -> Option<MathBox> {
         let mut out = MathBox::default();
         let mut run = Vec::new();
@@ -298,7 +281,7 @@ impl<'a> Engine<'a> {
             out.width += part.width;
             out.ascent = out.ascent.max(part.ascent);
             out.descent = out.descent.max(part.descent);
-            out.italics = part.italics;
+            out.italics_correction = part.italics_correction;
             run.push((glyph, source(c)));
         }
         out.items.push(Item {
@@ -309,22 +292,21 @@ impl<'a> Engine<'a> {
         Some(out)
     }
 
-    /// Lays out the first character of `choices` that the math face has. Each
-    /// choice is a character of the face and the character that it stands
-    /// for.
+    /// Each choice is a character of the math face and the character that it
+    /// stands for.
     fn characters(&self, choices: &[(char, char)], style: Style) -> Option<MathBox> {
         let size = self.size(style);
         let found = choices
             .iter()
             .find_map(|&(form, text)| Some(self.glyph(self.face.glyph(form)?, text, size)));
-        found.map(floor).or_else(|| {
+        found.map(from_baseline).or_else(|| {
             let (_, text) = choices.last()?;
             Some(self.body_text(text.encode_utf8(&mut [0; 4]), style))
         })
     }
 
-    /// Lays out an operator. `fence` is the height above and below the axis
-    /// that a fence of the row covers.
+    /// `fence` is the height above and below the axis that a fence of the row
+    /// covers.
     fn operator(&self, operator: &Operator, fence: Option<f64>, style: Style) -> Option<MathBox> {
         let size = self.size(style);
         let symbol = operator.symbol;
@@ -359,7 +341,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Moves a box so that its ink center lies on the axis.
     fn centered(&self, out: MathBox, style: Style) -> MathBox {
         let by = self.axis(style) - (out.ascent - out.descent) / 2.0;
         out.raise(by)
@@ -403,7 +384,7 @@ impl<'a> Engine<'a> {
                 before = Some(class);
             }
             // Only the last glyph keeps the room for its slant.
-            out.italics = part.italics;
+            out.italics_correction = part.italics_correction;
             out.append(part);
         }
         Some(out)
@@ -519,9 +500,8 @@ impl<'a> Engine<'a> {
         Some(out)
     }
 
-    /// The kerning between the base and a script. `corners` are the corner of
-    /// the base and the corner of the script, and `shift` is the distance that
-    /// the script moves up.
+    /// `corners` are the corner of the base and the corner of the script, and
+    /// `shift` is the distance that the script moves up.
     fn kern(
         &self,
         base: &MathBox,
@@ -610,9 +590,9 @@ impl<'a> Engine<'a> {
 
         let large = node_class(base_node) == Some(Class::Large);
         let (sup_x, sub_x) = if large {
-            (base.width, base.width - base.italics)
+            (base.width, base.width - base.italics_correction)
         } else {
-            (base.width + base.italics, base.width)
+            (base.width + base.italics_correction, base.width)
         };
         let sup_x = sup.as_ref().map(|sup| {
             let corners = (MathCorner::TopRight, MathCorner::BottomLeft);
@@ -623,7 +603,7 @@ impl<'a> Engine<'a> {
             sub_x + self.kern(&base, sub, corners, -down)
         });
         let mut out = base;
-        out.italics = 0.0;
+        out.italics_correction = 0.0;
         let mut end = out.width;
         for (script, x, y) in [(sub, sub_x, -down), (sup, sup_x, up)] {
             if let (Some(script), Some(x)) = (script, x) {
@@ -646,7 +626,7 @@ impl<'a> Engine<'a> {
             return None;
         }
         let glyph = self.glyph(self.face.glyph(symbol)?, symbol, self.size(style));
-        (glyph.descent < -0.2 * self.size(style)).then(|| floor(glyph))
+        (glyph.descent < -0.2 * self.size(style)).then(|| from_baseline(glyph))
     }
 
     fn limits(
@@ -687,7 +667,7 @@ impl<'a> Engine<'a> {
             _ => None,
         };
         let mut out = match arrow {
-            Some(arrow) => floor(arrow),
+            Some(arrow) => from_baseline(arrow),
             None => self.node(
                 base,
                 if mark_over.is_some() {
@@ -704,7 +684,7 @@ impl<'a> Engine<'a> {
             out = self.marked(out, mark, Side::Under, style)?;
         }
         let lean = if node_class(base) == Some(Class::Large) {
-            out.italics / 2.0
+            out.italics_correction / 2.0
         } else {
             0.0
         };
@@ -721,7 +701,6 @@ impl<'a> Engine<'a> {
         Some(out)
     }
 
-    /// Draws a mark over or under `base`.
     fn marked(&self, base: MathBox, mark: Mark, side: Side, style: Style) -> Option<MathBox> {
         let c = &self.constants;
         let em = |value: i16| self.em(value, style);
@@ -750,7 +729,8 @@ impl<'a> Engine<'a> {
                     let middle = f64::from(bbox.x_min) + f64::from(bbox.x_max);
                     Some(middle / 2.0 / self.units_per_em * size)
                 };
-                let base_x = attachment(nucleus).unwrap_or_else(|| ink(&base) + base.italics / 2.0);
+                let base_x = attachment(nucleus)
+                    .unwrap_or_else(|| ink(&base) + base.italics_correction / 2.0);
                 let own_x = attachment(own)
                     .or_else(|| center(own))
                     .unwrap_or_else(|| ink(&accent));
@@ -904,7 +884,6 @@ impl<'a> Engine<'a> {
     }
 }
 
-/// The class of a node for the spaces around it. A space has no class.
 fn node_class(node: &Node) -> Option<Class> {
     Some(match node {
         Node::Space(_) => return None,
@@ -938,9 +917,7 @@ fn is_arrow(symbol: char) -> bool {
     )
 }
 
-/// A symbol that floats above the baseline has no negative depth, and a
-/// symbol below the baseline has no negative height.
-fn floor(mut out: MathBox) -> MathBox {
+fn from_baseline(mut out: MathBox) -> MathBox {
     out.ascent = out.ascent.max(0.0);
     out.descent = out.descent.max(0.0);
     out
@@ -965,14 +942,14 @@ fn rule_item(x: f64, y: f64, width: f64, height: f64) -> Item {
     }
 }
 
-/// Centers `script` on `base` at the height `y`. `lean` moves it to the end.
+/// `lean` moves `script` to the end.
 fn stacked(base: MathBox, script: MathBox, lean: f64, y: f64) -> MathBox {
     let middle = base.width / 2.0;
     let start = (middle + lean - script.width / 2.0).min(0.0);
     let end = (middle + lean + script.width / 2.0).max(base.width);
     let mut out = MathBox {
         width: end - start,
-        italics: base.italics,
+        italics_correction: base.italics_correction,
         ..MathBox::default()
     };
     let x = middle + lean - script.width / 2.0 - start;

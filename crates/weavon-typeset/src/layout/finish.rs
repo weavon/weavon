@@ -150,7 +150,7 @@ impl<'d> Layout<'d, '_> {
         counters: &PageCounter,
         family_faces: &[MarginFamily],
     ) -> DisplayList {
-        let (canvas, geom) = self.s.paper(self.canvas, self.page_geom(index));
+        let (canvas, geom) = self.s.margin_axes(self.canvas, self.page_geom(index));
         let mut out = DisplayList::new(canvas);
         let group = self.page_names.group(index);
         let page_rule = self.s.sheet.page.resolve(index, group);

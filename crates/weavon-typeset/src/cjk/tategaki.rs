@@ -1,6 +1,6 @@
-//! Text in vertical lines (tategaki): the direction of each character (UAX
-//! #50), the short numbers that stand upright in one cell (tate-chu-yoko,
-//! JLReq §3.2.5), and the axes of the paper.
+//! Text in vertical lines (tategaki). UAX #50 gives the direction of each
+//! character. A short number stands upright in one cell (tate-chu-yoko,
+//! JLReq §3.2.5).
 
 use std::ops::Range;
 
@@ -10,24 +10,21 @@ mod paper;
 
 pub(crate) use paper::UprightGraphics;
 
+/// The top of a glyph cell above the baseline, in em. It is the vertical
+/// origin that a PDF reader takes for a font without `/DW2`.
+pub(crate) const CELL_TOP: f64 = 0.88;
+
 /// The distance from the baseline of a line to the center line of the glyph
-/// cells, in em. A CJK glyph goes from 0.12 em under the baseline to 0.88 em
-/// above it.
-pub(crate) const CELL_CENTER: f64 = 0.38;
+/// cells, in em.
+pub(crate) const CELL_CENTER: f64 = CELL_TOP - 0.5;
 
-/// The most digits that share one cell.
-const CELL_DIGITS: usize = 2;
+const MAX_CELL_DIGITS: usize = 2;
 
-/// The direction of a character in a vertical line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Orientation {
-    /// Upright.
     Upright,
-    /// Turned by 90 degrees to the right.
     Sideways,
-    /// The vertical form of the font, or else upright.
     FormOrUpright,
-    /// The vertical form of the font, or else turned.
     FormOrSideways,
 }
 
@@ -188,7 +185,6 @@ pub(crate) fn orientation_after(before: Option<char>, c: char) -> Orientation {
     }
 }
 
-/// Returns `true` for a kana that is smaller than its cell.
 pub(crate) fn is_small_kana(c: char) -> bool {
     matches!(
         c,
@@ -200,18 +196,14 @@ pub(crate) fn is_small_kana(c: char) -> bool {
     )
 }
 
-/// Returns `true` when `text` is a number that fits in one cell.
 pub(crate) fn fits_in_a_cell(text: &str) -> bool {
-    (1..=CELL_DIGITS).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+    (1..=MAX_CELL_DIGITS).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The end of the content before a text.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Before {
-    /// The last character that is not a space.
-    pub(crate) last: Option<char>,
-    /// `true` when a space follows it.
-    pub(crate) space: bool,
+    pub(crate) character: Option<char>,
+    pub(crate) space_after: bool,
 }
 
 /// Returns the place of the first number of `text` that gets its own cell. A
@@ -224,10 +216,11 @@ pub(crate) fn digit_cell(text: &str, before: Before) -> Option<Range<usize>> {
         let tail = text.get(start..)?;
         let len = tail.find(|c| !is_digit(c)).unwrap_or(tail.len());
         let inside = text.get(..start)?.chars().next_back();
-        let left = inside.or(before.last);
+        let left = inside.or(before.character);
         let right = tail.get(len..)?.chars().next();
-        let touches = left.is_some() && !(inside.is_none() && before.space) || right.is_some();
-        if len <= CELL_DIGITS && touches && left.into_iter().chain(right).all(is_cjk_side) {
+        let touches =
+            left.is_some() && !(inside.is_none() && before.space_after) || right.is_some();
+        if len <= MAX_CELL_DIGITS && touches && left.into_iter().chain(right).all(is_cjk_side) {
             return Some(start..start + len);
         }
         from = start + len;
@@ -276,8 +269,8 @@ mod tests {
             ("第5th", "", None),
         ] {
             let end = Before {
-                last: before.trim_end().chars().next_back(),
-                space: before.ends_with(' '),
+                character: before.trim_end().chars().next_back(),
+                space_after: before.ends_with(' '),
             };
             let found = digit_cell(text, end).and_then(|range| text.get(range));
             assert_eq!(found, cell, "{before}{text}");

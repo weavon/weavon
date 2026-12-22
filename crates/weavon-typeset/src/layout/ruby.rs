@@ -1,10 +1,9 @@
-//! The boxes of a line that hold a text and do not break: a base with its ruby
-//! annotation, and a number in one cell of a vertical line.
+//! The boxes of a line that hold a text and do not break. A box has a base with
+//! its ruby annotation, or a number in one cell of a vertical line.
 
 use super::super::cjk::tategaki::{self, Before};
 use super::*;
 
-/// The open `<ruby>` element of a text.
 pub(super) struct RubyAccum {
     pub(super) base: String,
     pub(super) annotation: String,
@@ -14,7 +13,6 @@ pub(super) struct RubyAccum {
 }
 
 impl<'d> Layout<'d, '_> {
-    /// Adds the base and the annotation that `acc` has, and clears both.
     pub(super) fn flush_ruby(&mut self, acc: &mut RubyAccum, out: &mut Vec<Piece>) -> Result<()> {
         if acc.base.is_empty() && acc.annotation.is_empty() {
             return Ok(());
@@ -74,15 +72,15 @@ impl<'d> Layout<'d, '_> {
         }
         let mut content = pieces.iter().rev().peekable();
         let space = content.next_if(|piece| matches!(piece, Piece::Space(_)));
-        let last = content.next().and_then(|piece| match piece {
+        let character = content.next().and_then(|piece| match piece {
             Piece::Text(text, _) => text.chars().next_back(),
             Piece::Ruby(ruby) => ruby.base.chars().next_back(),
             Piece::Soft | Piece::Break | Piece::Anchor(_) => None,
             _ => Some(' '),
         });
         let before = Before {
-            last,
-            space: space.is_some(),
+            character,
+            space_after: space.is_some(),
         };
         let cell = tategaki::digit_cell(text, before)?;
         let size = style.font_size();

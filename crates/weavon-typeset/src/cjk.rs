@@ -163,8 +163,6 @@ pub(crate) fn parse_line_break(value: &str) -> Option<LineBreakStrictness> {
     }
 }
 
-/// Parses a CSS `writing-mode` value (`vertical-rl`, `horizontal-tb`), and
-/// returns `true` for vertical lines.
 pub(crate) fn parse_vertical(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "vertical-rl" => Some(true),

@@ -24,7 +24,7 @@ impl<'d> Layout<'d, '_> {
         align: Align,
     ) {
         if let Some(marker) = self.marker.take() {
-            self.mixed_line = self.s.vertical && line.has_upright_text();
+            self.line_has_upright_text = self.s.vertical && line.has_upright_text();
             self.draw_marker(&marker, line_baseline(top, lh, base));
         }
         self.draw_line(line, x, w, top, lh, base, align);
@@ -91,7 +91,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
     ) {
-        self.mixed_line = self.s.vertical && line.has_upright_text();
+        self.line_has_upright_text = self.s.vertical && line.has_upright_text();
         let x = self.shift_x(x);
         let baseline = line_baseline(top, lh, base);
         let align = if line.display() {

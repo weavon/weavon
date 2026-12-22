@@ -38,9 +38,6 @@ fn needs_all_lookups(c: char) -> bool {
 const MAX_SEARCHED_CHARS: usize = 64;
 
 impl Fonts {
-    /// Places the glyphs of the NFC text `norm` with all lookups of the fonts.
-    /// Returns `None` for a text that does not need them, or when the shaper
-    /// cannot read a font.
     pub(super) fn place_complete(
         &self,
         norm: &str,
@@ -87,7 +84,7 @@ impl Fonts {
             mirrored,
         };
         let mut placed = self.placed(norm, &shaped, order)?;
-        placed.complete = true;
+        placed.by_harfrust = true;
         if !placed.substitute {
             let upem = f64::from(data.units_per_em().max(1));
             placed.offset = [glyph.x_offset, glyph.y_offset].map(|units| f64::from(units) / upem);
@@ -95,9 +92,9 @@ impl Fonts {
         Some(placed)
     }
 
-    /// Records the glyphs and returns the glyph runs. A word gets
-    /// `/ActualText` when a glyph does not stand for its own characters, or
-    /// when a glyph is not on the pen, because a reader then sees a gap.
+    /// A word gets `/ActualText` when a glyph does not stand for its own
+    /// characters, or when a glyph is not on the pen, because a reader then sees
+    /// a gap.
     pub(super) fn complete_runs(
         &mut self,
         placed: &[Placed],

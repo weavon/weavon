@@ -1,8 +1,7 @@
 //! The color layers of a glyph (`COLR`) as PDF operators.
 //!
-//! `COLR` and PDF use the same rules for compositing. A layer that needs
-//! more than one group writes its two parts as form XObjects one time, so
-//! the output stays as small as the font.
+//! PDF blend modes and soft masks give each `COLR` composite mode except
+//! `Plus`.
 
 use weavon_font::{
     Affine, Color, ColorStop, CompositeMode, Extend, Fill, GlyphId, PaintOp, PathSink, Point,
@@ -12,35 +11,34 @@ use weavon_font::{
 use super::pictures::push_matrix;
 use super::*;
 
-/// A rectangle in the units of the current transformation: the smallest and
-/// the largest position in each direction.
 type Area = [f64; 4];
 
-/// The area of a glyph without an outer limit, in font units.
 const FONT_AREA: Area = [-32768.0, -32768.0, 32767.0, 32767.0];
 
-/// The largest number of times that a gradient repeats in each direction.
 const MAX_REPEATS: f64 = 64.0;
 
-/// The largest number of stops of a gradient that repeats.
-const MAX_STOPS: usize = 4096;
+const MAX_STOPS_EACH_WAY: usize = 4096;
 
-/// The number of wedges of a gradient around a center.
 const WEDGES: u16 = 180;
 
-/// The paint steps of a glyph as a tree.
+/// A group that a composite mode draws. The second group limits the first one.
+enum Part {
+    All(u32),
+    Inside(u32, u32),
+    Outside(u32, u32),
+}
+
 pub(super) enum Node<'a> {
     Transform(Affine, Vec<Node<'a>>),
     ClipGlyph(GlyphId, Vec<Node<'a>>),
     ClipBox(Area, Vec<Node<'a>>),
     Layer(CompositeMode, Vec<Node<'a>>),
     Fill(&'a Fill),
-    /// A fill with the color of the text.
     TextColor,
 }
 
-/// Returns the steps as a tree. `other` has the steps for a different text
-/// color, so a step that is not equal paints with the text color.
+/// `other` has the steps for a different text color. A step that is not equal
+/// in both paints with the text color.
 pub(super) fn tree<'a>(ops: &'a [PaintOp], other: &[PaintOp]) -> Vec<Node<'a>> {
     let mut open: Vec<(&PaintOp, Vec<Node<'a>>)> = Vec::new();
     let mut nodes = Vec::new();
@@ -76,23 +74,18 @@ pub(super) fn tree<'a>(ops: &'a [PaintOp], other: &[PaintOp]) -> Vec<Node<'a>> {
     nodes
 }
 
-/// The part of a color that a shading shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Channel {
     Color,
     Alpha,
 }
 
-/// The color space of a transparency group, and the kind of mask that the
-/// group can be.
 #[derive(Clone, Copy)]
 enum Space {
     Rgb,
     Gray,
 }
 
-/// Writes the layers of the glyphs of one font. All its streams share one
-/// resource dictionary.
 pub(super) struct Painter<'a> {
     pub(super) file: &'a mut PdfFile,
     data: weavon_font::Face<'a>,
@@ -115,13 +108,11 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Returns the resource name of an XObject.
     pub(super) fn xobject(&mut self, id: u32) -> String {
         self.xobjects.push(id);
         format!("X{}", self.xobjects.len() - 1)
     }
 
-    /// Writes the resource dictionary and returns its object.
     pub(super) fn finish(self) -> Result<u32> {
         let mut body = String::from("<<");
         for (kind, prefix, entries) in [
@@ -143,7 +134,6 @@ impl<'a> Painter<'a> {
         Ok(self.resources)
     }
 
-    /// Writes the layers of a glyph in font units.
     pub(super) fn paint(&mut self, out: &mut String, nodes: &[Node<'_>]) -> Result<()> {
         self.nodes(out, nodes, FONT_AREA)
     }
@@ -197,7 +187,6 @@ impl<'a> Painter<'a> {
             }
             Node::ClipGlyph(glyph, children) => {
                 let mut path = Outline::default();
-                // An outline that the font cannot give shows nothing.
                 if self.data.outline(*glyph, &mut path).is_err() {
                     return Ok(());
                 }
@@ -222,8 +211,6 @@ impl<'a> Painter<'a> {
         Ok(())
     }
 
-    /// Writes `source` on `backdrop` with a mode that is not
-    /// [`CompositeMode::SourceOver`].
     fn composite(
         &mut self,
         out: &mut String,
@@ -239,22 +226,21 @@ impl<'a> Painter<'a> {
             self.group(&content, Space::Rgb, area)
         };
         let (source, backdrop) = (write(source)?, write(backdrop)?);
-        // Each step paints a part, all of it or only inside or outside of the
-        // other part.
-        let steps: &[(u32, Option<(u32, bool)>)] = match mode {
+        let parts: &[Part] = match mode {
             Mode::Clear => &[],
-            Mode::Source => &[(source, None)],
-            Mode::Destination => &[(backdrop, None)],
-            Mode::DestinationOver => &[(source, None), (backdrop, None)],
-            Mode::SourceIn => &[(source, Some((backdrop, true)))],
-            Mode::DestinationIn => &[(backdrop, Some((source, true)))],
-            Mode::SourceOut => &[(source, Some((backdrop, false)))],
-            Mode::DestinationOut => &[(backdrop, Some((source, false)))],
-            Mode::SourceAtop => &[(backdrop, None), (source, Some((backdrop, true)))],
-            Mode::DestinationAtop => &[(source, None), (backdrop, Some((source, true)))],
+            Mode::Source => &[Part::All(source)],
+            Mode::Destination => &[Part::All(backdrop)],
+            Mode::SourceOver => &[Part::All(backdrop), Part::All(source)],
+            Mode::DestinationOver => &[Part::All(source), Part::All(backdrop)],
+            Mode::SourceIn => &[Part::Inside(source, backdrop)],
+            Mode::DestinationIn => &[Part::Inside(backdrop, source)],
+            Mode::SourceOut => &[Part::Outside(source, backdrop)],
+            Mode::DestinationOut => &[Part::Outside(backdrop, source)],
+            Mode::SourceAtop => &[Part::All(backdrop), Part::Inside(source, backdrop)],
+            Mode::DestinationAtop => &[Part::All(source), Part::Inside(backdrop, source)],
             Mode::Xor => &[
-                (source, Some((backdrop, false))),
-                (backdrop, Some((source, false))),
+                Part::Outside(source, backdrop),
+                Part::Outside(backdrop, source),
             ],
             mode => {
                 let blend = format!("/BM /{}", blend_mode(mode));
@@ -266,17 +252,18 @@ impl<'a> Painter<'a> {
                 return Ok(());
             }
         };
-        for &(part, mask) in steps {
-            let mask = mask.map(|(shape, inside)| {
-                let invert = " /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
-                soft_mask("Alpha", shape, if inside { "" } else { invert })
-            });
-            self.push_group(out, part, mask);
+        let invert = " /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+        for part in parts {
+            let (group, mask) = match *part {
+                Part::All(group) => (group, None),
+                Part::Inside(group, shape) => (group, Some(soft_mask("Alpha", shape, ""))),
+                Part::Outside(group, shape) => (group, Some(soft_mask("Alpha", shape, invert))),
+            };
+            self.push_group(out, group, mask);
         }
         Ok(())
     }
 
-    /// Writes an isolated transparency group and returns its object.
     fn group(&mut self, content: &str, space: Space, [x1, y1, x2, y2]: Area) -> Result<u32> {
         let id = self.file.alloc();
         let resources = self.resources;
@@ -298,7 +285,6 @@ impl<'a> Painter<'a> {
         Ok(id)
     }
 
-    /// Draws a group with one entry of the graphics state.
     fn push_group(&mut self, out: &mut String, id: u32, state: Option<String>) {
         out.push_str("q ");
         if let Some(state) = state {
@@ -326,8 +312,7 @@ impl<'a> Painter<'a> {
         push_parts(out, &[&components(color, Channel::Color), "rg "]);
     }
 
-    /// Paints the visible area with a gradient. Transparent colors need a
-    /// second gradient as the mask of the first one.
+    /// Transparent colors need a second gradient as the mask of the first one.
     fn gradient(&mut self, out: &mut String, fill: &Fill, area: Area) -> Result<()> {
         let (Fill::Linear { line, .. } | Fill::Radial { line, .. } | Fill::Sweep { line, .. }) =
             fill
@@ -389,7 +374,7 @@ impl<'a> Painter<'a> {
                     f64::INFINITY
                 };
                 let stops = extended(&line.stops, line.extend, [-reach, reach]);
-                let stops = with_circles(stops, first, growth);
+                let stops = without_negative_radii(stops, first, growth);
                 let (from, to) = ends(&stops);
                 let [x1, y1] = between(start, end, from);
                 let [x2, y2] = between(start, end, to);
@@ -434,8 +419,7 @@ fn soft_mask(kind: &str, group: u32, more: &str) -> String {
     format!("/SMask << /Type /Mask /S /{kind} /G {group} 0 R{more} >>")
 }
 
-/// Returns the name of a mode that mixes the colors. PDF has no sum of two
-/// layers, and `Screen` is the nearest mode.
+/// PDF has no sum of two layers, and `Screen` is the nearest mode.
 fn blend_mode(mode: CompositeMode) -> String {
     match mode {
         CompositeMode::Plus => "Screen".to_owned(),
@@ -443,7 +427,6 @@ fn blend_mode(mode: CompositeMode) -> String {
     }
 }
 
-/// Returns the operands of a color operator.
 fn components(color: Color, channel: Channel) -> String {
     match channel {
         Channel::Alpha => format!("{} ", Real(f64::from(color.alpha))),
@@ -453,7 +436,6 @@ fn components(color: Color, channel: Channel) -> String {
     }
 }
 
-/// Returns the function of the colors between the stops.
 fn ramp(stops: &[ColorStop], channel: Channel) -> String {
     let (mut functions, mut bounds, mut encode) = (String::new(), String::new(), String::new());
     for pair in stops.windows(2) {
@@ -490,8 +472,6 @@ fn ends(stops: &[ColorStop]) -> (f64, f64) {
     (offset(stops.first()), offset(stops.last()))
 }
 
-/// Returns stops that cover the offsets `from` to `to`, with a length that
-/// is not zero.
 fn extended(stops: &[ColorStop], extend: Extend, [from, to]: [f64; 2]) -> Vec<ColorStop> {
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
         return Vec::new();
@@ -506,7 +486,7 @@ fn extended(stops: &[ColorStop], extend: Extend, [from, to]: [f64; 2]) -> Vec<Co
     if extend == Extend::Pad {
         return stops.to_vec();
     }
-    let most = (MAX_STOPS / stops.len()) as f64;
+    let most = (MAX_STOPS_EACH_WAY / stops.len()) as f64;
     let turn = |offset: f64| {
         let turn = (offset - f64::from(first.offset)) / f64::from(length);
         let limit = MAX_REPEATS.min(most);
@@ -533,9 +513,7 @@ fn moved(stop: &ColorStop, offset: f32) -> ColorStop {
     }
 }
 
-/// Returns the stops for which the radius `first + growth * offset` is not
-/// negative.
-fn with_circles(mut stops: Vec<ColorStop>, first: f64, growth: f64) -> Vec<ColorStop> {
+fn without_negative_radii(mut stops: Vec<ColorStop>, first: f64, growth: f64) -> Vec<ColorStop> {
     let zero = (-first / growth) as f32;
     let hidden = |stop: &ColorStop| first + growth * f64::from(stop.offset) < 0.0;
     if !stops.iter().any(hidden) {
@@ -657,7 +635,6 @@ fn span<const N: usize>(values: [f64; N]) -> [f64; 2] {
     ]
 }
 
-/// Returns the common part of two areas, or `None` when it is empty.
 fn common(a: Area, b: Area) -> Option<Area> {
     let area = [
         a[0].max(b[0]),
@@ -702,7 +679,6 @@ fn push_box(out: &mut String, [x1, y1, x2, y2]: Area) {
     );
 }
 
-/// The path of a glyph as PDF operators, and the area that contains it.
 #[derive(Default)]
 struct Outline {
     ops: String,

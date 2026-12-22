@@ -381,8 +381,8 @@ pub struct Face {
     pub used: GlyphSet,
     /// The used glyphs that are pictures. `used` does not have them.
     pub pictures: Pictures,
-    /// `true` when `fsType` does not let a document embed the font. The
-    /// glyphs are then paths on the page.
+    /// `true` when the license of the font or the PDF format does not let a PDF
+    /// embed the font. The glyphs are then paths on the page.
     pub outlined: bool,
     /// `true` when the face has a bold design.
     pub bold: bool,
@@ -430,7 +430,6 @@ impl Face {
         }
     }
 
-    /// Returns the text of a used glyph.
     fn text_of(&self, glyph: GlyphId, codes: Codes) -> Option<&[char]> {
         match codes {
             Codes::Glyphs | Codes::Upright => self.used.get(&glyph).map(Vec::as_slice),
@@ -438,7 +437,6 @@ impl Face {
         }
     }
 
-    /// Returns the glyph that a code of a variant selects.
     fn glyph_of(&self, codes: Codes, code: u16) -> GlyphId {
         match codes {
             Codes::Glyphs | Codes::Upright => GlyphId(code),
@@ -449,8 +447,8 @@ impl Face {
         }
     }
 
-    /// Records the use of `glyph` for `text`. `/ToUnicode` keeps the first
-    /// text of a glyph. Returns `false` when it keeps a different text.
+    /// `/ToUnicode` keeps the first text of a glyph. Returns `false` when it
+    /// keeps a different text.
     fn maps_to(&mut self, glyph: GlyphId, text: &[char]) -> bool {
         match self.used.get(&glyph) {
             Some(first) => text.is_empty() || *first == text,
@@ -510,7 +508,6 @@ pub(crate) struct GlyphRun {
     lead: i32,
     /// The distance above the baseline, in em.
     rise: f64,
-    /// The text, when `/ToUnicode` does not give the text of the cluster.
     text: RunText,
 }
 
@@ -533,9 +530,8 @@ struct Placed {
     substitute: bool,
     /// `true` when an RTL paired bracket was mirrored to its visual glyph.
     mirrored: bool,
-    /// `true` when all lookups of the font placed the glyph.
     #[cfg(feature = "shaper-harfrust")]
-    complete: bool,
+    by_harfrust: bool,
 }
 
 /// The measured box of a text, in em.
@@ -610,9 +606,7 @@ pub struct Fonts {
     /// The faces of each family after the core faces, by normalised
     /// family key, in load order.
     families: Vec<(String, Vec<usize>)>,
-    /// The first face that has the constants of a `MATH` table.
     math: Option<usize>,
-    /// `true` when a face has the value `true` for [`Face::outlined`].
     outlined: bool,
 }
 

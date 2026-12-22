@@ -1,6 +1,6 @@
-//! A font with a `MATH` table for tests: Arimo Regular
-//! and a table with round values. The larger forms of a symbol are other
-//! glyphs of Arimo, so a test can name them.
+//! A font for tests. It is Arimo Regular with a `MATH` table of round values.
+//! The larger forms of a symbol are other glyphs of Arimo, so a test can name
+//! them.
 
 use weavon_data::fonts::arimo_regular;
 use weavon_font::{Face, FontLimits};
@@ -20,7 +20,6 @@ const VALUES: [i16; 51] = [
     180, 90, 70, 190, 95, 75, // overbar and underbar
     120, 240, 100, 60, 128, -256, // radical
 ];
-/// The height of the degree of a radical.
 const DEGREE_PERCENT: u16 = 60;
 
 fn u16s(values: &[u16]) -> Vec<u8> {
@@ -36,7 +35,6 @@ fn record(value: i16) -> [u8; 4] {
     [a, b, 0, 0]
 }
 
-/// The bytes `head`, one offset for each part, `middle`, and the parts.
 fn parted(head: &[u8], parts: &[Vec<u8>], middle: &[u8]) -> Vec<u8> {
     let mut at = len(head) + 2 * u16::try_from(parts.len()).unwrap() + len(middle);
     let mut out = head.to_vec();
@@ -49,11 +47,14 @@ fn parted(head: &[u8], parts: &[Vec<u8>], middle: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One larger form: the character of its glyph and its length.
 type Variant = (char, u16);
-/// One part: the character of its glyph, its connectors, its length, and 1 for
-/// an extender.
-type Part = (char, u16, u16, u16, u16);
+
+struct Part {
+    glyph: char,
+    connectors: [u16; 2],
+    length: u16,
+    extender: bool,
+}
 
 struct Growing {
     symbol: char,
@@ -66,16 +67,36 @@ const VERTICAL: &[Growing] = &[
         symbol: '(',
         variants: &[('(', 1900), ('[', 3000), ('{', 4500)],
         parts: &[
-            ('L', 0, 400, 1409, 0),
-            ('I', 400, 400, 1409, 1),
-            ('F', 400, 0, 1409, 0),
+            Part {
+                glyph: 'L',
+                connectors: [0, 400],
+                length: 1409,
+                extender: false,
+            },
+            Part {
+                glyph: 'I',
+                connectors: [400, 400],
+                length: 1409,
+                extender: true,
+            },
+            Part {
+                glyph: 'F',
+                connectors: [400, 0],
+                length: 1409,
+                extender: false,
+            },
         ],
     },
     // An extender with no length cannot make a taller fence.
     Growing {
         symbol: '|',
         variants: &[('|', 1900)],
-        parts: &[('|', 0, 0, 0, 1)],
+        parts: &[Part {
+            glyph: '|',
+            connectors: [0, 0],
+            length: 0,
+            extender: true,
+        }],
     },
     Growing {
         symbol: '\u{221A}',
@@ -99,8 +120,18 @@ const HORIZONTAL: &[Growing] = &[
         symbol: '\u{2192}',
         variants: &[('\u{2192}', 2048)],
         parts: &[
-            ('\u{2014}', 500, 500, 2048, 1),
-            ('\u{2192}', 500, 0, 2048, 0),
+            Part {
+                glyph: '\u{2014}',
+                connectors: [500, 500],
+                length: 2048,
+                extender: true,
+            },
+            Part {
+                glyph: '\u{2192}',
+                connectors: [500, 0],
+                length: 2048,
+                extender: false,
+            },
         ],
     },
     Growing {
@@ -115,7 +146,6 @@ const HORIZONTAL: &[Growing] = &[
     },
 ];
 
-/// The glyphs of a table and a function that writes one coverage table.
 struct Glyphs<'a>(&'a Face<'a>);
 
 impl Glyphs<'_> {
@@ -123,7 +153,6 @@ impl Glyphs<'_> {
         self.0.glyph(c).unwrap_or_else(|| panic!("{c}")).0
     }
 
-    /// Sorts `entries` by glyph and splits the coverage table from the data.
     fn covered<T>(&self, entries: Vec<(char, T)>) -> (Vec<u8>, Vec<T>) {
         let mut entries: Vec<_> = entries
             .into_iter()
@@ -177,8 +206,16 @@ impl Glyphs<'_> {
         if !growing.parts.is_empty() {
             out.extend(record(0));
             out.extend(u16s(&[u16::try_from(growing.parts.len()).unwrap()]));
-            for &(c, start, end, length, extender) in growing.parts {
-                out.extend(u16s(&[self.id(c), start, end, length, extender]));
+            for part in growing.parts {
+                let [start, end] = part.connectors;
+                let extender = u16::from(part.extender);
+                out.extend(u16s(&[
+                    self.id(part.glyph),
+                    start,
+                    end,
+                    part.length,
+                    extender,
+                ]));
             }
         }
         out
@@ -220,7 +257,6 @@ impl Glyphs<'_> {
     }
 }
 
-/// Arimo Regular with the `MATH` table.
 pub(crate) fn math_font() -> Vec<u8> {
     let font = arimo_regular();
     let face = Face::parse(font, &FontLimits::default()).unwrap();
@@ -246,7 +282,6 @@ pub(crate) fn math_font() -> Vec<u8> {
     with_table(font, *b"MATH", &math)
 }
 
-/// The tables of a font file as tag and byte range.
 pub(crate) fn tables(font: &[u8]) -> Vec<([u8; 4], std::ops::Range<usize>)> {
     let u32_at = |at: usize| {
         let bytes: [u8; 4] = font[at..at + 4].try_into().unwrap();
@@ -262,7 +297,6 @@ pub(crate) fn tables(font: &[u8]) -> Vec<([u8; 4], std::ops::Range<usize>)> {
         .collect()
 }
 
-/// Adds a table to a font file, or replaces it.
 pub(crate) fn with_table(font: &[u8], tag: [u8; 4], data: &[u8]) -> Vec<u8> {
     let mut parts: Vec<([u8; 4], &[u8])> = tables(font)
         .into_iter()

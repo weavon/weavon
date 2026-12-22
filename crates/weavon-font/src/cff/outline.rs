@@ -1,12 +1,11 @@
 //! The outline of one `CFF ` or `CFF2` glyph.
 
 use crate::error::FontError;
-use crate::face::{Face, GlyphId, PathSink, Rect};
+use crate::face::{Face, GlyphId, PathSink, Rect, cubic_controls};
 
 use super::Source;
 use super::charstring::Step;
 
-/// Sends the outline of a glyph to `sink`, in font units.
 pub(crate) fn outline(
     face: &Face<'_>,
     glyph: GlyphId,
@@ -16,7 +15,7 @@ pub(crate) fn outline(
     let fd = source.fd_select.fd(glyph.0, source.fd_count, source.kind)?;
     let font = source.font(vec![source.font_dict(fd)?.local]);
     let mut open = false;
-    for step in font.steps(glyph.0)? {
+    for step in font.outline(glyph.0)? {
         match step.map(to_units) {
             Step::Move((x, y)) => {
                 if std::mem::replace(&mut open, true) {
@@ -41,8 +40,6 @@ fn to_units((x, y): (i64, i64)) -> (f32, f32) {
     (unit(x), unit(y))
 }
 
-/// Returns the box of the ink of a glyph, or `None` for an empty or damaged
-/// glyph.
 pub(crate) fn ink_box(face: &Face<'_>, glyph: GlyphId) -> Option<Rect> {
     let mut bounds = Bounds::default();
     outline(face, glyph, &mut bounds).ok()?;
@@ -58,7 +55,6 @@ pub(crate) fn ink_box(face: &Face<'_>, glyph: GlyphId) -> Option<Rect> {
 
 type Point = (f32, f32);
 
-/// The box around the drawn curves, without the control points outside it.
 #[derive(Default)]
 struct Bounds {
     corners: Option<(Point, Point)>,
@@ -84,16 +80,8 @@ impl PathSink for Bounds {
     }
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let (x0, y0) = self.current;
-        let toward = |from: f32, control: f32| from + (control - from) * 2.0 / 3.0;
-        self.cubic_to(
-            toward(x0, x1),
-            toward(y0, y1),
-            toward(x, x1),
-            toward(y, y1),
-            x,
-            y,
-        );
+        let [(x1, y1), (x2, y2)] = cubic_controls(self.current, (x1, y1), (x, y));
+        self.cubic_to(x1, y1, x2, y2, x, y);
     }
 
     fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
@@ -115,8 +103,8 @@ fn cubic([a, b, c, d]: [f32; 4], t: f32) -> f32 {
     s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
 }
 
-/// Returns the parameters in the curve at which one coordinate turns: the
-/// zeros of the derivative.
+/// Returns the parameters in the curve where the derivative of one coordinate
+/// is zero.
 fn turns([p0, p1, p2, p3]: [f32; 4]) -> [Option<f32>; 2] {
     let (d0, d1, d2) = (p1 - p0, p2 - p1, p3 - p2);
     let (a, b, c) = (d0 - 2.0 * d1 + d2, 2.0 * (d1 - d0), d0);

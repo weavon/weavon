@@ -47,8 +47,7 @@ impl Settings {
         Canvas { mode, ..paper }
     }
 
-    /// Returns the canvas and the page of a horizontal header and footer.
-    pub(crate) fn paper(&self, canvas: Canvas, page: PageGeom) -> (Canvas, PageGeom) {
+    pub(crate) fn margin_axes(&self, canvas: Canvas, page: PageGeom) -> (Canvas, PageGeom) {
         if !self.vertical {
             return (canvas, page);
         }
@@ -65,7 +64,6 @@ impl Rendered {
         first.is_some_and(|page| page.canvas().mode != WritingMode::HorizontalTb)
     }
 
-    /// Moves the sizes and the places of the pages to the axes of the paper.
     pub(crate) fn on_paper(mut self, mode: WritingMode) -> Self {
         let WritingMode::VerticalRl { inline_size } = mode else {
             return self;

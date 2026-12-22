@@ -118,7 +118,6 @@ fn emoji_morx() -> Vec<u8> {
     morx(&[ligature, context])
 }
 
-/// The glyphs of a text, each with the characters that it stands for.
 fn shaped(font: &[u8], text: &str) -> Vec<(u16, String)> {
     let face = FaceData::new(font.to_vec(), &FontLimits::default()).expect("parse");
     let faces = vec![Arc::new(face)];

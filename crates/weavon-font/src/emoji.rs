@@ -18,8 +18,8 @@ fn is_variation_selector(c: char) -> bool {
     matches!(c, '\u{FE00}'..='\u{FE0F}')
 }
 
-/// Returns true for a character that starts or ends an emoji sequence and
-/// has no emoji image of its own: a flag letter or the keycap mark.
+/// Returns true for a flag letter or the keycap mark. These characters start or
+/// end an emoji sequence and have no emoji image of their own.
 pub(crate) fn is_sequence_part(c: char) -> bool {
     matches!(c, '\u{1F1E6}'..='\u{1F1FF}' | '\u{20E3}')
 }
@@ -76,7 +76,6 @@ pub(crate) fn sequence_glyphs(face: &Face<'_>, chars: &[char]) -> Option<Vec<(us
     })
 }
 
-/// Applies the ligatures of `ccmp` and `liga`.
 fn ligate(gsub: &[u8], glyphs: &mut Vec<(usize, u16)>) {
     for feature in [*b"ccmp", *b"liga"] {
         let lookups = otl::feature_lookups(gsub, feature);
@@ -124,10 +123,13 @@ fn substitute(morx: &[u8], glyphs: &mut Vec<(usize, u16)>) -> Option<()> {
     Some(())
 }
 
-/// Applies one subtable. The text stays as it is after a damaged part.
+const CONTEXTUAL: u32 = 1;
+const LIGATURE: u32 = 2;
+const NONCONTEXTUAL: u32 = 4;
+
 fn apply(table: &[u8], kind: u32, glyphs: &mut [u16]) -> Option<()> {
     match kind {
-        1 => {
+        CONTEXTUAL => {
             let lookups = tail(table, offset32_at(table, 16)?)?;
             let mut mark = None;
             run(table, 8, glyphs, |glyphs, at, flags, data| {
@@ -145,7 +147,7 @@ fn apply(table: &[u8], kind: u32, glyphs: &mut [u16]) -> Option<()> {
                 }
             })
         }
-        2 => {
+        LIGATURE => {
             let actions = tail(table, offset32_at(table, 16)?)?;
             let components = tail(table, offset32_at(table, 20)?)?;
             let ligatures = tail(table, offset32_at(table, 24)?)?;
@@ -162,7 +164,7 @@ fn apply(table: &[u8], kind: u32, glyphs: &mut [u16]) -> Option<()> {
                 }
             })
         }
-        4 => {
+        NONCONTEXTUAL => {
             for glyph in glyphs {
                 *glyph = lookup_value(table, *glyph).unwrap_or(*glyph);
             }
@@ -172,8 +174,6 @@ fn apply(table: &[u8], kind: u32, glyphs: &mut [u16]) -> Option<()> {
     }
 }
 
-/// Runs the state machine of a subtable. `step` gets the glyphs, the
-/// position, the flags and the data of each entry.
 fn run(
     table: &[u8],
     entry_size: usize,
@@ -211,7 +211,6 @@ fn run(
     Some(())
 }
 
-/// Replaces the last glyphs of `open` with a ligature.
 fn join(
     actions: &[u8],
     components: &[u8],
@@ -246,7 +245,6 @@ fn join(
     open.extend(made.into_iter().rev());
 }
 
-/// Returns the value of `glyph` in a lookup table of `morx`.
 fn lookup_value(table: &[u8], glyph: u16) -> Option<u16> {
     let units = || {
         Some((

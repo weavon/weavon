@@ -427,7 +427,6 @@ impl DisplayList {
         self.ops.is_empty()
     }
 
-    /// The scale that the last [`DrawOp::ScaleText`] set.
     pub(crate) fn text_scale(&self) -> f64 {
         self.text_scale
     }

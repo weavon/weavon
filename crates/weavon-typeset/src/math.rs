@@ -35,9 +35,7 @@ pub(crate) struct MathList {
 
 #[derive(Debug)]
 enum Items {
-    /// The fonts of the body draw the formula.
     Body(Vec<MathItem>),
-    /// A face with a `MATH` table draws the formula.
     OpenType(Vec<Item>),
 }
 
@@ -707,8 +705,8 @@ pub(crate) fn draw(
     alphabet
 }
 
-/// Draws one piece of a formula of the math face. `at` gives the position in
-/// points of a distance in em from the origin of the piece.
+/// `at` gives the position in points of a distance in em from the origin of the
+/// piece.
 fn draw_item(
     ink: &Ink,
     fonts: &mut Fonts,

@@ -72,7 +72,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             anchor_pages,
             known_page_count,
             used_target_anchors: HashSet::new(),
-            mixed_line: false,
+            line_has_upright_text: false,
             dry_run,
             pending_diagnostics: Vec::new(),
             section_numbers: initial_section_numbers,

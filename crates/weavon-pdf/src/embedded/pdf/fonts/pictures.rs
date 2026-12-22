@@ -10,8 +10,6 @@ use super::super::super::image::{ImageLimit, ImageStore};
 use super::layers::{Painter, tree};
 use super::*;
 
-/// Writes the font of the pictures of `face` from the place `first`, and
-/// returns its object.
 pub(super) fn write_picture_font(
     file: &mut PdfFile,
     face: &Face,
@@ -98,7 +96,6 @@ pub(super) fn write_picture_font(
     Ok(font)
 }
 
-/// Writes the operator that applies a transformation.
 pub(super) fn push_matrix(out: &mut String, matrix: &Affine) {
     for value in [
         matrix.xx, matrix.yx, matrix.xy, matrix.yy, matrix.dx, matrix.dy,

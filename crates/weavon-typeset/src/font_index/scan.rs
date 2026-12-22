@@ -104,7 +104,7 @@ pub(super) fn index_font_file(
     limits: &FontLimits,
     index: &mut FontIndex,
 ) {
-    let Ok(bytes) = context.host().read_font(path, MAX_INDEX_FILE_BYTES) else {
+    let Ok(bytes) = context.host().read_font(path, limits.max_collection_bytes) else {
         return;
     };
     let Ok(collection) = Collection::parse(&bytes, limits) else {

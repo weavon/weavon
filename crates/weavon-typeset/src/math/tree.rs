@@ -2,7 +2,6 @@
 
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens, tokenize_borrowed};
 
-/// The deepest element nesting that the tree keeps.
 const MAX_DEPTH: usize = 96;
 
 pub(super) enum Node {
@@ -26,13 +25,11 @@ pub(super) enum Node {
         body: Box<Node>,
         degree: Option<Box<Node>>,
     },
-    /// Scripts after the base.
     Scripts {
         base: Box<Node>,
         sub: Option<Box<Node>>,
         sup: Option<Box<Node>>,
     },
-    /// Scripts and marks above and below the base.
     Limits {
         base: Box<Node>,
         under: Option<Box<Node>>,
@@ -57,7 +54,6 @@ pub(super) struct Operator {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum OperatorSize {
     Normal,
-    /// As tall as the row.
     Fence,
     /// A height in em.
     Fixed(f64),
@@ -91,8 +87,6 @@ pub(super) struct Cell {
     pub(super) body: Vec<Node>,
 }
 
-/// Reads one `<math>` element. Returns `None` for an element that the layout
-/// does not know.
 pub(super) fn parse(mathml: &str) -> Option<Node> {
     let tokens = tokenize_borrowed(mathml);
     let content = Reader {
@@ -142,7 +136,6 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// Reads to the end tag of the open element.
     fn content(&mut self, depth: usize) -> Option<Content> {
         let mut content = Content::default();
         while let Some(token) = self.tokens.tokens.get(self.next) {
@@ -181,8 +174,6 @@ impl Attributes<'_> {
     }
 }
 
-/// Adds the element `name` to `out`. An element with a wrong number of
-/// children is `None`.
 fn element(
     name: &str,
     attrs: &Attributes<'_>,

@@ -3,15 +3,13 @@
 
 use weavon_font::{PathSink, cubic_controls};
 
-use super::upright::CELL_TOP;
 use super::*;
-use crate::cjk::tategaki::CELL_CENTER;
+use crate::cjk::tategaki::{CELL_CENTER, CELL_TOP};
 use crate::display::{PaintOp, Path, Pen, Point, Segment, Shape, Symbol, Turn};
 
 /// A gap that is wider than this part of an em starts a new word.
 const WORD_GAP: f64 = 0.15;
 
-/// The paths of one word.
 struct Word {
     text: String,
     start: f64,
@@ -20,7 +18,6 @@ struct Word {
 }
 
 impl Fonts {
-    /// Adds a text object to a page.
     pub(crate) fn draw(&mut self, out: &mut DisplayList, text: TextObject) {
         if !self.outlined || !text.runs.iter().any(|run| self.is_outlined(run.font)) {
             out.push(DrawOp::Text(text));
@@ -116,7 +113,6 @@ impl Fonts {
             && (self.face_of(font)).is_some_and(|(_, face)| face.outlined)
     }
 
-    /// Returns the words of the runs as paths, and the end of the last run.
     fn words<'a>(
         &self,
         runs: impl Iterator<Item = &'a TextRun>,
@@ -153,7 +149,6 @@ impl Fonts {
                 if let Some(word) = words.last_mut() {
                     word.text
                         .extend(face.text_of(step.glyph, codes).unwrap_or_default());
-                    // A space ends its word.
                     start = word.text.ends_with(char::is_whitespace);
                     word.end = pen + step.advance;
                     if face.outlined {

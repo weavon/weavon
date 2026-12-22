@@ -15,8 +15,7 @@ const PIXELS_PER_EM: u16 = 128;
 /// The pictures of one face that the text uses, in the order of first use.
 #[derive(Default)]
 pub struct Pictures {
-    /// `true` when the face can have pictures.
-    possible: bool,
+    has_pictures: bool,
     glyphs: Vec<(GlyphId, Vec<char>)>,
     places: HashMap<GlyphId, usize>,
 }
@@ -24,13 +23,13 @@ pub struct Pictures {
 impl Pictures {
     pub(super) fn new(face: &FaceData) -> Self {
         Self {
-            possible: face.face().has_pictures(),
+            has_pictures: face.face().has_pictures(),
             ..Self::default()
         }
     }
 
-    pub(super) fn possible(&self) -> bool {
-        self.possible
+    pub(super) fn has_pictures(&self) -> bool {
+        self.has_pictures
     }
 
     /// Returns each glyph with its text from the place `first`, for one
@@ -39,12 +38,10 @@ impl Pictures {
         self.glyphs.iter().skip(first).take(PICTURES_PER_FONT)
     }
 
-    /// Returns the glyph at a place.
     pub(super) fn glyph(&self, place: usize) -> Option<GlyphId> {
         self.glyphs.get(place).map(|&(glyph, _)| glyph)
     }
 
-    /// Returns the text of a used glyph.
     pub(super) fn text(&self, glyph: GlyphId) -> Option<&[char]> {
         let (_, text) = self.glyphs.get(*self.places.get(&glyph)?)?;
         Some(text)
@@ -64,7 +61,7 @@ impl Pictures {
             return Some((place, first == text));
         }
         // A font of images has no outline, also not for a space.
-        if !(self.possible
+        if !(self.has_pictures
             && (face.is_bitmap_only() || picture(face, glyph, Color::BLACK).is_some()))
         {
             return None;

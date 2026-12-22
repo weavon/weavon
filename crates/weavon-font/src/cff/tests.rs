@@ -80,7 +80,6 @@ impl ttf_parser::OutlineBuilder for Path {
     }
 }
 
-/// Records the same text as the implementation for `ttf-parser`.
 impl PathSink for Path {
     fn move_to(&mut self, x: f32, y: f32) {
         ttf_parser::OutlineBuilder::move_to(self, x, y);

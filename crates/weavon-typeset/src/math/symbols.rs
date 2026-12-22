@@ -7,9 +7,7 @@ use super::tree::{Form, Operator, OperatorSize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Class {
     Ordinary,
-    /// A large operator, for example a sum.
     Large,
-    /// The name of a function, for example `sin`.
     Function,
     Binary,
     Relation,
@@ -101,7 +99,6 @@ pub(super) fn class_of(operator: &Operator) -> Class {
     }
 }
 
-/// How a mark covers its base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mark {
     /// The glyph `symbol`, which stands for the character `text`.
@@ -128,7 +125,6 @@ pub(super) fn mark(symbol: char, under: bool) -> Option<Mark> {
     })
 }
 
-/// Returns the math italic form of a letter.
 pub(super) fn italic(letter: char) -> char {
     let code = u32::from(letter);
     let form = match letter {
@@ -154,11 +150,9 @@ pub(super) fn italic(letter: char) -> char {
 /// fraktur or double-struck letter has a meaning of its own.
 pub(super) fn source(c: char) -> char {
     match u32::from(c) {
-        0x1D400..=0x1D49B
-        | 0x1D56C..=0x1D59F
-        | 0x1D5A0..=0x1D6A3
-        | 0x1D7CE..=0x1D7D7
-        | 0x1D7E2..=0x1D7FF => super::plain_letter(c).unwrap_or(c),
+        0x1D400..=0x1D49B | 0x1D5A0..=0x1D6A3 | 0x1D7CE..=0x1D7D7 | 0x1D7E2..=0x1D7FF => {
+            super::plain_letter(c).unwrap_or(c)
+        }
         _ => c,
     }
 }

@@ -48,7 +48,6 @@ pub(super) fn take_str(cur: &mut &[u8]) -> Option<String> {
 }
 
 impl FontIndex {
-    /// Serializes the index into the compact `WVNFI002` binary format.
     pub(crate) fn serialize(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.faces.len() * 96 + 256);
         out.extend_from_slice(CACHE_MAGIC);
@@ -94,8 +93,6 @@ impl FontIndex {
         out
     }
 
-    /// Deserializes a `WVNFI002` cache buffer, returning `None` if corrupt or
-    /// truncated.
     pub(crate) fn deserialize(bytes: &[u8]) -> Option<Self> {
         if bytes.get(..8)? != CACHE_MAGIC {
             return None;

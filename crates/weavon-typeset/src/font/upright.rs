@@ -2,12 +2,8 @@
 //! upright, and a Latin word lies on its side.
 
 use super::*;
-use crate::cjk::tategaki::{CELL_CENTER, Orientation, is_small_kana, orientation_after};
+use crate::cjk::tategaki::{CELL_CENTER, CELL_TOP, Orientation, is_small_kana, orientation_after};
 use crate::display::{Point, Turn};
-
-/// The top of a glyph cell above the baseline, in em. It is the vertical
-/// origin that a PDF reader takes for a font without `/DW2`.
-pub(super) const CELL_TOP: f64 = 0.88;
 
 /// The distance that a small kana moves to the right and up when the font has
 /// no vertical form of it, in em.
@@ -22,12 +18,10 @@ const SHORT_TEXT: f64 = 8.0;
 /// One glyph of a run on the inline axis, in points.
 pub(super) struct Step {
     pub(super) glyph: GlyphId,
-    /// The distance that the run adds before the glyph.
     pub(super) gap: f64,
     pub(super) advance: f64,
 }
 
-/// A glyph that stands upright.
 struct Upright {
     font: FontId,
     glyph: u16,
@@ -36,7 +30,6 @@ struct Upright {
     shift: [f64; 2],
 }
 
-/// The runs of a turned line.
 #[derive(Default)]
 struct Line {
     runs: Vec<TextRun>,
@@ -45,7 +38,6 @@ struct Line {
 }
 
 impl Line {
-    /// Adds a run of one glyph that starts at `at`.
     fn push(&mut self, run: TextRun, at: Point, advance: f64, scale: f64) {
         let spacing = run.letter_spacing.unwrap_or(0.0) * scale;
         if let (Some(cursor), Some(last)) = (self.cursor, self.runs.last_mut())
@@ -183,7 +175,6 @@ impl Fonts {
         }
     }
 
-    /// Adds the space of [`Fonts::cell_space`] after each short sideways text.
     fn in_order(&mut self, runs: Vec<TextRun>, scale: f64) -> Vec<TextRun> {
         let mut ordered = Vec::with_capacity(runs.len());
         let mut runs = runs.into_iter().peekable();

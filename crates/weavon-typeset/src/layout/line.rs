@@ -128,7 +128,6 @@ pub(crate) struct Typeset {
     pub(super) fonts: Fonts,
     pub(super) styles: Vec<RunStyle>,
     pub(super) index: Vec<([u64; 23], StyleId)>,
-    /// `true` when the lines are vertical.
     pub(crate) vertical: bool,
 }
 
@@ -234,9 +233,6 @@ impl Checkbox {
     }
 }
 
-/// A text that a line does not break: the base of an East Asian ruby annotation
-/// (`<ruby>base<rt>annotation</rt></ruby>`), or a number in one cell of a
-/// vertical line, which has no annotation.
 #[derive(Clone, Debug)]
 pub(crate) struct RubyPiece {
     pub(crate) base: String,
@@ -254,7 +250,6 @@ pub(crate) struct RubyPiece {
     pub(crate) left_overhang: f64,
     /// JLReq §3.3.3 overhang into following kana/punctuation (points, `<= 0.5 * ruby_size`).
     pub(crate) right_overhang: f64,
-    /// `true` when the base stands upright in one cell of a vertical line.
     pub(crate) cell: bool,
 }
 
@@ -557,8 +552,6 @@ impl Line {
         self.segs.push(seg);
     }
 
-    /// Returns `true` when a character of the line stands upright in a
-    /// vertical line.
     pub(super) fn has_upright_text(&self) -> bool {
         (self.segs.iter())
             .flat_map(|seg| seg.text.chars())

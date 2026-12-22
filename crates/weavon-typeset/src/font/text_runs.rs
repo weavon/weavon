@@ -124,7 +124,7 @@ impl Fonts {
             }
         }
         #[cfg(feature = "shaper-harfrust")]
-        if placed.iter().any(|glyph| glyph.complete) {
+        if placed.iter().any(|glyph| glyph.by_harfrust) {
             return self.complete_runs(&placed, &norm, font, dir);
         }
         let mut runs: Vec<GlyphRun> = Vec::new();
@@ -195,13 +195,10 @@ impl Fonts {
         Some((self.variant(glyph.face, font), glyph.glyph, mapped))
     }
 
-    /// The face that lays out formulas with its `MATH` table.
     pub(crate) fn math_face(&self) -> Option<weavon_font::Face<'_>> {
         Some(self.faces.get(self.math?)?.data.face())
     }
 
-    /// Makes a text object of glyphs of the math face, each with the
-    /// character that it stands for.
     pub(crate) fn math_object(
         &mut self,
         glyphs: &[(GlyphId, char)],
@@ -485,7 +482,6 @@ impl Fonts {
     }
 }
 
-/// Adds a glyph to the last run, or starts a run.
 pub(super) fn push_glyph(
     runs: &mut Vec<GlyphRun>,
     glyph: &Placed,

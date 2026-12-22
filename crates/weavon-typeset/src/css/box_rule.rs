@@ -23,7 +23,6 @@ pub struct Rule {
     pub(crate) text_spacing_trim: Option<TextSpacingTrim>,
     pub(crate) line_break: Option<LineBreakStrictness>,
     pub(crate) word_break: Option<WordBreak>,
-    /// `true` for the `writing-mode` value `vertical-rl`.
     pub(crate) vertical: Option<bool>,
     pub(crate) text_indent: Option<Size>,
     pub(crate) text_emphasis: Option<Option<EmphasisStyle>>,

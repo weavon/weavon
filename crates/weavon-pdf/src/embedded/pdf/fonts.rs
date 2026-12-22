@@ -354,7 +354,6 @@ pub(super) fn embed_face(
     })
 }
 
-/// Returns the PostScript name of a font as a PDF name.
 fn base_name(face: &FaceData) -> String {
     let name: String = face
         .postscript_name()

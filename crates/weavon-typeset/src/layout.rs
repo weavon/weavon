@@ -782,9 +782,7 @@ struct Layout<'d, 'c> {
     known_page_count: usize,
     /// Anchor IDs queried by `target-counter(attr(href), page)` during this pass.
     used_target_anchors: HashSet<String>,
-    /// `true` when the line that the layout draws is vertical and has upright
-    /// characters.
-    mixed_line: bool,
+    line_has_upright_text: bool,
     /// True on the initial discovery pass of multi-pass `target-counter` layout.
     dry_run: bool,
     /// Only the final pass reports these diagnostics and their source nodes.

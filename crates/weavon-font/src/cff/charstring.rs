@@ -102,8 +102,7 @@ pub(super) enum Width {
 }
 
 impl<'a> Font<'a> {
-    /// Returns the outline of glyph `gid`.
-    pub(super) fn steps(&self, gid: u16) -> Result<Vec<Step<(i64, i64)>>, FontError> {
+    pub(super) fn outline(&self, gid: u16) -> Result<Vec<Step<(i64, i64)>>, FontError> {
         Ok(self.run(gid, Width::Keep)?.drawn)
     }
 
@@ -192,7 +191,6 @@ enum Seg {
     Curve([i32; 6]),
 }
 
-/// One step of an outline with its points in font units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Step<P> {
     Move(P),

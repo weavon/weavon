@@ -3,8 +3,6 @@ use super::super::font::FontId;
 use super::*;
 
 impl<'d> Layout<'d, '_> {
-    /// Draws a text object. The page gets the marked content of `mark` also
-    /// when there is no object.
     fn show_object(&mut self, mark: Mark, object: Option<TextObject>) {
         let index = self.page;
         let Some(page) = self.pages.get_mut(index) else {
@@ -14,13 +12,15 @@ impl<'d> Layout<'d, '_> {
         if let Some(mut object) = object {
             if self.s.vertical {
                 let scale = page.fg.text_scale();
-                object = self.ts.fonts.turned(object, scale, self.mixed_line);
+                object = self
+                    .ts
+                    .fonts
+                    .turned(object, scale, self.line_has_upright_text);
             }
             self.ts.fonts.draw(&mut page.fg, object);
         }
     }
 
-    /// Draws a short number in one cell of a vertical line.
     pub(super) fn show_cell(
         &mut self,
         mark: Mark,

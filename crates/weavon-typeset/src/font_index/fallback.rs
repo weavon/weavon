@@ -48,8 +48,6 @@ pub(crate) fn face_covers_cluster(face: &Face<'_>, cluster: &str) -> bool {
     any
 }
 
-/// Returns `true` when `face` shows `cluster` in the form that U+FE0F asks
-/// for.
 pub(super) fn shows_cluster(face: &Face<'_>, cluster: &str) -> bool {
     face_covers_cluster(face, cluster) && (!cluster.contains('\u{FE0F}') || face.has_pictures())
 }

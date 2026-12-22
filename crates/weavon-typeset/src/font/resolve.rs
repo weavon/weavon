@@ -140,13 +140,10 @@ impl Fonts {
         self.variant_of(face, bold, italic, Codes::Glyphs)
     }
 
-    /// Returns the font resource of the pictures from the place `first`.
-    /// A picture has no synthetic style.
     pub(super) fn picture_variant(&mut self, face: usize, first: usize) -> usize {
         self.variant_of(face, false, false, Codes::Pictures(first))
     }
 
-    /// Returns the font resource of a face for upright glyphs.
     pub(super) fn upright_variant(&mut self, face: usize, bold: bool) -> usize {
         self.variant_of(face, bold, false, Codes::Upright)
     }
@@ -254,8 +251,6 @@ impl Fonts {
         (placed, shaped.missing_chars, norm)
     }
 
-    /// Returns the place of a glyph that a shaper gave for the text `norm`.
-    /// A missing glyph becomes a question mark.
     pub(super) fn placed(
         &self,
         norm: &str,
@@ -278,7 +273,7 @@ impl Fonts {
             substitute: false,
             mirrored: glyph.mirrored,
             #[cfg(feature = "shaper-harfrust")]
-            complete: false,
+            by_harfrust: false,
         };
         let data = face_entry.data.face();
         let upem = f64::from(data.units_per_em().max(1));
@@ -501,7 +496,7 @@ impl Fonts {
         let face_entry = self
             .faces
             .get_mut(face_idx)
-            .filter(|face| face.scale == 1.0 && !face.pictures.possible())?;
+            .filter(|face| face.scale == 1.0 && !face.pictures.has_pictures())?;
         match face_entry.used.get(&GlyphId(gid)) {
             Some(first) if first.len() != 1 || first.copy_at(0) != c => return None,
             Some(_) => {}

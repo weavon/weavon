@@ -20,13 +20,11 @@ fn fonts_with(font: Vec<u8>) -> Fonts {
     Fonts::with_extras(vec![(Role::Fallback, Arc::new(face))]).unwrap()
 }
 
-/// A laid-out formula with its lengths in font units.
 struct Formula {
     fonts: Fonts,
     list: MathList,
 }
 
-/// One glyph: the character of its glyph, its text and its position.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placed {
     shape: char,
@@ -55,7 +53,6 @@ impl Formula {
         f64::from(face.advance(face.glyph(c).unwrap()))
     }
 
-    /// The top and the bottom of the ink of a glyph.
     fn ink(&self, c: char) -> (f64, f64) {
         let face = self.fonts.math_face().unwrap();
         let ink = face.ink_box(face.glyph(c).unwrap()).unwrap();
@@ -104,7 +101,6 @@ impl Formula {
         placed
     }
 
-    /// The only glyph with the text `text`.
     fn glyph(&self, text: char) -> Placed {
         let found: Vec<_> = self.placed();
         let mut found = found.into_iter().filter(|glyph| glyph.text == text);
@@ -113,7 +109,6 @@ impl Formula {
         first
     }
 
-    /// The rules as x, y, width and height.
     fn rules(&self) -> Vec<[f64; 4]> {
         let of_rule = |item: &Item| match item.ink {
             Ink::Rule { width, height } => Some([item.x, item.y, width, height].map(|v| v * EM)),
@@ -498,6 +493,7 @@ fn letters_of_an_italic_alphabet_extract_as_plain_letters() {
         ('\u{1D7CF}', '1'),
         ('\u{211D}', '\u{211D}'),
         ('\u{1D55C}', '\u{1D55C}'),
+        ('\u{1D56C}', '\u{1D56C}'),
     ] {
         assert_eq!(symbols::source(styled), plain);
     }

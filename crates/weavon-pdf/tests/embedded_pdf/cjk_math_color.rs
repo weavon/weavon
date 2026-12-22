@@ -6,8 +6,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::*;
 use weavon_ast::MathType;
 
-/// Returns the text that Poppler `pdftotext` gives, or `None` when that
-/// program is not installed.
 fn poppler_text(pdf: &[u8]) -> Option<String> {
     let run = |args: &[&std::ffi::OsStr]| {
         std::process::Command::new("pdftotext")
@@ -61,7 +59,6 @@ fn a_reader_extracts_each_math_symbol_that_paths_draw() {
 #[path = "../../../weavon-typeset/src/math/fixture.rs"]
 mod math_fixture;
 
-/// Writes display formulas with the font `font` as `pdf-font`.
 fn formulas_with_font(font: Vec<u8>, formulas: &[&str]) -> (Vec<u8>, Context) {
     let mut context = context_with_files(&[("/fonts/math", font)]);
     let blocks = formulas
@@ -77,7 +74,6 @@ fn formulas_with_font(font: Vec<u8>, formulas: &[&str]) -> (Vec<u8>, Context) {
     (pdf, context)
 }
 
-/// Checks the structure, the diagnostics and the two compliance profiles.
 fn check_formulas(pdf: &[u8], context: &Context) {
     check_structure(pdf);
     assert_eq!(codes(context), Vec::<String>::new());
@@ -120,7 +116,6 @@ fn embedded_math_of_a_math_table_extracts_each_symbol_one_time() {
     }
 }
 
-/// An installed OpenType math font with CFF outlines, or `None`.
 fn installed_math_font() -> Option<Vec<u8>> {
     [
         "/System/Library/Fonts/Supplemental/STIXTwoMath.otf",
@@ -158,7 +153,6 @@ use math_fixture::{tables, with_table};
 use weavon_data::fonts::arimo_regular;
 use weavon_font::{Face, FontLimits};
 
-/// Writes one paragraph with `font` as the main font.
 fn text_with_font(font: Vec<u8>, text: &str) -> (Vec<u8>, Context) {
     let mut context = context_with_files(&[("/fonts/main", font)]);
     let meta = [("mainfont", meta_text("/fonts/main"))];
@@ -171,7 +165,6 @@ fn text_with_font(font: Vec<u8>, text: &str) -> (Vec<u8>, Context) {
     (pdf, context)
 }
 
-/// Checks the text that Weavon and Poppler extract, without the page number.
 fn check_text(pdf: &[u8], expected: &str) {
     assert_eq!(extracted_text(pdf), expected);
     if let Some(text) = poppler_text(pdf) {
@@ -190,7 +183,6 @@ mod emoji_and_cid_charset {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
 
-    /// The glyph of a character in Arimo Regular.
     fn arimo_glyph(c: char) -> u16 {
         let face = Face::parse(arimo_regular(), &FontLimits::default()).unwrap();
         face.glyph(c).unwrap().0
@@ -282,7 +274,6 @@ mod emoji_and_cid_charset {
         font
     }
 
-    /// Returns the content of the glyphs of the `Type3` fonts.
     fn picture_programs(pdf: &[u8]) -> Vec<String> {
         let mut programs = Vec::new();
         for stream in raw_streams(pdf) {
@@ -367,7 +358,6 @@ mod emoji_and_cid_charset {
     }
 }
 
-/// Copies a font and sets `fsType`.
 fn with_rights(font: &[u8], fs_type: u16) -> Vec<u8> {
     let mut font = font.to_vec();
     let at = tables(&font)
@@ -503,13 +493,11 @@ mod vertical_and_ruby {
     use super::*;
 
     const CJK: &[u8] = include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-cjk.otf");
-    /// The size of the body text and of its annotations.
     const SIZE: f64 = 11.0;
     const RUBY_SIZE: f64 = 0.42 * SIZE;
     const UPRIGHT: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
     const TURNED: [f64; 4] = [0.0, -1.0, 1.0, 0.0];
 
-    /// A text on the page.
     #[derive(Debug)]
     struct Shown {
         text: String,
@@ -538,8 +526,6 @@ mod vertical_and_ruby {
         pdf
     }
 
-    /// Returns the texts of the first page that have a text matrix, without
-    /// the spaces.
     fn shown(pdf: &[u8]) -> Vec<Shown> {
         let mut shown = shown_with_spaces(pdf);
         shown.retain(|shown| shown.text != " ");
@@ -735,7 +721,6 @@ mod vertical_and_ruby {
         face.glyph(c).unwrap().0
     }
 
-    /// The CJK font with a `vert` feature that gives `to` for `from`.
     fn with_vertical_form(from: char, to: char) -> Vec<u8> {
         let [from, to] = [from, to].map(glyph_of);
         with_feature(*b"GSUB", b"vert", &[2, 8, 1, to, 1, 1, from])
