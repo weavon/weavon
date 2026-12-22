@@ -5,6 +5,7 @@ pub(crate) mod preflight;
 #[cfg(feature = "pdf-edit")]
 pub(super) use evidence::current_time;
 
+mod citations;
 mod evidence;
 #[cfg(feature = "pdf-edit")]
 mod pdf_file;
@@ -20,6 +21,7 @@ pub(super) mod x509;
 
 use std::borrow::Cow;
 
+use self::citations::CitationCheck;
 use self::pdf_file::PdfChecks;
 use crate::CliResult;
 use weavon::ast::json::JsonWriter;
@@ -38,7 +40,7 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust pdfx facturx format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust pdfx facturx citations source format diagnostics fail-on sandbox data-dir variable metadata help";
 
 pub(super) const OPTIONS: &str = "\
 \x20 --signatures               Check each signature of a PDF file, its certificate,
@@ -48,6 +50,9 @@ pub(super) const OPTIONS: &str = "\
   --pdfx[=PROFILE]           Check a PDF file against PDF/X. PROFILE is x-1a, x-3,
                              x-4 or x-6 (default: the profile in the file)
   --facturx                  Check the Factur-X or ZUGFeRD invoice of a PDF file
+  --citations                Check the citation keys and the cross-references
+  --source [KEY=]FILE        With --citations, check the quotes of the citation KEY
+                             against FILE (default KEY: the file name)
 ";
 
 const LINT: u8 = 1;
@@ -290,6 +295,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut fail_on_set = false;
     let mut checks = None;
     let mut pdf_checks = PdfChecks::default();
+    let mut citations = CitationCheck::default();
     let mut preflight = false;
     let mut overlay = None;
     let mut input = None;
@@ -338,7 +344,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     push_value(&mut settings, name, args.text(name, value)?);
                 },
                 _ => {
-                    if !pdf_checks.option(&mut args, name, value)? {
+                    if !pdf_checks.option(&mut args, name, value)?
+                        && !citations.option(&mut args, name, value)?
+                    {
                         return Err(args.unknown(name));
                     }
                 },
@@ -352,7 +360,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
-    let own_checks = pdf_checks.names()?;
+    let own_checks = [pdf_checks.names()?, citations.names()?].concat();
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
         return Err(crate::opt_err(
             "--overlay and --contact-sheet need --preflight.",
@@ -431,7 +439,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let snapshot = (bundle.is_some() || shared_stdin)
         .then(|| evidence::snapshot(&input))
         .transpose()?;
-    let (mut diagnostics, mut sources) = if checks & LINT != 0 {
+    let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
         lint::findings(
             Lint::of_check(settings.from.clone(), input.clone(), settings.sandbox),
             snapshot.as_deref(),
@@ -443,6 +451,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         settings.native.loss_report = Some(format);
     }
     let from_format = settings.from.clone();
+    let sandbox = settings.sandbox;
+    if citations.wanted {
+        citations.keep_findings(checks & LINT != 0, &mut diagnostics);
+    }
     let conversion = if converts {
         convert(settings, input.clone(), snapshot.clone())?
     } else {
@@ -480,6 +492,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if !own_checks.is_empty() {
         let bytes = read()?;
         pdf_checks.run(&bytes, &mut details, &mut diagnostics)?;
+        let from = from_format.as_deref();
+        details.extend(citations.run(&bytes, &input, from, sandbox, &mut diagnostics)?);
     }
     let has_findings = checks & !AUDIT != 0 || !own_checks.is_empty();
     let report = Report {
