@@ -12,7 +12,7 @@ use super::*;
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     fn code_runs(&mut self, attr: &Attr, code: &str) -> Result<String> {
         let base = Style {
-            code: true,
+            code_font: Some(self.code_font()),
             ..Style::default()
         };
         let options = self.state.options;

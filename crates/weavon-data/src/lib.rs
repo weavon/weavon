@@ -566,6 +566,22 @@ mod tests {
     }
 
     #[test]
+    fn data_file_finds_the_sample_lua_scripts() {
+        for (name, functions) in [
+            ("init.lua", &["function trace("] as &[&str]),
+            ("creole.lua", &["function Reader(", "function Writer("]),
+        ] {
+            let script = data_file(name)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default();
+            assert!(script.contains("-- SPDX-License-Identifier: MIT\n"));
+            for function in functions {
+                assert!(script.contains(function), "{name}: {function}");
+            }
+        }
+    }
+
+    #[test]
     fn html_template_starts_as_pandoc_prints_it() {
         let text = default_template("html").unwrap_or_default();
         assert!(text.starts_with("<!DOCTYPE html>"));

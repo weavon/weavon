@@ -20,7 +20,8 @@ impl Reference {
             &weavon_data::i64_str(height),
             "\" cy=\"",
             &weavon_data::i64_str(width),
-            "\" /></p:presentation>",
+            "\" />",
+            weavon_data::cold::get(weavon_data::cold::PPTX_PRESENTATION_END),
         ]);
         let main = PartXml::parse(&main, &XmlBudget::for_document(context))
             .map_err(|error| Error::App(error.format_pandoc()))?;
@@ -54,7 +55,7 @@ impl Reference {
             notes_master: String::new(),
             imported: false,
             notes_master_used: false,
-            table_style: DEFAULT_TABLE_STYLE.to_owned(),
+            table_style: "{B7A1D3C4-52E6-4F0B-9C8D-3A6E1F2D4B70}".to_owned(),
             entry_order: HashMap::new(),
             image_defaults: Vec::new(),
             entry_defaults: Vec::new(),
@@ -74,19 +75,19 @@ impl Reference {
             &Layout::ALL,
             "slideLayout",
         );
-        for (kind, name, root, attributes) in [
+        for (kind, name, root, rest) in [
             (
                 "presProps",
                 "presentationml.presProps",
                 "p:presentationPr",
-                "",
+                " />",
             ),
-            ("viewProps", "presentationml.viewProps", "p:viewPr", ""),
+            ("viewProps", "presentationml.viewProps", "p:viewPr", " />"),
             (
                 "tableStyles",
                 "presentationml.tableStyles",
                 "a:tblStyleLst",
-                r#" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}""#,
+                weavon_data::cold::get(weavon_data::cold::PPTX_TABLE_STYLES),
             ),
         ] {
             let file = weavon_data::concat2(kind, ".xml");
@@ -99,7 +100,7 @@ impl Reference {
             reference.add_xml(
                 weavon_data::concat2("ppt/", &file),
                 name,
-                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, attributes, " />"]),
+                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, rest]),
             );
         }
         Ok(reference)

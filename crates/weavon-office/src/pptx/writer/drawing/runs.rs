@@ -47,7 +47,7 @@ pub(super) struct Style {
     pub(super) underline: bool,
     pub(super) strike: bool,
     pub(super) caps: bool,
-    pub(super) code: bool,
+    pub(super) code_font: Option<&'static str>,
     pub(super) color: Option<weavon_highlight::Color>,
     pub(super) baseline: i32,
     pub(super) size: u32,
@@ -61,6 +61,15 @@ enum Run<'a> {
 }
 
 impl<'c> Builder<'_, '_, 'c> {
+    /// Pandoc writes `Courier`, which is not a font of Windows.
+    pub(super) fn code_font(&self) -> &'static str {
+        if self.reference.imported {
+            "Courier"
+        } else {
+            "Courier New"
+        }
+    }
+
     pub(super) fn runs(
         &mut self,
         inlines: &'c [Inline],
@@ -104,7 +113,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         }
                         Inline::Code(b) => {
                             let (_, text) = &**b;
-                            style.code = true;
+                            style.code_font = Some(self.code_font());
                             push_text(&mut xml, &mut run, &mut previous, text, style);
                             continue;
                         }
@@ -327,7 +336,7 @@ pub(super) fn make_run(text: &str, style: Style) -> String {
     if style.size != 0 {
         weavon_data::push_wrap_u64(&mut xml, " sz=\"", u64::from(style.size), "\"");
     }
-    if style.compact && style.color.is_none() && !style.code && style.link.is_none() {
+    if style.compact && style.color.is_none() && style.code_font.is_none() && style.link.is_none() {
         xml.push_str(" /><a:t>");
         escape_content(text, &mut xml);
         xml.push_str("</a:t></a:r>");
@@ -340,8 +349,8 @@ pub(super) fn make_run(text: &str, style: Style) -> String {
         weavon_data::push_rgb_hex(&mut xml, r, g, b, true);
         xml.push_str("\" /></a:solidFill>");
     }
-    if style.code {
-        xml.push_str(r#"<a:latin typeface="Courier" />"#);
+    if let Some(font) = style.code_font {
+        weavon_data::push3(&mut xml, "<a:latin typeface=\"", font, "\" />");
     }
     if let Some((id, slide)) = style.link {
         let action = if slide {

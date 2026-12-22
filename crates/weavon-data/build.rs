@@ -556,7 +556,9 @@ fn compress_binaries(data: &std::path::Path, out: &std::path::Path) -> io::Resul
 }
 
 fn public_templates(data: &std::path::Path) -> io::Result<Vec<String>> {
-    let mut public = vec!["dzslides/template.html".to_string()];
+    let mut public = ["creole.lua", "dzslides/template.html", "init.lua"]
+        .map(String::from)
+        .to_vec();
     for entry in fs::read_dir(data.join("templates"))? {
         let name = entry?
             .file_name()

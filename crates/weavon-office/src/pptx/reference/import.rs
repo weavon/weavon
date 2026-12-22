@@ -252,29 +252,12 @@ impl Reference {
             let kind = layout.kind();
             let mut shapes = String::new();
             for (index, (kind, slot)) in layout.placeholders().iter().copied().enumerate() {
-                let position = default_bounds(layout, slot, self.width, self.height, self.native)
-                    .transform("a");
-                {
-                    weavon_data::push_wrap_u64(
-                        &mut shapes,
-                        "<p:sp><p:nvSpPr><p:cNvPr id=\"",
-                        (index + 2) as u64,
-                        "\" name=\"",
-                    );
-                    shapes.push_str(kind);
-                    shapes.push_str("\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"");
-                    shapes.push_str(kind);
-                    weavon_data::push_wrap_u64(
-                        &mut shapes,
-                        "\" idx=\"",
-                        (slot) as u64,
-                        "\" /></p:nvPr></p:nvSpPr><p:spPr>",
-                    );
-                    shapes.push_str(&position);
-                    shapes.push_str(
-                        "</p:spPr><p:txBody><a:bodyPr /><a:lstStyle /><a:p /></p:txBody></p:sp>",
-                    );
-                }
+                let bounds = default_bounds(layout, slot, self.width, self.height, self.native);
+                let body = match (layout, slot) {
+                    (Layout::Title | Layout::Section, 0) => r#"<a:bodyPr anchor="b" />"#,
+                    _ => "<a:bodyPr />",
+                };
+                push_placeholder(&mut shapes, index + 2, kind, slot, bounds, body);
             }
             self.add_xml(
                 path.clone(),
@@ -322,6 +305,19 @@ impl Reference {
                 namespaces: Vec::new(),
             });
         }
+        let mut shapes = String::new();
+        for (slot, kind, body) in [
+            (
+                0,
+                "title",
+                r#"<a:bodyPr anchor="ctr"><a:normAutofit /></a:bodyPr>"#,
+            ),
+            (1, "body", "<a:bodyPr><a:normAutofit /></a:bodyPr>"),
+        ] {
+            let bounds =
+                default_bounds(Layout::Content, slot, self.width, self.height, self.native);
+            push_placeholder(&mut shapes, slot + 2, kind, slot, bounds, body);
+        }
         let styles = master_styles();
         self.add_xml(
             master.into(),
@@ -329,8 +325,9 @@ impl Reference {
             weavon_data::concat_slices(&[
                 "<p:sldMaster ",
                 NAMESPACES,
-                "><p:cSld><p:spTree>",
+                r#"><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1" /></p:bgRef></p:bg><p:spTree>"#,
                 TREE,
+                &shapes,
                 "</p:spTree></p:cSld>",
                 COLORS,
                 "<p:sldLayoutIdLst>",
@@ -344,6 +341,34 @@ impl Reference {
         self.add_xml(theme.into(), "theme", theme_xml(self.native));
         layouts
     }
+}
+
+fn push_placeholder(
+    shapes: &mut String,
+    id: usize,
+    kind: &str,
+    slot: usize,
+    bounds: Bounds,
+    body: &str,
+) {
+    weavon_data::push_slices(
+        shapes,
+        &[
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"",
+            &weavon_data::usize_str(id),
+            "\" name=\"",
+            kind,
+            "\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"",
+            kind,
+            "\" idx=\"",
+            &weavon_data::usize_str(slot),
+            "\" /></p:nvPr></p:nvSpPr><p:spPr>",
+            &bounds.transform("a"),
+            "</p:spPr><p:txBody>",
+            body,
+            "<a:lstStyle /><a:p /></p:txBody></p:sp>",
+        ],
+    );
 }
 
 fn content_types(
