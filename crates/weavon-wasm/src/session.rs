@@ -1,0 +1,247 @@
+//! What a host gives to one operation of [`crate::api`].
+//!
+//! The WebAssembly module, the Node.js addon and the Python extension run the
+//! same operations. Each one makes a [`Session`] from its own callbacks.
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+use std::time::Instant;
+
+use weavon_ast::Text;
+use weavon_core::{
+    CancelToken, CompatMode, Context, ConversionLimits, Error, FetchRequest, FetchResponse, Host,
+    PathKind, ProgressSink, PureHost,
+};
+
+use crate::api::{MAX_INPUT_BYTES, MAX_NESTING_DEPTH, MAX_OUTPUT_BYTES};
+
+/// Reads the file at a path, of at most the given number of bytes.
+pub type ReadFile = Box<dyn FnMut(&str, usize) -> io::Result<Vec<u8>> + Send>;
+/// Fetches an `http` or `https` URL.
+pub type Fetch = Box<dyn FnMut(&FetchRequest<'_>) -> weavon_core::Result<FetchedBody> + Send>;
+/// Runs the filter with the given index on a document in the Pandoc JSON format.
+pub type DocumentFilter = Box<dyn FnMut(usize, &str) -> Result<String, String> + Send>;
+
+/// The answer of a [`Fetch`] callback.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FetchedBody {
+    /// The bytes of the body.
+    pub body: Vec<u8>,
+    /// The value of the `Content-Type` header.
+    pub content_type: Option<Text>,
+}
+
+/// The callbacks of the host. A callback that is `None` keeps that access off.
+#[derive(Default)]
+pub struct Hooks {
+    /// Gives a file that the document, a template or a citation names.
+    pub read_file: Option<ReadFile>,
+    /// Gives a remote resource that the document names.
+    pub fetch: Option<Fetch>,
+    /// Runs the `host` filters of the request.
+    pub filter: Option<DocumentFilter>,
+}
+
+/// The settings, the callbacks and the binary inputs of one operation.
+pub struct Session {
+    /// The limits of the conversion.
+    pub limits: ConversionLimits,
+    /// Stops the operation with [`crate::api::CODE_CANCELLED`].
+    pub cancel_token: Option<CancelToken>,
+    /// Stops the operation with [`crate::api::CODE_TIMEOUT`]. It must be
+    /// `None` on `wasm32-unknown-unknown`, which has no clock.
+    pub deadline: Option<Instant>,
+    /// Receives an event at the start of each stage.
+    pub progress: Option<Arc<dyn ProgressSink>>,
+    /// The callbacks of the host.
+    pub hooks: Hooks,
+    /// Request fields as bytes, by field name (`input`, `old`, `new`,
+    /// `reference_doc`) or as `media/PATH`, `files/PATH` and
+    /// `filters/INDEX`. A native host uses them in place of base64 text.
+    pub parts: BTreeMap<String, Vec<u8>>,
+}
+
+impl Session {
+    /// Returns a session with the fixed limits of the WebAssembly module.
+    pub fn wasm() -> Self {
+        let mut conversion = ConversionLimits::restricted();
+        let limits = &mut conversion.limits;
+        limits.max_input_size = MAX_INPUT_BYTES as u64;
+        limits.max_output_size = MAX_OUTPUT_BYTES as u64;
+        limits.max_resource_size = MAX_INPUT_BYTES as u64;
+        limits.max_embedded_size = MAX_OUTPUT_BYTES as u64;
+        limits.max_archive_size = limits.max_archive_size.min((MAX_OUTPUT_BYTES * 2) as u64);
+        limits.max_nesting_depth = MAX_NESTING_DEPTH;
+        Self::with_limits(conversion)
+    }
+
+    /// Returns a session with [`ConversionLimits::restricted`] and the given
+    /// nesting depth, for a host that runs native code.
+    pub fn library(max_nesting_depth: usize) -> Self {
+        let mut conversion = ConversionLimits::restricted();
+        conversion.limits.max_nesting_depth = max_nesting_depth;
+        Self::with_limits(conversion)
+    }
+
+    fn with_limits(limits: ConversionLimits) -> Self {
+        Session {
+            limits,
+            cancel_token: None,
+            deadline: None,
+            progress: None,
+            hooks: Hooks::default(),
+            parts: BTreeMap::new(),
+        }
+    }
+
+    /// The largest input in bytes.
+    pub(crate) fn max_input_bytes(&self) -> usize {
+        usize::try_from(self.limits.limits.max_input_size).unwrap_or(usize::MAX)
+    }
+
+    /// The largest output in bytes.
+    pub(crate) fn max_output_bytes(&self) -> usize {
+        usize::try_from(self.limits.limits.max_output_size).unwrap_or(usize::MAX)
+    }
+
+    /// Makes the context of the operation. `files` are the virtual files that
+    /// the conversion can read.
+    pub(crate) fn context(
+        &mut self,
+        mode: CompatMode,
+        source_date_epoch: Option<i64>,
+        files: BTreeMap<Text, Vec<u8>>,
+    ) -> Context {
+        let mut memory = PureHost::sandboxed();
+        memory.files = files;
+        let host = HookHost {
+            memory,
+            read_file: self.hooks.read_file.take(),
+            fetch: self.hooks.fetch.take(),
+            max_bytes: usize::try_from(self.limits.limits.max_resource_size).unwrap_or(usize::MAX),
+            probed: None,
+        };
+        let mut context = Context::new(Box::new(host));
+        context.set_conversion_limits(self.limits);
+        context.set_compat_mode(mode);
+        context.set_deadline(self.deadline);
+        context.set_cancel_token(self.cancel_token.clone());
+        context.set_progress_sink(self.progress.clone());
+        if source_date_epoch.is_some() {
+            context.set_source_date_epoch(source_date_epoch);
+        }
+        context
+    }
+}
+
+/// A sandboxed host that asks the callbacks for the files and the URLs that
+/// are not in memory.
+struct HookHost {
+    memory: PureHost,
+    read_file: Option<ReadFile>,
+    fetch: Option<Fetch>,
+    max_bytes: usize,
+    /// The last file that [`Host::file_exists`] found, so that a test before
+    /// a read calls the callback one time.
+    probed: Option<(String, Vec<u8>)>,
+}
+
+impl Host for HookHost {
+    fn is_sandboxed(&self) -> bool {
+        self.fetch.is_none()
+    }
+
+    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
+        self.memory.write_file(path, contents)
+    }
+
+    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.read_file_limited(path, self.max_bytes)
+    }
+
+    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let limit = max_bytes.min(self.max_bytes);
+        let bytes = match (self.probed.take(), &mut self.read_file) {
+            (Some((probed, bytes)), _) if probed == path => bytes,
+            (_, Some(read)) if !self.memory.file_exists(path) => read(path, limit)?,
+            _ => return self.memory.read_file_limited(path, max_bytes),
+        };
+        if bytes.len() > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("the file is larger than {limit} bytes"),
+            ));
+        }
+        Ok(bytes)
+    }
+
+    fn file_exists(&mut self, path: &str) -> bool {
+        if self.memory.file_exists(path) {
+            return true;
+        }
+        let Some(read) = &mut self.read_file else {
+            return false;
+        };
+        self.probed = read(path, self.max_bytes)
+            .ok()
+            .map(|bytes| (path.to_owned(), bytes));
+        self.probed.is_some()
+    }
+
+    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
+        match self.memory.path_kind(path, follow_links)? {
+            PathKind::Missing if self.file_exists(path) => Ok(PathKind::File),
+            kind => Ok(kind),
+        }
+    }
+
+    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
+        self.memory.list_directory(path)
+    }
+
+    fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon_core::Result<FetchResponse> {
+        let Some(fetch) = &mut self.fetch else {
+            return self.memory.fetch(request);
+        };
+        let failure = |message: String| Error::Http {
+            url: request.url.into(),
+            message: message.into(),
+        };
+        if !is_http_url(request.url) {
+            return Err(failure("only http and https URLs are permitted".to_owned()));
+        }
+        let max_bytes = request.max_bytes.min(self.max_bytes as u64);
+        let mut limited = *request;
+        limited.max_bytes = max_bytes;
+        let FetchedBody { body, content_type } = fetch(&limited)?;
+        if body.len() as u64 > max_bytes {
+            return Err(failure(format!("the response exceeds {max_bytes} bytes")));
+        }
+        Ok(FetchResponse {
+            status: 200,
+            body,
+            content_type,
+            final_url: request.url.into(),
+            location: None,
+        })
+    }
+
+    fn fetch_url(
+        &mut self,
+        url: &str,
+        headers: &[(Text, Text)],
+    ) -> weavon_core::Result<(Vec<u8>, Option<Text>)> {
+        let response = self.fetch(&FetchRequest::new(url, headers))?;
+        Ok((response.body, response.content_type))
+    }
+}
+
+fn is_http_url(url: &str) -> bool {
+    ["http://", "https://"].iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+    })
+}

@@ -15,8 +15,23 @@ use weavon_core::{
     ReaderOptions, Source, SourceMap, Sources, Stage, WriterOptions, is_safe_media_segment,
 };
 
-use super::{ConvertedOutput, Failure, MAX_INPUT_BYTES, MAX_MEDIA_FILES, check_input, invalid};
+use super::filters::{self, FilterScope, Step};
+use super::{
+    ConvertRequest, ConvertedOutput, Failure, MAX_MEDIA_FILES, REFERENCE_DOC, check_input, invalid,
+};
 use crate::base64;
+use crate::session::{DocumentFilter, Session};
+
+/// The changes to the document between the reader and the writer.
+pub(super) struct Transform<'a> {
+    pub(super) metadata: Vec<(String, MetaValue)>,
+    pub(super) steps: Vec<Step>,
+    pub(super) filter_hook: Option<DocumentFilter>,
+    pub(super) enable_include: bool,
+    pub(super) shift_heading_level_by: i64,
+    pub(super) clean: bool,
+    pub(super) base_url: Option<&'a str>,
+}
 
 #[allow(
     clippy::too_many_arguments,
@@ -32,10 +47,7 @@ pub(super) fn run_conversion_pipeline(
     standalone: bool,
     preserve_tabs: bool,
     main_content: bool,
-    clean: bool,
-    base_url: Option<&str>,
-    shift_heading_level_by: i64,
-    metadata_overrides: Vec<(String, MetaValue)>,
+    transform: Transform<'_>,
     mut reader_options: ReaderOptions,
     writer_options: &WriterOptions,
     context: &mut Context,
@@ -62,9 +74,11 @@ pub(super) fn run_conversion_pipeline(
                 && from != FormatId::Json
             {
                 let stop = usize::try_from(reader_options.tab_stop).unwrap_or(4);
-                text = expand_tabs_owned(text, stop, MAX_INPUT_BYTES).ok_or_else(|| {
+                let max_bytes =
+                    usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
+                text = expand_tabs_owned(text, stop, max_bytes).ok_or_else(|| {
                     invalid(format!(
-                        "expanding tabs makes the input larger than the limit of {MAX_INPUT_BYTES} bytes."
+                        "expanding tabs makes the input larger than the limit of {max_bytes} bytes."
                     ))
                 })?;
             }
@@ -83,17 +97,25 @@ pub(super) fn run_conversion_pipeline(
         }
     };
 
+    let Transform {
+        metadata,
+        steps,
+        mut filter_hook,
+        enable_include,
+        shift_heading_level_by,
+        clean,
+        base_url,
+    } = transform;
     let transform_and_write = || -> Result<Output, Failure> {
         if !reader_options.default_image_extension.is_empty() && is_markdown_reader(from) {
             apply_default_image_extension(&mut doc, &reader_options.default_image_extension);
         }
-        for (key, value) in metadata_overrides {
+        for (key, value) in metadata {
             doc.meta.insert(key, value);
         }
-        shift_headings(&mut doc, shift_heading_level_by);
         if mode.is_native() {
             let extensions = reader_options.extensions;
-            if extensions.contains(Extension::XInclude) {
+            if enable_include || extensions.contains(Extension::XInclude) {
                 context.check_deadline()?;
                 let include = IncludeOptions {
                     reader_options: reader_options.clone(),
@@ -129,6 +151,16 @@ pub(super) fn run_conversion_pipeline(
                 };
                 resolve_crossrefs(&mut doc, &crossref, context)?;
             }
+        }
+        let scope = FilterScope {
+            to: &to_spec.name,
+            reader_options: &reader_options,
+            #[cfg(feature = "lua")]
+            writer_options,
+        };
+        filters::run(&steps, filter_hook.as_mut(), &mut doc, &scope, context)?;
+        shift_headings(&mut doc, shift_heading_level_by);
+        if mode.is_native() {
             if clean || to_spec.name == FormatId::LlmMarkdown {
                 clean_ast_for_llm(&mut doc, base_url);
             } else if let Some(base) = base_url {
@@ -335,51 +367,134 @@ pub(super) fn pdf_available() -> Result<(), Failure> {
 pub(super) fn input_bytes(
     input: Option<String>,
     input_base64: Option<&str>,
+    session: &mut Session,
 ) -> Result<Vec<u8>, Failure> {
-    match (input, input_base64) {
-        (Some(text), None) => {
-            check_input("input", text.as_bytes())?;
-            Ok(text.into_bytes())
+    named_input("input", input, input_base64, session)
+}
+
+/// Returns the bytes of the document in the field `name`, in the field
+/// `name_base64` or in the binary part `name` of the session.
+pub(super) fn named_input(
+    name: &str,
+    text: Option<String>,
+    encoded: Option<&str>,
+    session: &mut Session,
+) -> Result<Vec<u8>, Failure> {
+    let max_bytes = session.max_input_bytes();
+    let bytes = match (text, encoded, session.parts.remove(name)) {
+        (Some(text), None, None) => text.into_bytes(),
+        (None, None, Some(bytes)) => bytes,
+        (None, Some(encoded), None) => {
+            return base64::decode(encoded, max_bytes)
+                .map_err(|error| invalid(format!("{name}_base64 {error}.")));
         }
-        (None, Some(encoded)) => base64::decode(encoded, MAX_INPUT_BYTES)
-            .map_err(|error| invalid(format!("input_base64 {error}."))),
-        (Some(_), Some(_)) => Err(invalid("give input or input_base64, not both.")),
-        (None, None) => Err(invalid("give input or input_base64.")),
+        (None, None, None) => return Err(invalid(format!("give {name} or {name}_base64."))),
+        _ => return Err(invalid(format!("give {name} or {name}_base64, not both."))),
+    };
+    check_input(name, &bytes, max_bytes)?;
+    Ok(bytes)
+}
+
+/// Returns the binary part `name` of the session or the decoded `encoded`
+/// text, and takes its size from `budget`. `None` means that the request has
+/// neither.
+pub(super) fn part_or_base64(
+    name: &str,
+    encoded: Option<&str>,
+    session: &mut Session,
+    budget: &mut usize,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let max_bytes = session.max_input_bytes();
+    let too_large = || {
+        invalid(format!(
+            "the input and the other files are larger than the limit of {max_bytes} bytes."
+        ))
+    };
+    let bytes = match (session.parts.remove(name), encoded) {
+        (None, None) => return Ok(None),
+        (Some(bytes), _) => bytes,
+        (None, Some(encoded)) => base64::decode(encoded, *budget).map_err(|error| match error {
+            base64::DecodeError::TooLarge { .. } => too_large(),
+            other => invalid(format!("the file \"{name}\" {other}.")),
+        })?,
+    };
+    *budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+    Ok(Some(bytes))
+}
+
+/// Returns the paths under `prefix` in the request and in the binary parts
+/// of the session.
+fn file_paths(prefix: &str, fields: &BTreeMap<String, String>, session: &Session) -> Vec<String> {
+    let parts = session
+        .parts
+        .keys()
+        .filter_map(|name| name.strip_prefix(prefix)?.strip_prefix('/'));
+    let mut paths: Vec<String> = fields
+        .keys()
+        .map(String::as_str)
+        .chain(parts)
+        .map(str::to_owned)
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
+/// Returns the files that the conversion can read from memory.
+pub(super) fn virtual_files(
+    request: &ConvertRequest,
+    session: &mut Session,
+    budget: &mut usize,
+) -> Result<BTreeMap<Text, Vec<u8>>, Failure> {
+    let paths = file_paths("files", &request.files, session);
+    if paths.len() > MAX_MEDIA_FILES {
+        return Err(invalid(format!(
+            "files has more than {MAX_MEDIA_FILES} files."
+        )));
     }
+    let mut files = BTreeMap::new();
+    for path in paths {
+        let encoded = request.files.get(&path).map(String::as_str);
+        if let Some(bytes) = part_or_base64(&format!("files/{path}"), encoded, session, budget)? {
+            files.insert(Text::from(path), bytes);
+        }
+    }
+    let encoded = request.reference_doc_base64.as_deref();
+    if let Some(bytes) = part_or_base64("reference_doc", encoded, session, budget)? {
+        files.insert(REFERENCE_DOC.into(), bytes);
+    }
+    Ok(files)
 }
 
 /// Decodes the media files and adds them to the media of `context`. Each
-/// path is relative, and each part of it is a safe file name. The decoded
-/// files together have at most `budget` bytes.
+/// path is relative, and each part of it is a safe file name.
 pub(super) fn add_media(
     media: &BTreeMap<String, String>,
-    budget: usize,
+    session: &mut Session,
+    budget: &mut usize,
     context: &mut Context,
 ) -> Result<(), Failure> {
-    if media.len() > MAX_MEDIA_FILES {
+    let paths = file_paths("media", media, session);
+    if paths.len() > MAX_MEDIA_FILES {
         return Err(invalid(format!(
             "media has more than {MAX_MEDIA_FILES} files."
         )));
     }
-    let mut left = budget;
-    for (path, encoded) in media {
-        if !is_safe_media_path(path) {
+    for path in paths {
+        if !is_safe_media_path(&path) {
             return Err(invalid(format!(
                 "the media path \"{path}\" is not a safe relative path."
             )));
         }
-        let contents = base64::decode(encoded, left).map_err(|error| match error {
-            base64::DecodeError::TooLarge { .. } => invalid(format!(
-                "the input and the media files are larger than the limit of {MAX_INPUT_BYTES} bytes."
-            )),
-            other => invalid(format!("the media file \"{path}\" {other}.")),
-        })?;
-        left -= contents.len();
-        let item = MediaItem {
-            mime_type: media_type(path).into(),
-            contents,
-        };
-        context.media.insert(path.as_str(), item);
+        let encoded = media.get(&path).map(String::as_str);
+        if let Some(contents) = part_or_base64(&format!("media/{path}"), encoded, session, budget)?
+        {
+            let item = MediaItem {
+                mime_type: media_type(&path).into(),
+                contents,
+            };
+            context.media.insert(path.as_str(), item);
+        }
     }
     Ok(())
 }
@@ -404,8 +519,60 @@ fn media_type(path: &str) -> &'static str {
     }
 }
 
+/// Compiles the template of the request, or the default template of `writer`.
+///
+/// A partial comes from the files of the request or from the `read_file`
+/// callback, and then from the embedded data.
+pub(super) fn output_template(
+    request: &ConvertRequest,
+    writer: &str,
+    mode: CompatMode,
+    context: &mut Context,
+) -> Result<Option<Template>, Failure> {
+    let Some(source) = &request.template else {
+        return default_template(writer, mode, context);
+    };
+    let clean = |text: &str| text.trim_start_matches('\u{feff}').replace('\r', "");
+    let default_name = format!("template.{writer}");
+    let name = request.template_name.as_deref().unwrap_or(&default_name);
+    let max_depth = context.limits.max_nesting_depth;
+    let mut load = |path: &str| -> Result<String, Error> {
+        if context.host().file_exists(path) {
+            let bytes = context
+                .host()
+                .read_file(path)
+                .map_err(|error| Error::App(format!("{path}: {error}").into()))?;
+            return String::from_utf8(bytes)
+                .map(|text| clean(&text))
+                .map_err(|_| Error::App(format!("{path}: the partial is not valid UTF-8").into()));
+        }
+        embedded_partial(path)
+    };
+    compile_template(name, &clean(source), max_depth, &mut load).map(Some)
+}
+
+fn embedded_partial(path: &str) -> Result<String, Error> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    weavon_data::data_file(&format!("templates/{name}"))
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))
+}
+
+fn compile_template(
+    name: &str,
+    source: &str,
+    max_depth: usize,
+    load: &mut dyn FnMut(&str) -> Result<String, Error>,
+) -> Result<Template, Failure> {
+    Template::compile(name, source, max_depth, load).map_err(|error| match error {
+        CompileError::Partial(error) => Failure::from(error),
+        other => Failure::Convert(format!("the template '{other}' is not valid.")),
+    })
+}
+
 /// Compiles the default template of a writer from the embedded data.
-pub(super) fn default_template(
+fn default_template(
     writer: &str,
     mode: CompatMode,
     context: &Context,
@@ -431,21 +598,9 @@ pub(super) fn default_template(
     } else {
         source
     };
-    let mut load = |path: &str| -> Result<String, Error> {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        weavon_data::data_file(&format!("templates/{name}"))
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .map(str::to_owned)
-            .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))
-    };
     let name = format!("templates/default.{writer}");
     let max_depth = context.limits.max_nesting_depth;
-    Template::compile(&name, source, max_depth, &mut load)
-        .map(Some)
-        .map_err(|error| match error {
-            CompileError::Partial(error) => Failure::from(error),
-            other => Failure::Convert(format!("the template '{other}' is not valid.")),
-        })
+    compile_template(&name, source, max_depth, &mut embedded_partial).map(Some)
 }
 
 /// Writes PDF 1.7 with the embedded engine. It runs no program.

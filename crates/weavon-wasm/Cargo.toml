@@ -18,7 +18,11 @@ weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 # The default templates of `standalone` output. `weavon-core` already links it.
 weavon-data = { workspace = true }
+weavon-archive = { workspace = true, optional = true }
+weavon-docx = { workspace = true, optional = true }
 weavon-pdf = { workspace = true, optional = true }
+weavon-wasm-filter = { workspace = true }
+weavon-lua = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -28,15 +32,18 @@ default = ["core-bundle"]
 core-bundle = ["weavon/format-markdown", "weavon/format-html"]
 pdf = ["dep:weavon-pdf", "weavon/reader-pdf"]
 latex = ["weavon/format-latex"]
-office = ["weavon/format-office"]
+office = ["weavon/format-office", "dep:weavon-archive", "dep:weavon-docx"]
 epub = ["weavon/format-epub"]
 academic = ["weavon/format-academic", "weavon/citeproc"]
-all-formats = ["weavon/all-formats", "pdf"]
+all-formats = ["weavon/all-formats", "pdf", "office"]
+# Lua filters for the native packages. C Lua does not build for
+# `wasm32-unknown-unknown` (ADR 11).
+lua = ["dep:weavon-lua"]
 
 # The same lints as the workspace, but `unsafe_code` is `deny` in place of
 # `forbid`: the module boundary must read raw pointers into linear memory and
-# export unmangled symbols. Only `src/abi.rs` has exceptions, and each one has
-# a `SAFETY` comment.
+# export unmangled symbols. Only `src/abi.rs` and `src/abi/host.rs` have
+# exceptions, and each one has a `SAFETY` comment.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
