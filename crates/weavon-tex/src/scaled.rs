@@ -1,3 +1,8 @@
+#![allow(
+    unexpected_cfgs,
+    reason = "the Kani verifier sets the configuration `kani`"
+)]
+
 use std::fmt::Write;
 
 /// A dimension in scaled points. One point has 65,536 scaled points.
@@ -249,4 +254,66 @@ pub(crate) fn roman(mut number: i32) -> impl Iterator<Item = char> {
         None
     })
     .flat_map(str::chars)
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use crate::scan::UNITS;
+
+    /// The scan gives the size of an `i32` number and a rounded fraction.
+    fn any_factor() -> Factor {
+        let factor = Factor {
+            whole: kani::any(),
+            part: kani::any(),
+        };
+        kani::assume((0..=1 << 31).contains(&factor.whole));
+        kani::assume((0..=UNITY).contains(&factor.part));
+        factor
+    }
+
+    fn any_mag() -> i64 {
+        let mag = kani::any();
+        kani::assume((1..=32_768).contains(&mag));
+        mag
+    }
+
+    #[kani::proof]
+    fn a_true_factor_stays_in_the_range_of_a_factor() {
+        let factor = any_factor().in_true_units(any_mag());
+        assert!((0..=i64::from(i32::MAX)).contains(&factor.whole));
+        assert!((0..UNITY).contains(&factor.part));
+    }
+
+    #[kani::proof]
+    fn each_size_of_a_factor_fits() {
+        let factor = any_factor();
+        assert!(factor.points() >= 0);
+        let _ = factor.times(kani::any());
+        for (_, numerator, denominator) in UNITS {
+            assert!(factor.points_of_ratio(numerator, denominator) >= 0);
+        }
+    }
+
+    #[kani::proof]
+    fn the_largest_true_factor_is_too_large_in_each_unit() {
+        let factor = Factor {
+            whole: i64::from(i32::MAX),
+            part: 0,
+        };
+        assert!(within(factor.whole, MAX_DIMEN).is_none());
+        assert!(within(factor.points(), MAX_DIMEN).is_none());
+        for (_, numerator, denominator) in UNITS {
+            let size = factor.points_of_ratio(numerator, denominator);
+            assert!(within(size, MAX_DIMEN).is_none());
+        }
+    }
+
+    #[kani::proof]
+    fn each_glue_has_a_negative() {
+        let width: i32 = kani::any();
+        let glue = Glue::rigid(width).negated();
+        assert!(width == i32::MIN || glue.width.0 == -width);
+        assert!(glue.negated().width.0 == width);
+    }
 }

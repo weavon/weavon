@@ -9,7 +9,7 @@ Usage, from the repository root:
 
     python3 -B crates/weavon-tex/tools/mutate.py            # all faults
     python3 -B crates/weavon-tex/tools/mutate.py T01 T02    # some faults
-    python3 -B crates/weavon-tex/tools/mutate.py --proof    # T01 and T02 against the Kani proof
+    python3 -B crates/weavon-tex/tools/mutate.py --proof    # the faults of PROVED against the Kani proofs
     python3 -B crates/weavon-tex/tools/mutate.py --list
 
 The exit status is 1 when a fault passes, does not apply or does not compile.
@@ -26,8 +26,9 @@ from source_anchor import AnchorMissing, Source  # noqa: E402
 
 SRC = "crates/weavon-tex/src"
 SECONDS = 120
-TESTS = ["cargo", "test", "-q", "-p", "weavon-tex", "--lib"]
-PROOF = ["cargo", "kani", "-p", "weavon-tex", "-Z", "function-contracts"]
+TESTS = ["cargo", "test", "-q", "-p", "weavon-tex", "--lib", "--tests"]
+PROOF = ["cargo", "kani", "-p", "weavon-tex"]
+PROVED = ["T01", "T02", "T14", "T20", "T21", "T22", "T23"]
 
 FAULTS = [
     (
@@ -96,9 +97,9 @@ FAULTS = [
     (
         "T10",
         "the save stack has no limit",
-        "engine.rs",
-        "if saved > self.config.limits.saved_values {",
-        "if false {",
+        "store.rs",
+        "            self.meters.saved_values.keep(1)?;\n",
+        "            let _ = self.meters.saved_values.keep(1);\n",
     ),
     (
         "T11",
@@ -125,8 +126,8 @@ FAULTS = [
         "T14",
         "the live memory has no limit",
         "budget.rs",
-        "if used > self.0.limit {",
-        "if false {",
+        "Some(used) if used <= self.0.limit => {",
+        "Some(used) => {",
     ),
     (
         "T15",
@@ -153,15 +154,99 @@ FAULTS = [
         "T18",
         "the text of a token list has no limit",
         "text.rs",
-        "            self.write_token(out, *token);\n            self.check_pending(out.len())?;\n",
-        "            self.write_token(out, *token);\n",
+        "            let _ = self.write_token(out, *token);\n            self.check_pending(out.len())?;\n",
+        "            let _ = self.write_token(out, *token);\n",
     ),
     (
         "T19",
         "the text of a long name does not pay",
         "text.rs",
-        "            self.charge(out.len() - start)?;\n",
-        "            self.charge(1)?;\n",
+        "*token);\n            self.check_pending(out.len())?;\n            self.charge(out.len() - start)?;\n",
+        "*token);\n            self.check_pending(out.len())?;\n            self.charge(1)?;\n",
+    ),
+    (
+        "T20",
+        "a vector does not pay for its growth",
+        "budget.rs",
+        "let lease = self.lease.meter.lease(bytes)?;",
+        "let lease = self.lease.meter.lease(bytes.min(8))?;",
+    ),
+    (
+        "T21",
+        "a meter wraps at the largest count",
+        "budget.rs",
+        "match self.used().checked_add(count) {",
+        "match Some(self.used().wrapping_add(count)) {",
+    ),
+    (
+        "T22",
+        "a true unit gives a factor of any size",
+        "scaled.rs",
+        "whole: (whole + part / UNITY).min(i64::from(i32::MAX)),",
+        "whole: whole + part / UNITY,",
+    ),
+    (
+        "T23",
+        "the negative of the smallest width has no value",
+        "scaled.rs",
+        "width: Scaled(self.width.0.wrapping_neg()),",
+        "width: Scaled(-self.width.0),",
+    ),
+    (
+        "T24",
+        "a scan has no negative of the smallest number",
+        "scan.rs",
+        "if negative { size.wrapping_neg() } else { size }",
+        "if negative { -size } else { size }",
+    ),
+    (
+        "T25",
+        "a page of a table does not pay",
+        "store.rs",
+        "            self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;\n",
+        "",
+    ),
+    (
+        "T26",
+        "the text of a macro does not pay for its length",
+        "text.rs",
+        "            }\n            self.check_pending(out.len())?;\n            self.charge(out.len() - start)?;\n",
+        "            }\n            self.check_pending(out.len())?;\n            self.charge(1)?;\n",
+    ),
+    (
+        "T27",
+        "the text of a problem does not pay",
+        "engine.rs",
+        "            self.charge(detail.len())?;\n",
+        "",
+    ),
+    (
+        "T28",
+        "a file search does not pay",
+        "files.rs",
+        "        self.charge(1 + path.len() / BYTES_PER_STEP)?;\n",
+        "",
+    ),
+    (
+        "T29",
+        "a short run does not read the deadline",
+        "engine.rs",
+        "if after <= self.deadline_check {",
+        "if after % (1 << 16) == 0 {",
+    ),
+    (
+        "T30",
+        "the next job does not read the deadline",
+        "engine.rs",
+        "        self.deadline_check = u64::MAX;\n",
+        "",
+    ),
+    (
+        "T31",
+        "the offset of the clock has no range",
+        "engine.rs",
+        "start.utc_offset_minutes.clamp(-LAST_MINUTE, LAST_MINUTE)",
+        "start.utc_offset_minutes",
     ),
 ]
 
@@ -201,7 +286,7 @@ def main() -> int:
         return 0
     command = TESTS
     if args == ["--proof"]:
-        command, args = PROOF, ["T01", "T02"]
+        command, args = PROOF, PROVED
     unknown = set(args) - {fault[0] for fault in FAULTS}
     if unknown:
         print(f"unknown faults: {sorted(unknown)}")

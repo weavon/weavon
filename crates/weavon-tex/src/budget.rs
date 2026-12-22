@@ -85,11 +85,6 @@ impl Budget {
         self.left
     }
 
-    #[cfg_attr(kani, kani::modifies(&self.left))]
-    #[cfg_attr(kani, kani::ensures(|result| match result {
-        Ok(()) => old(self.left) > 0 && self.left < old(self.left),
-        Err(_) => old(self.left) < cost.get() && self.left == 0,
-    }))]
     pub(crate) fn spend(&mut self, cost: NonZeroU64) -> Result<(), Halt> {
         match self.left.checked_sub(cost.get()) {
             Some(left) => {
@@ -122,12 +117,13 @@ impl Meter {
     }
 
     pub(crate) fn keep(&self, count: usize) -> Result<(), Halt> {
-        let used = self.used().saturating_add(count);
-        if used > self.0.limit {
-            return Err(Halt::Limit(self.0.kind));
+        match self.used().checked_add(count) {
+            Some(used) if used <= self.0.limit => {
+                self.0.used.set(used);
+                Ok(())
+            }
+            _ => Err(Halt::Limit(self.0.kind)),
         }
-        self.0.used.set(used);
-        Ok(())
     }
 
     pub(crate) fn release(&self, count: usize) {
@@ -279,15 +275,79 @@ mod tests {
         assert_eq!(broken_call(wraps_below_zero), Some((0, 1)));
         assert_eq!(broken_call(keeps_the_rest), Some((1, 2)));
     }
+
+    #[test]
+    fn a_meter_counts_to_the_largest_number() {
+        let meter = Meter::new(usize::MAX, Limit::LiveBytes);
+        assert_eq!(meter.keep(usize::MAX), Ok(()));
+        assert_eq!(meter.keep(1), Err(Halt::Limit(Limit::LiveBytes)));
+        assert_eq!(meter.used(), usize::MAX);
+        meter.release(usize::MAX);
+        assert_eq!(meter.used(), 0);
+    }
 }
 
 #[cfg(kani)]
 mod proofs {
     use super::*;
 
-    #[kani::proof_for_contract(Budget::spend)]
-    fn spend_keeps_its_contract() {
-        let mut budget = Budget::new(kani::any());
-        let _ = budget.spend(kani::any());
+    #[kani::proof]
+    fn each_call_of_spend_takes_the_exact_cost_or_the_rest() {
+        let steps: u64 = kani::any();
+        let cost: NonZeroU64 = kani::any();
+        let mut budget = Budget::new(steps);
+        match budget.spend(cost) {
+            Ok(()) => {
+                assert!(steps >= cost.get() && budget.left == steps - cost.get());
+            }
+            Err(halt) => {
+                assert!(steps < cost.get() && budget.left == 0);
+                assert!(halt == Halt::Limit(Limit::Steps));
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn a_meter_never_counts_more_than_its_limit() {
+        let limit: usize = kani::any();
+        let meter = Meter::new(limit, Limit::LiveBytes);
+        let (kept, leased): (usize, usize) = (kani::any(), kani::any());
+        let kept = match meter.keep(kept) {
+            Ok(()) => kept,
+            Err(_) => {
+                assert!(kept > limit);
+                0
+            }
+        };
+        assert!(meter.used() == kept && kept <= limit);
+        match meter.lease(leased) {
+            Ok(lease) => {
+                assert!(meter.used() - kept == leased && meter.used() <= limit);
+                drop(lease);
+            }
+            Err(halt) => {
+                assert!(leased > limit - kept);
+                assert!(halt == Halt::Limit(Limit::LiveBytes));
+            }
+        }
+        assert!(meter.used() == kept);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_vector_pays_for_its_capacity() {
+        let limit: usize = kani::any();
+        let meter = Meter::new(limit, Limit::LiveBytes);
+        let mut items = MeteredVec::new(&meter);
+        for _ in 0..3 {
+            let added = items.push(0_u32);
+            assert!(meter.used() == items.items.capacity() * size_of::<u32>());
+            assert!(meter.used() <= limit);
+            if added.is_err() {
+                break;
+            }
+        }
+        drop(items);
+        assert!(meter.used() == 0);
     }
 }

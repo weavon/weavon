@@ -19,9 +19,12 @@ the definition commands of `latex.inc`.
 A result file has the lines of `\\say` first. Then it has one line for each
 problem, with the line number and the text of the `Problem`.
 
-Two differences stay. The engine accepts character codes above 255. For
+Three differences stay. The engine accepts character codes above 255. For
 `\\dimen1 287in\\ifdim1pt<2pt \\fi`, `etex` does not report that the dimension
 is too large, but it does when `\\relax` follows. The engine always reports it.
+For some calculations with the smallest number, -2147483648, `etex` keeps a
+result of the wrong sign or zero. The engine reports that the result is too
+large.
 """
 
 import gzip
