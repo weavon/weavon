@@ -242,6 +242,57 @@ fn a_trusted_certificate_decides_the_trust() {
 }
 
 #[test]
+fn a_certificate_with_encrypted_in_its_base64_text_signs() {
+    let work = Work::new("word-sign");
+    let own = pem("CERTIFICATE", &fs::read(certificate("p384-word")).unwrap());
+    assert!(own.contains("ENCRYPTED"), "{own}");
+    work.write("own.pem", own);
+    let sign = ["pdf", "sign", "contract.pdf", "--key", "p384.key"];
+    let (code, _, stderr) = work.run(&[&sign[..], &["--cert", "own.pem"]].concat());
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(work.check("contract.signed.pdf", &[]).0, 0);
+}
+
+#[test]
+fn a_trust_file_gives_each_certificate_or_an_error() {
+    let work = Work::new("trust-file");
+    work.sign("contract.pdf", "p384.key", "p384-word", &[]);
+    let [own, other] =
+        ["p384-word", "p256"].map(|name| pem("CERTIFICATE", &fs::read(certificate(name)).unwrap()));
+    work.write("one.pem", &own);
+    work.write("two.pem", format!("{other}{own}"));
+    work.write(
+        "two-crlf.pem",
+        format!("{other}{own}").replace('\n', "\r\n"),
+    );
+    for file in ["one.pem", "two.pem", "two-crlf.pem"] {
+        let (code, report) = work.check("contract.signed.pdf", &["--trust", file]);
+        assert_eq!(code, 0, "{file}: {report}");
+        assert_eq!(report["signatures"][0]["certificate"]["trusted"], true);
+    }
+
+    let header =
+        "-----BEGIN CERTIFICATE-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n";
+    let locked = other.replace("-----BEGIN CERTIFICATE-----\n", header);
+    let cut = other.replace("\n-----END", "*\n-----END");
+    for (bad, problem) in [
+        (locked, "has a certificate with a password"),
+        (cut, "has a damaged PEM block"),
+    ] {
+        work.write("bad.pem", format!("{own}{bad}"));
+        let (code, _, stderr) = work.run(&[
+            "check",
+            "contract.signed.pdf",
+            "--signatures",
+            "--trust",
+            "bad.pem",
+        ]);
+        assert_eq!(code, 6, "{stderr}");
+        assert!(stderr.contains(problem), "{problem}: {stderr}");
+    }
+}
+
+#[test]
 fn a_changed_byte_breaks_the_signature() {
     let work = Work::new("changed-byte");
     work.sign("contract.pdf", "p384.key", "p384", &[]);
@@ -399,17 +450,27 @@ fn a_key_or_certificate_that_cannot_sign_gives_an_error_and_no_file() {
     let work = Work::new("key-errors");
     let locked =
         "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n";
+    let locked_sec1 = "-----BEGIN EC PRIVATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\n\
+        DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\r\n\r\nAAAA\r\n\
+        -----END EC PRIVATE KEY-----\r\n";
     work.write("locked.key", locked);
+    work.write("locked-sec1.key", locked_sec1);
     work.write("text.key", "no key\n");
     work.write("empty.key", "");
     let own = certificate("p384");
     let other = certificate("p256");
+    let compressed = certificate("p384-compressed");
     let expired = certificate("p384-expired");
     for (key, certificate, problem) in [
         (
             "locked.key",
             Some(&own),
             "The key in locked.key has a password",
+        ),
+        (
+            "locked-sec1.key",
+            Some(&own),
+            "The key in locked-sec1.key has a password",
         ),
         (
             "text.key",
@@ -423,6 +484,11 @@ fn a_key_or_certificate_that_cannot_sign_gives_an_error_and_no_file() {
         ),
         ("p384.key", None, "The file p384.key has no certificate"),
         ("p384.key", Some(&other), "belongs to the key"),
+        (
+            "p384.key",
+            Some(&compressed),
+            "has the compressed form of the public key",
+        ),
         ("p384.key", Some(&expired), "is not valid at the time"),
     ] {
         let mut args = vec!["pdf", "sign", "contract.pdf", "--key", key];
