@@ -9,3 +9,4 @@
 - Give a table cell the fill, the lines, and the text format that its table style sets for the header row, the first and last rows and columns, and the bands, when Weavon writes a PDF of a Word file.
 - Apply the table style to a Word table that has no `w:tblGrid` when Weavon writes a PDF.
 - Keep the format of the paragraphs of a Word list or table cell that also has a paragraph with no text when Weavon writes a PDF. Each paragraph of such a list or cell lost its size, colour, spacing, and indents.
+- Use the levels of `w:lvlOverride` for the labels and the indents of a Word list when Weavon writes a PDF.

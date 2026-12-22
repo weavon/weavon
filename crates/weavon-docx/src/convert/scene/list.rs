@@ -11,7 +11,7 @@ use crate::xml::{CompactDoc, ElemRef};
 pub(super) const LEVELS: usize = 9;
 
 /// One level of a list definition (`w:lvl`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Level {
     pub(super) start: u32,
     pub(super) format: NumberFormat,
@@ -108,10 +108,7 @@ impl Lists {
         let Some(id) = decimal(ns.w_attr(def, "abstractNumId")) else {
             return;
         };
-        let mut levels = Vec::with_capacity(LEVELS);
-        for _ in 0..LEVELS {
-            levels.push(Level::default());
-        }
+        let mut levels = vec![Level::default(); LEVELS];
         for lvl in ns.w_children(def, "lvl") {
             if let Some(slot) = ilvl(ns, lvl).and_then(|at| levels.get_mut(at)) {
                 slot.read(ns, lvl);
@@ -126,10 +123,11 @@ impl Lists {
         let def = ns
             .w_child(num, "abstractNumId")
             .and_then(|el| find(defs, decimal(ns.w_attr_val(el))?));
-        let (Some(id), Some(def)) = (decimal(ns.w_attr(num, "numId")), def) else {
+        let (Some(id), Some(mut def)) = (decimal(ns.w_attr(num, "numId")), def) else {
             return;
         };
         let mut starts = [None; LEVELS];
+        let mut own_levels = None;
         for over in ns.w_children(num, "lvlOverride") {
             let start = ns
                 .w_child(over, "startOverride")
@@ -137,6 +135,22 @@ impl Lists {
             if let Some(slot) = ilvl(ns, over).and_then(|at| starts.get_mut(at)) {
                 *slot = start;
             }
+            if let Some(lvl) = ns.w_child(over, "lvl")
+                && let Some(base) = self.defs.get(def)
+                && let Some(level) = ilvl(ns, over).and_then(|at| {
+                    own_levels
+                        .get_or_insert_with(|| base.levels.clone())
+                        .get_mut(at)
+                })
+            {
+                *level = Level::default();
+                level.read(ns, lvl);
+            }
+        }
+        if let Some(levels) = own_levels {
+            def = self.defs.len();
+            let counts = [None; LEVELS];
+            self.defs.push(Def { levels, counts });
         }
         add(&mut self.index, id, self.nums.len());
         let (counts, list) = ([None; LEVELS], None);
