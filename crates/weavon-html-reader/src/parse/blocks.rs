@@ -365,15 +365,15 @@ impl<'a> Parser<'a> {
         let id = if !id.is_empty() {
             HeadingId::Explicit(id)
         } else if self.has(Extension::AutoIdentifiers) {
-            HeadingId::Automatic(automatic_identifier(&exact, self.extensions))
+            HeadingId::AutomaticBase(automatic_identifier_base(&exact, self.extensions))
         } else {
             HeadingId::None
         };
         let _ = write!(attr.id, "{}", self.headings.len());
         self.headings.push(Heading {
             id,
-            end,
-            division: Text::default(),
+            end_token: end,
+            leading_div_id: Text::default(),
         });
         if self.depth > 0 {
             self.has_nested_headings = true;
@@ -405,7 +405,7 @@ impl<'a> Parser<'a> {
             && let Ok(index) = b.1.id.parse::<usize>()
             && let Some(heading) = self.headings.get_mut(index)
         {
-            heading.division = attr.id.clone();
+            heading.leading_div_id = attr.id.clone();
         }
         out.push(Block::div(attr, content));
         Ok(())
@@ -660,8 +660,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// The identifier of a heading before it is made unique.
-fn automatic_identifier(content: &[Inline], extensions: Extensions) -> Text {
+fn automatic_identifier_base(content: &[Inline], extensions: Extensions) -> Text {
     let mut id = String::with_capacity(64);
     if ascii_auto_identifier_into(content, extensions, &mut id) {
         text_from(&id)

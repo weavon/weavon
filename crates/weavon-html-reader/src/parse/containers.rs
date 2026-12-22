@@ -437,7 +437,6 @@ pub(crate) fn fix_plains(mut blocks: Vec<Block>, in_list: bool) -> Vec<Block> {
     blocks
 }
 
-/// The attributes of an ordered list: the start number and the number style.
 /// Puts the identifier of a list item on its first `Plain`, or on a `Div`
 /// around the item. The item includes the blocks between it and the next one.
 fn identify_item(id: Text, item: Option<&mut Vec<Block>>) {
@@ -454,6 +453,7 @@ fn identify_item(id: Text, item: Option<&mut Vec<Block>>) {
     }
 }
 
+/// The attributes of an ordered list: the start number and the number style.
 fn list_attributes(clean: &[(&str, &str)]) -> ListAttributes {
     let start = attribute(clean, "start")
         .and_then(read_integer)

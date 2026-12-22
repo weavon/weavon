@@ -227,10 +227,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Reads the `math` element of the tokens in `range`: the TeX annotation
-    /// when it has one, else the TeX of the MathML. MathML that Pandoc does
-    /// not read becomes its text in a `Span`. An element that shows nothing
-    /// gives no inline.
+    /// MathML that Pandoc does not read becomes its text in a `Span`. An
+    /// element that shows nothing gives no inline.
     fn math(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Option<Inline> {
         let annotation = self.tex_annotation(range.end);
         let tex = match annotation {
@@ -253,7 +251,6 @@ impl<'a> Parser<'a> {
         Some(Inline::Math(kind, tex))
     }
 
-    /// The text of a `math` element in a `Span` with its attributes.
     fn math_text(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Inline {
         let mut content = Inlines::new();
         for token in self.tokens.tokens.get(range).unwrap_or_default() {

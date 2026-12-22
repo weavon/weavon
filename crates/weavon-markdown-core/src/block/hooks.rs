@@ -18,8 +18,7 @@ pub struct ColdHooks {
     pub raw_tex_block: fn(&mut Parser, &[Ln], &mut Vec<Block>) -> Result<Option<usize>>,
     pub open_tex_end: fn(&mut Parser, &[Ln], Range<usize>) -> Option<usize>,
     pub open_raw_end: fn(&mut Parser, &[Ln], Range<usize>, usize, &mut FenceMemo) -> Option<usize>,
-    /// The first block tag at or after the byte offset of the last argument.
-    pub inline_block_tag: fn(&Parser, &str, usize) -> Option<usize>,
+    pub inline_block_tag: fn(&Parser, text: &str, from: usize) -> Option<usize>,
     pub try_cold_table: fn(
         crate::tables::ColdTableForm,
         &[Ln],

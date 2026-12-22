@@ -71,8 +71,6 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
         if at_open(parser, "thead") {
             head = section(parser, "thead")?;
         } else if at_open(parser, "tr") {
-            // The first row is the head when each cell is a header cell.
-            // Without cells it is dropped.
             let first = row(parser, 4)?;
             if first
                 .1
@@ -120,7 +118,6 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             skip_blank(parser);
         }
         if at_open(parser, "tfoot") {
-            // The first foot is the foot of the table.
             let last = section(parser, "tfoot")?;
             foot.get_or_insert(last);
             skip_blank(parser);

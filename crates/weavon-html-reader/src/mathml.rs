@@ -1,5 +1,3 @@
-//! The MathML of a `math` element that has no TeX annotation.
-
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -9,10 +7,6 @@ use weavon_ast::Text;
 use weavon_core::shared::text_from;
 use weavon_tagsoup::{AttrRange, CompactTokenView, CompactTokens};
 
-/// Returns the TeX of the `math` element whose open tag is the first token of
-/// `range` and whose close tag is the last one. The TeX is empty when the
-/// element shows nothing. Returns `None` when Pandoc does not read an element
-/// in it, or not with that number of children.
 pub(crate) fn math_element_to_tex(
     input: &str,
     tokens: &CompactTokens,

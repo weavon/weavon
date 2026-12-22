@@ -70,8 +70,7 @@ pub struct PendingInline {
     pub skip_plain: bool,
     pub no_trailing_newline: bool,
     pub trailing_space_break: bool,
-    /// A `Space` follows the text: a pipe table cell keeps the space before
-    /// the block tag that ends it.
+    /// A pipe table cell keeps the space before the block tag that ends it.
     pub space_after: bool,
 }
 

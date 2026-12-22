@@ -317,8 +317,6 @@ impl ColdRef<'_> {
         if self.split_budget == 0 || !(html || tex) {
             return None;
         }
-        // The answer is a `<` of a block tag or a `\\` of a TeX block, so a
-        // text with neither needs no scan.
         let has_tag = || {
             text.match_indices('<')
                 .any(|(i, _)| i >= from && is_mid_line_block_tag(text.at(i..)))

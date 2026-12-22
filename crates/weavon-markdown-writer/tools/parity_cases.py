@@ -216,7 +216,6 @@ MARKUA_SPANS = {
 for shape, src in MARKUA_SPANS.items():
     case(f"markua span {shape}", src, "markua")
 
-# I-MDW-01: math in a format with no math syntax.
 FORMULAS = [
     "x^2 + y_1", "\\alpha \\le \\beta", "\\mathbf{v}!w", "x_{a!b}", "\\mathit{x_1^2}",
     "\\mathbf{\\mathit{x_1}}", "\\text{a!$b$}", " a + b ", "\\frac{a}{b}", "\\sqrt", "a &",
@@ -230,7 +229,6 @@ for number, tex in enumerate(FORMULAS):
             case(f"I-MDW-01 {fmt} {kind} {number}",
                  f'[Para [Str "p", Space, Math {kind} "{quoted}", Space, Str "q"]]', fmt)
 
-# I-MDW-12: each level of nested divs adds a colon to its fence.
 DIVS = "Para [Str \"x\"]"
 for level in range(100):
     DIVS = f'Div ("",["d{level}"],[]) [{DIVS}, Para [Str "y"]]'

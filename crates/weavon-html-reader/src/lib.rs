@@ -532,9 +532,6 @@ fn walk_blocks_only(blocks: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
-/// Gives each heading its identifier, and reports an explicit identifier that
-/// is in use. The headings are in source order. Until this step, the
-/// identifier of each `Header` is its index in `headings`.
 fn identify_headings(
     blocks: &mut [Block],
     notes: &mut [parse::Note],
@@ -553,7 +550,7 @@ fn identify_headings(
         let id = match heading.id {
             parse::HeadingId::Explicit(id) => {
                 if !ids.register(&id) {
-                    let end = heading.end;
+                    let end = heading.end_token;
                     logs.push((
                         end,
                         LogMessage::DuplicateIdentifier(id.clone(), position(end)),
@@ -561,13 +558,13 @@ fn identify_headings(
                 }
                 id
             }
-            parse::HeadingId::Automatic(base) => ids.unique(&base),
+            parse::HeadingId::AutomaticBase(base) => ids.unique(&base),
             parse::HeadingId::None => Text::default(),
         };
         // Pandoc does not give a heading the identifier of the division
-        // around it: the section division of its HTML writer has the
+        // around it. The section division of its HTML writer has the
         // identifier of its heading.
-        found.push(if id == heading.division {
+        found.push(if id == heading.leading_div_id {
             Text::default()
         } else {
             id
@@ -1015,8 +1012,6 @@ mod tests {
         }
     }
 
-    /// Expands the tabs of `text` with a tab stop of 4, as the program does
-    /// before it reads.
     fn expand_tabs(text: &str) -> String {
         let expand = |line: &str| {
             let mut out = String::new();
@@ -1032,9 +1027,6 @@ mod tests {
         text.split('\n').map(expand).collect::<Vec<_>>().join("\n")
     }
 
-    /// Removes each line break between two wide characters, as the program
-    /// does after it reads with `east_asian_line_breaks`. The cases have the
-    /// break between two `Str`, and each wide character is a CJK character.
     fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
         weavon_ast::walk::walk_blocks_mut(doc, |block| {
             let Block::Para(inlines) = block else { return };

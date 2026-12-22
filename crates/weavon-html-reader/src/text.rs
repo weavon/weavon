@@ -631,8 +631,7 @@ pub(crate) fn attribute<'a, P: AttrPair>(attributes: &'a [P], name: &str) -> Opt
         .map(AttrPair::value)
 }
 
-/// Makes the attributes of a tree element from cleaned attributes. The `name`
-/// is the identifier of an element that has no `id`.
+/// Makes the attributes of a tree element from cleaned attributes.
 pub(crate) fn to_attr(attributes: &[(&str, &str)]) -> Attr {
     to_attr_excluding(attributes, &[])
 }

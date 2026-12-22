@@ -345,8 +345,6 @@ BATCH = 400
 
 
 def results(cases):
-    """Runs both readers on the cases. Returns the signature of the first
-    difference (or None), the oracle result and the Weavon result of each."""
     oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not oracle:
         sys.exit("set WEAVON_ORACLE_PANDOC")
@@ -382,8 +380,6 @@ def results(cases):
 
 
 def minimize(cases):
-    """Returns the different cases, each with all parts removed that the
-    difference does not need. A part is a tag, an attribute or a word."""
     split = re.compile(r"<!--.*?-->|<[^<>\s]*|\s+[^\s<>=]+(?:=\"[^\"]*\")?(?=[^<>]*>)|>|[^<>\s]+|\s+|<", re.S)
     kept = []
     for case, (signature, _, _) in zip(cases, results(cases)):
@@ -408,7 +404,6 @@ def minimize(cases):
 
 
 def compare(cases, verbose):
-    """Prints the difference classes. Returns the number of different cases."""
     classes = {}
     equal = 0
     for index, (case, (signature, want, got)) in enumerate(zip(cases, results(cases))):
@@ -470,8 +465,6 @@ def expect(cases):
 
 
 def record(issue, cases):
-    """Adds the standard output (JSON), the standard error output and the exit
-    code of the oracle for each case."""
     data = ROOT / "crates" / "weavon-html-reader" / "tests" / "oracle_cases.jsonl"
     known = set(data.read_text(encoding="utf-8").splitlines()) if data.exists() else set()
     with data.open("a", encoding="utf-8") as handle:

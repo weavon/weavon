@@ -63,7 +63,6 @@ pub(crate) type Parse<T> = Result<T, Stop>;
 /// One item of a definition list: the term and the definitions.
 type DefinitionItem = (Vec<Inline>, Vec<Vec<Block>>);
 
-/// The content of a note, and whether it can hold a note reference.
 pub(crate) struct Note {
     pub(crate) id: Text,
     pub(crate) content: Vec<Block>,
@@ -72,18 +71,14 @@ pub(crate) struct Note {
 
 pub(crate) enum HeadingId {
     Explicit(Text),
-    /// The identifier before it is made unique.
-    Automatic(Text),
+    AutomaticBase(Text),
     None,
 }
 
-/// What the identifier of a heading comes from.
 pub(crate) struct Heading {
     pub(crate) id: HeadingId,
-    /// The token after the content of the heading.
-    pub(crate) end: usize,
-    /// The identifier of the `div` that starts with the heading.
-    pub(crate) division: Text,
+    pub(crate) end_token: usize,
+    pub(crate) leading_div_id: Text,
 }
 
 /// The format name of a placeholder for a note reference. Input cannot make
@@ -97,8 +92,6 @@ const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
 const FAILED_BLOCK: u8 = 4;
 const FAILED_DEFINITION_PART: u8 = 8;
-/// Moves the two block flags for the blocks of a note section, where an `ol`
-/// has other rules.
 const FAILED_IN_ENDNOTES_SHIFT: u32 = 2;
 
 /// The extended set includes DocBook and EPUB tags and `title`.
@@ -411,8 +404,6 @@ pub(crate) struct Parser<'a> {
     /// For each token, the index of the next `dt` or `dd` open tag or `dl`
     /// close tag at or after it. Empty until the first definition list.
     next_definition_part: Vec<usize>,
-    /// The headings in source order, also the ones in dropped content. The
-    /// identifier of a `Header` is its index here until the parse ends.
     pub(crate) headings: Vec<Heading>,
     /// True when any heading was parsed inside a nested container (`depth > 0`).
     pub(crate) has_nested_headings: bool,

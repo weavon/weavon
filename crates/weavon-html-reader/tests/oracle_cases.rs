@@ -18,7 +18,6 @@ fn run(from: &str, input: &str) -> (String, String, i64) {
     let Some(Reader::Text(reader)) = weavon_html_reader::reader(&spec.name) else {
         panic!("{from} has no text reader");
     };
-    // The program ends each input with a newline.
     let input = format!("{}\n", input.trim_end_matches('\n'));
     let result = reader.read(&Sources::from_text(input), &options, &mut context);
     let mut stderr: String = context.log().iter().map(LogMessage::render).collect();

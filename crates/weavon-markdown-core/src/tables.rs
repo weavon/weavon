@@ -22,13 +22,10 @@ pub use pipes::{SmallBuf, split_pipes};
 
 /// The callbacks that the main parser gives to the table parser.
 pub trait CellParser {
-    /// Parses the inline content of a caption or a cell of a multiline table. The text is raw Markdown and can contain newlines.
     fn inlines(&mut self, text: &str) -> Vec<Inline>;
-    /// Parses the inline content of a cell on one line.
     fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
         self.inlines(text)
     }
-    /// Tells whether a block tag or a raw TeX block ends the inline text of `text` before its end.
     fn has_block_tag(&self, _text: &str) -> bool {
         false
     }
@@ -475,7 +472,6 @@ pub fn pipe_separator<P: CellParser>(
     Some(out)
 }
 
-/// Makes the content of a cell: a `Plain` block, or no block without inlines.
 pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
     if inlines.is_empty() {
         Vec::new()

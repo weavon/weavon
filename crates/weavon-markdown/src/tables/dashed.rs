@@ -125,7 +125,6 @@ fn alignments(lines: &[&str], columns: &[DashColumn]) -> Vec<Alignment> {
         .collect()
 }
 
-/// Makes a row from the lines of a simple or multiline row. The lines of a column are joined with newlines, and `inlines` reads them.
 fn line_row(
     lines: &[&str],
     columns: &[DashColumn],
