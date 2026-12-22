@@ -278,13 +278,23 @@ class PublishedBuild(unittest.TestCase):
         self.assertNotIn(flag, dist_build.rustflags(target, without="apple-silicon-copies"))
         self.assertNotIn(flag, measured_flags("aarch64-unknown-linux-gnu"))
 
-    def test_only_apple_silicon_leaves_out_the_function_padding(self) -> None:
-        flag = "-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel"
+    def test_only_apple_silicon_has_the_padding_and_loop_steps(self) -> None:
+        steps = {
+            "function-alignment": {"-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel"},
+            "loop-setup": {
+                "-Cllvm-args=-disable-machine-licm",
+                "-Cllvm-args=-disable-lsr",
+                "-Cllvm-args=-enable-load-pre=false",
+                "-Cllvm-args=-split-spill-mode=size",
+            },
+        }
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:
-            with self.subTest(target=target):
-                self.assertEqual(flag in measured_flags(target), target == "aarch64-apple-darwin")
-                self.assertNotIn(flag, dist_build.rustflags(target, without="function-alignment"))
+            for step, flags in steps.items():
+                with self.subTest(target=target, step=step):
+                    expected = flags if target == "aarch64-apple-darwin" else set()
+                    self.assertEqual(flags & set(measured_flags(target)), expected)
+                    self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
     def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
         flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12")
