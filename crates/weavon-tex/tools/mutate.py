@@ -403,7 +403,7 @@ FAULTS = [
         "two fonts in a format can have the same name",
         "format.rs",
         "engine.names.is_font(name) && identifiers.insert(name)",
-        "engine.names.is_font(name)",
+        "engine.names.is_font(name) && (identifiers.insert(name) || true)",
     ),
     (
         "T53",

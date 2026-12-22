@@ -234,6 +234,11 @@ fn a_value_that_no_run_saves_is_an_error() {
             &[0, 9],
         ),
         (r"\xa\xc", r"\xa\xb", b"a"),
+        (
+            r"\catcode42=13 \catcode43=13 \let*\relax\let+\relax",
+            r"\catcode42=13 \catcode45=13 \let*\relax\let-\relax",
+            b"*",
+        ),
         (r"\hyphenation{aa ac}", r"\hyphenation{aa ab}", b"a"),
         (
             r"\patterns{}\language=3 \patterns{}\language=0 ",
