@@ -123,9 +123,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     /// the external parameter entity `name`. The parse reports it as an
     /// [`XmlParseError::ExternalEntity`](crate::xml::XmlParseError::ExternalEntity).
     fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Result<(), XmlError> {
-        let mut rest = text;
-        while let Some(at) = rest.find('%') {
-            rest = rest.at(at + 1..);
+        for rest in text.split('%').skip(1) {
             if let Some((name, _)) = rest.split_once(';')
                 && let Some(Some(_)) = self.parameter_entities.get(name)
             {
