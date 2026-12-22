@@ -1,6 +1,6 @@
 //! The builder of a scene.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 use std::ops::Range;
@@ -14,9 +14,9 @@ use crate::ids::{
     RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId, next_tag,
 };
 use crate::page::{DocDefaults, DocSettings, Section, SectionKind};
-use crate::para::{FontFace, ParaFormat, Paragraph, RunFormat, RunKind};
+use crate::para::{FontFace, FontSet, ParaFormat, Paragraph, RunFormat, RunKind};
 use crate::style::{Comment, ListDef, ListInstance, NamedStyle, Note, Revision, Role, StyleBody};
-use crate::table::{Drawing, DrawingContent, Table};
+use crate::table::{Drawing, DrawingContent, DrawingPlacement, FloatAnchor, Table};
 use crate::tree::{self, MetaPath, NodeRef, PandocCell, PathIndex, Slot, TreePath, table_rows};
 
 mod leaves;
@@ -84,6 +84,28 @@ pub enum SceneError {
         /// The index of the cell.
         cell: u32,
     },
+    /// A group child whose group is a drawing of a different kind.
+    NotAGroup {
+        /// The drawing that is not a group.
+        drawing: DrawingId,
+    },
+    /// A drawing that cannot be a shape of a slide, a master, a layout or a
+    /// sheet. Such a drawing floats, its owner is the body story, no run holds
+    /// it, and only one list has it, one time.
+    ShapeList {
+        /// The drawing.
+        drawing: DrawingId,
+    },
+    /// A story that is not of the kind that its place needs.
+    StoryKind {
+        /// The story.
+        story: StoryId,
+    },
+    /// An [`Attach::Sheet`] to a section that is not a sheet.
+    NotASheet {
+        /// The section.
+        section: SectionId,
+    },
     /// The scene reached its memory budget.
     Budget {
         /// The budget in bytes.
@@ -105,6 +127,12 @@ impl fmt::Display for SceneError {
                 write!(f, "two pieces of paragraph {} overlap", para.ix)
             }
             Self::CellOutside { cell } => write!(f, "cell {cell} is outside its table"),
+            Self::NotAGroup { drawing } => write!(f, "drawing {} is not a group", drawing.ix),
+            Self::ShapeList { drawing } => {
+                write!(f, "drawing {} cannot be in this list of shapes", drawing.ix)
+            }
+            Self::StoryKind { story } => write!(f, "story {} is of a different kind", story.ix),
+            Self::NotASheet { section } => write!(f, "section {} is not a sheet", section.ix),
             Self::Budget { max_bytes } => write!(f, "the scene is above {max_bytes} bytes"),
         }
     }
@@ -127,6 +155,7 @@ pub struct SceneBuilder {
     cell_attaches: Vec<(TreePath, PandocCell, u32)>,
     claimed: HashMap<u32, Vec<Range<u32>>>,
     box_prev: Vec<Option<DrawingId>>,
+    listed: HashSet<DrawingId>,
     section_start: u32,
 }
 
@@ -159,6 +188,11 @@ impl SceneBuilder {
             drawing_story: Vec::new(),
             drawing_anchor: Vec::new(),
             next_box: Vec::new(),
+            group_children: Vec::new(),
+            themes: Vec::new(),
+            slide_masters: Vec::new(),
+            slide_layouts: Vec::new(),
+            sheet_styles: Vec::new(),
             notes: Vec::new(),
             note_stories: Vec::new(),
             comments: Vec::new(),
@@ -193,6 +227,7 @@ impl SceneBuilder {
             cell_attaches: Vec::new(),
             claimed: HashMap::new(),
             box_prev: Vec::new(),
+            listed: HashSet::new(),
             section_start: 0,
         };
         builder.run_index.insert(RunFormat::default(), defaults.run);
@@ -287,15 +322,19 @@ impl SceneBuilder {
     }
 
     fn check_fonts(&self, format: &RunFormat) -> Result<(), SceneError> {
-        let fonts = &format.fonts;
+        self.check_font_set(&format.fonts)?;
+        if let Some(style) = format.style {
+            self.check_style(style)?;
+        }
+        Ok(())
+    }
+
+    fn check_font_set(&self, fonts: &FontSet) -> Result<(), SceneError> {
         for font in [fonts.ascii, fonts.h_ansi, fonts.east_asia, fonts.cs]
             .into_iter()
             .flatten()
         {
             self.check(font.tag, font.ix, self.doc.fonts.len())?;
-        }
-        if let Some(style) = format.style {
-            self.check_style(style)?;
         }
         Ok(())
     }
@@ -511,10 +550,23 @@ impl SceneBuilder {
         drawing: Drawing,
     ) -> Result<(DrawingId, Option<StoryId>), SceneError> {
         self.check_story(story)?;
-        if let crate::table::DrawingPlacement::InGroup { group, .. } = drawing.placement {
-            self.check_drawing(group)?;
-        }
-        self.charge(size_of::<Drawing>())?;
+        let group = match &drawing.placement {
+            DrawingPlacement::InGroup { group, .. } => {
+                self.check_drawing(*group)?;
+                if self.doc.drawings.at(group.index()).content != DrawingContent::Group {
+                    return Err(SceneError::NotAGroup { drawing: *group });
+                }
+                Some(*group)
+            }
+            DrawingPlacement::Floating { floating } => {
+                if let FloatAnchor::Section { section } = floating.anchor {
+                    self.check(section.tag, section.ix, self.doc.sections.len())?;
+                }
+                None
+            }
+            DrawingPlacement::Inline => None,
+        };
+        self.charge(size_of::<Drawing>() + drawing.heap_bytes())?;
         let id = DrawingId {
             tag: self.tag(),
             ix: self.doc.drawings.len() as u32,
@@ -530,6 +582,10 @@ impl SceneBuilder {
         self.doc.drawing_story.push(content);
         self.doc.drawing_anchor.push(None);
         self.doc.next_box.push(None);
+        self.doc.group_children.push(Vec::new());
+        if let Some(group) = group {
+            self.doc.group_children.at_mut(group.index()).push(id);
+        }
         self.box_prev.push(None);
         Ok((id, content))
     }
@@ -571,7 +627,12 @@ impl SceneBuilder {
             self.check_revision(run.revision)?;
             match &run.kind {
                 RunKind::NoteRef { note } => self.check(note.tag, note.ix, self.doc.notes.len())?,
-                RunKind::Drawing { drawing } => self.check_drawing(*drawing)?,
+                RunKind::Drawing { drawing } => {
+                    self.check_drawing(*drawing)?;
+                    if self.listed.contains(drawing) {
+                        return Err(SceneError::ShapeList { drawing: *drawing });
+                    }
+                }
                 RunKind::CommentStart { comment }
                 | RunKind::CommentEnd { comment }
                 | RunKind::CommentRef { comment } => {
@@ -692,6 +753,13 @@ impl SceneBuilder {
                 self.check_drawing(*drawing)?;
                 self.charge(size_of::<(TreePath, Attach)>())
             }
+            Attach::Sheet { section } => {
+                self.check(section.tag, section.ix, self.doc.sections.len())?;
+                if self.doc.sheet(*section).is_none() {
+                    return Err(SceneError::NotASheet { section: *section });
+                }
+                self.charge(size_of::<(TreePath, Attach)>())
+            }
         }
     }
 
@@ -702,17 +770,19 @@ impl SceneBuilder {
         Ok(())
     }
 
-    /// Joins a cell of the table at `table` to the cell `word_cell` of its
-    /// scene table (an index in [`Table::cells`]). A Pandoc cell with no
-    /// call is a cell that Pandoc made.
+    /// Joins a cell of the table at `table` to its source cell. `source_cell` is
+    /// an index in [`Table::cells`], or in
+    /// [`SheetGrid::cells`](crate::SheetGrid::cells) for an
+    /// [`Attach::Sheet`]. A Pandoc cell with no call is a cell that Pandoc
+    /// made.
     pub fn attach_cell(
         &mut self,
         table: TreePath,
         cell: PandocCell,
-        word_cell: u32,
+        source_cell: u32,
     ) -> Result<(), SceneError> {
         self.charge(size_of::<(TreePath, PandocCell, u32)>())?;
-        self.cell_attaches.push((table, cell, word_cell));
+        self.cell_attaches.push((table, cell, source_cell));
         Ok(())
     }
 
@@ -781,10 +851,10 @@ impl SceneBuilder {
             })
             .collect();
         self.doc.mirror = mirror;
-        for (path, cell, word_cell) in std::mem::take(&mut self.cell_attaches) {
-            match self.resolve_cell(&nodes, &index, &path, cell, word_cell) {
+        for (path, cell, source_cell) in std::mem::take(&mut self.cell_attaches) {
+            match self.resolve_cell(&nodes, &index, &path, cell, source_cell) {
                 Ok(at) => {
-                    self.doc.cells.insert((NodeIx(at), cell), word_cell);
+                    self.doc.cells.insert((NodeIx(at), cell), source_cell);
                 }
                 Err(fault) => faults.push(fault),
             }
@@ -830,7 +900,7 @@ impl SceneBuilder {
         index: &PathIndex,
         path: &TreePath,
         cell: PandocCell,
-        word_cell: u32,
+        source_cell: u32,
     ) -> Result<u32, SceneError> {
         let at = index
             .resolve(path)
@@ -838,14 +908,19 @@ impl SceneBuilder {
         let NodeRef::Block(Block::Table(tree_table)) = nodes.at(at as usize).node else {
             return Err(SceneError::AttachKind { path: path.clone() });
         };
-        let Some(Attach::Table { table }) = &self.doc.mirror[at as usize].attach else {
-            return Err(SceneError::AttachKind { path: path.clone() });
+        let cells = match &self.doc.mirror[at as usize].attach {
+            Some(Attach::Table { table }) => self.doc.tables.at(table.index()).cells().len(),
+            Some(Attach::Sheet { section }) => {
+                let sheet = self.doc.sheet(*section);
+                sheet.map_or(0, |sheet| sheet.grid.cells().len())
+            }
+            _ => return Err(SceneError::AttachKind { path: path.clone() }),
         };
         let exists = table_rows(tree_table)
             .nth(cell.row as usize)
             .is_some_and(|row| (cell.col as usize) < row.cells.len());
-        if !exists || word_cell as usize >= self.doc.tables.at(table.index()).cells().len() {
-            return Err(SceneError::CellOutside { cell: word_cell });
+        if !exists || source_cell as usize >= cells {
+            return Err(SceneError::CellOutside { cell: source_cell });
         }
         Ok(at)
     }
@@ -854,7 +929,9 @@ impl SceneBuilder {
 fn fits(node: &tree::TreeNode<'_>, attach: &Attach) -> bool {
     match attach {
         Attach::Paras { .. } => node.is_leaf(),
-        Attach::Table { .. } => matches!(node.node, NodeRef::Block(Block::Table(_))),
+        Attach::Table { .. } | Attach::Sheet { .. } => {
+            matches!(node.node, NodeRef::Block(Block::Table(_)))
+        }
         Attach::Drawing { .. } => matches!(
             node.node,
             NodeRef::Block(Block::HorizontalRule | Block::Para(_) | Block::Plain(_))

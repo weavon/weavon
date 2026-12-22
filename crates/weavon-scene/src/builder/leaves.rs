@@ -21,9 +21,9 @@ impl SceneBuilder {
                 continue;
             };
             let doc = &self.doc;
-            let image = |drawing: DrawingId| match &doc.drawings[drawing.index()].content {
-                DrawingContent::Picture { src } => Some(image_key(src)),
-                _ => None,
+            let image = |drawing: DrawingId| {
+                let content = &doc.drawings.at(drawing.index()).content;
+                content.image_src().map(|src| image_key(src))
             };
             let mut runs = RunTokenizer::new(&image);
             for (k, piece) in pieces.get().iter().enumerate() {

@@ -14,6 +14,16 @@
 //! preorder of [`tree::nodes`], with the key of its subtree and its source.
 //! The crate `weavon-align` links the filtered document to the mirror.
 //!
+//! # Slides and sheets
+//!
+//! A [`Section`] is one Word section, one slide or one sheet. A
+//! [`SlideSection`] lists its shapes, which are drawings with their text in
+//! stories, so the link finds the text of a slide in the same way as the text
+//! of a Word text box. A slide takes its background and its fixed shapes from
+//! a [`SlideLayout`] and a [`SlideMaster`]. A [`SheetSection`] holds its cells
+//! in a [`SheetGrid`], and [`Attach::Sheet`] joins them to a `Table` of the
+//! tree.
+//!
 //! # A source file never fails
 //!
 //! A fact of a source file is never a [`SceneError`]. The builder corrects
@@ -40,6 +50,10 @@ mod doc;
 mod ids;
 mod page;
 mod para;
+mod preset;
+mod shape;
+mod sheet;
+mod slide;
 mod style;
 mod table;
 #[cfg(test)]
@@ -56,6 +70,10 @@ pub use doc::{
 pub use ids::*;
 pub use page::*;
 pub use para::*;
+pub use preset::PrstGeom;
+pub use shape::*;
+pub use sheet::*;
+pub use slide::*;
 pub use style::*;
 pub use table::*;
 pub use units::*;
