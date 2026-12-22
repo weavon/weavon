@@ -24,11 +24,12 @@ use super::decrypt::Decryptor;
 use super::filters::{self, FilterError};
 use super::parser::{Dict, Lexer, Object, Parser, Stream, Token, find, parse_error, rfind};
 
+mod entries;
 mod input;
 mod limits;
+mod sections;
 #[cfg(test)]
 mod tests;
-mod xref;
 
 use input::{FIRST_WINDOW, Input};
 
@@ -118,7 +119,7 @@ pub(crate) struct Document<'a> {
     context: &'a Context,
     max_depth: usize,
     header_offset: usize,
-    entries: xref::Entries,
+    entries: entries::Entries,
     pub(crate) trailer: Dict,
     crypt: Option<Decryptor>,
     /// Each loaded object, or the error of its parse.
@@ -235,7 +236,7 @@ impl<'a> Document<'a> {
             context,
             max_depth: context.limits.max_nesting_depth.clamp(1, 64),
             header_offset,
-            entries: xref::Entries::default(),
+            entries: entries::Entries::default(),
             trailer: Dict::new(),
             crypt: None,
             cache: crate::U32Map::new(),

@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use weavon_ast::SortCold as _;
+use weavon_cos::{is_delimiter, is_whitespace};
 
 use crate::shield::cache::Cache;
 use crate::shield::color::Rgb;
@@ -16,7 +17,7 @@ use super::geometry::{
     Area, IDENTITY, Matrix, Path, apply, contains, intersect, mostly_inside, mostly_outside,
     multiply, samples, transform_area,
 };
-use super::lex::{Dict, Lexer, MAX_ITEMS, Object, Token, get};
+use super::object::{Dict, Lexer, MAX_ITEMS, Object, Token, get};
 use super::space::{self, Base, Space};
 use super::state::{BlendMode, Graphics, Paint};
 use super::{Document, Page, check, text_string, visible};
@@ -478,22 +479,21 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 Some(_) => {}
             }
         }
-        let mut at = lexer.at + 1;
+        let mut at = lexer.tokens.pos + 1;
         loop {
-            let Some(found) = super::find_from(lexer.bytes, at, b"EI") else {
-                lexer.at = lexer.bytes.len();
+            let Some(found) = super::find_from(lexer.tokens.data, at, b"EI") else {
+                lexer.tokens.pos = lexer.tokens.data.len();
                 break;
             };
             let before = found
                 .checked_sub(1)
-                .and_then(|index| lexer.bytes.get(index))
+                .and_then(|index| lexer.tokens.data.get(index))
                 .copied();
-            let after = lexer.bytes.get(found + 2).copied();
-            if before.is_some_and(super::lex::is_white)
-                && after
-                    .is_none_or(|byte| super::lex::is_white(byte) || super::lex::is_delimiter(byte))
+            let after = lexer.tokens.data.get(found + 2).copied();
+            if before.is_some_and(is_whitespace)
+                && after.is_none_or(|byte| is_whitespace(byte) || is_delimiter(byte))
             {
-                lexer.at = found + 2;
+                lexer.tokens.pos = found + 2;
                 break;
             }
             at = found + 2;
@@ -593,7 +593,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             },
             "Tr" => {
                 self.state.render =
-                    u8::try_from(super::lex::whole(matrix[0]).unwrap_or(0).min(7)).unwrap_or(0)
+                    u8::try_from(super::object::whole(matrix[0]).unwrap_or(0).min(7)).unwrap_or(0)
             },
             "Tc" => self.state.char_space = matrix[0],
             "Tw" => self.state.word_space = matrix[0],

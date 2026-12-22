@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
@@ -113,29 +114,51 @@ fn ends_at(window: &[u8], at: usize) -> bool {
 }
 
 fn header_before(window: &[u8], at: usize, base: u64) -> Option<(ObjRef, usize)> {
-    let back = |end: usize, test: fn(u8) -> bool| -> usize {
-        window[..end]
-            .iter()
-            .rposition(|&byte| !test(byte))
-            .map_or(0, |found| found + 1)
-    };
-    let digit = |byte: u8| byte.is_ascii_digit();
-    let gen_end = back(at, is_whitespace);
-    let gen_start = back(gen_end, digit);
-    let num_end = back(gen_start, is_whitespace);
-    let num_start = back(num_end, digit);
-    let spaced = gen_end < at && num_end < gen_start;
-    let sized =
-        (1..=5).contains(&(gen_end - gen_start)) && (1..=10).contains(&(num_end - num_start));
-    let separated = num_start
+    let (num, generation) =
+        object_header(window, at, |bytes, end| back(bytes, end, is_whitespace))?;
+    let sized = generation.len() <= 5 && num.len() <= 10;
+    let separated = num
+        .start
         .checked_sub(1)
         .map_or(base == 0, |before| !is_regular(window[before]));
-    if !(spaced && sized && separated) {
+    if generation.end == at || !sized || !separated {
         return None;
     }
-    let num = parse_digits(&window[num_start..num_end])?;
-    let generation = parse_digits(&window[gen_start..gen_end])?;
-    Some((ObjRef::new(num, generation), num_start))
+    let start = num.start;
+    let r = ObjRef::new(
+        parse_digits(&window[num])?,
+        parse_digits(&window[generation])?,
+    );
+    Some((r, start))
+}
+
+fn back(bytes: &[u8], end: usize, test: fn(u8) -> bool) -> usize {
+    bytes
+        .get(..end)
+        .unwrap_or_default()
+        .iter()
+        .rposition(|&byte| !test(byte))
+        .map_or(0, |found| found + 1)
+}
+
+/// Finds the object number and the generation before the `obj` keyword at
+/// `at`, and returns the places of their digits. `skip_back` returns the start
+/// of the space that ends at an offset. The caller checks the byte before the
+/// object number, the space before `obj` and the number of digits. An `at`
+/// past the end of `bytes` counts as the end.
+pub fn object_header(
+    bytes: &[u8],
+    at: usize,
+    skip_back: impl Fn(&[u8], usize) -> usize,
+) -> Option<(Range<usize>, Range<usize>)> {
+    let digits_before = |at: usize| {
+        let end = skip_back(bytes, at).min(at);
+        back(bytes, end, |byte| byte.is_ascii_digit())..end
+    };
+    let generation = digits_before(at.min(bytes.len()));
+    let num = digits_before(generation.start);
+    (!generation.is_empty() && !num.is_empty() && num.end < generation.start)
+        .then_some((num, generation))
 }
 
 fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {

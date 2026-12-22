@@ -1,7 +1,13 @@
+use std::io::Write;
+use std::time::{Duration, Instant};
+
 use flate2::Compression;
+use flate2::write::DeflateEncoder;
+use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
+    CosDoc, CosError, CosLimits, DataEnd, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
+    flate_len,
 };
 
 use crate::common::{Failing, Pdf, no_repair, position, zlib, zlib_at};
@@ -202,6 +208,163 @@ fn flate_data_cut_after_some_output_gives_that_output() {
     let half = flate(&full[..full.len() / 2]).unwrap();
     assert!(!half.is_empty() && half.len() < text.len());
     assert!(text.starts_with(&half));
+}
+
+#[test]
+fn a_filter_tells_that_flate_data_ends_early() {
+    let full = zlib(&[b'a'; 4096]);
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        let limits = CosLimits {
+            policy,
+            ..CosLimits::default()
+        };
+        let end = |filter: Filter, data: &[u8]| {
+            let parms = FilterParms::new(|_| None);
+            filter.decode_ending(data, &parms, &limits, &mut Vec::new())
+        };
+        assert_eq!(end(Filter::Flate, &full).unwrap(), DataEnd::Complete);
+        let cut = &full[..full.len() - 4];
+        assert_eq!(end(Filter::Flate, cut).unwrap(), DataEnd::Early);
+        for (data, max, len, expected) in [
+            (&full[..], 4096, 4096, Some(DataEnd::Complete)),
+            (cut, 4096, 4096, Some(DataEnd::Early)),
+            (&full[..], 4095, 4096, None),
+            (b"no", 4096, 0, None),
+        ] {
+            let limits = CosLimits {
+                max_decoded_len: max,
+                ..limits.clone()
+            };
+            let (count, end) = flate_len(data, &limits);
+            assert_eq!((count, end.ok()), (len, expected));
+        }
+        assert_eq!(end(Filter::AsciiHex, b"41").unwrap(), DataEnd::Complete);
+    }
+}
+
+#[test]
+fn decode_returns_no_value() {
+    type Decode = fn(Filter, &[u8], &FilterParms, &CosLimits, &mut Vec<u8>) -> Result<(), CosError>;
+    let decode: Decode = Filter::decode;
+    let mut out = Vec::new();
+    let cut = &zlib(b"text")[..10];
+    decode(
+        Filter::Flate,
+        cut,
+        &FilterParms::new(|_| None),
+        &CosLimits::default(),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out, b"text");
+}
+
+#[test]
+fn the_length_of_flate_data_agrees_with_its_decoded_bytes() {
+    let text: Vec<u8> = (0..60_000u32).map(|i| (i * 7919 % 251) as u8).collect();
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&text).unwrap();
+    let raw = encoder.finish().unwrap();
+    let full = zlib(&text);
+    let mut inputs = vec![raw.clone(), raw[..raw.len() / 2].to_vec(), Vec::new()];
+    for place in [0, 2, 40, full.len() / 2, full.len() - 1] {
+        let mut damaged = full.clone();
+        damaged[place] ^= 0xFF;
+        inputs.extend([damaged, full[..place].to_vec()]);
+    }
+    inputs.push(full);
+    let mut complete = 0;
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        for (input, data) in inputs.iter().enumerate() {
+            for max_decoded_len in [text.len() as u64, 100] {
+                let limits = CosLimits {
+                    policy,
+                    max_decoded_len,
+                    ..CosLimits::default()
+                };
+                let mut out = Vec::new();
+                let parms = FilterParms::new(|_| None);
+                let decoded = Filter::Flate.decode_ending(data, &parms, &limits, &mut out);
+                let (len, end) = flate_len(data, &limits);
+                let label = format!("{policy:?} {input} {max_decoded_len}");
+                assert_eq!(format!("{end:?}"), format!("{decoded:?}"), "{label}");
+                if policy == ParsePolicy::Repair || end.is_ok() {
+                    assert_eq!(len, out.len() as u64, "{label}");
+                }
+                complete += usize::from(matches!(end, Ok(DataEnd::Complete)));
+            }
+        }
+    }
+    assert_eq!(
+        complete, 3,
+        "the raw data counts only with the repair policy"
+    );
+}
+
+#[test]
+fn the_length_of_flate_data_stops_at_a_deadline_and_a_cancel() {
+    let data = zlib(&[b'a'; 1 << 20]);
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        let limits = CosLimits {
+            policy,
+            ..CosLimits::default()
+        };
+        let late = CosLimits {
+            deadline: Instant::now().checked_sub(Duration::from_secs(1)),
+            ..limits.clone()
+        };
+        assert!(late.deadline.is_some());
+        let (len, end) = flate_len(&data, &late);
+        assert!(
+            matches!((len, &end), (0, Err(CosError::Timeout))),
+            "{end:?}"
+        );
+        let stopped = CosLimits {
+            cancel: Some(cancelled.clone()),
+            ..limits
+        };
+        let (len, end) = flate_len(&data, &stopped);
+        assert!(
+            matches!((len, &end), (0, Err(CosError::Cancelled))),
+            "{end:?}"
+        );
+    }
+}
+
+/// Only a check at the input can stop the data with no output. Only a check at
+/// the output can stop the short data with much output.
+#[test]
+fn flate_data_stops_at_a_deadline_during_the_read() {
+    const OUTPUT: usize = 24 << 20;
+    let empty_blocks = [0, 0, 0, 0xFF, 0xFF].repeat(4_000_000);
+    let end = [1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 1];
+    let empty = [&[0x78, 0x01], &empty_blocks[..], &end].concat();
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(&vec![0; OUTPUT]).unwrap();
+    let large = encoder.finish().unwrap();
+    for (label, data, policy) in [
+        ("empty", &empty, ParsePolicy::Strict),
+        ("empty", &empty, ParsePolicy::Repair),
+        ("large", &large, ParsePolicy::Repair),
+    ] {
+        let limits = || CosLimits {
+            policy,
+            max_decoded_len: OUTPUT as u64,
+            deadline: Some(Instant::now() + Duration::from_millis(2)),
+            ..CosLimits::default()
+        };
+        let mut out = Vec::new();
+        let parms = FilterParms::new(|_| None);
+        let end = Filter::Flate.decode_ending(data, &parms, &limits(), &mut out);
+        for (len, end) in [flate_len(data, &limits()), (out.len() as u64, end)] {
+            assert!(
+                matches!(end, Err(CosError::Timeout)) && len < OUTPUT as u64,
+                "{label} {policy:?}: {len} {end:?}"
+            );
+        }
+    }
 }
 
 fn stored_blocks(len: usize) -> Vec<u8> {

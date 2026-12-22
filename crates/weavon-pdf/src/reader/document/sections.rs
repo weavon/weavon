@@ -1,78 +1,9 @@
+use weavon_cos::ParsePolicy;
+
+use super::super::parser::{is_delimiter, is_white};
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 
-#[derive(Default)]
-pub(super) struct Entries {
-    dense: Vec<Option<Entry>>,
-    sparse: crate::U32Map<Entry>,
-    len: usize,
-}
-
-impl Entries {
-    pub(super) fn len(&self) -> usize {
-        self.len
-    }
-
-    pub(super) fn get(&self, id: u32) -> Option<Entry> {
-        match self.dense.get(id as usize) {
-            Some(Some(entry)) => Some(*entry),
-            _ => self.sparse.get(&id).copied(),
-        }
-    }
-
-    pub(super) fn insert(&mut self, id: u32, entry: Entry) {
-        let index = id as usize;
-        if let Some(slot @ Some(_)) = self.dense.get_mut(index) {
-            *slot = Some(entry);
-        } else if self.sparse.contains_key(&id) {
-            self.sparse.insert(id, entry);
-        } else {
-            self.len += 1;
-            if index < self.dense.len() {
-                *self.dense.at_mut(index) = Some(entry);
-            } else if index <= dense_limit(self.len) {
-                self.dense.resize(index + 1, None);
-                *self.dense.at_mut(index) = Some(entry);
-            } else {
-                self.sparse.insert(id, entry);
-            }
-        }
-    }
-
-    fn reserve(&mut self, start: u32, count: usize) {
-        let end = (start as usize).saturating_add(count);
-        if end > self.dense.len() && end <= dense_limit(self.len + count) {
-            self.dense.reserve_exact(end - self.dense.len());
-        }
-    }
-
-    pub(super) fn insert_if_absent(&mut self, id: u32, entry: Entry) {
-        if self.get(id).is_none() {
-            self.insert(id, entry);
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        *self = Entries::default();
-    }
-
-    pub(super) fn ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.sparse.keys().collect();
-        for (id, entry) in (0..=u32::MAX).zip(&self.dense) {
-            if entry.is_some() {
-                ids.push(id);
-            }
-        }
-        ids.sort_cold();
-        ids
-    }
-}
-
-fn dense_limit(entries: usize) -> usize {
-    entries.saturating_mul(2).saturating_add(4096)
-}
-
-pub(super) fn section_of(trailer: Dict) -> Section {
+fn section_of(trailer: Dict) -> Section {
     let offset = |key: &str| {
         trailer
             .get(key)
@@ -86,56 +17,24 @@ pub(super) fn section_of(trailer: Dict) -> Section {
     }
 }
 
-/// Returns a big-endian unsigned number.
-pub(super) fn be(bytes: &[u8]) -> u64 {
-    bytes
-        .iter()
-        .fold(0u64, |value, &byte| value << 8 | u64::from(byte))
-}
-
 /// Reads `n g` before the `obj` keyword at `at`. Returns the object
 /// number and the offset of `n`.
-pub(super) fn object_header_before(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let is_white = super::super::parser::is_white;
-    let mut position = at;
-    let skip_white = |position: &mut usize| {
-        while let Some(&b) = position.checked_sub(1).and_then(|i| bytes.get(i)) {
-            if !is_white(b) {
-                break;
-            }
-            *position -= 1;
-        }
-    };
-    let digits = |position: &mut usize| {
-        let end = *position;
-        while end - *position < 10
-            && let Some(&b) = position.checked_sub(1).and_then(|i| bytes.get(i))
-            && b.is_ascii_digit()
-        {
-            *position -= 1;
-        }
-        (*position < end).then_some((*position, end))
-    };
-    skip_white(&mut position);
-    digits(&mut position)?;
-    let before = position;
-    skip_white(&mut position);
-    if position == before {
-        return None;
-    }
-    let (start, end) = digits(&mut position)?;
-    if position
+fn object_header_before(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let (number, generation) = weavon_cos::object_header(bytes, at, |bytes, end| {
+        let before = bytes.get(..end).unwrap_or_default();
+        let last = before.iter().rposition(|&b| !is_white(b));
+        last.map_or(0, |last| last + 1)
+    })?;
+    let start = number.start;
+    let separated = start
         .checked_sub(1)
-        .and_then(|i| bytes.get(i))
-        .is_some_and(|&b| !is_white(b))
-    {
+        .and_then(|before| bytes.get(before))
+        .is_none_or(|&b| is_white(b));
+    if number.len() > 10 || generation.len() > 10 || !separated {
         return None;
     }
-    let id = std::str::from_utf8(bytes.get(start..end)?)
-        .ok()?
-        .parse()
-        .ok()?;
-    Some((id, start))
+    let number = std::str::from_utf8(bytes.get(number)?).ok()?;
+    Some((number.parse().ok()?, start))
 }
 
 impl<'a> Document<'a> {
@@ -168,8 +67,6 @@ impl<'a> Document<'a> {
         }
         Ok(found)
     }
-
-    // Cross-reference data.
 
     /// Reads the cross-reference chain. Returns `false` when the data is
     /// broken, so the caller scans the file instead. A cycle and a chain
@@ -225,7 +122,7 @@ impl<'a> Document<'a> {
         Ok(true)
     }
 
-    pub(super) fn read_section_at(&mut self, offset: usize) -> Option<Section> {
+    fn read_section_at(&mut self, offset: usize) -> Option<Section> {
         if let Some(section) = self.read_section(offset) {
             return Some(section);
         }
@@ -235,7 +132,7 @@ impl<'a> Document<'a> {
         None
     }
 
-    pub(super) fn read_section(&mut self, offset: usize) -> Option<Section> {
+    fn read_section(&mut self, offset: usize) -> Option<Section> {
         let mut size = FIRST_WINDOW;
         loop {
             let window = self.input.window(offset, size).ok()?;
@@ -266,11 +163,11 @@ impl<'a> Document<'a> {
         if stream.dict.get("Type").and_then(Object::as_name) != Some("XRef") {
             return None;
         }
-        self.read_xref_stream(&stream).ok()?;
+        self.read_xref_stream(&stream)?;
         Some(section_of((*stream.dict).clone()))
     }
 
-    pub(super) fn insert_entry(&mut self, id: u32, entry: Entry) -> Option<()> {
+    fn insert_entry(&mut self, id: u32, entry: Entry) -> Option<()> {
         if self.entries.len() >= MAX_ENTRIES {
             return None;
         }
@@ -278,122 +175,77 @@ impl<'a> Document<'a> {
         Some(())
     }
 
-    pub(super) fn read_table_body(&mut self, parser: &mut Parser<'_>) -> Option<Section> {
-        loop {
-            match parser.lexer.next().ok()?? {
-                Token::Keyword(b"trailer") => {
-                    let Object::Dict(trailer) = parser.object().ok()? else {
-                        return None;
-                    };
-                    return Some(section_of(Rc::unwrap_or_clone(trailer)));
-                }
-                Token::Int(start) => {
-                    let Some(Token::Int(count)) = parser.lexer.next().ok()? else {
-                        return None;
-                    };
-                    let start = u32::try_from(start).ok()?;
-                    let count = usize::try_from(count).ok()?;
-                    // Each entry has at least six bytes.
-                    if count > self.input.len() / 6 {
-                        return None;
-                    }
-                    self.entries.reserve(start, count);
-                    for index in 0..count {
-                        if index % 4096 == 4095 {
-                            self.check_deadline().ok()?;
-                        }
-                        let Some(Token::Int(offset)) = parser.lexer.next().ok()? else {
-                            return None;
-                        };
-                        let Some(Token::Int(_)) = parser.lexer.next().ok()? else {
-                            return None;
-                        };
-                        let Some(Token::Keyword(kind)) = parser.lexer.next().ok()? else {
-                            return None;
-                        };
-                        let id = start.checked_add(u32::try_from(index).ok()?)?;
-                        if kind == b"n"
-                            && let Ok(offset) = usize::try_from(offset)
-                            && offset > 0
-                        {
-                            self.insert_entry(id, Entry::Offset(offset))?;
-                        }
-                    }
-                }
-                _ => return None,
+    fn read_table_body(&mut self, parser: &mut Parser<'_>) -> Option<Section> {
+        let Lexer { data, pos, .. } = parser.lexer;
+        let mut lexer = weavon_cos::Lexer::new(data, pos, ParsePolicy::Repair);
+        // Each entry has at least six bytes.
+        let max_rows = self.input.len() / 6;
+        let mut permit = |rows: u32| rows as usize <= max_rows;
+        let mut read = 0usize;
+        let rows = lexer.table_rows(&mut permit, &mut |row| {
+            read += 1;
+            if read.is_multiple_of(4096) {
+                self.check_deadline().ok()?;
             }
-        }
+            match usize::try_from(row.field) {
+                Ok(offset @ 1..) if row.kind == b"n" => {
+                    self.insert_entry(row.num, Entry::Offset(offset))
+                }
+                _ => Some(()),
+            }
+        });
+        parser.lexer.pos = lexer.pos;
+        rows.ok()?;
+        let Object::Dict(trailer) = parser.object().ok()? else {
+            return None;
+        };
+        Some(section_of(Rc::unwrap_or_clone(trailer)))
     }
 
-    pub(super) fn read_xref_stream(&mut self, stream: &Stream) -> Result<()> {
-        let data = self.decode_strict(stream)?;
-        let widths: Vec<usize> = stream
-            .dict
-            .get("W")
-            .and_then(Object::as_array)
-            .unwrap_or_default()
-            .iter()
-            .map(|width| width.as_i64().and_then(|w| usize::try_from(w).ok()))
-            .collect::<Option<_>>()
-            .ok_or_else(|| parse_error("the cross-reference stream /W is not valid"))?;
-        if widths.len() != 3 || widths.iter().any(|&width| width > 8) {
-            return Err(parse_error("the cross-reference stream /W is not valid"));
-        }
-        let row = widths.iter().sum::<usize>();
-        if row == 0 {
-            return Err(parse_error("the cross-reference stream /W is empty"));
-        }
-        let size = stream
-            .dict
-            .get("Size")
-            .and_then(Object::as_i64)
-            .unwrap_or(0);
-        let index = match stream.dict.get("Index").and_then(Object::as_array) {
-            Some(index) => index.iter().filter_map(Object::as_i64).collect(),
-            None => vec![0, size],
+    fn read_xref_stream(&mut self, stream: &Stream) -> Option<()> {
+        let data = self.decode_strict(stream).ok()?;
+        let integers = |key| Some(stream.dict.get(key)?.as_array()?.iter().map(Object::as_i64));
+        let widths: Vec<usize> = integers("W")?
+            .map(|width| usize::try_from(width?).ok().filter(|&width| width <= 8))
+            .collect::<Option<_>>()?;
+        let widths = <[usize; 3]>::try_from(widths)
+            .ok()
+            .filter(|widths| *widths != [0; 3])?;
+        let index = match integers("Index") {
+            Some(index) => index.flatten().collect(),
+            None => vec![
+                0,
+                stream
+                    .dict
+                    .get("Size")
+                    .and_then(Object::as_i64)
+                    .unwrap_or(0),
+            ],
         };
-        let mut position = 0usize;
-        for pair in index.chunks(2) {
-            let [start, count] = pair else { break };
-            let (Ok(start), Ok(count)) = (u32::try_from(*start), usize::try_from(*count)) else {
-                break;
+        let subsections: Vec<(u32, u32)> = index
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map_while(|&[start, count]| {
+                let count = u32::try_from(count.min(u32::MAX.into())).ok()?;
+                Some((u32::try_from(start).ok()?, count))
+            })
+            .collect();
+        let _ = weavon_cos::stream_rows(widths, &subsections, &data, &mut |row| {
+            let entry = match row.kind {
+                1 => usize::try_from(row.second).ok().map(Entry::Offset),
+                2 => u32::try_from(row.second).ok().map(|stream| Entry::Packed {
+                    stream,
+                    index: u32::try_from(row.third).unwrap_or(u32::MAX),
+                }),
+                _ => None,
             };
-            let rows = data.len().saturating_sub(position) / row;
-            self.entries.reserve(start, count.min(rows));
-            for offset in 0..count {
-                let Some(fields) = data.get(position..position + row) else {
-                    return Ok(());
-                };
-                position += row;
-                let Some((kind, rest)) = fields.split_at_checked(widths[0]) else {
-                    return Ok(());
-                };
-                let Some((second, third)) = rest.split_at_checked(widths[1]) else {
-                    return Ok(());
-                };
-                let kind = if widths[0] == 0 { 1 } else { be(kind) };
-                let Some(id) = u32::try_from(offset)
-                    .ok()
-                    .and_then(|o| start.checked_add(o))
-                else {
-                    break;
-                };
-                let entry = match kind {
-                    1 => usize::try_from(be(second)).ok().map(Entry::Offset),
-                    2 => u32::try_from(be(second)).ok().map(|stream| Entry::Packed {
-                        stream,
-                        index: u32::try_from(be(third)).unwrap_or(u32::MAX),
-                    }),
-                    _ => None,
-                };
-                if let Some(entry) = entry
-                    && self.insert_entry(id, entry).is_none()
-                {
-                    return Ok(());
-                }
+            match entry {
+                Some(entry) => self.insert_entry(row.num, entry),
+                None => Some(()),
             }
-        }
-        Ok(())
+        });
+        Some(())
     }
 
     /// Scans the whole file for `n g obj` and `trailer`, for files with
@@ -413,9 +265,10 @@ impl<'a> Document<'a> {
             if scans.is_multiple_of(1024) {
                 self.check_deadline()?;
             }
-            if bytes.get(at + 3).is_some_and(|&b| {
-                !super::super::parser::is_white(b) && !super::super::parser::is_delimiter(b)
-            }) {
+            if bytes
+                .get(at + 3)
+                .is_some_and(|&b| !is_white(b) && !is_delimiter(b))
+            {
                 continue;
             }
             if let Some((id, start)) = object_header_before(bytes, at)

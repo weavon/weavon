@@ -1,4 +1,4 @@
-use super::lex::Lexer;
+use super::object::Lexer;
 
 pub(super) struct Room {
     pub(super) items_left: usize,
@@ -24,7 +24,7 @@ impl Room {
     #[inline(never)]
     pub(super) fn settle_read(&mut self, lexer: &Lexer<'_>, start: usize) {
         self.settle(lexer);
-        let read = lexer.at.max(lexer.reached).saturating_sub(start);
+        let read = lexer.tokens.pos.max(lexer.reached).saturating_sub(start);
         self.take(read / 32);
     }
 

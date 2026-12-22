@@ -702,6 +702,7 @@ dependencies = [
  "weavon-citeproc",
  "weavon-commonmark",
  "weavon-core",
+ "weavon-cos",
  "weavon-data",
  "weavon-djot",
  "weavon-docx",
