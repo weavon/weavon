@@ -570,7 +570,7 @@ impl<'a> AttributeNames<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BadReference, predefined_or_char_reference};
+    use super::{BadReference, Kind, Scanner, predefined_or_char_reference};
 
     #[test]
     fn resolves_predefined_entities_and_character_references() {
@@ -593,5 +593,13 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(predefined_or_char_reference(name), expected, "&{name};");
         }
+    }
+
+    #[test]
+    fn a_seek_past_the_end_reads_the_end() {
+        let mut scanner = Scanner::new(b"<a/>");
+        scanner.seek(100);
+        assert_eq!(scanner.position(), 4);
+        assert!(matches!(scanner.read(), Ok(token) if token.kind == Kind::Eof));
     }
 }
