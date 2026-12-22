@@ -430,6 +430,19 @@ fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
         ]),
         found
     );
+    for root in ["#[path = \"b.rs\"] mod a;", "include!(\"b.rs\");"] {
+        let root = format!("{root} #[cfg(test)] #[path = \"seq.rs\"] mod t;");
+        assert_eq!(
+            uses_of_crate(&[
+                ("src/lib.rs", &root),
+                ("src/b.rs", "mod seq;"),
+                ("src/b/seq.rs", ""),
+                ("src/seq.rs", READ),
+            ]),
+            found,
+            "{root}"
+        );
+    }
     let conditional = "#[cfg_attr(windows, path = \"b.rs\")] mod seq; \
                        #[cfg(test)] #[path = \"seq.rs\"] mod t;";
     assert_eq!(
