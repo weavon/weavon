@@ -136,10 +136,11 @@ impl CapabilityPolicy {
 ///
 /// Another process can put a link in the place of a file or a folder during
 /// an access. When the inner host is [`NativeHost`], [`ConfiguredNativeHost`],
-/// [`GuardedNativeHost`] or [`ScopedNativeHost`], a read follows no such link
-/// on Unix, and no such link in the place of the file on other systems. The
-/// host cannot prevent this race for a different inner host or for an access
-/// that is not a read of a file.
+/// [`GuardedNativeHost`] or [`ScopedNativeHost`], a read on Unix refuses a
+/// file that it reached through such a link, and a read on Windows refuses
+/// such a link in the place of the file. The host cannot prevent this race on
+/// other systems, for a different inner host, or for an access that is not a
+/// read of a file.
 #[derive(Debug)]
 pub struct PolicyHost<H> {
     inner: H,
@@ -221,9 +222,6 @@ impl<H: Host> PolicyHost<H> {
         ensure_regular_dyn(self.inner.as_dyn(), canonical)
     }
 
-    /// Reads a permitted regular file: with `read_file` from an open file
-    /// when the inner host reads the real file system, or with `read` through
-    /// the canonical path. The canonical path must be the same after the read.
     fn read_checked<T>(
         &mut self,
         path: &str,
@@ -266,9 +264,8 @@ impl<H: Host> PolicyHost<H> {
     }
 }
 
-/// Tells whether `H` reads the real file system with no layer of its own. A
-/// host that wraps another one can record or replace the bytes, so a read
-/// must go through it.
+/// Tells whether `H` is a native host. A host that wraps another one can
+/// record or replace the bytes, so a read must go through it.
 fn reads_real_files<H>() -> bool {
     use std::any::type_name;
     [
@@ -280,21 +277,20 @@ fn reads_real_files<H>() -> bool {
     .contains(&type_name::<H>())
 }
 
-/// Opens the regular file at the canonical path of a check. A link that
-/// took the place of the file after the check gives an error. On Unix, a link
-/// in the place of a folder below the root also gives an error.
 #[inline(never)]
 fn open_permitted(roots: &[PathBuf], canonical: &str) -> io::Result<File> {
     let path = Path::new(canonical);
     let file = super::open_regular_nofollow(path)?;
     #[cfg(unix)]
     {
-        let below_root = roots
+        // A file that the policy permits alone has no read root.
+        let is_same = roots
             .iter()
-            .find_map(|root| Some((root.as_path(), path.strip_prefix(root).ok()?)));
-        if let Some((root, below)) = below_root
-            && !is_file_below(&file, root, below)?
-        {
+            .map(PathBuf::as_path)
+            .chain([Path::new("/")])
+            .find_map(|root| Some((root, path.strip_prefix(root).ok()?)))
+            .map_or(Ok(false), |(root, below)| is_file_below(&file, root, below))?;
+        if !is_same {
             return Err(denied(canonical, "read of a changed path"));
         }
     }
@@ -303,20 +299,20 @@ fn open_permitted(roots: &[PathBuf], canonical: &str) -> io::Result<File> {
     Ok(file)
 }
 
-/// Tells whether `file` is the file at the path `below` in the folder
-/// `root`. The walk opens each folder in the folder before it and follows no
-/// link, so a swap of a folder cannot lead it out of the root.
 #[cfg(unix)]
 fn is_file_below(file: &File, root: &Path, below: &Path) -> io::Result<bool> {
     use nix::fcntl::{AtFlags, OFlag, open, openat};
     use nix::sys::stat::{Mode, fstat, fstatat};
-    // These flags need only the permission to search a folder, not to list it.
+    // `O_PATH` and `O_SEARCH` open a folder that permits a search but not a
+    // list. `O_RDONLY` also needs the permission to list.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     const SEARCH: OFlag = OFlag::O_PATH;
     #[cfg(target_vendor = "apple")]
     const SEARCH: OFlag = OFlag::O_SEARCH;
     #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
     const SEARCH: OFlag = OFlag::O_RDONLY;
+    // `O_NOFOLLOW` checks only the last part of a path, so the walk opens each
+    // folder in the folder before it.
     let flags = SEARCH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
     let (Some(folders), Some(name)) = (below.parent(), below.file_name()) else {
         return Ok(true);
