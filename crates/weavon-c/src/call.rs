@@ -74,17 +74,6 @@ fn format_utf8_error(source: &str, offset: u64, byte: u8) -> String {
     }
 }
 
-/// Rejects an input that is larger than the restricted input limit.
-pub(super) fn check_input(name: &str, input: &[u8]) -> Result<(), Failure> {
-    let limit = Limits::restricted().max_input_size;
-    if input.len() as u64 > limit {
-        return Err(Failure::InvalidArg(format!(
-            "{name} is larger than the limit of {limit} bytes."
-        )));
-    }
-    Ok(())
-}
-
 /// Runs a call: `args` reads the arguments on the thread of the caller,
 /// and `work` runs on a new thread with a stack of [`CALL_STACK_BYTES`].
 /// Each panic becomes [`WEAVON_ERR_PANIC`].
