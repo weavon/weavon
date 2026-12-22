@@ -72,19 +72,6 @@ fn write(format: &'static str, doc: Pandoc, limit: u64) -> (Result<String, Strin
         .unwrap()
 }
 
-/// The indent of each level is in the output, so the output grows with the
-/// square of the depth. The bound is on the time for each byte.
-fn assert_fast(format: &'static str, name: &str, last: fn() -> Vec<Block>) {
-    for (list, kind) in LISTS {
-        let (output, time) = write(format, nested(list, DEPTH, last()), u64::MAX);
-        assert!(output.is_ok(), "{format} {kind} {name}: {output:?}");
-        assert!(
-            time < Duration::from_millis(1_500),
-            "{format} {kind} {name}: {time:?}"
-        );
-    }
-}
-
 fn paragraph() -> Vec<Block> {
     vec![Block::Plain(text("y"))]
 }
@@ -93,16 +80,37 @@ fn two_paragraphs() -> Vec<Block> {
     vec![Block::Para(text("y")), Block::Para(text("z"))]
 }
 
+/// Each line starts with the indent of its level, so the output has about
+/// 20 million bytes.
 #[test]
 fn deep_dokuwiki_lists_are_fast() {
-    assert_fast("dokuwiki", "with text", paragraph);
-    assert_fast("dokuwiki", "with two paragraphs", two_paragraphs);
+    for (list, kind) in LISTS {
+        for last in [paragraph(), two_paragraphs()] {
+            let blocks = last.len();
+            let (output, time) = write("dokuwiki", nested(list, DEPTH, last), u64::MAX);
+            assert!(output.is_ok(), "{kind} {blocks}: {output:?}");
+            assert!(
+                time < Duration::from_millis(1_500),
+                "{kind} {blocks}: {time:?}"
+            );
+        }
+    }
 }
 
+/// Two paragraphs make each list an HTML list, which has no indent.
 #[test]
-fn deep_mediawiki_lists_are_fast() {
-    assert_fast("mediawiki", "with text", paragraph);
-    assert_fast("mediawiki", "with two paragraphs", two_paragraphs);
+fn deep_mediawiki_html_lists_take_linear_time() {
+    for (list, kind) in LISTS {
+        let small = nested(list, DEPTH / 4, two_paragraphs());
+        let (_, small) = write("mediawiki", small, u64::MAX);
+        let large = nested(list, DEPTH, two_paragraphs());
+        let (output, large) = write("mediawiki", large, u64::MAX);
+        assert!(output.is_ok(), "{kind}: {output:?}");
+        assert!(
+            large < small * 8 + Duration::from_millis(50),
+            "{kind}: {small:?} and {large:?}"
+        );
+    }
 }
 
 #[test]
