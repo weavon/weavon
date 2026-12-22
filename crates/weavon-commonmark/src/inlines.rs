@@ -235,7 +235,7 @@ fn trim_ascii_ws(text: &str) -> &str {
     while end > start && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
         end -= 1;
     }
-    text.at(start..end)
+    &text[start..end]
 }
 
 /// Parses inline content. Leading and trailing white space is removed first.
@@ -387,9 +387,7 @@ fn try_parse_plain_inlines(
             for (idx, &(ws, we_nl)) in s.iter().enumerate() {
                 let start = ws as usize;
                 let end = (we_nl >> 1) as usize;
-                out.push(Inline::Str(weavon_core::shared::text_from(
-                    trimmed.at(start..end),
-                )));
+                out.push(Inline::Str(Text::new(&trimmed[start..end])));
                 if idx + 1 < word_count {
                     out.push(if (we_nl & 1) != 0 {
                         Inline::SoftBreak

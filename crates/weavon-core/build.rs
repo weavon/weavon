@@ -4,6 +4,7 @@
 //! only for some inputs. The crate keeps them compressed and inflates each
 //! blob on its first use: `src/shared/nfc.rs` and `src/shared/emoji.rs` read the blobs.
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io;
@@ -50,8 +51,17 @@ fn invalid(what: &str) -> io::Error {
     io::Error::other(format!("cannot pack {what}"))
 }
 
-/// Packs the NFC tables: three sections, each a little-endian `u32` row count
-/// and then varint rows with deltas from the row before.
+/// Set in the length byte of a decomposition that is also a canonical composition.
+const COMPOSES: u8 = 0x80;
+
+/// Packs the NFC tables in two sections. Each section has a little-endian `u32`
+/// row count and then varint rows with deltas from the row before.
+///
+/// The compositions are not a section, because the decompositions hold them.
+/// The second character of a composition is the last character of its
+/// decomposition. In a decomposition of two characters, the other character is
+/// the first character of the composition. A longer decomposition does not
+/// hold the first character, so its row ends with that character.
 fn pack_nfc() -> io::Result<Vec<u8>> {
     use nfc_tables::{COMBINING_CLASSES, COMPOSITIONS, DECOMPOSITIONS, DECOMPOSITIONS_TEXT};
     let mut out = Vec::new();
@@ -66,6 +76,13 @@ fn pack_nfc() -> io::Result<Vec<u8>> {
         out.push(class);
         prev = high;
     }
+    let mut compositions: HashMap<char, (char, char)> = COMPOSITIONS
+        .iter()
+        .map(|&(first, second, composite)| (composite, (first, second)))
+        .collect();
+    if compositions.len() != COMPOSITIONS.len() {
+        return Err(invalid("COMPOSITIONS"));
+    }
     count(&mut out, DECOMPOSITIONS.len())?;
     let mut prev = 0;
     for &(c, span) in &DECOMPOSITIONS {
@@ -75,26 +92,30 @@ fn pack_nfc() -> io::Result<Vec<u8>> {
             .ok_or_else(|| invalid("DECOMPOSITIONS"))?;
         varint(&mut out, gap);
         prev = code;
-        let parts =
-            packed::text(DECOMPOSITIONS_TEXT, span).ok_or_else(|| invalid("DECOMPOSITIONS"))?;
-        out.push(u8::try_from(parts.chars().count()).map_err(io::Error::other)?);
-        for part in parts.chars() {
+        let parts: Vec<char> = packed::text(DECOMPOSITIONS_TEXT, span)
+            .ok_or_else(|| invalid("DECOMPOSITIONS"))?
+            .chars()
+            .collect();
+        let composition = compositions.remove(&c);
+        let flag = if composition.is_some() { COMPOSES } else { 0 };
+        out.push(u8::try_from(parts.len()).map_err(io::Error::other)? | flag);
+        for &part in &parts {
             varint(&mut out, u32::from(part));
         }
+        match (composition, parts.as_slice()) {
+            (None, _) => {}
+            (Some((first, second)), &[one, two]) if (first, second) == (one, two) => {}
+            (Some((first, second)), &[_, _, .., last]) if second == last => {
+                varint(&mut out, u32::from(first));
+            }
+            _ => return Err(invalid("COMPOSITIONS")),
+        }
     }
-    count(&mut out, COMPOSITIONS.len())?;
-    let mut prev = 0;
-    for &(first, second, composite) in &COMPOSITIONS {
-        let code = u32::from(first);
-        let gap = code
-            .checked_sub(prev)
-            .ok_or_else(|| invalid("COMPOSITIONS"))?;
-        varint(&mut out, gap);
-        prev = code;
-        varint(&mut out, u32::from(second));
-        varint(&mut out, u32::from(composite));
+    if compositions.is_empty() {
+        Ok(out)
+    } else {
+        Err(invalid("COMPOSITIONS"))
     }
-    Ok(out)
 }
 
 /// Packs the emoji tables as UTF-8 text: one line `{flag}{alias}\t{emoji}\n`

@@ -101,7 +101,7 @@ the repository; the behaviour was found with the oracle.
 | Original Rust syntax definitions (132 Rust definitions, covering all 194 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> highlight languages alongside the 62 KDE language definitions and shared Alerts helper) | Public language references and black-box Pandoc output | MIT OR Apache-2.0 | Rules in a Rust definition language. No KDE or skylighting XML file was read. | [`crates/weavon-highlight/clean_defs/`](../crates/weavon-highlight/clean_defs/) | ADR 25 |
 | HTTP/1.1 transport, framing, and CGI mode | `std::net` and black-box Pandoc output | MIT OR Apache-2.0 | Weavon-written HTTP and CGI layer with no external HTTP library | [`weavon-server`](../crates/weavon-server/) | ADR 26 |
 | Built-in CSL locale tables and Weavon Author-Date style | CSL 1.0.2 specification, linguistic knowledge, bibliographic conventions, and black-box Pandoc output | MIT OR Apache-2.0 | Weavon-written data | [`crates/weavon-data/data/csl/`](../crates/weavon-data/data/csl/) | ADR 27 |
-| Unicode Common Locale Data Repository (CLDR) | Unicode CLDR | Unicode-3.0 | Eligible CSL reference. The current tables use linguistic and observed values. | [Unicode licence](../third_party/licences/Unicode.txt) | ADR 27 |
+| Unicode Common Locale Data Repository (CLDR) | Unicode CLDR | Unicode-3.0 | CLDR 38.1 gives the sort orders of single languages, and the month names, quotation marks, era names and date patterns of the CSL locales. | [Unicode licence](../third_party/licences/Unicode.txt) | ADR 21, ADR 27 |
 | MediaWiki syntax-highlight language names | Black-box Pandoc output; candidate names from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer aliases (names only, BSD-2-Clause) | MIT OR Apache-2.0 | Observed language list (542 names) | [`wiki_highlight_languages.txt`](../crates/weavon-data/data/cold/wiki_highlight_languages.txt), [`probe_mediawiki_languages.py`](../crates/weavon-wiki/tools/probe_mediawiki_languages.py) | none (no reuse) |
 | mdoc `.St` standard-name expansions | Black-box Pandoc output | MIT OR Apache-2.0 | Observed (45 standard titles) | [`crates/weavon-roff/src/mdoc.rs`](../crates/weavon-roff/src/mdoc.rs) | none (no reuse) |
 | CommonMark specification examples | `commonmark-spec` 0.31.2 | CC-BY-SA-4.0 | Not in the repository: `tools/commonmark-spec/run.py` downloads the file and stores only numbers | `tools/commonmark-spec/` | none (no reuse) |
@@ -128,12 +128,13 @@ The versions below come from [`Cargo.lock`](../Cargo.lock).
 | `cc` | 1.11.1 | MIT OR Apache-2.0 | Build | `weavon-lua` builds Lua 5.4.8 and LPeg 1.1.0. |
 | `compact_str` | 0.10.0 | MIT | Run time | `weavon-ast-core` (`Text` small-string storage; ADR 35) |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | Tests | `weavon-font` (independent outline reader for the CFF subset tests; ADR 38) |
-| `harfrust` | 0.16.2 | MIT | Optional feature, not in the binary | `weavon-font` with the feature `shaper-harfrust` (full OpenType shaping; ADR 46) |
-| `read-fonts`, `font-types` | 0.47.0, 0.12.7 | MIT OR Apache-2.0 | Optional feature, not in the binary | Through `harfrust` (ADR 46) |
-| `yoke`, `zerofrom`, `foldhash` | 0.8.4, 0.1.8, 0.2.0 | Unicode-3.0, and Zlib for `foldhash` | Optional feature, not in the binary | Through `harfrust` (ADR 46) |
+| `harfrust` | 0.16.2 | MIT | Optional feature, not in the binary | `weavon-font` with the feature `shaper-harfrust` (full OpenType shaping; ADR 47) |
+| `read-fonts`, `font-types` | 0.47.0, 0.12.7 | MIT OR Apache-2.0 | Optional feature, not in the binary | Through `harfrust` (ADR 47) |
+| `yoke`, `zerofrom`, `foldhash` | 0.8.4, 0.1.8, 0.2.0 | Unicode-3.0, and Zlib for `foldhash` | Optional feature, not in the binary | Through `harfrust` (ADR 47) |
 | `exacl`, `uuid` | 0.13.0, see `Cargo.lock` | MIT; Apache-2.0 OR MIT | Run time on macOS | `weavon-core` reads the ACL of each entry of the path of a trusted program (ADR 39) |
 | `cpu-time`, `winapi` | 1.0.0, 0.3.9 | MIT OR Apache-2.0 | Run time on Windows | `weavon-core` reads the processor time of the process with `GetProcessTimes` (ADR 18) |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Run time | `weavon-cli` fills the boundary token of `--envelope` from the random number generator of the operating system (ADR 44). `NativeHost::random_bytes` of `weavon-core` reads the same generator on Unix and Windows (ADR 45). |
+| `memchr` | 2.8.3 | Unlicense OR MIT | Run time | `weavon-core` searches a whole input for one byte (ADR 46). |
 | `rustix`, `linux-raw-sys` | 1.1.6, 0.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Run time on Linux, and `rustix` on Unix | `weavon-core` reads the extended attribute `system.posix_acl_access` of each entry of the path of a trusted program (ADR 39). `weavon-cli` reads the size of the terminal with `termios::tcgetwinsize` (ADR 42). `weavon-server` locks the folder of an MCP `edit` call with `fs::flock`. `weavon-core` and `weavon-index` lock the pack folder and the index folder with the same call. |
 
 ## Candidates to study

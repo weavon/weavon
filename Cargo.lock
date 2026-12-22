@@ -925,6 +925,7 @@ dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
  "serde_json",
@@ -1469,6 +1470,14 @@ dependencies = [
  "weavon-ast",
  "weavon-data",
  "weavon-layout",
+]
+
+[[package]]
+name = "weavon-trust"
+version = "0.3.2"
+dependencies = [
+ "weavon-core",
+ "weavon-cos",
 ]
 
 [[package]]

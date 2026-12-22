@@ -477,7 +477,7 @@ impl<'a> ttf_parser::colr::Painter<'a> for StepRecorder {
 
 fn our_steps(ops: &[PaintOp]) -> Steps {
     // `ttf-parser` keeps 8 bits of the alpha value and drops the fraction.
-    let bytes = |c: Color| [c.red, c.green, c.blue, (c.alpha * 255.0 + 1e-3) as u8];
+    let bytes = |c: Color| [c.red, c.green, c.blue, (c.alpha * 255.0) as u8];
     let line_text = |line: &weavon_font::ColorLine| {
         let stops = stops_text(line.stops.iter().map(|s| (s.offset, bytes(s.color))));
         format!("{:?} {stops}", line.extend)
@@ -579,6 +579,93 @@ fn color_glyphs_match_the_other_parser() {
         glyphs > 0
     });
     println!("{checked} faces with color layers");
+}
+
+fn be16(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let count = u16::try_from(tables.len()).expect("table count");
+    let mut directory = be16(&[1, 0, count, 0, 0, 0]);
+    let mut body = Vec::new();
+    for (tag, table) in tables {
+        let offset = 12 + 16 * tables.len() + body.len();
+        directory.extend(*tag);
+        directory.extend([0; 4]);
+        for number in [offset, table.len()] {
+            directory.extend(u32::try_from(number).expect("u32").to_be_bytes());
+        }
+        body.extend(table);
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    [directory, body].concat()
+}
+
+const F2DOT14_ONE: u16 = 1 << 14;
+
+fn font_with_each_alpha() -> Vec<u8> {
+    let mut colr = be16(&[1, 0, 0, 0, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0]);
+    colr.extend(be16(&[0, 1, 0, 0, 10]));
+    colr.extend([10, 0, 0, 6, 0, 0]);
+    colr.extend([4, 0, 0, 16]);
+    colr.extend(be16(&[0, 0, 100, 0, 0, 100]));
+    colr.push(0);
+    colr.extend(be16(&[F2DOT14_ONE + 1]));
+    colr.extend((0..=F2DOT14_ONE).flat_map(|alpha| be16(&[alpha, 0, alpha])));
+
+    let mut cpal = be16(&[0, 1, 256, 256, 0, 12 + 2 * 256]);
+    cpal.extend(be16(&(0..256).collect::<Vec<_>>()));
+    cpal.extend((0..=255).flat_map(|alpha| [0, 0, 0, alpha]));
+
+    let mut head = vec![0; 54];
+    head[..4].copy_from_slice(&[0, 1, 0, 0]);
+    head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+    let mut hhea = vec![0; 36];
+    hhea[..4].copy_from_slice(&[0, 1, 0, 0]);
+    hhea[35] = 1;
+    sfnt(&[
+        (b"COLR", colr),
+        (b"CPAL", cpal),
+        (b"glyf", vec![0; 4]),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", vec![0; 4]),
+        (b"loca", vec![0; 4]),
+        (b"maxp", vec![0, 0, 0x50, 0, 0, 1]),
+    ])
+}
+
+#[test]
+fn each_alpha_value_matches_the_other_parser() {
+    let data = font_with_each_alpha();
+    let ours = Face::parse(&data, &FontLimits::default()).expect("our face");
+    let theirs = ttf_parser::Face::parse(&data, 0).expect("other face");
+    let mut pairs = 0;
+    for palette in 0..256 {
+        let mine = ours.color_glyph(GlyphId(0), palette, Color::BLACK);
+        let mine = our_steps(&mine.expect("COLR").expect("color glyph").ops);
+        let mut other = StepRecorder {
+            steps: Steps::new(),
+            outline: None,
+            palette,
+        };
+        let black = ttf_parser::RgbaColor::new(0, 0, 0, 255);
+        theirs
+            .paint_color_glyph(ttf_parser::GlyphId(0), palette, black, &mut other)
+            .expect("other color glyph");
+        let words = |steps: &Steps| -> Vec<String> {
+            let words = steps.list.iter().flat_map(|(text, _)| text.split(' '));
+            words.map(str::to_owned).collect()
+        };
+        let (mine, other) = (words(&mine), words(&other.steps));
+        assert_eq!(mine.len(), other.len(), "palette {palette}");
+        for (mine, other) in mine.iter().zip(&other) {
+            assert_eq!(mine, other, "palette {palette}");
+            pairs += usize::from(mine.contains('/'));
+        }
+    }
+    assert_eq!(pairs, 256 * (usize::from(F2DOT14_ONE) + 1));
 }
 
 #[test]

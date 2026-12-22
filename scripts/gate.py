@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import platform
@@ -29,7 +30,8 @@ import tomllib
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Iterable
+from types import ModuleType
+from typing import Callable, Iterable, Mapping
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
@@ -281,10 +283,10 @@ def run_cmd(
     ctx: GateContext,
     *,
     cwd: Path | None = None,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str | None] | None = None,
     capture: bool = False,
 ) -> tuple[int, str]:
-    merged_env = {**os.environ, **(env or {})}
+    merged_env = {name: value for name, value in {**os.environ, **(env or {})}.items() if value is not None}
     work_dir = cwd or ctx.root
     if argv[0] == PYTHON:
         script = next((arg for arg in argv[1:] if not arg.startswith("-")), "")
@@ -1620,11 +1622,35 @@ def cargo_features(features: str, package: str = "") -> list[str]:
     return [] if features == "default" else ["--features", f"{package}{features}"]
 
 
+def dist_recipe(source: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location("source_dist_build", source / "tools/measure/dist_build.py")
+    recipe = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = recipe
+    spec.loader.exec_module(recipe)
+    return recipe
+
+
 def build_dist(ctx: GateContext, source: Path, features: str) -> int:
-    env = dist_build.build_env(source, dist_build.host_triple() or "", os.environ)
-    env["CARGO_TARGET_DIR"] = str(repo_paths.cargo_target_dir(root=ctx.root))
-    argv = [*dist_build.cargo_command(None), *cargo_features(features)]
+    """Build `source` with its own recipe.
+
+    So the growth over --base counts a change of the recipe as well as a change
+    of the code, and it is the difference between the two release programs. The
+    release names its target, and a build without that name has a different size.
+    """
+    recipe = dist_recipe(source)
+    host = dist_build.host_triple()
+    target_dir = repo_paths.cargo_target_dir(root=ctx.root)
+    env = {
+        **recipe.build_env(source, host or "", os.environ),
+        "CARGO_TARGET_DIR": str(target_dir),
+        "CARGO_ENCODED_RUSTFLAGS": None,
+    }
+    argv = [*recipe.cargo_command(host), *cargo_features(features)]
     code, _ = run_cmd(argv, ctx, cwd=source, env=env)
+    if code == 0 and host:
+        program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
+        program.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target_dir / host / "dist" / program.name, program)
     return code
 
 
@@ -2096,8 +2122,8 @@ def _elf_checks(ctx: GateContext, binary: Path, target: str) -> Result:
                 return failed(f"{binary} has no LOAD segments")
             for fields in loads:
                 align = int(fields[-1], 0)
-                if align < 16384 or align % 16384:
-                    return failed(f"{binary} has a LOAD segment alignment {fields[-1]}, not a multiple of 16384")
+                if align < dist_build.ARM64_LINUX_PAGE:
+                    return failed(f"{binary} has a LOAD segment alignment {fields[-1]}, less than {dist_build.ARM64_LINUX_PAGE}")
     return PASSED
 
 

@@ -96,7 +96,7 @@ struct Part {
 /// Use [`crate::shape`] when the text needs only character mapping, Arabic
 /// joining and kerning.
 ///
-/// The result is not always equal to the result of HarfBuzz. ADR 46 in
+/// The result is not always equal to the result of HarfBuzz. ADR 47 in
 /// `docs/ADR.md` lists the fonts with a difference.
 ///
 /// # Errors

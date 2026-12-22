@@ -17,7 +17,7 @@ shaper-harfrust = ["dep:harfrust"]
 [dependencies]
 weavon-ast.workspace = true
 unicode-bidi = { workspace = true }
-# ADR 46 gives the reason for this release and its differences from HarfBuzz.
+# ADR 47 gives the reason for this release and its differences from HarfBuzz.
 harfrust = { version = "=0.16.2", optional = true }
 
 [build-dependencies]

@@ -20,6 +20,7 @@ mod incremental;
 mod objstm;
 mod optimize;
 mod pages;
+mod pdfx;
 mod poppler;
 mod random_access;
 mod redact;

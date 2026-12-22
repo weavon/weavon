@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts"), str(Path(__file__).parent)]
 import release_checksums
+import dist_build
 import size_ledger
 from test_size_breakdown import CODE, ELF, FAT_LTO_MAP, LD64_MAP, MACHO, fat_lto_program, macho
 
@@ -252,7 +253,7 @@ class Attribute(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             out = c.root / "out"
             self.assertEqual((c.root / "cargo-args").read_text().splitlines(), [
-                "rustc", "--locked", "--profile", "dist", "--target", "aarch64-apple-darwin", "-p", "weavon-cli",
+                "rustc", "--locked", *dist_build.std_args(), "--profile", "dist", "--target", "aarch64-apple-darwin", "-p", "weavon-cli",
                 "--bin", "weavon", "--features", "next", "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
             ])
             program = c.root / "cargo-target/aarch64-apple-darwin/dist/weavon"

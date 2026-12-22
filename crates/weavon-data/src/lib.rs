@@ -21,7 +21,7 @@ pub mod terms;
 
 use blob::{DEFAULT_TEMPLATES, FILES, index_text};
 
-pub use blob::inflate_zlib;
+pub use blob::{inflate_text, inflate_zlib};
 pub use csl::{default_style, locale_tags, locale_xml, page_labels};
 
 /// Returns the content of the embedded data file `name`.
