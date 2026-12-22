@@ -12,8 +12,8 @@ use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{Context, Error, WrapOption, WriterOptions};
 use weavon_layout::{Parts, Stream, literal, nest, vcat, vsep};
 
-/// Pandoc ends a link or an image at each link in its label, then writes the
-/// address again. This limit bounds the text of all these copies.
+/// Pandoc ends markup at each link in it, and emphasis at each strong text in
+/// it. Then it starts the markup again.
 const MAX_REPEATED_BYTES: usize = 16 << 20;
 
 const LABEL_BUCKETS: usize = 4_096;
@@ -29,7 +29,7 @@ struct Writer<'a> {
     image_number: usize,
     raw_tex: bool,
     table_level: usize,
-    repeats: usize,
+    repeat_bytes_left: usize,
 }
 
 #[derive(Default)]
@@ -55,6 +55,7 @@ struct Image {
     label: Vec<Inline>,
     attr: Attr,
     url: Text,
+    title: Text,
     target: Option<Text>,
 }
 
@@ -64,10 +65,16 @@ fn too_deep() -> crate::BoxError {
     )))
 }
 
+fn app_error(message: &'static str) -> crate::BoxError {
+    crate::BoxError::from(Error::App(weavon_core::shared::text_from(message)))
+}
+
 fn too_long() -> crate::BoxError {
-    crate::BoxError::from(Error::App(weavon_core::shared::text_from(
-        "The reStructuredText document exceeds the output limit.",
-    )))
+    app_error("The reStructuredText document exceeds the output limit.")
+}
+
+fn too_much_repeated() -> crate::BoxError {
+    app_error("The reStructuredText document repeats too much markup around links.")
 }
 
 fn output_limit(context: &Context) -> usize {
@@ -137,8 +144,11 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
         image_number: 0,
         raw_tex: false,
         table_level: 0,
-        repeats: MAX_REPEATED_BYTES.min(limit),
+        repeat_bytes_left: MAX_REPEATED_BYTES.min(limit.saturating_mul(nesting::NEW_INLINE_BYTES)),
     };
+    if !nesting::nests_within(&doc.blocks, writer.max_depth()) {
+        return Err(too_deep());
+    }
     // The notes of the title are the first notes, also without a template.
     let titleblock = writer.titleblock(doc)?;
     if options.template.is_some() {

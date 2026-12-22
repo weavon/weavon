@@ -94,7 +94,7 @@ impl Writer<'_> {
         if !inlines_nest_within(text, self.max_depth() - depth) {
             return Err(super::too_deep());
         }
-        let text = flatten(text, &mut self.repeats).ok_or_else(super::too_long)?;
+        let text = flatten(text, self.context, &mut self.repeat_bytes_left)?;
         self.inline_list(&text, depth)
     }
 
@@ -211,7 +211,7 @@ impl Writer<'_> {
 
     fn image(
         &mut self,
-        (attr, label, Target { url, .. }): &(Attr, Vec<Inline>, Target),
+        (attr, label, Target { url, title }): &(Attr, Vec<Inline>, Target),
         target: Option<&weavon_ast::Text>,
         depth: usize,
     ) -> Result<Doc> {
@@ -219,6 +219,7 @@ impl Writer<'_> {
             label: label.clone(),
             attr: attr.clone(),
             url: url.clone(),
+            title: title.clone(),
             target: target.cloned(),
         };
         let indices = self.image_labels.indices(label);

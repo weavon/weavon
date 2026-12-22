@@ -9,6 +9,7 @@ use weavon_layout::{Doc, chomp, literal, split_edges};
 use weavon_templates::Val;
 
 use super::Writer;
+use super::nesting::meta_nests_within;
 
 impl Writer<'_> {
     pub(super) fn titleblock(&mut self, doc: &Pandoc) -> Result<Doc> {
@@ -22,8 +23,12 @@ impl Writer<'_> {
 
     pub(super) fn standalone(&mut self, doc: &Pandoc, titleblock: Doc) -> Result<String> {
         let options = self.options;
-        let max_depth = self.context.limits.max_nesting_depth.min(128);
+        let max_depth = self.max_depth();
         check_variable_depth(&options.variables, max_depth)?;
+        let mut meta = doc.meta.0.values();
+        if !meta.all(|value| meta_nests_within(value, max_depth)) {
+            return Err(super::too_deep());
+        }
         let shared = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
             &doc.meta,
@@ -50,9 +55,6 @@ impl Writer<'_> {
             return Ok(String::new());
         };
         fields.0.remove("body");
-        if !super::nesting::nests_within(&doc.blocks, max_depth) {
-            return Err(super::too_deep());
-        }
         if !has_raw_tex(&doc.blocks) && !self.notes.iter().any(|note| has_raw_tex(&note.blocks)) {
             if self.raw_tex {
                 fields.insert("rawtex", Val::Bool(true));

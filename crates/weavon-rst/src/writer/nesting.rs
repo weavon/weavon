@@ -2,39 +2,74 @@
 //! needs a space or a permitted character on each side.
 
 use weavon_ast::walk::{VisitorMut, walk_mut};
-use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Row, Text};
-use weavon_core::FormatId;
+use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, MetaValue, Row, Text};
+use weavon_core::{Context, FormatId};
 
-/// Returns `None` when the copies of link addresses need more than `left` bytes.
-pub(super) fn flatten(inlines: &[Inline], left: &mut usize) -> Option<Vec<Inline>> {
-    let mut visitor = Flatten { left: Some(*left) };
+use super::too_much_repeated;
+use crate::CrateResult as Result;
+
+pub(super) const NEW_INLINE_BYTES: usize = 256;
+const FREE_NEW_INLINES: usize = 8;
+
+pub(super) const EXTRA_TABLE_LEVELS: usize = 1;
+
+pub(super) fn flatten(
+    inlines: &[Inline],
+    context: &Context,
+    extra_bytes: &mut usize,
+) -> Result<Vec<Inline>> {
+    let mut visitor = Flatten {
+        context,
+        extra_bytes: *extra_bytes,
+        result: Ok(()),
+    };
     let mut out = inlines.to_vec();
     walk_mut(&mut out, &mut visitor);
-    *left = visitor.left?;
-    Some(out)
+    *extra_bytes = visitor.extra_bytes.min(*extra_bytes);
+    visitor.result.map(|()| out)
 }
 
-struct Flatten {
-    left: Option<usize>,
+struct Flatten<'a> {
+    context: &'a Context,
+    extra_bytes: usize,
+    result: Result<()>,
 }
 
-impl VisitorMut for Flatten {
+impl VisitorMut for Flatten<'_> {
     fn inlines(&mut self, inlines: &mut Vec<Inline>) {
-        let level = std::mem::take(inlines);
-        let mut parts = Vec::with_capacity(level.len());
-        for inline in level {
+        if self.result.is_ok() {
+            self.result = self.flatten_list(inlines);
+        }
+    }
+}
+
+impl Flatten<'_> {
+    fn flatten_list(&mut self, inlines: &mut Vec<Inline>) -> Result<()> {
+        let list = std::mem::take(inlines);
+        let free = list
+            .len()
+            .saturating_mul(FREE_NEW_INLINES * NEW_INLINE_BYTES);
+        self.extra_bytes = self.extra_bytes.saturating_add(free);
+        let mut parts = Vec::with_capacity(list.len());
+        for inline in list {
             if content(&inline).is_some_and(|content| !content.is_empty()) {
-                self.divide(inline, &mut parts);
+                self.divide(inline, &mut parts)?;
             } else {
                 parts.push(inline);
             }
         }
-        *inlines = separate(parts);
+        *inlines = self.separate(parts)?;
+        Ok(())
     }
-}
 
-impl Flatten {
-    fn divide(&mut self, mut outer: Inline, out: &mut Vec<Inline>) {
+    fn charge(&mut self, text_bytes: usize) -> Result<()> {
+        self.context.check_deadline()?;
+        let left = self.extra_bytes.checked_sub(NEW_INLINE_BYTES + text_bytes);
+        self.extra_bytes = left.ok_or_else(too_much_repeated)?;
+        Ok(())
+    }
+
+    fn divide(&mut self, mut outer: Inline, out: &mut Vec<Inline>) -> Result<()> {
         let mut parts: Vec<Inline> = Vec::new();
         if holds_text_only(&outer) {
             let inner = content_mut(&mut outer).map(std::mem::take);
@@ -52,13 +87,7 @@ impl Flatten {
                 }
                 if !open {
                     if std::mem::replace(&mut repeated, true) {
-                        let left = self
-                            .left
-                            .and_then(|left| left.checked_sub(address_size(&outer)));
-                        self.left = left;
-                        if left.is_none() {
-                            return;
-                        }
+                        self.charge(address_size(&outer))?;
                     }
                     parts.push(outer.clone());
                     // The text shows no citations or attributes. The empty pair
@@ -102,6 +131,36 @@ impl Flatten {
             out.push(part);
             out.extend(edges.1.then_some(Inline::Space));
         }
+        Ok(())
+    }
+
+    fn separate(&mut self, mut parts: Vec<Inline>) -> Result<Vec<Inline>> {
+        // Only the first display formula of a list takes the spaces after it.
+        if let Some(math) = parts.iter().position(is_display_math) {
+            let spaces = parts.iter().skip(math + 1);
+            let spaces = spaces.take_while(|i| matches!(i, Inline::Space)).count();
+            parts.drain(math + 1..=math + spaces);
+        }
+        let mut out: Vec<Inline> = Vec::with_capacity(parts.len());
+        for inline in parts {
+            let last = out.last();
+            let dropped = match &inline {
+                Inline::Str(text) => text.is_empty(),
+                Inline::Link(_) | Inline::Image(_) => false,
+                other => content(other).is_some_and(<[Inline]>::is_empty),
+            };
+            if dropped {
+                continue;
+            }
+            if last.is_some_and(|last| {
+                is_markup(last) && !can_follow(&inline) || is_markup(&inline) && !can_precede(last)
+            }) {
+                self.charge(0)?;
+                out.push(separator());
+            }
+            out.push(inline);
+        }
+        Ok(out)
     }
 }
 
@@ -124,6 +183,7 @@ pub(super) fn nests_within(blocks: &[Block], depth: usize) -> bool {
     let items = |items: &[Vec<Block>]| items.iter().all(|blocks| nests_within(blocks, depth));
     let rows = |rows: &[Row]| {
         let mut cells = rows.iter().flat_map(|row| &row.cells);
+        let depth = depth.saturating_sub(EXTRA_TABLE_LEVELS);
         cells.all(|cell| nests_within(&cell.content, depth))
     };
     let caption = |caption: &Caption| {
@@ -153,6 +213,19 @@ pub(super) fn nests_within(blocks: &[Block], depth: usize) -> bool {
     })
 }
 
+pub(super) fn meta_nests_within(value: &MetaValue, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match value {
+        MetaValue::MetaMap(map) => map.values().all(|value| meta_nests_within(value, depth)),
+        MetaValue::MetaList(list) => list.iter().all(|value| meta_nests_within(value, depth)),
+        MetaValue::MetaInlines(inlines) => inlines_nest_within(inlines, depth),
+        MetaValue::MetaBlocks(blocks) => nests_within(blocks, depth),
+        MetaValue::MetaBool(_) | MetaValue::MetaString(_) => true,
+    }
+}
+
 pub(super) fn inlines_nest_within(inlines: &[Inline], depth: usize) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return false;
@@ -165,34 +238,6 @@ pub(super) fn inlines_nest_within(inlines: &[Inline], depth: usize) -> bool {
         }
         other => content(other).is_none_or(|inner| inlines_nest_within(inner, depth)),
     })
-}
-
-fn separate(mut parts: Vec<Inline>) -> Vec<Inline> {
-    // Only the first display formula of a list takes the spaces after it.
-    if let Some(math) = parts.iter().position(is_display_math) {
-        let spaces = parts.iter().skip(math + 1);
-        let spaces = spaces.take_while(|i| matches!(i, Inline::Space)).count();
-        parts.drain(math + 1..=math + spaces);
-    }
-    let mut out: Vec<Inline> = Vec::with_capacity(parts.len());
-    for inline in parts {
-        let last = out.last();
-        let dropped = match &inline {
-            Inline::Str(text) => text.is_empty(),
-            Inline::Link(_) | Inline::Image(_) => false,
-            other => content(other).is_some_and(<[Inline]>::is_empty),
-        };
-        if dropped {
-            continue;
-        }
-        if last.is_some_and(|last| {
-            is_markup(last) && !can_follow(&inline) || is_markup(&inline) && !can_precede(last)
-        }) {
-            out.push(separator());
-        }
-        out.push(inline);
-    }
-    out
 }
 
 fn content(inline: &Inline) -> Option<&[Inline]> {
@@ -306,7 +351,7 @@ mod tests {
         };
         let cite = Inline::Cite(Box::new((vec![citation], text.clone())));
         for outer in [Inline::span(attr, text), cite] {
-            let parts = flatten(&[outer], &mut 0).unwrap();
+            let parts = flatten(&[outer], &Context::pure(), &mut 0).unwrap();
             let hidden = parts.iter().filter(|part| match part {
                 Inline::Span(b) => b.0.get("k").is_some(),
                 Inline::Cite(b) => !b.0.is_empty(),
