@@ -104,9 +104,7 @@ impl Tags {
         };
         let mut kids = kids_of(overlay, parent)?;
         kids.retain(|kid| kid.as_reference() != Some(element));
-        update(overlay, parent, |dict| {
-            dict.insert("K", Object::Array(kids));
-        })
+        overlay.set_entry(parent, "K", Object::Array(kids))
     }
 
     pub(crate) fn write(self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
@@ -149,9 +147,7 @@ impl Tags {
         let form = overlay.add(Node::Object(Object::Dict(form)))?;
         let mut kids = kids_of(overlay, parent)?;
         kids.push(Object::Ref(form));
-        update(overlay, parent, |dict| {
-            dict.insert("K", Object::Array(kids));
-        })?;
+        overlay.set_entry(parent, "K", Object::Array(kids))?;
         Ok(form)
     }
 }
@@ -216,9 +212,7 @@ fn replace_widget(
     }
     kids.extend(content);
     let has_kids = !kids.is_empty();
-    update(overlay, element, |dict| {
-        dict.insert("K", Object::Array(kids));
-    })?;
+    overlay.set_entry(element, "K", Object::Array(kids))?;
     Ok(has_kids)
 }
 
@@ -264,7 +258,5 @@ fn describe(
         all.push(attributes);
         attributes = Object::Array(all);
     }
-    update(overlay, element, |dict| {
-        dict.insert("A", attributes);
-    })
+    overlay.set_entry(element, "A", attributes)
 }

@@ -206,9 +206,7 @@ fn fill_field(
                 }
                 return draw(overlay, tree, field, std::slice::from_ref(text), fallback);
             }
-            update(overlay, field.r, |dict| {
-                dict.insert("V", Object::String(text_string(text)));
-            })?;
+            overlay.set_entry(field.r, "V", Object::String(text_string(text)))?;
             refresh(overlay, tree, field, fallback)
         }
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(false)) => {
@@ -298,9 +296,7 @@ fn set_state(
         })?;
     }
     let value = Name::from(state.as_deref().unwrap_or("Off"));
-    update(overlay, field.r, |dict| {
-        dict.insert("V", Object::Name(value));
-    })
+    overlay.set_entry(field.r, "V", Object::Name(value))
 }
 
 fn add_check_appearances(
@@ -320,9 +316,7 @@ fn add_check_appearances(
     states.insert("Off", Object::Ref(off));
     let mut appearances = Dict::new();
     appearances.insert("N", Object::Dict(states));
-    update(overlay, widget, |dict| {
-        dict.insert("AP", Object::Dict(appearances));
-    })?;
+    overlay.set_entry(widget, "AP", Object::Dict(appearances))?;
     Ok("Yes".to_owned())
 }
 

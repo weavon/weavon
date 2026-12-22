@@ -153,6 +153,15 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
     }
 
+    /// Sets `key` in the dictionary of `r`, when `r` has one.
+    pub(crate) fn set_entry(&mut self, r: ObjRef, key: &str, value: Object) -> Result<()> {
+        if let Some(mut dict) = self.dict(Some(&Object::Ref(r)))? {
+            dict.insert(key, value);
+            self.set_object(r, Object::Dict(dict));
+        }
+        Ok(())
+    }
+
     pub(crate) fn array(&self, value: Option<&Object>) -> Result<Option<Vec<Object>>> {
         Ok(match self.object(value)? {
             Some(Object::Array(items)) => Some(items),

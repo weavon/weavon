@@ -193,16 +193,15 @@ fn pair<'a, 's>(
     value: Option<&Object>,
     copy: Option<&Object>,
 ) -> Result<()> {
-    let first = match (value.cloned(), copy.cloned()) {
-        (Some(Object::Ref(r)), Some(copy @ (Object::Array(_) | Object::Dict(_)))) => {
-            read(source.doc, r)?.zip(Some(copy))
-        }
-        (Some(value @ (Object::Array(_) | Object::Dict(_))), Some(Object::Ref(r))) => {
-            Some(value).zip(read(main.doc, r)?)
-        }
-        (value, copy) => value.zip(copy),
+    let resolved = |doc: &CosDoc<'_>, one: &Object, other: &Object| match (one, other) {
+        (Object::Ref(r), Object::Array(_) | Object::Dict(_)) => read(doc, *r),
+        _ => Ok(Some(one.clone())),
     };
-    let mut stack = Vec::from_iter(first);
+    let (Some(value), Some(copy)) = (value, copy) else {
+        return Ok(());
+    };
+    let value_and_copy = resolved(source.doc, value, copy)?.zip(resolved(main.doc, copy, value)?);
+    let mut stack = Vec::from_iter(value_and_copy);
     while let Some(next) = stack.pop() {
         copier.check()?;
         let next = match next {

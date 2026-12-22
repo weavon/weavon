@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::content;
 use crate::error::{CosError, Result};
 use crate::forms::appearance::Fallback;
-use crate::forms::fill::{refresh, update};
+use crate::forms::fill::refresh;
 use crate::forms::tags::Tags;
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
@@ -226,38 +226,33 @@ pub(crate) fn prune_field_tree(
             let mut kids = overlay.array(dict.get(b"Kids"))?.unwrap_or_default();
             kids.retain(|kid| kid.as_reference() != Some(current));
             if !kids.is_empty() {
-                update(overlay, parent, |dict| {
-                    dict.insert("Kids", Object::Array(kids));
-                })?;
+                overlay.set_entry(parent, "Kids", Object::Array(kids))?;
                 break;
             }
             current = parent;
         }
     }
     let root = overlay.root()?;
+    let mut catalog = overlay.dict_at(root)?;
     if roots.is_empty() {
-        return update(overlay, root, |catalog| {
-            catalog.remove(b"AcroForm");
-        });
+        catalog.remove(b"AcroForm");
+        overlay.set_object(root, Object::Dict(catalog));
+        return Ok(());
     }
-    let order = overlay.array(tree.form.get(b"CO"))?;
-    let change = |form: &mut Dict| {
-        form.insert("Fields", Object::Array(roots));
-        form.remove(b"XFA");
-        form.remove(b"NeedAppearances");
-        if let Some(mut order) = order {
-            order.retain(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
-            form.insert("CO", Object::Array(order));
-        }
-    };
+    let mut form = overlay.dict(catalog.get(b"AcroForm"))?.unwrap_or_default();
+    form.insert("Fields", Object::Array(roots));
+    form.remove(b"XFA");
+    form.remove(b"NeedAppearances");
+    if let Some(mut order) = overlay.array(form.get(b"CO"))? {
+        order.retain(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
+        form.insert("CO", Object::Array(order));
+    }
     match tree.form_ref {
-        Some(form) => update(overlay, form, change),
-        None => update(overlay, root, |catalog| {
-            if let Some(Object::Dict(form)) = catalog.get(b"AcroForm") {
-                let mut form = form.clone();
-                change(&mut form);
-                catalog.insert("AcroForm", Object::Dict(form));
-            }
-        }),
+        Some(r) => overlay.set_object(r, Object::Dict(form)),
+        None => {
+            catalog.insert("AcroForm", Object::Dict(form));
+            overlay.set_object(root, Object::Dict(catalog));
+        }
     }
+    Ok(())
 }

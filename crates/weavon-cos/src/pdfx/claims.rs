@@ -5,7 +5,7 @@ use super::{follow, list_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::Result;
 use crate::incremental::IncrementalWriter;
-use crate::object::Indirect;
+use crate::object::{Dict, Indirect, ObjRef, Object};
 
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 pub(super) const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
@@ -103,11 +103,7 @@ impl StandardClaims {
 /// [`IncrementalWriter::write_to`].
 pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
-    let catalog = doc.catalog()?;
-    if let Some((Some(r), Indirect::Stream(packet))) = follow(doc, catalog.get(b"Metadata"))? {
-        let data = doc.decode_stream(&packet)?;
-        let text = Xmp::without(&data, &broken.namespaces(), doc.limits())?;
-        let mut dict = packet.dict;
+    if let Some((Some(r), mut dict, text)) = packet_without(doc, broken)? {
         for key in [&b"Filter"[..], b"DecodeParms"] {
             dict.remove(key);
         }
@@ -157,22 +153,29 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
     if broken == StandardClaims::default() {
         return Ok(None);
     }
-    let Some((_, Indirect::Stream(packet))) = follow(doc, doc.catalog()?.get(b"Metadata"))? else {
+    Ok(packet_without(doc, &broken)?.map(|(_, _, text)| text))
+}
+
+/// Returns the reference and the dictionary of the XMP metadata of `doc`, and
+/// the packet without the claims of `broken`.
+fn packet_without(
+    doc: &CosDoc<'_>,
+    broken: &StandardClaims,
+) -> Result<Option<(Option<ObjRef>, Dict, String)>> {
+    let Some((r, Indirect::Stream(packet))) = follow(doc, doc.catalog()?.get(b"Metadata"))? else {
         return Ok(None);
     };
     let data = doc.decode_stream(&packet)?;
-    Xmp::without(&data, &broken.namespaces(), doc.limits()).map(Some)
+    let text = Xmp::without(&data, &broken.namespaces(), doc.limits())?;
+    Ok(Some((r, packet.dict, text)))
 }
 
 fn intent_channels(doc: &CosDoc<'_>) -> Result<Option<i64>> {
     for intent in list_of(doc, &doc.catalog()?, b"OutputIntents")? {
-        let Some((_, Indirect::Object(intent))) = follow(doc, Some(&intent))? else {
-            continue;
-        };
-        let profile = intent
-            .as_dict()
-            .and_then(|dict| dict.get(b"DestOutputProfile"));
-        if let Some((_, Indirect::Stream(profile))) = follow(doc, profile)? {
+        if let Some((_, Indirect::Object(Object::Dict(intent)))) = follow(doc, Some(&intent))?
+            && let Some((_, Indirect::Stream(profile))) =
+                follow(doc, intent.get(b"DestOutputProfile"))?
+        {
             return Ok(value_of(doc, &profile.dict, b"N")?.and_then(|n| n.as_int()));
         }
     }

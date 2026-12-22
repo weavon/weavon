@@ -262,9 +262,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             }
             Owner::Shared(_) => {}
             Owner::Direct(page) => {
-                let mut dict = overlay.dict_at(page)?;
-                dict.insert("Resources", Object::Dict(pruned));
-                overlay.set_object(page, Object::Dict(dict));
+                overlay.set_entry(page, "Resources", Object::Dict(pruned))?;
             }
         }
     }

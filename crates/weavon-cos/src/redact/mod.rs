@@ -595,13 +595,11 @@ impl Run<'_> {
     /// 32000-1, 12.3.2.3).
     fn rename_destinations(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let root = overlay.root()?;
-        if let Some(mut catalog) = overlay.dict(Some(&Object::Ref(root)))?
-            && let Some(dests) = overlay.dict(catalog.get(b"Dests"))?
-        {
+        let catalog = overlay.dict_at(root)?;
+        if let Some(dests) = overlay.dict(catalog.get(b"Dests"))? {
             let renamed = self.redactor.names.rename_destinations(&dests);
             if renamed != dests {
-                catalog.insert("Dests", Object::Dict(renamed));
-                overlay.set_object(root, Object::Dict(catalog));
+                overlay.set_entry(root, "Dests", Object::Dict(renamed))?;
             }
         }
         Ok(())
