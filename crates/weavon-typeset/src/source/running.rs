@@ -3,6 +3,7 @@
 use weavon_scene::{
     Baseline, DrawingContent, DrawingId, DrawingPlacement, FieldKind, HAlign, HPos, HRef,
     HeaderSet, Position, PtabAlign, RunFormatId, Strike, TabAlign, TableId, VAlign, VPos, VRef,
+    Width,
 };
 
 use crate::css::{ContentItem, CounterStyle, StringPolicy};
@@ -96,6 +97,8 @@ pub(crate) enum FloatContent {
 
 #[derive(Debug)]
 pub(crate) struct StoryTable {
+    /// The source sets no width, so the table is not wider than its column.
+    pub(crate) fits: bool,
     pub(crate) indent: f64,
     pub(crate) grid: Vec<f64>,
     pub(crate) rows: Vec<RowRule>,
@@ -484,6 +487,7 @@ fn table_of(scene: &SceneDoc, id: TableId, depth: usize) -> StoryTable {
         });
     let format = table.format();
     StoryTable {
+        fits: format.width == Width::Auto,
         indent: signed_points(format.indent),
         grid: table.grid().iter().map(|width| points(*width)).collect(),
         rows: table.rows().iter().map(row_rule).collect(),
@@ -569,7 +573,13 @@ impl StoryTable {
         let count = self.cells.iter().map(|cell| cell.col + cell.cols).max();
         let count = count.unwrap_or_default().min(MAX_COLUMNS);
         if self.grid.len() >= count && self.grid.iter().all(|width| *width > 0.0) {
-            return self.grid.clone();
+            let total: f64 = self.grid.iter().sum();
+            let scale = if self.fits {
+                (available / total).min(1.0)
+            } else {
+                1.0
+            };
+            return self.grid.iter().map(|width| width * scale).collect();
         }
         vec![available / count as f64; count]
     }

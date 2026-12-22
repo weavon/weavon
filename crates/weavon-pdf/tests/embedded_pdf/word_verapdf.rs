@@ -789,11 +789,18 @@ fn a_tab_to_a_place_before_the_text_of_a_word_footer_starts_a_new_line() {
 }
 
 /// Adds a table with one row to `story`, with a text in each cell.
-fn story_table(word: &mut Word, story: StoryId, grid: &[u16], border: Option<scene::Border>) {
+fn story_table(
+    word: &mut Word,
+    story: StoryId,
+    grid: &[u16],
+    width: scene::Width,
+    border: Option<scene::Border>,
+) {
     let grid = grid.iter().map(|width| Length::points(*width)).collect();
     let mut cells = vec![scene::Cell::new(0, 0), scene::Cell::new(0, 1)];
     cells[0].format.borders.bottom = border;
-    let format = scene::TableFormat::default();
+    let mut format = scene::TableFormat::default();
+    format.width = width;
     let table = scene::Table::new(grid, vec![row_of(|_| ())], cells, format).unwrap();
     let (_, stories) = word.b.table(story, table).unwrap();
     for (story, text) in stories.into_iter().zip(["Left", "Right"]) {
@@ -810,7 +817,13 @@ fn a_word_header_draws_its_tables_and_pictures() {
     line.color = ColorRef::Rgb {
         color: Color::rgb(255, 0, 0),
     };
-    story_table(&mut word, story, &[100, 200], Some(line));
+    story_table(
+        &mut word,
+        story,
+        &[100, 200],
+        scene::Width::Auto,
+        Some(line),
+    );
     let places = [DrawingPlacement::Inline, floating(500, 10)];
     let kinds = places.map(|place| {
         let picture = Drawing::new(place, size(40, 60), picture_of("logo.png"));
@@ -874,16 +887,21 @@ fn a_word_header_group_and_a_watermark_take_no_space_from_the_body() {
 }
 
 #[test]
-fn a_word_header_table_with_no_grid_shares_the_width() {
-    let mut word = Word::new();
-    let story = word.b.header().unwrap();
-    story_table(&mut word, story, &[0, 0], None);
-    word.section.headers.default = Some(story);
-    word.body(line_format(), "Body");
-    let page = &word.pages()[0];
-    let left = |needle| text_xy(page, needle).unwrap().0;
-    assert_eq!(
-        left("(Right) Tj") - left("(Left) Tj"),
-        (612.0 - 144.0) / 2.0
-    );
+fn a_word_header_table_with_no_width_fits_the_text_column() {
+    let step = |grid: &[u16], width: scene::Width| {
+        let mut word = Word::new();
+        let story = word.b.header().unwrap();
+        story_table(&mut word, story, grid, width, None);
+        word.section.headers.default = Some(story);
+        word.body(line_format(), "Body");
+        let page = &word.pages()[0];
+        let left = |needle| text_xy(page, needle).unwrap().0;
+        left("(Right) Tj") - left("(Left) Tj")
+    };
+    let half = (612.0 - 144.0) / 2.0;
+    assert_eq!(step(&[0, 0], scene::Width::Auto), half, "no grid");
+    assert_eq!(step(&[300, 300], scene::Width::Auto), half);
+    assert_eq!(step(&[100, 100], scene::Width::Auto), 100.0);
+    let length = Length::points(600);
+    assert_eq!(step(&[300, 300], scene::Width::Abs { length }), 300.0);
 }
