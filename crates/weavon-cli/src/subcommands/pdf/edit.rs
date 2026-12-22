@@ -4,8 +4,8 @@ use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
-    crop_pages, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf, reorder_pages,
-    repair_document, rotate_pages, set_info, stamp_pages,
+    crop_pages, drawn_text, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
+    reorder_pages, repair_document, rotate_pages, set_info, stamp_pages,
 };
 
 use super::MAX_BYTES;
@@ -340,7 +340,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
             } else {
                 FillOptions::default()
             };
-            let text = forms::drawn_text(doc, &values)?;
+            let text = drawn_text(doc, &values).map_err(failed)?;
             let font = super::font::covering(&text)?;
             let no_font = font.is_none();
             if let Some(font) = font {

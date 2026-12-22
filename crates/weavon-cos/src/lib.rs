@@ -100,8 +100,8 @@ pub use {
     filters::{Filter, FilterParms},
     font::StandardFont,
     forms::{
-        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
-        list_form_fields,
+        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, drawn_text,
+        fill_form, list_form_fields,
     },
     incremental::IncrementalWriter,
     limits::{CosLimits, Limit},

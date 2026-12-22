@@ -72,7 +72,6 @@ impl FillOptions {
 /// and Table 230).
 const READ_ONLY: u32 = 1;
 const MULTILINE: u32 = 13;
-const PASSWORD: u32 = 14;
 const NO_TOGGLE_TO_OFF: u32 = 15;
 const COMBO: u32 = 18;
 const EDIT: u32 = 19;
@@ -199,7 +198,7 @@ fn fill_field(
                     "the text is longer than the /MaxLen of the field",
                 ));
             }
-            if field.flag(PASSWORD) {
+            if field.is_password() {
                 if !flatten {
                     return Err(CosError::Invalid(
                         "a password field takes a value only with a flatten",
@@ -421,7 +420,7 @@ fn draw(
     let shown = match field.kind {
         FieldKind::Text => {
             let mut text = texts.concat().replace("\r\n", "\n").replace('\r', "\n");
-            if field.flag(PASSWORD) {
+            if field.is_password() {
                 text = "*".repeat(text.chars().count());
             }
             match field.inherited.get_int(b"MaxLen") {
