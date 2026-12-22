@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 from ._errors import CompatError
 
@@ -130,6 +131,14 @@ def _text_file(option: str, name: str) -> str:
         raise CompatError(f"The {option} file {name!r} is not valid UTF-8.") from error
 
 
+def _unsupported(option: str) -> CompatError:
+    return CompatError(
+        f"weavon.compat does not support the option {option}. It supports "
+        + ", ".join(SUPPORTED_EXTRA_ARGS)
+        + ". Run the weavon program for the other Pandoc options."
+    )
+
+
 def _add(values: Dict[str, Any], key: str, value: Any) -> None:
     """Adds a value as Pandoc does. A second value for a key makes a list."""
     if key not in values:
@@ -145,6 +154,36 @@ def _key_value(text: str) -> Tuple[str, Union[str, bool]]:
     return key, value[0] if value else True
 
 
+# `$name()$`, `${ name() }` and `$variable:name()$`.
+_PARTIAL = re.compile(r"\$\{?[ \t]*(?:[^$\n]*:)?([\w./\\-]+)\(\)")
+
+
+def _partials(folder: Path, suffix: str, text: str) -> Iterator[Tuple[str, bytes]]:
+    """Reads the partials that a template names, from the folder of the template."""
+    seen = set()
+    texts = [text]
+    while texts:
+        for name in _PARTIAL.findall(texts.pop()):
+            if "." not in name.rpartition("/")[2]:
+                name += suffix
+            if name in seen:
+                continue
+            seen.add(name)
+            path = os.path.realpath(folder / name)
+            if folder in Path(path).parents and os.path.isfile(path):
+                data = read_option_file("--template", path)
+                texts.append(data.decode("utf-8", "replace"))
+                yield name, data
+
+
+def _filter_steps(filters: Any) -> Iterable[Any]:
+    if isinstance(filters, os.PathLike):
+        return (filters,)
+    if isinstance(filters, str):
+        return (filters,) if os.path.isfile(filters) else filters.split()
+    return filters or ()
+
+
 class PandocArgs:
     def __init__(self, extra_args: Sequence[str], filters: Union[str, Iterable[Any], None], to: str) -> None:
         if isinstance(extra_args, (str, bytes)) or not all(isinstance(arg, str) for arg in extra_args):
@@ -154,9 +193,18 @@ class PandocArgs:
         self._to = to
         self._args = list(extra_args)
         while self._args:
-            self._read_option(self._args.pop(0))
-        for step in filters.split() if isinstance(filters, str) else filters or ():
-            self._add_filter(step)
+            arg = self._args.pop(0)
+            if arg.startswith("--"):
+                name, equals, value = arg.partition("=")
+                self._read_option(_ALIASES.get(name, name), value if equals else None)
+            else:
+                self._read_short_options(arg)
+        for step in _filter_steps(filters):
+            name = os.fspath(step) if isinstance(step, os.PathLike) else step
+            if isinstance(name, str) and name.endswith(".lua"):
+                self._add_lua_filter(name)
+            else:
+                self._add_filter(name)
 
     def _value(self, option: str, value: Optional[str]) -> str:
         if value is None:
@@ -177,21 +225,42 @@ class PandocArgs:
             self._list("filters").append(step)
         elif step in ("citeproc", "pandoc-citeproc"):
             self._list("filters").append("citeproc")
-        elif isinstance(step, str) and step.endswith(".lua"):
-            self._list("filters").append({"lua": _text_file("--lua-filter", step), "name": step})
         else:
             raise CompatError(
                 f"weavon.compat does not run the filter program {step!r}. Give a function that changes a "
                 "weavon.Document, or a Lua filter."
             )
 
-    def _read_option(self, arg: str) -> None:
-        name, equals, text = arg.partition("=")
-        value = text if equals else None
-        if not arg.startswith("--") and len(arg) > 2 and arg[:2] in _SHORT:
-            name, value = arg[:2], arg[2:]
-        name = _SHORT.get(name, name)
-        name = _ALIASES.get(name, name)
+    def _add_lua_filter(self, name: str) -> None:
+        self._list("filters").append({"lua": _text_file("--lua-filter", name), "name": name})
+
+    def _add_template(self, name: str) -> None:
+        path = Path(name)
+        if not path.suffix:
+            path = path.with_suffix("." + re.split("[+-]", self._to)[0])
+        text = _text_file("--template", str(path))
+        folder = Path(os.path.realpath(path.parent))
+        template_name = (folder / path.name).as_posix()
+        self.options.update(template=text, template_name=template_name)
+        for partial, data in _partials(folder, path.suffix, text):
+            self.options.setdefault("files", {})[template_name[: -len(path.name)] + partial] = data
+
+    def _read_short_options(self, arg: str) -> None:
+        """Reads one argument with short options, for example ``-sN`` or ``-sVlang=de``."""
+        letters = arg[1:]
+        if not arg.startswith("-") or not letters:
+            raise _unsupported(arg)
+        while letters:
+            name, letters = _SHORT.get("-" + letters[0]), letters[1:]
+            if name is None:
+                raise _unsupported(arg)
+            if name == "--citeproc" or (name in _FLAGS and letters not in ("true", "false")):
+                self._read_option(name, None)
+            else:
+                self._read_option(name, letters or None)
+                return
+
+    def _read_option(self, name: str, value: Optional[str]) -> None:
         options = self.options
         if name in _FLAGS:
             field, setting = _FLAGS[name]
@@ -231,17 +300,14 @@ class PandocArgs:
         elif name == "--reference-doc":
             options["reference_doc"] = read_option_file(name, self._value(name, value))
         elif name == "--template":
-            path = Path(self._value(name, value))
-            if not path.suffix:
-                path = path.with_suffix("." + re.split("[+-]", self._to)[0])
-            options["template"] = _text_file(name, str(path))
-            options["template_name"] = path.name
-            self.folders.append(path.parent)
+            self._add_template(self._value(name, value))
         elif name == "--bibliography":
             self._list("bibliography").append(self._add_file(name, self._value(name, value)))
         elif name in ("--csl", "--citation-abbreviations"):
             options[name[2:].replace("-", "_")] = self._add_file(name, self._value(name, value))
-        elif name in ("--lua-filter", "--filter"):
+        elif name == "--lua-filter":
+            self._add_lua_filter(self._value(name, value))
+        elif name == "--filter":
             self._add_filter(self._value(name, value))
         elif name == "--pdf-engine":
             engine = value if value is not None else (self._args.pop(0) if self._args else "")
@@ -251,8 +317,4 @@ class PandocArgs:
                     "Use --pdf-engine=embedded or leave the option out."
                 )
         else:
-            raise CompatError(
-                f"weavon.compat does not support the option {arg}. It supports "
-                + ", ".join(SUPPORTED_EXTRA_ARGS)
-                + ". Run the weavon program for the other Pandoc options."
-            )
+            raise _unsupported(name if value is None else f"{name}={value}")

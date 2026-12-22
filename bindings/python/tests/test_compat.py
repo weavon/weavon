@@ -308,7 +308,7 @@ class NativeOptionsTest(CompatTestCase):
         for args in ([f"--lua-filter={plain}"], ["-L", str(plain)], [f"-L{plain}"], ["--lua-filter", spaced]):
             with self.subTest(args=args):
                 self.assertEqual(self.convert("a", *args), "<p>A</p>\n")
-        for filters in (spaced, [spaced], f"{self.write('one.lua', script)} {self.write('two.lua', script)}"):
+        for filters in (spaced, Path(spaced), [spaced], f"{self.write('one.lua', script)} {self.write('two.lua', script)}"):
             with self.subTest(filters=filters):
                 self.assertEqual(pypandoc.convert_text("a", "html", format="md", filters=filters), "<p>A</p>\n")
         with self.assertRaisesRegex(CompatError, "does not run the filter program"):
