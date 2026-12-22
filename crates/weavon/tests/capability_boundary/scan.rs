@@ -28,8 +28,15 @@ pub(crate) const AMBIENT_METHODS: &[&str] = &[
     "try_exists",
 ];
 
+const ITEMS: &[&str] = &[
+    "async", "const", "enum", "extern", "fn", "impl", "mod", "pub", "static", "struct", "trait",
+    "type", "unsafe", "use",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token<'a> {
+    /// A name without its `r#`. A name such as `r#type` keeps it, because only
+    /// the word `type` starts an item.
     Ident(&'a str),
     Text(&'a str),
     PathSep,
@@ -79,10 +86,14 @@ fn token(rest: &str, first: char) -> (usize, Option<Token<'_>>) {
         .find(|c: char| !c.is_alphanumeric() && c != '_')
         .unwrap_or(raw.len());
     if word > 0 {
-        return (
-            rest.len() - raw.len() + word,
-            Some(Token::Ident(&raw[..word])),
-        );
+        let len = rest.len() - raw.len() + word;
+        let name = &raw[..word];
+        let name = if ITEMS.contains(&name) {
+            &rest[..len]
+        } else {
+            name
+        };
+        return (len, Some(Token::Ident(name)));
     }
     (first.len_utf8(), Some(Token::Mark(first)))
 }
@@ -181,24 +192,48 @@ fn is_test_only(attribute: &Tokens<'_>) -> bool {
         || words.starts_with(&[cfg, open, all, open, test])
 }
 
-/// The position after the item, the statement, or the field at `at`.
+/// The position after the item, the statement, or the field at `at`. A comma
+/// ends a field. An item can have one in its generics.
 fn after_item(tokens: &Tokens<'_>, mut at: usize) -> usize {
-    const ITEMS: &[&str] = &[
-        "async", "const", "enum", "extern", "fn", "impl", "mod", "pub", "static", "struct",
-        "trait", "type", "unsafe", "use",
-    ];
-    let is_item = matches!(tokens.get(at), Some((_, Token::Ident(word))) if ITEMS.contains(word));
+    if is(tokens, at, Token::Ident("pub")) {
+        at += 1;
+        if is(tokens, at, Token::Mark('(')) {
+            at = after_group(tokens, at);
+        }
+    }
+    let mut is_item =
+        matches!(tokens.get(at), Some((_, Token::Ident(word))) if ITEMS.contains(word));
+    let mut angles = 0;
     while let Some((_, token)) = tokens.get(at) {
         match token {
             Token::Mark('{') => return after_group(tokens, at),
-            Token::Mark('(' | '[') => at = after_group(tokens, at),
+            Token::Mark('(' | '[') => {
+                at = after_group(tokens, at);
+                continue;
+            }
             Token::Mark(';') => return at + 1,
             Token::Mark(',') if !is_item => return at + 1,
             Token::Mark(')' | ']' | '}') => return at,
-            _ => at += 1,
+            Token::Mark('<') => angles += 1,
+            Token::Mark('>') if !is_arrow(tokens, at) => {
+                if angles == 0 {
+                    return at;
+                }
+                angles -= 1;
+            }
+            // A closure, or the type of a function pointer.
+            Token::Mark('|') => is_item = false,
+            Token::Ident("fn") if is(tokens, at + 1, Token::Mark('(')) => is_item = false,
+            _ => {}
         }
+        at += 1;
     }
     at
+}
+
+/// `true` for the `>` of `->` and of `=>`.
+fn is_arrow(tokens: &Tokens<'_>, at: usize) -> bool {
+    at > 0 && matches!(tokens[at - 1], (_, Token::Mark('-' | '=')))
 }
 
 #[derive(Debug, Default)]
@@ -221,17 +256,19 @@ pub(crate) fn scan(source: &str) -> Scan {
     let mut scan = Scan::default();
     let mut blocks = Vec::new();
     let mut paths = Vec::new();
+    let mut use_end = 0;
     let mut at = 0;
     while at < tokens.len() {
+        let in_macro = || blocks.iter().any(|&open| is_macro(&tokens, open));
         if let Some((contents, end)) = attribute(&tokens, at) {
             paths.extend(path_attribute(contents));
-            if !is_test_only(contents) {
+            // A macro can ignore an attribute in its input.
+            if !is_test_only(contents) || in_macro() {
                 at += 1;
             } else if !is(&tokens, at + 1, Token::Mark('!')) {
                 at = skip_test_item(&tokens, end, &mut paths, &mut scan);
             } else if let Some(&open) = blocks.last() {
-                let is_block = is(&tokens, open, Token::Mark('{')) && !follows_bang(&tokens, open);
-                at = if is_block {
+                at = if is(&tokens, open, Token::Mark('{')) {
                     after_group(&tokens, open) - 1
                 } else {
                     end
@@ -257,12 +294,13 @@ pub(crate) fn scan(source: &str) -> Scan {
                 scan.ambient.extend(ambient);
                 continue;
             }
-            // A macro can join `std` with a module name. `std.name` is a variable.
-            Token::Ident("std")
-                if !is(&tokens, at + 1, Token::Mark('.'))
-                    && blocks.iter().any(|&open| follows_bang(&tokens, open)) =>
-            {
+            // A macro can join `std` with a module name.
+            Token::Ident("std") if !is_variable(&tokens, at) && in_macro() => {
                 scan.ambient.push((line, "std".to_owned()));
+            }
+            Token::Ident("use") => {
+                let tree = at + 1 + usize::from(is(&tokens, at + 1, Token::PathSep));
+                use_end = use_tree(&tokens, tree, "", &mut Vec::new());
             }
             Token::Ident("mod") => {
                 let files = module_files(&tokens, at, mem::take(&mut paths));
@@ -280,8 +318,11 @@ pub(crate) fn scan(source: &str) -> Scan {
                 scan.library_files.extend(file);
             }
             Token::Ident(name) => {
-                let call = ambient_call(&tokens, at, name).map(|call| (line, call));
-                scan.ambient.extend(call);
+                let call = ambient_call(&tokens, at, name, at < use_end);
+                scan.ambient.extend(call.map(|call| (line, call)));
+            }
+            Token::Mark('$') if is_path_type(&tokens[..at]) => {
+                scan.ambient.push((line, "::$".to_owned()));
             }
             _ => {}
         }
@@ -290,27 +331,78 @@ pub(crate) fn scan(source: &str) -> Scan {
     scan
 }
 
-fn follows_bang(tokens: &Tokens<'_>, open: usize) -> bool {
-    open > 0 && is(tokens, open - 1, Token::Mark('!'))
+/// `true` when the bracket at `open` holds the input or the rules of a macro.
+fn is_macro(tokens: &Tokens<'_>, open: usize) -> bool {
+    matches!(
+        tokens[..open],
+        [.., (_, Token::Mark('!'))]
+            | [
+                ..,
+                (_, Token::Ident("macro_rules")),
+                (_, Token::Mark('!')),
+                _
+            ]
+    )
 }
 
-fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str) -> Option<String> {
-    let before = tokens[..at].iter().rev().map(|&(_, token)| token);
-    let before: Vec<Token<'_>> = before.take(2).collect();
+/// `true` when the `std` at `at` is a variable with a method call.
+fn is_variable(tokens: &Tokens<'_>, at: usize) -> bool {
+    match tokens[at + 1..] {
+        [
+            (_, Token::Mark('.')),
+            (_, Token::Ident(name)),
+            (_, Token::Mark('(')),
+            ..,
+        ] => !is_ambient(&format!("std::{name}")) && name != "path",
+        _ => false,
+    }
+}
+
+/// `true` when `before` ends in `Path::`, in `PathBuf::`, or in `<...>::`.
+fn is_path_type(before: &Tokens<'_>) -> bool {
+    matches!(
+        before,
+        [
+            ..,
+            (_, Token::Ident("Path" | "PathBuf") | Token::Mark('>')),
+            (_, Token::PathSep)
+        ]
+    )
+}
+
+/// `true` when the name at `at` gives `Path` or `PathBuf` a different name. The
+/// new name would hide each later call.
+fn renames_path(tokens: &Tokens<'_>, at: usize) -> bool {
+    matches!(
+        tokens[at..],
+        [
+            (_, Token::Ident("Path" | "PathBuf")),
+            (_, Token::Ident("as")),
+            ..
+        ]
+    )
+}
+
+fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str, in_use: bool) -> Option<String> {
+    if renames_path(tokens, at) {
+        return Some(format!("{name} as"));
+    }
     let is_method = AMBIENT_METHODS.contains(&name);
-    match before[..] {
-        [Token::Mark('.'), ..]
+    match tokens[..at] {
+        [.., (_, Token::Mark('.'))]
             if is_method
                 && is(tokens, at + 1, Token::Mark('('))
                 && is(tokens, at + 2, Token::Mark(')')) =>
         {
             Some(format!(".{name}()"))
         }
-        [Token::PathSep, Token::Mark('>')] if is_method => Some(format!("::{name}")),
-        [Token::PathSep, Token::Ident(owner)]
-            if name == "absolute" || is_method && owner.starts_with(char::is_uppercase) =>
-        {
-            Some(format!("::{name}"))
+        [.., (_, Token::Mark('>')), (_, Token::PathSep)] if is_method => Some(format!("::{name}")),
+        [.., (_, Token::Ident(owner)), (_, Token::PathSep)] => {
+            let is_type = owner.starts_with(char::is_uppercase);
+            // The module `metadata` has the name of a method.
+            let is_module = in_use || is(tokens, at + 1, Token::PathSep);
+            (name == "absolute" || is_method && (is_type || !is_module))
+                .then(|| format!("::{name}"))
         }
         _ => None,
     }
@@ -342,7 +434,7 @@ fn path_attribute(attribute: &Tokens<'_>) -> Option<PathAttribute> {
 fn module_files(tokens: &Tokens<'_>, at: usize, paths: Vec<PathAttribute>) -> Vec<SourceFile> {
     let name = match &tokens[at + 1..] {
         [(_, Token::Ident(name)), (_, Token::Mark(';')), ..] => {
-            SourceFile::Module((*name).to_owned())
+            SourceFile::Module(name.trim_start_matches("r#").to_owned())
         }
         [(_, Token::Mark('$')), _, (_, Token::Mark(';')), ..] => {
             SourceFile::Unresolved("mod $".to_owned())
@@ -440,6 +532,11 @@ fn use_tree(
             if has_child {
                 return use_tree(tokens, at + 2, &path, paths);
             }
+            let path = if renames_path(tokens, at) {
+                format!("{path} as")
+            } else {
+                path
+            };
             paths.push((line, path));
             at + 1
         }
@@ -464,8 +561,10 @@ fn is_ambient(path: &str) -> bool {
         // A different name for `std` would hide each later path.
         None | Some("*" | "$" | "include") => true,
         Some("os") => !parts.any(|part| ["fd", "ffi", "raw"].contains(&part)),
-        Some("path") => parts
-            .any(|part| ["absolute", "*", "$"].contains(&part) || AMBIENT_METHODS.contains(&part)),
+        Some("path") => parts.any(|part| {
+            ["absolute", "*", "$", "Path as", "PathBuf as"].contains(&part)
+                || AMBIENT_METHODS.contains(&part)
+        }),
         Some(part) => AMBIENT.contains(&part),
     }
 }
