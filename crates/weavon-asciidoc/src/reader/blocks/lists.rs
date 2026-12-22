@@ -36,10 +36,7 @@ impl State<'_> {
             *i += 1;
             let mut item = vec![self.item_text(lines, i, current.text, depth)?];
             loop {
-                let mut next = *i;
-                while lines.get(next).is_some_and(|line| line.trim().is_empty()) {
-                    next += 1;
-                }
+                let mut next = skip_blank(lines, *i);
                 if lines.get(next).is_some_and(|line| line.trim() == "+") {
                     next += 1;
                     if self.attribute_entry(lines, &mut next) {
@@ -293,10 +290,7 @@ impl State<'_> {
                 body.push(self.joined_paragraph(&parts, depth)?);
             }
             loop {
-                let mut next = *i;
-                while lines.get(next).is_some_and(|line| line.trim().is_empty()) {
-                    next += 1;
-                }
+                let mut next = skip_blank(lines, *i);
                 let Some(line) = lines.get(next) else {
                     break;
                 };
@@ -421,6 +415,13 @@ fn list_attributes(attributes: &attrs::Attributes<'_>, start: i64) -> ListAttrib
         style,
         ..ListAttributes::default()
     }
+}
+
+/// The first line from `i` that is not blank.
+fn skip_blank(lines: &[&str], i: usize) -> usize {
+    let rest = lines.get(i..).unwrap_or_default();
+    let blank = rest.iter().take_while(|line| line.trim().is_empty());
+    i + blank.count()
 }
 
 fn is_image(line: &str) -> bool {

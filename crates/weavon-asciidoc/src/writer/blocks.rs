@@ -515,11 +515,6 @@ impl Renderer<'_> {
                         self.inlines(inlines, false, table > 0)
                     },
                 ),
-                Block::BulletList(items) => self.list(items, None, level, table),
-                Block::OrderedList(b) => {
-                    let (options, items) = &**b;
-                    self.list(items, Some(options), level, table)
-                }
                 _ => self.block(block, level, table),
             };
             if opens {

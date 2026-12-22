@@ -146,8 +146,7 @@ impl State<'_> {
         if let Some(fence) = fence {
             let (start, content) = take_fence(lines, i, text);
             let content = (lines.get(start..*i).unwrap_or_default(), content);
-            output.extend(self.fenced_block(content, path, scope.0, attributes, fence, text)?);
-            return Ok(());
+            return self.fenced_block(content, path, scope.0, attributes, (fence, text), output);
         }
         self.regular_block(lines, i, path, scope, attributes, output)
     }
@@ -185,19 +184,22 @@ impl State<'_> {
         path: &Path,
         depth: usize,
         attributes: attrs::Attributes<'_>,
-        fence: Fence,
-        marker: &str,
-    ) -> Result<Vec<Block>> {
+        (fence, marker): (Fence, &str),
+        output: &mut Vec<Block>,
+    ) -> Result<()> {
         let title = attributes.title;
-        let quote_attr = (fence == Fence::Quote).then(|| attributes.attr.clone());
-        let mut blocks = match fence {
-            Fence::Comment => Vec::new(),
+        let mut attr = Attr::default();
+        let block = match fence {
+            Fence::Comment => return Ok(()),
             Fence::Literal | Fence::Listing => {
                 let content = self.listing_text(content, path, depth)?;
                 self.mark_lines(NodeKind::CodeBlock, lines);
-                vec![self.code(&attributes, content, fence == Fence::Listing)]
+                self.code(&attributes, content, fence == Fence::Listing)
             }
-            Fence::Table => vec![self.table(content, marker, &attributes, path, depth + 1)?],
+            Fence::Table => {
+                output.push(self.table(content, marker, &attributes, path, depth + 1)?);
+                return Ok(());
+            }
             Fence::Pass => {
                 let parts = content;
                 let mut content = content.join("\n");
@@ -207,16 +209,14 @@ impl State<'_> {
                 if weavon_ast::is_name!(attributes.style(), "latexmath" | "asciimath" | "stem") {
                     self.mark_lines(NodeKind::Math, lines);
                     self.mark_lines(NodeKind::Para, lines);
-                    vec![Block::Para(vec![Inline::Math(
-                        MathType::DisplayMath,
-                        content.into(),
-                    )])]
+                    let math = Inline::Math(MathType::DisplayMath, content.into());
+                    output.push(Block::Para(vec![math]));
                 } else {
                     self.join(&content, parts);
-                    let blocks = self.html(&content, depth, false)?;
+                    output.extend(self.html(&content, depth, false)?);
                     self.unjoin();
-                    blocks
                 }
+                return Ok(());
             }
             Fence::Quote => {
                 let style = attributes.style();
@@ -237,7 +237,8 @@ impl State<'_> {
                 };
                 self.attribution(&attributes, &mut body, depth)?;
                 self.mark_lines(NodeKind::BlockQuote, lines);
-                vec![Block::BlockQuote(body)]
+                attr = attributes.attr;
+                Block::BlockQuote(body)
             }
             Fence::Example | Fence::Sidebar | Fence::Open => {
                 let body = self.blocks(content, path, depth + 1, Sections::Restricted)?;
@@ -253,21 +254,16 @@ impl State<'_> {
                     fence == Fence::Example && admonition(&style).is_some()
                 };
                 let style = if named { &style } else { default };
-                vec![self.styled(attributes, style, body, depth)?]
+                output.push(self.styled(attributes, style, body, depth)?);
+                return Ok(());
             }
         };
-        if matches!(fence, Fence::Literal | Fence::Listing | Fence::Quote)
-            && let Some(title) = title
-        {
-            blocks = vec![Block::div(
-                quote_attr.clone().unwrap_or_default(),
-                self.add_title(Some(title), blocks, depth)?,
-            )];
-        }
-        if fence == Fence::Quote && title.is_none() {
-            blocks = self.with_title(attributes_for_wrapper(quote_attr), blocks, depth)?;
-        }
-        Ok(blocks)
+        let attributes = attrs::Attributes {
+            attr,
+            title,
+            ..attrs::Attributes::default()
+        };
+        self.with_title(attributes, block, depth, output)
     }
 
     fn regular_block(
@@ -311,26 +307,21 @@ impl State<'_> {
             if !figure && (compat || value.is_empty()) {
                 position = vec![target.into()];
             }
-            let image = vec![Block::Plain(vec![super::inlines::image(
-                target,
-                &position,
-                Attr::default(),
-            )])];
+            let image = super::inlines::image(target, &position, Attr::default());
             let title = attributes.title.take_if(|_| figure);
             let caption = self.caption(title, depth)?;
             self.mark(NodeKind::Image, text);
             self.mark(NodeKind::Plain, text);
-            let mut blocks = image;
+            let mut block = Block::Plain(vec![image]);
             if figure {
                 if let Some(trace) = &mut self.trace {
                     let first = title.and(attributes.first).unwrap_or(text);
                     trace.mark(NodeKind::Figure, first, text);
                 }
-                blocks = vec![Block::figure(Attr::default(), caption, blocks)];
+                block = Block::figure(Attr::default(), caption, vec![block]);
             }
-            output.extend(self.with_title(attributes, blocks, depth)?);
             *i += 1;
-            return Ok(());
+            return self.with_title(attributes, block, depth, output);
         }
         if let Some((marker, language)) = code_fence(text)
             && !weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
@@ -385,14 +376,14 @@ impl State<'_> {
             )?;
             let style = attributes.style().to_owned();
             attributes.attr.attributes.retain(|(key, _)| key != "start");
-            if attributes.title.is_some() {
-                let named = self.context.compat_mode().is_native() && !ordered_style(&style);
-                let style = if named { &style } else { "" };
-                output.push(self.styled(attributes, style, vec![block], depth)?);
-            } else {
-                output.extend(self.with_title(attributes, vec![block], depth)?);
+            if attributes.title.is_some()
+                && self.context.compat_mode().is_native()
+                && !ordered_style(&style)
+            {
+                output.push(self.styled(attributes, &style, vec![block], depth)?);
+                return Ok(());
             }
-            return Ok(());
+            return self.with_title(attributes, block, depth, output);
         }
         if let Some((_, count, _)) = definition(text) {
             let start = *i;
@@ -416,8 +407,7 @@ impl State<'_> {
                 block = Block::ordered_list(ListAttributes::default(), items);
             }
             attributes.attr.attributes.sort_cold();
-            output.extend(self.with_title(attributes, vec![block], depth)?);
-            return Ok(());
+            return self.with_title(attributes, block, depth, output);
         }
         if text.starts_with([' ', '\t']) && !text.trim().is_empty()
             || weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
@@ -551,15 +541,11 @@ impl State<'_> {
             content,
             matches!(attributes.style(), "source" | "listing"),
         );
-        output.extend(self.with_title(
-            attrs::Attributes {
-                title: attributes.title,
-                ..attrs::Attributes::default()
-            },
-            vec![block],
-            depth,
-        )?);
-        Ok(())
+        let attributes = attrs::Attributes {
+            title: attributes.title,
+            ..attrs::Attributes::default()
+        };
+        self.with_title(attributes, block, depth, output)
     }
 
     fn paragraph_block(
@@ -628,24 +614,13 @@ impl State<'_> {
                 NodeKind::BlockQuote,
                 lines.get(start..*i).unwrap_or_default(),
             );
-            output.extend(self.with_title(attributes, vec![Block::BlockQuote(body)], depth)?);
-        } else if admonition(&style).is_some() {
-            output.push(self.styled(attributes, &style, vec![block], depth)?);
-        } else if matches!(style.as_str(), "example" | "sidebar") {
-            if attributes.title.is_some()
-                || !attributes.attr.is_empty()
-                || !attributes.options.is_empty()
-            {
-                output.push(self.styled(attributes, "", vec![block], depth)?);
-            } else {
-                output.push(block);
-            }
-        } else if attributes.title.is_some() && attributes.option("collapsible") {
-            output.push(self.styled(attributes, "", vec![block], depth)?);
-        } else {
-            output.extend(self.with_title(attributes, vec![block], depth)?);
+            return self.with_title(attributes, Block::BlockQuote(body), depth, output);
         }
-        Ok(())
+        if admonition(&style).is_some() {
+            output.push(self.styled(attributes, &style, vec![block], depth)?);
+            return Ok(());
+        }
+        self.with_title(attributes, block, depth, output)
     }
 
     fn attribution(
@@ -672,13 +647,15 @@ impl State<'_> {
     fn with_title(
         &mut self,
         attributes: attrs::Attributes<'_>,
-        blocks: Vec<Block>,
+        block: Block,
         depth: usize,
-    ) -> Result<Vec<Block>> {
+        output: &mut Vec<Block>,
+    ) -> Result<()> {
         let title = attributes.title;
         let mut attr = attributes.finish();
         if attr.is_empty() && title.is_none() {
-            return Ok(blocks);
+            output.push(block);
+            return Ok(());
         }
         if title.is_none() {
             attr.attributes.insert_at(
@@ -689,10 +666,9 @@ impl State<'_> {
                 ),
             );
         }
-        Ok(vec![Block::div(
-            attr,
-            self.add_title(title, blocks, depth)?,
-        )])
+        let blocks = self.add_title(title, vec![block], depth)?;
+        output.push(Block::div(attr, blocks));
+        Ok(())
     }
 
     fn add_title(
@@ -894,11 +870,4 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
         }
     }
     attributes
-}
-
-fn attributes_for_wrapper(attr: Option<Attr>) -> attrs::Attributes<'static> {
-    attrs::Attributes {
-        attr: attr.unwrap_or_default(),
-        ..attrs::Attributes::default()
-    }
 }
