@@ -537,13 +537,8 @@ fn link_title(raw: &str) -> Text {
 }
 
 pub fn bare_email_len(s: &str) -> Option<usize> {
-    let at = s.find('@')?;
-    let user = s.get(..at)?;
-    if user.is_empty()
-        || !user
-            .chars()
-            .all(|c| c.is_alphanumeric() || "._%+-".contains(c))
-    {
+    let at = s.find(|c: char| !(c.is_alphanumeric() || "._%+-".contains(c)))?;
+    if at == 0 || s.as_bytes().get(at) != Some(&b'@') {
         return None;
     }
     let domain_part = s.get(at + 1..)?;

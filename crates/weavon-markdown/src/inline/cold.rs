@@ -266,7 +266,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return false;
         }
         let cur_i = self.i;
-        let space = self.find(Find::Space, cur_i).unwrap_or(self.s.len());
+        let space = self.find(Find::Space, cur_i).unwrap_or(self.s.hi);
         let has_at = self.find(Find::Char('@'), cur_i).is_some_and(|k| k < space);
         let mut scheme_end = self.i;
         while scheme_end < space
@@ -282,14 +282,13 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         if !has_at && !has_scheme {
             return false;
         }
-        let mut end = self.i;
-        while let Some(c) = self.s.char_at(end) {
-            if c.is_whitespace() || c == '<' || c == '>' {
-                break;
-            }
-            end += c.len_utf8();
+        let mut end = space;
+        for tag in ['<', '>'] {
+            end = self
+                .find(Find::Char(tag), cur_i)
+                .map_or(end, |at| at.min(end));
         }
-        let rest = self.slice(self.i, end);
+        let rest = self.s.slice(cur_i..end).unwrap_or("");
         if let Some(len) = bare_email_len(rest) {
             let Some(email_slice) = rest.get(..len) else {
                 return false;
@@ -304,51 +303,23 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             out.push(Inline::link(attr, vec![Inline::Str(email)], target));
             return true;
         }
-        let Some(scheme_len) = rest.find(':') else {
-            return false;
-        };
-        let Some(scheme) = rest.get(..scheme_len) else {
-            return false;
-        };
-        if !weavon_ast::is_name!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
-        ) {
+        let scheme_len = scheme_end - cur_i;
+        let scheme = rest.get(..scheme_len).unwrap_or("");
+        if !has_scheme
+            || !weavon_ast::is_name!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
+            )
+        {
             return false;
         }
-        let mut end = rest
-            .find(|c: char| c.is_whitespace() || c == '<' || c == '>')
-            .unwrap_or(rest.len());
-        let Some(url_part) = rest.get(..end) else {
-            return false;
-        };
-        // Oracle: the URI ends before punctuation, an opening bracket and a
-        // closing bracket with no partner or with no text before it.
-        let mut openers = Vec::new();
-        end = 0;
-        for (at, c) in url_part.char_indices() {
-            match c {
-                '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' => {}
-                '(' | '[' => openers.push((c, at + 1)),
-                ')' | ']' => {
-                    let opener = if c == ')' { '(' } else { '[' };
-                    if openers
-                        .last()
-                        .is_some_and(|&(open, from)| open == opener && end > from)
-                    {
-                        openers.pop();
-                        end = at + 1;
-                    }
-                }
-                _ => end = at + c.len_utf8(),
-            }
-        }
-        if end <= scheme_len + 1 {
+        let path = rest.get(scheme_len + 1..).unwrap_or("");
+        let len = uri_len(path);
+        if len == 0 || path.starts_with(['*', '_', ']']) {
             return false;
         }
-        let Some(url_slice) = rest.get(..end) else {
-            return false;
-        };
+        let end = scheme_len + 1 + len;
+        let url_slice = rest.get(..end).unwrap_or("");
         let url = text_from(url_slice);
         self.i += end;
         let attr = Attr::new("", vec!["uri".into_text()], vec![]);
@@ -698,4 +669,38 @@ pub(crate) fn strip_comments(xs: Vec<Inline>) -> Vec<Inline> {
         }
     }
     joined
+}
+
+/// Returns the length of the part of a bare URI after `scheme:` in `text`.
+/// Oracle: a mark (a run of commas, other punctuation or a bracket) belongs to
+/// the URI when a character that is no mark comes next, or when it closes a
+/// bracket around such characters only.
+fn uri_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let is_mark = |b: &u8| b".,;:!?\"'()[]{}*^`|~".contains(b);
+    let mut open = None;
+    let mut at = 0;
+    while let Some(b) = bytes.get(at) {
+        let start = at;
+        at += 1;
+        if !is_mark(b) {
+            continue;
+        }
+        while *b == b',' && bytes.get(at) == Some(b) {
+            at += 1;
+        }
+        let closes = open.is_some_and(|open| {
+            let pair = (bytes.get(open), b);
+            let brackets = matches!(
+                pair,
+                (Some(b'('), b')') | (Some(b'['), b']') | (Some(b'{'), b'}')
+            );
+            brackets && start > open + 1
+        });
+        if !closes && bytes.get(at).is_none_or(is_mark) {
+            return start;
+        }
+        open = Some(start);
+    }
+    at
 }
