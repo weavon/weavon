@@ -11,7 +11,8 @@
 //! positions of each page in the form of `tools/dvi.py`. `--svg` writes the
 //! first page as SVG. `--written` puts the files of `\write` in a directory, so
 //! a second run can read them. `--dump` saves the state after the last file, and
-//! `--load` starts with a saved state.
+//! `--load` starts with a saved state. `SOURCE_DATE_EPOCH` gives the time of the
+//! run, in seconds.
 
 use std::collections::HashMap;
 use std::io;
@@ -60,7 +61,14 @@ impl Host for TreeHost {
     }
 
     fn current_time(&mut self) -> Timestamp {
-        self.native.current_time()
+        let fixed = std::env::var("SOURCE_DATE_EPOCH");
+        match fixed.ok().and_then(|text| text.parse().ok()) {
+            Some(unix_seconds) => Timestamp {
+                unix_seconds,
+                ..Timestamp::default()
+            },
+            None => self.native.current_time(),
+        }
     }
 }
 

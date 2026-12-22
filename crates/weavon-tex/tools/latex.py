@@ -5,8 +5,8 @@
 
 The program `kpsewhich` of a TeX Live installation has to be in the PATH, and
 the example `tex` has to be a release build. Set `WEAVON_TEX_EXAMPLE` to its
-path. It loads a format that this tool makes one time from the LaTeX kernel.
-Both programs run one time in a copy of the folder of the document.
+path. It loads a format that this tool makes one time from `latex.ini`, as TeX
+Live does. Both programs run one time in a copy of the folder of the document.
 `WEAVON_TEX_STUBS` can name a folder with a stand-in for each package that the
 installation does not have. `WEAVON_TEX_SHIMS` can name a folder with packages
 that only the example uses, so a shim runs against the original package. Both
@@ -20,7 +20,7 @@ other fonts, in each order and with a tolerance. The shim `xy.sty` draws lines
 in place of the characters and the rules of xypic.
 
 The tool also compares the problems of both runs. A problem has the name of a
-file and a line.
+file and a line. Both runs have the same date and time.
 """
 
 import math
@@ -40,8 +40,14 @@ from dvi import pages
 # The lines of xypic have a width of 0.4pt.
 THIN = 26_214
 TOLERANCE = 6_554
-# A problem of the example or of `latex -file-line-error`
-PROBLEM = re.compile(r"(?m)^(?:.*/)?([^/:\n]+?)(?:\.tex)?:(\d+): ")
+# A problem of `latex -file-line-error`, which writes the folder of each file.
+PROBLEM = re.compile(r"(?m)^\.?/(?:.*/)?([^/:\n]+?)(?:\.tex)?:(\d+): ")
+# A problem of the example. `latex` leaves the specials to a driver, and it gives
+# only a note about a group with no end.
+OWN_PROBLEM = re.compile(
+    r"(?m)^(?:.*/)?([^/:\n]+?)(?:\.tex)?:(\d+): (?!Incorrect .special|The input ended in a group)"
+)
+SAME_TIME = {"SOURCE_DATE_EPOCH": "1700000000", "FORCE_SOURCE_DATE": "1"}
 
 
 def find(name):
@@ -64,6 +70,7 @@ def run_own(folder, *arguments):
     done = subprocess.run(
         [os.environ["WEAVON_TEX_EXAMPLE"], "--quiet", *options, *arguments],
         cwd=folder,
+        env=os.environ | SAME_TIME,
         capture_output=True,
         text=True,
         errors="replace",
@@ -83,7 +90,7 @@ def latex_pages(source, _folder, _kernel):
     done = subprocess.run(
         ["latex", "-interaction=nonstopmode", "-file-line-error", source.name],
         cwd=source.parent,
-        env=dict(os.environ, TEXINPUTS=inputs, max_print_line="10000"),
+        env=os.environ | SAME_TIME | {"TEXINPUTS": inputs, "max_print_line": "10000"},
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
@@ -139,7 +146,7 @@ def compare(source, kernel):
             shutil.copytree(source.parent, folder, dirs_exist_ok=True)
             texts.append(run(Path(folder, source.name), folder, kernel))
     (theirs, log), (own, problems) = texts
-    places, own_places = PROBLEM.findall(log), PROBLEM.findall(problems)
+    places, own_places = PROBLEM.findall(log), OWN_PROBLEM.findall(problems)
     is_equal = is_near if re.search(r"(?m)^-?\d+ xy", theirs) else operator.eq
     pairs = list(zip(page_list(theirs), page_list(own)))
     same = sum(is_equal(page, other) for page, other in pairs)
@@ -166,7 +173,7 @@ if __name__ == "__main__":
     sources = [Path(name).resolve() for name in sys.argv[1:]]
     with tempfile.TemporaryDirectory() as made, ThreadPoolExecutor(6) as pool:
         kernel_format = Path(made, "latex.format")
-        run_own(made, "--dump", kernel_format, find("latex.ltx"))
+        run_own(made, "--dump", kernel_format, find("latex.ini"))
         results = list(pool.map(lambda source: compare(source, kernel_format), sources))
     print(f"{sum(results)} of {len(results)} documents are the same")
     sys.exit(0 if all(results) else 1)
