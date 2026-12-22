@@ -11,9 +11,9 @@ pub(super) struct PdfChecks;
 impl PdfChecks {
     pub(super) fn option(&mut self, _: &mut Args<'_>, name: &str, _: Option<&str>) -> Result<bool> {
         match name {
-            "--signatures" | "--trust" => Err(crate::opt_err_fmt(format_args!(
-                "weavon check: {name} needs a build with the pdf-edit feature."
-            ))),
+            "--signatures" | "--trust" | "--pdfx" | "--facturx" => Err(crate::opt_err_fmt(
+                format_args!("weavon check: {name} needs a build with the pdf-edit feature."),
+            )),
             _ => Ok(false),
         }
     }

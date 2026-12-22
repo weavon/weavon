@@ -14,6 +14,8 @@ mod pdf_file;
 #[cfg(feature = "pdf-edit")]
 mod signatures;
 #[cfg(feature = "pdf-edit")]
+mod standards;
+#[cfg(feature = "pdf-edit")]
 pub(super) mod x509;
 
 use std::borrow::Cow;
@@ -36,13 +38,16 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust pdfx facturx format diagnostics fail-on sandbox data-dir variable metadata help";
 
 pub(super) const OPTIONS: &str = "\
 \x20 --signatures               Check each signature of a PDF file, its certificate,
                              and the changes after it
   --trust FILE               With --signatures, the PEM or DER file of the
                              certificates that you trust
+  --pdfx[=PROFILE]           Check a PDF file against PDF/X. PROFILE is x-1a, x-3,
+                             x-4 or x-6 (default: the profile in the file)
+  --facturx                  Check the Factur-X or ZUGFeRD invoice of a PDF file
 ";
 
 const LINT: u8 = 1;

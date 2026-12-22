@@ -1,10 +1,11 @@
-//! The check of a PDF file, `--signatures`.
+//! The checks of a PDF file, `--signatures`, `--pdfx` and `--facturx`.
 
 use std::fmt::Display;
 
 use weavon::{Diagnostic, Error, Result};
 use weavon_cos::{CosLimits, Version};
 
+use super::standards::{self, Profile};
 use super::{Detail, signatures};
 use crate::subcommands::args::Args;
 
@@ -12,6 +13,8 @@ use crate::subcommands::args::Args;
 pub(super) struct PdfChecks<'a> {
     signatures: bool,
     trusted: Option<&'a str>,
+    profile: Option<Profile>,
+    facturx: bool,
 }
 
 impl<'a> PdfChecks<'a> {
@@ -24,22 +27,28 @@ impl<'a> PdfChecks<'a> {
     ) -> Result<bool> {
         match name {
             "--trust" => self.trusted = Some(args.text(name, value)?),
+            "--pdfx" => self.profile = Some(Profile::parse(value)?),
             "--signatures" => {
                 args.flag(name, value)?;
                 self.signatures = true;
+            }
+            "--facturx" => {
+                args.flag(name, value)?;
+                self.facturx = true;
             }
             _ => return Ok(false),
         }
         Ok(true)
     }
 
-    /// Returns the names of the wanted checks for the reports.
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         if self.trusted.is_some() && !self.signatures {
             return Err(crate::opt_err("--trust needs --signatures."));
         }
         let mut names = Vec::new();
         names.extend(self.signatures.then_some("signatures"));
+        names.extend(self.profile.is_some().then_some("pdfx"));
+        names.extend(self.facturx.then_some("facturx"));
         Ok(names)
     }
 
@@ -58,6 +67,12 @@ impl<'a> PdfChecks<'a> {
         }
         if self.signatures {
             details.push(signatures::check(file, self.trusted, diagnostics)?);
+        }
+        if let Some(profile) = &self.profile {
+            details.push(standards::pdfx(file, profile, diagnostics)?);
+        }
+        if self.facturx {
+            details.push(standards::facturx(file, diagnostics)?);
         }
         Ok(())
     }
