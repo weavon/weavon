@@ -559,7 +559,6 @@ fn read_back(target: &Target, name: &OsStr, bytes: &[u8]) -> Result<(), ToolErro
     }
 }
 
-/// Makes the new file `name` in the folder of `target`.
 fn create(target: &Target, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
     let mut file = target.folder.create_file(name, 0o600)?;
     let written = file.write_all(bytes).and_then(|()| {

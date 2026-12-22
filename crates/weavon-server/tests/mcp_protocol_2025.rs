@@ -916,9 +916,6 @@ fn a_folder_that_replaces_a_folder_above_the_root_between_two_calls_gives_no_acc
     assert!(replies().contains("Inside."));
 }
 
-/// `find` and `edit` while a link or a different folder takes the place of
-/// the folder above the root. A second thread lists the outside folder all
-/// the time, so a temporary file that an edit removes again also counts.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
