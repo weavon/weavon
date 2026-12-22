@@ -35,6 +35,15 @@ pub struct PdfPattern {
     pub content: String,
 }
 
+/// A resource whose value is one dictionary that refers to no other object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfDirectResource {
+    /// Resource dictionary key name without leading slash (for example `"Sh1"`).
+    pub name: String,
+    /// The complete dictionary, with its `<<` and `>>`.
+    pub dict: String,
+}
+
 /// A form or an image that a `/Xn Do` operator or another resource paints.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfXObject {
@@ -80,6 +89,12 @@ pub struct PdfResources {
     pub gstates: Vec<PdfExtGState>,
     /// Entries of `/Resources /Pattern`.
     pub patterns: Vec<PdfPattern>,
+    /// Entries of `/Resources /Shading`, which `/Shn sh` operators paint.
+    /// Only `emit_pdf_with_effects` adds them.
+    pub shadings: Vec<PdfDirectResource>,
+    /// More entries of `/Resources /Pattern`, which `/SPn SCN` operators use for
+    /// strokes. Only `emit_pdf_with_effects` adds them.
+    pub shading_patterns: Vec<PdfDirectResource>,
     /// Entries of `/Resources /XObject`. Only `emit_pdf_with_effects` adds them.
     pub xobjects: Vec<PdfXObject>,
     /// More entries of `/Resources /ExtGState`. Only `emit_pdf_with_effects` adds them.

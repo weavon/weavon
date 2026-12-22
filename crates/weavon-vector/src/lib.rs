@@ -21,8 +21,9 @@ use std::fmt;
 
 pub use font_bridge::FontOutliner;
 pub use pdf::{
-    MAX_PDF_OPS_BYTES, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask, PdfTextEmitter,
-    PdfXObject, PdfXObjectData, emit_pdf, emit_pdf_with_effects, emit_pdf_with_resources,
+    MAX_PDF_OPS_BYTES, PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask,
+    PdfTextEmitter, PdfXObject, PdfXObjectData, emit_pdf, emit_pdf_with_effects,
+    emit_pdf_with_resources,
 };
 pub use png::encode_png;
 pub use raster::{GlyphOutliner, Rgba8, render};

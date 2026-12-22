@@ -20,9 +20,11 @@ use crate::svg_path::{ellipse_path, obb_transform, path_bounds, transform_seg};
 
 mod effects;
 mod resources;
+mod shading;
 
 pub use resources::{
-    PdfExtGState, PdfPattern, PdfResources, PdfSoftMask, PdfXObject, PdfXObjectData,
+    PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask, PdfXObject,
+    PdfXObjectData,
 };
 use resources::{ResourceTable, quantize_alpha};
 
@@ -98,8 +100,8 @@ pub fn emit_pdf_with_resources(
     )
 }
 
-/// Emits PDF operators like [`emit_pdf_with_resources`], and draws masks,
-/// filters and images as XObjects.
+/// Emits PDF operators like [`emit_pdf_with_resources`], and draws each
+/// gradient as a shading, and masks, filters and images as XObjects.
 ///
 /// The caller must write each list of [`PdfResources`]. Get the scene from
 /// [`parse_svg_with_effects`](crate::parse_svg_with_effects).
@@ -330,6 +332,7 @@ fn emit_fill_only(
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
+        paint if shading::emit_fill(out, segs, fill.rule, paint, eff_opacity) => {}
         Paint::LinearGradient(grad) => {
             emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
         }
@@ -362,7 +365,7 @@ fn emit_stroke_only(
         };
         out.alpha(1.0, eff_opacity as f32);
         let _ = writeln!(out, "/Pattern CS /P{number} SCN");
-    } else {
+    } else if !shading::select_stroke(out, segs, stroke, eff_opacity, ctm) {
         let color = stroke.paint.representative_color();
         if color.a == 0 {
             return;

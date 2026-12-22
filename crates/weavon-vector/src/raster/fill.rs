@@ -107,7 +107,7 @@ impl<'a> PaintSampler<'a> {
 }
 
 /// Moves a focal point strictly inside its circle, as the SVG standard needs.
-fn clamp_focus(dx: f64, dy: f64, r: f64) -> (f64, f64) {
+pub(crate) fn clamp_focus(dx: f64, dy: f64, r: f64) -> (f64, f64) {
     let distance = dx.hypot(dy);
     if distance < r * 0.999 {
         return (dx, dy);

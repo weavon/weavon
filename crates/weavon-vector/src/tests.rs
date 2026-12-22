@@ -14,6 +14,7 @@ mod effects;
 mod image;
 mod pattern;
 mod pdf;
+mod shading;
 
 fn decode_and_verify_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
     assert!(png.len() >= 8 + 25 + 12 + 12, "PNG too short");

@@ -21,6 +21,7 @@ mod flatten;
 mod group;
 mod stroke;
 
+pub(crate) use fill::clamp_focus;
 pub(crate) use group::{Layer, LayerSource, rasterize_layer};
 
 use fill::{PaintSampler, blit_image, rasterize_fill, rasterize_single_clip};

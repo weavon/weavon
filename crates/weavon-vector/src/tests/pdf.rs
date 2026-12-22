@@ -31,12 +31,16 @@ pub(super) fn assert_names_resolve(ops: &str, resources: &PdfResources) {
                 continue;
             };
             let is_known = match pair[1] {
+                "sh" => resources.shadings.iter().any(|s| s.name == name),
                 "Do" => resources.xobjects.iter().any(|x| x.name == name),
                 "gs" => {
                     resources.gstates.iter().any(|g| g.name == name)
                         || resources.soft_masks.iter().any(|m| m.name == name)
                 }
-                "scn" | "SCN" => resources.patterns.iter().any(|p| p.name == name),
+                "scn" | "SCN" => {
+                    resources.patterns.iter().any(|p| p.name == name)
+                        || resources.shading_patterns.iter().any(|p| p.name == name)
+                }
                 _ => true,
             };
             assert!(is_known, "/{name} {} has no resource", pair[1]);

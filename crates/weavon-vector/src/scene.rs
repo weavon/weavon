@@ -8,7 +8,9 @@ use std::sync::Arc;
 mod group;
 mod pattern;
 
-pub(crate) use group::{Bounds, Extent, clip_bounds, intersect, items_bounds, rect_bounds};
+pub(crate) use group::{
+    Bounds, Extent, clip_bounds, intersect, items_bounds, rect_bounds, stroked_rect,
+};
 pub use group::{
     CompositeOperator, Filter, FilterEffect, FilterInput, FilterPrimitive, Group, Mask, MaskKind,
 };
