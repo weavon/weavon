@@ -30,10 +30,10 @@ impl Write<'_> {
                     } else {
                         format!("{:.0}%", 100.0 * width)
                     };
-                    attrs.push_str(&self.attr(if db { "colwidth" } else { "width" }, &width));
+                    self.push_attr(&mut attrs, if db { "colwidth" } else { "width" }, &width);
                 }
                 if db {
-                    attrs.push_str(&self.attr("align", alignment_or_left(col.align)));
+                    self.push_attr(&mut attrs, "align", alignment_or_left(col.align));
                 }
                 columns.push(empty_tag(if db { "colspec" } else { "col" }, &attrs));
             }
@@ -149,11 +149,11 @@ impl Write<'_> {
         };
         if db {
             if !self.compat && !table.attr.classes.is_empty() {
-                attrs.push_str(&self.attr("class", &table.attr.classes.join(" ")));
+                self.push_attr(&mut attrs, "class", &table.attr.classes.join(" "));
             }
             for (key, field) in [("role", "role"), ("custom-style", "tabstyle")] {
                 if let Some(value) = table.attr.get(key).filter(|_| !self.compat) {
-                    attrs.push_str(&self.attr(field, value));
+                    self.push_attr(&mut attrs, field, value);
                 }
             }
             let group = container("tgroup", &self.attr("cols", &cols.to_string()), vcat(parts));
@@ -192,7 +192,7 @@ impl Write<'_> {
         let mut attrs = self.id(&attr.id);
         for (key, value) in &attr.attributes {
             if known(key) {
-                attrs.push_str(&self.attr(key, value));
+                self.push_attr(&mut attrs, key, value);
             }
         }
         attrs
@@ -304,14 +304,14 @@ impl Write<'_> {
             cell.align
         };
         if jats && align != Alignment::AlignDefault {
-            attrs.push_str(&self.attr("align", align_name(align)));
+            self.push_attr(&mut attrs, "align", align_name(align));
         } else if fb {
-            attrs.push_str(&self.attr("align", alignment_or_left(align)));
+            self.push_attr(&mut attrs, "align", alignment_or_left(align));
         }
         if jats {
             for (key, span) in [("rowspan", cell.row_span), ("colspan", cell.col_span)] {
                 if span > 1 {
-                    attrs.push_str(&self.attr(key, &span.to_string()));
+                    self.push_attr(&mut attrs, key, &span.to_string());
                 }
             }
         }

@@ -10,14 +10,24 @@ impl Write<'_> {
         blocks: &[Block],
         level: usize,
     ) -> Result<Doc> {
-        if self.dialect == Dialect::Tei {
+        let mut nested = self.dialect == Dialect::Tei;
+        if self.dialect.docbook() {
+            for block in blocks {
+                weavon_ast::walk::query_blocks(block, |block| {
+                    nested |= matches!(block, Block::Figure(_) | Block::Table(_));
+                });
+            }
+            if !nested {
+                return self.docbook_figure(a, caption, blocks, level);
+            }
+        }
+        // TEI has no figure here, and DocBook does not permit a table or a
+        // figure in a figure.
+        if nested {
             let children = blocks.iter().chain(&caption.long).cloned().collect();
             let mut attr = Attr::default();
             attr.id.clone_from(&a.id);
             return self.block(&Block::div(attr, children), level);
-        }
-        if self.dialect.docbook() {
-            return self.docbook_figure(a, caption, blocks, level);
         }
         let group = blocks
             .iter()
@@ -80,19 +90,6 @@ impl Write<'_> {
         blocks: &[Block],
         level: usize,
     ) -> Result<Doc> {
-        let mut nested = false;
-        for block in blocks {
-            weavon_ast::walk::query_blocks(block, |block| {
-                nested |= matches!(block, Block::Figure(_) | Block::Table(_));
-            });
-        }
-        // DocBook does not permit a table or a figure in a figure.
-        if nested {
-            let children = blocks.iter().chain(&caption.long).cloned().collect();
-            let mut attr = Attr::default();
-            attr.id.clone_from(&a.id);
-            return self.block(&Block::div(attr, children), level);
-        }
         let mut children = Vec::new();
         for block in blocks {
             if let Block::Plain(content) = block
@@ -144,21 +141,22 @@ impl Write<'_> {
         let style = roman_style(a.style);
         let tag = if db {
             if attrs.is_some() && a.style != ListNumberStyle::DefaultStyle {
-                attributes.push_str(&self.attr("numeration", style.0));
+                self.push_attr(&mut attributes, "numeration", style.0);
             }
             if is_tight(items) {
                 attributes.push_str(" spacing=\"compact\"");
             }
             if attrs.is_some() {
                 if a.start != 1 {
-                    attributes.push_str(&self.attr("startingnumber", &a.start.to_string()));
+                    self.push_attr(&mut attributes, "startingnumber", &a.start.to_string());
                 }
                 "orderedlist"
             } else {
                 "itemizedlist"
             }
         } else if jats {
-            attributes.push_str(&self.attr(
+            self.push_attr(
+                &mut attributes,
                 "list-type",
                 if attrs.is_none() {
                     "bullet"
@@ -167,7 +165,7 @@ impl Write<'_> {
                 } else {
                     style.1
                 },
-            ));
+            );
             "list"
         } else {
             let typ = if attrs.is_some() {
@@ -176,7 +174,7 @@ impl Write<'_> {
                 "unordered".into()
             };
             if attrs.is_none() || a.style != ListNumberStyle::DefaultStyle {
-                attributes.push_str(&self.attr("type", &typ));
+                self.push_attr(&mut attributes, "type", &typ);
             }
             "list"
         };

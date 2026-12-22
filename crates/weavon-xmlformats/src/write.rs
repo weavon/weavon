@@ -308,6 +308,10 @@ impl Write<'_> {
         attribute(key, value, self.fb())
     }
 
+    fn push_attr(&self, attrs: &mut String, key: &str, value: &str) {
+        attrs.push_str(&self.attr(key, value));
+    }
+
     fn id(&self, id: &str) -> String {
         if id.is_empty() {
             return String::new();
@@ -660,7 +664,7 @@ impl Write<'_> {
                 key => version5 && key.starts_with("xlink:"),
             };
             if known {
-                attrs.push_str(&self.attr(key, value));
+                self.push_attr(&mut attrs, key, value);
             }
         }
         attrs

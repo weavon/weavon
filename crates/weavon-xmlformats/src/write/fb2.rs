@@ -130,10 +130,10 @@ impl Write<'_> {
                 },
             );
         if !alt.is_empty() || self.compat {
-            attrs.push_str(&self.attr("alt", alt));
+            self.push_attr(&mut attrs, "alt", alt);
         }
         if !target.title.is_empty() {
-            attrs.push_str(&self.attr("title", &target.title));
+            self.push_attr(&mut attrs, "title", &target.title);
         }
         empty_tag("image", &attrs)
     }

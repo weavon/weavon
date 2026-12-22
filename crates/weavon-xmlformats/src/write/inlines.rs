@@ -136,11 +136,11 @@ impl Write<'_> {
                 } else if self.dialect.jats() {
                     let mut attrs = self.id(&a.id) + &self.language(a);
                     if let Some(class) = a.classes.first() {
-                        attrs.push_str(&self.attr("content-type", class));
+                        self.push_attr(&mut attrs, "content-type", class);
                         tagged("named-content", &attrs, text)
                     } else {
                         if let Some(style) = a.get("style") {
-                            attrs.push_str(&self.attr("style", style));
+                            self.push_attr(&mut attrs, "style", style);
                         }
                         if attrs.is_empty() {
                             text
@@ -251,7 +251,7 @@ impl Write<'_> {
             };
             let tag;
             if let Some(url) = target.url.strip_prefix('#') {
-                attrs.push_str(&self.attr("linkend", &self.prefixed_id(url)));
+                self.push_attr(&mut attrs, "linkend", &self.prefixed_id(url));
                 tag = if label.is_empty() { "xref" } else { "link" };
             } else {
                 let key;
@@ -260,22 +260,22 @@ impl Write<'_> {
                 } else {
                     ("link", "xlink:href")
                 };
-                attrs.push_str(&self.attr(key, &target.url));
+                self.push_attr(&mut attrs, key, &target.url);
             }
             attrs.push_str(&id);
             if !a.classes.is_empty() {
-                attrs.push_str(&self.attr("role", &a.classes.join(" ")));
+                self.push_attr(&mut attrs, "role", &a.classes.join(" "));
             }
             tag
         } else if self.dialect.jats() {
             attrs = id;
             if let Some(url) = target.url.strip_prefix('#') {
                 if !label.is_empty() {
-                    attrs.push_str(&self.attr("alt", &stringify(label)));
+                    self.push_attr(&mut attrs, "alt", &stringify(label));
                 }
-                attrs.push_str(&self.attr("rid", &self.prefixed_id(url)));
+                self.push_attr(&mut attrs, "rid", &self.prefixed_id(url));
                 if let Some(typ) = a.get("ref-type") {
-                    attrs.push_str(&self.attr("ref-type", typ));
+                    self.push_attr(&mut attrs, "ref-type", typ);
                 }
                 if label.is_empty() {
                     return Ok(empty_tag("xref", &attrs));
@@ -283,9 +283,9 @@ impl Write<'_> {
                 "xref"
             } else {
                 attrs.push_str(" ext-link-type=\"uri\"");
-                attrs.push_str(&self.attr("xlink:href", &target.url));
+                self.push_attr(&mut attrs, "xlink:href", &target.url);
                 if !target.title.is_empty() {
-                    attrs.push_str(&self.attr("xlink:title", &target.title));
+                    self.push_attr(&mut attrs, "xlink:title", &target.title);
                 }
                 "ext-link"
             }
@@ -294,14 +294,14 @@ impl Write<'_> {
             if !self.compat {
                 attrs = id;
             }
-            attrs.push_str(&self.attr("l:href", &target.url));
+            self.push_attr(&mut attrs, "l:href", &target.url);
             "a"
         } else {
             let url = target
                 .url
                 .strip_prefix('#')
                 .map(|id| weavon_data::concat2("#", &(self.prefixed_id(id))));
-            attrs.push_str(&self.attr("target", url.as_deref().unwrap_or(&target.url)));
+            self.push_attr(&mut attrs, "target", url.as_deref().unwrap_or(&target.url));
             attrs.push_str(&id);
             "ref"
         };
@@ -509,14 +509,14 @@ impl Write<'_> {
             });
             let mut attrs = self.attr("fileref", &target.url);
             if !a.id.is_empty() {
-                attrs.push_str(&self.attr("id", &self.prefixed_id(&a.id)));
+                self.push_attr(&mut attrs, "id", &self.prefixed_id(&a.id));
             }
             if !a.classes.is_empty() {
-                attrs.push_str(&self.attr("role", &a.classes.join(" ")));
+                self.push_attr(&mut attrs, "role", &a.classes.join(" "));
             }
             for (key, db) in [("width", "width"), ("height", "depth")] {
                 if let Some(size) = a.get(key).and_then(Dimension::parse_finite) {
-                    attrs.push_str(&self.attr(db, &size.css()));
+                    self.push_attr(&mut attrs, db, &size.css());
                 }
             }
             // Pandoc gives the title only to an inline image.
@@ -559,7 +559,7 @@ impl Write<'_> {
             // drops an infinite length, which Pandoc writes as `Infinity`.
             for key in ["width", "height"] {
                 if let Some(value) = a.get(key).and_then(Dimension::parse_finite) {
-                    attrs.push_str(&self.attr(key, &value.css()));
+                    self.push_attr(&mut attrs, key, &value.css());
                 }
             }
             let description = if target.title.is_empty() {
@@ -583,11 +583,11 @@ impl Write<'_> {
         let (mime, subtype) = mime_from_extension(&target.url)
             .and_then(|mime| mime.split_once('/'))
             .unwrap_or(("image", ""));
-        attrs.push_str(&self.attr("mimetype", mime));
-        attrs.push_str(&self.attr("mime-subtype", subtype));
-        attrs.push_str(&self.attr("xlink:href", &target.url));
+        self.push_attr(&mut attrs, "mimetype", mime);
+        self.push_attr(&mut attrs, "mime-subtype", subtype);
+        self.push_attr(&mut attrs, "xlink:href", &target.url);
         if !target.title.is_empty() {
-            attrs.push_str(&self.attr("xlink:title", &target.title));
+            self.push_attr(&mut attrs, "xlink:title", &target.title);
         }
         Ok(if alt.is_empty() {
             empty_tag(tag, &attrs)

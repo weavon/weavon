@@ -31,11 +31,6 @@ impl<'a> Read<'a, '_> {
                 }
                 return Ok(());
             }
-            "section" => {
-                let mut a = id(el);
-                a.classes.push(weavon_core::shared::text_from("section"));
-                Block::div(a, self.blocks(&el.children, level + 1, depth)?)
-            }
             "title" => Block::header(
                 level,
                 id(el),

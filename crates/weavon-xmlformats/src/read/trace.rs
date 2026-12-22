@@ -1,5 +1,7 @@
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
 
+use weavon_ast::SortCold as _;
+
 use super::{Element, Node, Read, space};
 
 /// The source places of the XML nodes, and the spans that the reader records.
@@ -120,7 +122,7 @@ impl Trace {
                 stack.pop();
             }
         }
-        places.sort_unstable_by_key(|place| place.0);
+        places.sort_cold_by_key(|place| place.0);
         elements
             .next()
             .is_none()
