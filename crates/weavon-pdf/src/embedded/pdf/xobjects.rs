@@ -56,7 +56,7 @@ pub(super) fn write_form(
             resources: vector,
         } => {
             let (w, h) = (width.max(0.01), height.max(0.01));
-            let res_id = if vector.gstates.is_empty() && vector.patterns.is_empty() {
+            let res_id = if *vector == PdfResources::default() {
                 resources
             } else {
                 write_vector_resources(file, vector, font_entries, maps)?
@@ -84,8 +84,9 @@ pub(super) fn write_form(
     }
 }
 
-/// Writes the resources object of a vector form and the pattern streams that
-/// it names, which use the same resources object. Returns its number.
+/// Writes the resources object of a vector form, and the pattern, form and
+/// image streams that it names. The patterns and the forms use the same
+/// resources object. Returns its number.
 fn write_vector_resources(
     file: &mut PdfFile,
     vector: &PdfResources,
@@ -93,6 +94,7 @@ fn write_vector_resources(
     maps: &GlyphMaps,
 ) -> Result<u32> {
     let id = file.alloc();
+    let xobject_ids = file.alloc_many(vector.xobjects.len());
     let mut dict = weavon_ast::join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
     for gs in &vector.gstates {
         let _ = write!(
@@ -103,7 +105,19 @@ fn write_vector_resources(
             Real(f64::from(gs.stroke_alpha))
         );
     }
+    for mask in &vector.soft_masks {
+        if let Some(group) = xobject_ids.get(mask.group) {
+            let _ = write!(
+                dict,
+                " /{} << /Type /ExtGState /SMask << /Type /Mask /S /{} /G {group} 0 R >> >>",
+                mask.name, mask.subtype
+            );
+        }
+    }
+    dict.push_str(" >> /Shading <<");
+    push_direct(&mut dict, &vector.shadings);
     dict.push_str(" >> /Pattern <<");
+    push_direct(&mut dict, &vector.shading_patterns);
     for pattern in &vector.patterns {
         let pattern_id = file.alloc();
         let _ = write!(dict, " /{} {pattern_id} 0 R", pattern.name);
@@ -113,9 +127,34 @@ fn write_vector_resources(
             remap_glyphs(&pattern.content, maps).as_bytes(),
         )?;
     }
-    dict.push_str(" >> /ProcSet [/PDF /Text] >>");
+    dict.push_str(" >> /XObject <<");
+    for (xobject, &xobject_id) in vector.xobjects.iter().zip(&xobject_ids) {
+        let _ = write!(dict, " /{} {xobject_id} 0 R", xobject.name);
+        let mut entries = xobject.entries.clone();
+        match &xobject.data {
+            PdfXObjectData::Form(content) => {
+                let _ = write!(entries, " /Resources {id} 0 R");
+                let content = remap_glyphs(content, maps);
+                file.flate_stream(xobject_id, &entries, content.as_bytes())?;
+            }
+            PdfXObjectData::Image(samples) => {
+                entries.push_str(" /Filter /FlateDecode");
+                if let Some(alpha) = xobject.soft_mask.and_then(|index| xobject_ids.get(index)) {
+                    let _ = write!(entries, " /SMask {alpha} 0 R");
+                }
+                file.stream(xobject_id, &entries, samples)?;
+            }
+        }
+    }
+    dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
     file.object(id, &dict)?;
     Ok(id)
+}
+
+fn push_direct(dict: &mut String, resources: &[PdfDirectResource]) {
+    for resource in resources {
+        let _ = write!(dict, " /{} {}", resource.name, resource.dict);
+    }
 }
 
 /// Writes the copied objects of each imported PDF once and emits each of its pages

@@ -525,7 +525,7 @@ fn embeds_svg_images_as_vector_forms() {
     assert!(body.contains(" /Im1 Do"));
     assert!(body.contains("/S /Figure") && body.contains(&utf16_hex("A chart")));
     assert_eq!(codes(&context), ["W_SVG_FEATURE_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("filter"));
+    assert!(context.diagnostics()[0].message.contains("foreignObject"));
 }
 
 #[test]

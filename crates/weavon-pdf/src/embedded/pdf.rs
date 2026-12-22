@@ -37,7 +37,7 @@ use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Face, Fonts};
 use weavon_typeset::layout::{Action, Outline, Rendered};
 use weavon_typeset::text::{push_num, push_parts};
-use weavon_vector::PdfResources;
+use weavon_vector::{PdfDirectResource, PdfResources, PdfXObjectData};
 
 mod content;
 mod fonts;

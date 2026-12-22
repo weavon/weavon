@@ -1,13 +1,15 @@
+use weavon_ast::SortCold as _;
 use weavon_core::{Context, Diagnostic};
-use weavon_font::paragraph_direction;
+use weavon_font::{FontStack, paragraph_direction};
 use weavon_vector::{
-    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfResources, PdfTextEmitter, Stroke as VecStroke,
-    TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
+    Fill as VecFill, FontOutliner, GlyphOutliner, MAX_PDF_OPS_BYTES, Paint, PathSeg, PdfResources,
+    PdfTextEmitter, PdfXObjectData, Stroke as VecStroke, TextAnchor, TextChunk, TextItem,
+    emit_pdf_with_effects, parse_svg_with_effects,
 };
 
-use crate::PdfResult as Result;
+use crate::{PdfResult as Result, pdf_err};
 
-use super::image::{Form, Image};
+use super::image::{Form, Image, deflate};
 use super::pdf::PAGE_CANVAS;
 use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Font, Fonts, Rgb};
@@ -22,6 +24,7 @@ pub(super) fn write_content_streams(
     mut budget: usize,
     context: &mut Context,
 ) -> Result<()> {
+    let outlines = Outlines::new(fonts);
     for image in images {
         let Some(Form::Svg {
             data,
@@ -35,17 +38,20 @@ pub(super) fn write_content_streams(
         let mut ops = String::new();
         let mut text = SvgText {
             fonts,
+            outlines: &outlines,
             has_pattern: false,
         };
-        let emitted = parse_svg(data, limits).ok().and_then(|(scene, _)| {
-            emit_pdf_with_resources(&scene, &mut ops, Some(&mut text), budget)
-                .ok()
-                .map(|resources| (scene.width, scene.height, resources))
-        });
+        let emitted = parse_svg_with_effects(data, limits)
+            .ok()
+            .and_then(|(scene, _)| {
+                emit_pdf_with_effects(&scene, &mut ops, Some(&mut text), budget)
+                    .ok()
+                    .map(|resources| (scene.width, scene.height, resources))
+            });
         if emitted.is_some() && text.has_pattern {
             context.emit_diagnostic(pattern_text_warning(source));
         }
-        let (width, height, resources) = match emitted {
+        let (width, height, mut resources) = match emitted {
             Some(emitted) => emitted,
             None => {
                 budget = budget.saturating_sub(MAX_PDF_OPS_BYTES);
@@ -70,6 +76,16 @@ pub(super) fn write_content_streams(
             .fold(budget.saturating_sub(ops.len()), |left, pattern| {
                 left.saturating_sub(pattern.content.len())
             });
+        for xobject in &mut resources.xobjects {
+            context.check_deadline()?;
+            budget = budget.saturating_sub(match &mut xobject.data {
+                PdfXObjectData::Form(content) => content.len(),
+                PdfXObjectData::Image(samples) => {
+                    *samples = deflate(samples).map_err(|error| pdf_err(error.to_string()))?;
+                    samples.len()
+                }
+            });
+        }
         image.form = Some(Form::Vector {
             ops,
             width,
@@ -83,7 +99,65 @@ pub(super) fn write_content_streams(
 /// Writes the text of an SVG image with the embedded fonts.
 struct SvgText<'a> {
     fonts: &'a mut Fonts,
+    outlines: &'a Outlines,
     has_pattern: bool,
+}
+
+/// The fonts of the document for the text of a filter result, which is an
+/// image. The stacks are regular, bold and monospaced.
+struct Outlines([FontStack; 3]);
+
+impl Outlines {
+    fn new(fonts: &Fonts) -> Self {
+        Self(
+            [(false, false), (true, false), (false, true)].map(|(bold, mono)| {
+                let mut faces: Vec<_> = fonts.faces.iter().collect();
+                faces.sort_cold_by_key(|face| (face.mono != mono, face.bold != bold));
+                let mut stack = FontStack::new();
+                for face in faces {
+                    stack.push(face.data.clone());
+                }
+                stack
+            }),
+        )
+    }
+
+    fn of(&self, item: &TextItem) -> FontOutliner<'_> {
+        let [regular, bold, mono] = &self.0;
+        FontOutliner::new(match (is_mono(&item.font_family), item.bold) {
+            (true, _) => mono,
+            (false, true) => bold,
+            (false, false) => regular,
+        })
+    }
+}
+
+impl GlyphOutliner for Outlines {
+    fn outline_text(&self, item: &TextItem, sink: &mut Vec<PathSeg>) -> bool {
+        self.of(item).outline_text(item, sink)
+    }
+
+    fn measure_text(&self, item: &TextItem) -> Option<f64> {
+        self.of(item).measure_text(item)
+    }
+}
+
+fn is_mono(font_family: &str) -> bool {
+    let family = font_family.to_ascii_lowercase();
+    [
+        "mono",
+        "courier",
+        "consol",
+        "menlo",
+        "monaco",
+        "cousine",
+        "fira code",
+        "firacode",
+        "source code",
+        "cascadia",
+    ]
+    .iter()
+    .any(|word| family.contains(word))
 }
 
 fn pattern_text_warning(source: &str) -> Diagnostic {
@@ -99,25 +173,6 @@ fn pattern_text_warning(source: &str) -> Diagnostic {
 }
 
 impl SvgText<'_> {
-    fn pick_font(font_family: &str, bold: bool, italic: bool) -> Font {
-        let family = font_family.to_ascii_lowercase();
-        let mono = [
-            "mono",
-            "courier",
-            "consol",
-            "menlo",
-            "monaco",
-            "cousine",
-            "fira code",
-            "firacode",
-            "source code",
-            "cascadia",
-        ]
-        .iter()
-        .any(|word| family.contains(word));
-        Font::pick(bold, italic, mono)
-    }
-
     fn resolve_rgb(&mut self, fill: Option<&VecFill>, stroke: Option<&VecStroke>) -> Option<Rgb> {
         let paint = fill
             .filter(|f| f.opacity > 0.0)
@@ -137,6 +192,10 @@ impl SvgText<'_> {
 }
 
 impl PdfTextEmitter for SvgText<'_> {
+    fn outliner(&self) -> Option<&dyn GlyphOutliner> {
+        Some(self.outlines)
+    }
+
     fn emit_text(&mut self, item: &TextItem, out: &mut String) -> bool {
         let size = item.font_size;
         if !(size.is_finite() && size > 0.0) {
@@ -145,7 +204,7 @@ impl PdfTextEmitter for SvgText<'_> {
         let Some(rgb) = self.resolve_rgb(item.fill.as_ref(), item.stroke.as_ref()) else {
             return true;
         };
-        let font = Self::pick_font(&item.font_family, item.bold, item.italic);
+        let font = Font::pick(item.bold, item.italic, is_mono(&item.font_family));
         let base_dir = paragraph_direction(&item.text);
         let width = measure_text_with_checkboxes_dir(self.fonts, &item.text, font, size, base_dir);
         let x = match item.anchor {
@@ -177,7 +236,7 @@ impl PdfTextEmitter for SvgText<'_> {
             if !(size.is_finite() && size > 0.0) {
                 return false;
             }
-            let font = Self::pick_font(&span.font_family, span.bold, span.italic);
+            let font = Font::pick(span.bold, span.italic, is_mono(&span.font_family));
             let base_dir = paragraph_direction(&span.text);
             let width =
                 measure_text_with_checkboxes_dir(self.fonts, &span.text, font, size, base_dir);

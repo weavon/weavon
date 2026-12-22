@@ -21,7 +21,7 @@ use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
 use crate::{BoxError, PdfResult as Result};
-use weavon_vector::{PdfResources, SvgLimits, parse_svg};
+use weavon_vector::{PdfResources, SvgLimits, parse_svg_with_effects};
 
 use super::fragment::compile_page;
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
@@ -118,7 +118,8 @@ pub(super) enum Form {
         limits: SvgLimits,
         source: String,
     },
-    /// A content stream of `width` × `height` units.
+    /// A content stream of `width` × `height` units. The image samples in
+    /// `resources` are zlib data.
     Vector {
         ops: String,
         width: f64,
@@ -502,7 +503,7 @@ impl ImageStore {
                 max_bytes: usize::try_from(limit).unwrap_or(usize::MAX),
                 ..SvgLimits::default()
             };
-            let (scene, unsupported) = match parse_svg(&bytes, &limits) {
+            let (scene, unsupported) = match parse_svg_with_effects(&bytes, &limits) {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     return skip(weavon_ast::join_text!(
