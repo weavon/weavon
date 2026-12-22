@@ -240,7 +240,7 @@ impl Subcommand {
             Subcommand::Read => index::usage(index::Job::Read),
             Subcommand::Edit => edit::USAGE,
         };
-        match index::options(self) {
+        match self.more_options() {
             "" => text.into(),
             more => text
                 .replacen(
@@ -249,6 +249,15 @@ impl Subcommand {
                     1,
                 )
                 .into(),
+        }
+    }
+
+    /// Returns the help lines of the options that a subcommand keeps next to
+    /// its code.
+    fn more_options(self) -> &'static str {
+        match self {
+            Subcommand::Check => check::OPTIONS,
+            _ => index::options(self),
         }
     }
 }

@@ -2,11 +2,25 @@
 
 pub(crate) mod preflight;
 
+#[cfg(feature = "pdf-edit")]
+pub(super) use evidence::current_time;
+
 mod evidence;
+#[cfg(feature = "pdf-edit")]
+mod pdf_file;
+#[cfg(not(feature = "pdf-edit"))]
+#[path = "check/no_pdf_file.rs"]
+mod pdf_file;
+#[cfg(feature = "pdf-edit")]
+mod signatures;
+#[cfg(feature = "pdf-edit")]
+pub(super) mod x509;
 
 use std::borrow::Cow;
 
+use self::pdf_file::PdfChecks;
 use crate::CliResult;
+use weavon::ast::json::JsonWriter;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
@@ -22,7 +36,14 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust format diagnostics fail-on sandbox data-dir variable metadata help";
+
+pub(super) const OPTIONS: &str = "\
+\x20 --signatures               Check each signature of a PDF file, its certificate,
+                             and the changes after it
+  --trust FILE               With --signatures, the PEM or DER file of the
+                             certificates that you trust
+";
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -144,6 +165,65 @@ impl Report {
     }
 }
 
+/// The result of a check that has more to tell than its findings.
+struct Detail {
+    /// The key in the JSON output.
+    name: &'static str,
+    json: String,
+    /// The lines of the human output.
+    text: String,
+}
+
+/// Writes the results of `details` with the report. The JSON output is an
+/// object, also without an audit.
+fn write_with_details(
+    details: &[Detail],
+    report: &Report,
+    format: DiagnosticFormat,
+    fail_on: FailOn,
+    names: &[&str],
+) -> Result<i32> {
+    match format {
+        DiagnosticFormat::Json if !details.is_empty() => {
+            let mut json = JsonWriter::new();
+            json.object(|out| {
+                for (name, text) in [
+                    ("findings", report.findings(format)),
+                    ("audit", report.audit(format)),
+                ] {
+                    if let Some(text) = text {
+                        out.field_raw(name, text.trim_ascii_end());
+                    }
+                }
+                for detail in details {
+                    out.field_raw(detail.name, &detail.json);
+                }
+            });
+            crate::write_stdout(weavon_data::concat2(&json.into_string(), "\n").as_bytes())?;
+            return Ok(i32::from(fail_on.fails(report)));
+        }
+        DiagnosticFormat::Human => {
+            let details: String = details.iter().map(|detail| &*detail.text).collect();
+            crate::write_stdout(details.as_bytes())?;
+            if let Some((diagnostics, _)) = &report.diagnostics
+                && diagnostics.is_empty()
+            {
+                let audit = report.audit(format).unwrap_or_default();
+                let text = weavon::ast::join_text!(
+                    audit,
+                    "No findings (checked: ",
+                    names.join(", "),
+                    ").\n"
+                );
+                crate::write_stdout(text.as_bytes())?;
+                return Ok(i32::from(fail_on.fails(report)));
+            }
+        }
+        _ => {}
+    }
+    report.write(format, fail_on)
+}
+
 /// Code scanning refuses two runs of one tool with the same category, so the
 /// run of the audit gets its own category.
 fn both(format: DiagnosticFormat, findings: &str, audit: &str) -> String {
@@ -204,6 +284,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut fail_on = FailOn::ERROR;
     let mut fail_on_set = false;
     let mut checks = None;
+    let mut pdf_checks = PdfChecks::default();
     let mut preflight = false;
     let mut overlay = None;
     let mut input = None;
@@ -251,7 +332,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "-V" | "--variable" | "-M" | "--metadata" => {
                     push_value(&mut settings, name, args.text(name, value)?);
                 },
-                _ => return Err(args.unknown(name)),
+                _ => {
+                    if !pdf_checks.option(&mut args, name, value)? {
+                        return Err(args.unknown(name));
+                    }
+                },
             },
             Arg::Positional(path) => {
                 if input.is_some() {
@@ -262,17 +347,19 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
+    let own_checks = pdf_checks.names()?;
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
         return Err(crate::opt_err(
             "--overlay and --contact-sheet need --preflight.",
         ));
     }
-    if preflight && (checks.is_some() || bundle.is_some()) {
+    if preflight && (checks.is_some() || bundle.is_some() || !own_checks.is_empty()) {
         return Err(crate::opt_err(
-            "Use --preflight without --checks or --evidence.",
+            "Use --preflight without another check and without --evidence.",
         ));
     }
     let check_flags = checks.is_some()
+        || !own_checks.is_empty()
         || settings.from.is_some()
         || settings.to.is_some()
         || fail_on_set
@@ -306,7 +393,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"));
     let shared_stdin = stdin && checks.is_none();
-    let checks = checks.unwrap_or(if pdf_input { PDF } else { FONTS } | INJECTION);
+    let checks = checks.unwrap_or(match (own_checks.is_empty(), pdf_input) {
+        (false, _) => 0,
+        (true, true) => PDF | INJECTION,
+        (true, false) => FONTS | INJECTION,
+    });
     let to_pdf = *settings.to.get_or_insert_with(|| "pdf".to_owned()) == FormatId::Pdf;
     let converts = checks & (AUDIT | FONTS) != 0 || checks & PDF != 0 && !pdf_input;
     if checks & PDF != 0 && !pdf_input && !to_pdf {
@@ -314,7 +405,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon check: --checks pdf needs a PDF input or --to pdf.",
         ));
     }
-    let readers = [checks & LINT != 0, converts, checks & INJECTION != 0];
+    let readers = [
+        checks & LINT != 0,
+        converts,
+        checks & INJECTION != 0,
+        !own_checks.is_empty(),
+    ];
     if stdin && !shared_stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
         return Err(crate::opt_err(
             "weavon check: these checks read standard input more than one time. Give the document as FILE.",
@@ -375,27 +471,23 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             &mut diagnostics,
         );
     }
+    let mut details = Vec::new();
+    if !own_checks.is_empty() {
+        let bytes = read()?;
+        pdf_checks.run(&bytes, &mut details, &mut diagnostics)?;
+    }
+    let has_findings = checks & !AUDIT != 0 || !own_checks.is_empty();
     let report = Report {
-        diagnostics: (checks & !AUDIT != 0).then_some((diagnostics, sources)),
+        diagnostics: has_findings.then_some((diagnostics, sources)),
         loss: conversion.loss,
     };
-    let names = check_names(checks);
+    let mut names = check_names(checks);
+    names.extend(own_checks);
+    names.sort_unstable();
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
         evidence::write(path, signing_key, &input, &bytes, &report, &names)?;
     }
-    if format == DiagnosticFormat::Human
-        && report
-            .diagnostics
-            .as_ref()
-            .is_some_and(|(d, _)| d.is_empty())
-    {
-        let audit = report.audit(format).unwrap_or_default();
-        let text =
-            weavon::ast::join_text!(audit, "No findings (checked: ", names.join(", "), ").\n");
-        crate::write_stdout(text.as_bytes())?;
-        return Ok(i32::from(fail_on.fails(&report)));
-    }
-    report.write(format, fail_on)
+    write_with_details(&details, &report, format, fail_on, &names)
 }
 
 fn push_value(settings: &mut Settings, name: &str, raw: &str) {

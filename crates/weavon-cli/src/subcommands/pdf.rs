@@ -14,6 +14,8 @@ mod forms;
 #[cfg(feature = "pdf-edit")]
 pub(super) mod redact;
 #[cfg(feature = "pdf-edit")]
+mod sign;
+#[cfg(feature = "pdf-edit")]
 mod verify;
 
 #[cfg(not(feature = "pdf-edit"))]
@@ -42,17 +44,24 @@ pub(super) const USAGE: &str = "Usage: weavon pdf info FILE [--expect-sha256 HAS
        weavon pdf redact FILE [--term TEXT]... [--rect PAGE:LEFT,BOTTOM,RIGHT,TOP]...
        weavon pdf verify-redaction FILE [--term TEXT]...
                         [--rect PAGE:LEFT,BOTTOM,RIGHT,TOP]...
+       weavon pdf sign FILE --key KEY [--cert FILE] [--reason TEXT]
+                        [--field NAME] [--allow-p256]
 
 Use page numbers and ranges such as 3,1-2. Rotation sets the clockwise angle.
 KEY is Title, Author, Subject, Keywords, Creator or Producer.
 PLACE is center, diagonal, header, footer or X,Y.
 The --data file holds a JSON object of field names and values.
+A signature has the PAdES level B-B. KEY is a P-384 or Ed25519 key in a PEM
+or DER file. --cert is not necessary when that file also has the certificates.
+A P-256 key needs --allow-p256. `weavon check FILE --signatures` checks the
+signatures of a file.
 Each edit checks its result before it writes the file.
 Each job accepts up to 256 MiB.
 
 Options of each edit:
   -o, --output OUT        Write to the new file OUT. The default is
-                          input.edited.pdf for input.pdf.
+                          input.edited.pdf for input.pdf. The default of sign
+                          is input.signed.pdf.
       --in-place          Replace the first input, and keep the undo copy
                           input.HASH.undo. --expect-sha256 is necessary.
       --expect-sha256 HASH
@@ -66,6 +75,7 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         None | Some("info") => {}
         Some("forms") => return forms::list(&args[1..], json),
         Some("verify-redaction") => return redact::check(&args[1..]),
+        Some("sign") => return sign::run(&args[1..]),
         Some(_) => return edit::run(args),
     }
     let [op, file, rest @ ..] = args else {

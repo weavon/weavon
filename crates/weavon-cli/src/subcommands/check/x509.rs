@@ -1,0 +1,150 @@
+//! The files and the names of X.509 certificates.
+
+use std::hint::black_box;
+use std::path::Path;
+
+use weavon::Result;
+use weavon_archive::media::base64_decode;
+use weavon_trust::Certificate;
+
+pub(in crate::subcommands) const MAX_FILE: usize = 1 << 20;
+
+pub(in crate::subcommands) const INTEGER: u8 = 0x02;
+pub(in crate::subcommands) const OCTET_STRING: u8 = 0x04;
+pub(in crate::subcommands) const OID: u8 = 0x06;
+pub(in crate::subcommands) const SEQUENCE: u8 = 0x30;
+const SET: u8 = 0x31;
+const BMP_STRING: u8 = 0x1E;
+
+const BEGIN: &str = "-----BEGIN ";
+
+/// The attributes of a name that a person reads (RFC 4514, 3).
+const ATTRIBUTES: [(&[u8], &str); 5] = [
+    (&[0x55, 0x04, 0x03], "CN"),
+    (&[0x55, 0x04, 0x0B], "OU"),
+    (&[0x55, 0x04, 0x0A], "O"),
+    (&[0x55, 0x04, 0x07], "L"),
+    (&[0x55, 0x04, 0x06], "C"),
+];
+
+pub(in crate::subcommands) struct Secret(pub(in crate::subcommands) Vec<u8>);
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        black_box(&self.0);
+    }
+}
+
+/// Takes one DER element from the start of `input`, and returns its tag and
+/// its value.
+fn any<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
+    let (&[tag, len], rest) = input.split_first_chunk::<2>()?;
+    let (len, rest) = match len {
+        0..=0x7F => (usize::from(len), rest),
+        0x81 => (usize::from(*rest.first()?), &rest[1..]),
+        0x82 => {
+            let (len, rest) = rest.split_first_chunk::<2>()?;
+            (usize::from(u16::from_be_bytes(*len)), rest)
+        }
+        _ => return None,
+    };
+    let (value, rest) = rest.split_at_checked(len)?;
+    *input = rest;
+    Some((tag, value))
+}
+
+/// Takes the DER element with this tag from the start of `input`, and returns
+/// its value.
+pub(in crate::subcommands) fn element<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+    any(input)
+        .filter(|(found, _)| *found == tag)
+        .map(|(_, value)| value)
+}
+
+/// Returns the value of the only DER element of `input`.
+pub(in crate::subcommands) fn only(mut input: &[u8], tag: u8) -> Option<&[u8]> {
+    element(&mut input, tag).filter(|_| input.is_empty())
+}
+
+pub(in crate::subcommands) struct Block<'a> {
+    /// The label of a PEM block (RFC 7468). A DER file has no label.
+    pub(in crate::subcommands) label: Option<&'a str>,
+    /// The DER bytes, or `None` for a block with a password.
+    pub(in crate::subcommands) der: Option<Secret>,
+}
+
+/// Returns `None` for a damaged PEM file.
+pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
+    let mut rest = match std::str::from_utf8(file) {
+        Ok(text) if text.contains(BEGIN) => text,
+        _ => {
+            return Some(vec![Block {
+                label: None,
+                der: Some(Secret(file.to_vec())),
+            }]);
+        }
+    };
+    let mut blocks = Vec::new();
+    while let Some((_, found)) = rest.split_once(BEGIN) {
+        let (label, found) = found.split_once("-----")?;
+        let (body, found) = found.split_once(&weavon_data::concat3("-----END ", label, "-----"))?;
+        rest = found;
+        let der = match label.starts_with("ENCRYPTED") || body.contains("ENCRYPTED") {
+            true => None,
+            false => Some(Secret(base64_decode(body)?)),
+        };
+        blocks.push(Block {
+            label: Some(label),
+            der,
+        });
+    }
+    Some(blocks)
+}
+
+/// Reads the certificates of a PEM or a DER file.
+pub(super) fn certificates(path: &str) -> Result<Vec<Certificate>> {
+    let file = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_FILE))
+        .map_err(|error| crate::native::hints::native_io_error(path, &error))?;
+    let failed = |problem: &str| {
+        crate::opt_err_fmt(format_args!(
+            "weavon check: {path} {problem}. Give a PEM or DER file with certificates."
+        ))
+    };
+    let found: Vec<Certificate> = blocks(&file)
+        .unwrap_or_default()
+        .iter()
+        .filter(|block| matches!(block.label, None | Some("CERTIFICATE")))
+        .filter_map(|block| Some(Certificate::from_der(&block.der.as_ref()?.0)))
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| failed("has a damaged certificate"))?;
+    if found.is_empty() {
+        return Err(failed("has no certificate"));
+    }
+    Ok(found)
+}
+
+pub(super) fn name_text(der: &[u8]) -> String {
+    let mut parts = Vec::new();
+    let mut name = only(der, SEQUENCE).unwrap_or_default();
+    while let Some(mut set) = element(&mut name, SET) {
+        while let Some(mut attribute) = element(&mut set, SEQUENCE) {
+            let kind = element(&mut attribute, OID).unwrap_or_default();
+            let label = ATTRIBUTES.iter().find(|(oid, _)| *oid == kind);
+            if let (Some((_, label)), Some((tag, value))) = (label, any(&mut attribute)) {
+                let value = match tag {
+                    BMP_STRING => {
+                        let units = value.as_chunks::<2>().0.iter();
+                        let units: Vec<u16> = units.map(|unit| u16::from_be_bytes(*unit)).collect();
+                        String::from_utf16_lossy(&units)
+                    }
+                    _ => String::from_utf8_lossy(value).into_owned(),
+                };
+                parts.push(weavon_data::concat3(label, "=", &value));
+            }
+        }
+    }
+    // RFC 4514 (2.1) starts with the last attribute.
+    parts.reverse();
+    parts.join(", ")
+}

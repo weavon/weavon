@@ -84,6 +84,21 @@ fn key_bytes(path: &str) -> Result<[u8; 32]> {
     })
 }
 
+/// Returns the seconds since 1970 of `SOURCE_DATE_EPOCH` or of the clock.
+pub(in crate::subcommands) fn current_time() -> Result<i64> {
+    match std::env::var_os("SOURCE_DATE_EPOCH") {
+        Some(value) => value
+            .to_str()
+            .and_then(|value| value.trim().parse().ok())
+            .ok_or_else(|| {
+                crate::opt_err(
+                    "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.",
+                )
+            }),
+        None => Ok(weavon::NativeHost.current_time().unix_seconds),
+    }
+}
+
 /// Reads the input of a bundle, up to the size that a bundle can hold.
 pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
     let mut context = super::native_context();
@@ -114,18 +129,7 @@ pub(super) fn write(
         .and_then(|n| n.to_str())
         .filter(|n| *n != "-" && safe_name(n))
         .unwrap_or("input");
-    let timestamp = match std::env::var_os("SOURCE_DATE_EPOCH") {
-        Some(value) => value
-            .to_str()
-            .and_then(|value| value.trim().parse().ok())
-            .ok_or_else(|| {
-                crate::opt_err(
-                    "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.",
-                )
-            })?,
-        None => weavon::NativeHost.current_time().unix_seconds,
-    };
-    let record = record(name, source, report, checks, timestamp);
+    let record = record(name, source, report, checks, current_time()?);
     if record.len() > MAX_RECORD
         || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
     {

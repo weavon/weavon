@@ -78,7 +78,7 @@ default = ["lua", "server", "pdf-edit", "office-edit", "index"]
 lua = ["dep:weavon-lua", "weavon-server?/lua"]
 server = ["dep:weavon-server"]
 next = ["weavon/next"]
-pdf-edit = ["weavon-cos/document", "dep:weavon-understand"]
+pdf-edit = ["weavon-cos/document", "dep:weavon-trust", "dep:weavon-understand"]
 # `index`, `grep`, `read`, `build DIR --to vault`, `inspect DIR --citations`
 # and `extract --schema`.
 index = ["dep:weavon-index"]
@@ -107,6 +107,7 @@ weavon-pdf = { workspace = true }
 weavon-server = { workspace = true, optional = true }
 weavon-tabular = { workspace = true }
 weavon-templates = { workspace = true }
+weavon-trust = { workspace = true, optional = true }
 weavon-understand = { workspace = true, optional = true }
 weavon-vector = { workspace = true }
 weavon-wasm-filter = { workspace = true }
