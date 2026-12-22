@@ -7,8 +7,9 @@ Each round starts the example `tex` two times: first with `latex.ltx` and a
 short document, and then with a saved format and the same document. So a change
 of the load of the machine has the same effect on both. The pages of both have
 to be equal in each round. The output has the median and the range of the time
-of the clock and of the processor for each process, and the time that the
-engine needs for the kernel or for the load of the format.
+of the clock and of the processor for each process. They also have the time that
+the engine needs to start, with the kernel or with the format, and the time of
+the document.
 
 The program `kpsewhich` has to be in the PATH, and the example `tex` has to be
 a release build. Set `WEAVON_TEX_EXAMPLE` to its path.
@@ -78,7 +79,8 @@ def main():
                 text, lines, clock, processor = run(folder, trees, *start, document)
                 pages.append(text)
                 for part, value in (
-                    ("in the engine", time_in(lines[0])),
+                    ("start, in the engine", time_in(lines[0])),
+                    ("document, in the engine", time_in(lines[1])),
                     ("processor, process", processor),
                     ("clock, process", clock),
                 ):
