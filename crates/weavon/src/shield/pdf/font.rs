@@ -8,7 +8,7 @@ use weavon_ast::SortCold as _;
 use crate::shield::{Sink, Site};
 
 use super::Document;
-use super::lex::{Dict, Lexer, Object, Token};
+use super::object::{Dict, Lexer, Object, Token};
 
 /// The most map entries that one font may hold.
 pub(super) const MAX_FONT_ENTRIES: usize = 1 << 16;
@@ -282,7 +282,7 @@ fn widths(
 }
 
 fn code(value: f64) -> Option<u32> {
-    super::lex::whole(value).and_then(|value| u32::try_from(value).ok())
+    super::object::whole(value).and_then(|value| u32::try_from(value).ok())
 }
 
 /// Reads the glyph names of an encoding into `map`. Returns `false` when the
@@ -331,8 +331,7 @@ fn component_text(name: &str) -> Option<String> {
         && hex.len() % 4 == 0
         && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        let (bytes, _) = super::filter::ascii_hex(hex.as_bytes(), hex.len());
-        return Some(utf16(&bytes));
+        return Some(utf16(&super::object::hex_bytes(hex.as_bytes(), u64::MAX)));
     }
     if let Some(hex) = name.strip_prefix('u')
         && (4..=6).contains(&hex.len())

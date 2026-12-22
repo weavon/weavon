@@ -858,6 +858,38 @@ fn pdf_xref_unreferenced_shadow_objects_do_not_hide_real_dictionaries() {
 }
 
 #[test]
+fn a_damaged_cross_reference_row_with_a_repeated_object_is_incomplete() {
+    let content = stream("", "BT /F1 12 Tf 72 700 Td (Clean note) Tj ET");
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>";
+    let bytes = pdf_with_xref(
+        &[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (3, page),
+            (4, &content),
+            (5, HELVETICA),
+        ],
+        &[(5, HELVETICA)],
+        1,
+    );
+    let words = "cross-reference table of the PDF is corrupt";
+    assert!(!has_note(&report(&bytes, None), words));
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let row = text.find(" 00000 n").unwrap_or(0);
+    for damage in [" 00000nn", " 0000x n", " 00000 x"] {
+        let mut damaged = text.clone();
+        damaged.replace_range(row..row + damage.len(), damage);
+        assert!(
+            has_note(&report(damaged.as_bytes(), None), words),
+            "{damage}"
+        );
+    }
+    let mut large = text;
+    large.replace_range(row..row + 6, &format!(" {}", "9".repeat(500)));
+    assert!(!has_note(&report(large.as_bytes(), None), words));
+}
+
+#[test]
 fn pdf_indirect_type_on_xref_still_flags_encrypt() {
     let xref_body = b"\x01\x00\x00\x09\x00";
     let mut enc_pdf = b"%PDF-1.7\n".to_vec();

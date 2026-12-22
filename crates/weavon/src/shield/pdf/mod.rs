@@ -1,26 +1,27 @@
 mod content;
-mod filter;
 mod font;
 mod geometry;
 mod image;
 mod layers;
-mod lex;
+mod object;
+mod outside;
+mod revisions;
 mod room;
 mod space;
 mod state;
 mod streams;
 mod xmp;
-mod xref;
 
 use crate::shield::tables::Message;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
+use weavon_cos::{is_delimiter, is_whitespace};
 
-use lex::{
-    Comment, Dict, Lexer, MAX_UNCLOSED, Object, binary_comment_offset, get, is_version,
-    object_header, text_string,
+use object::{
+    Comment, Dict, Lexer, Object, REREAD_UNCLOSED, binary_comment_offset, get, header_before,
+    is_version, text_string, word_after,
 };
 
 use streams::{Decoded, Nesting, Streams};
@@ -199,7 +200,7 @@ fn scan_nested(
         document.older_text(sink);
     }
     if let Some(archive) = trailing_archive {
-        for (from, to) in xref::trailing_gaps(&document, archive) {
+        for (from, to) in outside::trailing_gaps(&document, archive) {
             super::scan_pdf_trailing(sink, bytes, from, to);
         }
     }
@@ -245,11 +246,11 @@ impl<'a> Document<'a> {
             at = found + 3;
             if bytes
                 .get(at)
-                .is_some_and(|&byte| !lex::is_white(byte) && !lex::is_delimiter(byte))
+                .is_some_and(|&byte| !is_whitespace(byte) && !is_delimiter(byte))
             {
                 continue;
             }
-            let Some((number, start)) = object_header(bytes, found) else {
+            let Some((number, start)) = header_before(bytes, found) else {
                 continue;
             };
             if lines.contains(bytes, start) {
@@ -268,14 +269,8 @@ impl<'a> Document<'a> {
             }
             let mut lexer = document.room.lexer(bytes, at, document.max_depth);
             let object = lexer.object().unwrap_or(Object::Null);
-            let mut end = lexer.at;
-            while bytes.get(end).copied().is_some_and(lex::is_white) {
-                end += 1;
-            }
-            let end = match bytes.get(end..end + 6) {
-                Some(b"endobj") => end + 6,
-                _ => lexer.at,
-            };
+            let end = lexer.tokens.pos;
+            let end = word_after(bytes, end, b"endobj").unwrap_or(end);
             document.room.settle(&lexer);
             document.comments.append(&mut lexer.comments);
             document.ranges.push((start, end));
@@ -316,7 +311,7 @@ impl<'a> Document<'a> {
         document.read_trailers();
         let direct_replacements = document.older.len();
         document.object_streams(sink);
-        xref::apply(&mut document, sink, direct_replacements);
+        revisions::apply(&mut document, sink, direct_replacements);
         document.layers = layers::Layers::read(&document);
         if document.room.too_deep {
             note(sink, Message::ObjectDepth);
@@ -340,18 +335,8 @@ impl<'a> Document<'a> {
                 continue;
             };
             let new_end = start.saturating_add(length);
-            if new_end <= self.bytes.len() && new_end != *end {
-                let after = self.bytes.get(new_end..).unwrap_or(&[]);
-                let mut skip = 0;
-                while after.get(skip).is_some_and(|&b| lex::is_white(b)) {
-                    skip += 1;
-                }
-                if after
-                    .get(skip..)
-                    .is_some_and(|s| s.starts_with(b"endstream"))
-                {
-                    fixes.push((index, new_end));
-                }
+            if new_end != *end && word_after(self.bytes, new_end, b"endstream").is_some() {
+                fixes.push((index, new_end));
             }
         }
         for (index, new_end) in fixes {
@@ -362,7 +347,7 @@ impl<'a> Document<'a> {
     }
 
     fn read_trailers(&mut self) {
-        let mut search = xref::KeywordSearch::new(self.bytes, &self.ranges, 0);
+        let mut search = outside::KeywordSearch::new(self.bytes, &self.ranges, 0);
         while let Some(at) = search.end_of_next(b"trailer") {
             if self.room.full {
                 break;
@@ -433,7 +418,8 @@ impl<'a> Document<'a> {
                 else {
                     break;
                 };
-                let (Some(key), Some(offset)) = (lex::whole(number), lex::whole(offset)) else {
+                let (Some(key), Some(offset)) = (object::whole(number), object::whole(offset))
+                else {
                     continue;
                 };
                 let Ok(inner) = u32::try_from(key) else {
@@ -477,7 +463,7 @@ impl<'a> Document<'a> {
             }
             self.room.too_deep |= header.too_deep;
             let mut lexer = self.room.lexer(&data, 0, self.max_depth);
-            lexer.unclosed_left = Some(MAX_UNCLOSED);
+            lexer.tokens.open_string = REREAD_UNCLOSED;
             lexer.skip_to_end();
             self.room.settle(&lexer);
             let comments: Vec<_> = lexer.comments.iter().map(|&(_, text)| text).collect();
@@ -531,7 +517,7 @@ impl<'a> Document<'a> {
 
     #[inline(never)]
     fn whole(&self, dict: &Dict, key: &str) -> Option<usize> {
-        self.number(dict, key).and_then(lex::whole)
+        self.number(dict, key).and_then(object::whole)
     }
 
     #[inline(never)]
@@ -741,7 +727,7 @@ impl<'a> Document<'a> {
                     || (Some(offset) == binary_line
                         && comment
                             .iter()
-                            .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
+                            .all(|&byte| byte >= 0x80 || is_whitespace(byte)));
                 if !marker {
                     check(sink, rules::PDF_COMMENT, &site, &text);
                 }
@@ -757,9 +743,9 @@ impl<'a> Document<'a> {
         {
             let bytes = self.bytes.get(..end).unwrap_or(self.bytes);
             let mut lexer = Lexer::new(bytes, start, self.max_depth);
-            lexer.unclosed_left = Some(MAX_UNCLOSED);
+            lexer.tokens.open_string = REREAD_UNCLOSED;
             while let Some(token) = lexer.token() {
-                if let lex::Token::Object(object) = token {
+                if let object::Token::Object(object) = token {
                     let mut found = Vec::new();
                     push_dictionaries(&mut found, 0, &object);
                     for (_, _, dict) in found {

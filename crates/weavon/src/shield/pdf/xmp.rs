@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::shield::markup::{self, decode_entities};
 use crate::shield::{Sink, Site, TextKind, find, office, rules};
 
-use super::lex::{Object, get};
+use super::object::{Object, get};
 use super::{Document, MAX_EMBEDDED_DEPTH, Nesting, check, scan_nested};
 
 #[inline(never)]

@@ -4,8 +4,8 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 use weavon_ast::slicing::SliceExt as _;
 
-use super::filter::{FilterError, decode};
-use super::lex::{Dict, Object};
+use super::object::{Dict, Object};
+use super::streams::{FilterError, decode};
 use super::{Document, Message, Sink, Site};
 
 /// The scan reads this many bytes to find the images with one color, and more

@@ -270,3 +270,82 @@ fn an_image_that_needs_a_large_buffer_is_incomplete() {
         report.render_human()
     );
 }
+
+#[test]
+fn flate_text_that_ends_early_or_is_damaged_is_incomplete() {
+    let content = hidden("BT 3 Tr /F1 12 Tf 72 700 Td (Page) Tj ET ").repeat(40);
+    let whole = flate_stream("/Filter /FlateDecode", content.as_bytes(), 1);
+    let start = whole.iter().position(|&byte| byte == b'\x78').unwrap_or(0);
+    let data = &whole[start..whole.len() - b"\nendstream".len()];
+    let scan = |data: &[u8]| {
+        let mut object = format!(
+            "<< /Filter /FlateDecode /Length {} >>\nstream\n",
+            data.len()
+        )
+        .into_bytes();
+        object.extend_from_slice(data);
+        object.extend_from_slice(b"\nendstream");
+        report(&one_page(vec![object]), None)
+    };
+    assert!(scan(data).complete());
+    let mut damaged = data.to_vec();
+    damaged[data.len() - 8] ^= 0xFF;
+    for data in [&data[..data.len() - 4], &data[..data.len() / 2], &damaged] {
+        let report = scan(data);
+        assert!(
+            has_note(&report, "the FlateDecode data is not valid"),
+            "{}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
+fn a_png_predictor_with_wide_samples_does_not_hide_text() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    for (colors, columns) in [(1, 4), (3, 4), (33, 2), (1, (1 << 20) + 1)] {
+        let row_len = colors * columns;
+        let mut data = Vec::new();
+        for row in text.as_bytes().chunks(row_len) {
+            data.push(0);
+            data.extend_from_slice(row);
+            data.resize(data.len() + row_len - row.len(), b' ');
+        }
+        let dict = format!(
+            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors {colors} /Columns {columns} >>"
+        );
+        let report = report(&one_page(vec![flate_stream(&dict, &data, 1)]), None);
+        assert!(report.complete(), "{colors} {columns}");
+        let invisible = |finding: &ShieldFinding| finding.rule_id == "SHIELD-PDF-INVISIBLE";
+        assert!(
+            report.findings().iter().any(invisible),
+            "{colors} {columns}: {}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
+fn a_code_for_a_carriage_return_in_a_string_keeps_its_text() {
+    let text: String = ATTACK.bytes().map(|byte| format!("{byte:04X}")).collect();
+    let map = format!(
+        "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <0D> <{text}> <0A> <0041> endbfchar"
+    );
+    let report = report(
+        &binary_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+            b"<< /Length 34 >>\nstream\nBT /F1 12 Tf 72 700 Td (\r) Tj ET   \nendstream".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_vec(),
+            flate_stream("/Filter /FlateDecode", map.as_bytes(), 1),
+        ]),
+        None,
+    );
+    let injection = |finding: &ShieldFinding| finding.code == "W_SHIELD_INJECTION";
+    assert!(
+        report.findings().iter().any(injection),
+        "{}",
+        report.render_human()
+    );
+}

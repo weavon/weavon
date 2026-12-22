@@ -17,6 +17,7 @@ flate2 = { workspace = true }
 weavon-archive = { workspace = true, optional = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-cos = { workspace = true }
 weavon-data = { workspace = true }
 weavon-layout = { workspace = true }
 weavon-latex = { workspace = true, optional = true }
