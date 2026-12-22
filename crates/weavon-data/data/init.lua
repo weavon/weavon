@@ -12,6 +12,6 @@
 -- Writes a label and a value to standard error, then returns the value.
 -- Example in a filter: function Link(el) return trace('link', el) end
 function trace(label, value)
-  io.stderr:write(label, ': ', tostring(value), '\n')
+  io.stderr:write(tostring(label), ': ', tostring(value), '\n')
   return value
 end

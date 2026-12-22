@@ -11,16 +11,98 @@
 
 local parse_inlines, read_block
 
+-- Gives the position of the first character of `class` from `pos`, or the
+-- position after the text. `--sandbox` refuses a pattern on a long text, so
+-- this reads the text in short pieces.
+local function find_char(text, class, pos)
+  for start = pos, #text, 256 do
+    local found = text:sub(start, start + 255):find(class)
+    if found then return start + found - 1 end
+  end
+  return #text + 1
+end
+
+local function trim_end(text, class)
+  local last = #text
+  while last > 0 and text:sub(last, last):match(class) do last = last - 1 end
+  return text:sub(1, last)
+end
+
 local function trim(text)
-  return (text:gsub('^%s+', ''):gsub('%s+$', ''))
+  return trim_end(text:sub(find_char(text, '%S', 1)), '%s')
+end
+
+local function split(text, mark)
+  local parts, start = {}, 1
+  repeat
+    local first, last = text:find(mark, start, true)
+    parts[#parts + 1] = text:sub(start, (first or 0) - 1)
+    start = (last or 0) + 1
+  until not first
+  return parts
 end
 
 -- Gives the text between two marks and the position after the end mark, or
--- nil when `open` is not at `pos`.
+-- nil when a mark is missing. The start mark must be at `pos`. `missing` keeps
+-- the last failed search for each end mark, so that it is not repeated.
+local missing = {}
 local function between(text, pos, open, close)
   if text:sub(pos, pos + #open - 1) ~= open then return nil end
+  local last_miss = missing[close]
+  if last_miss and last_miss.text == text and last_miss.pos <= pos then
+    return nil
+  end
   local first, last = text:find(close, pos + #open, true)
-  if first then return text:sub(pos + #open, first - 1), last + 1 end
+  if not first then
+    missing[close] = { text = text, pos = pos }
+    return nil
+  end
+  -- Extra braces before the last }}} are part of the code.
+  while close == '}}}' and text:sub(last + 1, last + 1) == '}' do
+    first, last = first + 1, last + 1
+  end
+  return text:sub(pos + #open, first - 1), last + 1
+end
+
+-- Each gives the text of the code, link, or image at `pos`, and the position
+-- after it.
+local function code_at(text, pos) return between(text, pos, '{{{', '}}}') end
+local function link_at(text, pos)
+  local link, stop = between(text, pos, '[[', ']]')
+  -- In ~]]] the first bracket is part of the label.
+  if link and link:sub(-1) == '~' and text:sub(stop, stop) == ']' then
+    return link .. ']', stop + 1
+  end
+  return link, stop
+end
+local function image_at(text, pos)
+  if text:sub(pos, pos + 2) ~= '{{{' then
+    return between(text, pos, '{{', '}}')
+  end
+end
+
+-- Gives the web address at `pos`. It ends before a character of the class
+-- `stops`. One `inner` character is part of the address, and two end it. Of
+-- three, the first is part of the address.
+local function address_at(text, pos, stops, inner)
+  local start = text:sub(pos, pos + 8)
+  if text:sub(pos - 1, pos - 1):match('%w')
+    or not (start:match('^https?://[^%s/|%]}]')
+      or start:match('^ftp://[^%s/|%]}]')) then return nil end
+  local stop = pos + start:find('//', 1, true)
+  repeat
+    stop = find_char(text, stops, stop + 1)
+    local run = 0
+    while run < 4 and text:sub(stop + run, stop + run) == inner do
+      run = run + 1
+    end
+  until run ~= 1 and run ~= 3
+  return text:sub(pos, stop - 1)
+end
+
+-- Gives the address that ~ before `pos` makes plain text.
+local function plain_address_at(text, pos)
+  return address_at(text, pos, '[%s|~*/%[%]{}\\]', '/')
 end
 
 -- Splits `target|label` text.
@@ -29,46 +111,48 @@ local function split_label(text)
   return trim(text:sub(1, bar - 1)), text:sub(bar + 1)
 end
 
--- Each rule gets the text and a position. It returns plain text or an element,
--- and the next position, or nil when the markup is not at that position.
+local function link_address(text, pos, open)
+  local address = not open.link and address_at(text, pos, '[%s|%]}*]', '*')
+  if not address then return nil end
+  address = trim_end(address, '[,.?!:;"\']')
+  return pandoc.Link(pandoc.Str(address), address), pos + #address
+end
+
+-- Each rule gets the text, a position, and the open marks. It returns plain
+-- text or an element, and the next position, or nil when the markup is not at
+-- that position. A link sets `open.link`, because it cannot contain a link.
 local inline_rules = {
-  -- ~ makes the next character plain text.
+  -- ~ makes the next character or web address plain text.
   ['~'] = function(text, pos)
-    local char = text:match('^~([^%s\128-\255])', pos)
-    if char then return char, pos + 2 end
+    local plain = plain_address_at(text, pos + 1)
+      or text:sub(pos + 1, pos + 1):match('%S')
+    if plain then return plain, pos + 1 + #plain end
   end,
   ['\\'] = function(text, pos)
     if text:sub(pos, pos + 1) == '\\\\' then
-      return pandoc.LineBreak(), text:find('%S', pos + 2) or #text + 1
+      return pandoc.LineBreak(), find_char(text, '%S', pos + 2)
     end
   end,
-  ['['] = function(text, pos)
-    local link, stop = between(text, pos, '[[', ']]')
+  ['['] = function(text, pos, open)
+    if open.link then return nil end
+    local link, stop = link_at(text, pos)
     if not link then return nil end
     local target, label = split_label(link)
-    local content = label ~= '' and parse_inlines(label) or pandoc.Str(target)
+    local content = label ~= '' and parse_inlines(label, { link = true })
+      or pandoc.Str(target)
     return pandoc.Link(content, target), stop
   end,
   ['{'] = function(text, pos)
-    local code, stop = between(text, pos, '{{{', '}}}')
-    if code then
-      -- }}}} ends the code after its first brace.
-      while text:sub(stop, stop) == '}' do code, stop = code .. '}', stop + 1 end
-      return pandoc.Code(trim(code)), stop
-    end
-    local image
-    image, stop = between(text, pos, '{{', '}}')
+    local code, code_stop = code_at(text, pos)
+    if code then return pandoc.Code(code), code_stop end
+    if text:sub(pos, pos + 2) == '{{{' then return '{{{', pos + 3 end
+    local image, stop = image_at(text, pos)
     if not image then return nil end
     local source, alt = split_label(image)
     return pandoc.Image(pandoc.Inlines(alt), source), stop
   end,
-  h = function(text, pos)
-    if text:sub(pos - 1, pos - 1):match('%w')
-      or not text:match('^https?://[^%s|%]}]', pos) then return nil end
-    local stop = text:find('[%s|%]}]', pos) or #text + 1
-    local url = text:sub(pos, stop - 1):gsub('[,.?!:;"\']+$', '')
-    return pandoc.Link(pandoc.Str(url), url), pos + #url
-  end,
+  h = link_address,
+  f = link_address,
 }
 
 local spans = { ['**'] = pandoc.Strong, ['//'] = pandoc.Emph }
@@ -93,9 +177,12 @@ local function parse_span(text, pos, open)
   end
   while pos <= #text do
     local mark = text:sub(pos, pos + 1)
-    if open[mark] then
+    -- The // in git://host is not italic text.
+    local in_address = mark == '//'
+      and text:sub(pos - 2, pos + 2):match('^%w://[%w/]')
+    if open[mark] and not in_address then
       break
-    elseif spans[mark] then
+    elseif spans[mark] and not in_address then
       open[mark] = true
       local content, stop = parse_span(text, pos + 2, open)
       open[mark] = nil
@@ -104,9 +191,9 @@ local function parse_span(text, pos, open)
     else
       local rule = inline_rules[text:sub(pos, pos)]
       local element, stop
-      if rule then element, stop = rule(text, pos) end
+      if rule then element, stop = rule(text, pos, open) end
       if not element then
-        stop = text:find(any_mark, pos + 1) or #text + 1
+        stop = find_char(text, any_mark, pos + (in_address and 2 or 1))
         element = text:sub(pos, stop - 1)
       end
       if type(element) == 'string' then
@@ -121,8 +208,8 @@ local function parse_span(text, pos, open)
   return result, pos
 end
 
-function parse_inlines(text)
-  return (parse_span(trim(text), 1, {}))
+function parse_inlines(text, open)
+  return (parse_span(trim(text), 1, open or {}))
 end
 
 -- Splits a table row at each | that is not after ~ or in a link, an image,
@@ -131,19 +218,23 @@ local function split_row(line)
   local cells, start, pos = {}, 2, 2
   while pos <= #line do
     local char = line:sub(pos, pos)
-    local _, stop = between(line, pos, '[[', ']]')
-    if not stop then _, stop = between(line, pos, '{{', '}}') end
+    local stop
+    for _, markup_at in ipairs { code_at, link_at, image_at } do
+      stop = stop or select(2, markup_at(line, pos))
+    end
     if char == '|' then
       cells[#cells + 1] = line:sub(start, pos - 1)
       start = pos + 1
     end
-    pos = stop or pos + (char == '~' and 2 or 1)
+    local step = char == '~' and 2 or 1
+    if line:sub(pos, pos + 2) == '{{{' then step = 3 end
+    pos = stop or pos + step
   end
   if start <= #line then cells[#cells + 1] = line:sub(start) end
   return cells
 end
 
--- Makes nested lists from items of the form {marks = '**', text = '...'}.
+-- Makes nested lists from items of the form {marks = '**', lines = {'...'}}.
 -- The number of marks gives the depth, and the last mark gives the kind.
 local function make_lists(items, pos, depth)
   local result = pandoc.Blocks {}
@@ -158,7 +249,8 @@ local function make_lists(items, pos, depth)
           (entries[#entries] or pandoc.Blocks {}) .. nested
       elseif item.marks:sub(-1) == kind then
         entries[#entries + 1] =
-          pandoc.Blocks { pandoc.Plain(parse_inlines(item.text)) }
+          pandoc.Blocks { pandoc.Plain(
+            parse_inlines(table.concat(item.lines, '\n'))) }
         pos = pos + 1
       else
         break
@@ -170,38 +262,53 @@ local function make_lists(items, pos, depth)
   return result, pos
 end
 
+-- True for a line that has only `mark` and spaces after it.
+local function is_mark(line, mark)
+  return line:sub(1, #mark) == mark and trim(line) == mark
+end
+
+local function starts_with_braces(line)
+  local first = find_char(line, '[^ ]', 1)
+  return line:sub(first, first + 2) == '}}}'
+end
+
 -- Each rule gets the lines and the number of the first line. It returns the
 -- blocks and the number of the next line, or nil when it does not apply.
 local block_rules = {
   function(lines, i)
     local line = trim(lines[i])
-    local marks = line:match('^=+')
-    if marks and #marks <= 6 then
-      local text = line:sub(#marks + 1):gsub('=+$', '')
-      return pandoc.Header(#marks, parse_inlines(text)), i + 1
+    local level = find_char(line, '[^=]', 1) - 1
+    if level >= 1 and level <= 6 then
+      local text = trim_end(line:sub(level + 1), '=')
+      return pandoc.Header(level, parse_inlines(text)), i + 1
     end
   end,
   function(lines, i)
     if trim(lines[i]) == '----' then return pandoc.HorizontalRule(), i + 1 end
   end,
   function(lines, i)
-    if not lines[i]:match('^{{{%s*$') then return nil end
-    local code = {}
-    for n = i + 1, #lines do
-      if lines[n]:match('^}}}%s*$') then
-        return pandoc.CodeBlock(table.concat(code, '\n')), n + 1
-      end
-      -- A space before }}} keeps the braces in the code.
-      code[#code + 1] = lines[n]:gsub('^ }}}', '}}}')
+    if not is_mark(lines[i], '{{{') or i >= lines.last_code_end then
+      return nil
     end
+    local code = {}
+    repeat
+      i = i + 1
+      -- A space before }}} keeps the braces in the code.
+      local escaped = lines[i]:sub(1, 1) == ' ' and starts_with_braces(lines[i])
+      code[#code + 1] = escaped and lines[i]:sub(2) or lines[i]
+    until is_mark(lines[i], '}}}')
+    return pandoc.CodeBlock(table.concat(code, '\n', 1, #code - 1)), i + 1
   end,
   function(lines, i)
     local rows, header, width = {}, {}, 0
-    while lines[i] and trim(lines[i]):sub(1, 1) == '|' do
+    -- A line that is only | is plain text.
+    while lines[i] and trim(lines[i]):sub(1, 2):match('^|.') do
       local row, all_header = {}, true
       for n, cell in ipairs(split_row(trim(lines[i]))) do
-        local text, equals = trim(cell):gsub('^=', '')
-        all_header = all_header and equals == 1
+        local text = trim(cell)
+        local is_header = text:sub(1, 1) == '='
+        if is_header then text = text:sub(2) end
+        all_header = all_header and is_header
         row[n] = pandoc.Blocks(
           text ~= '' and { pandoc.Plain(parse_inlines(text)) } or {})
       end
@@ -224,17 +331,18 @@ local block_rules = {
       pandoc.SimpleTable({}, aligns, widths, header, rows)), i
   end,
   function(lines, i)
-    if not trim(lines[i]):match('^[*#][^*#]') then return nil end
+    if not trim(lines[i]):sub(1, 2):match('^[*#][^*#]') then return nil end
     local items = {}
-    while lines[i] and lines[i]:match('%S') do
+    while lines[i] and trim(lines[i]) ~= '' do
       local line = trim(lines[i])
-      local marks = line:match('^[*#]+')
-      if marks then
-        items[#items + 1] = { marks = marks, text = line:sub(#marks + 1) }
+      local start = find_char(line, '[^*#]', 1)
+      if start > 1 then
+        items[#items + 1] =
+          { marks = line:sub(1, start - 1), lines = { line:sub(start) } }
       elseif read_block(lines, i) then
         break
       else
-        items[#items].text = items[#items].text .. '\n' .. line
+        table.insert(items[#items].lines, line)
       end
       i = i + 1
     end
@@ -250,11 +358,11 @@ function read_block(lines, i)
 end
 
 function Reader(input)
-  local text, lines, start = tostring(input), {}, 1
-  while start <= #text do
-    local stop = text:find('\n', start, true) or #text + 1
-    lines[#lines + 1] = text:sub(start, stop - 1):gsub('\r$', '')
-    start = stop + 1
+  local lines = split(tostring(input), '\n')
+  lines.last_code_end = 0
+  for n, line in ipairs(lines) do
+    if line:sub(-1) == '\r' then lines[n] = line:sub(1, -2) end
+    if is_mark(line, '}}}') then lines.last_code_end = n end
   end
   local doc, paragraph, i = pandoc.Blocks {}, {}, 1
   local function end_paragraph()
@@ -265,7 +373,7 @@ function Reader(input)
   end
   while i <= #lines do
     local found, stop = read_block(lines, i)
-    if found or not lines[i]:match('%S') then
+    if found or trim(lines[i]) == '' then
       end_paragraph()
     else
       paragraph[#paragraph + 1] = lines[i]
@@ -283,19 +391,79 @@ local function wrap(mark)
   return function(el) return mark .. write_inlines(el.content) .. mark end
 end
 
+local function one_line(text)
+  local lines = {}
+  for _, line in ipairs(split(text, '\n')) do
+    if line ~= '' then lines[#lines + 1] = line end
+  end
+  return table.concat(lines, ' ')
+end
+
+-- True when a mark can be next to the text on the side of `el`. `el` is nil at
+-- the edge of the content, where the outer element can have a mark.
+local function touches(el)
+  return not el or el.t ~= 'Space' and el.t ~= 'SoftBreak'
+end
+
+-- ~ goes before a web address, before ~ and |, and before each character that
+-- can be part of a double mark.
+local function escape(text, mark_before, mark_after)
+  local out, pos = {}, 1
+  while pos <= #text do
+    local stop = find_char(text, '[~|*/\\%[%]{}hf]', pos)
+    out[#out + 1] = text:sub(pos, stop - 1)
+    local char = text:sub(stop, stop)
+    local plain = plain_address_at(text, stop) or char
+    local at_edge = stop == 1 and mark_before or stop == #text and mark_after
+    local doubled = text:sub(stop - 1, stop - 1) == char
+      or text:sub(stop + 1, stop + 1) == char
+    if #plain > 1 or char:match('[~|]')
+      or char:match('%p') and (at_edge or doubled) then
+      out[#out + 1] = '~'
+    end
+    out[#out + 1] = plain
+    pos = stop + #plain
+  end
+  return table.concat(out)
+end
+
+-- Code can have }}} only at its end, so the text after each }}} goes in a new
+-- code element.
+local function code(el)
+  local parts = split(one_line(el.text), '}}}')
+  for n = 1, #parts - 1 do parts[n] = parts[n] .. '}}}' end
+  if #parts > 1 and parts[#parts] == '' then parts[#parts] = nil end
+  return '{{{' .. table.concat(parts, '}}}{{{') .. '}}}'
+end
+
+-- An image caption has no escape, so a space goes after each } that is
+-- before another } or at the end.
+local function caption(el)
+  local parts = split(pandoc.utils.stringify(el.caption), '}')
+  for n = 2, #parts do
+    if parts[n] == '' then parts[n] = ' ' end
+  end
+  return table.concat(parts, '}')
+end
+
 -- An element without a function here gives its content without markup.
 local inlines = {
-  Str = function(el)
-    return (el.text:gsub('[~|]', '~%0'):gsub('([*/\\%[%]{}])%1', '~%1~%1')
-      :gsub(':~/~/', '://'))
+  Str = function(el, before, after)
+    local text = escape(el.text, touches(before), touches(after))
+    -- Without ~, the // after Note: is read as part of an address, as in
+    -- git://host.
+    if after and after.t == 'Emph' and text:sub(-1) == ':' then
+      return text:sub(1, -2) .. '~:'
+    end
+    return text
   end,
   Space = function() return ' ' end,
   SoftBreak = function() return ' ' end,
   LineBreak = function() return '\\\\ ' end,
   Strong = wrap '**',
   Emph = wrap '//',
-  Code = function(el) return '{{{' .. el.text .. '}}}' end,
-  Math = function(el) return '{{{' .. el.text .. '}}}' end,
+  Code = code,
+  Math = code,
   RawInline = function() return '' end,
   Quoted = function(el)
     local mark = el.quotetype == 'SingleQuote' and "'" or '"'
@@ -311,16 +479,15 @@ local inlines = {
     end
     return '[[' .. el.target .. '|' .. label .. ']]'
   end,
-  Image = function(el)
-    return '{{' .. el.src .. '|' .. pandoc.utils.stringify(el.caption) .. '}}'
-  end,
+  Image = function(el) return '{{' .. el.src .. '|' .. caption(el) .. '}}' end,
 }
 
 function write_inlines(list)
   local out = {}
-  for _, el in ipairs(list) do
+  for n, el in ipairs(list) do
     local write = inlines[el.t]
-    out[#out + 1] = write and write(el) or write_inlines(el.content or {})
+    out[n] = write and write(el, list[n - 1], list[n + 1])
+      or write_inlines(el.content or {})
   end
   return table.concat(out)
 end
@@ -336,7 +503,7 @@ local function write_list(list, mark, depth)
       elseif block.t == 'OrderedList' then
         nested[#nested + 1] = write_list(block, '#', depth + 1)
       else
-        text[#text + 1] = write_blocks({ block }):gsub('\n+', ' ')
+        text[#text + 1] = one_line(write_blocks({ block }))
       end
     end
     out[#out + 1] = mark:rep(depth) .. ' ' .. table.concat(text, '\\\\ ')
@@ -348,7 +515,7 @@ end
 local function write_row(cells, mark)
   local out = {}
   for n, cell in ipairs(cells) do
-    out[n] = '|' .. mark .. write_blocks(cell):gsub('\n+', ' ')
+    out[n] = '|' .. mark .. one_line(write_blocks(cell))
   end
   return table.concat(out) .. '|'
 end
@@ -356,7 +523,8 @@ end
 local function paragraph(el)
   local text = write_inlines(el.content)
   -- ~ keeps the first character from starting a heading, a list, or a rule.
-  if text:match('^[=#]') or text:match('^%*[^*]') or text:match('^%-%-%-%-') then
+  local start = text:sub(1, 4)
+  if start:match('^[=#]') or start:match('^%*[^*]') or start == '----' then
     return '~' .. text
   end
   return text
@@ -372,8 +540,11 @@ local blocks = {
   end,
   HorizontalRule = function() return '----' end,
   CodeBlock = function(el)
-    local text = ('\n' .. el.text):gsub('\n}}}', '\n }}}')
-    return '{{{' .. text .. '\n}}}'
+    local lines = split(el.text, '\n')
+    for n, line in ipairs(lines) do
+      if starts_with_braces(line) then lines[n] = ' ' .. line end
+    end
+    return '{{{\n' .. table.concat(lines, '\n') .. '\n}}}'
   end,
   BulletList = function(el) return write_list(el, '*', 1) end,
   OrderedList = function(el) return write_list(el, '#', 1) end,
