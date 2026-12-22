@@ -16,6 +16,7 @@ This folder is a Cargo workspace for the plugin modules of ADR 0013 ([`docs/adr/
 | `xliff/` | The xliff plugin, its `plugin.json` descriptor, and its tests |
 | `regional/` | The regional plugin, its `plugin.json` descriptor, and its tests |
 | `study/` | The study plugin, its `plugin.json` descriptor, and its tests |
+| `provenance/` | The provenance plugin, its `plugin.json` descriptor, and its tests |
 | `deny.toml` | The licence policy of the plugin dependencies |
 
 ## Build and test
@@ -33,12 +34,13 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-xliff
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-regional
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-study
+cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-provenance
 cargo test --manifest-path plugins/packs/Cargo.toml
 ```
 
 The `plugin-packs` job of CI runs `python3 -B scripts/gate.py --profile plugin-packs`. It checks the format, builds each module for `wasm32-unknown-unknown`, and runs clippy on the host and on `wasm32-unknown-unknown`, rustdoc, and the tests. The `cargo-deny` check of the gate also reads `deny.toml` of this folder.
 
-The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, `xml.wasm`, `legacy_office.wasm`, `apiref.wasm`, `xliff.wasm`, `regional.wasm`, and `study.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
+The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, `xml.wasm`, `legacy_office.wasm`, `apiref.wasm`, `xliff.wasm`, `regional.wasm`, `study.wasm`, and `provenance.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
 
 ## Install a plugin
 
@@ -81,7 +83,7 @@ The plugin finds the format from the first bytes of the input.
 
 One message gives the metadata `title`, `author`, `date`, and `message-id`. The body has a definition list of the header fields, the text of the message, and a table of the attachments. An HTML body becomes plain text. Lines that start with `>` become block quotes.
 
-The descriptor does not claim the extension `dat`, because many other files use it. Select the format `tnef` by name for a `winmail.dat` file.
+The extension `dat` belongs to the format `concordance` of the provenance plugin. Select the format `tnef` by name for a `winmail.dat` file.
 
 ### Caps
 
@@ -195,3 +197,7 @@ The plugin reads the documents of Hangul word processor (HWP), OFD (GB/T 33190),
 ## The study plugin
 
 The plugin reads Anki packages as tables of notes, and quiz files as questions with an answer sheet and an answer key. [`study/README.md`](study/README.md) gives its formats, caps, and fuel.
+
+## The provenance plugin
+
+The plugin reads load files of legal productions (Concordance, Opticon, and EDRM XML), BagIt bags, PREMIS and METS metadata, C2PA Content Credentials, and audit trails. It checks each file and gives the results. [`provenance/README.md`](provenance/README.md) gives its formats, caps, and fuel.
