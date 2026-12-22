@@ -575,6 +575,21 @@ impl Cold<'_> {
         }
     }
 
+    /// Keeps the raw TeX blocks at the start of `text`, the text that a cut
+    /// drops, as `keep_graphicspath` does. They end at the first other text.
+    pub(crate) fn keep_dropped_graphicspath(&mut self, text: &str) {
+        if !text.contains("graphicspath") {
+            return;
+        }
+        let mut rest = text;
+        while self.can_read()
+            && let Some(raw) = crate::raw_tex::block_part(rest)
+        {
+            self.keep_graphicspath(&raw.text, false);
+            rest = rest.at(raw.len..).trim_start_matches(SPACE);
+        }
+    }
+
     /// Keeps the macro definitions of the raw TeX `raw` for the math that
     /// follows, with `latex_macros`.
     pub(crate) fn define_macros(&mut self, raw: &str) {

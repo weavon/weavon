@@ -163,8 +163,8 @@ impl Parser {
 
     /// Returns `text` up to its first block tag or raw TeX block. Where no
     /// block can follow, as in a table cell, the text after it is lost.
-    pub fn before_block_tag<'t>(&self, text: &'t str) -> &'t str {
-        (self.cold.inline_block_tag)(self, text, 0)
+    pub fn before_block_tag<'t>(&mut self, text: &'t str) -> &'t str {
+        (self.cold.line_cut)(self, text)
             .and_then(|end| text.get(..end))
             .unwrap_or(text)
     }

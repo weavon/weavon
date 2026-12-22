@@ -287,7 +287,7 @@ impl Parser {
         let mut boundary = ParagraphBoundary::Continue;
         // The paragraph text ends at the first line with a block tag after
         // text, so that the text after the tag is not read again.
-        let find_tag = |p: &Self, line: &Ln| -> Option<usize> {
+        let find_tag = |p: &mut Self, line: &Ln| -> Option<usize> {
             if line.has_lt() || line.has_bslash() {
                 (p.cold.inline_block_tag)(p, line.t(), 1)
             } else {

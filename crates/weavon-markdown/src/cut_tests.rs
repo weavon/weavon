@@ -23,7 +23,7 @@ fn constructs(inline: &str) -> Vec<(&'static str, String)> {
             format!("{dashes}\n{head}{table_row}\n\nc\n{dashes}\n"),
         ),
         ("line block", format!("| {inline}\n| b\n")),
-        ("term", format!("{inline}\n:   d\n")),
+        ("term", format!("t {inline}\n:   d\n")),
         ("note", format!("x^[{inline}]\n")),
         ("link", format!("[{inline}](u)\n")),
     ]
@@ -54,7 +54,7 @@ fn a_cut_keeps_the_folders_of_the_raw_tex_blocks_at_the_cut() {
         (r"\section{q}\newpage \graphicspath{{sub/}}", true),
         (r"\section{q} \def\x{y} \graphicspath{{sub/}}", true),
         (r"\begin{center}a\end{center} \graphicspath{{sub/}}", true),
-        (r"\section{q} \centering \graphicspath{{sub/}}", true),
+        (r"\section{q} \foo[a] \graphicspath{{sub/}}", true),
         (r"\section{q} b \graphicspath{{sub/}}", false),
         (r"\section{q} \textbf{b} \graphicspath{{sub/}}", false),
         (r"\section{q} \foo{b} \graphicspath{{sub/}}", false),

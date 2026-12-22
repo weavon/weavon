@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::ucd;
 use weavon_core::shared::text_from;
-use weavon_latex_reader::RawTex;
+use weavon_latex_reader::{CommandClass, RawKind, RawTex};
 
 fn valid_overlay(body: &str) -> bool {
     if weavon_ast::is_name!(
@@ -89,6 +89,24 @@ pub(super) fn block_commands(text: &str) -> Option<(usize, usize)> {
     let input = overlay_input(text);
     let (end, raw) = weavon_latex_reader::raw_tex_block(&input)?;
     Some((end, raw.len()))
+}
+
+/// Reads the raw TeX at the start of `text` when it can continue a raw block.
+/// A command that is no block continues it only without a group (oracle:
+/// `\section{q} \foo \newpage` is one block, `\section{q} \foo{q}` is not).
+pub(super) fn block_part(text: &str) -> Option<RawTex> {
+    let raw = if text.starts_with("\\begin") {
+        weavon_latex_reader::raw_tex_inline(text)?
+    } else {
+        inline_command(text)?
+    };
+    match raw.kind {
+        RawKind::Definition | RawKind::Environment { math: false } => true,
+        RawKind::Command(CommandClass::Block | CommandClass::BlockOrInline) => true,
+        RawKind::Command(CommandClass::Unknown) => !raw.text.contains('{'),
+        RawKind::Command(CommandClass::Inline) | RawKind::Environment { math: true } => false,
+    }
+    .then_some(raw)
 }
 
 #[cfg(test)]

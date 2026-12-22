@@ -26,7 +26,7 @@ pub trait CellParser {
     fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
         self.inlines(text)
     }
-    fn has_block_tag(&self, _text: &str) -> bool {
+    fn has_block_tag(&mut self, _text: &str) -> bool {
         false
     }
     /// Parses already-trimmed cell text, optionally known to contain no backslashes.
@@ -276,7 +276,10 @@ pub fn indent(line: &str) -> usize {
 
 /// Finds a caption paragraph at the start of `lines`. Returns the caption text and the number of lines.
 /// A text with a block tag is a paragraph and a block, and no caption.
-fn caption_at<L: AsRef<str>, P: CellParser>(lines: &[L], parser: &P) -> Option<(String, usize)> {
+fn caption_at<L: AsRef<str>, P: CellParser>(
+    lines: &[L],
+    parser: &mut P,
+) -> Option<(String, usize)> {
     let first = lines.first()?.as_ref();
     if indent(first) > 3 {
         return None;
@@ -751,8 +754,8 @@ impl CellParser for Parser {
         Parser::line_inlines(self, text)
     }
 
-    fn has_block_tag(&self, text: &str) -> bool {
-        self.before_block_tag(text).len() < text.len()
+    fn has_block_tag(&mut self, text: &str) -> bool {
+        (self.cold.inline_block_tag)(self, text, 0).is_some()
     }
 
     fn plain_trimmed_inlines(&mut self, trimmed: &str, no_backslash: bool) -> Vec<Inline> {

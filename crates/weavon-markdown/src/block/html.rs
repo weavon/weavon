@@ -304,12 +304,14 @@ impl ColdRef<'_> {
             && (self.ext(Extension::MarkdownInHtmlBlocks) || self.ext(Extension::MarkdownAttribute))
             && is_mid_line_block_tag(s)
     }
+}
 
+impl Cold<'_> {
     /// Returns the byte offset in the inline text `text` of the first block
     /// tag at or after `from` that is not in a code span. The inline parse
     /// of Pandoc stops there. A paragraph gives 1 for `from`, because the
     /// block parse reads a tag at its start.
-    pub(super) fn inline_block_tag(&self, text: &str, from: usize) -> Option<usize> {
+    pub(super) fn inline_block_tag(&mut self, text: &str, from: usize) -> Option<usize> {
         let html = self.ext(Extension::RawHtml)
             && (self.ext(Extension::MarkdownInHtmlBlocks)
                 || self.ext(Extension::MarkdownAttribute));
@@ -394,9 +396,16 @@ impl ColdRef<'_> {
         }
         None
     }
-}
 
-impl Cold<'_> {
+    /// Returns the byte offset where the inline text `text` ends when no
+    /// block can follow it. Pandoc reads the raw TeX blocks there before it
+    /// drops the rest of the text, so their `\graphicspath` folders stay.
+    pub(super) fn line_cut(&mut self, text: &str) -> Option<usize> {
+        let end = self.inline_block_tag(text, 0)?;
+        self.keep_dropped_graphicspath(text.get(end..)?);
+        Some(end)
+    }
+
     /// Returns the index of the line that ends a comment or a processing
     /// instruction that the paragraph lines `range` leave open. `at` is the
     /// index of `lines` in the slice of `fences`.

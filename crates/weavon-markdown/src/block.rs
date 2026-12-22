@@ -187,8 +187,12 @@ fn hook_open_raw_end(
     Cold(p).open_raw_end(lines, range, after, fences)
 }
 
-fn hook_inline_block_tag(p: &Parser, text: &str, from: usize) -> Option<usize> {
-    ColdRef(p).inline_block_tag(text, from)
+fn hook_inline_block_tag(p: &mut Parser, text: &str, from: usize) -> Option<usize> {
+    Cold(p).inline_block_tag(text, from)
+}
+
+fn hook_line_cut(p: &mut Parser, text: &str) -> Option<usize> {
+    Cold(p).line_cut(text)
 }
 
 fn hook_define_macros(p: &mut Parser, text: &str) {
@@ -403,6 +407,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     open_tex_end: hook_open_tex_end,
     open_raw_end: hook_open_raw_end,
     inline_block_tag: hook_inline_block_tag,
+    line_cut: hook_line_cut,
     try_cold_table: crate::tables::try_cold_table,
     define_macros: hook_define_macros,
     expand_math: hook_expand_math,
