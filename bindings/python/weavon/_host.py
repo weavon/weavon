@@ -67,19 +67,15 @@ class HostCalls:
             if callback != _PROGRESS:
                 name = "read_file" if callback == _READ_FILE else "fetch"
                 return self._reply(name, self._callbacks[callback](payload), argument)
-            if not self._progress_failed:
-                event = {"file_index": None, "file_total": None, "message": None, **json.loads(payload)}
-                self._callbacks[callback](event)
+            event = {"file_index": None, "file_total": None, "message": None, **json.loads(payload)}
+            self._callbacks[callback](event)
             return _DATA, None, None
         except BaseException as error:
             if callback == _READ_FILE and isinstance(error, FileNotFoundError):
                 return _NOT_FOUND, None, None
             self._error = self._error or error
-            if callback != _PROGRESS:
-                return _FAILED, None, str(error)
-            self._progress_failed = True
-            engine_owns_token = self.cancel_token is None
-            return (_FAILED if engine_owns_token else _DATA), None, str(error)
+            self._progress_failed = self._progress_failed or callback == _PROGRESS
+            return _FAILED, None, str(error)
 
     def _reply(self, name: str, value: Any, limit: int) -> Reply:
         content_type = None
@@ -89,6 +85,8 @@ class HostCalls:
             value, content_type = value
         if value is None:
             return _NOT_FOUND, None, "the callback gave no data"
+        if not isinstance(content_type, (str, type(None))):
+            raise TypeError(f"the content type of {name} must be str, not {type(content_type).__name__}.")
         return _DATA, _limited_bytes(name, value, limit), content_type
 
     def _filter(self, index: int, payload: str) -> bytes:

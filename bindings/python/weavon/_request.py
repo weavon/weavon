@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
 from ._errors import WeavonCancelledError, WeavonInvalidArgError
 from ._ffi import CompatMode, Source, _c_string, _source_bytes, _timeout_ms
@@ -118,7 +118,34 @@ def _checked(name: str, value: Any) -> Any:
     return value
 
 
-def _filter_step(index: int, step: Filter, parts: List[Tuple[str, bytes]], host: HostCalls) -> Dict[str, Any]:
+def _files(name: str, files: Any) -> List[Tuple[str, Source, str]]:
+    if not isinstance(files, Mapping):
+        raise WeavonInvalidArgError(
+            f"{name} must be a mapping from paths to contents, not {type(files).__name__}.", 1
+        )
+    return [(f"{name}/{path}", content, str(path)) for path, content in files.items()]
+
+
+def _filters(filters: Any) -> List[Filter]:
+    if isinstance(filters, (str, Mapping)) or not isinstance(filters, Iterable):
+        raise WeavonInvalidArgError(f"filters must be a list of filters, not {type(filters).__name__}.", 1)
+    return list(filters)
+
+
+def _encode_parts(given: List[Tuple[str, Source, str]]) -> List[Tuple[str, bytes]]:
+    """Encodes the parts after a check of their sizes, so a request above the limit makes no copy."""
+    limit = _native_mod.MAX_BYTES
+    sizes = (
+        content.nbytes if isinstance(content, memoryview) else len(content)
+        for _, content, _ in given
+        if isinstance(content, (str, bytes, bytearray, memoryview))
+    )
+    if sum(sizes) > limit:
+        raise WeavonInvalidArgError(f"the request is larger than the limit of {limit} bytes.", 1)
+    return [(name, _source_bytes(content, label)) for name, content, label in given]
+
+
+def _filter_step(index: int, step: Filter, given: List[Tuple[str, Source, str]], host: HostCalls) -> Dict[str, Any]:
     if callable(step):
         host.filters[index] = step
         return {"type": "host", "name": getattr(step, "__name__", type(step).__name__)}
@@ -126,7 +153,7 @@ def _filter_step(index: int, step: Filter, parts: List[Tuple[str, bytes]], host:
         return {"type": "citeproc"}
     name = {"name": step["name"]} if isinstance(step, Mapping) and "name" in step else {}
     if isinstance(step, Mapping) and "wasm" in step:
-        parts.append((f"filters/{index}", _source_bytes(step["wasm"], "wasm")))
+        given.append((f"filters/{index}", step["wasm"], "wasm"))
         return {"type": "wasm", **name}
     if isinstance(step, Mapping) and "lua" in step:
         return {"type": "lua", "source": step["lua"], **name}
@@ -141,18 +168,17 @@ def run_native(operation: str, sources: Mapping[str, Source], options: Mapping[s
         timeout_ms=_timeout_ms(options.pop("timeout_ms", 0)),
         **{name: options.pop(name, None) for name in _HOST_OPTIONS},
     )
-    parts = [
-        (name, _source_bytes(source, "source" if name == "input" else name)) for name, source in sources.items()
-    ]
+    given = [(name, source, "source" if name == "input" else name) for name, source in sources.items()]
     if "reference_doc" in options:
-        parts.append(("reference_doc", _source_bytes(options.pop("reference_doc"), "reference_doc")))
-    for folder in ("files", "media"):
-        for path, content in options.pop(folder, {}).items():
-            parts.append((f"{folder}/{path}", _source_bytes(content, path)))
+        given.append(("reference_doc", options.pop("reference_doc"), "reference_doc"))
+    for name in ("files", "media"):
+        if name in options:
+            given += _files(name, options.pop(name))
     if "filters" in options:
         options["filters"] = [
-            _filter_step(index, step, parts, host) for index, step in enumerate(options["filters"])
+            _filter_step(index, step, given, host) for index, step in enumerate(_filters(options["filters"]))
         ]
+    parts = _encode_parts(given)
     if isinstance(options.get("bibliography"), str):
         options["bibliography"] = [options["bibliography"]]
     try:

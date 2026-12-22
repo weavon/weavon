@@ -650,12 +650,16 @@ class NativeRequestTest(unittest.TestCase):
 import resource, sys, weavon
 size = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 weavon.convert("a", "html", "markdown")
-file = b"a" * (30 << 20)
+text = "a" * (30 << 20)
+files = text, text.encode(), bytearray(text, "ascii")
 before = size()
-try:
-    weavon.convert("a", "html", "markdown", files={f"f{index}": file for index in range(6)})
-except weavon.WeavonInvalidArgError:
-    print(size() - before)
+for file in files:
+    try:
+        weavon.convert("a", "html", "markdown", files={f"f{index}": file for index in range(6)})
+        sys.exit("no error")
+    except weavon.WeavonInvalidArgError:
+        pass
+print(size() - before)
 """
         environment = {**os.environ, "PYTHONPATH": str(Path(weavon.__file__).resolve().parent.parent)}
         growth = subprocess.run(
