@@ -82,8 +82,8 @@ cargo run -p weavon-data --features full-csl-locales --example csl_locales -- \
 ```
 
 These locales are original work. No native speaker has examined them yet.
-Balochi (`bal-PK`) and Brahui (`brh-PK`) have month names, marks and page
-labels only, and take the other terms from `en-US`.
+Balochi (`bal-PK`) and Brahui (`brh-PK`) use many Urdu and English loan words.
+Examine their terms before you publish a text that uses them.
 
 A document with no language tag, or with an invalid one, uses `en-US`. For a
 valid tag, Weavon tries the exact tag and then the primary dialect. If neither

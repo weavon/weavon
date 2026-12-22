@@ -1,3 +1,7 @@
+### Added
+
+- Give the Balochi (`bal-PK`) and Brahui (`brh-PK`) locales of the Cargo feature `full-csl-locales` all the terms of a full locale. No native speaker has examined these terms yet.
+
 ### Fixed
 
 - Read a Markdown citation group as one text, so that a semicolon in a quotation, code, math, a link or a nested bracket does not split the group.
