@@ -102,6 +102,17 @@ fn from_hsb(numbers: &[f64]) -> Option<Color> {
     Some(Color::Rgb([5.0, 3.0, 1.0].map(channel)))
 }
 
+/// The package xcolor writes a line such as `/NAME{0.25 0.5 1}XCrgb` for each
+/// name of a color, and the last line of a name is the correct one.
+pub(crate) fn color_defined(lines: &str, name: &str) -> Option<Color> {
+    let name = name.trim_ascii();
+    lines.lines().rev().find_map(|line| {
+        let definition = line.strip_prefix('/')?.strip_prefix(name)?;
+        let (numbers, model) = definition.strip_prefix('{')?.split_once("}XC")?;
+        color_named(&format!("{model} {numbers}"))
+    })
+}
+
 pub(crate) fn color_named(text: &str) -> Option<Color> {
     let text = text.trim_ascii();
     let Some((model, rest)) = text.split_once(' ') else {

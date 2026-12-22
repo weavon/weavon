@@ -28,13 +28,14 @@
 use std::rc::Rc;
 
 use crate::budget::{Meter, MeteredVec};
-use crate::color::{color_named, color_of, number, part};
+use crate::color::{color_defined, color_named, color_of, number, part};
 use crate::drawing::{
     Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
     Shading, Stroke, Tiles,
 };
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
+use crate::files::BYTES_PER_STEP;
 use crate::scaled::Scaled;
 use crate::ship::{Item, Point};
 
@@ -272,13 +273,25 @@ impl Engine<'_> {
             }
             None => text,
         };
-        match color_named(name) {
+        match self.named_color(name)? {
             Some(color) => {
                 self.text_color.current = color;
                 Ok(())
             }
             None => self.report(Problem::BadSpecial, text),
         }
+    }
+
+    fn named_color(&mut self, name: &str) -> Run<Option<Color>> {
+        let file = format!("{}.xcp", self.config.job_name);
+        let size = self.written.get(&file).map_or(0, Vec::len);
+        self.charge(size / BYTES_PER_STEP)?;
+        let lines = self
+            .written
+            .get(&file)
+            .map(|text| String::from_utf8_lossy(text));
+        let defined = lines.and_then(|lines| color_defined(&lines, name));
+        Ok(defined.or_else(|| color_named(name)))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, at: Point, text: &str) -> Run<()> {

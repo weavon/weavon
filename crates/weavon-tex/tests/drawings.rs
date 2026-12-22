@@ -423,6 +423,34 @@ fn a_box_in_a_picture_does_not_move_the_current_point() -> Tested<()> {
     Ok(())
 }
 
+/// The package xcolor writes the names with its option `prologue`, which the
+/// class acmart uses.
+#[test]
+fn a_color_has_the_last_meaning_of_its_name_in_the_file_of_xcolor() -> Tested<()> {
+    let colors = text_colors(
+        r"\immediate\openout1=\jobname.xcp
+          \def\define#1#2{\immediate\write1{/#1\string{#2\string}XC\model}}%
+          \def\model{rgb}\define{XC@mine}{0 0 1}\define{XC@mine}{0.25 0.5 1}\define{Red}{1 0 0}%
+          \def\model{cmyk}\define{XC@min}{0 0 1 0}\def\model{gray}\define{XC@dark}{0.25}%
+          \shipout\hbox{\f\special{color push  XC@mine}a\special{color  XC@min}c%
+            \special{color  XC@dark}e\special{color  Red}g\special{color  Green}m%
+            \special{color pop}}",
+    )?;
+    let expected = [
+        ('a', Color::Rgb([0.25, 0.5, 1.0])),
+        ('c', Color::Cmyk([0.0, 0.0, 1.0, 0.0])),
+        ('e', Color::Gray(0.25)),
+        ('g', Color::Rgb([1.0, 0.0, 0.0])),
+        ('m', Color::Cmyk([1.0, 0.0, 1.0, 0.0])),
+    ]
+    .map(|(ch, color)| {
+        let opacity = 1.0;
+        (0, ch, Ink { color, opacity })
+    });
+    assert_eq!(colors, expected);
+    Ok(())
+}
+
 #[test]
 fn a_pattern_fills_with_tiles_in_its_color() -> Tested<()> {
     let blue = Ink {
