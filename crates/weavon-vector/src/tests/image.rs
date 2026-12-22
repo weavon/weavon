@@ -1,5 +1,8 @@
 use super::pdf::effects_pdf;
-use crate::{PdfXObjectData, Rgba8, SvgLimits, parse_svg_with_effects, render};
+use crate::{
+    Item, PdfXObjectData, Rgba8, Scene, SvgLimits, Transform, emit_pdf_with_effects,
+    parse_svg_with_effects, render,
+};
 
 const BASELINE_JPEG: &str = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAAQABADAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAWAQEBAQAAAAAAAAAAAAAAAAAKCAn/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwAXpTb+CGVQNeXgq5KAhlUDXv/Z";
 const PROGRESSIVE_JPEG: &str = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wgARCAAQABADASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQBAQAAAAAAAAAAAAAAAAAAAAf/2gAMAwEAAhADEAAAARchXiFUav/EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEAAQUCH//EABgRAAIDAAAAAAAAAAAAAAAAAAAIRYPD/9oACAEDAQE/AWGjLsj/xAAYEQACAwAAAAAAAAAAAAAAAAAACEWDw//aAAgBAgEBPwFZZWjY/8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQAGPwIf/8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQABPyEf/9oADAMBAAIAAwAAABAD/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPxAf/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPxAn/8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQABPxAf/9k=";
@@ -112,4 +115,29 @@ fn images_that_are_not_embedded_or_are_damaged_give_a_notice() {
         let (_, notices) = raster(&image(uri, ""));
         assert_eq!(notices, ["image"], "{uri}");
     }
+}
+
+/// A 32-bit `usize` cannot hold the number of pixels that this size gives.
+#[test]
+fn an_image_with_fewer_pixels_than_its_size_is_not_drawn() {
+    let scene = Scene {
+        width: 80.0,
+        height: 40.0,
+        view_box: None,
+        baseline: None,
+        items: vec![Item::Image {
+            x: 0.0,
+            y: 0.0,
+            width: 80.0,
+            height: 40.0,
+            rgba_width: 65_537,
+            rgba_height: 65_536,
+            rgba: vec![255; 65_536 * 4],
+            transform: Transform::identity(),
+            opacity: 1.0,
+        }],
+    };
+    let mut ops = String::new();
+    let resources = emit_pdf_with_effects(&scene, &mut ops, None, 1 << 20, &|| true).unwrap();
+    assert_eq!(resources.xobjects.len(), 0, "{ops}");
 }
