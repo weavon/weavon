@@ -251,7 +251,7 @@ impl<'b> Reader<'b> {
             return Ok(());
         };
         self.budget.spend_text(script.len())?;
-        match equation::latex(&script) {
+        match equation::latex(&script, self.budget)? {
             Some(latex) if latex.is_empty() => {}
             Some(latex) => line.inline(Inline::Math(MathType::InlineMath, latex.into())),
             None => {

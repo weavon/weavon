@@ -47,6 +47,7 @@ pub(crate) fn records(mut bytes: &[u8]) -> Result<Vec<Record<'_>>, Failure> {
         if records.len() == MAX_RECORDS {
             return Err(Failure::Limit);
         }
+        records.try_reserve(1).map_err(|_| Failure::Limit)?;
         records.push(take(&mut bytes).ok_or(Failure::Malformed)?);
     }
     Ok(records)

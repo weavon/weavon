@@ -9,6 +9,7 @@ use weavon_plugin_sdk::Failure;
 use super::elements::{Element, Elements, id};
 use super::page::Drawing;
 use super::{Package, child_text, resolve};
+use crate::Budget;
 
 #[derive(Debug, Default)]
 struct Field {
@@ -22,7 +23,11 @@ pub(crate) struct Tags {
     objects: BTreeMap<(u32, u32), Vec<(usize, usize)>>,
 }
 
-pub(crate) fn read(path: &str, package: &mut Package<'_>) -> Result<Tags, Failure> {
+pub(crate) fn read(
+    path: &str,
+    package: &mut Package<'_>,
+    budget: &mut Budget,
+) -> Result<Tags, Failure> {
     let mut tags = Tags::default();
     let Some(list) = package.tree(path)? else {
         return Ok(tags);
@@ -31,7 +36,7 @@ pub(crate) fn read(path: &str, package: &mut Package<'_>) -> Result<Tags, Failur
         if let Some(target) = child_text(tag, "FileLoc") {
             package.elements(&resolve(path, &target), |elements| {
                 match elements.child()? {
-                    Some(root) => tags.element(root, elements),
+                    Some(root) => tags.element(root, elements, budget),
                     None => Ok(()),
                 }
             })?;
@@ -45,7 +50,9 @@ impl Tags {
         &mut self,
         element: Element<'_>,
         elements: &mut Elements<'_>,
+        budget: &mut Budget,
     ) -> Result<(), Failure> {
+        budget.spend_tag(element.name())?;
         let number = self.fields.len();
         self.fields.push(Field {
             name: element.name().to_owned(),
@@ -56,6 +63,7 @@ impl Tags {
                 "ObjectRef" => {
                     let [page] = child.attributes(["PageRef"])?;
                     let object = id(Some(&elements.text()?));
+                    budget.spend_tag("")?;
                     let values = self
                         .fields
                         .get(number)
@@ -66,9 +74,13 @@ impl Tags {
                     }
                     None
                 }
-                "ObjectData" => Some(elements.text()?.trim().to_owned()),
+                "ObjectData" => {
+                    let text = elements.text()?;
+                    budget.spend_tag(text.trim())?;
+                    Some(text.trim().to_owned())
+                }
                 _ => {
-                    self.element(child, elements)?;
+                    self.element(child, elements, budget)?;
                     continue;
                 }
             };
@@ -79,15 +91,21 @@ impl Tags {
         Ok(())
     }
 
-    pub(crate) fn find(&mut self, page: u32, drawings: &[Cow<'_, Drawing>]) {
+    pub(crate) fn find(
+        &mut self,
+        page: u32,
+        drawings: &[Cow<'_, Drawing>],
+        budget: &mut Budget,
+    ) -> Result<(), Failure> {
         if self.objects.is_empty() {
-            return;
+            return Ok(());
         }
         for piece in drawings.iter().flat_map(|drawing| &drawing.pieces) {
             let places = piece
                 .object
                 .and_then(|object| self.objects.get(&(page, object)));
             for &(field, value) in places.into_iter().flatten() {
+                budget.spend_tag(&piece.text)?;
                 let field = self.fields.get_mut(field);
                 if let Some(value) = field.and_then(|field| field.values.get_mut(value)) {
                     let value = value.get_or_insert_default();
@@ -98,6 +116,7 @@ impl Tags {
                 }
             }
         }
+        Ok(())
     }
 
     pub(crate) fn missing(&self) -> impl Iterator<Item = &str> {

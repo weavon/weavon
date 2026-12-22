@@ -11,7 +11,7 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo test --manifest-path plugins/packs/Cargo.toml -p weavon-plugin-regional
 ```
 
-The module is `plugins/packs/target/wasm32-unknown-unknown/release/regional.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The tests in `src/tests.rs` run the plugin on the host. The builders in `tests/fixtures/` write each test input from the description of its format, and `tests/fixtures/damage.rs` writes the damaged files.
+The module is `plugins/packs/target/wasm32-unknown-unknown/release/regional.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The damaged files also run with `PluginLimits::default()`. The tests in `src/tests.rs` run the plugin on the host. The builders in `tests/fixtures/` write each test input from the description of its format, and `tests/fixtures/damage.rs` writes the damaged files.
 
 The fuzz target `regional_read` runs with `scripts/fuzz.sh plugins/packs/regional regional_read`. This command writes its seeds.
 
@@ -102,19 +102,23 @@ An input that passes a cap ends with the failure `Limit`.
 | Size of the input | `MAX_INPUT_BYTES` in `src/lib.rs` |
 | Storages, streams, or ZIP entries of the file | `MAX_ENTRIES` in `src/lib.rs` |
 | One stream or ZIP entry, before and after decompression | `MAX_STREAM_BYTES` in `src/lib.rs` |
-| All streams or ZIP entries that the plugin reads | `MAX_TOTAL_BYTES` in `src/lib.rs` |
+| All streams or ZIP entries that the plugin reads, after decompression | `MAX_TOTAL_BYTES` in `src/lib.rs` |
+| Compression ratio of all HWP streams that the plugin reads | `MAX_RATIO` in `src/lib.rs` |
 | One XML file of an OFD document | `MAX_XML_BYTES` in `weavon-plugin-kit/src/xml.rs` |
 | Characters of the document text | `MAX_TEXT_CHARS` in `src/lib.rs` |
 | Places in the grids of all tables | `MAX_TABLE_CELLS` in `src/lib.rs` |
+| Formulas of all equations | `MAX_FORMULA_BYTES` in `src/lib.rs` |
 | Tables, text boxes, and notes in each other | `MAX_NESTING` in `src/lib.rs` |
 | Pages of an OFD document | `MAX_PAGES` in `src/lib.rs` |
+| Elements of the tag files of an OFD document, the objects that they name, and the texts of the tags | `MAX_TAGS` and `MAX_TAG_BYTES` in `src/lib.rs` |
+| Changes of the style in an Ichitaro text, and reads of its text store | `MAX_STYLES` and `MAX_STORE_READS` in `src/jtd/store.rs` |
 | Data records of an HWP stream | `MAX_RECORDS` in `src/hwp/record.rs` |
 
 These caps do not end the run. An equation with more groups in each other than `MAX_DEPTH` in `src/hwp/equation.rs` stays a script. A drawing with more lines than `MAX_SEGMENTS`, or a grid with more places than `MAX_PLACES`, in `src/rules.rs` gives text and no table.
 
 ## Fuel and memory
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can reach the memory limit before `MAX_STREAM_BYTES`.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. An HWP stream then gives `Limit`.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

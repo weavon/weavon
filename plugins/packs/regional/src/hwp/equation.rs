@@ -7,7 +7,13 @@
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
+use weavon_plugin_sdk::Failure;
+
+use crate::Budget;
+
 const MAX_DEPTH: usize = 32;
+/// The part of the formula budget that one place of a matrix uses.
+const PLACE_BYTES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -82,27 +88,39 @@ enum Font {
     Bold,
 }
 
-struct Parser {
+enum Stop {
+    NoFormula,
+    Failure(Failure),
+}
+
+impl From<Failure> for Stop {
+    fn from(failure: Failure) -> Self {
+        Stop::Failure(failure)
+    }
+}
+
+type Parsed<T> = Result<T, Stop>;
+
+struct Parser<'b> {
     tokens: Peekable<IntoIter<Token>>,
     depth: usize,
     font: Font,
+    budget: &'b mut Budget,
 }
 
-pub(crate) fn latex(script: &str) -> Option<String> {
-    let mut parser = Parser {
+/// Gives `None` for a script that is not a formula, or that has too many
+/// groups in each other.
+pub(crate) fn latex(script: &str, budget: &mut Budget) -> Result<Option<String>, Failure> {
+    let parser = Parser {
         tokens: tokens(script).into_iter().peekable(),
         depth: 0,
         font: Font::Italic,
+        budget,
     };
-    let mut rows = parser.grid(End::Group)?;
-    while parser.tokens.peek().is_some() {
-        parser.tokens.next();
-        rows.extend(parser.grid(End::Group)?);
-    }
-    rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
-    match rows.as_slice() {
-        [row] => Some(row.join(" ")),
-        _ => Some(environment("aligned", &rows)),
+    match parser.formula() {
+        Ok(latex) => Ok(Some(latex)),
+        Err(Stop::NoFormula) => Ok(None),
+        Err(Stop::Failure(failure)) => Err(failure),
     }
 }
 
@@ -129,7 +147,26 @@ fn join(atoms: Vec<Atom>) -> String {
     out
 }
 
-impl Parser {
+impl Parser<'_> {
+    fn formula(mut self) -> Parsed<String> {
+        let mut rows = self.grid(End::Group)?;
+        while self.tokens.peek().is_some() {
+            self.tokens.next();
+            rows.extend(self.grid(End::Group)?);
+        }
+        rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
+        Ok(match rows.as_slice() {
+            [row] => row.join(" "),
+            _ => environment("aligned", &rows),
+        })
+    }
+
+    fn join(&mut self, atoms: Vec<Atom>) -> Parsed<String> {
+        let latex = join(atoms);
+        self.budget.spend_formula(latex.len() + 1)?;
+        Ok(latex)
+    }
+
     fn next_token(&mut self) -> Option<Token> {
         self.tokens.next()
     }
@@ -152,40 +189,40 @@ impl Parser {
     }
 
     /// The rows and cells up to `end`. `#` ends a row and `&` ends a cell.
-    fn grid(&mut self, end: End) -> Option<Vec<Vec<String>>> {
-        let mut rows = vec![Vec::new()];
+    fn grid(&mut self, end: End) -> Parsed<Vec<Vec<String>>> {
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
         loop {
-            let cell = self.row(end)?;
-            rows.last_mut()?.push(cell);
+            row.push(self.row(end)?);
             if self.next_is('#') {
-                rows.push(Vec::new());
+                rows.push(std::mem::take(&mut row));
             } else if !self.next_is('&') {
                 break;
             }
             self.next_token();
         }
-        if rows.len() > 1 && rows.last().is_some_and(|row| row.concat().is_empty()) {
-            rows.pop();
+        if rows.is_empty() || row.iter().any(|cell| !cell.is_empty()) {
+            rows.push(row);
         }
-        Some(rows)
+        Ok(rows)
     }
 
-    fn group_grid(&mut self) -> Option<Vec<Vec<String>>> {
+    fn group_grid(&mut self) -> Parsed<Vec<Vec<String>>> {
         self.skip_space();
         if !self.next_is('{') {
-            return Some(vec![vec![self.operand()?]]);
+            return Ok(vec![vec![self.operand()?]]);
         }
         self.enter(|parser| {
             parser.next_token();
             let rows = parser.grid(End::Group)?;
             parser.next_token();
-            Some(rows)
+            Ok(rows)
         })
     }
 
-    fn enter<T>(&mut self, read: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+    fn enter<T>(&mut self, read: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
         if self.depth == MAX_DEPTH {
-            return None;
+            return Err(Stop::NoFormula);
         }
         self.depth += 1;
         let font = self.font;
@@ -195,12 +232,12 @@ impl Parser {
         value
     }
 
-    fn operand(&mut self) -> Option<String> {
+    fn operand(&mut self) -> Parsed<String> {
         self.skip_space();
         self.enter(|parser| parser.row(End::Term))
     }
 
-    fn row(&mut self, end: End) -> Option<String> {
+    fn row(&mut self, end: End) -> Parsed<String> {
         let mut atoms: Vec<Atom> = Vec::new();
         let mut starts_term = true;
         loop {
@@ -260,20 +297,20 @@ impl Parser {
                 break;
             }
         }
-        Some(join(atoms))
+        self.join(atoms)
     }
 
-    fn scripts(&mut self, atoms: &mut Vec<Atom>, end: End) -> Option<()> {
+    fn scripts(&mut self, atoms: &mut Vec<Atom>, end: End) -> Parsed<()> {
         while end != End::Script && (self.next_is('^') || self.next_is('_')) {
-            let token = self.next_token()?;
+            let token = self.next_token().ok_or(Stop::NoFormula)?;
             self.atom(token, atoms)?;
         }
-        Some(())
+        Ok(())
     }
 
-    fn atom(&mut self, token: Token, atoms: &mut Vec<Atom>) -> Option<Option<String>> {
+    fn atom(&mut self, token: Token, atoms: &mut Vec<Atom>) -> Parsed<Option<String>> {
         let latex = match token {
-            Token::Space => return Some(None),
+            Token::Space => return Ok(None),
             Token::Number(number) => self.styled(number),
             Token::Quoted(text) => format!("\\text{{{}}}", escaped(&text)),
             Token::Char('^') => return self.script(atoms, '^'),
@@ -282,7 +319,7 @@ impl Parser {
                 let rows = self.enter(|parser| {
                     let rows = parser.grid(End::Group)?;
                     parser.next_token();
-                    Some(rows)
+                    Ok(rows)
                 })?;
                 match rows.as_slice() {
                     [row] if row.len() == 1 => format!("{{{}}}", row.concat()),
@@ -292,7 +329,7 @@ impl Parser {
             Token::Char(ch) => self.symbol(ch),
             Token::Word(word) => return self.word(&word, atoms),
         };
-        Some(Some(latex))
+        Ok(Some(latex))
     }
 
     fn styled(&self, text: String) -> String {
@@ -342,32 +379,32 @@ impl Parser {
         }
     }
 
-    fn script(&mut self, atoms: &mut [Atom], mark: char) -> Option<Option<String>> {
+    fn script(&mut self, atoms: &mut [Atom], mark: char) -> Parsed<Option<String>> {
         self.skip_space();
         let script = self.enter(|parser| parser.row(End::Script))?;
-        let script = format!("{mark}{{{}}}", without_braces(&script));
+        let script = without_braces(&script);
         if mark == '^' && atoms.last().is_none_or(|atom| atom.latex == "\\,") {
             self.skip_space();
             if self.next_is_word(&["sqrt"]) {
                 self.next_token();
-                let index = script.get(2..script.len() - 1)?;
                 let radicand = self.operand()?;
-                return Some(Some(format!(
-                    "\\sqrt[{index}]{{{}}}",
+                return Ok(Some(format!(
+                    "\\sqrt[{script}]{{{}}}",
                     without_braces(&radicand)
                 )));
             }
         }
+        let script = format!("{mark}{{{script}}}");
         match atoms.last_mut() {
             Some(atom) => {
                 atom.latex.push_str(&script);
-                Some(None)
+                Ok(None)
             }
-            None => Some(Some(format!("{{}}{script}"))),
+            None => Ok(Some(format!("{{}}{script}"))),
         }
     }
 
-    fn term_before(atoms: &mut Vec<Atom>) -> (String, bool) {
+    fn term_before(&mut self, atoms: &mut Vec<Atom>) -> Parsed<(String, bool)> {
         let mut term = Vec::new();
         while let Some(atom) = atoms.pop() {
             let ends = atom.starts_term || (term.is_empty() && atom.is_group);
@@ -378,23 +415,24 @@ impl Parser {
         }
         term.reverse();
         let starts_term = term.first().is_none_or(|atom| atom.starts_term);
-        (without_braces(&join(term)).to_owned(), starts_term)
+        let term = self.join(term)?;
+        Ok((without_braces(&term).to_owned(), starts_term))
     }
 
-    fn argument(&mut self) -> Option<String> {
+    fn argument(&mut self) -> Parsed<String> {
         let operand = self.operand()?;
-        Some(without_braces(&operand).to_owned())
+        Ok(without_braces(&operand).to_owned())
     }
 
-    fn binary(&mut self, name: &str, atoms: &mut Vec<Atom>) -> Option<Option<String>> {
-        let (above, starts_term) = Self::term_before(atoms);
+    fn binary(&mut self, name: &str, atoms: &mut Vec<Atom>) -> Parsed<Option<String>> {
+        let (above, starts_term) = self.term_before(atoms)?;
         let below = self.argument()?;
         atoms.push(Atom {
             latex: format!("\\{name}{{{above}}}{{{below}}}"),
             starts_term,
             is_group: true,
         });
-        Some(None)
+        Ok(None)
     }
 
     fn delimiter(&mut self) -> String {
@@ -417,33 +455,33 @@ impl Parser {
         }
     }
 
-    fn arrow(&mut self) -> Option<String> {
+    fn arrow(&mut self) -> Parsed<String> {
         self.skip_space();
-        let token = self.next_token()?;
-        let arrow = self.atom(token, &mut Vec::new())?;
-        Some(arrow.unwrap_or_default())
+        let token = self.next_token().ok_or(Stop::NoFormula)?;
+        let arrow = self.enter(|parser| parser.atom(token, &mut Vec::new()))?;
+        Ok(arrow.unwrap_or_default())
     }
 
-    fn word(&mut self, word: &str, atoms: &mut Vec<Atom>) -> Option<Option<String>> {
+    fn word(&mut self, word: &str, atoms: &mut Vec<Atom>) -> Parsed<Option<String>> {
         if let Some(symbol) = symbol_name(word) {
-            return Some(Some(symbol.into()));
+            return Ok(Some(symbol.into()));
         }
         if is_function(word) {
-            return Some(Some(function(word)));
+            return Ok(Some(function(word)));
         }
         let lower = word.to_ascii_lowercase();
         let latex = match lower.as_str() {
             "over" => return self.binary("frac", atoms),
             "choose" => return self.binary("binom", atoms),
             "atop" => {
-                let (above, starts_term) = Self::term_before(atoms);
+                let (above, starts_term) = self.term_before(atoms)?;
                 let below = self.argument()?;
                 atoms.push(Atom {
                     latex: format!("\\begin{{matrix}} {above} \\\\ {below} \\end{{matrix}}"),
                     starts_term,
                     is_group: true,
                 });
-                return Some(None);
+                return Ok(None);
             }
             "sup" | "to" => return self.script(atoms, '^'),
             "sub" | "from" => return self.script(atoms, '_'),
@@ -469,7 +507,7 @@ impl Parser {
                 };
                 format!("\\left{open} {inner} \\right{close}")
             }
-            "right" => return Some(None),
+            "right" => return Ok(None),
             "bigg" => {
                 let delimiter = self.delimiter();
                 format!("\\bigg{delimiter}")
@@ -493,7 +531,7 @@ impl Parser {
                 self.skip_space();
                 self.tokens
                     .next_if(|token| matches!(token, Token::Number(_)));
-                return Some(None);
+                return Ok(None);
             }
             "cases" => environment("cases", &self.group_grid()?),
             "eqalign" => environment("aligned", &self.group_grid()?),
@@ -518,12 +556,12 @@ impl Parser {
                 None => self.plain_word(word),
             },
         };
-        Some(Some(latex))
+        Ok(Some(latex))
     }
 
-    fn set_font(&mut self, font: Font) -> Option<Option<String>> {
+    fn set_font(&mut self, font: Font) -> Parsed<Option<String>> {
         self.font = font;
-        Some(None)
+        Ok(None)
     }
 
     /// The function name at the start of a word such as `sinx`, or the word.
@@ -539,7 +577,7 @@ impl Parser {
 
     /// The rows of a matrix. A matrix can have its columns as groups after
     /// `COL`.
-    fn matrix(&mut self) -> Option<Vec<Vec<String>>> {
+    fn matrix(&mut self) -> Parsed<Vec<Vec<String>>> {
         self.skip_space();
         if !self.next_is('{') {
             return self.group_grid();
@@ -557,6 +595,9 @@ impl Parser {
                 parser.grid(End::Group)?
             } else {
                 let height = columns.iter().map(Vec::len).max().unwrap_or_default();
+                let places = height.saturating_mul(columns.len());
+                let bytes = places.saturating_mul(PLACE_BYTES);
+                parser.budget.spend_formula(bytes)?;
                 let cell = |column: &Vec<Vec<String>>, row: usize| {
                     column.get(row).map(|cells| cells.concat())
                 };
@@ -570,7 +611,7 @@ impl Parser {
                     .collect()
             };
             parser.next_token();
-            Some(rows)
+            Ok(rows)
         })
     }
 }

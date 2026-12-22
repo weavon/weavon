@@ -269,7 +269,7 @@ fn document(
     let outline = document.child_local("Outlines");
     let outline = outline.map(layout::Outline::read).unwrap_or_default();
     let mut tags = match child_text(document, "CustomTags") {
-        Some(target) => tags::read(&resolve(path, &target), package)?,
+        Some(target) => tags::read(&resolve(path, &target), package, budget)?,
         None => tags::Tags::default(),
     };
     for (number, entry) in (1..).zip(&pages) {
@@ -282,7 +282,7 @@ fn document(
         for warning in &page.warnings {
             package.warn(format!("Page {number} {warning}"));
         }
-        tags.find(entry.id, &page.drawings);
+        tags.find(entry.id, &page.drawings, budget)?;
         blocks.extend(layout::blocks(page, &outline, budget)?);
     }
     for name in tags.missing() {

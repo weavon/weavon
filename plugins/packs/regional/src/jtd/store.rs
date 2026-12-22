@@ -9,6 +9,10 @@ use crate::inline::Style;
 const STORE: &[u8] = b"SsmgV.01";
 const TEXT: &[u8] = b"TextV.01";
 const PIECES: &[u8] = b"QLSTV.01";
+const MAX_STYLES: usize = 1 << 16;
+/// Two pieces can name one stream. The streams of all pieces together can be
+/// this number of times as long as the store.
+const MAX_STORE_READS: usize = 4;
 
 #[derive(Debug, Default)]
 pub(crate) struct Text {
@@ -78,6 +82,7 @@ pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
     let store = Store::read(bytes).ok_or(Failure::Malformed)?;
     let first = store.stream(0).ok_or(Failure::Malformed)?;
     let mut text = Text::default();
+    let mut bytes_left = bytes.len().saturating_mul(MAX_STORE_READS);
     if first.starts_with(PIECES) {
         let count = count_at(&first, 8).ok_or(Failure::Malformed)?;
         let pieces = first.get(12..).unwrap_or_default().as_chunks::<8>().0;
@@ -86,6 +91,7 @@ pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
                 .zip(u32_at(piece, 4))
                 .ok_or(Failure::Malformed)?;
             let stream = store.stream(number).ok_or(Failure::Malformed)?;
+            bytes_left = bytes_left.checked_sub(stream.len()).ok_or(Failure::Limit)?;
             let body = if stream.starts_with(TEXT) { 12 } else { 0 };
             text.push(
                 stream.get(body..).unwrap_or_default(),
@@ -113,12 +119,19 @@ impl Text {
         let units = units.as_chunks::<2>().0.iter();
         self.units
             .extend(units.map(|&unit| u16::from_be_bytes(unit)));
-        self.styles.push((first, Style::default()));
-        self.push_styles(events, first);
+        self.push_style(first, Style::default())?;
+        self.push_styles(events, first)
+    }
+
+    fn push_style(&mut self, at: usize, style: Style) -> Result<(), Failure> {
+        if self.styles.len() == MAX_STYLES {
+            return Err(Failure::Limit);
+        }
+        self.styles.push((at, style));
         Ok(())
     }
 
-    fn push_styles(&mut self, mut events: &[u8], first: usize) {
+    fn push_styles(&mut self, mut events: &[u8], first: usize) -> Result<(), Failure> {
         const KEEP: u8 = 0;
         const CHANGE: u8 = 0xFE;
         const END: u8 = 0xFF;
@@ -131,7 +144,7 @@ impl Text {
             match event {
                 KEEP => {
                     let Some(count) = count_at(events, 0) else {
-                        return;
+                        return Ok(());
                     };
                     at = at.saturating_add(count);
                     events = events.get(4..).unwrap_or_default();
@@ -142,7 +155,7 @@ impl Text {
                     {
                         let len = events.get(1).copied().map(usize::from);
                         let Some(value) = len.and_then(|len| slice(events, 2, len)) else {
-                            return;
+                            return Ok(());
                         };
                         events = events.get(2 + value.len()..).unwrap_or_default();
                         let number = value
@@ -155,12 +168,13 @@ impl Text {
                         }
                     }
                     events = events.get(2..).unwrap_or_default();
-                    self.styles.push((at, style(flags, underline)));
+                    self.push_style(at, style(flags, underline))?;
                     at += 1;
                 }
-                _ => return,
+                _ => return Ok(()),
             }
         }
+        Ok(())
     }
 }
 

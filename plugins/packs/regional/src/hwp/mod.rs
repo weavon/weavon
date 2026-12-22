@@ -8,11 +8,12 @@ mod styles;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use weavon_plugin_kit::doc::DocumentWriter;
+use weavon_plugin_kit::zip::RATIO_MIN_BYTES;
 use weavon_plugin_sdk::{Failure, Output};
 
 use crate::bytes::u32_at;
 use crate::container::Container;
-use crate::{Budget, MAX_STREAM_BYTES, summary};
+use crate::{Budget, MAX_RATIO, MAX_STREAM_BYTES, MAX_TOTAL_BYTES, summary};
 use body::Reader;
 use record::records;
 use styles::Styles;
@@ -51,26 +52,28 @@ impl Header {
         })
     }
 
-    fn stream(&self, stream: Vec<u8>) -> Result<Vec<u8>, Failure> {
+    fn stream(&self, stream: Vec<u8>, sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
         if self.is_compressed {
-            inflate(&stream)
+            inflate(&stream, sizes)
         } else {
             Ok(stream)
         }
     }
 
-    fn section(&self, stream: Vec<u8>) -> Result<Vec<u8>, Failure> {
+    fn section(&self, stream: Vec<u8>, sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
         if self.is_distribution {
-            self.stream(crypt::decrypt(&stream).ok_or(Failure::Malformed)?)
+            let stream = crypt::decrypt(&stream).ok_or(Failure::Malformed)?;
+            self.stream(stream, sizes)
         } else {
-            self.stream(stream)
+            self.stream(stream, sizes)
         }
     }
 }
 
 pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<(), Failure> {
     let header = Header::read(&container.stream(HEADER)?)?;
-    let info = header.stream(container.stream("DocInfo")?)?;
+    let mut sizes = Sizes::default();
+    let info = header.stream(container.stream("DocInfo")?, &mut sizes)?;
     let mut budget = Budget::new();
     let mut reader = Reader::new(Styles::read(&records(&info)?), &mut budget);
     let storage = if header.is_distribution {
@@ -88,25 +91,35 @@ pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<()
         if !container.has(&name) {
             break;
         }
-        let section = header.section(container.stream(&name)?)?;
+        let section = header.section(container.stream(&name)?, &mut sizes)?;
         reader.section(&records(&section)?, &mut doc)?;
     }
     reader.finish(&mut doc)?;
     doc.finish()
 }
 
+/// The sums in bytes of the streams that the plugin decompressed.
+#[derive(Default)]
+struct Sizes {
+    compressed: u64,
+    decompressed: u64,
+}
+
 /// Decompresses a stream with no zlib header. Bytes after the end of the
 /// compressed data have no meaning.
-fn inflate(mut bytes: &[u8]) -> Result<Vec<u8>, Failure> {
+fn inflate(mut bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
     const GROWTH: usize = 64 << 10;
-    let cap = MAX_STREAM_BYTES as usize;
+    sizes.compressed += bytes.len() as u64;
+    let total = (sizes.compressed * MAX_RATIO).clamp(RATIO_MIN_BYTES, MAX_TOTAL_BYTES);
+    let cap = MAX_STREAM_BYTES.min(total - sizes.decompressed) as usize;
     let mut inflater = Decompress::new(false);
     let mut out = Vec::new();
     loop {
         if out.len() >= cap {
             return Err(Failure::Limit);
         }
-        out.reserve(GROWTH.min(cap - out.len()));
+        out.try_reserve(GROWTH.min(cap - out.len()))
+            .map_err(|_| Failure::Limit)?;
         let before = (inflater.total_in(), out.len());
         let status = inflater
             .decompress_vec(bytes, &mut out, FlushDecompress::None)
@@ -114,6 +127,7 @@ fn inflate(mut bytes: &[u8]) -> Result<Vec<u8>, Failure> {
         let taken = (inflater.total_in() - before.0) as usize;
         bytes = bytes.get(taken..).unwrap_or_default();
         if status == Status::StreamEnd {
+            sizes.decompressed += out.len() as u64;
             return Ok(out);
         }
         if taken == 0 && out.len() == before.1 {

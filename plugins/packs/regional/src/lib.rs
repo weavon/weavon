@@ -47,6 +47,18 @@ pub const MAX_TOTAL_BYTES: u64 = 128 << 20;
 /// The largest number of characters that the plugin reads from the text of
 /// one document. A character counts each time that the document shows it.
 pub const MAX_TEXT_CHARS: usize = 16 << 20;
+/// The largest compression ratio of all HWP streams that the plugin reads
+/// from one document. It applies to more than [`zip::RATIO_MIN_BYTES`] bytes
+/// after decompression.
+pub const MAX_RATIO: u64 = 200;
+/// The largest sum in bytes of the formulas of one document. A part of a
+/// formula counts each time that the plugin copies it to a larger part.
+pub const MAX_FORMULA_BYTES: usize = 1 << 20;
+/// The largest number of elements in the tag files of one OFD document, and
+/// of the objects that they name. An object counts each time.
+pub const MAX_TAGS: usize = 1 << 14;
+/// The largest sum in bytes of the texts of all tags of one OFD document.
+pub const MAX_TAG_BYTES: usize = 256 << 10;
 /// The largest number of places in the grids of all tables of one document.
 pub const MAX_TABLE_CELLS: usize = 1 << 20;
 /// The largest number of tables, text boxes, and notes in each other.
@@ -84,6 +96,14 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
 struct Budget {
     chars: usize,
     cells: usize,
+    formula_bytes: usize,
+    tags: usize,
+    tag_bytes: usize,
+}
+
+fn spend(left: &mut usize, count: usize) -> Result<(), Failure> {
+    *left = left.checked_sub(count).ok_or(Failure::Limit)?;
+    Ok(())
 }
 
 impl Budget {
@@ -91,17 +111,28 @@ impl Budget {
         Budget {
             chars: MAX_TEXT_CHARS,
             cells: MAX_TABLE_CELLS,
+            formula_bytes: MAX_FORMULA_BYTES,
+            tags: MAX_TAGS,
+            tag_bytes: MAX_TAG_BYTES,
         }
     }
 
     fn spend_text(&mut self, chars: usize) -> Result<(), Failure> {
-        self.chars = self.chars.checked_sub(chars).ok_or(Failure::Limit)?;
-        Ok(())
+        spend(&mut self.chars, chars)
     }
 
     fn spend_cells(&mut self, cells: usize) -> Result<(), Failure> {
-        self.cells = self.cells.checked_sub(cells).ok_or(Failure::Limit)?;
-        Ok(())
+        spend(&mut self.cells, cells)
+    }
+
+    fn spend_formula(&mut self, bytes: usize) -> Result<(), Failure> {
+        spend(&mut self.formula_bytes, bytes)
+    }
+
+    fn spend_tag(&mut self, text: &str) -> Result<(), Failure> {
+        spend(&mut self.tags, 1)?;
+        spend(&mut self.tag_bytes, text.len())?;
+        self.spend_text(text.len())
     }
 }
 

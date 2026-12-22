@@ -52,6 +52,7 @@ pub(crate) fn table(
     budget: &mut Budget,
 ) -> Result<Block, Failure> {
     budget.spend_cells(size.places())?;
+    cells.retain(|cell| cell.row < size.rows && cell.column < size.columns);
     cells.sort_by_key(|cell| (cell.row, cell.column));
     let mut covered = vec![false; size.places()];
     let mut cells = cells.into_iter().peekable();
@@ -61,7 +62,7 @@ pub(crate) fn table(
         let mut out = Vec::with_capacity(size.columns);
         for column in 0..size.columns {
             let mut placed = None;
-            while let Some(cell) = cells.next_if(|cell| (cell.row, cell.column) <= (row, column)) {
+            while let Some(cell) = cells.next_if(|cell| (cell.row, cell.column) == (row, column)) {
                 placed.get_or_insert(cell);
             }
             if is_covered(&covered, size, row, column) {
@@ -87,7 +88,7 @@ pub(crate) fn table(
             ..Row::default()
         });
     }
-    let body = rows.split_off(header_rows);
+    let body = rows.split_off(header_rows.min(rows.len()));
     Ok(Block::Table(Box::new(Table {
         caption: Caption {
             long: caption,
