@@ -7,6 +7,7 @@ use crate::diagrams::chart::push_arc;
 use crate::diagrams::graph::draw_cylinder;
 use crate::diagrams::svg::{Anchor, Paint, Svg, TextPaint, num, push_command, push_polyline};
 use crate::diagrams::theme::Theme;
+use weavon_ast::SortCold as _;
 
 struct Canvas {
     svg: Svg,
@@ -35,7 +36,7 @@ pub(super) fn draw(parser: &Parser<'_>, ids: &str, theme: Theme) -> crate::StrRe
         ),
     };
     let mut order: Vec<&Object> = parser.objects.iter().collect();
-    order.sort_by_key(|object| object.layer);
+    order.sort_cold_by_key(|object| object.layer);
     for object in order {
         parser.budget.step()?;
         canvas.object(object);
