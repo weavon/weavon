@@ -182,7 +182,7 @@ FAULTS = [
         "T22",
         "a true unit gives a factor of any size",
         "scaled.rs",
-        "whole: (whole + part / UNITY).min(i64::from(i32::MAX)),",
+        "whole: (whole + part / UNITY).min(Self::TOO_LARGE_IN_EACH_UNIT),",
         "whole: whole + part / UNITY,",
     ),
     (
@@ -231,22 +231,22 @@ FAULTS = [
         "T29",
         "a short run does not read the deadline",
         "engine.rs",
-        "if after <= self.deadline_check {",
+        "if after <= self.next_deadline_check {",
         "if after % (1 << 16) == 0 {",
     ),
     (
         "T30",
         "the next job does not read the deadline",
         "engine.rs",
-        "        self.deadline_check = u64::MAX;\n",
+        "        self.next_deadline_check = u64::MAX;\n",
         "",
     ),
     (
         "T31",
         "the offset of the clock has no range",
         "engine.rs",
-        "start.utc_offset_minutes.clamp(-LAST_MINUTE, LAST_MINUTE)",
-        "start.utc_offset_minutes",
+        "            .clamp(-MAX_UTC_OFFSET_MINUTES, MAX_UTC_OFFSET_MINUTES);\n",
+        "            .into();\n",
     ),
 ]
 

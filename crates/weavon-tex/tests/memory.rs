@@ -1,11 +1,7 @@
-//! Measures the memory of the process while programs fill each table of the
+//! Measures the memory of the process while programs fill the tables of the
 //! engine. The file has one test, because a different test in the same process
 //! changes the measurement.
 #![cfg(unix)]
-#![allow(
-    clippy::disallowed_methods,
-    reason = "the test asks `ps` for the memory of its own process"
-)]
 
 use std::process::Command;
 

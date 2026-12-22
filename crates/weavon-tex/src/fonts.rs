@@ -110,7 +110,7 @@ impl Engine<'_> {
         let known = self.fonts[font as usize].dimens.len();
         if known < count {
             self.charge(count - known)?;
-            self.fonts[font as usize].dimens.grow(count, || 0)?;
+            self.fonts[font as usize].dimens.grow_to(count, || 0)?;
         }
         self.fonts[font as usize].dimens[count - 1] = size;
         Ok(())

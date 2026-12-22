@@ -35,8 +35,7 @@ pub struct Limits {
     /// The largest number of control sequence names.
     pub names: usize,
     /// The largest size, in bytes, of all macros, token lists, names, open
-    /// files, fonts, registers, code tables and saved values together. The
-    /// primitives need approximately 60,000 bytes.
+    /// files, fonts, registers, code tables and saved values together.
     pub live_bytes: usize,
     /// The largest size, in bytes, of one input file.
     pub file_bytes: usize,
@@ -99,7 +98,6 @@ impl Budget {
     }
 }
 
-/// A count that all its clones share, with the limit that stops the run.
 #[derive(Debug, Clone)]
 pub(crate) struct Meter(Rc<Count>);
 
@@ -155,9 +153,6 @@ impl Drop for Lease {
     }
 }
 
-/// A vector that pays for its capacity in bytes before it grows. The old and
-/// the new memory exist together during the growth, and the vector pays for
-/// both.
 #[derive(Debug)]
 pub(crate) struct MeteredVec<T> {
     items: Vec<T>,
@@ -198,8 +193,7 @@ impl<T> MeteredVec<T> {
         self.items.pop()
     }
 
-    /// Adds the items that `new` makes until the vector has `len` items.
-    pub(crate) fn grow(&mut self, len: usize, new: impl FnMut() -> T) -> Result<(), Halt> {
+    pub(crate) fn grow_to(&mut self, len: usize, new: impl FnMut() -> T) -> Result<(), Halt> {
         if self.items.len() < len {
             self.reserve(len)?;
             self.items.resize_with(len, new);
@@ -284,6 +278,18 @@ mod tests {
         assert_eq!(meter.used(), usize::MAX);
         meter.release(usize::MAX);
         assert_eq!(meter.used(), 0);
+    }
+
+    #[test]
+    fn a_growing_vector_pays_for_its_old_and_its_new_memory() {
+        let grown = |limit| {
+            let mut items = MeteredVec::new(&Meter::new(limit, Limit::LiveBytes));
+            items.grow_to(4, || 0_u8)?;
+            items.push(0)?;
+            Ok(items.lease.meter.used())
+        };
+        assert_eq!(grown(4 + 8), Ok(8));
+        assert_eq!(grown(4 + 7), Err(Halt::Limit(Limit::LiveBytes)));
     }
 }
 

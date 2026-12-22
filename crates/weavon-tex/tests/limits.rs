@@ -1,4 +1,4 @@
-//! Runs programs that try to do work that no limit counts.
+//! Checks the limits of the engine and the range of its clock.
 
 use std::io;
 use std::time::{Duration, Instant};

@@ -34,7 +34,6 @@ pub(crate) struct Store<T> {
     meters: Meters,
 }
 
-/// The two limits of each [`Store`]. All stores of an engine share them.
 #[derive(Debug, Clone)]
 pub(crate) struct Meters {
     pub(crate) bytes: Meter,
@@ -71,7 +70,7 @@ impl<T: Clone> Store<T> {
         let initial = self.initial;
         let pages = &mut self.tables[table];
         let number = index / PAGE;
-        pages.grow(number + 1, || None)?;
+        pages.grow_to(number + 1, || None)?;
         if pages[number].is_none() {
             self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;
         }

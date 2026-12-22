@@ -47,7 +47,7 @@ impl fmt::Display for Halt {
             Limit::SavedValues => "saved values",
             Limit::OpenBlocks => "open groups or conditionals",
             Limit::Names => "control sequence names",
-            Limit::LiveBytes => "bytes in lists, names and files",
+            Limit::LiveBytes => "bytes in memory",
             Limit::OutputBytes => "bytes of output",
             Limit::Problems => "problems",
             Limit::Deadline => return f.write_str("the TeX run reached its deadline"),
@@ -117,21 +117,19 @@ problems! {
     ErrorMessage "\\errmessage"
 }
 
-/// The text of [`Diagnostic::detail`]. A write fails after the first
-/// [`Detail::LONGEST`] characters, which the text keeps.
 #[derive(Debug)]
-pub(crate) struct Detail {
+pub(crate) struct ClippedDetail {
     text: String,
     room: usize,
 }
 
-impl Detail {
-    const LONGEST: usize = 1_000;
+impl ClippedDetail {
+    const MAX_CHARS: usize = 1_000;
 
-    pub(crate) fn new() -> Detail {
-        Detail {
+    pub(crate) fn new() -> ClippedDetail {
+        ClippedDetail {
             text: String::new(),
-            room: Self::LONGEST,
+            room: Self::MAX_CHARS,
         }
     }
 
@@ -144,7 +142,7 @@ impl Detail {
     }
 }
 
-impl fmt::Write for Detail {
+impl fmt::Write for ClippedDetail {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         if let Some((end, _)) = text.char_indices().nth(self.room) {
             self.text.push_str(&text[..end]);

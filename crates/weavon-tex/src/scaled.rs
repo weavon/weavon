@@ -141,7 +141,6 @@ pub(crate) fn within(value: i64, max: i32) -> Option<i32> {
     (value.abs() <= max as i64).then_some(value as i32)
 }
 
-/// A decimal number that comes before a unit. `part` counts units of 1/65536.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Factor {
     pub(crate) whole: i64,
@@ -149,6 +148,8 @@ pub(crate) struct Factor {
 }
 
 impl Factor {
+    const TOO_LARGE_IN_EACH_UNIT: i64 = i32::MAX as i64;
+
     pub(crate) fn times(self, size: i32) -> i64 {
         let size = i64::from(size);
         self.whole * size + times_ratio(size, self.part, UNITY).0
@@ -163,14 +164,11 @@ impl Factor {
         whole * UNITY + (numerator * self.part + UNITY * rest) / denominator
     }
 
-    /// Divides the number by `mag` / 1000. The smallest unit is one scaled
-    /// point, so a number above `i32::MAX` is too large in each unit, and
-    /// `i32::MAX` can replace it.
     pub(crate) fn in_true_units(self, mag: i64) -> Factor {
         let (whole, rest) = times_ratio(self.whole, 1000, mag);
         let part = (1000 * self.part + UNITY * rest) / mag;
         Factor {
-            whole: (whole + part / UNITY).min(i64::from(i32::MAX)),
+            whole: (whole + part / UNITY).min(Self::TOO_LARGE_IN_EACH_UNIT),
             part: part % UNITY,
         }
     }
@@ -261,13 +259,11 @@ mod proofs {
     use super::*;
     use crate::scan::UNITS;
 
-    /// The scan gives the size of an `i32` number and a rounded fraction.
-    fn any_factor() -> Factor {
+    fn any_scanned_factor() -> Factor {
         let factor = Factor {
-            whole: kani::any(),
+            whole: i64::from(kani::any::<i32>()).abs(),
             part: kani::any(),
         };
-        kani::assume((0..=1 << 31).contains(&factor.whole));
         kani::assume((0..=UNITY).contains(&factor.part));
         factor
     }
@@ -280,14 +276,14 @@ mod proofs {
 
     #[kani::proof]
     fn a_true_factor_stays_in_the_range_of_a_factor() {
-        let factor = any_factor().in_true_units(any_mag());
-        assert!((0..=i64::from(i32::MAX)).contains(&factor.whole));
+        let factor = any_scanned_factor().in_true_units(any_mag());
+        assert!((0..=Factor::TOO_LARGE_IN_EACH_UNIT).contains(&factor.whole));
         assert!((0..UNITY).contains(&factor.part));
     }
 
     #[kani::proof]
     fn each_size_of_a_factor_fits() {
-        let factor = any_factor();
+        let factor = any_scanned_factor();
         assert!(factor.points() >= 0);
         let _ = factor.times(kani::any());
         for (_, numerator, denominator) in UNITS {
@@ -298,7 +294,7 @@ mod proofs {
     #[kani::proof]
     fn the_largest_true_factor_is_too_large_in_each_unit() {
         let factor = Factor {
-            whole: i64::from(i32::MAX),
+            whole: Factor::TOO_LARGE_IN_EACH_UNIT,
             part: 0,
         };
         assert!(within(factor.whole, MAX_DIMEN).is_none());
