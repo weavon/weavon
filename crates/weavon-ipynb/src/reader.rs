@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::place::Place;
 use crate::schema::{
     Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
     is_text, metadata, object, text,
@@ -12,6 +13,7 @@ use weavon_archive::media::{
 use weavon_ast::{
     Attr, Block, Format, Inline, Meta, MetaValue, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
+    source::{NodeKind, NodePath, SourceMap, SourceSpan},
     walk::walk_inlines_mut,
 };
 use weavon_core::{
@@ -125,12 +127,27 @@ pub(crate) fn read(
         )
         .unwrap_or(usize::MAX),
         context,
+        spans: SourceMap::new(),
+    };
+    let place = if notebook.context.track_source_spans() {
+        Place::new(&source)
+    } else {
+        Place::default()
     };
     let language = fields
         .get("kernelspec")
         .and_then(|value| value.lookup("language"))
         .and_then(|value| value.as_str())
         .unwrap_or("python");
+    let mut places = if version == 4 {
+        place.get("cells").items().collect::<Vec<_>>()
+    } else {
+        let sheets = place.get("worksheets").items();
+        sheets
+            .flat_map(|sheet| sheet.get("cells").items())
+            .collect()
+    }
+    .into_iter();
     let cells = if version == 4 {
         required(&root, "cells", array)
             .map_err(explain)?
@@ -160,12 +177,15 @@ pub(crate) fn read(
     );
     let mut blocks = Vec::with_capacity(cells.len());
     for (number, cell) in (1_usize..).zip(cells) {
+        let place = places.next().unwrap_or_default();
+        let index = blocks.len();
         let block = object(cell)
             .ok_or(Fault::CellNotObject)
-            .and_then(|cell| notebook.cell(&cell, language, version < 4))
+            .and_then(|cell| notebook.cell(&cell, (index, place), language, version < 4))
             .map_err(|fault| fault.explain(&weavon_ast::join_text!("Cell ", number), native))?;
         blocks.push(block);
     }
+    *notebook.context.span_table_mut() = notebook.spans;
     let mut doc_meta = std::collections::BTreeMap::new();
     doc_meta.insert("jupyter".into_text(), MetaValue::MetaMap(meta));
     Ok(Pandoc {
@@ -178,9 +198,17 @@ struct Notebook<'a> {
     options: &'a ReaderOptions,
     context: &'a mut Context,
     budget: usize,
+    spans: SourceMap,
 }
 
 impl Notebook<'_> {
+    fn mark(&mut self, path: &[usize], kind: NodeKind, range: std::ops::Range<usize>) {
+        if let Some(span) = SourceSpan::from_range(range).filter(|span| !span.is_empty()) {
+            let path = path.iter().map(|index| *index as u32);
+            self.spans.insert(NodePath::from_indices(path), kind, span);
+        }
+    }
+
     fn attrs(&mut self, metadata: Object<'_>, strings: bool) -> Result<Vec<(Text, Text)>> {
         let mut out = Vec::new();
         for (key, value) in metadata {
@@ -195,7 +223,14 @@ impl Notebook<'_> {
         Ok(out)
     }
 
-    fn cell(&mut self, cell: &Object<'_>, language: &str, legacy: bool) -> Decoded<Block> {
+    fn cell(
+        &mut self,
+        cell: &Object<'_>,
+        (index, place): (usize, Place<'_>),
+        language: &str,
+        legacy: bool,
+    ) -> Decoded<Block> {
+        self.mark(&[index], NodeKind::Div, place.span());
         let kind = required(cell, "cell_type", string)?;
         let id = optional(cell, "id", string)?.unwrap_or_default();
         let metadata = if legacy {
@@ -206,6 +241,8 @@ impl Notebook<'_> {
         let mut attr = Attr::new(id, vec!["cell".into_text(), kind.into_text()], Vec::new());
         let blocks = match kind {
             "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
+                let source = place.get("source").pieces(0).all();
+                self.mark(&[index, 0], NodeKind::RawBlock, source);
                 vec![Block::raw_block(
                     Format("markdown".into_text()),
                     required(cell, "source", text)?.into_text(),
@@ -213,15 +250,24 @@ impl Notebook<'_> {
             }
             "markdown" | "heading" if kind == "markdown" || legacy => {
                 let mut source = required(cell, "source", text)?;
+                let mut prefix = 0;
                 if kind == "heading" {
                     let level = required(cell, "level", integer)?.clamp(1, 6) as usize;
                     source = format!("{} {source}", "#".repeat(level));
+                    prefix = level + 1;
                     *attr.classes.at_mut(1) = "markdown".into_text();
                 }
                 let mut options = self.options.clone();
                 options.standalone = false;
                 let mut blocks =
                     weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
+                let spans = std::mem::take(self.context.span_table_mut());
+                let pieces = place.get("source").pieces(prefix);
+                for (path, entry) in spans.iter() {
+                    let path = path.indices().iter().map(|part| *part as usize);
+                    let path: Vec<_> = std::iter::once(index).chain(path).collect();
+                    self.mark(&path, entry.kind, pieces.map(entry.span));
+                }
                 let attachments = optional(cell, "attachments", object)?.unwrap_or_default();
                 let mut media: Decoded<()> = Ok(());
                 let native = self.context.compat_mode().is_native();
@@ -268,7 +314,13 @@ impl Notebook<'_> {
                 blocks
             }
             "code" => {
-                let source = required(cell, if legacy { "input" } else { "source" }, text)?;
+                let key = if legacy { "input" } else { "source" };
+                let source = required(cell, key, text)?;
+                self.mark(
+                    &[index, 0],
+                    NodeKind::CodeBlock,
+                    place.get(key).pieces(0).all(),
+                );
                 if let Some(count) = optional(
                     cell,
                     if legacy {
@@ -291,9 +343,12 @@ impl Notebook<'_> {
                     source.into_text(),
                 );
                 let mut blocks = vec![code];
+                let mut places = place.get("outputs").items();
                 for output in required(cell, "outputs", array)? {
                     let output = object(output).ok_or(Fault::Field("outputs"))?;
-                    blocks.push(self.output(&output, legacy)?);
+                    let place = places.next().unwrap_or_default();
+                    let path = [index, blocks.len()];
+                    blocks.push(self.output(&output, path, place, legacy)?);
                 }
                 blocks
             }
@@ -302,6 +357,8 @@ impl Notebook<'_> {
                     .into_iter()
                     .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
                     .unwrap_or("ipynb");
+                let source = place.get("source").pieces(0).all();
+                self.mark(&[index, 0], NodeKind::RawBlock, source);
                 vec![Block::raw_block(
                     Format(raw_format(mime).unwrap_or(mime).into_text()),
                     required(cell, "source", text)?.into_text(),
@@ -313,7 +370,14 @@ impl Notebook<'_> {
         Ok(Block::div(attr, blocks))
     }
 
-    fn output(&mut self, output: &Object<'_>, legacy: bool) -> Decoded<Block> {
+    fn output(
+        &mut self,
+        output: &Object<'_>,
+        [cell, index]: [usize; 2],
+        place: Place<'_>,
+        legacy: bool,
+    ) -> Decoded<Block> {
+        self.mark(&[cell, index], NodeKind::Div, place.span());
         let kind = required(output, "output_type", string)?;
         let kind = match (legacy, kind) {
             (true, "pyout") => "execute_result",
@@ -345,6 +409,9 @@ impl Notebook<'_> {
                 if none {
                     vec![]
                 } else {
+                    let key = if kind == "stream" { "text" } else { "traceback" };
+                    let source = place.get(key).pieces(0).all();
+                    self.mark(&[cell, index, 0], NodeKind::CodeBlock, source);
                     vec![Block::code_block(
                         Attr::default(),
                         if all {
@@ -378,18 +445,10 @@ impl Notebook<'_> {
                     required(output, "metadata", object)?
                 };
                 let mut data = if legacy {
-                    [
-                        ("text", "text/plain"),
-                        ("html", "text/html"),
-                        ("latex", "text/latex"),
-                        ("svg", "image/svg+xml"),
-                        ("png", "image/png"),
-                        ("jpeg", "image/jpeg"),
-                        ("json", "application/json"),
-                    ]
-                    .into_iter()
-                    .filter_map(|(key, mime)| output.get(key).map(|raw| (mime, *raw)))
-                    .collect()
+                    LEGACY_MIMES
+                        .into_iter()
+                        .filter_map(|(key, mime)| output.get(key).map(|raw| (mime, *raw)))
+                        .collect()
                 } else {
                     required(output, "data", object)?
                 };
@@ -430,7 +489,13 @@ impl Notebook<'_> {
                     data.retain(|mime, _| Some(*mime) == best);
                 }
                 let mut blocks = Vec::new();
+                let places = if legacy { place } else { place.get("data") }.fields();
                 for (mime, raw) in data {
+                    let mut names = LEGACY_MIMES.iter().filter(|_| legacy);
+                    let key = names.find(|name| name.1 == mime).map_or(mime, |name| name.0);
+                    let place = places.get(key).copied().unwrap_or_default();
+                    let at = [cell, index, blocks.len()];
+                    let mut source = place.pieces(0).all();
                     let block = if mime == "application/pdf" || mime.starts_with("image/") {
                         let path = self.media(mime, text(raw).ok_or_else(wrong_data)?, None)?;
                         let image_attr = (metadata.get(mime).copied())
@@ -439,6 +504,8 @@ impl Notebook<'_> {
                             .transpose()?
                             .unwrap_or_default();
                         let image_attr = self.attrs(image_attr, false)?;
+                        let [cell, index, block] = at;
+                        self.mark(&[cell, index, block, 0], NodeKind::Image, source.clone());
                         Block::Para(vec![Inline::image(
                             Attr::new("", vec![], image_attr),
                             vec![],
@@ -447,6 +514,7 @@ impl Notebook<'_> {
                     } else if let Some(format) = raw_format(mime) {
                         Block::raw_block(Format(format.into_text()), text(raw).ok_or_else(wrong_data)?.into_text())
                     } else if is_json(mime) {
+                        source = place.span();
                         Block::code_block(
                             Attr::new("", vec!["json".into_text()], vec![]),
                             encode(raw, NumberFormat::Compact, &mut self.budget)?.into_text(),
@@ -456,6 +524,7 @@ impl Notebook<'_> {
                     } else {
                         continue;
                     };
+                    self.mark(&at, NodeKind::of_block(&block), source);
                     blocks.push(block);
                 }
                 blocks
@@ -496,6 +565,17 @@ impl Notebook<'_> {
         Ok(path)
     }
 }
+
+/// The MIME type of each output key before nbformat 4.
+const LEGACY_MIMES: [(&str, &str); 7] = [
+    ("text", "text/plain"),
+    ("html", "text/html"),
+    ("latex", "text/latex"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpeg", "image/jpeg"),
+    ("json", "application/json"),
+];
 
 fn is_json(mime: &str) -> bool {
     mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
