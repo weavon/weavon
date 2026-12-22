@@ -38,7 +38,7 @@ use structure::{
     check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
 };
-use xmp::{Packet, check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, read_xmp};
+use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
 
 /// Maximum number of structure-tree nodes traversed during compliance checks.
 const MAX_STRUCT_NODES: usize = 100_000;
@@ -337,7 +337,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
 
     doc.part_tokens = doc.tokens_left;
     doc.start_part();
-    let xmp = read_xmp(&mut doc, &catalog);
+    let xmp = extract_xmp(&mut doc, &catalog);
     let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
 
     if run_pdfa {
@@ -483,7 +483,7 @@ fn run_pdfua_checks(
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
-    xmp: &Packet,
+    xmp: &xmp::Packet,
     font_check: Option<(bool, String, bool, String)>,
 ) -> Result<()> {
     let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp);

@@ -1160,6 +1160,8 @@ mod images;
 mod images_and_bates;
 #[path = "embedded_pdf/line_breaking.rs"]
 mod line_breaking;
+#[path = "embedded_pdf/metadata_schemas.rs"]
+mod metadata_schemas;
 #[path = "embedded_pdf/named_pages.rs"]
 mod named_pages;
 #[path = "embedded_pdf/scripts_and_fonts.rs"]
@@ -1170,5 +1172,3 @@ mod tables_and_toc;
 mod tagging;
 #[path = "embedded_pdf/word_layout.rs"]
 mod word_layout;
-#[path = "embedded_pdf/xmp_schemas.rs"]
-mod xmp_schemas;

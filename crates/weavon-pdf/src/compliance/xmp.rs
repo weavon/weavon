@@ -9,8 +9,8 @@ const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 /// The packet of the catalog, or the reason why the checks cannot read it.
 pub(super) type Packet = std::result::Result<Xmp, String>;
 
-pub(super) fn read_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
-    let text = extract_xmp(doc, catalog)
+pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
+    let text = packet_text(doc, catalog)
         .ok_or_else(|| "Catalog is missing readable /Metadata XMP stream.".to_owned())?;
     parse_xmp(&text)
 }
@@ -20,7 +20,7 @@ pub(super) fn parse_xmp(packet: &str) -> Packet {
         .map_err(|error| weavon_ast::join_text!("The XMP metadata cannot be read: ", error))
 }
 
-fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Option<String> {
+fn packet_text(doc: &mut Document<'_>, catalog: &Dict) -> Option<String> {
     let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
         return None;
     };
