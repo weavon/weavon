@@ -26,15 +26,19 @@ def builds_extension() -> bool:
 
 
 def compile_extension() -> Path:
+    environment = {"MACOSX_DEPLOYMENT_TARGET": "13.0", **os.environ}
+    # Cargo ignores the flags of --config when the environment has flags.
+    encoded = environment.pop("CARGO_ENCODED_RUSTFLAGS", "")
+    plain = environment.pop("RUSTFLAGS", "")
+    flags = encoded.split("\x1f") if encoded else plain.split()
     cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
-    remap = [f"--remap-path-prefix={cargo_home / 'registry' / 'src'}{os.sep}=", f"--remap-path-prefix={ROOT}=w"]
+    flags += [f"--remap-path-prefix={cargo_home / 'registry' / 'src'}{os.sep}=", f"--remap-path-prefix={ROOT}=w"]
     command = [
         "cargo", "build", "--locked", "--profile", "dist", "--message-format", "json-render-diagnostics",
-        "--config", f"target.'cfg(all())'.rustflags = {json.dumps(remap)}",
+        "--config", f"target.'cfg(all())'.rustflags = {json.dumps(flags)}",
         # A shared library for musl uses the C library of the system.
         "--config", "target.'cfg(target_env = \"musl\")'.rustflags = ['-Ctarget-feature=-crt-static']",
     ]
-    environment = {"MACOSX_DEPLOYMENT_TARGET": "12.0", **os.environ}
     build = subprocess.run(command, cwd=NATIVE, env=environment, stdout=subprocess.PIPE, text=True, check=True)
     for message in map(json.loads, build.stdout.splitlines()):
         if message["reason"] == "compiler-artifact" and message["target"]["name"] == "_native":
