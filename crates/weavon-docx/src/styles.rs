@@ -18,7 +18,7 @@ mod props;
 pub(crate) use self::names::StyleNames;
 pub(super) use self::props::RunFlag;
 use self::props::RunStyle;
-pub(crate) use self::props::{NumPr, ParaPrExtras, ParaProps, RunProps, VertAlign};
+pub(crate) use self::props::{NumPr, ParaPrExtras, ParaProps, RunProps, VertAlign, first_fonts};
 
 const MAX_STYLE_CHAIN: usize = 64;
 /// Default cumulative style-resolution step budget per stylesheet.

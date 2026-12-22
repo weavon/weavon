@@ -19,6 +19,7 @@ use self::props::{
 use super::parts::RelsIndex;
 use super::tables::collect_table_children;
 use super::*;
+use crate::symbol::SymbolDecoder;
 
 const MAX_DEPTH: usize = 64;
 
@@ -458,6 +459,12 @@ impl SceneFill {
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
             match child.local() {
                 "r" => self.run(ns, child, base, runs, fields),
+                "br" | "cr" => {
+                    let Some(format) = self.run_format(base) else {
+                        return;
+                    };
+                    runs.push(Run::new(break_run(ns, child), format));
+                }
                 "hyperlink" | "smartTag" | "customXml" | "sdt" | "sdtContent" | "dir" | "bdo" => {
                     self.inlines(ns, child, base, runs, fields, depth + 1);
                 }
@@ -508,26 +515,27 @@ impl SceneFill {
         let Some(format) = self.run_format(&props) else {
             return;
         };
+        let symbols = SymbolDecoder::native(props.latin_font(&self.theme));
         for child in r.elements().filter(|c| ns.in_w(*c)) {
             let text = |text: &str| RunKind::Text {
                 text: text.into_text(),
             };
             let kind = match child.local() {
-                "t" => text(&child.text_cow()),
-                "delText" if self.keeps_deleted_runs => text(&child.text_cow()),
+                "t" => text(&symbols.text(&child.text_cow())),
+                "delText" if self.keeps_deleted_runs => text(&symbols.text(&child.text_cow())),
+                "sym" => {
+                    let symbol = child.attr_w(ns.w_uri, "char").and_then(|hex| {
+                        SymbolDecoder::native(child.attr_w(ns.w_uri, "font")).sym(hex)
+                    });
+                    match symbol {
+                        Some(symbol) => text(symbol.encode_utf8(&mut [0; 4])),
+                        None => continue,
+                    }
+                }
                 "noBreakHyphen" => text("\u{2011}"),
                 "softHyphen" => text("\u{AD}"),
                 "tab" => RunKind::Tab,
-                "cr" => RunKind::Break {
-                    kind: BreakKind::Line,
-                },
-                "br" => RunKind::Break {
-                    kind: match child.attr_w(ns.w_uri, "type") {
-                        Some("page") => BreakKind::Page,
-                        Some("column") => BreakKind::Column,
-                        _ => BreakKind::Line,
-                    },
-                },
+                "br" | "cr" => break_run(ns, child),
                 "fldChar" => match child.attr_w(ns.w_uri, "fldCharType") {
                     Some("begin") => {
                         fields.push(runs.len());
@@ -684,6 +692,17 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
         if let Ok(item) = u32::try_from(item) {
             children(blocks, Slot::Item { item }, out);
         }
+    }
+}
+
+/// The break of a `w:br` or of a `w:cr`, which has no type.
+fn break_run(ns: &DocxNs, el: ElemRef<'_>) -> RunKind {
+    RunKind::Break {
+        kind: match el.attr_w(ns.w_uri, "type") {
+            Some("page") => BreakKind::Page,
+            Some("column") => BreakKind::Column,
+            _ => BreakKind::Line,
+        },
     }
 }
 

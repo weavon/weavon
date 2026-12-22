@@ -5,7 +5,7 @@ use weavon_scene::{LabelSuffix, ListId, NumberFormat};
 
 use super::props::{ParaProps, RunProps, ThemeFonts, decimal, on};
 use crate::ns::DocxNs;
-use crate::symbol::decode_symbol;
+use crate::symbol::SymbolDecoder;
 use crate::xml::{CompactDoc, ElemRef};
 
 pub(super) const LEVELS: usize = 9;
@@ -183,7 +183,7 @@ impl Lists {
         let start = |at: usize| starts[at].unwrap_or(levels[at].start);
         counts[ilvl] = Some(counts[ilvl].map_or(start(ilvl), |n| n.saturating_add(1)));
         counts[ilvl + 1..].fill(None);
-        let font = level.run.latin_font(theme);
+        let symbols = SymbolDecoder::native(level.run.latin_font(theme));
         let mut text = String::new();
         let mut chars = level.pattern.chars().peekable();
         while let Some(c) = chars.next() {
@@ -201,8 +201,7 @@ impl Lists {
                 };
                 push_number(&mut text, format, counts[at].unwrap_or(start(at)));
             } else {
-                let symbol = decode_symbol(font, &format!("{:X}", u32::from(c)));
-                text.push_str(symbol.as_deref().unwrap_or(c.encode_utf8(&mut [0; 4])));
+                text.push(symbols.char(c));
             }
         }
         Some(text)

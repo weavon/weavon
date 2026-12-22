@@ -11,7 +11,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             return None;
         }
         let num_pr = p.props.num_pr.as_ref()?;
-        let resolved = self.numbering.resolve_full(&num_pr.num_id, num_pr.ilvl)?;
+        let resolved = self.numbering.resolve_full(
+            &num_pr.num_id,
+            num_pr.ilvl,
+            self.context.compat_mode().is_native(),
+        )?;
         Some((num_pr.num_id.as_str(), num_pr.ilvl, resolved))
     }
 

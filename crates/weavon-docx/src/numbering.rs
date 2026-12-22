@@ -10,7 +10,7 @@ use weavon_archive::xml::{XmlBudget, XmlParseError};
 use weavon_ast::{ListNumberDelim, ListNumberStyle, Text};
 
 use crate::ns::DocxNs;
-use crate::symbol::decode_symbol;
+use crate::symbol::SymbolDecoder;
 use crate::xml::{
     CompactDoc, ElemRef, FULL_PARSE_COST_PER_BYTE, MAX_INDEX, decode_owned_utf8,
     first_invalid_xml_char, load_u64_slice, prolog_has_doctype,
@@ -233,7 +233,7 @@ impl LazyNumbering {
         self.sparse_nums.get(num_id).copied().map(|e| (None, e))
     }
 
-    fn resolve_full(&self, num_id: &str, ilvl: i64) -> Option<ResolvedListItem<'_>> {
+    fn resolve_full(&self, num_id: &str, ilvl: i64, native: bool) -> Option<ResolvedListItem<'_>> {
         if num_id.len() == 1 && num_id.as_bytes()[0] == b'0' {
             return None;
         }
@@ -247,7 +247,7 @@ impl LazyNumbering {
             let raw = entry.fast_starts[ilvl as usize];
             let start_ov = (raw != NO_FAST_START_OV).then_some(i64::from(raw));
             let start = start_ov.unwrap_or(lvl.start);
-            let kind = resolve_level_kind(lvl, start)?;
+            let kind = resolve_level_kind(lvl, start, native)?;
             return Some(ResolvedListItem {
                 kind,
                 abstract_id: abs_id,
@@ -267,7 +267,7 @@ impl LazyNumbering {
             .and_then(|o| o.lvl_override(ilvl))
             .or_else(|| find_abs_level(abs_levels, ilvl))?;
         let start = start_ov.unwrap_or(lvl.start);
-        let kind = resolve_level_kind(lvl, start)?;
+        let kind = resolve_level_kind(lvl, start, native)?;
         Some(ResolvedListItem {
             kind,
             abstract_id: abs_id,
@@ -521,7 +521,12 @@ impl Numbering {
     /// Resolves `(num_id, ilvl)` to full list info (`kind`, `abstract_id`, `indent`,
     /// `has_start_override`) in a single lookup.
     #[inline]
-    pub(crate) fn resolve_full(&self, num_id: &str, ilvl: i64) -> Option<ResolvedListItem<'_>> {
+    pub(crate) fn resolve_full(
+        &self,
+        num_id: &str,
+        ilvl: i64,
+        native: bool,
+    ) -> Option<ResolvedListItem<'_>> {
         match &self.inner {
             NumberingInner::Empty => None,
             NumberingInner::Eager(e) => {
@@ -536,7 +541,7 @@ impl Numbering {
                     .or_else(|| find_abs_level(abs, ilvl))?;
                 let start_ov = ov.and_then(|o| o.start_override);
                 let start = start_ov.unwrap_or(lvl.start);
-                let kind = resolve_level_kind(lvl, start)?;
+                let kind = resolve_level_kind(lvl, start, native)?;
                 Some(ResolvedListItem {
                     kind,
                     abstract_id: num.abstract_num_id.as_str(),
@@ -544,7 +549,7 @@ impl Numbering {
                     has_start_override: start_ov.is_some(),
                 })
             }
-            NumberingInner::Lazy(l) => l.resolve_full(num_id, ilvl),
+            NumberingInner::Lazy(l) => l.resolve_full(num_id, ilvl, native),
         }
     }
 
@@ -552,7 +557,7 @@ impl Numbering {
     /// is `"0"` (explicitly no list), unknown, or has `numFmt="none"`.
     #[cfg(test)]
     pub(crate) fn resolve(&self, num_id: &str, ilvl: i64) -> Option<ListKind> {
-        self.resolve_full(num_id, ilvl).map(|r| r.kind)
+        self.resolve_full(num_id, ilvl, true).map(|r| r.kind)
     }
 
     /// Returns `true` if `(num_id, ilvl)` has an explicit `startOverride`.
@@ -608,7 +613,7 @@ fn find_abs_level(abs: &[(i64, LevelDef)], ilvl: i64) -> Option<&LevelDef> {
         })
 }
 
-fn resolve_level_kind(lvl: &LevelDef, start: i64) -> Option<ListKind> {
+fn resolve_level_kind(lvl: &LevelDef, start: i64, native: bool) -> Option<ListKind> {
     match lvl.num_fmt.as_deref()? {
         "none" => None,
         "bullet" => {
@@ -617,7 +622,7 @@ fn resolve_level_kind(lvl: &LevelDef, start: i64) -> Option<ListKind> {
             if lvl.lvl_text.trim().is_empty() {
                 return None;
             }
-            let checkbox = detect_checkbox(&lvl.lvl_text, lvl.font.as_deref());
+            let checkbox = detect_checkbox(&lvl.lvl_text, lvl.font.as_deref(), native);
             Some(ListKind::Bullet { checkbox })
         }
         fmt => {
@@ -700,12 +705,11 @@ fn parse_lvl(el: ElemRef<'_>, ns: &DocxNs) -> Option<(i64, LevelDef)> {
     ))
 }
 
-fn detect_checkbox(lvl_text: &str, font: Option<&str>) -> Option<&'static str> {
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> finds only a checkbox that is not in a symbol font.
+fn detect_checkbox(lvl_text: &str, font: Option<&str>, native: bool) -> Option<&'static str> {
     let ch = lvl_text.chars().next()?;
-    let decoded = if (0xF000..=0xF0FF).contains(&u32::from(ch)) {
-        decode_symbol(font, &format!("{:X}", u32::from(ch)))
-            .and_then(|s| s.chars().next())
-            .unwrap_or(ch)
+    let decoded = if native {
+        SymbolDecoder::native(font).char(ch)
     } else {
         ch
     };
