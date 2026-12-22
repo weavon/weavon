@@ -1,3 +1,4 @@
+use crate::Result;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
@@ -7,8 +8,8 @@ use weavon_core::shared::{IntoText, text_from};
 use flate2::read::GzDecoder;
 use weavon_archive::media::{base64_decode_lenient, decode_percent_bytes};
 use weavon_archive::mime;
-use weavon_core::error::io_error;
-use weavon_core::{Context, Error, Host, LogMessage, Result, Text};
+use weavon_core::error::{BoxError, io_error};
+use weavon_core::{Context, Error, Host, LogMessage, Text};
 
 use crate::css::Base;
 
@@ -55,7 +56,7 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn check_deadline(&self) -> Result<()> {
-        self.context.check_deadline()
+        Ok(self.context.check_deadline()?)
     }
 
     pub(crate) fn fetch(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
@@ -291,7 +292,7 @@ impl<'a> Fetcher<'a> {
                 self.local_item(path, path, hint, bytes)
             }
             Err(error) if error.kind() == ErrorKind::FileTooLarge => self.failed(path, SIZE_LIMIT),
-            Err(error) => Err(io_error(path, "withBinaryFile", &error)),
+            Err(error) => Err(io_error(path, "withBinaryFile", &error).into()),
         }
     }
 
@@ -345,7 +346,7 @@ impl<'a> Fetcher<'a> {
                     return self.failed(url, SIZE_LIMIT).map(Some);
                 }
                 Err(error) if absolute && fatal_on_absolute => {
-                    return Err(io_error(&candidate, "withBinaryFile", &error));
+                    return Err(io_error(&candidate, "withBinaryFile", &error).into());
                 }
                 Err(_) => {}
             }
@@ -434,8 +435,8 @@ impl<'a> Fetcher<'a> {
     }
 }
 
-fn embed_size_error() -> Error {
-    Error::App("The embedded resources exceed the size limit.".into_text())
+fn embed_size_error() -> BoxError {
+    Error::App("The embedded resources exceed the size limit.".into_text()).into()
 }
 
 pub(crate) fn scheme_parts(url: &str) -> Option<(&str, &str)> {

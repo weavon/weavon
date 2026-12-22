@@ -1,10 +1,11 @@
+use crate::Result;
 use std::rc::Rc;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_archive::media::sha1_hex;
-use weavon_core::{Result, Text};
+use weavon_core::Text;
 use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
 use crate::attribute;
