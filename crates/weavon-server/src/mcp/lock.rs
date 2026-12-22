@@ -114,7 +114,7 @@ impl FolderLock {
             Err(Errno::WOULDBLOCK | Errno::INTR) => Ok(None),
             Err(errno) => Err(io::Error::from(errno)),
         };
-        match File::open(folder).and_then(lock) {
+        match open_folder(folder).and_then(lock) {
             Err(error)
                 if Errno::from_io_error(&error).is_some_and(|errno| {
                     [
@@ -158,6 +158,19 @@ impl FolderLock {
             Err(error) => Err(error),
         }
     }
+}
+
+#[cfg(unix)]
+pub(super) fn open_folder(folder: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    use rustix::fs::OFlags;
+
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(folder)
 }
 
 // A child process holds a copy of the file until its program starts, so the

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from suites_bindings import suite_c_abi, suite_node_wasm, suite_python
 from suites_cli import suite_cli, suite_docx, suite_pdf
+from suites_office import suite_office_edit, suite_pdf_edit, suite_search
 from suites_services import suite_lsp, suite_mcp, suite_preview, suite_server
 from verify_lib import (
     REPO_ROOT,
@@ -36,6 +37,9 @@ SUITES = {
     "cli": suite_cli,
     "pdf": suite_pdf,
     "docx": suite_docx,
+    "office-edit": suite_office_edit,
+    "search": suite_search,
+    "pdf-edit": suite_pdf_edit,
     "server": suite_server,
     "mcp": suite_mcp,
     "lsp": suite_lsp,
@@ -123,6 +127,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     report["runtimes"]["python3"] = platform.python_version()
     report["runtimes"]["node"] = node_info
     report["runtimes"]["cc"] = shutil.which("cc")
+    report["runtimes"]["pdftoppm"] = os.environ.get("PDFTOPPM") or shutil.which("pdftoppm")
+    if args.require_all and not report["runtimes"]["pdftoppm"]:
+        report["healthy"] = False
 
     for entry_path, data in load_services(work_dir):
         pid = int(data.get("pid", 0))
@@ -224,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
     p_doc = sub.add_parser("doctor", help="Read-only health check of artifacts, runtimes, and tracked services")
-    p_doc.add_argument("--require-all", action="store_true", help="Fail if C ABI library, WASM module, or Node 22+ is missing")
+    p_doc.add_argument("--require-all", action="store_true", help="Fail if C ABI library, WASM module, Node 22+, or pdftoppm is missing")
     p_doc.set_defaults(func=cmd_doctor)
 
     p_launch = sub.add_parser("launch", help="Start an isolated Weavon service and wait until ready")

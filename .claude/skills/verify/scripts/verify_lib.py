@@ -15,12 +15,15 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(REPO_ROOT / "tools"))
+sys.path[:0] = [str(REPO_ROOT / "tools"), str(REPO_ROOT / "tools" / "validate")]
 from paths import cargo_binary, cargo_target_dir  # noqa: E402
+from visual_gate import Page, render  # noqa: E402
+
+RENDER_DPI = 100
 
 SAMPLE_MD = """---
 title: Verification Sample
@@ -273,6 +276,10 @@ class SuiteRecorder:
         os.replace(tmp, path)
         return str(path)
 
+    def reset_work_dir(self) -> None:
+        shutil.rmtree(self.work_dir)
+        self.work_dir.mkdir()
+
     def finalize(self) -> dict[str, Any]:
         passed_count = sum(1 for c in self.checks if c["passed"])
         failed_count = len(self.checks) - passed_count
@@ -285,6 +292,25 @@ class SuiteRecorder:
         }
         atomic_write_json(self.evidence_dir / "result.json", result)
         return result
+
+
+class Rendered(NamedTuple):
+    pages: list[Page]
+    pngs: list[str]
+    failure: str
+
+
+def render_pages(rec: SuiteRecorder, pdf: Path, name: str) -> Rendered:
+    pdftoppm = os.environ.get("PDFTOPPM") or shutil.which("pdftoppm")
+    if not pdftoppm:
+        return Rendered([], [], "pdftoppm is missing (install poppler)")
+    for old in rec.evidence_dir.glob(f"{name}-*.png"):
+        old.unlink()
+    r = run_cmd([pdftoppm, "-r", str(RENDER_DPI), "-png", str(pdf), str(rec.evidence_dir / name)])
+    if r.returncode != 0:
+        return Rendered([], [], f"pdftoppm exit {r.returncode}: {r.stderr.strip()}")
+    pngs = sorted(str(path) for path in rec.evidence_dir.glob(f"{name}-*.png"))
+    return Rendered(render([pdftoppm], pdf, RENDER_DPI), pngs, "")
 
 
 def wait_for_http_ok(url: str, timeout_s: float = 5.0) -> tuple[int, dict[str, str], bytes]:

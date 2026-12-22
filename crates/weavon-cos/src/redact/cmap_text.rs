@@ -1,5 +1,5 @@
-use crate::lexer::{hex_digit, is_number_start, is_regular, is_whitespace};
 use crate::redact::pattern::{self, Pattern};
+use crate::syntax::{hex_digit, is_number_start, is_regular, is_whitespace};
 
 /// The words of a CMap file (Adobe Technical Note #5014 and ISO 32000-1,
 /// 9.7.5.4 and 9.10.3). A redaction that takes a word of this list for text

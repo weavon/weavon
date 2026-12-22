@@ -31,12 +31,13 @@ struct Local {
     data: std::ops::Range<usize>,
 }
 
-/// Returns the entries of `bytes` in central directory order. The
-/// `header_start` and `end` of each entry hold its data range.
+/// Returns the entries of `bytes` in central directory order, and the
+/// position of the end record. The `header_start` and `end` of each entry
+/// hold its data range.
 pub(super) fn entries<'a>(
     bytes: &'a [u8],
     limits: &ArchiveLimits,
-) -> Result<Vec<Entry<'a>>, ArchiveOpenError> {
+) -> Result<(Vec<Entry<'a>>, usize), ArchiveOpenError> {
     let mut pos = 0;
     let mut locals = Vec::new();
     while signature(bytes, pos)? == LOCAL_SIG {
@@ -71,7 +72,7 @@ pub(super) fn entries<'a>(
     if bytes.len() < pos + EOCD_LEN + comment {
         return Err(not_enough().into());
     }
-    Ok(entries)
+    Ok((entries, pos))
 }
 
 fn not_enough() -> ArchiveError {

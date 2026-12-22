@@ -5,11 +5,11 @@ use weavon_core::byte_source::{ByteSource, SliceSource};
 use crate::cursor::{Cursor, read_range};
 use crate::doc::{CosDoc, encrypts};
 use crate::error::{CosError, Result, skip_damage};
-use crate::lexer::{is_regular, is_whitespace};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::parser::Parser;
 use crate::sort::sorted_by;
+use crate::syntax::{is_regular, is_whitespace};
 use crate::xref::XrefEntry;
 
 const CHUNK: usize = 1 << 20;

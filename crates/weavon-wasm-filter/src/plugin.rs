@@ -10,6 +10,9 @@ use crate::exec::{Instance, PAGE, trap};
 use crate::wasi::HostFn;
 use crate::{Poller, WasmError, WasmFilterLimits, limit_error, validate};
 
+#[cfg(kani)]
+mod proofs;
+
 const MODULE: &str = "weavon";
 
 /// The limits of one plugin run.
@@ -277,7 +280,11 @@ pub(crate) struct PluginIo<'a> {
     writer_error: Option<io::Error>,
 }
 
-fn memory_range(ptr: u32, len: usize, memory_len: usize) -> Result<Range<usize>, PluginErrorCode> {
+pub(crate) fn memory_range(
+    ptr: u32,
+    len: usize,
+    memory_len: usize,
+) -> Result<Range<usize>, PluginErrorCode> {
     let start = usize::try_from(ptr).map_err(|_| PluginErrorCode::MemoryBounds)?;
     match start.checked_add(len) {
         Some(end) if end <= memory_len => Ok(start..end),

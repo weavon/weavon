@@ -4,9 +4,9 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Set `WEAVON_BIN` to the compiled `weavon` binary (for example `target/dist/weavon`).
-- Set `WEAVON_LIB_PATH` to the compiled `libweavon_c` library for C ABI and Python checks.
-- Set `WEAVON_WASM_PATH` to the compiled `weavon_wasm` module for Node.js WebAssembly checks.
+- Build the artifacts that the suite needs. The driver finds them in the build folder, and [`SKILL.md`](../SKILL.md#launch) gives the search order.
+- Set `WEAVON_BIN`, `WEAVON_LIB_PATH`, or `WEAVON_WASM_PATH` only for an artifact in a different place.
+- Install Poppler, so that `pdftoppm` is on `PATH`, before you run the `pdf` or `pdf-edit` suite. `PDFTOPPM` can name the program instead.
 - Set isolated `--work-dir` and `--evidence-dir` paths per run (for example `/tmp/weavon-verify-work/$RUN_ID` and `/tmp/weavon-verify-evidence/$RUN_ID`) so concurrent runs never share state.
 - Run `.claude/skills/verify/scripts/verify-weavon doctor` and confirm the expected version, mode, and runtime versions before driving features.
 - Never drive a server, MCP endpoint, or preview instance that was not started by this verification run.
@@ -23,9 +23,10 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - Capture both the user action and the observable end state (exit code, stdout, stderr, HTTP status, headers, or saved output bytes).
 - Verify binary outputs independently by inspecting `%PDF-1.7` and `%%EOF` bytes for PDFs and `word/document.xml` entries inside DOCX archives.
+- Open the PNG file of each rendered page and describe what you see. Correct PDF bytes do not prove a correct page.
 - Pair positive paths with negative boundary checks so a broken failure mode never passes silently.
 - Record the suite name, check name, command, and saved artifact paths inside `<evidence-dir>/<suite>/result.json`.
-- Report any missing artifact or runtime (such as absent `WEAVON_LIB_PATH`, absent `WEAVON_WASM_PATH`, or Node.js older than 22) as an unmet precondition failure rather than a pass.
+- Report any missing artifact or runtime (such as an absent C library, WebAssembly module, or `pdftoppm`, or Node.js older than 22) as an unmet precondition failure rather than a pass.
 - Do not claim an unverified entry point passed because a different entry point passed.
 
 ## Feature entry contract
@@ -41,8 +42,10 @@ Keep internal implementation details out of the map. Name only user entry points
 
 ## Features
 
-- [CLI conversion and workflows](./cli-conversion-and-workflows.md) covers Markdown conversion, <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drop-in mode, lint, format, audit, chunk, extract, redact, project init and build, and CSV merge.
-- [Embedded PDF and DOCX](./embedded-pdf-and-docx.md) covers built-in PDF 1.7 presets, PDF/A-2u, PDF/UA-1, watermarks, Bates numbers, compliance checks, DOCX roundtrips, and semantic redline diffs.
+- [CLI conversion and workflows](./cli-conversion-and-workflows.md) covers Markdown conversion, <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drop-in mode, lint, check, format, audit, chunk, extract, redact, project init and build, and CSV merge.
+- [Embedded PDF and DOCX](./embedded-pdf-and-docx.md) covers built-in PDF 1.7 presets, PDF/A-2u, PDF/UA-1, watermarks, Bates numbers, compliance checks, page renders, DOCX roundtrips, and semantic redline diffs.
+- [Office and PDF edits](./office-and-pdf-edits.md) covers `weavon edit` on DOCX, XLSX, and PPTX files, `weavon pdf` page edits, stamps, and redaction, and `weavon check --preflight`.
+- [Folder search](./folder-search.md) covers `weavon grep`, `weavon index`, and `weavon read`.
 - [HTTP server and live preview](./http-server-and-preview.md) covers `weavon server` (`/healthz`, `/metrics`, `/v1/*`, Pandoc compat `/`) and `weavon preview` (`/content`, `/sourcemap`, `/sync`, `/cursor`, live reload, PDF `/document.pdf`).
-- [MCP and LSP servers](./mcp-and-lsp-servers.md) covers `weavon mcp` over stdio and authenticated Streamable HTTP plus `weavon lsp` diagnostics, document symbols, and clean shutdown.
+- [MCP and LSP servers](./mcp-and-lsp-servers.md) covers `weavon mcp` over stdio (all 6 tools) and authenticated Streamable HTTP plus `weavon lsp` diagnostics, document symbols, and clean shutdown.
 - [Language bindings](./language-bindings.md) covers the C ABI (`weavon.h` and `libweavon_c`), the Python package (`weavon` and `weavon.compat`), and the Node.js WebAssembly package (`bindings/node`).

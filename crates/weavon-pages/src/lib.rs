@@ -40,6 +40,11 @@
 //! space, so a box keeps its coordinates. [`rect_to_pixels`] maps a box to the
 //! pixels of a raster of the page.
 //!
+//! # Differences
+//!
+//! [`page_diff::page_diff`] compares the pages of two versions of a document
+//! and gives the boxes that moved, changed, appeared or went away.
+//!
 //! # Document facts
 //!
 //! A [`DocumentSummaryBuilder`] observes each page once and keeps only
@@ -74,6 +79,7 @@ mod codec;
 mod geometry;
 mod overlay;
 mod page;
+pub mod page_diff;
 mod reading;
 mod summary;
 mod svg;

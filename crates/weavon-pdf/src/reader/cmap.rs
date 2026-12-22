@@ -8,11 +8,12 @@
 
 use std::rc::Rc;
 
+use weavon_cos::{BaseEncoding, glyph_text};
+
 use crate::PdfResult as Result;
 
 use super::budget::Steps;
 use super::document::Document;
-use super::encoding::{BaseEncoding, glyph_text};
 use super::parser::{Dict, Object};
 use crate::embedded::font::Font as StandardFont;
 
@@ -670,14 +671,14 @@ fn simple_encoding(
     };
     let (base, differences) = match document.lookup(dict, "Encoding")? {
         Object::Name(name) => (
-            BaseEncoding::from_name(&name).unwrap_or(default),
+            BaseEncoding::from_name(name.as_bytes()).unwrap_or(default),
             Vec::new(),
         ),
         Object::Dict(encoding) => {
             let base = encoding
                 .get("BaseEncoding")
                 .and_then(Object::as_name)
-                .and_then(BaseEncoding::from_name)
+                .and_then(|name| BaseEncoding::from_name(name.as_bytes()))
                 .unwrap_or(default);
             let differences = match document.lookup(&encoding, "Differences")? {
                 Object::Array(items) => {

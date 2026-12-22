@@ -680,6 +680,7 @@ name = "weavon-align"
 version = "0.3.2"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
  "weavon-scene",
 ]
 
@@ -1245,6 +1246,7 @@ dependencies = [
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-cos",
  "weavon-data",
  "weavon-embed",
  "weavon-font",

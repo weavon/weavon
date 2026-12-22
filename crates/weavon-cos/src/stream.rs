@@ -1,11 +1,13 @@
+use std::io::Read;
+
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{RangeReader, find_forward, read_range};
 use crate::error::{CosError, Result};
-use crate::filters::{Checked, Filter, decode, read_capped};
-use crate::lexer::is_whitespace;
+use crate::filters::{Checked, Filter, FilterParms, read_capped};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Name, Object};
+use crate::syntax::is_whitespace;
 
 const ENDSTREAM: &[u8] = b"endstream";
 const KEYWORD_SEARCH_LEN: usize = 64;
@@ -53,7 +55,16 @@ fn followed_by(src: &dyn ByteSource, at: u64, keyword: &[u8]) -> Result<bool> {
 
 pub(crate) struct Step {
     filter: Filter,
-    parms: Option<Dict>,
+    parms: FilterParms,
+}
+
+impl Step {
+    fn run<R: Read>(&self, input: impl Fn() -> R, limits: &CosLimits) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.filter
+            .decode_from(input, &self.parms, limits, &mut out)?;
+        self.filter.undo_predictor(out, &self.parms, limits)
+    }
 }
 
 pub(crate) type Codec = Vec<(Name, Option<Dict>)>;
@@ -129,8 +140,9 @@ pub(crate) fn split_at_image_codec(
         .into_iter()
         .map(|(name, parms)| {
             Ok(Step {
-                filter: Filter::from_name(&name)?,
-                parms,
+                filter: Filter::from_name(name.as_bytes())
+                    .ok_or(CosError::UnsupportedFilter(name))?,
+                parms: FilterParms::of(parms.as_ref()),
             })
         })
         .collect::<Result<_>>()?;
@@ -144,25 +156,15 @@ pub(crate) fn decode_data(
     chain: &[Step],
     limits: &CosLimits,
 ) -> Result<Vec<u8>> {
-    let mut raw = Checked::new(RangeReader::new(src, data_offset, data_len), limits);
+    let raw = || Checked::new(RangeReader::new(src, data_offset, data_len), limits);
     let Some((first, rest)) = chain.split_first() else {
-        return read_capped(&mut raw, limits);
+        return read_capped(&mut raw(), limits);
     };
-    let mut data = decode(
-        first.filter,
-        &mut raw,
-        first.parms.as_ref(),
-        limits,
-        data_offset,
-    )?;
-    for step in rest {
-        data = decode(
-            step.filter,
-            &mut Checked::new(data.as_slice(), limits),
-            step.parms.as_ref(),
-            limits,
-            data_offset,
-        )?;
-    }
-    Ok(data)
+    let first = first.run(raw, limits);
+    rest.iter()
+        .fold(first, |data, step| {
+            let data = data?;
+            step.run(|| Checked::new(data.as_slice(), limits), limits)
+        })
+        .map_err(|error| error.after(data_offset))
 }

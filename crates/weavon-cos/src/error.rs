@@ -63,6 +63,13 @@ impl CosError {
     pub(crate) fn malformed(offset: u64, reason: &'static str) -> Self {
         CosError::Malformed { offset, reason }
     }
+
+    pub(crate) fn after(self, base: u64) -> Self {
+        match self {
+            CosError::Malformed { offset, reason } => CosError::malformed(base + offset, reason),
+            error => error,
+        }
+    }
 }
 
 pub(crate) fn skip_damage<T>(result: Result<T>) -> Result<Option<T>> {

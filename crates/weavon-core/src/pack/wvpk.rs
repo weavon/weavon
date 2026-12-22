@@ -18,6 +18,102 @@ const VERSION: u16 = 1;
 const HEADER_LEN: u64 = (MAGIC.len() + size_of::<u16>() + size_of::<u32>()) as u64;
 pub(super) const FRAME_LEN: u64 = HEADER_LEN + SIGNATURE_LEN as u64;
 
+/// The bytes of a pack file that no check accepted yet.
+///
+/// It has no method that reads a file of the pack. Only
+/// [`UnverifiedPack::verify`] and [`verify_pack`] make a [`VerifiedPack`],
+/// which has these methods.
+///
+/// ```
+/// use weavon_core::byte_source::SliceSource;
+/// use weavon_core::pack::{
+///     PackBuilder, PackIndex, PackKind, PackLimits, PackName, RootKeyRing, SigningKey,
+///     UnverifiedPack,
+/// };
+///
+/// let (root, signer) = (SigningKey::from_seed([1; 32]), SigningKey::from_seed([2; 32]));
+/// let index = format!(
+///     r#"{{"sequence": 1, "revoked_keys": [], "revoked_packs": [], "packs": [], "keys": [
+///         {{"key_id": "k", "public_key": "{}", "valid_from": "2026-12-01"}}]}}"#,
+///     signer.public_key()
+/// );
+/// let limits = PackLimits::default();
+/// let index = PackIndex::verify_update(
+///     &RootKeyRing::new([root.public_key()]),
+///     None,
+///     index.as_bytes(),
+///     &PackIndex::sign(index.as_bytes(), &root).to_bytes(),
+///     &limits,
+/// )?;
+/// let mut bytes = Vec::new();
+/// PackBuilder::new(PackName::new("fonts")?, "1.0.0", PackKind::Data, "k")
+///     .file("a.txt", "MIT", "", &SliceSource(b"alpha"))
+///     .write_to(&signer, &mut bytes)?;
+///
+/// let source = SliceSource(bytes);
+/// let pack = UnverifiedPack::new(&source).verify(&index, None, &limits)?;
+/// assert_eq!(pack.read_file(&source, "a.txt", 5)?, b"alpha");
+/// # Ok::<(), weavon_core::pack::PackError>(())
+/// ```
+///
+/// An unverified pack gives no file:
+///
+/// ```compile_fail,E0599
+/// use weavon_core::{byte_source::ByteSource, pack::UnverifiedPack};
+///
+/// fn load(pack: UnverifiedPack<'_>, source: &dyn ByteSource) {
+///     let _ = pack.read_file(source, "plugin.wasm", 1 << 20);
+/// }
+/// ```
+///
+/// It does not go where a verified pack is necessary:
+///
+/// ```compile_fail,E0308
+/// use weavon_core::pack::{UnverifiedPack, VerifiedPack};
+///
+/// fn run(_: &VerifiedPack) {}
+///
+/// fn load(pack: UnverifiedPack<'_>) {
+///     run(&pack);
+/// }
+/// ```
+///
+/// No other module can make a [`VerifiedPack`] from its parts:
+///
+/// ```compile_fail,E0451
+/// use weavon_core::pack::{PackManifest, VerifiedPack};
+/// use weavon_core::revision::Sha256Digest;
+///
+/// fn forge(manifest: PackManifest, pack_sha256: Sha256Digest) -> VerifiedPack {
+///     VerifiedPack { manifest, pack_sha256, pack_size: 0 }
+/// }
+/// ```
+#[derive(Clone, Copy)]
+pub struct UnverifiedPack<'a> {
+    source: &'a dyn ByteSource,
+}
+
+impl<'a> UnverifiedPack<'a> {
+    /// Returns the pack file of `source`, and reads no byte.
+    pub fn new(source: &'a dyn ByteSource) -> UnverifiedPack<'a> {
+        UnverifiedPack { source }
+    }
+
+    /// Checks the pack as [`verify_pack`] does.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`verify_pack`].
+    pub fn verify(
+        self,
+        index: &PackIndex,
+        expected: Option<&IndexPackEntry>,
+        limits: &PackLimits,
+    ) -> Result<VerifiedPack, PackError> {
+        verify_pack(self.source, index, expected, limits)
+    }
+}
+
 /// A pack that passed each check of rule 5.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPack {

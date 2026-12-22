@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 use weavon_ast::SortCold as _;
 use weavon_core::Error;
+use weavon_cos::{CosError, ParsePolicy};
+pub(crate) use weavon_cos::{is_delimiter, is_whitespace as is_white};
 
 use crate::{BoxError, PdfResult as Result};
 
@@ -220,6 +222,16 @@ fn parse_error_str(message: &str) -> BoxError {
     )))
 }
 
+fn kernel_error(error: &CosError) -> BoxError {
+    match error {
+        CosError::Malformed {
+            reason: "a hexadecimal string has no closing bracket",
+            ..
+        } => parse_error("unterminated hexadecimal string"),
+        _ => parse_error("unterminated literal string"),
+    }
+}
+
 /// One token of PDF syntax.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token<'a> {
@@ -233,30 +245,6 @@ pub(crate) enum Token<'a> {
     DictClose,
     /// A bare word, such as `obj`, `R`, `true` or a content operator.
     Keyword(&'a [u8]),
-}
-
-pub(crate) fn is_white(byte: u8) -> bool {
-    matches!(byte, 0 | 9 | 10 | 12 | 13 | 32)
-}
-
-pub(crate) fn is_delimiter(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-    )
-}
-
-fn is_regular(byte: u8) -> bool {
-    !is_white(byte) && !is_delimiter(byte)
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// The lexer. Each call to [`Lexer::next`] moves `pos` forward by at least
@@ -287,22 +275,15 @@ impl<'a> Lexer<'a> {
         self.tokens >= self.max_tokens
     }
 
+    fn kernel(&self) -> weavon_cos::Lexer<'a> {
+        weavon_cos::Lexer::new(self.data, self.pos, ParsePolicy::Repair)
+    }
+
     /// Skips white space and comments.
     pub(crate) fn skip_white(&mut self) {
-        while let Some(&byte) = self.data.get(self.pos) {
-            if is_white(byte) {
-                self.pos += 1;
-            } else if byte == b'%' {
-                while let Some(&byte) = self.data.get(self.pos) {
-                    if byte == b'\n' || byte == b'\r' {
-                        break;
-                    }
-                    self.pos += 1;
-                }
-            } else {
-                break;
-            }
-        }
+        let mut lexer = self.kernel();
+        lexer.skip_space();
+        self.pos = lexer.pos;
     }
 
     /// Returns the next token, or `None` at the end of the data.
@@ -310,199 +291,27 @@ impl<'a> Lexer<'a> {
         if self.at_token_limit() {
             return Err(parse_error("the data has more tokens than the limit"));
         }
-        self.skip_white();
-        let Some(&byte) = self.data.get(self.pos) else {
+        let mut lexer = self.kernel();
+        let token = lexer.next_token();
+        self.pos = lexer.pos;
+        let Some(token) = token.map_err(|error| kernel_error(&error))? else {
             return Ok(None);
         };
-        let next = self.data.get(self.pos + 1).copied();
-        let token = match byte {
-            b'[' => {
-                self.pos += 1;
-                Token::ArrayOpen
-            }
-            b']' => {
-                self.pos += 1;
-                Token::ArrayClose
-            }
-            b'<' if next == Some(b'<') => {
-                self.pos += 2;
-                Token::DictOpen
-            }
-            b'>' if next == Some(b'>') => {
-                self.pos += 2;
-                Token::DictClose
-            }
-            b'<' => Token::Str(self.hex_string()?),
-            b'(' => Token::Str(self.literal_string()?),
-            b'/' => Token::Name(self.name()),
-            b'+' | b'-' | b'.' | b'0'..=b'9' => self.number(),
-            _ if is_regular(byte) => {
-                let start = self.pos;
-                while self.data.get(self.pos).is_some_and(|&b| is_regular(b)) {
-                    self.pos += 1;
-                }
-                Token::Keyword(self.data.get(start..self.pos).unwrap_or_default())
-            }
-            _ => {
-                // A stray delimiter such as `)`, `>`, `{` or `}`.
-                self.pos += 1;
-                Token::Keyword(self.data.get(self.pos - 1..self.pos).unwrap_or_default())
-            }
-        };
         self.tokens += 1;
-        Ok(Some(token))
-    }
-
-    fn number(&mut self) -> Token<'a> {
-        let start = self.pos;
-        if matches!(self.data.get(self.pos), Some(b'+' | b'-')) {
-            self.pos += 1;
-        }
-        let mut real = false;
-        while let Some(&byte) = self.data.get(self.pos) {
-            match byte {
-                b'0'..=b'9' => self.pos += 1,
-                b'.' if !real => {
-                    real = true;
-                    self.pos += 1;
-                }
-                _ => break,
-            }
-        }
-        let text = self
-            .data
-            .get(start..self.pos)
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .unwrap_or("0");
-        if !real && let Ok(value) = text.parse::<i64>() {
-            return Token::Int(value);
-        }
-        let value = weavon_ast::match_name! { text,
-            "" | "+" | "-" | "." | "+." | "-." => 0.0,
-            _ => text.parse::<f64>().unwrap_or(0.0),
-        };
-        // An integer that does not fit in `i64` stays a real number.
-        if real || text.chars().any(|c| c.is_ascii_digit()) {
-            Token::Real(value)
-        } else {
-            Token::Int(0)
-        }
-    }
-
-    fn name(&mut self) -> String {
-        self.pos += 1;
-        let mut out = Vec::new();
-        while let Some(&byte) = self.data.get(self.pos) {
-            if !is_regular(byte) {
-                break;
-            }
-            if byte == b'#'
-                && let (Some(high), Some(low)) = (
-                    self.data.get(self.pos + 1).copied().and_then(hex_value),
-                    self.data.get(self.pos + 2).copied().and_then(hex_value),
-                )
-            {
-                out.push(high << 4 | low);
-                self.pos += 3;
-                continue;
-            }
-            out.push(byte);
-            self.pos += 1;
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    }
-
-    pub(crate) fn hex_string(&mut self) -> Result<Vec<u8>> {
-        self.pos += 1;
-        let mut out = Vec::new();
-        let mut high: Option<u8> = None;
-        loop {
-            let Some(&byte) = self.data.get(self.pos) else {
-                return Err(parse_error("unterminated hexadecimal string"));
-            };
-            self.pos += 1;
-            if byte == b'>' {
-                break;
-            }
-            let Some(value) = hex_value(byte) else {
-                continue;
-            };
-            match high.take() {
-                Some(first) => out.push(first << 4 | value),
-                None => high = Some(value),
-            }
-        }
-        if let Some(first) = high {
-            out.push(first << 4);
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn literal_string(&mut self) -> Result<Vec<u8>> {
-        self.pos += 1;
-        let mut out = Vec::new();
-        let mut depth = 1usize;
-        loop {
-            let Some(&byte) = self.data.get(self.pos) else {
-                return Err(parse_error("unterminated literal string"));
-            };
-            self.pos += 1;
-            match byte {
-                b'(' => {
-                    depth += 1;
-                    out.push(byte);
-                }
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(out);
-                    }
-                    out.push(byte);
-                }
-                b'\\' => self.escape(&mut out),
-                b'\r' => {
-                    if self.data.get(self.pos) == Some(&b'\n') {
-                        self.pos += 1;
-                    }
-                    out.push(b'\n');
-                }
-                _ => out.push(byte),
-            }
-        }
-    }
-
-    fn escape(&mut self, out: &mut Vec<u8>) {
-        let Some(&byte) = self.data.get(self.pos) else {
-            return;
-        };
-        self.pos += 1;
-        match byte {
-            b'n' => out.push(b'\n'),
-            b'r' => out.push(b'\r'),
-            b't' => out.push(b'\t'),
-            b'b' => out.push(8),
-            b'f' => out.push(12),
-            b'0'..=b'7' => {
-                let mut value = u32::from(byte - b'0');
-                for _ in 0..2 {
-                    match self.data.get(self.pos) {
-                        Some(&digit @ b'0'..=b'7') => {
-                            value = value * 8 + u32::from(digit - b'0');
-                            self.pos += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                out.push((value & 0xFF) as u8);
-            }
-            b'\r' => {
-                if self.data.get(self.pos) == Some(&b'\n') {
-                    self.pos += 1;
-                }
-            }
-            b'\n' => {}
-            other => out.push(other),
-        }
+        Ok(Some(match token {
+            weavon_cos::Token::Int(value) => Token::Int(value),
+            weavon_cos::Token::Real(value) => Token::Real(value),
+            weavon_cos::Token::Name(name) => Token::Name(
+                String::from_utf8(name.into_bytes())
+                    .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
+            ),
+            weavon_cos::Token::String(string) => Token::Str(string.bytes),
+            weavon_cos::Token::ArrayOpen => Token::ArrayOpen,
+            weavon_cos::Token::ArrayClose => Token::ArrayClose,
+            weavon_cos::Token::DictOpen => Token::DictOpen,
+            weavon_cos::Token::DictClose => Token::DictClose,
+            weavon_cos::Token::Keyword(word) => Token::Keyword(word),
+        }))
     }
 }
 

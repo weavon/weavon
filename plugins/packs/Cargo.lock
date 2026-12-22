@@ -441,6 +441,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-plugin-legacy-office"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
 name = "weavon-plugin-mail"
 version = "0.1.0"
 dependencies = [

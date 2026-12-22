@@ -1,0 +1,9 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "doc", "extensions": ["doc", "dot"], "module": "legacy_office.wasm"},
+    {"name": "xls", "extensions": ["xls", "xlt"], "module": "legacy_office.wasm"},
+    {"name": "ppt", "extensions": ["ppt", "pps", "pot"], "module": "legacy_office.wasm"}
+  ]
+}

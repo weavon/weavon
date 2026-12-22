@@ -11,6 +11,7 @@ This folder is a Cargo workspace for the plugin modules of ADR 0013 ([`docs/adr/
 | `ebooks/` | The ebooks plugin, its `plugin.json` descriptor, and its tests |
 | `exports/` | The exports plugin, its `plugin.json` descriptor, and its tests |
 | `xml/` | The xml plugin, its `plugin.json` descriptor, and its tests |
+| `legacy-office/` | The legacy-office plugin, its `plugin.json` descriptor, and its tests |
 | `deny.toml` | The licence policy of the plugin dependencies |
 
 ## Build and test
@@ -23,12 +24,13 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-ebooks
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-exports
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-xml
+cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-legacy-office
 cargo test --manifest-path plugins/packs/Cargo.toml
 ```
 
 The `plugin-packs` job of CI runs `python3 -B scripts/gate.py --profile plugin-packs`. It checks the format, builds each module for `wasm32-unknown-unknown`, and runs clippy on the host and on `wasm32-unknown-unknown`, rustdoc, and the tests. The `cargo-deny` check of the gate also reads `deny.toml` of this folder.
 
-The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, and `xml.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
+The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, `xml.wasm`, and `legacy_office.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
 
 ## Install a plugin
 
@@ -165,3 +167,7 @@ The plugin reads Evernote exports (ENEX), Slack workspace exports, and Discord d
 ## The xml plugin
 
 The plugin reads DITA, S1000D, Akoma Ntoso, XBRL, and Inline XBRL documents. [`xml/README.md`](xml/README.md) gives its formats, caps, and fuel.
+
+## The legacy-office plugin
+
+The plugin reads the binary Word `.doc`, Excel `.xls`, and PowerPoint `.ppt` documents of Office 97 to 2003. [`legacy-office/README.md`](legacy-office/README.md) gives its formats, caps, and fuel.

@@ -1,5 +1,5 @@
 use weavon_core::byte_source::{BoundedByteSource, SliceSource};
-use weavon_cos::{CosDoc, ObjRef};
+use weavon_cos::{CosDoc, CosError, CosLimits, Limit, ObjRef, ParsePolicy};
 
 use crate::common::{Counting, Pdf, no_repair};
 
@@ -60,4 +60,39 @@ fn one_object_of_a_large_xref_stream_file_reads_a_small_part_of_it() {
     let read = bytes_read_for_one_object(&bytes);
     assert!(read <= (total - xref) + 32 * 1024, "read {read} bytes");
     assert!(read * 500 < total, "read {read} of {total} bytes");
+}
+
+#[test]
+fn a_long_token_never_reads_more_than_the_window_of_a_string() {
+    const MAX_STRING: usize = 1_100_000;
+    let body = |open: &str, text: &str, close: &str| {
+        let count = 6 * MAX_STRING / text.len();
+        format!("{open}{}{close}", text.repeat(count))
+    };
+    for body in [
+        body("(", "\\\n", ")"),
+        body("(", "\\101", ")"),
+        body("<", " ", ">"),
+        body("", "x", ""),
+        body("", "1", ""),
+    ] {
+        let mut pdf = Pdf::with_catalog();
+        pdf.object(3, &body);
+        pdf.xref_table("/Root 1 0 R");
+        let source = Counting::new(SliceSource(pdf.bytes));
+        let limits = CosLimits {
+            policy: ParsePolicy::Repair,
+            max_string_len: MAX_STRING,
+            ..no_repair()
+        };
+        let doc = CosDoc::open(&source, limits).unwrap();
+        let result = doc.get_object(ObjRef::new(3, 0));
+        let shown = &body[..8];
+        let widest = source.widest_read();
+        assert!(widest <= 4 * MAX_STRING, "{shown:?} read {widest} bytes");
+        assert!(
+            matches!(result, Err(CosError::Limit(Limit::StringLen))),
+            "{shown:?}"
+        );
+    }
 }

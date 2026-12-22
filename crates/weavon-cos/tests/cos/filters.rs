@@ -1,6 +1,8 @@
 use flate2::Compression;
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosError, CosLimits, Limit, Name, ObjRef};
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
+};
 
 use crate::common::{Failing, Pdf, no_repair, position, zlib, zlib_at};
 
@@ -321,4 +323,82 @@ fn lzw_decodes_the_example_of_the_standard_with_and_without_early_change() {
     assert_eq!(late, b"-----A---B");
     let error = decode("/Filter /LZWDecode", &[0xFF, 0xFF], no_repair()).unwrap_err();
     assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+}
+
+#[test]
+fn only_the_repair_policy_reads_damaged_filter_data() {
+    let none = FilterParms::new(|_| None);
+    let row = |predictor, bits| {
+        FilterParms::new(move |key| match key {
+            "Predictor" => Some(predictor),
+            "BitsPerComponent" => Some(bits),
+            "Columns" => Some(2),
+            _ => None,
+        })
+    };
+    let flate = zlib(b"raw deflate data");
+    let raw = &flate[2..flate.len() - 4];
+    let plain = zlib(&[0, 3, 4, 2, 5]);
+    let unknown = zlib(&[9, 3, 4]);
+    let tiff = zlib(&[1, 2, 3]);
+    let cases: [(Filter, FilterParms, &[u8], &[u8]); 8] = [
+        (Filter::Flate, none, raw, b"raw deflate data"),
+        (Filter::Flate, row(12, 8), &plain, &[3, 4, 8]),
+        (Filter::Flate, row(12, 8), &unknown, &[3, 4]),
+        (Filter::Flate, row(2, 8), &tiff, &[1, 3, 3]),
+        (Filter::Ascii85, none, b"<~87cURDZ~>", b"Hello"),
+        (Filter::Ascii85, none, b"87cURDZ~", b"Hello"),
+        (Filter::RunLength, none, &[2, b'a', b'b'], b"ab"),
+        (Filter::RunLength, none, &[0, b'a', 254], b"a"),
+    ];
+    for (filter, parms, data, expected) in cases {
+        let run = |policy| {
+            let limits = CosLimits {
+                policy,
+                ..CosLimits::default()
+            };
+            let mut out = Vec::new();
+            filter.decode(data, &parms, &limits, &mut out)?;
+            filter.undo_predictor(out, &parms, &limits)
+        };
+        let shown = data.escape_ascii();
+        assert_eq!(run(ParsePolicy::Repair).unwrap(), expected, "{shown}");
+        assert!(
+            matches!(run(ParsePolicy::Strict), Err(CosError::Malformed { .. })),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn a_stream_of_a_document_reads_raw_deflate_data_only_with_the_repair_policy() {
+    let flate = zlib(b"raw deflate data");
+    let raw = &flate[2..flate.len() - 4];
+    let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+    for (dict, data) in [
+        ("/Filter /FlateDecode", raw),
+        ("/Filter [/AHx /Fl]", hex.as_bytes()),
+    ] {
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        assert_eq!(decode(dict, data, repair).unwrap(), b"raw deflate data");
+        let error = decode(dict, data, no_repair()).unwrap_err();
+        assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn a_predictor_below_one_is_malformed_without_repair() {
+    for predictor in [0, -1, i64::MIN] {
+        let dict = format!("/Filter /FlateDecode /DecodeParms <</Predictor {predictor}>>");
+        let error = decode(&dict, &zlib(b"data"), no_repair()).unwrap_err();
+        assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        assert_eq!(decode(&dict, &zlib(b"data"), repair).unwrap(), b"data");
+    }
 }
