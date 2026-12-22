@@ -15,7 +15,7 @@ pub(super) struct Flow {
     shape: Shape,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Item {
     Inline(Inline),
     Block(Block),

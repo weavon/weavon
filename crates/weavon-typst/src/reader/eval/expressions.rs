@@ -155,14 +155,14 @@ impl<'a> Evaluator<'a, '_> {
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, Value<'a>> {
-        let mut out = Value::None;
+        let mut out = Joined::default();
         while self.eval(cond, depth)?.truth() {
             self.step(pos, depth)?;
             if !self.loop_body(body, &mut out, depth, pos)? {
                 break;
             }
         }
-        Ok(out)
+        Ok(out.into_value())
     }
 
     fn eval_set(
@@ -214,7 +214,7 @@ impl<'a> Evaluator<'a, '_> {
             }
         };
         self.scopes.push(Bindings::default());
-        let mut out = Value::None;
+        let mut out = Joined::default();
         let result = (|| {
             for value in values {
                 self.step(pos, depth)?;
@@ -223,7 +223,7 @@ impl<'a> Evaluator<'a, '_> {
                     break;
                 }
             }
-            Ok(out)
+            Ok(out.into_value())
         })();
         self.scopes.pop();
         result
@@ -385,7 +385,7 @@ impl<'a> Evaluator<'a, '_> {
         mut value: Value<'a>,
         path: &[Value<'a>],
         key: &str,
-        mut args: Vec<Value<'a>>,
+        args: Vec<Value<'a>>,
         pos: usize,
     ) -> EvalResult<'a, (Value<'a>, Value<'a>)> {
         let mut result = Value::None;
@@ -412,36 +412,40 @@ impl<'a> Evaluator<'a, '_> {
             };
             let old = std::mem::replace(slot, Value::None);
             (*slot, result) = self.changed(old, path, key, args, pos)?;
-        } else if key.is_empty() {
-            return Ok((args.pop().unwrap_or(Value::None), result));
         } else {
-            let last = args.pop().unwrap_or(Value::None);
-            let first = args.pop();
+            let mut args = args.into_iter();
+            let first = args.next().unwrap_or(Value::None);
+            if key.is_empty() {
+                return Ok((first, result));
+            }
+            if first.is_none() && weavon_ast::is_name!(key, "insert" | "remove") {
+                return self.stop(pos, "Expected an index or a key.");
+            }
             match &mut value {
                 Value::Array(items) => {
                     self.work(items.len() / 16, pos)?;
                     let items = &mut Rc::make_mut(items).data;
-                    let index = match (key, &first) {
-                        ("pop", _) => items.len().wrapping_sub(1),
-                        ("insert", Some(first)) => index(first, items.len()),
-                        _ => index(&last, items.len()),
+                    let index = if key == "pop" {
+                        items.len().wrapping_sub(1)
+                    } else {
+                        index(&first, items.len())
                     };
                     if key == "push" {
-                        items.push(last);
+                        items.push(first);
                     } else if index >= items.len() {
                         return self.stop(pos, "The array does not contain the item.");
                     } else if key == "insert" {
-                        items.insert(index, last);
+                        items.insert(index, args.next().unwrap_or(Value::None));
                     } else {
                         result = items.remove(index);
                     }
                 }
                 Value::Dict(items) => {
                     self.work(items.len() / 8, pos)?;
-                    let name = self.text(first.as_ref().unwrap_or(&last), pos)?;
+                    let name = self.text(&first, pos)?;
                     let items = &mut Rc::make_mut(items).data;
                     if key == "insert" {
-                        items.insert(&name, last);
+                        items.insert(&name, args.next().unwrap_or(Value::None));
                     } else if let Some(value) = items.items.remove(name.as_str()) {
                         items.order.retain(|key| **key != *name);
                         result = value;
@@ -649,7 +653,7 @@ impl<'a> Evaluator<'a, '_> {
     fn loop_body(
         &mut self,
         body: &'a Expr<'a>,
-        out: &mut Value<'a>,
+        out: &mut Joined<'a>,
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, bool> {
@@ -662,35 +666,48 @@ impl<'a> Evaluator<'a, '_> {
                     Ok((Control::Continue, value, _)) => (value, true),
                     Ok((Control::Break, value, _)) => (value, false),
                     Ok((Control::Return, value, at)) => {
-                        let value =
-                            self.gather(std::mem::replace(out, Value::None), value, depth, pos)?;
+                        self.gather(out, value, depth, pos)?;
+                        let value = std::mem::take(out).into_value();
                         return Err(Interrupt::control(Control::Return, value, at));
                     }
                     Err(other) => return Err(other),
                 },
             },
         };
-        *out = self.gather(std::mem::replace(out, Value::None), value, depth, pos)?;
+        self.gather(out, value, depth, pos)?;
         Ok(keep_going)
     }
 
-    /// Joins the values of a loop. All values but arrays become content, because
-    /// a join of long texts copies the first text each time.
+    /// Joins a value to the values of a loop.
     fn gather(
         &mut self,
-        a: Value<'a>,
-        b: Value<'a>,
+        out: &mut Joined<'a>,
+        value: Value<'a>,
         depth: usize,
         pos: usize,
-    ) -> EvalResult<'a, Value<'a>> {
-        if matches!((&a, &b), (Value::None, Value::Array(_)) | (_, Value::None))
-            || matches!((&a, &b), (Value::Array(_), Value::Array(_)))
-        {
-            return self.join(a, b, depth, pos);
-        }
-        let mut flow = self.content(a, depth, pos)?;
-        flow.follow(self.content(b, depth, pos)?, true);
-        Ok(Value::Content(Rc::new(flow)))
+    ) -> EvalResult<'a, ()> {
+        *out = match (std::mem::take(out), value) {
+            (joined, Value::None) => joined,
+            (Joined::Value(Value::None), Value::Text(text)) => {
+                self.spend(text.len(), pos)?;
+                Joined::Text(text.to_string())
+            }
+            (Joined::Text(mut joined), Value::Text(text)) => {
+                self.spend(text.len(), pos)?;
+                joined.push_str(&text);
+                Joined::Text(joined)
+            }
+            (Joined::Value(Value::None), value) => Joined::Value(value),
+            (Joined::Value(a @ Value::Array(_)), b @ Value::Array(_)) => {
+                Joined::Value(self.join(a, b, depth, pos)?)
+            }
+            (joined, value) => {
+                let mut flow = self.content(joined.into_value(), depth, pos)?;
+                flow.follow(self.content(value, depth, pos)?, true);
+                Joined::Value(Value::Content(Rc::new(flow)))
+            }
+        };
+        Ok(())
     }
 
     fn args(
@@ -872,6 +889,28 @@ impl<'a> Evaluator<'a, '_> {
                 }
             }
             _ => self.stop(pos, "Expected a Typst function."),
+        }
+    }
+}
+
+/// The values of a loop so far. A text grows in place, because a join of two
+/// text values copies both.
+enum Joined<'a> {
+    Value(Value<'a>),
+    Text(String),
+}
+
+impl Default for Joined<'_> {
+    fn default() -> Self {
+        Self::Value(Value::None)
+    }
+}
+
+impl<'a> Joined<'a> {
+    fn into_value(self) -> Value<'a> {
+        match self {
+            Self::Value(value) => value,
+            Self::Text(text) => Value::Text(text.into()),
         }
     }
 }

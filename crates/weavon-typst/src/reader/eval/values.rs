@@ -112,7 +112,7 @@ pub(super) fn calc<'a>(name: &str, values: &[Value<'a>], named: &Scope<'a>) -> O
         "ceil" => number(a.ceil(), false),
         "trunc" => number(a.trunc(), false),
         "round" => match named.get("digits").and_then(Value::number) {
-            Some(digits) if float => {
+            Some(digits) if digits > 0. => {
                 let scale = 10f64.powi(digits as i32);
                 number((a * scale).round_ties_even() / scale, true)
             }

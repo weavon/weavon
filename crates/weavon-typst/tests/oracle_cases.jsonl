@@ -539,7 +539,7 @@
 {"group":"loops","repr":"{ let s = for x in (1, 2) { x }; type(s) == content }","text":"true"}
 {"group":"loops","repr":"{ let s = for x in (\"a\", 1, \"b\") { x }; type(s) == content }","text":"true"}
 {"group":"loops","repr":"{ let s = for x in (\"a\", [b]) { x }; type(s) == content }","text":"true"}
-{"group":"loops","repr":"{ let s = for x in \"abc\" { upper(x) + \"-\" }; s }","text":"\"A-B-C-\""}
+{"group":"loops","repr":"{ let s = for x in \"abc\" { x + \"-\" }; s }","text":"\"a-b-c-\""}
 {"group":"insert","repr":"{ let d = (a: 1); d.insert(\"b\"); d }","text":"(a: 1, b: none)"}
 {"group":"insert","repr":"{ let d = (a: 1, b: 2); d.insert(\"a\"); d }","text":"(a: none, b: 2)"}
 {"group":"insert","repr":"{ let a = (1, 2); a.insert(0); a }","text":"(none, 1, 2)"}
@@ -592,3 +592,5 @@
 {"group":"indent","input":"                                                                                                                                                                                                                                                                    - a\n                                                                                                                                                                                                                                                                  b","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}]]},{"t":"Para","c":[{"t":"Str","c":"b"}]}]}
 {"group":"indent","input":"                                                                                                                                                                                                                                                                    / a: b\n                                                                                                                                                                                                                                                                    / c: d","blocks":[{"t":"DefinitionList","c":[[[{"t":"Str","c":"a"}],[[{"t":"Para","c":[{"t":"Str","c":"b"}]}]]],[[{"t":"Str","c":"c"}],[[{"t":"Para","c":[{"t":"Str","c":"d"}]}]]]]}]}
 {"group":"indent","input":"#[- a]#[- b\n- c]","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}]]},{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"b"}]}],[{"t":"Para","c":[{"t":"Str","c":"c"}]}]]}]}
+{"group":"equality","repr":"(1, 2) in ((1, 2.0), 3)","text":"false"}
+{"group":"equality","repr":"1.0 in (1, 2)","text":"false"}

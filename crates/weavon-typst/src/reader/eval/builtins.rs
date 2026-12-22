@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use weavon_ast::SortCold as _;
 
+use super::super::Result;
 use super::values::calc;
 use super::{Dictionary, EvalResult, Evaluator, Scope, Selector, Value};
 
@@ -29,6 +30,9 @@ impl<'a> Evaluator<'a, '_> {
                 _ => order.is_ge(),
             }));
         }
+        if weavon_ast::is_name!(op, "==" | "!=") {
+            return Ok(Value::Bool(self.same(&a, &b, false, pos)? == (op == "==")));
+        }
         if op != "join"
             && let (Some((a, lhs, left_float)), Some((b, rhs, right_float))) =
                 (a.numeric(), b.numeric())
@@ -54,8 +58,6 @@ impl<'a> Evaluator<'a, '_> {
                 }
                 "/" if unit.is_empty() && (a / b).fract() != 0. => Value::Float(a / b),
                 "/" => number(a / b),
-                "==" => Value::Bool(a == b),
-                "!=" => Value::Bool(a != b),
                 _ => Value::None,
             });
         }
@@ -106,10 +108,6 @@ impl<'a> Evaluator<'a, '_> {
                 self.spend(items.len().max(1).saturating_mul(n).saturating_mul(32), pos)?;
                 Value::array((0..n).flat_map(|_| items.iter().cloned()).collect())
             }
-            ("==" | "!=", a, b) => {
-                let same = a.is_none() == b.is_none() && self.key(&a, pos)? == self.key(&b, pos)?;
-                Value::Bool(same == (op == "=="))
-            }
             (op, a, b @ (Value::Array(_) | Value::Text(_)))
                 if op == "in" || op.starts_with("not") =>
             {
@@ -123,17 +121,74 @@ impl<'a> Evaluator<'a, '_> {
         })
     }
 
-    /// The text that `==` compares. A type is equal to its name.
-    fn key(&mut self, value: &Value<'a>, pos: usize) -> EvalResult<'a, String> {
-        Ok(match value {
-            Value::Builtin(name) if name == "str" => "string".into(),
-            Value::Builtin(name) if name == "bool" => "boolean".into(),
-            Value::Text(text) => {
-                self.work(text.len() / 64, pos)?;
-                text.to_string()
+    /// Tells whether two values are equal. A type is equal to its name, but no
+    /// other values of two types are equal. With `exact`, an integer is not
+    /// equal to a float or a ratio.
+    fn same(&mut self, a: &Value<'a>, b: &Value<'a>, exact: bool, pos: usize) -> Result<bool> {
+        self.work(1 + a.weight() / 64, pos)?;
+        if let (Some(a), Some(b)) = (a.numeric(), b.numeric()) {
+            let ratio = |(number, unit, _)| match unit {
+                "%" => (number / 100., ""),
+                unit => (number, unit),
+            };
+            return Ok(if exact { a == b } else { ratio(a) == ratio(b) });
+        }
+        Ok(match (a, b) {
+            (Value::None, Value::None) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Builtin(a), Value::Builtin(b)) => a == b,
+            (Value::Text(text), Value::Builtin(name))
+            | (Value::Builtin(name), Value::Text(text)) => weavon_ast::match_name! { &**name,
+                "str" => **text == *"string",
+                "bool" => **text == *"boolean",
+                "int" | "float" | "array" | "dictionary" | "content" | "length" | "label" => {
+                    **text == **name
+                },
+                _ => false,
+            },
+            (Value::Content(a), Value::Content(b)) => a.as_slice() == b.as_slice(),
+            (Value::Array(a), Value::Array(b)) => self.all_same(a, b, exact, pos)?,
+            (Value::Dict(a), Value::Dict(b)) => self.fields_same(a, b, exact, pos)?,
+            (Value::Element(a), Value::Element(b)) => {
+                a.name == b.name
+                    && self.all_same(&a.pos, &b.pos, exact, pos)?
+                    && self.fields_same(&a.named, &b.named, exact, pos)?
             }
-            value => self.text(value, pos)?,
+            _ => false,
         })
+    }
+
+    fn all_same(
+        &mut self,
+        a: &[Value<'a>],
+        b: &[Value<'a>],
+        exact: bool,
+        pos: usize,
+    ) -> Result<bool> {
+        for (a, b) in a.iter().zip(b) {
+            if !self.same(a, b, exact, pos)? {
+                return Ok(false);
+            }
+        }
+        Ok(a.len() == b.len())
+    }
+
+    fn fields_same(
+        &mut self,
+        a: &Scope<'a>,
+        b: &Scope<'a>,
+        exact: bool,
+        pos: usize,
+    ) -> Result<bool> {
+        self.work(a.len().saturating_mul(b.len()) / 16, pos)?;
+        for (key, value) in a {
+            match b.get(key) {
+                Some(other) if self.same(value, other, exact, pos)? => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(a.len() == b.len())
     }
 
     pub(super) fn unknown<T>(&self, kind: &str, name: &str, pos: usize) -> EvalResult<'a, T> {
@@ -316,9 +371,8 @@ impl<'a> Evaluator<'a, '_> {
                 result.extend_from_slice(items.get(range).unwrap_or_default());
             },
             "contains" => {
-                let key = self.key(first, pos)?;
                 for item in items {
-                    if self.key(item, pos)? == key {
+                    if self.same(item, first, true, pos)? {
                         return Ok(Value::Bool(true));
                     }
                 }
