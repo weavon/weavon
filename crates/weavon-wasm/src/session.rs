@@ -216,7 +216,7 @@ impl Session {
 
     /// Makes the context of the operation. `files` are the virtual files that
     /// the conversion can read.
-    pub(crate) fn context(
+    pub fn context(
         &mut self,
         mode: CompatMode,
         source_date_epoch: Option<i64>,

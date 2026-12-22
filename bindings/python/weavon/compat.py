@@ -10,10 +10,11 @@ program and no subprocess.
     pypandoc.convert_file("notes.md", "docx", outputfile="notes.docx")
 
 The functions write output that matches Pandoc 3.14. A PDF comes from the
-built-in PDF engine, so it needs no TeX. ``extra_args`` supports the in-process
-options in ``SUPPORTED_EXTRA_ARGS`` (including ``-s`` / ``--standalone``,
-``--toc``, ``--reference-doc=FILE``, and HTML math flags). CLI-only options raise ``CompatError``, which
-is a ``RuntimeError``, like the conversion errors of pypandoc.
+built-in PDF engine, so it needs no TeX. ``extra_args`` takes the options in
+``SUPPORTED_EXTRA_ARGS``. An option that is not in this list raises
+``CompatError``, which is a ``RuntimeError``, like the conversion errors of
+pypandoc. ``filters`` takes Lua filters and Python functions that change a
+``weavon.Document``. It does not run filter programs.
 """
 
 from __future__ import annotations
@@ -22,13 +23,14 @@ import base64
 import mimetypes
 import os
 import re
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple, Union
 from urllib.parse import unquote, urlparse
 
-from ._errors import WeavonError, WeavonLibraryNotFoundError
+from ._errors import CompatError, WeavonError, WeavonLibraryNotFoundError
 from ._ffi import CompatMode, default_client
+from ._pandoc_args import MAX_FILE_BYTES, SUPPORTED_EXTRA_ARGS, PandocArgs
+from ._request import _native_mod
 from .ast import Document, Inline, Target, walk
 
 __all__ = [
@@ -45,23 +47,8 @@ __all__ = [
 PANDOC_VERSION = "3.14"
 """The Pandoc version whose output the functions match."""
 
-SUPPORTED_EXTRA_ARGS = (
-    "-s",
-    "--standalone",
-    "--toc",
-    "--table-of-contents",
-    "--mathml",
-    "--mathjax",
-    "--katex",
-    "--math-svg",
-    "--pdf-engine=embedded",
-    "--reference-doc=FILE",
-)
-"""The options that ``extra_args`` accepts."""
-
 _BINARY_OUTPUTS = frozenset({"docx", "odt", "epub", "epub2", "epub3", "pptx", "pdf", "chunkedhtml"})
 _BINARY_INPUTS = frozenset({"docx", "odt", "epub", "pptx", "xlsx"})
-_MAX_IMAGE_BYTES = 64 * 1024 * 1024
 _IMAGE_MIME_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -154,18 +141,6 @@ def _input_format(path: Path) -> str:
     return _EXTENSION_FORMATS.get(suffix, "markdown")
 
 
-class CompatError(WeavonError, RuntimeError):
-    """An error of ``weavon.compat``. It is a ``RuntimeError``, like the errors of pypandoc."""
-
-
-@dataclass(frozen=True)
-class _CompatOptions:
-    standalone: bool = False
-    toc: bool = False
-    math: Optional[str] = None
-    reference_doc: Optional[str] = None
-
-
 def get_pandoc_version() -> str:
     """Returns the Pandoc version whose output Weavon matches, for example ``"3.14"``."""
     return PANDOC_VERSION
@@ -173,19 +148,11 @@ def get_pandoc_version() -> str:
 
 def get_pandoc_formats() -> Tuple[List[str], List[str]]:
     """Returns ``(input_formats, output_formats)`` supported in Pandoc 3.14 compatibility mode."""
-    from . import _native_mod
+    from . import formats
 
     try:
-        if _native_mod is not None and hasattr(_native_mod, "list_input_formats"):
-            return (
-                list(_native_mod.list_input_formats("pandoc-3.14")),
-                list(_native_mod.list_output_formats("pandoc-3.14")),
-            )
-        client = default_client()
-        return (
-            client.input_formats(CompatMode.PANDOC_3_14),
-            client.output_formats(CompatMode.PANDOC_3_14),
-        )
+        names = formats("pandoc-3.14")
+        return names["input"], names["output"]
     except WeavonLibraryNotFoundError:
         raise
     except WeavonError as error:
@@ -194,8 +161,6 @@ def get_pandoc_formats() -> Tuple[List[str], List[str]]:
 
 def get_pandoc_path() -> str:
     """Returns the path to the loaded in-process Weavon library."""
-    from . import _native_mod
-
     if _native_mod is not None:
         native_file = getattr(_native_mod, "__file__", None)
         if native_file:
@@ -219,78 +184,6 @@ def _base_format(name: str) -> str:
         if char in "+-" and index > 0:
             return name[:index]
     return name
-
-
-def _parse_options(extra_args: Sequence[str], filters: Optional[Iterable[str]]) -> _CompatOptions:
-    if filters:
-        raise CompatError(
-            "weavon.compat does not run filter programs. Use the AST functions of weavon, "
-            "for example weavon.parse and weavon.render, to change the document in Python."
-        )
-    if isinstance(extra_args, (str, bytes)) or not all(isinstance(arg, str) for arg in extra_args):
-        raise CompatError("extra_args must be a list of strings, for example ['--standalone'].")
-    standalone = False
-    toc = False
-    math: Optional[str] = None
-    reference_doc: Optional[str] = None
-    args = list(extra_args)
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg in ("-s", "--standalone"):
-            standalone = True
-        elif arg in ("--toc", "--table-of-contents"):
-            toc = True
-        elif arg == "--mathml":
-            math = "mathml"
-        elif arg == "--mathjax":
-            math = "mathjax"
-        elif arg == "--katex":
-            math = "katex"
-        elif arg == "--math-svg":
-            math = "svg"
-        elif arg == "--reference-doc" or arg.startswith("--reference-doc="):
-            if arg == "--reference-doc":
-                index += 1
-                reference_doc = args[index] if index < len(args) else ""
-            else:
-                reference_doc = arg.split("=", 1)[1]
-            if not reference_doc:
-                raise CompatError("--reference-doc requires a file name.")
-        elif arg == "--pdf-engine" or arg.startswith("--pdf-engine="):
-            if arg == "--pdf-engine":
-                index += 1
-                engine = args[index] if index < len(args) else ""
-            else:
-                engine = arg.split("=", 1)[1]
-            if engine != "embedded":
-                raise CompatError(
-                    f"weavon.compat writes PDF with the built-in engine, not with {engine or 'no engine'}. "
-                    "Use --pdf-engine=embedded or leave the option out."
-                )
-        else:
-            raise CompatError(
-                f"weavon.compat does not support the option {arg}. It supports "
-                + ", ".join(SUPPORTED_EXTRA_ARGS)
-                + ". Run the weavon program for the other Pandoc options."
-            )
-        index += 1
-    return _CompatOptions(standalone=standalone, toc=toc, math=math, reference_doc=reference_doc)
-
-
-def _read_reference_doc(name: str) -> bytes:
-    limit = 64 * 1024 * 1024
-    path = Path(name)
-    try:
-        if not path.is_file():
-            raise CompatError(f"--reference-doc requires a regular file. Check {name!r}.")
-        with path.open("rb") as stream:
-            data = stream.read(limit + 1)
-    except (OSError, ValueError) as error:
-        raise CompatError(f"Cannot read --reference-doc file {name!r}. {error}") from error
-    if len(data) > limit:
-        raise CompatError(f"The --reference-doc file exceeds {limit} bytes.")
-    return data
 
 
 def _resolve_local_image(url: str, search_dirs: Sequence[Path]) -> Optional[Path]:
@@ -342,7 +235,7 @@ def _resolve_local_image(url: str, search_dirs: Sequence[Path]) -> Optional[Path
 
 def _image_to_data_uri(path: Path) -> Optional[str]:
     try:
-        if path.stat().st_size > _MAX_IMAGE_BYTES:
+        if path.stat().st_size > MAX_FILE_BYTES:
             return None
         raw = path.read_bytes()
     except OSError:
@@ -394,55 +287,66 @@ def _inline_local_images(
     return updated.to_json().encode("utf-8")
 
 
+def _local_file_reader(search_dirs: Sequence[Path]) -> Callable[[str], Optional[bytes]]:
+    """Gives the regular files under ``search_dirs`` that a document names."""
+
+    def read_file(name: str) -> Optional[bytes]:
+        path = _resolve_local_image(name, search_dirs)
+        if path is None or path.stat().st_size > MAX_FILE_BYTES:
+            return None
+        return path.read_bytes()
+
+    return read_file
+
+
 def _convert(
     source: Union[str, bytes],
     to: str,
     format: Optional[str],
     outputfile: Optional[PathArg],
-    options: _CompatOptions,
+    extra_args: Sequence[str],
+    filters: Union[str, Iterable[Any], None],
     search_dirs: Sequence[Path] = (),
 ) -> str:
+    from . import convert_bytes
+
     if not isinstance(to, str) or not to:
         raise CompatError("to must be the name of an output format, for example 'html'.")
     to = _normalize(to)
     format = _normalize(format) if format else None
+    args = PandocArgs(extra_args, filters, to)
+    options = args.options
     base_to = _base_format(to)
     binary = base_to in _BINARY_OUTPUTS
     if binary and outputfile is None:
         raise CompatError(f"Output to {to} only works with an outputfile, because {to} is a binary format.")
+    if base_to not in ("docx", "odt", "pptx"):
+        options.pop("reference_doc", None)
     # PDF and SVG math are native Weavon features; all other conversions match Pandoc 3.14.
-    mode = CompatMode.NATIVE if (base_to == "pdf" or options.math == "svg") else CompatMode.PANDOC_3_14
+    native = base_to == "pdf" or options.get("math") == "svg"
+    options["mode"] = CompatMode.NATIVE if native else CompatMode.PANDOC_3_14
+    folders = [*search_dirs, *args.folders]
     try:
-        from . import convert_bytes as _pkg_convert_bytes
-
-        effective_source: Union[str, bytes] = source
-        effective_format = format
-        if search_dirs and binary and (format is None or _base_format(format) not in _BINARY_INPUTS):
-            inlined = _inline_local_images(source, format, mode, options.standalone, search_dirs)
+        if folders and _native_mod is not None:
+            options.update(read_file=_local_file_reader(folders), enable_include=False)
+        elif folders and binary and (format is None or _base_format(format) not in _BINARY_INPUTS):
+            inlined = _inline_local_images(source, format, options["mode"], options.get("standalone", False), folders)
             if inlined is not None:
-                effective_source = inlined
-                effective_format = "json"
-        kwargs = {
-            "mode": mode,
-            "standalone": options.standalone,
-            "toc": options.toc,
-        }
-        if options.math is not None:
-            kwargs["math"] = options.math
-        if options.reference_doc is not None and base_to in ("docx", "odt", "pptx"):
-            kwargs["reference_doc"] = _read_reference_doc(options.reference_doc)
-        data = _pkg_convert_bytes(effective_source, to, effective_format, **kwargs)
+                source, format = inlined, "json"
+        data = convert_bytes(source, to, format, **options)
     except WeavonLibraryNotFoundError:
         raise
     except WeavonError as error:
         raise CompatError(str(error), error.status) from error
     if not binary:
-        # The pandoc program ends each text output with a newline, so pypandoc returns one.
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             raise CompatError(f"The {to} output is binary. Give an outputfile.") from None
-        data = (text if text.endswith("\n") else text + "\n").encode("utf-8")
+        # The pandoc program ends each text output with a newline, so pypandoc returns one.
+        # A template of the caller controls its own last line.
+        if not text.endswith("\n") and "template" not in options:
+            data += b"\n"
     if outputfile is not None:
         Path(outputfile).write_bytes(data)
         return ""
@@ -456,7 +360,7 @@ def convert_text(
     extra_args: Sequence[str] = (),
     encoding: str = "utf-8",
     outputfile: Optional[PathArg] = None,
-    filters: Optional[Iterable[str]] = None,
+    filters: Union[str, Iterable[Any], None] = None,
 ) -> str:
     """Converts ``source`` and returns the output text, like ``pypandoc.convert_text``.
 
@@ -465,10 +369,9 @@ def convert_text(
     file and returns ``""``. A binary output format, for example ``docx`` or
     ``pdf``, needs an ``outputfile``.
     """
-    options = _parse_options(extra_args, filters)
     if isinstance(source, (bytes, bytearray)) and encoding.lower().replace("_", "-") not in ("utf-8", "utf8"):
         source = bytes(source).decode(encoding)
-    return _convert(source, to, format, outputfile, options)
+    return _convert(source, to, format, outputfile, extra_args, filters)
 
 
 def _read_inputs(paths: List[Path], format: str, encoding: str) -> Union[str, bytes]:
@@ -491,7 +394,7 @@ def convert_file(
     extra_args: Sequence[str] = (),
     encoding: str = "utf-8",
     outputfile: Optional[PathArg] = None,
-    filters: Optional[Iterable[str]] = None,
+    filters: Union[str, Iterable[Any], None] = None,
 ) -> str:
     """Converts a file, or a list of files, like ``pypandoc.convert_file``.
 
@@ -502,7 +405,6 @@ def convert_file(
     the input file directories when writing DOCX, PDF, or other packaged
     outputs.
     """
-    options = _parse_options(extra_args, filters)
     items = [source_file] if isinstance(source_file, (str, os.PathLike)) else list(source_file)
     if not items:
         raise CompatError("source_file must name at least one file.")
@@ -523,4 +425,4 @@ def convert_file(
             continue
         if parent not in search_dirs:
             search_dirs.append(parent)
-    return _convert(_read_inputs(paths, format, encoding), to, format, outputfile, options, search_dirs)
+    return _convert(_read_inputs(paths, format, encoding), to, format, outputfile, extra_args, filters, search_dirs)

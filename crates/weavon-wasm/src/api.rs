@@ -122,6 +122,20 @@ impl WasmOutput {
     pub fn is_ok(&self) -> bool {
         self.code == CODE_OK
     }
+
+    /// Returns the message of a failed result.
+    pub fn message(&self) -> String {
+        serde_json::from_slice::<serde_json::Value>(&self.data)
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| String::from_utf8_lossy(&self.data).into_owned())
+    }
+}
+
+impl From<Error> for WasmOutput {
+    fn from(error: Error) -> Self {
+        Failure::from(error).into()
+    }
 }
 
 /// Why an operation failed.
@@ -145,6 +159,18 @@ impl From<Error> for Failure {
             Error::Cancelled => Failure::Cancelled,
             Error::Timeout => Failure::Timeout,
             _ => Failure::Convert(error.to_string()),
+        }
+    }
+}
+
+impl From<Failure> for WasmOutput {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::InvalidArg(message) => WasmOutput::error(CODE_INVALID_ARG, &message),
+            Failure::Utf8(message) => WasmOutput::error(CODE_UTF8, &message),
+            Failure::Convert(message) => WasmOutput::error(CODE_CONVERT, &message),
+            Failure::Cancelled => WasmOutput::cancelled(),
+            Failure::Timeout => WasmOutput::timeout(),
         }
     }
 }
@@ -185,11 +211,7 @@ fn finish(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
             &format!("the output is larger than the limit of {max_bytes} bytes."),
         ),
         Ok(bytes) => WasmOutput::ok(bytes),
-        Err(Failure::InvalidArg(message)) => WasmOutput::error(CODE_INVALID_ARG, &message),
-        Err(Failure::Utf8(message)) => WasmOutput::error(CODE_UTF8, &message),
-        Err(Failure::Convert(message)) => WasmOutput::error(CODE_CONVERT, &message),
-        Err(Failure::Cancelled) => WasmOutput::cancelled(),
-        Err(Failure::Timeout) => WasmOutput::timeout(),
+        Err(failure) => failure.into(),
     }
 }
 
@@ -283,15 +305,17 @@ impl Operation {
 /// Runs an operation on the bytes of a request with the callbacks and the
 /// limits of `session`. A panic gives [`CODE_PANIC`].
 pub fn run(operation: Operation, request: &[u8], session: Session) -> WasmOutput {
-    catch_unwind(AssertUnwindSafe(|| {
-        run_operation(operation, request, session)
-    }))
-    .unwrap_or_else(|payload| {
+    catch_panic(|| Ok(run_operation(operation, request, session))).unwrap_or_else(|error| error)
+}
+
+/// Runs `work` and returns a panic in it as an error with [`CODE_PANIC`].
+pub fn catch_panic<T>(work: impl FnOnce() -> Result<T, WasmOutput>) -> Result<T, WasmOutput> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
         let detail = panic_detail(payload.as_ref());
-        WasmOutput::error(
+        Err(WasmOutput::error(
             CODE_PANIC,
             &format!("Weavon stopped on an internal error: {detail}"),
-        )
+        ))
     })
 }
 

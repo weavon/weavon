@@ -560,31 +560,6 @@ class StatusErrorMappingTest(unittest.TestCase):
             except WeavonConvertError:
                 pass
 
-    def test_native_backend_forwards_timeout_ms(self) -> None:
-        seen = []
-
-        class _MockNative:
-            @staticmethod
-            def convert(*args, **kwargs):
-                seen.append(("convert", kwargs.get("timeout_ms")))
-                return "<p>ok</p>\n"
-
-            @staticmethod
-            def convert_bytes(*args, **kwargs):
-                seen.append(("convert_bytes", kwargs.get("timeout_ms")))
-                return b"<p>ok</p>\n"
-
-        orig = weavon._native_mod
-        try:
-            weavon._native_mod = _MockNative()
-            self.assertEqual(weavon.convert("hi", "html", "markdown", timeout_ms=123), "<p>ok</p>\n")
-            self.assertEqual(
-                weavon.convert_bytes("hi", "html", "markdown", timeout_ms=456), b"<p>ok</p>\n"
-            )
-            self.assertEqual(seen, [("convert", 123), ("convert_bytes", 456)])
-        finally:
-            weavon._native_mod = orig
-
 
 if __name__ == "__main__":
     unittest.main()

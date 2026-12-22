@@ -457,12 +457,6 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
-      "path": "bindings/python/weavon/__init__.py",
-      "text": "if compat_arg in (\"pandoc\", \"pandoc-3.14\", \"pandoc-3.13\"):",
-      "class": "not-a-fact",
-      "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
-    },
-    {
       "path": "bindings/python/weavon/_ffi.py",
       "text": "# copy uses ``len``, so binary output with 0 bytes stays whole.",
       "class": "not-a-fact",
