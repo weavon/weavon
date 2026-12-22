@@ -84,7 +84,7 @@ class AppleLinker(unittest.TestCase):
             bad = subprocess.CompletedProcess([], 1)
             good = subprocess.CompletedProcess([], 0)
             with mock.patch.object(subprocess, "run", side_effect=[bad, good]) as run:
-                flags = dist_build.apple_link_flags(ld, [sdk])
+                flags = dist_build.apple_link_flags("aarch64-apple-darwin", ld, [sdk])
             self.assertEqual(flags, (
                 f"-Clink-arg=-fuse-ld={ld}", "-Clink-arg=-Wl,--icf=all,-fixup_chains",
                 "-Clink-arg=-isysroot", f"-Clink-arg={sdk}",
@@ -92,25 +92,42 @@ class AppleLinker(unittest.TestCase):
             self.assertNotIn("-isysroot", run.call_args_list[0].args[0])
             self.assertIn(str(sdk), run.call_args_list[1].args[0])
             with mock.patch.object(subprocess, "run", return_value=good):
-                self.assertEqual(dist_build.apple_link_flags(ld, [sdk]), flags[:2])
+                self.assertEqual(dist_build.apple_link_flags("aarch64-apple-darwin", ld, [sdk]), flags[:2])
             with mock.patch.object(subprocess, "run", return_value=bad):
-                self.assertEqual(dist_build.apple_link_flags(ld, []), ())
+                self.assertEqual(dist_build.apple_link_flags("aarch64-apple-darwin", ld, []), ())
 
-    def test_apple_link_flags_apply_only_to_apple_silicon(self) -> None:
-        target = "aarch64-apple-darwin"
+    def test_the_linker_probe_uses_the_architecture_and_macos_version_of_the_target(self) -> None:
+        good = subprocess.CompletedProcess([], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            ld = Path(tmp) / "ld64.lld"
+            ld.touch()
+            for target, arch, minimum in (
+                ("aarch64-apple-darwin", "arm64", "12.0"),
+                ("x86_64-apple-darwin", "x86_64", "13.0"),
+            ):
+                with self.subTest(target=target), mock.patch.object(subprocess, "run", return_value=good) as run:
+                    dist_build.apple_link_flags(target, ld, [])
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[command.index("-arch") + 1], arch)
+                    self.assertIn(f"-mmacosx-version-min={minimum}", command)
+
+    def test_apple_link_flags_apply_only_to_macos(self) -> None:
         with (
             mock.patch.object(sys, "platform", "darwin"),
             mock.patch.object(shutil, "which", return_value="/usr/bin/cc"),
-            mock.patch.object(dist_build, "host_triple", return_value=target),
+            mock.patch.object(dist_build, "host_triple", return_value="aarch64-apple-darwin"),
             mock.patch.object(dist_build, "bundled_linkers", return_value=Path("/rust/bin")),
             mock.patch.object(dist_build, "apple_link_flags", return_value=("fold",)) as link,
             mock.patch.dict(os.environ, SDKROOT="/selected/sdk"),
         ):
-            self.assertIn("fold", dist_build.rustflags(target))
-            self.assertNotIn("fold", dist_build.rustflags(target, without="apple-silicon-icf"))
-            for other in ("x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+            for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+                with self.subTest(target=target):
+                    self.assertIn("fold", dist_build.rustflags(target))
+                    link.assert_called_once_with(target, Path("/rust/bin/ld64.lld"), [])
+                    self.assertNotIn("fold", dist_build.rustflags(target, without="apple-icf"))
+                    link.reset_mock()
+            for other in ("aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
                 self.assertNotIn("fold", dist_build.rustflags(other))
-            link.assert_called_once_with(Path("/rust/bin/ld64.lld"), [])
 
 
 class PublishedBuildFlags(unittest.TestCase):
@@ -202,6 +219,15 @@ class PublishedBuildFlags(unittest.TestCase):
                        "x86_64-pc-windows-msvc"):
             with self.subTest(target=target):
                 self.assertNotIn(flag, measured_flags(target))
+
+    def test_block_layout_only_on_measured_targets(self) -> None:
+        flag = "-Cllvm-args=-apply-ext-tsp-for-size"
+        measured = {"aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"}
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertEqual(flag in measured_flags(target), target in measured)
+                self.assertNotIn(flag, dist_build.rustflags(target, without="block-layout"))
 
     def test_apple_silicon_keeps_two_inline_stores_per_copy(self) -> None:
         target = "aarch64-apple-darwin"
