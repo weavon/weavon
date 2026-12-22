@@ -179,7 +179,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for tok in self.pending.at_mut(..rest) {
                 tok.depth = depth as u16;
             }
-            self.profile_valid = 0;
+            self.truncate_pending_tables(0);
             let start = self.raw_position();
             let stop = else_at.unwrap_or(fi_at);
             if start < stop {
@@ -419,9 +419,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 count > 0
             });
         }
-        let keep = p.profile_valid.min(p.pending.len());
-        p.fi_profile.truncate(keep);
-        for index in keep..p.pending.len() {
+        for index in p.fi_profile.len()..p.pending.len() {
             let entry = match index
                 .checked_sub(1)
                 .and_then(|below| Some((p.fi_profile.get(below)?, p.pending.get(below)?)))
@@ -434,7 +432,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             p.fi_profile.push(entry);
         }
-        p.profile_valid = p.pending.len();
         let Some(top) = self.pending.len().checked_sub(1) else {
             return false;
         };

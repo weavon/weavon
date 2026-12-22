@@ -71,7 +71,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for _ in 0..gap {
                 self.take_raw(consumed);
             }
-            self.take_option(|tok| consumed.push(tok));
+            self.take_option(&mut |tok| consumed.push(tok));
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
         }
         self.consume_raw_dimension(Some(consumed));

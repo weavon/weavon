@@ -183,13 +183,19 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
+    pub fn truncate_pending_tables(&mut self, len: usize) {
+        self.fi_profile.truncate(len);
+        self.pending_option_ends.get_mut().truncate(len);
+    }
+
+    #[inline]
     pub fn bump(&mut self) -> Option<Tok> {
         if self.finished {
             return None;
         }
         let tok = match self.pending.pop() {
             Some(tok) => {
-                self.profile_valid = self.profile_valid.min(self.pending.len());
+                self.truncate_pending_tables(self.pending.len());
                 self.last_origin = self.pending_origins.last().map(|&(_, pos)| pos);
                 while self
                     .pending_origins
@@ -230,7 +236,6 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[cold]
     #[inline(never)]
     fn expand_text_run_tail(&mut self, tok: Tok) -> Tok {
-        let floor = self.pending.len();
         let bytes = tok.text(self.input, &self.pool).as_bytes();
         let mut end = bytes.len();
         let mut i = end;
@@ -247,7 +252,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                 end = i;
             }
         }
-        self.profile_valid = self.profile_valid.min(floor);
         Tok::from_raw(KindTag::Letters, 0, tok.span.slice(0, end))
     }
 
@@ -328,6 +332,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.group_ends = std::cell::OnceCell::new();
         self.group_depths = std::cell::OnceCell::new();
         self.option_ends = std::cell::OnceCell::new();
+        self.truncate_pending_tables(0);
         self.next_block_tokens = std::cell::OnceCell::new();
         self.closed_begins = std::cell::OnceCell::new();
         self.conditionals = std::cell::OnceCell::new();
@@ -525,7 +530,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_last_origin = parser.last_origin.take();
             let saved_expansion_call = parser.expansion_call.take();
             let saved_profile = std::mem::take(&mut parser.fi_profile);
-            let saved_valid = std::mem::replace(&mut parser.profile_valid, 0);
             let saved_finished = std::mem::replace(&mut parser.finished, false);
             let saved_conditionals = std::mem::take(&mut parser.conditionals);
             let saved_skips = std::mem::take(&mut parser.skips);
@@ -534,6 +538,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
             let saved_option_ends = std::mem::take(&mut parser.option_ends);
+            let saved_pending_ends = std::mem::take(&mut parser.pending_option_ends);
             let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
             let saved_failed = parser.failed_arguments.take();
             let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
@@ -547,6 +552,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.group_ends = saved_groups;
             parser.group_depths = saved_depths;
             parser.option_ends = saved_option_ends;
+            parser.pending_option_ends = saved_pending_ends;
             parser.next_block_tokens = saved_block_tokens;
             parser.failed_arguments = saved_failed;
             parser.failed_delimiters = saved_delimiters;
@@ -558,7 +564,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.last_origin = saved_last_origin;
             parser.expansion_call = saved_expansion_call;
             parser.fi_profile = saved_profile;
-            parser.profile_valid = saved_valid;
             parser.finished = saved_finished;
             result
         })

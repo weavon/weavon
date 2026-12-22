@@ -1,21 +1,12 @@
 //! The `[...]` options of commands: where an option ends, its tokens and
 //! its inlines.
 
+use std::num::NonZeroU32;
+
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
 impl<'a, 'c> Parser<'a, 'c> {
-    /// Skips the spaces, comments and line ends before a `[`: Pandoc
-    /// reads an optional argument after them. Consumes nothing when no `[`
-    /// follows.
-    fn skip_to_bracket(&mut self) {
-        if let Some((skip, _)) = self.bracket_gap() {
-            for _ in 0..skip {
-                self.bump();
-            }
-        }
-    }
-
     /// The number of tokens before the `[` of an optional argument, and
     /// true when a line end is among them.
     pub fn bracket_gap(&self) -> Option<(usize, bool)> {
@@ -62,69 +53,65 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Consumes a `[...]` optional argument without allocating a `Vec<Tok>`.
     pub fn skip_bracket_tokens(&mut self) -> bool {
-        self.take_option(|_| {}).is_some()
+        self.take_option(&mut |_| {})
     }
 
     /// The tokens of a `[...]` argument without its brackets.
     pub fn bracket_tokens(&mut self) -> Option<Vec<Tok>> {
-        let inner_brackets = self.open_option(&mut |_| {})?;
+        let (_, inner_brackets) = self.open_option()?;
         let mut tokens = Vec::new();
         self.option_text(inner_brackets, &mut |tok| tokens.push(tok));
-        if inner_brackets.is_some() {
-            self.bump();
-        }
+        self.bump();
         Some(tokens)
     }
 
-    /// Consumes the spaces and the `[...]` option that come next, gives each
-    /// token of the option, with its brackets, to `keep`, and tells if a `]`
-    /// ends it. As Pandoc reads the option of a known command, an option that
-    /// no `]` ends takes the rest of the input. `None` when no `[` comes next.
-    pub fn take_option(&mut self, mut keep: impl FnMut(Tok)) -> Option<bool> {
-        let inner_brackets = self.open_option(&mut keep)?;
-        self.option_text(inner_brackets, &mut keep);
-        let closed = inner_brackets.is_some();
-        if closed && let Some(close) = self.bump() {
+    pub fn take_option(&mut self, keep: &mut dyn FnMut(Tok)) -> bool {
+        let Some((open, inner_brackets)) = self.open_option() else {
+            return false;
+        };
+        keep(open);
+        self.option_text(inner_brackets, keep);
+        if let Some(close) = self.bump() {
             keep(close);
         }
-        Some(closed)
+        true
     }
 
-    /// Consumes the spaces and the `[` of the option that comes next, and
-    /// gives the `[` to `keep`. The inner value is the number of `]` in the
-    /// text of the option, or `None` when no `]` ends the option. `None`
-    /// when no `[` comes next.
-    fn open_option(&mut self, keep: &mut impl FnMut(Tok)) -> Option<Option<usize>> {
+    /// True for a `[` that a `]` ends, false for a `[` that no `]` ends, and
+    /// `None` when no `[` comes next. Pandoc reads a `[` that no `]` ends as
+    /// text.
+    pub fn option_is_closed(&self) -> Option<bool> {
         let (gap, _) = self.bracket_gap()?;
-        let inner_brackets = self.option_end_ahead(gap).map(|end| {
-            self.scan()
-                .skip(gap + 1)
-                .take(end)
-                .filter(|tok| tok.kind() == Kind::Other(']'))
-                .count()
-        });
+        Some(self.option_end_ahead(gap).is_some())
+    }
+
+    fn open_option(&mut self) -> Option<(Tok, usize)> {
+        let (gap, _) = self.bracket_gap()?;
+        let end = self.option_end_ahead(gap)?;
+        let inner_brackets = self
+            .scan()
+            .skip(gap + 1)
+            .take(end)
+            .filter(|tok| tok.kind() == Kind::Other(']'))
+            .count();
         for _ in 0..gap {
             self.bump();
         }
-        if let Some(open) = self.bump() {
-            keep(open);
-        }
-        Some(inner_brackets)
+        Some((self.bump()?, inner_brackets))
     }
 
     /// Consumes the text of an option up to the `]` that ends it, and gives
     /// each token to `keep`.
-    fn option_text(&mut self, mut inner_brackets: Option<usize>, keep: &mut impl FnMut(Tok)) {
+    fn option_text(&mut self, mut inner_brackets: usize, keep: &mut dyn FnMut(Tok)) {
         loop {
             if self
                 .peek_raw()
                 .is_some_and(|tok| tok.kind() == Kind::Other(']'))
             {
-                match &mut inner_brackets {
-                    Some(0) => return,
-                    Some(left) => *left -= 1,
-                    None => {}
+                if inner_brackets == 0 {
+                    return;
                 }
+                inner_brackets -= 1;
             }
             let Some(tok) = self.bump() else {
                 return;
@@ -133,25 +120,49 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The `option_end` of the tokens after the `[` that is `offset` tokens
-    /// ahead. The input tokens use a table, so that a run of unclosed
-    /// options is linear. After a macro expansion, the option can end at most
-    /// `MAX_OPTION_TOKENS` tokens past the expansion.
     pub fn option_end_ahead(&self, offset: usize) -> Option<usize> {
-        let tokens = self.scan().skip(offset + 1);
+        self.option_end_of(&self.scan().skip(offset + 1))
+    }
+
+    pub fn option_end_of<'t>(
+        &self,
+        tokens: &(impl Iterator<Item = &'t Tok> + Clone),
+    ) -> Option<usize> {
         if plain_scans() {
-            return option_end(tokens);
+            return option_end(tokens.clone());
         }
-        if !self.pending.is_empty() {
-            return option_end(tokens.take(self.pending.len() + MAX_OPTION_TOKENS));
-        }
-        if let Ok(end) = first_option_end(tokens.take(MAX_OPTION_TOKENS)) {
+        if self.option_ends.get().is_none()
+            && let Ok(end) = first_option_end(tokens.clone().take(MAX_OPTION_TOKENS))
+        {
             return Some(end);
         }
-        let start = self.raw_position() + offset + 1;
-        let ends = self.option_ends.get_or_init(|| option_ends(&self.tokens));
-        let end = *ends.get(start)?;
-        (end != u32::MAX).then(|| end as usize - start)
+        let rest = match tokens.size_hint() {
+            (low, Some(high)) if low == high => low,
+            _ => tokens.clone().count(),
+        };
+        self.far_option_end(rest)
+    }
+
+    fn far_option_end(&self, rest: usize) -> Option<usize> {
+        let input = self.option_ends.get_or_init(|| {
+            let mut ends = vec![OptionEnd::default()];
+            for tok in self.tokens.iter().rev() {
+                ends.push(OptionEnd::new(tok, ends.len(), |at| ends.copy_at(at)));
+            }
+            ends
+        });
+        let rest_of_input = self.tokens.len().saturating_sub(self.raw_position());
+        let input = input.get(..=rest_of_input).unwrap_or_default();
+        let mut pending = self.pending_option_ends.borrow_mut();
+        for tok in self.pending.get(pending.len()..).unwrap_or_default() {
+            self.scanned.set(self.scanned.get() + 1);
+            let end = OptionEnd::new(tok, input.len() + pending.len(), |at| {
+                OptionEnd::find(input, &pending, at)
+            });
+            pending.push(end);
+        }
+        let bracket = OptionEnd::find(input, &pending, rest).bracket_from_end?;
+        Some(rest - bracket.get() as usize)
     }
 
     /// The inlines of a `[...]` option, as Pandoc reads most options. Only
@@ -161,7 +172,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// expanded. The option is not a group, so a definition in it stays
     /// after it.
     pub fn bracket_inlines(&mut self) -> R<Option<Vec<Inline>>> {
-        let Some(inner_brackets) = self.open_option(&mut |_| {}) else {
+        let Some((_, inner_brackets)) = self.open_option() else {
             return Ok(None);
         };
         let tokens = self.unrecorded(|parser| {
@@ -174,9 +185,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             while parser.bump().is_some() {}
             Ok(inlines)
         })?;
-        if inner_brackets.is_some() {
-            self.bump();
-        }
+        self.bump();
         Ok(Some(self.finish_inlines_trimmed(inlines)))
     }
 
@@ -184,14 +193,9 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// as Pandoc reads the short title of a caption and the unit option of
     /// `\SI`.
     pub fn inlines_until_bracket(&mut self, trim: bool) -> R<Option<Vec<Inline>>> {
-        self.skip_to_bracket();
-        if !self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('['))
-        {
+        if self.open_option().is_none() {
             return Ok(None);
         }
-        self.bump();
         let inlines = self.nested(|parser| parser.inlines(Until::Bracket))?;
         if self
             .peek_raw()
@@ -210,7 +214,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 /// The index of the `]` that ends an option whose text starts with
 /// `tokens`, or `None` when no `]` ends it. As in Pandoc, only `{` and `}`
 /// nest in an option, and a `{` that no `}` closes is plain text.
-pub fn option_end<'t>(tokens: impl Iterator<Item = &'t Tok> + Clone) -> Option<usize> {
+fn option_end<'t>(tokens: impl Iterator<Item = &'t Tok> + Clone) -> Option<usize> {
     match first_option_end(tokens.clone()) {
         Ok(end) => return Some(end),
         Err(0) => return None,
@@ -254,33 +258,36 @@ fn first_option_end<'t>(tokens: impl Iterator<Item = &'t Tok>) -> Result<usize, 
     Err(depth)
 }
 
-/// The `option_end` of the text that starts at each token, as an index of
-/// `tokens`, or `u32::MAX` when no `]` ends that option. Two passes.
-fn option_ends(tokens: &[Tok]) -> Vec<u32> {
-    let mut ends = vec![u32::MAX; tokens.len()];
-    let mut open = Vec::new();
-    for (index, tok) in tokens.iter().enumerate() {
+#[derive(Clone, Copy, Default)]
+pub struct OptionEnd {
+    bracket_from_end: Option<NonZeroU32>,
+    brace_from_end: Option<NonZeroU32>,
+}
+
+impl OptionEnd {
+    fn new(tok: &Tok, at: usize, find: impl Fn(usize) -> Self) -> Self {
+        let next = find(at - 1);
+        let at = NonZeroU32::new(at as u32);
         match tok.literal_kind() {
-            Kind::Open => open.push(index),
-            Kind::Close => {
-                if let Some(start) = open.pop() {
-                    *ends.at_mut(start) = index as u32;
-                }
-            }
-            _ => {}
+            Kind::Other(']') => Self {
+                bracket_from_end: at,
+                ..next
+            },
+            Kind::Close => Self {
+                brace_from_end: at,
+                ..next
+            },
+            Kind::Open => next
+                .brace_from_end
+                .map_or(next, |brace| find(brace.get() as usize - 1)),
+            _ => next,
         }
     }
-    for index in (0..tokens.len()).rev() {
-        let close = ends.copy_at(index);
-        let next = match tokens[index].literal_kind() {
-            Kind::Other(']') => {
-                ends[index] = index as u32;
-                continue;
-            }
-            Kind::Open if close != u32::MAX => close as usize + 1,
-            _ => index + 1,
-        };
-        ends[index] = ends.get(next).copied().unwrap_or(u32::MAX);
+
+    fn find(input: &[Self], pending: &[Self], at: usize) -> Self {
+        let entry = at
+            .checked_sub(input.len())
+            .map_or_else(|| input.get(at), |above| pending.get(above));
+        entry.copied().unwrap_or_default()
     }
-    ends
 }

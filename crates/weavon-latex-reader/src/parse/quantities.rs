@@ -154,7 +154,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     .next_if(|tok| tok.kind() == Kind::Other('['))
                     .is_some()
                 {
-                    let Some(end) = option_end(tokens.clone()) else {
+                    let Some(end) = self.option_end_of(&tokens) else {
                         return false;
                     };
                     tokens.nth(end);

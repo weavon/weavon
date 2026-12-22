@@ -531,7 +531,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.pending.clear();
             self.pending_origins.clear();
             self.position = self.tokens.len();
-            self.profile_valid = 0;
+            self.truncate_pending_tables(0);
         }
         let has_tokens = !replacement.is_empty();
         self.push_called(name, depth, replacement, call.map(|(_, origin, _)| origin))?;

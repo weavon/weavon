@@ -483,32 +483,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(Some(inlines?))
     }
 
-    /// True when spaces, at most two `[...]` and a `{` come next. An option
-    /// longer than `MAX_OPTION_TOKENS` ends the command, so that a run of
-    /// unclosed options is linear.
     fn key_group_ahead(&self) -> bool {
-        let mut tokens = self.scan().skip_while(|tok| {
-            matches!(
-                tok.tag(),
-                KindTag::Space | KindTag::Newline | KindTag::Comment
-            )
-        });
+        let mut tokens = self.scan().peekable();
+        skip_option_gap(&mut tokens, usize::MAX);
         for _ in 0..3 {
             match tokens.next().map(|tok| tok.kind()) {
                 Some(Kind::Open) => return true,
                 Some(Kind::Other('[')) => {
-                    let Some(end) = option_end(tokens.clone().take(MAX_OPTION_TOKENS)) else {
+                    let Some(end) = self.option_end_of(&tokens) else {
                         return false;
                     };
                     tokens.nth(end);
-                    let mut rest = tokens.clone().peekable();
-                    while rest
-                        .peek()
-                        .is_some_and(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline))
-                    {
-                        rest.next();
-                        tokens.next();
-                    }
+                    while tokens
+                        .next_if(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline))
+                        .is_some()
+                    {}
                 }
                 _ => return false,
             }

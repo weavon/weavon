@@ -15,7 +15,7 @@ pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
-pub use options::option_end;
+pub use options::OptionEnd;
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
@@ -36,7 +36,6 @@ use crate::tokens::{Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tok
 /// The expansion depth at which Weavon stops a macro as a loop.
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
-/// The longest optional argument of `\cites` that the lookahead accepts.
 pub const MAX_OPTION_TOKENS: usize = 256;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
@@ -540,7 +539,6 @@ pub struct Parser<'a, 'c> {
     /// context collects the messages after it.
     pub group_trials: Vec<Vec<LogMessage>>,
     pub fi_profile: Vec<(i64, i64)>,
-    pub profile_valid: usize,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
     pub group_level: u32,
@@ -594,8 +592,8 @@ pub struct Parser<'a, 'c> {
     pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
-    /// The `option_ends` of the input tokens.
-    pub option_ends: std::cell::OnceCell<Vec<u32>>,
+    pub option_ends: std::cell::OnceCell<Vec<OptionEnd>>,
+    pub pending_option_ends: std::cell::RefCell<Vec<OptionEnd>>,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
     pub failed_arguments: Option<(usize, usize, usize)>,
@@ -674,7 +672,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             overlay_spaces: Text::default(),
             group_trials: Vec::new(),
             fi_profile: Vec::new(),
-            profile_valid: 0,
             macros: Scoped::default(),
             environments: Scoped::default(),
             group_level: 0,
@@ -724,6 +721,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
             option_ends: std::cell::OnceCell::new(),
+            pending_option_ends: std::cell::RefCell::default(),
             next_block_tokens: std::cell::OnceCell::new(),
             failed_arguments: None,
             failed_delimiters: HashMap::new(),

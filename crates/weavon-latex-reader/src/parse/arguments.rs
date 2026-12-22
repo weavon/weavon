@@ -37,11 +37,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         tok.tag() == KindTag::Par && self.tok_text(tok) == "\n"
     }
 
-    fn far_option_end(&self, open: &Tok) -> Option<usize> {
-        let offset = self.scan().position(|tok| std::ptr::eq(tok, open))?;
-        self.option_end_ahead(offset)
-    }
-
     fn check_graphics_option<'t>(&self, tokens: impl Iterator<Item = &'t Tok> + Clone) -> R<()> {
         match graphics_option_misfit(tokens, |tok| self.ends_input(tok)) {
             Some(Misfit::Token(tok)) => {
@@ -136,11 +131,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     .peek()
                     .is_some_and(|tok| tok.kind() == Kind::Other('['))
             {
-                let open = tokens.next();
-                let near = option_end(tokens.take(MAX_OPTION_TOKENS));
-                return if near.is_some()
-                    || open.is_some_and(|open| self.far_option_end(open).is_some())
-                {
+                tokens.next();
+                return if self.option_end_of(&tokens).is_some() {
                     Ok(())
                 } else {
                     self.ends_inside(grammar.in_option)
@@ -157,8 +149,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 if grammar.options == ArgumentOptions::Graphics && self.expansion_call.is_none() {
                     self.check_graphics_option(tokens.clone())?;
                 }
-                let near = option_end(tokens.clone().take(MAX_OPTION_TOKENS));
-                let Some(end) = near.or_else(|| self.far_option_end(open)) else {
+                let Some(end) = self.option_end_of(&tokens) else {
                     return self.ends_inside(grammar.in_option);
                 };
                 tokens.nth(end);

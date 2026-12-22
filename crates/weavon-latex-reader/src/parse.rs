@@ -30,7 +30,7 @@ pub(crate) use weavon_latex_reader_core::parse::{
     Processor, R, RecordMark, Rounds, SectionCounter, SectionUnit, Sectioning, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
     code_inlines_into, is_declaration, is_option_space, is_stream_noop, letter_symbol,
-    match_environments, match_groups, name_in, option_end, parameter_count, plain_scans,
+    match_environments, match_groups, name_in, parameter_count, plain_scans,
     push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
 };
 

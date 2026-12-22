@@ -239,7 +239,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.pending_origins = snapshot.pending_origins;
         self.last_origin = snapshot.last_origin;
         self.expansion_call = None;
-        self.profile_valid = 0;
+        self.truncate_pending_tables(0);
         self.recorders.truncate(snapshot.recorders);
         self.quote_kinds.truncate(snapshot.quote_kinds);
         self.sections = snapshot.sections;
@@ -973,7 +973,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             .next_if(|tok| tok.kind() == Kind::Other('['))
             .is_some()
         {
-            let Some(end) = option_end(tokens.clone()) else {
+            let Some(end) = self.option_end_of(&tokens) else {
                 return false;
             };
             tokens.nth(end);
