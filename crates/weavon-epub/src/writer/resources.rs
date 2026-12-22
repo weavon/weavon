@@ -19,9 +19,35 @@ pub(super) struct Resource {
     pub bytes: Vec<u8>,
 }
 
+impl Resource {
+    /// Tells whether a reading system can fail to show the file. EPUB needs
+    /// another file for it then.
+    pub(super) fn needs_fallback(&self) -> bool {
+        let mime = self.mime.split(';').next().unwrap_or_default().trim();
+        !matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/svg+xml" | "image/webp" | "text/css"
+        ) && !["audio/", "video/", "font/"]
+            .iter()
+            .any(|kind| mime.starts_with(kind))
+    }
+}
+
+/// Returns an empty picture frame for a reading system that cannot show an
+/// image.
+pub(super) fn fallback() -> Resource {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 30\"><path d=\"M1 1h38v28H1zl38 28m0-28L1 29\" fill=\"none\" stroke=\"#777\"/></svg>\n";
+    Resource {
+        id: "fallback".into(),
+        href: "media/fallback.svg".into(),
+        mime: "image/svg+xml".into(),
+        bytes: svg.into(),
+    }
+}
+
 pub(super) struct Resources {
     pub media: Vec<Resource>,
-    mapped: HashMap<String, String>,
+    mapped: HashMap<String, Option<String>>,
     remaining: u64,
     mode: CompatMode,
 }
@@ -36,14 +62,29 @@ impl Resources {
         }
     }
 
+    /// Moves a file into the package and returns the URL of the file for a
+    /// page. A file that the fetch does not find keeps its name after `../`.
     pub(super) fn embed(&mut self, source: &str, context: &mut Context) -> Result<String> {
+        Ok(self
+            .package(source, context)?
+            .unwrap_or_else(|| weavon_data::concat2("../", source)))
+    }
+
+    /// Moves a file into the package and returns the URL of the file.
+    pub(super) fn package(
+        &mut self,
+        source: &str,
+        context: &mut Context,
+    ) -> Result<Option<String>> {
         if let Some(value) = self.mapped.get(source) {
             return Ok(value.clone());
         }
         let url = match fetch(source, context) {
             Ok(fetched) => {
                 self.add_media(source, fetched)?;
-                weavon_data::concat2("../", self.media.last().map_or("", |file| &file.href))
+                self.media
+                    .last()
+                    .map(|file| weavon_data::concat2("../", &file.href))
             }
             Err(error) if matches!(*error.0, Error::ResourceNotFound(_) | Error::Http { .. }) => {
                 context.report(match *error.0 {
@@ -51,7 +92,7 @@ impl Resources {
                     Error::ResourceNotFound(path) => LogMessage::resource_not_found(source, &path),
                     _ => LogMessage::resource_not_found(source, source),
                 });
-                weavon_data::concat2("../", source)
+                None
             }
             Err(error) => return Err(error),
         };
@@ -86,10 +127,17 @@ impl Resources {
                 weavon_data::prefix_u64("media/file", (n) as u64),
             ),
         };
+        // Pandoc names only the types of images, audio, and video.
+        let mime = fetched.mime.filter(|mime| {
+            self.mode.is_native()
+                || ["image/", "audio/", "video/"]
+                    .iter()
+                    .any(|kind| mime.starts_with(kind))
+        });
         self.media.push(Resource {
             id,
             href,
-            mime: fetched.mime.unwrap_or_else(|| OCTET_STREAM.to_owned()),
+            mime: mime.unwrap_or_else(|| OCTET_STREAM.to_owned()),
             bytes: fetched.contents,
         });
         Ok(())
@@ -246,6 +294,7 @@ pub(super) fn value_text(value: &Val) -> Option<String> {
 
 pub(super) fn styles(
     css: Option<&Val>,
+    fonts: &[weavon_ast::Text],
     resources: &mut Resources,
     context: &mut Context,
 ) -> Result<Vec<Resource>> {
@@ -301,7 +350,13 @@ pub(super) fn styles(
                 }
             }
         } else {
-            stylesheet(&source, context)?
+            let bytes = stylesheet(&source, context)?;
+            match std::str::from_utf8(&bytes) {
+                Ok(text) if context.compat_mode().is_native() => {
+                    super::css::package(text, &source, fonts, resources, context)?.into_bytes()
+                }
+                _ => bytes,
+            }
         };
         resources.charge(bytes.len())?;
         let id = weavon_data::prefix_u64("stylesheet", (index + 1) as u64);
@@ -345,7 +400,11 @@ pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
         )));
     }
     let item = fetch(source, context)?;
-    let id = file_id(name);
+    let native = context.compat_mode().is_native();
+    let mut id = file_id(name);
+    if native && !id.starts_with(char::is_alphabetic) {
+        id.insert_str(0, "font_");
+    }
     let mime = match name
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
@@ -359,10 +418,22 @@ pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
     };
     Ok(Resource {
         id,
-        href: weavon_data::concat2("fonts/", name),
+        href: if native {
+            weavon_data::concat2("fonts/", &font_file(name))
+        } else {
+            weavon_data::concat2("fonts/", name)
+        },
         mime: mime.into(),
         bytes: item.contents,
     })
+}
+
+/// Returns the name of an embedded font in a form that a URL can hold.
+pub(super) fn font_file(name: &str) -> String {
+    name.replace(
+        |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.'),
+        "_",
+    )
 }
 
 pub(super) fn file_id(name: &str) -> String {

@@ -9,6 +9,8 @@ use weavon_core::shared::{
 
 use weavon_html::epub_identifier;
 
+use super::metadata::Form;
+use super::page::identifier;
 use crate::tree;
 
 pub(super) struct Chapter {
@@ -40,7 +42,7 @@ pub(super) fn split(
     title: &[Inline],
     options: &WriterOptions,
     max_depth: usize,
-    native: bool,
+    form: Form,
 ) -> Result<(Vec<Chapter>, Vec<Heading>)> {
     let sections = make_sections(blocks, options.number_sections, None, max_depth)?;
     tree::inspect(&sections, None, max_depth)?;
@@ -66,17 +68,25 @@ pub(super) fn split(
     });
     // Pandoc adds the identifier prefix to an identifier, but not to a link
     // to the identifier. The links of a native book work.
-    let link_prefix = if native {
+    let link_prefix = if form.native {
         options.identifier_prefix.as_str()
     } else {
         ""
+    };
+    let link_identifier = |id: &str| {
+        let id = epub_identifier(link_prefix, id);
+        if form.native {
+            identifier(&id, form.modern)
+        } else {
+            id
+        }
     };
     let split_level = options.split_level.clamp(1, 6);
     let starts_chapter = |block: &Block| matches!(block, Block::Header(b) if b.0 <= split_level);
     let mut chapters = Vec::new();
     let mut headings = Vec::new();
     if !blocks.first().is_some_and(starts_chapter) {
-        if native {
+        if form.native {
             chapters.push(Chapter {
                 blocks: Vec::new(),
                 matter: "bodymatter",
@@ -124,12 +134,7 @@ pub(super) fn split(
                     .number_sections
                     .then(|| attr.get("number").map(str::to_owned))
                     .flatten(),
-                href: weavon_data::concat4(
-                    "text/",
-                    &name(index),
-                    "#",
-                    &(epub_identifier(link_prefix, &attr.id)),
-                ),
+                href: weavon_data::concat4("text/", &name(index), "#", &link_identifier(&attr.id)),
             });
         }
         if let Some(chapter) = chapters.last_mut() {

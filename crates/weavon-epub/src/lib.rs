@@ -48,6 +48,8 @@ pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 #[cfg(test)]
 mod compat_tests;
 #[cfg(test)]
+mod conform_tests;
+#[cfg(test)]
 mod native_tests;
 #[cfg(test)]
 mod tests;

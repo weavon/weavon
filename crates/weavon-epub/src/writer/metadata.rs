@@ -2,7 +2,7 @@ use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_ast::{Inline, Meta, MetaValue, sort::SortCold};
 use weavon_core::shared::IntoText;
 use weavon_core::{
-    Context, Error, Result, WriterOptions,
+    Context, Error, LogMessage, Result, WriterOptions,
     shared::{civil_date, meta_context::normalize_date, stringify, stringify_meta},
 };
 
@@ -97,6 +97,10 @@ impl Metadata {
                     entries.push(Entry::from_meta(value, fields));
                 }
             }
+            if native {
+                // EPUB permits no empty element.
+                entries.retain(|entry| !entry.text.trim().is_empty());
+            }
             entries
         };
         let mut title_inlines = Vec::new();
@@ -119,7 +123,6 @@ impl Metadata {
                 .unwrap_or_else(|| "UNTITLED".into())
         };
         if native {
-            titles.retain(|entry| !entry.text.trim().is_empty());
             if titles.is_empty() {
                 titles.push(Entry {
                     text: title.clone(),
@@ -180,11 +183,18 @@ impl Metadata {
             write_entries(&mut xml, "date", "epub-date", dates, false);
         }
         dc(&mut xml, "language", "", &language, &[], modern);
-        for value in languages.iter().skip(1) {
-            dc(&mut xml, "language", "", &scalar(value), &[], modern);
+        for value in languages.iter().skip(1).map(scalar) {
+            if native && !language_tag(&value) {
+                context.report(LogMessage::InvalidLang(value.into()));
+                continue;
+            }
+            dc(&mut xml, "language", "", &value, &[], modern);
         }
         if let Some(MetaValue::MetaMap(settings)) = meta.get("ibooks") {
             for (key, value) in settings {
+                if native && !super::conform::is_xml_name(key) {
+                    continue;
+                }
                 let key = weavon_data::concat2("ibooks:", key);
                 form.property(&mut xml, "", &key, "", &scalar(value));
             }
@@ -209,6 +219,7 @@ impl Metadata {
                 }
                 entry
             })
+            .filter(|entry| !native || !entry.text.trim().is_empty())
             .chain(entries("creator", &people_fields));
         write_entries(&mut xml, "creator", "epub-creator", creators, modern);
         write_entries(
@@ -239,7 +250,7 @@ impl Metadata {
                 meta.get(key)
                     .map(|value| scalar(if native { plain_value(value) } else { value }))
             });
-            if let Some(value) = value {
+            if let Some(value) = value.filter(|value| !native || !value.trim().is_empty()) {
                 dc(&mut xml, key, "", &value, &[], modern);
             }
         }
@@ -420,6 +431,13 @@ fn publication_languages<'a>(
                 )
             }
         });
+    if !native || language_tag(&language) {
+        return (language, languages);
+    }
+    let corrected = locale_language(Some(&language));
+    context.report(LogMessage::InvalidLang(language.into()));
+    let known = language_tag(&corrected);
+    let language = if known { corrected } else { "und".into() };
     (language, languages)
 }
 
@@ -774,4 +792,49 @@ fn iso_time(unix_seconds: i64) -> String {
     let (year, month, day) = civil_date(unix_seconds.div_euclid(86_400));
     let seconds = unix_seconds.rem_euclid(86_400) as u64;
     weavon_data::iso_datetime(year, month, day, seconds)
+}
+
+/// Tells whether the text is a well-formed language tag of BCP 47, for
+/// example `zh-Hant-TW`.
+pub(crate) fn language_tag(tag: &str) -> bool {
+    let alpha = |part: &str| part.bytes().all(|c| c.is_ascii_alphabetic());
+    let digit = |part: &str| part.bytes().all(|c| c.is_ascii_digit());
+    let mut parts: Vec<&str> = tag.split('-').collect();
+    if parts.iter().any(|part| {
+        part.is_empty() || part.len() > 8 || !part.bytes().all(|c| c.is_ascii_alphanumeric())
+    }) {
+        return false;
+    }
+    if let Some(private) = parts.iter().position(|part| part.eq_ignore_ascii_case("x")) {
+        if private + 1 == parts.len() {
+            return false;
+        }
+        parts.truncate(private);
+        if parts.is_empty() {
+            return true;
+        }
+    }
+    let mut parts = parts.into_iter().peekable();
+    let language = parts.next().unwrap_or_default();
+    if !alpha(language) || language.len() < 2 {
+        return false;
+    }
+    if language.len() < 4 {
+        for _ in 0..3 {
+            parts.next_if(|part| part.len() == 3 && alpha(part));
+        }
+    }
+    parts.next_if(|part| part.len() == 4 && alpha(part));
+    parts.next_if(|part| (part.len() == 2 && alpha(part)) || (part.len() == 3 && digit(part)));
+    let variant = |part: &&str| {
+        part.len() > 4 || (part.len() == 4 && part.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    while parts.next_if(variant).is_some() {}
+    while parts.next_if(|part| part.len() == 1).is_some() {
+        if parts.next_if(|part| part.len() > 1).is_none() {
+            return false;
+        }
+        while parts.next_if(|part| part.len() > 1).is_some() {}
+    }
+    parts.next().is_none()
 }

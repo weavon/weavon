@@ -254,3 +254,33 @@ fn marks_math_on_the_title_page_and_keeps_a_heading_line_break() {
     let nav = book.part("nav.xhtml");
     assert!(nav.contains("Two<br />\n</a>"), "{nav}");
 }
+
+#[test]
+fn names_only_media_types_and_gives_an_unmeasured_cover_no_size() {
+    let image = |url: &str| {
+        Block::Para(vec![Inline::image(
+            Attr::default(),
+            Vec::new(),
+            Target::new(url, ""),
+        )])
+    };
+    let mut doc = titled(
+        "T",
+        vec![
+            image("data:application/pdf;base64,eA=="),
+            image("data:image/gif;base64,eA=="),
+        ],
+    );
+    doc.meta
+        .insert("cover-image", text("data:image/tiff;base64,eA=="));
+    let book = compat("epub3", WriterOptions::default(), &doc);
+    let package = book.part("content.opf");
+    for file in [
+        "media/file0.pdf\" media-type=\"application/octet-stream\"",
+        "media/file1.gif\" media-type=\"image/gif\"",
+    ] {
+        assert!(package.contains(file), "{package}");
+    }
+    let cover = book.part("text/cover.xhtml");
+    assert!(cover.contains("viewBox=\"0 0 0 0\""), "{cover}");
+}
