@@ -300,28 +300,86 @@ fn flate_text_that_ends_early_or_is_damaged_is_incomplete() {
     }
 }
 
+/// Applies the PNG filter `kind(row)` to each row of `data` (PNG, clause 9).
+/// The last row gets spaces to its end.
+fn png_filtered(data: &[u8], row_len: usize, pixel: usize, kind: impl Fn(usize) -> u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut above = vec![0; row_len];
+    for (index, chunk) in data.chunks(row_len).enumerate() {
+        let mut row = chunk.to_vec();
+        row.resize(row_len, b' ');
+        let kind = kind(index);
+        out.push(kind);
+        for (at, &value) in row.iter().enumerate() {
+            let before = |line: &[u8]| at.checked_sub(pixel).map_or(0, |at| i32::from(line[at]));
+            let (left, up, corner) = (before(&row), i32::from(above[at]), before(&above));
+            let guess = match kind {
+                1 => left,
+                2 => up,
+                3 => (left + up) / 2,
+                4 => [left, up, corner]
+                    .into_iter()
+                    .min_by_key(|near| (left + up - corner - near).abs())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            out.push(value.wrapping_sub(guess as u8));
+        }
+        above = row;
+    }
+    out
+}
+
+#[track_caller]
+fn assert_invisible(label: &str, dict: &str, data: &[u8]) {
+    let report = report(&one_page(vec![flate_stream(dict, data, 1)]), None);
+    assert!(
+        report.complete() && rules_of(&report).contains(&"SHIELD-PDF-INVISIBLE"),
+        "{label}: {}",
+        report.render_human()
+    );
+}
+
 #[test]
 fn a_png_predictor_with_wide_samples_does_not_hide_text() {
     let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
-    for (colors, columns) in [(1, 4), (3, 4), (33, 2), (1, (1 << 20) + 1)] {
-        let row_len = colors * columns;
-        let mut data = Vec::new();
-        for row in text.as_bytes().chunks(row_len) {
-            data.push(0);
-            data.extend_from_slice(row);
-            data.resize(data.len() + row_len - row.len(), b' ');
+    for (colors, bits, columns, pixel) in [
+        (1, 8, 4, 1),
+        (3, 8, 4, 3),
+        (33, 8, 2, 33),
+        (1, 8, (1 << 20) + 1, 1),
+        (1, 16, 4, 2),
+        (3, 16, 4, 6),
+        (3, 4, 4, 2),
+        (1, 4, 8, 1),
+        (1, 1, 32, 1),
+    ] {
+        let row_len = colors * bits * columns / 8;
+        for kind in 0..=5 {
+            let label = format!("{colors} {bits} {columns}, row filter {kind}");
+            let data = png_filtered(text.as_bytes(), row_len, pixel, |row| match kind {
+                5 => (row % 5) as u8,
+                kind => kind,
+            });
+            let dict = format!(
+                "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors {colors} /BitsPerComponent {bits} /Columns {columns} >>"
+            );
+            assert_invisible(&label, &dict, &data);
         }
-        let dict = format!(
-            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors {colors} /Columns {columns} >>"
-        );
-        let report = report(&one_page(vec![flate_stream(&dict, &data, 1)]), None);
-        assert!(report.complete(), "{colors} {columns}");
-        let invisible = |finding: &ShieldFinding| finding.rule_id == "SHIELD-PDF-INVISIBLE";
-        assert!(
-            report.findings().iter().any(invisible),
-            "{colors} {columns}: {}",
-            report.render_human()
-        );
+    }
+}
+
+#[test]
+fn a_png_predictor_with_a_row_that_is_too_large_is_incomplete() {
+    for parms in [
+        "/Colors 4294967295 /Columns 4294967295 /BitsPerComponent 16",
+        "/Colors 4294967295 /Columns 4294967295",
+        "/Colors 0 /Columns 4",
+        "/Colors 1 /Columns 4 /BitsPerComponent 3",
+    ] {
+        let dict = format!("/Filter /FlateDecode /DecodeParms << /Predictor 12 {parms} >>");
+        let report = report(&one_page(vec![flate_stream(&dict, b"\0 q Q", 1)]), None);
+        assert!(!report.complete(), "{parms}: {}", report.render_human());
     }
 }
 
