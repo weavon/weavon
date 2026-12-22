@@ -6,7 +6,7 @@ mod tables;
 use std::cell::RefCell;
 
 use weavon_ast::slicing::CellExt as _;
-use weavon_ast::{Attr, Pandoc, Text};
+use weavon_ast::{Attr, Block, Pandoc, Text};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, LogMessage, WriterOptions};
 use weavon_layout::literal;
@@ -33,12 +33,14 @@ pub(crate) fn write(
         media_in_term: false,
         jira_in_panel: false,
         media_html: false,
+        media_checked: false,
         media_markers: String::new(),
         doku_in_list: false,
         doku_in_cell: false,
         doku_outer_cell: false,
         doku_quote_depth: 0,
         doku_list_depth: 0,
+        doku_wraps: Vec::new(),
     };
     let mut fields = if options.template.is_some() {
         let limit = writer.depth_limit;
@@ -52,7 +54,10 @@ pub(crate) fn write(
                 match wiki {
                     Wiki::Jira => writer.jira(blocks, 0).map(literal),
                     Wiki::Media => writer.media(blocks, 0),
-                    Wiki::Doku | Wiki::Creole => writer.doku(blocks, 0).map(literal),
+                    Wiki::Doku | Wiki::Creole => {
+                        let mut out = String::new();
+                        writer.doku(blocks, 0, &mut out).map(|()| literal(out))
+                    }
                 }
                 .map_err(Into::into)
             },
@@ -61,7 +66,10 @@ pub(crate) fn write(
                 match wiki {
                     Wiki::Jira => writer.jira_inlines(inlines, 0).map(literal),
                     Wiki::Media => writer.media_inlines(inlines, 0),
-                    Wiki::Doku | Wiki::Creole => writer.doku_inlines(inlines, 0).map(literal),
+                    Wiki::Doku | Wiki::Creole => {
+                        let mut out = String::new();
+                        (writer.doku_inlines(inlines, 0, &mut out)).map(|()| literal(out))
+                    }
                 }
                 .map_err(Into::into)
             },
@@ -75,7 +83,11 @@ pub(crate) fn write(
             writer.with_notes(body)
         }
         Wiki::Media => writer.media_page(&doc.blocks)?,
-        Wiki::Doku | Wiki::Creole => writer.doku(&doc.blocks, 0)?,
+        Wiki::Doku | Wiki::Creole => {
+            let mut body = String::new();
+            writer.doku(&doc.blocks, 0, &mut body)?;
+            body
+        }
     };
     for message in writer.messages.drain(..) {
         context.report(message);
@@ -107,6 +119,9 @@ struct Writer<'a> {
     jira_in_panel: bool,
     /// Lists are HTML lists here, because one of them needs HTML.
     media_html: bool,
+    /// The text is directly in a list that needs no HTML, so the lists in it
+    /// need no HTML.
+    media_checked: bool,
     /// The markers of the MediaWiki lists around the text.
     media_markers: String,
     doku_in_list: bool,
@@ -115,6 +130,9 @@ struct Writer<'a> {
     doku_outer_cell: bool,
     doku_quote_depth: usize,
     doku_list_depth: usize,
+    /// Nested list items that [`Writer::doku_list`] writes later, by address,
+    /// and whether each one needs `<WRAP>` tags.
+    doku_wraps: Vec<(*const Vec<Block>, bool)>,
 }
 
 fn output_error() -> crate::BoxError {

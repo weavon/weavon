@@ -123,8 +123,9 @@ impl Writer<'_> {
         marker: char,
         body: &mut dyn FnMut(&mut Self) -> Result<Doc>,
     ) -> Result<Doc> {
-        let outer = self.media_html;
-        self.media_html |= html;
+        let outer = (self.media_html, self.media_checked);
+        self.media_html = html;
+        self.media_checked = true;
         if !self.media_html {
             self.media_markers.push(marker);
         }
@@ -137,7 +138,7 @@ impl Writer<'_> {
         if !self.media_html {
             self.media_markers.pop();
         }
-        self.media_html = outer;
+        (self.media_html, self.media_checked) = outer;
         Ok(result? + end)
     }
 
@@ -149,7 +150,8 @@ impl Writer<'_> {
     ) -> Result<Doc> {
         self.depth(depth)?;
         let marker = if attr.is_some() { '#' } else { '*' };
-        self.media_in_list(needs_html(attr, items), marker, &mut |writer| {
+        let html = self.media_html || !self.media_checked && needs_html(attr, items);
+        self.media_in_list(html, marker, &mut |writer| {
             let mut docs = Vec::with_capacity(items.len());
             for item in items {
                 let body = chomp(writer.media(item, depth)?);
@@ -172,7 +174,8 @@ impl Writer<'_> {
 
     fn media_definitions(&mut self, terms: &Definitions, depth: usize) -> Result<Doc> {
         self.depth(depth)?;
-        let html = terms.iter().any(|(_, bodies)| needs_html(None, bodies));
+        let html = self.media_html
+            || !self.media_checked && terms.iter().any(|(_, bodies)| needs_html(None, bodies));
         self.media_in_list(html, ';', &mut |writer| {
             let markers = weavon_core::shared::str_to(
                 &writer.media_markers,
@@ -377,7 +380,9 @@ impl Writer<'_> {
             Inline::Image(b) => return self.media_image(&b.0, &b.1, &b.2, None, depth + 1),
             Inline::Note(blocks) => {
                 self.media_notes = true;
+                let checked = std::mem::take(&mut self.media_checked);
                 let body = self.media(blocks, depth + 1)?;
+                self.media_checked = checked;
                 let body = self.media_text(&body)?;
                 return Ok(literal(weavon_data::concat3(
                     "<ref>",

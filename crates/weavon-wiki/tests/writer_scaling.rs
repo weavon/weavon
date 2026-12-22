@@ -107,7 +107,7 @@ fn deep_mediawiki_html_lists_take_linear_time() {
         let (output, large) = write("mediawiki", large, u64::MAX);
         assert!(output.is_ok(), "{kind}: {output:?}");
         assert!(
-            large < small * 8 + Duration::from_millis(50),
+            large < small * 6 + Duration::from_millis(40),
             "{kind}: {small:?} and {large:?}"
         );
     }

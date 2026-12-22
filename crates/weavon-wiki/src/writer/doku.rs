@@ -12,6 +12,7 @@ use super::tables::{expand, table_rows};
 use crate::depth_error;
 
 const HTML_BLOCK: [&str; 2] = ["<HTML>\n", "\n</HTML>"];
+const WRAP: [&str; 2] = ["<WRAP>\n", "\n</WRAP>"];
 
 type Definitions = [(Vec<Inline>, Vec<Vec<Block>>)];
 
@@ -25,9 +26,8 @@ enum List<'a> {
 }
 
 impl Writer<'_> {
-    pub(super) fn doku(&mut self, blocks: &[Block], depth: usize) -> Result<String> {
+    pub(super) fn doku(&mut self, blocks: &[Block], depth: usize, out: &mut String) -> Result<()> {
         self.depth(depth)?;
-        let mut out = String::new();
         let mut rest = blocks;
         while let Some((block, after)) = rest.split_first() {
             rest = after;
@@ -40,38 +40,41 @@ impl Writer<'_> {
                     weavon_data::push2(&mut text, "\n", &next.1);
                     rest = after;
                 }
-                out.push_str(&self.doku_raw(&raw.0, text, HTML_BLOCK));
+                self.doku_raw(&raw.0, &text, HTML_BLOCK, out);
             } else {
-                let text = self.doku_block(block, depth)?;
+                let start = out.len();
+                let in_doku = self.doku_block(block, depth, out)?;
                 // The text of a quotation, and in a list also the text that
                 // `doku` wrote, has no line end.
-                let done = matches!(block, Block::BlockQuote(_))
-                    || self.doku_in_list && ends_in_doku(block);
-                out.push_str(if self.doku_in_cell && !done {
-                    without_line_end(&text)
-                } else {
-                    &text
-                });
+                let done = matches!(block, Block::BlockQuote(_)) || self.doku_in_list && in_doku;
+                if self.doku_in_cell && !done {
+                    drop_line_end(out, start);
+                }
             }
             if !rest.is_empty() {
                 out.push_str(self.doku_separator());
             }
             self.output_size(out.len())?;
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Pandoc writes a bullet item that is not one div without the changes
-    /// that [`Self::doku`] makes to raw blocks and in table cells.
-    fn doku_bullet_item(&mut self, item: &[Block], depth: usize) -> Result<String> {
+    /// that [`Self::doku`] makes to raw blocks and in table cells. Gives the
+    /// result of [`Self::doku_block`] for the last block.
+    fn doku_bullet_item(&mut self, item: &[Block], depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
-        let mut texts = Vec::with_capacity(item.len());
-        for block in item {
-            texts.push(self.doku_block(block, depth)?);
-        }
         // Pandoc puts no line break between the blocks of such an item.
         let glued = matches!(item, [_, Block::CodeBlock(..)]);
-        Ok(texts.join(if glued { "" } else { "\n" }))
+        let mut in_doku = false;
+        for (index, block) in item.iter().enumerate() {
+            if index > 0 && !glued {
+                out.push('\n');
+            }
+            in_doku = self.doku_block(block, depth, out)?;
+            self.output_size(out.len())?;
+        }
+        Ok(in_doku)
     }
 
     fn doku_separator(&self) -> &'static str {
@@ -82,33 +85,35 @@ impl Writer<'_> {
         }
     }
 
-    fn doku_raw(&self, format: &Format, text: String, html: [&str; 2]) -> String {
+    fn doku_raw(&self, format: &Format, text: &str, html: [&str; 2], out: &mut String) {
         if *format == FormatId::Dokuwiki {
-            text
+            out.push_str(text);
         } else if *format == FormatId::Html && self.options.extensions.contains(Extension::RawHtml)
         {
-            weavon_data::concat3(html[0], &text, html[1])
-        } else {
-            String::new()
+            weavon_data::push3(out, html[0], text, html[1]);
         }
     }
 
-    fn doku_block(&mut self, block: &Block, depth: usize) -> Result<String> {
-        let mark = self.doku_quote_mark();
+    /// Tells whether [`Self::doku`] writes the blocks at the end of `block`.
+    fn doku_block(&mut self, block: &Block, depth: usize, out: &mut String) -> Result<bool> {
         let end = if self.doku_in_list { "" } else { "\n" };
-        Ok(match block {
-            Block::RawBlock(b) => self.doku_raw(&b.0, b.1.to_string(), HTML_BLOCK),
-            Block::Plain(items) => self.doku_inlines(items, depth)?,
+        match block {
+            Block::RawBlock(b) => self.doku_raw(&b.0, &b.1, HTML_BLOCK, out),
+            Block::Plain(items) => self.doku_inlines(items, depth, out)?,
             Block::Para(items) => {
-                weavon_data::concat3(&mark, &self.doku_inlines(items, depth)?, end)
+                self.doku_quote_mark(out);
+                self.doku_inlines(items, depth, out)?;
+                out.push_str(end);
             }
             Block::LineBlock(lines) => {
-                let mut rendered = Vec::with_capacity(lines.len());
-                for line in lines {
-                    rendered.push(self.doku_inlines(line, depth + 1)?);
+                self.doku_quote_mark(out);
+                for (index, line) in lines.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(self.doku_line_break());
+                    }
+                    self.doku_inlines(line, depth + 1, out)?;
                 }
-                let text = rendered.join(self.doku_line_break());
-                weavon_data::concat3(&mark, &text, end)
+                out.push_str(end);
             }
             Block::Header(b) => {
                 let (level, _, items) = &**b;
@@ -117,116 +122,191 @@ impl Writer<'_> {
                 self.output_size(count.saturating_mul(2))?;
                 let marks = "=".repeat(count);
                 let text = escape(&stringify(items));
-                weavon_data::concat_slices(&[&marks, " ", &text, " ", &marks, "\n"])
+                weavon_data::push_slices(out, &[&marks, " ", &text, " ", &marks, "\n"]);
             }
-            Block::HorizontalRule => "\n----\n".into(),
+            Block::HorizontalRule => out.push_str("\n----\n"),
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                let lang = (attr.classes.first())
-                    .map(|lang| weavon_data::concat2(" ", lang))
-                    .unwrap_or_default();
+                self.doku_quote_mark(out);
+                out.push_str("<code");
+                if let Some(lang) = attr.classes.first() {
+                    weavon_data::push2(out, " ", lang);
+                }
                 let code_end = if code.ends_with('\n') { "" } else { "\n" };
-                weavon_data::concat_slices(&[
-                    &mark,
-                    "<code",
-                    &lang,
-                    ">\n",
-                    code,
-                    code_end,
-                    "</code>\n",
-                ])
+                weavon_data::push_slices(out, &[">\n", code, code_end, "</code>\n"]);
             }
             Block::BlockQuote(blocks) => {
                 self.doku_quote_depth += 1;
-                let body = self.doku(blocks, depth + 1);
+                self.doku(blocks, depth + 1, out)?;
                 self.doku_quote_depth -= 1;
-                body?
+                return Ok(true);
             }
             Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_) => {
-                match List::from_block(block) {
-                    Some(list) => self.doku_list(list, depth + 1)? + end,
-                    None => String::new(),
-                }
+                let Some(list) = List::from_block(block) else {
+                    return Ok(false);
+                };
+                let in_doku = self.doku_list(list, depth + 1, out)?;
+                out.push_str(end);
+                return Ok(in_doku);
             }
-            Block::Table(table) => self.doku_table(table, depth + 1)?,
-            Block::Div(b) => self.doku(&b.1, depth + 1)? + end,
+            Block::Table(table) => self.doku_table(table, depth + 1, out)?,
+            Block::Div(b) => {
+                self.doku(&b.1, depth + 1, out)?;
+                out.push_str(end);
+                return Ok(true);
+            }
             Block::Figure(b) => {
                 let (_, caption, blocks) = &**b;
-                let mut text = self.doku(blocks, depth + 1)?;
+                self.doku(blocks, depth + 1, out)?;
                 if !caption.long.is_empty() {
                     if !blocks.is_empty() {
-                        text.push_str(self.doku_separator());
+                        out.push_str(self.doku_separator());
                     }
-                    text.push_str(&self.doku(&caption.long, depth + 1)?);
+                    self.doku(&caption.long, depth + 1, out)?;
                     if !self.doku_in_cell {
-                        text.push_str(end);
+                        out.push_str(end);
                     }
                 }
-                text + end
+                out.push_str(end);
+                return Ok(true);
             }
-        })
+        }
+        Ok(false)
     }
 
-    fn doku_quote_mark(&self) -> String {
-        if self.doku_quote_depth == 0 {
-            String::new()
-        } else {
-            weavon_data::concat2(&">".repeat(self.doku_quote_depth), " ")
+    fn doku_quote_mark(&self, out: &mut String) {
+        if self.doku_quote_depth > 0 {
+            weavon_data::push2(out, &">".repeat(self.doku_quote_depth), " ");
         }
     }
 
-    fn doku_list(&mut self, list: List<'_>, depth: usize) -> Result<String> {
+    /// Gives the result of [`Self::doku_block`] for the list.
+    fn doku_list(&mut self, list: List<'_>, depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
         // A list has one indent less in a cell of a table that is not in a list.
         let level = self.doku_list_depth + usize::from(!self.doku_outer_cell);
-        let start = weavon_data::concat2(&self.doku_quote_mark(), &"  ".repeat(level));
+        let mut start = String::new();
+        self.doku_quote_mark(&mut start);
+        start.push_str(&"  ".repeat(level));
         let in_list = std::mem::replace(&mut self.doku_in_list, true);
         // Pandoc keeps the quote marks in the items of a bullet list only.
         let quote = self.doku_quote_depth;
-        if !matches!(list, List::Items { ordered: false, .. }) {
+        let mut in_doku = !matches!(list, List::Items { ordered: false, .. });
+        if in_doku {
             self.doku_quote_depth = 0;
         }
         self.doku_list_depth += 1;
-        let mut lines = Vec::new();
         match list {
             List::Items { ordered, items } => {
                 let marker = if ordered { "- " } else { "* " };
-                for item in items {
-                    let blocks = unwrap_div(item);
-                    let text = if ordered || matches!(item.as_slice(), [Block::Div(_)]) {
-                        self.doku(blocks, depth)?
+                for (index, item) in items.iter().enumerate() {
+                    let line_break = if index > 0 { "\n" } else { "" };
+                    let wraps = self.doku_wraps(std::slice::from_ref(item), depth);
+                    let open = if wraps { WRAP[0] } else { "" };
+                    weavon_data::push_slices(out, &[line_break, &start, marker, open]);
+                    if ordered || matches!(item.as_slice(), [Block::Div(_)]) {
+                        self.doku(unwrap_div(item), depth, out)?;
+                        in_doku = true;
                     } else {
-                        self.doku_bullet_item(item, depth)?
-                    };
-                    let text = wrap(text, needs_wrap(blocks));
-                    lines.push(weavon_data::concat3(&start, marker, &text));
+                        in_doku = self.doku_bullet_item(item, depth, out)?;
+                    }
+                    if wraps {
+                        out.push_str(WRAP[1]);
+                    }
+                    self.output_size(out.len())?;
                 }
             }
             List::Definitions(terms) => {
-                for (term, bodies) in terms {
-                    let term = self.doku_inlines(term, depth)?;
-                    let mut texts = Vec::with_capacity(bodies.len());
-                    for body in bodies {
-                        texts.push(self.doku(unwrap_div(body), depth)?);
+                for (index, (term, bodies)) in terms.iter().enumerate() {
+                    let line_break = if index > 0 { "\n" } else { "" };
+                    let wraps = self.doku_wraps(bodies, depth);
+                    weavon_data::push_slices(out, &[line_break, &start, "* **"]);
+                    self.doku_inlines(term, depth, out)?;
+                    out.push_str("** ");
+                    let (open, separator, close) = if wraps {
+                        (WRAP[0], "\n", WRAP[1])
+                    } else {
+                        ("", "; ", "")
+                    };
+                    out.push_str(open);
+                    for (index, body) in bodies.iter().enumerate() {
+                        if index > 0 {
+                            out.push_str(separator);
+                        }
+                        self.doku(unwrap_div(body), depth, out)?;
                     }
-                    let wraps = bodies.iter().any(|body| needs_wrap(unwrap_div(body)));
-                    let text = wrap(texts.join(if wraps { "\n" } else { "; " }), wraps);
-                    lines.push(weavon_data::concat5(&start, "* **", &term, "** ", &text));
+                    out.push_str(close);
+                    self.output_size(out.len())?;
                 }
             }
         }
         self.doku_list_depth -= 1;
         self.doku_quote_depth = quote;
         self.doku_in_list = in_list;
-        Ok(lines.join("\n"))
+        Ok(in_doku)
     }
 
-    fn doku_table(&mut self, table: &Table, depth: usize) -> Result<String> {
+    /// Tells whether Pandoc writes the bodies of one item in `<WRAP>` tags.
+    fn doku_wraps(&mut self, bodies: &[Vec<Block>], depth: usize) -> bool {
+        match (self.doku_wraps).pop_if(|(item, _)| std::ptr::eq(*item, bodies.as_ptr())) {
+            Some((_, wraps)) => wraps,
+            None => self.find_wraps(bodies, depth),
+        }
+    }
+
+    /// Finds the result of [`Self::doku_wraps`], and adds the results for the
+    /// nested items to the stack. The order is reversed, because the writer
+    /// takes the last result first.
+    fn find_wraps(&mut self, bodies: &[Vec<Block>], depth: usize) -> bool {
+        (bodies.iter().rev()).fold(false, |wraps, body| {
+            self.body_wraps(unwrap_div(body), depth) | wraps
+        })
+    }
+
+    /// Text and one code block need no tags. Text or a div, followed by lists,
+    /// needs no tags when no nested item needs them and each nested ordered
+    /// list starts at 1.
+    fn body_wraps(&mut self, blocks: &[Block], depth: usize) -> bool {
+        let (div, lists) = match blocks {
+            [] | [Block::Plain(_) | Block::Para(_), Block::CodeBlock(..)] => return false,
+            [Block::Plain(_) | Block::Para(_), lists @ ..] => (None, lists),
+            [Block::Div(b), lists @ ..] => (Some(&b.1), lists),
+            _ => return true,
+        };
+        if depth > self.depth_limit {
+            // The writer gives the depth error for this body.
+            return true;
+        }
+        let mut wraps = false;
+        for block in lists.iter().rev() {
+            wraps |= matches!(block, Block::OrderedList(b) if b.0.start != 1);
+            match List::from_block(block) {
+                Some(List::Items { items, .. }) => {
+                    for item in items.iter().rev() {
+                        let nested = self.find_wraps(std::slice::from_ref(item), depth + 1);
+                        self.doku_wraps.push((item, nested));
+                        wraps |= nested;
+                    }
+                }
+                Some(List::Definitions(terms)) => {
+                    for (_, bodies) in terms.iter().rev() {
+                        let nested = self.find_wraps(bodies, depth + 1);
+                        self.doku_wraps.push((bodies.as_ptr(), nested));
+                        wraps |= nested;
+                    }
+                }
+                None => return true,
+            }
+        }
+        div.is_some_and(|blocks| self.body_wraps(unwrap_div(blocks), depth + 1)) | wraps
+    }
+
+    fn doku_table(&mut self, table: &Table, depth: usize, out: &mut String) -> Result<()> {
         self.depth(depth)?;
         let caption =
             blocks_to_inlines(&table.caption.long, self.depth_limit).ok_or_else(depth_error)?;
         let quote = std::mem::take(&mut self.doku_quote_depth);
-        let mut out = self.doku_inlines(&caption, depth)?;
+        self.doku_inlines(&caption, depth, out)?;
         if !caption.is_empty() {
             out.push('\n');
         }
@@ -237,7 +317,8 @@ impl Writer<'_> {
         let outer_cell = self.doku_outer_cell;
         self.doku_outer_cell = !self.doku_in_list;
         let rows = expand(self, &rows, width, &mut |writer, cell| {
-            let text = writer.doku(&cell.content, depth)?;
+            let mut text = String::new();
+            writer.doku(&cell.content, depth, &mut text)?;
             Ok(text.replace('\n', "\\\\ "))
         })?;
         self.doku_outer_cell = outer_cell;
@@ -290,20 +371,24 @@ impl Writer<'_> {
             }
             out.push('\n');
         }
-        Ok(out)
+        Ok(())
     }
 
     fn doku_line_break(&self) -> &'static str {
         if self.doku_in_cell { "\\\\ " } else { "\\\\\n" }
     }
 
-    pub(super) fn doku_inlines(&mut self, items: &[Inline], depth: usize) -> Result<String> {
+    pub(super) fn doku_inlines(
+        &mut self,
+        items: &[Inline],
+        depth: usize,
+        out: &mut String,
+    ) -> Result<()> {
         self.depth(depth)?;
-        let mut out = String::new();
         for item in items {
-            self.doku_inline(item, depth, &mut out)?;
+            self.doku_inline(item, depth, out)?;
         }
-        Ok(out)
+        Ok(())
     }
 
     fn doku_inline(&mut self, item: &Inline, depth: usize, out: &mut String) -> Result<()> {
@@ -339,23 +424,21 @@ impl Writer<'_> {
                 return Ok(());
             }
             Inline::RawInline(b) => {
-                let text = b.1.to_string();
-                out.push_str(&self.doku_raw(&b.0, text, ["<html>", "</html>"]));
+                self.doku_raw(&b.0, &b.1, ["<html>", "</html>"], out);
                 return Ok(());
             }
             Inline::Link(b) => {
-                out.push_str(&self.doku_link(&b.1, &b.2, depth + 1)?);
-                return Ok(());
+                return self.doku_link(&b.1, &b.2, depth + 1, out);
             }
             Inline::Image(b) => {
-                out.push_str(&self.doku_image(&b.0, &b.1, &b.2, depth + 1)?);
-                return Ok(());
+                return self.doku_image(&b.0, &b.1, &b.2, depth + 1, out);
             }
             Inline::Note(blocks) => {
                 let quote = std::mem::take(&mut self.doku_quote_depth);
-                let body = self.doku(blocks, depth + 1);
+                out.push_str("((");
+                self.doku(blocks, depth + 1, out)?;
                 self.doku_quote_depth = quote;
-                weavon_data::push3(out, "((", &body?, "))");
+                out.push_str("))");
                 return Ok(());
             }
             Inline::Emph(items) => ("//", items, "//"),
@@ -370,22 +453,33 @@ impl Writer<'_> {
             Inline::Cite(b) => ("", &b.1, ""),
             Inline::Span(b) => ("", &b.1, ""),
         };
-        weavon_data::push3(out, start, &self.doku_inlines(items, depth + 1)?, end);
+        out.push_str(start);
+        self.doku_inlines(items, depth + 1, out)?;
+        out.push_str(end);
         Ok(())
     }
 
-    fn doku_link(&mut self, items: &[Inline], target: &Target, depth: usize) -> Result<String> {
-        let label = self.doku_inlines(items, depth)?;
-        Ok(match items {
+    fn doku_link(
+        &mut self,
+        items: &[Inline],
+        target: &Target,
+        depth: usize,
+        out: &mut String,
+    ) -> Result<()> {
+        self.depth(depth)?;
+        match items {
             [Inline::Str(text)] if target.url.starts_with("mailto:") => {
-                weavon_data::concat3("<", text, ">")
+                weavon_data::push3(out, "<", text, ">");
             }
-            [Inline::Str(text)] if *text == target.url => target.url.to_string(),
+            [Inline::Str(text)] if *text == target.url => out.push_str(text),
             _ => {
                 let url = target.url.strip_prefix('/').unwrap_or(&target.url);
-                weavon_data::concat5("[[", url, "|", &label, "]]")
+                weavon_data::push3(out, "[[", url, "|");
+                self.doku_inlines(items, depth, out)?;
+                out.push_str("]]");
             }
-        })
+        }
+        Ok(())
     }
 
     fn doku_image(
@@ -394,30 +488,24 @@ impl Writer<'_> {
         alt: &[Inline],
         target: &Target,
         depth: usize,
-    ) -> Result<String> {
-        let has_alt = !alt.is_empty();
-        let alt = self.doku_inlines(alt, depth)?;
+        out: &mut String,
+    ) -> Result<()> {
+        weavon_data::push2(out, "{{", &target.url);
         let size = self.image_size(attr, "0");
-        let query = if size.is_empty() { "" } else { "?" };
-        let label = if target.title.is_empty() {
-            alt.as_str()
-        } else {
-            target.title.as_str()
-        };
-        let separator = if target.title.is_empty() && !has_alt {
-            ""
-        } else {
-            "|"
-        };
-        Ok(weavon_data::concat_slices(&[
-            "{{",
-            &target.url,
-            query,
-            &size,
-            separator,
-            label,
-            "}}",
-        ]))
+        if !size.is_empty() {
+            weavon_data::push2(out, "?", &size);
+        }
+        if !target.title.is_empty() || !alt.is_empty() {
+            out.push('|');
+        }
+        let start = out.len();
+        self.doku_inlines(alt, depth, out)?;
+        if !target.title.is_empty() {
+            out.truncate(start);
+            out.push_str(&target.title);
+        }
+        out.push_str("}}");
+        Ok(())
     }
 }
 
@@ -438,36 +526,11 @@ impl<'a> List<'a> {
     }
 }
 
-fn without_line_end(text: &str) -> &str {
-    (text.strip_suffix('\n'))
-        .or_else(|| text.strip_suffix("\\\\ "))
-        .unwrap_or(text)
-}
-
-/// Tells whether [`Writer::doku`] writes the blocks at the end of `block`.
-fn ends_in_doku(mut block: &Block) -> bool {
-    loop {
-        block = match block {
-            Block::BlockQuote(_)
-            | Block::Div(_)
-            | Block::Figure(_)
-            | Block::OrderedList(_)
-            | Block::DefinitionList(_) => return true,
-            Block::BulletList(items) => match items.last().map(Vec::as_slice) {
-                Some([.., last]) => last,
-                _ => return false,
-            },
-            _ => return false,
-        };
-    }
-}
-
-fn wrap(text: String, needed: bool) -> String {
-    if needed {
-        weavon_data::concat3("<WRAP>\n", &text, "\n</WRAP>")
-    } else {
-        text
-    }
+/// Removes one line end from the end of the text from `start`.
+fn drop_line_end(out: &mut String, start: usize) {
+    let text = out.get(start..).unwrap_or_default();
+    let line_end = ["\n", "\\\\ "].iter().find(|end| text.ends_with(**end));
+    out.truncate(out.len() - line_end.map_or(0, |end| end.len()));
 }
 
 /// Pandoc writes an item that is one div as the blocks of the div.
@@ -476,40 +539,6 @@ fn unwrap_div(mut blocks: &[Block]) -> &[Block] {
         blocks = &b.1;
     }
     blocks
-}
-
-/// Tells whether Pandoc writes the item in `<WRAP>` tags. Text and one code
-/// block need no tags. Text or a div, followed by lists, needs no tags when no
-/// nested item needs them and each nested ordered list starts at 1.
-fn needs_wrap(item: &[Block]) -> bool {
-    let mut pending = vec![item];
-    while let Some(blocks) = pending.pop() {
-        let lists = match blocks {
-            [] | [Block::Plain(_) | Block::Para(_), Block::CodeBlock(..)] => continue,
-            [Block::Plain(_) | Block::Para(_), lists @ ..] => lists,
-            [Block::Div(b), lists @ ..] => {
-                pending.push(unwrap_div(&b.1));
-                lists
-            }
-            _ => return true,
-        };
-        for list in lists {
-            match list {
-                Block::BulletList(items) => pending.extend(items.iter().map(|i| unwrap_div(i))),
-                Block::OrderedList(b) if b.0.start == 1 => {
-                    pending.extend(b.1.iter().map(|i| unwrap_div(i)));
-                }
-                Block::DefinitionList(terms) => pending.extend(
-                    terms
-                        .iter()
-                        .flat_map(|(_, bodies)| bodies)
-                        .map(|body| unwrap_div(body)),
-                ),
-                _ => return true,
-            }
-        }
-    }
-    false
 }
 
 fn escape(text: &str) -> String {
