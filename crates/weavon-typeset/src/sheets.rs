@@ -292,7 +292,7 @@ fn plan_range(
     let col_bands = cols.bands(stage.context, w, title_cols.as_ref(), col_breaks)?;
     let row_bands = rows.bands(stage.context, h, title_rows.as_ref(), row_breaks)?;
     let places = page_places(stage, (&rows, &row_bands), (&cols, &col_bands), shown)?;
-    let (tables, table_of) = table::tables(
+    let (tables, table_of) = table::tables_of_equal_columns(
         stage.context,
         &places,
         (&rows, title_rows.as_ref(), &row_bands),
@@ -324,7 +324,6 @@ fn plan_range(
     })
 }
 
-/// Each index of `span` where a band of the file starts or ends.
 fn size_cuts<I: GridIndex, S>(bands: &SizeBands<I, S>, span: Span<I>) -> impl Iterator<Item = u32> {
     let bands = bands.get();
     let from = bands.partition_point(|band| band.span.last() < span.first());

@@ -66,8 +66,7 @@ impl<'a> FlattenBudget<'a> {
         }
     }
 
-    /// Makes a budget for work that ends when `keep_going` returns `false`.
-    pub(crate) fn until(keep_going: &'a dyn Fn() -> bool) -> Self {
+    pub(crate) fn stoppable(keep_going: &'a dyn Fn() -> bool) -> Self {
         Self {
             keep_going,
             ..Self::default()
@@ -185,7 +184,6 @@ pub struct Rgba8 {
 }
 
 impl Rgba8 {
-    /// Makes a clear image for `area`, which has whole pixels.
     fn clear(area: Option<Bounds>) -> Self {
         let [x0, y0, x1, y1] = area.unwrap_or_default();
         let (width, height) = ((x1 - x0) as u32, (y1 - y0) as u32);
@@ -285,7 +283,7 @@ pub fn render(
     let root_xform = Transform::scale(scale, scale).multiply(scene.view_box_transform());
     let mut budget = FlattenBudget::default();
     let drawn = Drawn {
-        times: 1.0,
+        by_layers: 1.0,
         in_stream: false,
     };
     budget.share_layers(&scene.items, root_xform, image.area(), drawn);

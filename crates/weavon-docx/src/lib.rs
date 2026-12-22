@@ -30,7 +30,7 @@ mod table_look_tests;
 mod xml;
 
 mod fonts;
-#[allow(deprecated)]
+#[expect(deprecated, reason = "callers of 0.3.2 use these names")]
 pub use fonts::{WordFonts, word_fonts};
 
 mod pages;

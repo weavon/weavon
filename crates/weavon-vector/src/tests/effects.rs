@@ -235,7 +235,6 @@ fn a_filter_becomes_an_image_and_the_source_on_top_keeps_its_text() {
 
 const LARGE_REGION: &str = r#"filterUnits="userSpaceOnUse" x="-10000000" y="-10000000" width="20000000" height="20000000""#;
 
-/// The entries of each color image.
 fn color_images(resources: &PdfResources) -> Vec<&str> {
     let entries = resources.xobjects.iter().map(|x| x.entries.as_str());
     let is_color = |entries: &&str| entries.ends_with("/ColorSpace /DeviceRGB");
@@ -337,7 +336,6 @@ fn the_caller_can_stop_a_drawing_at_each_step() {
     }
 }
 
-/// Makes filter chains whose steps read the source and earlier results.
 fn filter_chain(seed: u32) -> String {
     let mut state = seed.wrapping_mul(2_654_435_761) | 1;
     let mut pick = |count: usize| {

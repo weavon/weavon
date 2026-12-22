@@ -129,7 +129,6 @@ impl FilterEffect {
         }
     }
 
-    /// Whether the result can have color where each input is clear.
     fn colors_clear_pixels(&self) -> bool {
         match self {
             Self::Flood(_) => true,
@@ -143,7 +142,6 @@ impl FilterEffect {
     }
 }
 
-/// One area for the source of a filter, and one for the result of each primitive.
 #[derive(Default)]
 pub(crate) struct FilterAreas {
     pub(crate) source: Option<Bounds>,
@@ -158,14 +156,12 @@ impl FilterAreas {
         }
     }
 
-    /// The area of the last result, or of the source of a filter without primitives.
     pub(crate) fn last(&self) -> Option<Bounds> {
         self.results.last().copied().unwrap_or(self.source)
     }
 }
 
 impl Filter {
-    /// Whether the last step draws the content over the other results, as a shadow does.
     pub(crate) fn has_source_on_top(&self) -> bool {
         self.primitives.last().is_some_and(|last| {
             let FilterEffect::Merge(inputs) = &last.effect else {
@@ -175,8 +171,6 @@ impl Filter {
         })
     }
 
-    /// The areas that can have color when the content has color only in `source`.
-    /// `xform` maps scene coordinates to the space of the areas.
     pub(crate) fn ink(&self, source: Option<Bounds>, xform: Transform) -> FilterAreas {
         let xform = xform.multiply(self.transform);
         let region = rect_bounds(self.region, xform);
@@ -194,11 +188,10 @@ impl Filter {
                 effect if effect.colors_clear_pixels() => region,
                 FilterEffect::Blur(input, deviation) => ink
                     .of(*input)
-                    .map(|area| grown(area, blur_reach(xform.axis_lengths(*deviation)))),
-                // The pixels move by a whole number.
+                    .map(|area| grown(area, blur_reach(xform.ellipse_half_extents(*deviation)))),
                 FilterEffect::Offset(input, by) => ink
                     .of(*input)
-                    .map(|area| grown(moved(area, xform.turn(*by)), [0.5; 2])),
+                    .map(|area| grown(moved(area, xform.map_direction(*by)), [0.5; 2])),
                 FilterEffect::Composite {
                     input,
                     backdrop,
@@ -215,8 +208,6 @@ impl Filter {
     }
 }
 
-/// How far a blur with this standard deviation in pixels spreads color. It is
-/// never less than what the kernels of the rasterizer do.
 pub(crate) fn blur_reach(deviation: [f64; 2]) -> [f64; 2] {
     deviation.map(|deviation| 3.0 * deviation + 2.0)
 }
@@ -229,7 +220,6 @@ pub(crate) fn moved([x0, y0, x1, y1]: Bounds, [x, y]: [f64; 2]) -> Bounds {
     [x0 + x, y0 + y, x1 + x, y1 + y]
 }
 
-/// The part of `area` that the clip paths show.
 pub(crate) fn clipped(
     area: Bounds,
     clips: Option<&[ClipPath]>,

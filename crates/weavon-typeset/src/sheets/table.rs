@@ -15,7 +15,6 @@ pub(super) struct Table {
     pub(super) cols: Indexes,
 }
 
-/// Sorted ranges that do not overlap.
 #[derive(Default)]
 pub(super) struct Indexes(Vec<Range<u32>>);
 
@@ -69,8 +68,7 @@ impl Indexes {
         self.0.iter().map(|range| range.end - range.start).sum()
     }
 
-    /// Removes the sorted ranges `holes`.
-    fn remove(&mut self, holes: &[Range<u32>]) {
+    fn remove_sorted(&mut self, holes: &[Range<u32>]) {
         let mut out = Vec::with_capacity(self.0.len() + holes.len());
         for range in &self.0 {
             let mut start = range.start;
@@ -93,8 +91,6 @@ impl Indexes {
 }
 
 impl Table {
-    /// Removes each row that has no cell of its own, because merged cells
-    /// from the rows above cover all its columns.
     fn without_covered_rows(mut self, merges: &[CellRange]) -> Self {
         let mut changes: Vec<(u32, i64)> = Vec::new();
         for merge in merges {
@@ -118,23 +114,18 @@ impl Table {
             covered += columns;
             start = row;
         }
-        self.rows.remove(&holes);
+        self.rows.remove_sorted(&holes);
         self
     }
 
-    /// The first cell of `merge` that the table has.
     pub(super) fn first_cell(&self, merge: &CellRange) -> Option<(u32, u32)> {
         Some((self.rows.first(merge.rows)?, self.cols.first(merge.cols)?))
     }
 }
 
-/// The parts of one axis: the track, its title track and its pages.
 pub(super) type Axis<'a> = (&'a Track, Option<&'a Track>, &'a Bands);
 
-/// Divides the printed pages into tables. Row bands that follow each other and
-/// print the same column bands are one table. The map gives the table of each
-/// row band.
-pub(super) fn tables(
+pub(super) fn tables_of_equal_columns(
     context: &Context,
     places: &BTreeSet<(u64, u64)>,
     rows: Axis,

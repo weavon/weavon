@@ -123,10 +123,10 @@ impl<'a> ResourceTable<'a> {
             rect_bounds([0.0, 0.0, scene.width, scene.height], scene_from_canvas)
         });
         let canvas = canvas.unwrap_or_default();
-        let mut raster = FlattenBudget::until(keep_going);
+        let mut raster = FlattenBudget::stoppable(keep_going);
         let pixels = Transform::scale(scale, scale);
         let drawn = Drawn {
-            times: 0.0,
+            by_layers: 0.0,
             in_stream: true,
         };
         raster.share_layers(&scene.items, pixels, canvas.map(|v| v * scale), drawn);
@@ -134,7 +134,7 @@ impl<'a> ResourceTable<'a> {
             effects: Some(EffectState {
                 raster,
                 image_bytes: 0,
-                scale,
+                pixels_per_unit: scale,
                 canvas,
             }),
             ..Self::default()
@@ -145,9 +145,7 @@ impl<'a> ResourceTable<'a> {
 pub(super) struct EffectState<'a> {
     pub(super) raster: FlattenBudget<'a>,
     pub(super) image_bytes: usize,
-    /// The pixels of a filter result for each unit of the scene.
-    pub(super) scale: f64,
-    /// The part of the scene, or of the pattern tile, that the stream shows.
+    pub(super) pixels_per_unit: f64,
     pub(super) canvas: Bounds,
 }
 
@@ -176,7 +174,6 @@ impl Content<'_, '_> {
         effects.is_some_and(|state| state.raster.check_deadline().is_err())
     }
 
-    /// Sets the part of the scene that filter results show, and returns the old one.
     fn replace_canvas(&mut self, canvas: Option<Bounds>) -> Option<Bounds> {
         let state = self.table.as_mut()?.effects.as_mut()?;
         Some(std::mem::replace(&mut state.canvas, canvas?))

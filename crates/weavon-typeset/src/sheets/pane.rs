@@ -23,8 +23,6 @@ use crate::tags::{Attributes, HeaderScope, Mark};
 use crate::{PdfResult as Result, pdf_err};
 
 const MAX_EMPTY_CELLS: usize = 20_000;
-/// A sheet at the smallest scale has less than a tenth of these cells on an A4
-/// page.
 const MAX_PANE_CELLS: usize = 1 << 20;
 const GRIDLINE: Rgb = [0.75; 3];
 
@@ -36,9 +34,7 @@ pub(super) struct Pane<'a> {
     cols: &'a Track,
     rows: &'a Track,
     from: (f64, f64),
-    /// The columns of the pane that are not hidden.
     shown_cols: Vec<u32>,
-    /// The rows of the pane that are not hidden.
     shown_rows: Vec<u32>,
     /// The left and the right edge of all cells of the page, for a sheet from
     /// right to left.
@@ -112,7 +108,6 @@ fn parts<'a>(band: Band, titles: Option<&'a Track>, track: &'a Track) -> Vec<Par
     titles.into_iter().chain([body]).collect()
 }
 
-/// The tags of each table of a range. The key is the index of the table.
 pub(super) type Tags = HashMap<usize, TableTags>;
 
 pub(super) struct TableTags {
@@ -123,8 +118,7 @@ pub(super) struct TableTags {
 #[derive(Clone, Copy)]
 struct RowTags {
     elem: usize,
-    /// The first column without a cell. The pages add the columns in order.
-    next: u32,
+    next_col: u32,
 }
 
 pub(super) fn draw_page(
@@ -259,27 +253,24 @@ fn header_row(range: &RangePlan, sheet: &SheetSection) -> Option<u32> {
 
 struct Merge {
     range: CellRange,
-    /// The first cell of the merge that the pane shows.
-    start: Option<(u32, u32)>,
+    first_shown: Option<(u32, u32)>,
 }
 
 type Merged = HashMap<(u32, u32), Merge>;
 
-/// The shown indexes of a pane, with the one before them and the one after
-/// them.
-fn around(track: &Track, shown: &[u32]) -> Vec<u32> {
+fn with_neighbors(track: &Track, shown: &[u32]) -> Vec<u32> {
     let (Some(&first), Some(&last)) = (shown.first(), shown.last()) else {
         return Vec::new();
     };
     let before = track.shown_before(first);
     let before = before.or_else(|| track.first.checked_sub(1));
     let shown = before.into_iter().chain(shown.iter().copied());
-    shown.chain([track.next(last)]).collect()
+    shown.chain([track.next_shown(last)]).collect()
 }
 
 fn merged_cells(pane: &Pane) -> Merged {
-    let rows = around(pane.rows, &pane.shown_rows);
-    let cols = around(pane.cols, &pane.shown_cols);
+    let rows = with_neighbors(pane.rows, &pane.shown_rows);
+    let cols = with_neighbors(pane.cols, &pane.shown_cols);
     let mut out = HashMap::new();
     for merge in pane.sheet.grid.merges() {
         let within = |indexes: &[u32], first: u32, last: u32| {
@@ -291,11 +282,11 @@ fn merged_cells(pane: &Pane) -> Merged {
         let first = |shown: &[u32], range: Range<usize>| shown.get(range)?.first().copied();
         let start_row = first(&pane.shown_rows, within(&pane.shown_rows, top, bottom));
         let start_col = first(&pane.shown_cols, within(&pane.shown_cols, left, right));
-        let start = start_row.zip(start_col);
+        let first_shown = start_row.zip(start_col);
         for row in rows.get(within(&rows, top, bottom)).unwrap_or_default() {
             for col in cols.get(within(&cols, left, right)).unwrap_or_default() {
                 let range = *merge;
-                out.insert((*row, *col), Merge { range, start });
+                out.insert((*row, *col), Merge { range, first_shown });
             }
         }
     }
@@ -347,8 +338,8 @@ fn draw_fills(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
             let Some(area) = pane.range_area(&span).intersect(&pane.area) else {
                 continue;
             };
-            let starts =
-                pane.rows.starts(first.row.get(), row) && pane.cols.starts(first.col.get(), col);
+            let starts = pane.rows.is_first_shown(first.row.get(), row)
+                && pane.cols.is_first_shown(first.col.get(), col);
             if let Some(cell) = cell.filter(|_| starts)
                 && let Some(format) = &cell.conditional
             {
@@ -471,8 +462,8 @@ fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
     let (mut across, mut down) = (Edges::new(), Edges::new());
     let mut diagonals: Vec<(Border, [f64; 4])> = Vec::new();
     // The cells around the pane share a line with its outer cells.
-    let cols_around = around(pane.cols, &pane.shown_cols);
-    for row in around(pane.rows, &pane.shown_rows) {
+    let cols_around = with_neighbors(pane.cols, &pane.shown_cols);
+    for row in with_neighbors(pane.rows, &pane.shown_rows) {
         stage.context.check_deadline()?;
         for &col in &cols_around {
             let Some(own) = pos(row, col) else { continue };
@@ -487,22 +478,22 @@ fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
                 continue;
             }
             let b = &style.borders;
-            let top = pane.rows.starts(range.rows.first().get(), row);
-            let start = pane.cols.starts(range.cols.first().get(), col);
+            let top = pane.rows.is_first_shown(range.rows.first().get(), row);
+            let start = pane.cols.is_first_shown(range.cols.first().get(), col);
             if cols.contains(&col) {
                 if top {
                     put(&mut across, (row, col), b.top);
                 }
-                if pane.rows.ends(range.rows.last().get(), row) {
-                    put(&mut across, (pane.rows.next(row), col), b.bottom);
+                if pane.rows.is_last_shown(range.rows.last().get(), row) {
+                    put(&mut across, (pane.rows.next_shown(row), col), b.bottom);
                 }
             }
             if rows.contains(&row) {
                 if start {
                     put(&mut down, (col, row), b.start);
                 }
-                if pane.cols.ends(range.cols.last().get(), col) {
-                    put(&mut down, (pane.cols.next(col), row), b.end);
+                if pane.cols.is_last_shown(range.cols.last().get(), col) {
+                    put(&mut down, (pane.cols.next_shown(col), row), b.end);
                 }
             }
             if top && start && rows.contains(&row) && cols.contains(&col) {
@@ -527,10 +518,10 @@ fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
     };
     let (from, to) = (pane.from, pane.end());
     let lines = |track: &Track, shown: std::ops::RangeInclusive<u32>| {
-        *shown.start()..=track.next(*shown.end())
+        *shown.start()..=track.next_shown(*shown.end())
     };
     let (across_lines, down_lines) = (lines(pane.rows, rows), lines(pane.cols, cols));
-    for ((line, first, last), border) in runs(across, pane.cols) {
+    for ((line, first, last), border) in join_borders(across, pane.cols) {
         let y = pane.rows.start(line);
         if across_lines.contains(&line) && y >= from.1 - 0.01 && y <= to.1 + 0.01 {
             let x1 = pane.cols.start(first).max(from.0);
@@ -541,7 +532,7 @@ fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
             }
         }
     }
-    for ((line, first, last), border) in runs(down, pane.rows) {
+    for ((line, first, last), border) in join_borders(down, pane.rows) {
         let x = pane.cols.start(line);
         if down_lines.contains(&line) && x >= from.0 - 0.01 && x <= to.0 + 0.01 {
             let y1 = pane.rows.start(first).max(from.1);
@@ -567,13 +558,12 @@ impl Pane<'_> {
     }
 }
 
-/// Joins equal borders of cells side by side on `track`.
-fn runs(edges: Edges, track: &Track) -> Vec<((u32, u32, u32), Border)> {
+fn join_borders(edges: Edges, track: &Track) -> Vec<((u32, u32, u32), Border)> {
     let mut out: Vec<((u32, u32, u32), Border)> = Vec::new();
     for ((line, at), border) in edges {
         match out.last_mut() {
             Some(((old_line, _, last), old))
-                if *old_line == line && track.next(*last) == at && *old == border =>
+                if *old_line == line && track.next_shown(*last) == at && *old == border =>
             {
                 *last = at;
             }
@@ -642,7 +632,6 @@ fn column_name(col: u32) -> String {
     letters.iter().rev().collect()
 }
 
-/// Opens a `TD` or a `TH` that covers `columns` and `rows` of the table.
 fn begin_cell(stage: &mut Stage, scope: Option<HeaderScope>, (columns, rows): (u32, u32)) {
     let elem = stage.tags.begin(if scope.is_some() { "TH" } else { "TD" });
     let attributes = Attributes::Cell {
@@ -668,12 +657,11 @@ fn draw_cells(
         let Some(row_ix) = RowIx::new(row) else {
             continue;
         };
-        // A row that is not in the table shows the content of other rows.
         let elem = tags.elem;
         let mut row_tags = table.rows.contains(row).then(|| {
             tags.rows.entry(row).or_insert_with(|| RowTags {
                 elem: stage.tags.create("TR", elem),
-                next: 0,
+                next_col: 0,
             })
         });
         if let Some(tags) = &row_tags {
@@ -687,13 +675,13 @@ fn draw_cells(
             let merge = merged.get(&(row, col));
             let is_new = row_tags
                 .as_deref_mut()
-                .filter(|tags| col >= tags.next && table.cols.contains(col))
+                .filter(|tags| col >= tags.next_col && table.cols.contains(col))
                 .is_some_and(|tags| {
-                    tags.next = col + 1;
+                    tags.next_col = col + 1;
                     let first = merge.map(|merge| table.first_cell(&merge.range));
                     first.is_none_or(|first| first == Some((row, col)))
                 });
-            let starts = merge.is_none_or(|merge| merge.start == Some((row, col)));
+            let starts = merge.is_none_or(|merge| merge.first_shown == Some((row, col)));
             let first = merge.map_or(own, |merge| merge.range.first());
             let cell = pane.sheet.grid.cell(first).filter(|cell| {
                 let format = cell.conditional.as_ref();
@@ -744,8 +732,6 @@ fn draw_cells(
     Ok(())
 }
 
-/// Draws the text of the nearest cell on each side of the pane, because it can
-/// continue on this page.
 fn draw_overflow(
     stage: &mut Stage,
     styles: &Styles,

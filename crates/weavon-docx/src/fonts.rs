@@ -263,7 +263,7 @@ fn descendants(root: &XmlElement) -> impl Iterator<Item = &XmlElement> {
 }
 
 #[cfg(test)]
-#[allow(deprecated)]
+#[expect(deprecated, reason = "the tests cover the deprecated function")]
 mod tests {
     use weavon_archive::zip::ArchiveWriter;
 

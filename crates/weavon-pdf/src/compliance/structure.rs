@@ -161,7 +161,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
 }
 
 /// Checks that a table of contents has only entries, lists of entries and a
-/// caption.
+/// caption (ISO 14289-1, 7.2).
 pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     const AUDIT: &str = "table of contents";
     let mut budget = MAX_STEPS;

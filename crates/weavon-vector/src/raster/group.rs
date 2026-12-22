@@ -6,28 +6,17 @@ use crate::scene::{
     Bounds, ClipPath, Extent, Filter, Group, Item, Mask, MaskKind, Transform, clipped, items_bounds,
 };
 
-/// The most memory that the layers of one picture use at one time.
 const MAX_LIVE_LAYER_BYTES: f64 = 64.0 * 1024.0 * 1024.0;
-
-/// The most bytes that the steps of all layers of one picture read and write.
 const MAX_TOTAL_LAYER_BYTES: f64 = 512.0 * 1024.0 * 1024.0;
-
-/// The part of the total that is not for the layers in patterns.
-const SHARED: f64 = 0.875;
-
+const SHARE_OUT_OF_PATTERNS: f64 = 0.875;
 const MAX_LAYER_DIM: f64 = 8192.0;
-
-/// The number of times that a layer can get fewer pixels to fit a limit.
 const MAX_PLANS: usize = 16;
-
-/// The areas have whole pixels, so a scale without this factor is too large.
-const SMALLER: f64 = 0.95;
+const ROUNDING_MARGIN: f64 = 0.95;
 
 pub(super) struct LayerBudget {
     live: f64,
     total: f64,
-    /// The scale of a layer that is in no other layer.
-    detail: f64,
+    outer_scale: f64,
 }
 
 impl Default for LayerBudget {
@@ -35,25 +24,21 @@ impl Default for LayerBudget {
         Self {
             live: 0.0,
             total: 0.0,
-            detail: 1.0,
+            outer_scale: 1.0,
         }
     }
 }
 
 impl LayerBudget {
-    /// The part of its pixels that a layer can have. `levels` is the number of
-    /// layers that share the memory.
-    fn fit(&self, plan: &Plan, levels: usize) -> f64 {
+    fn pixel_share(&self, plan: &Plan, levels: usize) -> f64 {
         let free = MAX_LIVE_LAYER_BYTES - self.live;
-        (free / plan.peak)
-            .min(free / levels as f64 / plan.held)
-            .min((MAX_LAYER_DIM / plan.side).powi(2))
+        (free / plan.peak_bytes)
+            .min(free / levels as f64 / plan.held_bytes)
+            .min((MAX_LAYER_DIM / plan.longest_side).powi(2))
     }
 }
 
 impl FlattenBudget<'_> {
-    /// Gives all layers of `items` the same scale, so that a picture with many
-    /// of them stays below the limit.
     pub(crate) fn share_layers(
         &mut self,
         items: &[Item],
@@ -61,19 +46,19 @@ impl FlattenBudget<'_> {
         visible: Bounds,
         drawn: Drawn,
     ) {
-        let left = SHARED * (MAX_TOTAL_LAYER_BYTES - self.layers.total);
+        let left = SHARE_OUT_OF_PATTERNS * (MAX_TOTAL_LAYER_BYTES - self.layers.total);
         let mut scale = 1.0;
         for _ in 0..MAX_PLANS {
-            let share = |plan: &Plan, levels: usize| self.layers.fit(plan, levels).min(1.0);
+            let share = |plan: &Plan, levels: usize| self.layers.pixel_share(plan, levels).min(1.0);
             let xform = Transform::scale(scale, scale).multiply(xform);
             let visible = visible.map(|v| v * scale);
             let fit = left / layers_work(items, xform, visible, drawn, &share);
             if fit.is_nan() || fit >= 1.0 {
                 break;
             }
-            scale *= SMALLER * fit.max(0.0).sqrt();
+            scale *= ROUNDING_MARGIN * fit.max(0.0).sqrt();
         }
-        self.layers.detail = scale;
+        self.layers.outer_scale = scale;
     }
 }
 
@@ -151,7 +136,7 @@ pub(crate) fn rasterize_layer(
     let mut scale = if is_inside_a_layer {
         1.0
     } else {
-        budget.layers.detail
+        budget.layers.outer_scale
     };
     for _ in 0..MAX_PLANS {
         let scaled = |area: Bounds| area.map(|v| v * scale);
@@ -159,12 +144,15 @@ pub(crate) fn rasterize_layer(
         let Some(plan) = Plan::new(source, ink.map(scaled), xform, scaled(visible)) else {
             return Ok(None);
         };
-        let fit = budget.layers.fit(&plan, levels).min(left / plan.work);
+        let fit = budget
+            .layers
+            .pixel_share(&plan, levels)
+            .min(left / plan.work_bytes);
         if fit >= 1.0 {
-            budget.layers.total += plan.work;
-            budget.layers.live += plan.held;
+            budget.layers.total += plan.work_bytes;
+            budget.layers.live += plan.held_bytes;
             let image = draw_layer(source, &plan, xform, outliner, budget);
-            budget.layers.live -= plan.held;
+            budget.layers.live -= plan.held_bytes;
             let [x0, y0, x1, y1] = plan.areas.last().unwrap_or_default();
             return Ok(Some(Layer {
                 image: image?,
@@ -174,7 +162,7 @@ pub(crate) fn rasterize_layer(
         if fit <= 0.0 {
             break;
         }
-        scale *= SMALLER * fit.sqrt();
+        scale *= ROUNDING_MARGIN * fit.sqrt();
     }
     Err(VectorError::LimitExceeded("max_layer_bytes"))
 }
@@ -285,7 +273,7 @@ mod tests {
 
         budget.layers.total = MAX_TOTAL_LAYER_BYTES - 1_000_000.0;
         let drawn = Drawn {
-            times: 1.0,
+            by_layers: 1.0,
             in_stream: false,
         };
         budget.share_layers(&items, Transform::identity(), CANVAS, drawn);

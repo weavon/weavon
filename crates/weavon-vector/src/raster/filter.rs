@@ -12,14 +12,12 @@ type Premultiplied = [u16; 4];
 
 const ONE: f32 = 65_535.0;
 
-/// The pixels of `area`, which has whole pixels.
 struct Buffer {
     area: Bounds,
     pixels: Vec<Premultiplied>,
     linear: bool,
 }
 
-/// The index of the last primitive that reads each result.
 pub(super) fn last_uses(primitives: &[FilterPrimitive]) -> Vec<usize> {
     let mut last: Vec<usize> = (0..primitives.len()).collect();
     for (index, primitive) in primitives.iter().enumerate() {
@@ -34,8 +32,6 @@ pub(super) fn last_uses(primitives: &[FilterPrimitive]) -> Vec<usize> {
     last
 }
 
-/// Runs the primitives on `source`, which has the pixels of `areas.source`, and
-/// returns the pixels of the last area.
 pub(super) fn apply(
     filter: &Filter,
     areas: &FilterAreas,
@@ -108,13 +104,13 @@ impl FilterEffect {
     ) -> Buffer {
         match self {
             Self::Blur(_, deviation) => {
-                let [across, down] = xform.axis_lengths(*deviation);
+                let [across, down] = xform.ellipse_half_extents(*deviation);
                 let (width, height) = image.size();
                 blur_lines(&mut image.pixels, width, 1, across);
                 blur_lines(&mut image.pixels, height, width, down);
             }
             Self::Offset(_, by) => {
-                image.area = moved(image.area, xform.turn(*by).map(f64::round));
+                image.area = moved(image.area, xform.map_direction(*by).map(f64::round));
             }
             Self::ColorMatrix(_, matrix) => {
                 let matrix = matrix.map(|v| v as f32);
@@ -246,7 +242,6 @@ fn size([x0, y0, x1, y1]: Bounds) -> (usize, usize) {
     ((x1 - x0) as usize, (y1 - y0) as usize)
 }
 
-/// Copies the pixels that both areas have.
 fn copy_shared<S, T>(
     (source, from): (&[S], Bounds),
     (target, to): (&mut [T], Bounds),

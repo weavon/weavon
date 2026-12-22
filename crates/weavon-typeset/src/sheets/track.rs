@@ -8,12 +8,8 @@ use crate::PdfResult as Result;
 
 const MIN_CELLS_FRACTION: f64 = 0.1;
 const SLACK: f64 = 0.01;
-/// Two positions with a smaller distance are one edge. The smallest row of a
-/// file is ten times as high.
-const EDGE: f64 = 0.001;
+const SAME_EDGE: f64 = 0.001;
 
-/// Rows or columns side by side, as runs of one size. The memory depends on
-/// the number of sizes, and not on the number of rows.
 #[derive(Debug)]
 pub(super) struct Track {
     pub(super) first: u32,
@@ -35,8 +31,6 @@ impl Run {
 }
 
 impl Track {
-    /// `cuts` has each index with a size that can be different from the size
-    /// before it.
     pub(super) fn new<I: GridIndex>(
         span: Span<I>,
         cuts: impl IntoIterator<Item = u32>,
@@ -63,8 +57,7 @@ impl Track {
         self.last + 1
     }
 
-    /// The run that contains `index`, and the index after the run.
-    fn run(&self, index: u32) -> (Run, u32) {
+    fn run_and_end(&self, index: u32) -> (Run, u32) {
         let next = self.runs.partition_point(|run| run.first <= index).max(1);
         let run = self.runs.get(next - 1).copied().unwrap_or_default();
         (
@@ -81,7 +74,7 @@ impl Track {
     /// has the nearest edge.
     pub(super) fn start(&self, index: u32) -> f64 {
         let index = index.clamp(self.first, self.after());
-        self.run(index).0.start(index)
+        self.run_and_end(index).0.start(index)
     }
 
     pub(super) fn end(&self, index: u32) -> f64 {
@@ -91,9 +84,7 @@ impl Track {
         self.start(index.saturating_add(1))
     }
 
-    /// The index after the last edge that is `before`. The end of the track is
-    /// an edge.
-    fn after_edges(&self, before: impl Fn(f64) -> bool) -> u32 {
+    fn after_last_edge(&self, before: impl Fn(f64) -> bool) -> u32 {
         let next = self.runs.partition_point(|run| before(run.at));
         let Some(run) = next.checked_sub(1).and_then(|at| self.runs.get(at)) else {
             return self.first;
@@ -107,8 +98,10 @@ impl Track {
     }
 
     pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
-        let first = self.after_edges(|edge| edge <= from + EDGE);
-        let end = self.after_edges(|edge| edge < to - EDGE).min(self.after());
+        let first = self.after_last_edge(|edge| edge <= from + SAME_EDGE);
+        let end = self
+            .after_last_edge(|edge| edge < to - SAME_EDGE)
+            .min(self.after());
         first.saturating_sub(1).clamp(self.first, end)..end
     }
 
@@ -122,10 +115,9 @@ impl Track {
             .map(move |(run, end)| run.first.max(range.start)..end.min(range.end))
     }
 
-    /// The last index before `index` that is not hidden.
     pub(super) fn shown_before(&self, index: u32) -> Option<u32> {
         let index = index.min(self.after()).checked_sub(1)?;
-        let (run, _) = self.run(index);
+        let (run, _) = self.run_and_end(index);
         let index = if run.size > 0.0 {
             index
         } else {
@@ -134,23 +126,19 @@ impl Track {
         (index >= self.first).then_some(index)
     }
 
-    /// The first index from `index` that is not hidden.
     pub(super) fn shown_from(&self, index: u32) -> Option<u32> {
         self.shown_runs(index..self.after()).next()?.next()
     }
 
-    /// `index` is the first index from `first` that is not hidden.
-    pub(super) fn starts(&self, first: u32, index: u32) -> bool {
+    pub(super) fn is_first_shown(&self, first: u32, index: u32) -> bool {
         first == index || first >= self.first && self.shown_from(first) == Some(index)
     }
 
-    /// `index` is the last index up to `last` that is not hidden.
-    pub(super) fn ends(&self, last: u32, index: u32) -> bool {
+    pub(super) fn is_last_shown(&self, last: u32, index: u32) -> bool {
         last == index || last <= self.last && self.shown_before(last + 1) == Some(index)
     }
 
-    /// The index at the line after `index`, past the hidden indexes.
-    pub(super) fn next(&self, index: u32) -> u32 {
+    pub(super) fn next_shown(&self, index: u32) -> u32 {
         let next = index + 1;
         self.shown_from(next).unwrap_or(next.max(self.after()))
     }
@@ -164,8 +152,6 @@ impl Track {
             ..bands.after_bands(|band| band.from < to - SLACK)
     }
 
-    /// Divides the track into pages. One step makes all equal pages of a run,
-    /// so the work depends on the number of runs, breaks and titles.
     pub(super) fn bands<I: GridIndex>(
         &self,
         context: &Context,
@@ -189,15 +175,13 @@ impl Track {
             let next_break = breaks.partition_point(|at| at.get() <= first);
             let next_break = breaks.get(next_break).map(|at| at.get());
 
-            let (run, run_end) = self.run(first);
-            if (from - run.start(first)).abs() < EDGE {
+            let (run, run_end) = self.run_and_end(first);
+            if (from - run.start(first)).abs() < SAME_EDGE {
                 let title_end = titles.filter(|titles| !repeats(titles));
                 let title_end = title_end.map(|titles| titles.after());
                 let stops = [next_break, title_end].into_iter().flatten();
                 let before_stop = stops.min().unwrap_or(u32::MAX) - first;
-                // A row of the run comes after each page of the group, so no
-                // other row can be on the page.
-                let rows = run_end - first - 1;
+                let rows_before_last = run_end - first - 1;
                 let on_page = ((body + SLACK) / run.size) as u32;
                 let (full, rest, on_page) = if on_page > 0 {
                     (0, f64::from(on_page) * run.size, on_page)
@@ -205,13 +189,13 @@ impl Track {
                     let full = ((run.size - SLACK) / body).ceil() - 1.0;
                     (full as u64, run.size - full * body, 1)
                 };
-                let repeat = u64::from(rows.min(before_stop) / on_page);
+                let repeat = u64::from(rows_before_last.min(before_stop) / on_page);
                 let group = Group {
                     first: out.len(),
                     from,
-                    full,
-                    body,
-                    rest,
+                    full_pages: full,
+                    full_size: body,
+                    last_size: rest,
                     repeat,
                     titles: titles_size,
                 };
@@ -222,8 +206,8 @@ impl Track {
                 }
                 if full > 0 {
                     out.groups.push(Group {
-                        full: full - 1,
-                        rest: body,
+                        full_pages: full - 1,
+                        last_size: body,
                         repeat: 1,
                         ..group
                     });
@@ -232,7 +216,7 @@ impl Track {
                 }
             }
 
-            let fits = self.after_edges(|edge| edge <= from + body + SLACK);
+            let fits = self.after_last_edge(|edge| edge <= from + body + SLACK);
             let mut to = self.start(fits.saturating_sub(1));
             if to <= from + SLACK {
                 to = (from + body).min(end);
@@ -245,9 +229,9 @@ impl Track {
             out.groups.push(Group {
                 first: out.len(),
                 from,
-                full: 0,
-                body,
-                rest: to - from,
+                full_pages: 0,
+                full_size: body,
+                last_size: to - from,
                 repeat: 1,
                 titles: titles_size,
             });
@@ -257,7 +241,6 @@ impl Track {
     }
 }
 
-/// The first value of `range` that is not `before`.
 fn partition(range: Range<u64>, before: impl Fn(u64) -> bool) -> u64 {
     let Range { mut start, mut end } = range;
     while start < end {
@@ -271,40 +254,39 @@ fn partition(range: Range<u64>, before: impl Fn(u64) -> bool) -> u64 {
     start
 }
 
-/// The pages of a track, in groups of equal pages.
 #[derive(Debug, Default)]
 pub(super) struct Bands {
     groups: Vec<Group>,
 }
 
-/// `repeat` times the same pages: `full` pages of the size `body`, and then
-/// one page of the size `rest`.
 #[derive(Clone, Copy, Debug)]
 struct Group {
     first: u64,
     from: f64,
-    full: u64,
-    body: f64,
-    rest: f64,
+    full_pages: u64,
+    full_size: f64,
+    last_size: f64,
     repeat: u64,
     titles: f64,
 }
 
 impl Group {
     fn after(&self) -> u64 {
-        let pages = self.repeat.saturating_mul(self.full.saturating_add(1));
+        let pages = self
+            .repeat
+            .saturating_mul(self.full_pages.saturating_add(1));
         self.first.saturating_add(pages)
     }
 
     fn band(&self, index: u64) -> Band {
-        let (index, pages) = (index - self.first, self.full.saturating_add(1));
+        let (index, pages) = (index - self.first, self.full_pages.saturating_add(1));
         let (round, page) = (index / pages, index % pages);
-        let round_size = self.full as f64 * self.body + self.rest;
-        let from = self.from + round as f64 * round_size + page as f64 * self.body;
-        let size = if page < self.full {
-            self.body
+        let round_size = self.full_pages as f64 * self.full_size + self.last_size;
+        let from = self.from + round as f64 * round_size + page as f64 * self.full_size;
+        let size = if page < self.full_pages {
+            self.full_size
         } else {
-            self.rest
+            self.last_size
         };
         Band {
             from,
@@ -325,7 +307,6 @@ impl Bands {
         (index < group.after()).then(|| group.band(index))
     }
 
-    /// The index after the last band that is `before`.
     fn after_bands(&self, before: impl Fn(Band) -> bool) -> u64 {
         let is_before = |group: &Group| before(group.band(group.first));
         let next = self.groups.partition_point(is_before);
@@ -423,7 +404,6 @@ mod tests {
         assert!(bands(&track(0, &[0.0]), 50.0, None, &[]).is_empty());
     }
 
-    /// The same pages from the edge of each row.
     fn plain_bands(
         first: u32,
         sizes: &[f64],
@@ -439,7 +419,10 @@ mod tests {
         let mut out = Vec::new();
         let mut from = 0.0;
         while from < end - SLACK {
-            let at = edges.iter().rposition(|edge| *edge <= from + EDGE).unwrap();
+            let at = edges
+                .iter()
+                .rposition(|edge| *edge <= from + SAME_EDGE)
+                .unwrap();
             let titles = titles.filter(|(last, _)| *last < first + at as u32);
             let titles = titles.map_or(0.0, |(_, size)| size);
             let titles = if room - titles >= 0.1 * room {

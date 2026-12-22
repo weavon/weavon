@@ -76,14 +76,12 @@ impl Transform {
         ])
     }
 
-    /// Maps a direction, so the translation has no effect.
-    pub(crate) fn turn(self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn map_direction(self, [x, y]: [f64; 2]) -> [f64; 2] {
         let [a, b, c, d, ..] = self.0;
         [a * x + c * y, b * x + d * y]
     }
 
-    /// Maps an ellipse with these half axes and returns its half width and half height.
-    pub(crate) fn axis_lengths(self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn ellipse_half_extents(self, [x, y]: [f64; 2]) -> [f64; 2] {
         let [a, b, c, d, ..] = self.0;
         [(a * x).hypot(c * y), (b * x).hypot(d * y)]
     }

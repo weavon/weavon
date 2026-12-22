@@ -5,36 +5,21 @@ use crate::scene::{
     clipped, grown, intersect, items_bounds, moved, union,
 };
 
-/// The bytes of one pixel of a layer.
-const PIXEL: f64 = 4.0;
+const PIXEL_BYTES: f64 = 4.0;
+const FILTER_PIXEL_BYTES: f64 = 8.0;
+const STRIP_COLUMN_BYTES: f64 = 8.0 * super::STRIP_HEIGHT as f64;
+const BLUR_READS_AND_WRITES: f64 = 12.0;
 
-/// The bytes of one pixel while a filter runs.
-const FILTER_PIXEL: f64 = 8.0;
-
-/// The rasterizer keeps this many bytes for each column while it draws items.
-const COLUMN: f64 = 8.0 * super::STRIP_HEIGHT as f64;
-
-/// The six passes of a blur read and write each pixel.
-const BLUR_PASSES: f64 = 12.0;
-
-/// The pixels that a layer and each step of its filter have, and their cost in
-/// bytes. All areas have whole pixels of one grid.
 #[derive(Default)]
 pub(super) struct Plan {
     pub(super) areas: FilterAreas,
-    /// The memory in use while the items of the layer or of its mask are drawn.
-    pub(super) held: f64,
-    /// The largest memory that is in use at one time.
-    pub(super) peak: f64,
-    /// The sum of what all steps read and write.
-    pub(super) work: f64,
-    /// The longest side of an area.
-    pub(super) side: f64,
+    pub(super) held_bytes: f64,
+    pub(super) peak_bytes: f64,
+    pub(super) work_bytes: f64,
+    pub(super) longest_side: f64,
 }
 
 impl Plan {
-    /// Returns `None` when `visible` shows no part of the layer. `ink` has the
-    /// items of the layer, and `xform` maps scene coordinates to pixels.
     pub(super) fn new(
         source: LayerSource<'_>,
         ink: Option<Bounds>,
@@ -47,21 +32,23 @@ impl Plan {
             None => plan.areas.source = whole_pixels(intersect(ink?, visible)?),
         }
         let result = plan.areas.last()?;
-        let drawn = plan.areas.source.map_or(0.0, |area| plan.add(area, PIXEL));
-        let columns = |area: Bounds| (area[2] - area[0]) * COLUMN;
-        plan.held = drawn + plan.areas.source.map_or(0.0, columns);
+        let drawn = plan
+            .areas
+            .source
+            .map_or(0.0, |area| plan.add(area, PIXEL_BYTES));
+        let columns = |area: Bounds| (area[2] - area[0]) * STRIP_COLUMN_BYTES;
+        plan.held_bytes = drawn + plan.areas.source.map_or(0.0, columns);
         if source.mask.is_some() {
-            let image_and_mask = 2.0 * plan.add(result, PIXEL) + columns(result);
-            plan.held = plan.held.max(image_and_mask);
+            let image_and_mask = 2.0 * plan.add(result, PIXEL_BYTES) + columns(result);
+            plan.held_bytes = plan.held_bytes.max(image_and_mask);
         }
         if let Some(filter) = source.filter {
             plan.count_steps(filter, drawn, xform);
         }
-        plan.peak = plan.peak.max(plan.held);
+        plan.peak_bytes = plan.peak_bytes.max(plan.held_bytes);
         Some(plan)
     }
 
-    /// Finds the pixels of each step that `visible` needs, from the last step back.
     fn need(&mut self, filter: &Filter, ink: Option<Bounds>, xform: Transform, visible: Bounds) {
         let ink = filter.ink(ink, xform);
         let xform = xform.multiply(filter.transform);
@@ -107,20 +94,20 @@ impl Plan {
         let last_uses = last_uses(&filter.primitives);
         let mut kept = 0.0;
         let sizes: Vec<f64> = (self.areas.results.iter())
-            .map(|area| area.map_or(0.0, |area| pixels(area) * FILTER_PIXEL))
+            .map(|area| area.map_or(0.0, |area| pixels(area) * FILTER_PIXEL_BYTES))
             .collect();
         for (index, primitive) in filter.primitives.iter().enumerate() {
             let Some(area) = self.areas.results.get(index).copied().flatten() else {
                 continue;
             };
             let area = work_area(&primitive.effect, area, &self.areas, xform);
-            let bytes = self.add(area, FILTER_PIXEL);
-            self.peak = self.peak.max(source + kept + 2.0 * bytes);
+            let bytes = self.add(area, FILTER_PIXEL_BYTES);
+            self.peak_bytes = self.peak_bytes.max(source + kept + 2.0 * bytes);
             let passes = match primitive.effect {
-                FilterEffect::Blur(..) => BLUR_PASSES,
+                FilterEffect::Blur(..) => BLUR_READS_AND_WRITES,
                 _ => primitive.effect.inputs().len() as f64,
             };
-            self.work += passes * bytes;
+            self.work_bytes += passes * bytes;
             let ends = last_uses.iter().zip(&sizes).take(index);
             let ended: f64 = ends
                 .filter(|(last, _)| **last == index)
@@ -132,22 +119,25 @@ impl Plan {
 
     fn add(&mut self, area: Bounds, pixel: f64) -> f64 {
         let bytes = pixels(area) * pixel;
-        self.side = self.side.max(area[2] - area[0]).max(area[3] - area[1]);
-        self.work += bytes;
+        self.longest_side = self
+            .longest_side
+            .max(area[2] - area[0])
+            .max(area[3] - area[1]);
+        self.work_bytes += bytes;
         bytes
     }
 }
 
-/// The part of the inputs that `area` of the result needs.
 fn read_area(effect: &FilterEffect, area: Bounds, xform: Transform) -> Bounds {
     match effect {
-        FilterEffect::Blur(_, deviation) => grown(area, blur_reach(xform.axis_lengths(*deviation))),
-        FilterEffect::Offset(_, by) => moved(area, xform.turn(*by).map(|v| -v.round())),
+        FilterEffect::Blur(_, deviation) => {
+            grown(area, blur_reach(xform.ellipse_half_extents(*deviation)))
+        }
+        FilterEffect::Offset(_, by) => moved(area, xform.map_direction(*by).map(|v| -v.round())),
         _ => area,
     }
 }
 
-/// The pixels of the buffer that `effect` changes to get `area` of its result.
 pub(super) fn work_area(
     effect: &FilterEffect,
     area: Bounds,
@@ -175,18 +165,12 @@ fn pixels([x0, y0, x1, y1]: Bounds) -> f64 {
     (x1 - x0) * (y1 - y0)
 }
 
-/// Who draws the layers of a list of items.
 #[derive(Clone, Copy)]
 pub(crate) struct Drawn {
-    /// How many layers around the items draw them.
-    pub(crate) times: f64,
-    /// Whether a PDF stream also draws them. It has a form, and no layer, for a
-    /// group without a filter.
+    pub(crate) by_layers: f64,
     pub(crate) in_stream: bool,
 }
 
-/// The sum of the work of the layers of `items`. `share` returns the part of
-/// its pixels that a layer can have.
 pub(super) fn layers_work(
     items: &[Item],
     xform: Transform,
@@ -207,24 +191,29 @@ pub(super) fn layers_work(
         };
         let (own, inside) = match &group.filter {
             Some(filter) => {
-                let times = drawn.times + f64::from(u8::from(drawn.in_stream));
+                let by_layers = drawn.by_layers + f64::from(u8::from(drawn.in_stream));
                 let in_stream = drawn.in_stream && filter.has_source_on_top();
-                (times, Drawn { times, in_stream })
+                (
+                    by_layers,
+                    Drawn {
+                        by_layers,
+                        in_stream,
+                    },
+                )
             }
-            None => (drawn.times, drawn),
+            None => (drawn.by_layers, drawn),
         };
         let of = |items: &[Item], area: Option<Bounds>| {
             area.map_or(0.0, |area| layers_work(items, xform, area, inside, share))
         };
         let mask = group.mask.as_ref();
-        plan.work * own * share(&plan, levels(source))
+        plan.work_bytes * own * share(&plan, levels(source))
             + of(&group.items, plan.areas.source)
             + mask.map_or(0.0, |mask| of(&mask.items, plan.areas.last()))
     });
     work.sum()
 }
 
-/// The number of layers that are in memory while the innermost one is drawn.
 pub(super) fn levels(source: LayerSource<'_>) -> usize {
     let mask = source.mask.map_or(&[][..], |mask| &mask.items);
     let inside = source.items.iter().chain(mask).map(|item| match item {

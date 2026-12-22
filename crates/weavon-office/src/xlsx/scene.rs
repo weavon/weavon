@@ -55,7 +55,7 @@ pub(super) struct SceneFill {
 
 const LAST_ROW: u32 = 1_048_575;
 const LAST_COL: u32 = 16_383;
-/// Excel shows a larger size at these limits.
+/// Excel limits a row and a column to these sizes.
 const MAX_ROW_POINTS: f64 = 409.5;
 const MAX_COLUMN_CHARS: f64 = 255.0;
 

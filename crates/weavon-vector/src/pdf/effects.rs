@@ -84,7 +84,7 @@ fn emit_filtered(form: &mut Content<'_, '_>, group: &Group, filter: &Filter) {
     let Some(state) = form.table.as_mut().and_then(|t| t.effects.as_mut()) else {
         return;
     };
-    let scale = state.scale;
+    let scale = state.pixels_per_unit;
     let visible = clipped(state.canvas, group.clip.as_deref(), Transform::identity());
     let layer = visible.map_or(Ok(None), |visible| {
         let pixels = Transform::scale(scale, scale);

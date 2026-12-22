@@ -262,7 +262,6 @@ fn xlsx_to_pdf_refuses_rows_that_need_too_many_pages() {
     assert!(error.contains("needs more than"), "{error}");
 }
 
-/// Hides the rows or the columns of each span.
 fn hidden<I: weavon_scene::GridIndex, S: Default>(spans: &[(u32, u32)]) -> Bands<I, S> {
     let band = |&(first, last): &(u32, u32)| {
         let span = Span::new(I::new(first).unwrap(), I::new(last).unwrap());
@@ -280,7 +279,6 @@ fn with_merges(names: &[&str], merges: &[(&str, &str)]) -> SheetSection {
     sheet
 }
 
-/// The message of the check when the rows of a table have different columns.
 fn irregular_rows(sheet: SheetSection) -> Option<String> {
     let (pdf, _) = sheet_pdf(sheet);
     let report = weavon_pdf::check_pdf_compliance(&pdf, weavon_pdf::ComplianceStandard::PdfUa1);
@@ -352,10 +350,8 @@ fn xlsx_to_pdf_gives_generated_sheets_regular_tables() {
             SheetCell::new(place(n % 4 == 0), CellValue::Text, text)
         });
         let mut sheet = SheetSection::default();
-        // A second build of the grid gives no warning for the items that the
-        // first build drops.
-        let grid = SheetGrid::from_source(cells.collect(), merges);
-        sheet.grid = SheetGrid::from_source(grid.cells().to_vec(), grid.merges().to_vec());
+        let valid = SheetGrid::from_source(cells.collect(), merges);
+        sheet.grid = SheetGrid::from_source(valid.cells().to_vec(), valid.merges().to_vec());
         let (first, last) = (pick(8), pick(8));
         sheet.rows = hidden(&[(first, first + pick(3))]);
         sheet.columns = hidden(&[(last, last + pick(2))]);
