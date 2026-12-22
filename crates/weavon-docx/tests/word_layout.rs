@@ -45,7 +45,7 @@ impl Docx {
         let relationships =
             |items: &str| format!(r#"<Relationships xmlns="{PACKAGE}">{items}</Relationships>"#);
         let mut rels = format!(
-            r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/>"#
+            r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="{OFFICE}/image" Target="media/logo.png"/>"#
         );
         let mut parts = Vec::new();
         for (at, (kind, content)) in self.pages.iter().enumerate() {
@@ -705,5 +705,42 @@ fn a_cell_takes_the_conditional_format_of_its_place_in_the_table() -> TestResult
     let (fills, lines) = fills_and_lines(&no_bands)?;
     assert_eq!(fills, last_row);
     assert_eq!(lines, last_row);
+    Ok(())
+}
+
+/// The tree has no block for a paragraph with no text and no picture. The
+/// other paragraphs of the list or of the cell keep their source.
+#[test]
+fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResult {
+    let content = |numbered: &str| {
+        let para = |content: &str| format!("<w:p>{numbered}{content}</w:p>");
+        [
+            para("<w:r><w:t>one</w:t></w:r>"),
+            para(""),
+            para(r#"<w:r><w:br/><w:t xml:space="preserve"> </w:t></w:r>"#),
+            para(&format!(
+                r#"<w:r><w:drawing><wp:inline><wp:extent cx="9" cy="9"/>{}</wp:inline></w:drawing></w:r>"#,
+                picture("rId3")
+            )),
+            para("<w:r><w:t>two</w:t></w:r>"),
+        ]
+        .concat()
+    };
+    let numbered = r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#;
+    let mut docx = Docx::body(format!(
+        r#"{}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        content(numbered),
+        content("")
+    ));
+    docx.numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#.to_owned();
+    let scene = docx.scene()?;
+    let sources: Vec<String> = scene
+        .mirror()
+        .iter()
+        .filter_map(|node| node.attach.as_ref())
+        .flat_map(|attach| scene.attach_paras(attach))
+        .map(|para| page_text(&scene, para))
+        .collect();
+    assert_eq!(sources, ["one", "", "two", "one", "", "two"]);
     Ok(())
 }
