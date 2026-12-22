@@ -1,12 +1,8 @@
-//! A slide deck as a scene. The test of the slide pages and the visual proof
-//! use the same deck.
-
 use std::sync::Arc;
 
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_scene::*;
 
-/// One slide has the size of 960 by 540 points.
 const WIDTH: u16 = 960;
 const HEIGHT: u16 = 540;
 
@@ -83,7 +79,6 @@ fn image_fill(crop: [i32; 4]) -> ImageFill {
     image
 }
 
-/// The place of a shape on the slide, in points.
 type Place = (i16, i16, u16, u16);
 
 fn drawing((x, y, w, h): Place, content: DrawingContent) -> Drawing {
@@ -210,7 +205,6 @@ impl Deck {
         self.scene.end_section(section).unwrap();
     }
 
-    /// A master with a gradient background, a band and the slide number.
     fn master(&mut self) -> SlideBase {
         let mut colors = [Color::rgb(0, 0, 0); 12];
         colors[ThemeColor::Light1 as usize] = Color::rgb(255, 255, 255);
@@ -574,7 +568,6 @@ impl Deck {
     }
 }
 
-/// Three shown slides and one hidden slide, with the document of the reader.
 pub(crate) fn deck() -> (Pandoc, Arc<SceneDoc>) {
     let mut deck = Deck::new();
     let base = deck.master();

@@ -29,9 +29,7 @@ pub(crate) const BLACK: Rgb = [0.0; 3];
 pub(crate) const WHITE: Rgb = [1.0; 3];
 
 const HALF_EMU_PER_POINT: f64 = 25_400.0;
-/// The largest font size, in points.
 const MAX_FONT_SIZE: f64 = 4000.0;
-/// The size of superscript and subscript text, as a part of the font size.
 const SCRIPT_SIZE: f64 = 0.66;
 
 pub(crate) fn points(length: Length) -> f64 {
@@ -50,8 +48,6 @@ pub(crate) fn color_rgb(color: Color) -> Rgb {
     [color.r, color.g, color.b].map(|channel| f64::from(channel) / 255.0)
 }
 
-/// A rectangle with its top left corner, in points from the top left corner
-/// of the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Area {
     pub(crate) x: f64,
@@ -77,7 +73,6 @@ impl Area {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
 
-    /// The common part of two areas, or `None` when it is empty.
     pub(crate) fn intersect(&self, other: &Self) -> Option<Self> {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
         let w = self.right().min(other.right()) - x;
@@ -86,27 +81,20 @@ impl Area {
     }
 }
 
-/// The look of a text run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub(crate) font: Font,
     pub(crate) size: f64,
-    /// The line height above and below the baseline, in parts of `size`.
     pub(crate) line: (f64, f64),
     pub(crate) color: Rgb,
     pub(crate) underline: bool,
     pub(crate) strike: bool,
     pub(crate) highlight: Option<Rgb>,
-    /// The distance of the baseline above the baseline of the line.
     pub(crate) rise: f64,
-    /// The added space after each character.
     pub(crate) spacing: f64,
-    /// The index of the link in [`Stage::links`].
     pub(crate) link: Option<usize>,
 }
 
-/// The font that stands for a font of the scene. `scale` makes the text of a
-/// substitute as wide as the text of a narrower original.
 #[derive(Clone, Copy, Debug)]
 struct Substitute {
     font: Font,
@@ -121,17 +109,13 @@ pub(crate) struct Stage<'a> {
     pub(crate) fonts: Fonts,
     pub(crate) tags: Tagger,
     pub(crate) theme: Option<ThemeColors>,
-    /// The number of the current page in a page field.
     pub(crate) page_number: u64,
-    /// The number of pages in a page count field.
     pub(crate) page_count: u64,
-    /// The targets of the links, by [`Look::link`].
     pub(crate) links: Vec<String>,
-    /// `true` in a header or a footer.
     running: bool,
     /// More than 0 while a rotation is active, so a link area has no place on
     /// the axes of the page.
-    turned: usize,
+    rotation_depth: usize,
     canvas: Canvas,
     max_pages: usize,
     output_limit: usize,
@@ -165,7 +149,7 @@ impl<'a> Stage<'a> {
             page_count: 1,
             links: Vec::new(),
             running: false,
-            turned: 0,
+            rotation_depth: 0,
             canvas,
             max_pages,
             output: 0,
@@ -178,7 +162,6 @@ impl<'a> Stage<'a> {
         }
     }
 
-    /// Returns an error when `pages` pages are too many.
     pub(crate) fn check_pages(&self, pages: usize) -> Result<()> {
         if pages <= self.max_pages {
             return Ok(());
@@ -225,7 +208,6 @@ impl<'a> Stage<'a> {
         }
     }
 
-    /// The index of the current page.
     fn page(&self) -> usize {
         self.pages.len()
     }
@@ -234,7 +216,6 @@ impl<'a> Stage<'a> {
         self.sizes.last().map_or(792.0, |(_, height)| *height)
     }
 
-    /// Adds a bookmark at the top of the current page.
     pub(crate) fn outline(&mut self, title: &str) {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         if !title.is_empty() {
@@ -248,8 +229,6 @@ impl<'a> Stage<'a> {
         }
     }
 
-    /// Makes the operations that follow belong to `mark`. In a header or a
-    /// footer, all content belongs to its artifact.
     pub(crate) fn mark(&mut self, mark: Mark) {
         if !self.running {
             let page = self.page();
@@ -257,7 +236,6 @@ impl<'a> Stage<'a> {
         }
     }
 
-    /// Draws `body` as the header or the footer of the page.
     pub(crate) fn running(
         &mut self,
         artifact: Artifact,
@@ -276,7 +254,6 @@ impl<'a> Stage<'a> {
         [area.x, self.page_height() - area.bottom(), area.w, area.h].into()
     }
 
-    /// Draws `body` in its own graphics state.
     fn scoped(
         &mut self,
         saved: Saved,
@@ -303,7 +280,6 @@ impl<'a> Stage<'a> {
         self.scoped(Saved::Clip(self.rect(area)), None, body)
     }
 
-    /// Draws `body` turned clockwise by `degrees` around `center`.
     pub(crate) fn turned(
         &mut self,
         degrees: f64,
@@ -323,9 +299,9 @@ impl<'a> Stage<'a> {
             x - x * cos + y * sin,
             y - x * sin - y * cos,
         ];
-        self.turned += 1;
+        self.rotation_depth += 1;
         let result = self.scoped(Saved::Unchanged, Some(matrix), body);
-        self.turned -= 1;
+        self.rotation_depth -= 1;
         result
     }
 
@@ -334,7 +310,6 @@ impl<'a> Stage<'a> {
         self.path(Pen::fill(color), shape, PaintOp::Fill);
     }
 
-    /// Draws straight lines, each from its first point to its second point.
     pub(crate) fn lines(&mut self, pen: Pen, lines: &[[f64; 4]]) {
         let height = self.page_height();
         let segments = lines.iter().flat_map(|&[x1, y1, x2, y2]| {
@@ -351,18 +326,14 @@ impl<'a> Stage<'a> {
         self.out.push(DrawOp::Path(Path { pen, shape, paint }));
     }
 
-    /// Draws segments that already have the axes of the display list.
     pub(crate) fn segments(&mut self, pen: Pen, segments: Vec<Segment>, paint: PaintOp) {
         self.path(pen, Shape::Segments(segments), paint);
     }
 
-    /// A position on the axes of the display list.
     pub(crate) fn point(&self, x: f64, y: f64) -> crate::display::Point {
         (x, self.page_height() - y).into()
     }
 
-    /// Draws a border line, horizontal or vertical, on the line between two
-    /// points. `scale` is the scale of the page.
     pub(crate) fn border(&mut self, border: &Border, [x1, y1, x2, y2]: [f64; 4], scale: f64) {
         let color = self.color(border.color, BLACK);
         let width = (points(border.width) * scale).clamp(0.2, 12.0);
@@ -406,13 +377,10 @@ impl<'a> Stage<'a> {
         }
     }
 
-    /// The color and the opacity of a paint.
     pub(crate) fn paint(&self, paint: &Paint, auto: Rgb) -> (Rgb, f64) {
         (self.color(paint.color, auto), part(paint.opacity))
     }
 
-    /// Draws the image at `url` in `area`. Returns `false` when the image
-    /// does not load.
     pub(crate) fn image(&mut self, url: &str, area: Area) -> Result<bool> {
         let graphic = self.graphics.image(self.context, url, "")?;
         if let Some(graphic) = graphic {
@@ -425,14 +393,11 @@ impl<'a> Stage<'a> {
         Ok(graphic.is_some())
     }
 
-    /// The natural size of the image at `url`, in points.
     pub(crate) fn image_size(&mut self, url: &str) -> Result<Option<(f64, f64)>> {
         let graphic = self.graphics.image(self.context, url, "")?;
         Ok(graphic.map(|graphic| graphic.natural))
     }
 
-    /// Draws the SVG elements `body` in `area`. The user units of `body` are
-    /// points from the top left corner of `area`.
     pub(crate) fn svg(&mut self, body: &str, area: Area) -> Result<bool> {
         let (w, h) = (area.w.max(0.01), area.h.max(0.01));
         let mut url = String::from("data:image/svg+xml,");
@@ -451,7 +416,6 @@ impl<'a> Stage<'a> {
         self.image(&url, area)
     }
 
-    /// The look of the text of a run format. `scale` multiplies the size.
     pub(crate) fn look(&mut self, format: &RunFormat, scale: f64) -> Result<Look> {
         let fonts = &format.fonts;
         let face = fonts.ascii.or(fonts.h_ansi).or(fonts.east_asia);
@@ -509,7 +473,6 @@ impl<'a> Stage<'a> {
         Ok(found)
     }
 
-    /// Draws `text` with its baseline start at `(x, y)`.
     pub(crate) fn text(
         &mut self,
         text: &str,
@@ -546,7 +509,7 @@ impl<'a> Stage<'a> {
     /// Makes `area` a link of the structure element `elem`. A turned area
     /// has no place on the axes of the page, so it gets no link.
     pub(crate) fn link(&mut self, elem: usize, link: usize, contents: &str, area: Area) {
-        let Some(url) = self.links.get(link).filter(|_| self.turned == 0) else {
+        let Some(url) = self.links.get(link).filter(|_| self.rotation_depth == 0) else {
             return;
         };
         let rect = self.rect(area);
@@ -565,24 +528,17 @@ impl<'a> Stage<'a> {
         });
     }
 
-    /// Returns `true` when the content can hold a link.
     pub(crate) fn takes_links(&self) -> bool {
-        self.turned == 0 && !self.running
+        self.rotation_depth == 0 && !self.running
     }
 }
 
-/// The line height of Arial above and below the baseline, in em.
 pub(crate) const ARIAL_LINE: (f64, f64) = (0.938, 0.212);
 
-/// What the layout knows about a font that the document names.
 pub(crate) struct Metrics {
     generic: GenericFamily,
-    /// The size of the bundled font at which its text has the width of this
-    /// font.
     substitute_scale: f64,
-    /// The line height above and below the baseline, in em.
     line: (f64, f64),
-    /// The width of the widest digit, in em.
     pub(crate) digit: f64,
 }
 
@@ -612,9 +568,7 @@ impl Metrics {
     }
 }
 
-/// The dashes of a line, as lines of their own.
 fn dashes([x1, y1, x2, y2]: [f64; 4], on: f64, off: f64) -> Vec<[f64; 4]> {
-    /// The most dashes of one line. A longer line has longer dashes.
     const MAX_DASHES: f64 = 2000.0;
     let length = (x2 - x1).hypot(y2 - y1);
     let step = (on + off).max(length / MAX_DASHES);

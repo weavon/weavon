@@ -1,8 +1,3 @@
-//! The pages of presentations.
-//!
-//! Each slide is one page of a fixed size. The shapes of the slide have their
-//! places in the file, so this layout only wraps the text in each shape.
-
 mod flow;
 pub(crate) mod outline;
 pub(crate) mod paint;
@@ -31,11 +26,8 @@ use outline::{Outline, degrees};
 use stage::{Area, Stage, points, signed_points};
 use text::{Fit, Tagging};
 
-/// The size of a slide that has no size, in points (4:3).
 const DEFAULT_SIZE: (f64, f64) = (720.0, 540.0);
-/// The size of the page of a workbook that shows nothing, in points.
 const EMPTY_PAGE: (f64, f64) = (612.0, 792.0);
-/// The most groups inside each other that the layout draws.
 const MAX_GROUP_DEPTH: usize = 32;
 
 /// Returns `true` when `scene` has pages that [`render_scene_sections`] draws.
@@ -280,8 +272,6 @@ fn story_text(scene: &SceneDoc, story: StoryId) -> String {
     out
 }
 
-/// Draws a shape of a slide. `within` is the slide or the group that holds
-/// the shape.
 fn draw_drawing(stage: &mut Stage, id: DrawingId, within: Area, depth: usize) -> Result<()> {
     let drawing = stage.scene.drawing(id);
     let size = (points(drawing.extent.width), points(drawing.extent.height));
@@ -296,8 +286,6 @@ fn draw_drawing(stage: &mut Stage, id: DrawingId, within: Area, depth: usize) ->
     draw_at(stage, id, area, drawing.flip, 0.0, depth)
 }
 
-/// Draws a shape in `area`. `flip` includes the flips of the groups around
-/// the shape, and `turn` corrects the rotation for these flips.
 fn draw_at(
     stage: &mut Stage,
     id: DrawingId,
@@ -388,7 +376,6 @@ fn vertical(position: VPos, within: Area, height: f64) -> f64 {
         }
 }
 
-/// Draws a picture as a figure, or its name when it does not load.
 fn draw_picture(
     stage: &mut Stage,
     area: Area,
@@ -430,8 +417,6 @@ fn draw_shape(stage: &mut Stage, area: Area, format: &ShapeFormat, flip: Flip) -
         });
     }
     stage.mark(Mark::Artifact);
-    // A shape without a paint of its own shows nothing, and a line shape
-    // has no inside.
     paint::draw(stage, area, &outline, fill, line)
 }
 

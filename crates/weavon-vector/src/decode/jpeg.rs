@@ -10,7 +10,6 @@ const MAX_SCANS: usize = 100;
 /// The largest point transform that the standard permits.
 const MAX_SHIFT: u8 = 13;
 
-/// The number of blocks between two calls of `Request::keep_going`.
 const CHECK_INTERVAL: usize = 4096;
 
 type Block = [i16; 64];
@@ -56,15 +55,10 @@ struct Tables {
     adobe_transform: Option<u8>,
 }
 
-/// The limits of one decode, and the form of its result.
 pub(super) struct Request<'a> {
-    /// The largest number of bytes of the samples in the result.
     pub(super) max_output: usize,
-    /// The largest number of bytes of all buffers at one time.
     pub(super) max_peak: usize,
-    /// Each pixel has 4 samples in place of 1 or 3.
     pub(super) rgba: bool,
-    /// Returns `false` when the decode must stop.
     pub(super) keep_going: &'a dyn Fn() -> bool,
 }
 

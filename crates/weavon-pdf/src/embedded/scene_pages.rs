@@ -1,5 +1,3 @@
-//! The choice between the pages of the source file and the document flow.
-
 use std::sync::Arc;
 
 use weavon_ast::Pandoc;
@@ -9,15 +7,8 @@ use weavon_typeset::{SceneText, has_scene_sections, unchanged_scene};
 
 use super::EmbeddedPdfOptions;
 
-/// The variables that ask for the page setup of the document flow.
 const PAGE_FIELDS: [&str; 5] = ["papersize", "geometry", "margin", "fontsize", "columns"];
 
-/// Returns the workbook or the presentation behind `doc`, when the PDF shows
-/// the pages of that file.
-///
-/// The PDF uses the document flow in compat mode, after a filter changed the
-/// document, and when an option sets the pages, the styles or a table of
-/// contents.
 pub(super) fn source_pages(
     context: &Context,
     doc: &Pandoc,
@@ -49,7 +40,6 @@ pub(super) fn source_pages(
     shown.then(|| Arc::clone(scene))
 }
 
-/// Adds the text and the font names of `scene` to the search for fonts.
 pub(super) fn add_text(scene: Option<&SceneDoc>, text: &mut String, families: &mut Vec<String>) {
     if let Some(scene) = scene {
         let shown = SceneText::of(scene);

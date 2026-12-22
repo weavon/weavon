@@ -1,16 +1,11 @@
-//! Placement of floating figures and tables in native mode.
-
 use super::footnotes::{Page, lines, native_with, note, page_of, read_pages};
 use super::*;
 
-/// The page margin, the line height and the text width of the default page.
 const MARGIN: f64 = 72.0;
 const LINE: f64 = 16.0;
 const WIDTH: f64 = 468.0;
-/// The most free height that a full page of text leaves at its foot.
 const SLACK: f64 = 3.0 * LINE;
 
-/// A figure with an image of `height` points and the caption `name`.
 fn figure(name: &str, height: u32, placement: &str) -> Block {
     captioned(vec![Inline::Str(name.into())], name, height, placement)
 }
@@ -61,7 +56,6 @@ fn y_of(page: &Page, text: &str) -> f64 {
         .y
 }
 
-/// The lowest text of the body.
 fn lowest(page: &Page) -> f64 {
     page.texts
         .iter()
@@ -70,8 +64,6 @@ fn lowest(page: &Page) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Checks that no text of `page` is on the image above the caption `name`,
-/// which has a column of `width` points.
 fn assert_clear_image(page: &Page, name: &str, height: u32, width: f64) {
     let caption = page.find(name).expect("the caption is on the page");
     let image = caption.y + LINE..caption.y + f64::from(height);
@@ -272,7 +264,6 @@ fn float_placement_follows_the_css_float_of_a_table() {
     assert_eq!(page_of(&plain, "cellone"), Some(0));
 }
 
-/// The table of the sample document with `cellone` in its first body cell.
 fn table() -> Block {
     let block = rich_document()
         .blocks
@@ -297,7 +288,6 @@ fn float_placement_stays_off_in_compatibility_mode() {
     assert_eq!(places, [Some(1), Some(1)]);
 }
 
-/// A book with links between the chapters, floats and notes.
 fn book(chapters: usize) -> Vec<Block> {
     let mut blocks = Vec::new();
     for chapter in 1..=chapters {
@@ -362,9 +352,6 @@ fn float_placement_reports_page_references_that_cannot_agree() {
     assert!(codes_of(160).is_empty());
 }
 
-/// Documents that mix floats of many heights with text, notes, boxes, side
-/// by side columns and headings. Each part prints once, and no image is on
-/// text or on a note.
 #[test]
 fn float_placement_covers_no_text_in_mixed_documents() {
     let mut state = 7u32;

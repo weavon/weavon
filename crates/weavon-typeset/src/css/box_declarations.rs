@@ -436,8 +436,6 @@ pub(super) fn parse_calc_basis(inner: &str) -> Option<FlexBasis> {
     })
 }
 
-/// Parses the `float` values of a page float. The side values `left` and
-/// `right` place no page float.
 fn parse_page_float(lower: &str) -> Option<PageFloat> {
     match lower {
         "none" => Some(PageFloat::None),

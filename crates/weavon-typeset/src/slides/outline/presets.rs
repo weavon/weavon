@@ -4,7 +4,6 @@ use weavon_scene::{Adjust, PathFill, PrstGeom};
 
 use super::{Outline, Part, Point, Step, arc, ellipse, polygon, rect};
 
-/// A preset shape in a box of `w` by `h`.
 pub(super) struct Preset<'a> {
     pub(super) shape: PrstGeom,
     pub(super) adjust: &'a [Adjust],
@@ -24,7 +23,6 @@ impl Preset<'_> {
             .unwrap_or_else(|| Outline::closed(rect(self.w, self.h)))
     }
 
-    /// The adjust value at `index`, as a part of 1.
     fn adj(&self, index: usize, default: f64) -> f64 {
         self.adjust
             .get(index)
@@ -43,7 +41,6 @@ impl Preset<'_> {
         self.part(index, 0.166_67, 0.5) * self.short()
     }
 
-    /// The rectangles with round or cut corners.
     fn corners(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { w, h, .. } = self;
@@ -92,7 +89,6 @@ impl Preset<'_> {
         })
     }
 
-    /// The ellipse, the polygons and the stars.
     fn polygons(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { shape, w, h, .. } = self;
@@ -213,7 +209,6 @@ impl Preset<'_> {
         })
     }
 
-    /// The block arrows.
     fn arrows(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { shape, w, h, .. } = self;
@@ -290,7 +285,6 @@ impl Preset<'_> {
         })
     }
 
-    /// The rings, frames and solid bodies.
     fn solids(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { shape, w, h, .. } = self;
@@ -423,7 +417,6 @@ impl Preset<'_> {
         })
     }
 
-    /// The flow chart symbols, callouts and brackets.
     fn symbols(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { shape, w, h, .. } = self;
@@ -493,7 +486,6 @@ impl Preset<'_> {
         })
     }
 
-    /// The lines and connectors.
     fn lines(&self) -> Option<Outline> {
         use PrstGeom as P;
         let &Self { w, h, .. } = self;
@@ -534,8 +526,6 @@ impl Preset<'_> {
     }
 }
 
-/// A rectangle with a radius for each corner, clockwise from the top left
-/// corner.
 fn rounded(w: f64, h: f64, radius: [f64; 4]) -> Vec<Step> {
     let [tl, tr, br, bl] = radius;
     let mut steps = vec![Step::Move((tl, 0.0)), Step::Line((w - tr, 0.0))];
@@ -550,7 +540,6 @@ fn rounded(w: f64, h: f64, radius: [f64; 4]) -> Vec<Step> {
     steps
 }
 
-/// A rectangle with a cut at each corner, clockwise from the top left corner.
 fn snipped(w: f64, h: f64, [tl, tr, br, bl]: [f64; 4]) -> Vec<Step> {
     polygon(&[
         (tl, 0.0),
@@ -564,7 +553,6 @@ fn snipped(w: f64, h: f64, [tl, tr, br, bl]: [f64; 4]) -> Vec<Step> {
     ])
 }
 
-/// A star, or a regular polygon when `inner` is 1.
 fn star(points: usize, inner: f64, w: f64, h: f64) -> Vec<Point> {
     let count = points * 2;
     (0..count)
@@ -682,7 +670,6 @@ fn curved(shape: PrstGeom, adjust: &[Adjust], w: f64, h: f64) -> Outline {
     Outline::closed(steps)
 }
 
-/// A box with a point at `(x, y)`, in parts of the box from its center.
 fn callout(shape: PrstGeom, (x, y): Point, w: f64, h: f64) -> Outline {
     let tip = (w * (0.5 + x), h * (0.5 + y));
     if shape == PrstGeom::WedgeEllipseCallout {

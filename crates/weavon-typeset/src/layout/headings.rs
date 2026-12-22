@@ -163,8 +163,6 @@ impl<'d> Layout<'d, '_> {
         self.resolve_element_box_rule(tag, attr).display == Some(Display::None)
     }
 
-    /// Tells whether the text leaves `block` out, because a style hides it or
-    /// because it is a float with a place of its own.
     pub(super) fn is_hidden_block(&self, block: &Block) -> bool {
         if self.foot.floats.is_taken(block) {
             return true;

@@ -1,21 +1,13 @@
-//! The columns or the rows of a printed range, and how they go on pages.
-
 use std::ops::Range;
 
 use weavon_scene::{Breaks, GridIndex, Span};
 
-/// The smallest part of a page that repeated titles leave for the cells.
-const MIN_BODY: f64 = 0.1;
-/// The tolerance of a size, in points.
+const MIN_CELLS_FRACTION: f64 = 0.1;
 const SLACK: f64 = 0.01;
 
-/// The columns or the rows of a range with their positions.
 #[derive(Debug)]
 pub(super) struct Track {
-    /// The index of the first column or row.
     pub(super) first: u32,
-    /// The start of each one and the end of the last one, in points at full
-    /// scale.
     edges: Vec<f64>,
 }
 
@@ -54,7 +46,6 @@ impl Track {
         self.start(index.saturating_add(1))
     }
 
-    /// The columns or the rows with a part between two positions.
     pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
         let first = self.edges.partition_point(|edge| *edge <= from + 1e-9);
         let last = self.edges.partition_point(|edge| *edge < to - 1e-9);
@@ -63,7 +54,6 @@ impl Track {
         index(first).min(end)..end
     }
 
-    /// The places in `bands` that show a part of `span`.
     pub(super) fn bands_of<I: GridIndex>(&self, bands: &[Band], span: Span<I>) -> Range<usize> {
         let (from, to) = (self.start(span.first().get()), self.end(span.last().get()));
         if to <= from + SLACK {
@@ -73,8 +63,6 @@ impl Track {
             ..bands.partition_point(|band| band.from < to - SLACK)
     }
 
-    /// Divides the range into the parts of the pages. `room` is the size of a
-    /// page and `titles` are the columns or the rows that repeat.
     pub(super) fn bands<I: GridIndex>(
         &self,
         room: f64,
@@ -93,7 +81,7 @@ impl Track {
             let titles_size = titles
                 .filter(|titles| titles.last() < first)
                 .map_or(0.0, Track::total);
-            let with_titles = titles_size > 0.0 && room - titles_size >= room * MIN_BODY;
+            let with_titles = titles_size > 0.0 && room - titles_size >= room * MIN_CELLS_FRACTION;
             let body = if with_titles {
                 room - titles_size
             } else {
@@ -108,7 +96,6 @@ impl Track {
                 .copied()
                 .unwrap_or(end);
             if to <= from + SLACK {
-                // One column or row is larger than the page.
                 to = (from + body).min(end);
             }
             let next_break = breaks.partition_point(|at| *at <= first);
@@ -129,14 +116,10 @@ impl Track {
     }
 }
 
-/// The part of the columns or the rows on one page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Band {
-    /// The first position.
     pub(super) from: f64,
-    /// The position after the last one.
     pub(super) to: f64,
-    /// The size of the repeated titles, or 0 without titles.
     pub(super) titles: f64,
 }
 

@@ -65,14 +65,12 @@ fn svg_shadows_and_data_images_become_image_objects_with_real_text() {
     assert_eq!(codes(&context), [""; 0]);
 }
 
-/// The PDF of a workbook with one sheet, and the diagnostics of the PDF engine.
 fn sheet_pdf(sheet: SheetSection) -> (Vec<u8>, Context) {
     let (doc, mut context) = workbook(sheet, vec![]);
     let pdf = render_with(&doc, &mut context);
     (pdf, context)
 }
 
-/// A workbook with one sheet, as the reader gives it with the blocks `blocks`.
 fn workbook(sheet: SheetSection, blocks: Vec<Block>) -> (Pandoc, Context) {
     let mut scene = SceneBuilder::new(Family::Xlsx, DocSettings::default(), 1 << 26);
     let kind = SectionKind::Sheet { sheet };
@@ -82,7 +80,6 @@ fn workbook(sheet: SheetSection, blocks: Vec<Block>) -> (Pandoc, Context) {
             let table = TreePath::top(index);
             let attach = Attach::Sheet { section };
             scene.attach(table.clone(), attach).unwrap();
-            // The table has its cells in the order of the sheet.
             let cells = scene_cells(block).into_iter().zip(0..);
             for (cell, source) in cells {
                 scene.attach_cell(table.clone(), cell, source).unwrap();
@@ -106,7 +103,6 @@ fn scene_cells(table: &Block) -> Vec<PandocCell> {
         .collect()
 }
 
-/// The position of a cell such as `B3`.
 fn at(name: &str) -> CellPos {
     let (col, row) = name.split_at(1);
     let col = u32::from(col.as_bytes()[0] - b'A');
@@ -114,7 +110,6 @@ fn at(name: &str) -> CellPos {
     CellPos::new(RowIx::new(row - 1).unwrap(), ColIx::new(col).unwrap())
 }
 
-/// A sheet of `rows` by `cols` cells. The cell `B3` has the text `B3.`.
 fn grid(rows: u32, cols: u8) -> SheetSection {
     let names = (1..=rows)
         .flat_map(|row| (0..cols).map(move |col| format!("{}{row}", char::from(b'A' + col))));
@@ -131,7 +126,6 @@ fn sheet_of(names: impl Iterator<Item = String>) -> SheetSection {
     sheet
 }
 
-/// The cell texts of each page of a PDF, in paint order.
 fn cells_of_pages(pdf: &[u8]) -> Vec<Vec<String>> {
     let shown = |content: String| {
         let strings = content.split('(').skip(1);
@@ -150,7 +144,6 @@ fn sheet_pages(sheet: SheetSection) -> Vec<Vec<String>> {
     cells_of_pages(&pdf)
 }
 
-/// The first and the last cell of each page.
 fn corners(pages: &[Vec<String>]) -> Vec<[&str; 2]> {
     pages
         .iter()

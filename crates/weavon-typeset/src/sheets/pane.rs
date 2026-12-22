@@ -1,5 +1,3 @@
-//! The cells of one page, with their fills, their borders and their tags.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -23,23 +21,17 @@ use crate::slides::stage::{Area, Stage, WHITE, part};
 use crate::slides::text::{self, Para, Piece, Tagging};
 use crate::tags::{Attributes, HeaderScope, Mark};
 
-/// The most cells of a page that get a structure element without a text.
 const MAX_EMPTY_CELLS: usize = 20_000;
 const GRIDLINE: Rgb = [0.75; 3];
 
-/// The part of a page that shows a block of cells: the repeated titles, or
-/// the cells of the page.
 pub(super) struct Pane<'a> {
     pub(super) sheet: &'a SheetSection,
     pub(super) links: &'a HashMap<CellPos, usize>,
     pub(super) scale: f64,
-    /// The area on the page.
     pub(super) area: Area,
     cols: &'a Track,
     rows: &'a Track,
-    /// The positions of the first column and the first row of the area.
     from: (f64, f64),
-    /// The columns and the rows with a part in the area.
     col_range: Range<u32>,
     row_range: Range<u32>,
     /// The left and the right edge of all cells of the page, for a sheet from
@@ -52,7 +44,6 @@ impl Pane<'_> {
         (position - self.from.0) * self.scale + self.start()
     }
 
-    /// The left edge of the area in a sheet from left to right.
     fn start(&self) -> f64 {
         match self.mirror {
             Some((left, right)) => left + right - self.area.right(),
@@ -64,7 +55,6 @@ impl Pane<'_> {
         self.area.y + (position - self.from.1) * self.scale
     }
 
-    /// The area between two positions on each axis.
     fn place(&self, (x1, x2): (f64, f64), (y1, y2): (f64, f64)) -> Area {
         let (mut left, right) = (self.x(x1), self.x(x2));
         let (top, bottom) = (self.y(y1), self.y(y2));
@@ -93,12 +83,10 @@ fn pos(row: u32, col: u32) -> Option<CellPos> {
     Some(CellPos::new(RowIx::new(row)?, ColIx::new(col)?))
 }
 
-/// The titles or the cells of a page on one axis.
 struct Part<'a> {
     track: &'a Track,
     from: f64,
     to: f64,
-    /// The distance from the first part, in points at full scale.
     at: f64,
 }
 
@@ -118,7 +106,6 @@ fn parts<'a>(band: Band, titles: Option<&'a Track>, track: &'a Track) -> Vec<Par
     titles.into_iter().chain([body]).collect()
 }
 
-/// The structure elements of a printed range over all its pages.
 #[derive(Default)]
 pub(super) struct TableTags {
     table: Option<usize>,
@@ -126,7 +113,6 @@ pub(super) struct TableTags {
     seen: HashSet<(u32, u32)>,
 }
 
-/// Draws the cells of one page.
 pub(super) fn draw_page(
     stage: &mut Stage,
     plan: &SheetPlan,
@@ -218,8 +204,6 @@ pub(super) fn draw_page(
     Ok(())
 }
 
-/// The first row of a range without repeated titles, when each cell of the
-/// row that is not empty has a text.
 fn header_row(range: &RangePlan, sheet: &SheetSection) -> Option<u32> {
     if range.title_rows.is_some() || range.title_cols.is_some() {
         return None;
@@ -232,7 +216,6 @@ fn header_row(range: &RangePlan, sheet: &SheetSection) -> Option<u32> {
         .then_some(range.rows.first)
 }
 
-/// The cells of the pane that a merged range covers.
 fn merged_cells(pane: &Pane) -> HashMap<(u32, u32), CellRange> {
     let mut out = HashMap::new();
     for merge in pane.sheet.grid.merges() {
@@ -280,7 +263,6 @@ fn draw_gridlines(stage: &mut Stage, pane: &Pane, merged: &HashMap<(u32, u32), C
     }
 }
 
-/// A filled rectangle that can still grow down.
 struct Patch {
     area: Area,
     color: Rgb,
@@ -405,7 +387,6 @@ fn draw_bar(stage: &mut Stage, pane: &Pane, cell: Area, bar: &DataBar) -> Result
     }
 }
 
-/// The borders on one line of the grid, by the line and the place on it.
 type Edges = BTreeMap<(u32, u32), Border>;
 
 fn put(edges: &mut Edges, key: (u32, u32), border: Option<Border>) {
@@ -507,7 +488,6 @@ fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &HashMap<(u32, u32), Cel
 }
 
 impl Pane<'_> {
-    /// The positions after the last column and the last row of the area.
     fn end(&self) -> (f64, f64) {
         (
             self.from.0 + self.area.w / self.scale,
@@ -516,7 +496,6 @@ impl Pane<'_> {
     }
 }
 
-/// Joins equal borders beside each other to `(line, first, last)`.
 fn runs(edges: Edges) -> Vec<((u32, u32, u32), Border)> {
     let mut out: Vec<((u32, u32, u32), Border)> = Vec::new();
     for ((line, at), border) in edges {
@@ -583,7 +562,6 @@ fn draw_headings(stage: &mut Stage, plan: &SheetPlan, panes: &[Pane], (left, top
     }
 }
 
-/// The letters of a column. The column 0 is `A`, and the column 26 is `AA`.
 fn column_name(col: u32) -> String {
     let mut letters = Vec::new();
     let mut rest = col + 1;
@@ -652,7 +630,6 @@ fn draw_cells(
             }
             let merge = merged.get(&(row, col));
             let first = merge.map_or(own, CellRange::first);
-            // A merged range draws from its first cell on this page.
             let starts = first == own
                 || (row == first.row.get().max(pane.row_range.start)
                     && col == first.col.get().max(pane.col_range.start));
@@ -730,7 +707,6 @@ fn is_across(scene: &weavon_scene::SceneDoc, sheet: &SheetSection, cell: &SheetC
     style.is_some_and(|style| style.h == CellHAlign::CenterAcross)
 }
 
-/// The place of a cell whose text is centered over the empty cells after it.
 fn across(stage: &Stage, pane: &Pane, cell: &SheetCell) -> Place {
     let mut last = cell.pos;
     while let Some(next) = pos(last.row.get(), last.col.get() + 1)
@@ -747,7 +723,6 @@ fn across(stage: &Stage, pane: &Pane, cell: &SheetCell) -> Place {
     }
 }
 
-/// The place of a cell, and the empty cells that its text can use.
 fn place(pane: &Pane, row: &[SheetCell], cell: &SheetCell, merge: Option<&CellRange>) -> Place {
     let own = CellRange::new(cell.pos, cell.pos);
     let area = pane.range_area(merge.unwrap_or(&own));

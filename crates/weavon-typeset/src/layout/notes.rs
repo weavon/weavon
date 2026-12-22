@@ -84,7 +84,6 @@ struct PageNotes {
     low: f64,
     /// The height of the note area above the bottom margin.
     reserved: f64,
-    /// The height of the float under the note area.
     float: f64,
     parts: Vec<Part>,
 }
@@ -121,12 +120,10 @@ pub(super) struct Footnotes<'d> {
     /// The notes that start on a later page than their call because the
     /// page was too small.
     carried: Vec<usize>,
-    /// The figures and tables that may leave the text.
     pub(super) floats: Floats<'d>,
 }
 
 impl Footnotes<'_> {
-    /// The height of the note area and the float at the foot of `page`.
     pub(super) fn reserved(&self, page: usize) -> f64 {
         self.pages
             .get(page)
@@ -374,8 +371,6 @@ impl<'d> Layout<'d, '_> {
         self.continue_notes(fresh && empty)
     }
 
-    /// Reserves room for the notes that a float calls. A note that does not
-    /// fit continues on the next pages.
     pub(super) fn start_float_notes(&mut self, first: usize) -> Result<()> {
         if self.s.notes != NotePlacement::Footnotes || first >= self.notes.len() {
             return Ok(());

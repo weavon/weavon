@@ -389,7 +389,6 @@ pub(super) fn convert_with_cache(
     )
 }
 
-/// A source format whose reader keeps the pages of the file as a layout model.
 fn has_page_layout(format: &str) -> bool {
     let format = FormatId::from_name(format);
     matches!(format, Some(FormatId::Docx | FormatId::Xlsx))

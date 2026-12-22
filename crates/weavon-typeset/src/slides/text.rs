@@ -1,5 +1,3 @@
-//! Paragraphs of a text box, a cell or a header as positioned lines.
-
 use weavon_font::{
     Direction, LineBreakStrictness, WordBreak, line_break_opportunities_with, paragraph_direction,
     reorder_bidi,
@@ -15,21 +13,15 @@ use crate::layout::{Align, accepts_link, grapheme_clusters, is_rtl};
 use crate::source::LineRule;
 use crate::tags::Mark;
 
-/// The distance between the default tab stops, in points.
 const TAB: f64 = 72.0;
-/// The narrowest line, in points.
 const MIN_WIDTH: f64 = 4.0;
 
-/// A piece of a paragraph.
 #[derive(Clone, Debug)]
 pub(crate) enum Piece {
-    /// Text with one look. A tab character moves to the next tab stop.
     Text(String, Look),
-    /// A line break.
     Break,
 }
 
-/// A paragraph with resolved sizes, in points.
 #[derive(Clone, Debug)]
 pub(crate) struct Para {
     pub(crate) pieces: Vec<Piece>,
@@ -42,7 +34,6 @@ pub(crate) struct Para {
     pub(crate) end: f64,
     pub(crate) first_line: f64,
     pub(crate) line: LineRule,
-    /// The look that gives an empty line its height.
     pub(crate) strut: Look,
 }
 
@@ -63,7 +54,6 @@ impl Para {
         }
     }
 
-    /// The text without its line breaks.
     fn text(&self) -> String {
         self.pieces
             .iter()
@@ -75,13 +65,10 @@ impl Para {
     }
 }
 
-/// Text of a line in logical order, with one look.
 #[derive(Debug)]
 struct Span {
     text: String,
     look: Look,
-    /// The distance from the start of the line to a tab stop. `None` follows
-    /// the span before it.
     tab: Option<f64>,
 }
 
@@ -89,21 +76,17 @@ struct Span {
 struct Line {
     para: usize,
     spans: Vec<Span>,
-    /// The distance from the top of the text to the baseline.
     baseline: f64,
-    /// The start and the width of the space for the line.
     frame: (f64, f64),
     align: Align,
     dir: Direction,
     label: Option<(String, Look, f64)>,
 }
 
-/// Paragraphs that are wrapped to a width.
 #[derive(Debug, Default)]
 pub(crate) struct Laid {
     lines: Vec<Line>,
     pub(crate) height: f64,
-    /// The width of the widest line.
     pub(crate) width: f64,
 }
 
@@ -149,7 +132,6 @@ fn lay_out_para(
         let at = para.start + para.first_line.min(0.0);
         (text.clone(), *look, at)
     });
-    // The text after a label starts at the indent of the other lines.
     let mut first_line = match &label {
         Some((text, look, at)) => {
             let end = at + advance(stage, text, look) + look.size * 0.25;
@@ -203,7 +185,6 @@ fn lay_out_para(
     }
 }
 
-/// The width of `text`, in points.
 pub(crate) fn advance(stage: &mut Stage, text: &str, look: &Look) -> f64 {
     let glyphs = stage.fonts.measure(text, look.font) * look.size;
     if look.spacing == 0.0 {
@@ -213,7 +194,6 @@ pub(crate) fn advance(stage: &mut Stage, text: &str, look: &Look) -> f64 {
     }
 }
 
-/// The height of a line above and below its baseline.
 fn line_box(spans: &[Span], strut: &Look) -> (f64, f64) {
     let one = |look: &Look| {
         let (above, below) = look.line;
@@ -229,13 +209,11 @@ fn line_box(spans: &[Span], strut: &Look) -> (f64, f64) {
         .unwrap_or_else(|| one(strut))
 }
 
-/// The lines of one hard line: the spans, the width and the added indent.
 type Filled = Vec<(Vec<Span>, f64, f64)>;
 
 struct Filler {
     start: f64,
     limit: f64,
-    /// The added indent of the first line.
     first: f64,
     wrap: bool,
     lines: Filled,
@@ -275,7 +253,6 @@ impl Filler {
         self.limit - self.first - self.used
     }
 
-    /// Adds the text up to the next line break opportunity.
     fn push(&mut self, stage: &mut Stage, chunk: &str, from: usize, looks: &[(usize, Look)]) {
         let parts = styled(chunk, from, looks);
         if self.wrap && !chunk.contains('\t') {
@@ -310,7 +287,6 @@ impl Filler {
         }
     }
 
-    /// Adds a word that is wider than a line, one character at a time.
     fn push_clusters(&mut self, stage: &mut Stage, parts: &[(&str, Look)]) {
         for (part, look) in parts {
             for cluster in grapheme_clusters(part) {
@@ -340,7 +316,6 @@ impl Filler {
 
     fn end_line(&mut self) {
         let mut spans = std::mem::take(&mut self.spans);
-        // The space at a line break takes no room.
         while self.wrap
             && let Some(span) = spans.last_mut()
         {
@@ -356,8 +331,6 @@ impl Filler {
     }
 }
 
-/// Splits a part of a text at the changes of its look. `looks` has the end of
-/// each look in the text.
 fn styled<'t>(chunk: &'t str, from: usize, looks: &[(usize, Look)]) -> Vec<(&'t str, Look)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -375,16 +348,12 @@ fn styled<'t>(chunk: &'t str, from: usize, looks: &[(usize, Look)]) -> Vec<(&'t 
     out
 }
 
-/// What the structure tree gets for each paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tagging {
-    /// The text belongs to the innermost open element.
     Inside,
-    /// Each paragraph with text gets an element of this type.
     Each(&'static str),
 }
 
-/// Draws the lines in `area`. The lines start at its top edge.
 pub(crate) fn draw(stage: &mut Stage, laid: &Laid, area: Area, tagging: Tagging) {
     let mut open = None;
     for line in &laid.lines {
@@ -495,7 +464,6 @@ fn draw_text(
     stage.link(elem, link, text, area);
 }
 
-/// The parts of a line in visual order: the span, the text and the direction.
 fn visual(line: &Line) -> Vec<(usize, &str, Direction)> {
     let rtl =
         line.dir == Direction::Rtl || line.spans.iter().any(|span| span.text.chars().any(is_rtl));
@@ -526,7 +494,6 @@ fn visual(line: &Line) -> Vec<(usize, &str, Direction)> {
     out
 }
 
-/// The changes that a text box makes to the sizes of its text.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fit {
     pub(crate) font: f64,
@@ -540,7 +507,6 @@ impl Fit {
     };
 }
 
-/// The paragraphs of a story without its tables.
 pub(crate) fn story_paras(stage: &mut Stage, story: StoryId, fit: Fit) -> Result<Vec<Para>> {
     let scene = stage.scene;
     let mut paras = Vec::new();
@@ -552,7 +518,6 @@ pub(crate) fn story_paras(stage: &mut Stage, story: StoryId, fit: Fit) -> Result
     Ok(paras)
 }
 
-/// Reads a paragraph of the scene.
 pub(crate) fn source_para(stage: &mut Stage, source: &Paragraph, fit: Fit) -> Result<Para> {
     let scene = stage.scene;
     let format = scene.para_format(source.format);
@@ -658,7 +623,6 @@ struct Field {
     computed: bool,
 }
 
-/// The value of a field that the layout knows better than the file.
 fn field_value(stage: &mut Stage, instruction: &str, kind: FieldKind) -> Option<String> {
     match kind {
         FieldKind::Page => return Some(stage.page_number.to_string()),

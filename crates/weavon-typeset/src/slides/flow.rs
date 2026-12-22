@@ -1,5 +1,3 @@
-//! The paragraphs and the tables of a text box, one below the other.
-
 use weavon_scene::{
     Border, CellAlign, Content, Insets, RowHeight, StoryId, Table as SourceTable, TableId,
 };
@@ -11,7 +9,6 @@ use crate::font::Font;
 use crate::layout::Align;
 use crate::tags::{Attributes, HeaderScope, Mark};
 
-/// The most tables inside each other that the layout draws.
 const MAX_TABLE_DEPTH: usize = 8;
 
 enum Block {
@@ -19,22 +16,17 @@ enum Block {
     Table(Table),
 }
 
-/// The laid out content of a story.
 #[derive(Default)]
 pub(crate) struct Flow {
     blocks: Vec<(f64, Block)>,
     pub(crate) height: f64,
-    /// The width of the widest line or table.
     pub(crate) width: f64,
 }
 
 struct Table {
     id: TableId,
-    /// The left edge of each column and the right edge of the last one.
     cols: Vec<f64>,
-    /// The top edge of each row and the bottom edge of the last one.
     rows: Vec<f64>,
-    /// The content of each cell, in the order of the table.
     cells: Vec<Flow>,
 }
 
@@ -83,12 +75,10 @@ impl Flow {
     }
 }
 
-/// The distance from each edge of a cell to its text.
 fn margins(source: &SourceTable, own: Option<Insets>) -> Insets {
     own.unwrap_or(source.format().cell_margins)
 }
 
-/// Adds up sizes to positions that start at 0.
 fn positions(sizes: &[f64]) -> Vec<f64> {
     let mut at = 0.0;
     let mut out = vec![0.0];
@@ -260,8 +250,6 @@ fn draw_borders(
     }
 }
 
-/// Draws a short text in the center of `area`, for content that the page
-/// cannot show.
 pub(crate) fn draw_note(stage: &mut Stage, area: Area, note: &str) {
     let look = Look {
         font: Font::REGULAR,

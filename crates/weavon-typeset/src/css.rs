@@ -112,7 +112,6 @@ pub(crate) enum BreakAfter {
     Page,
 }
 
-/// The CSS `float` of a figure or a table on its page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageFloat {
     None,

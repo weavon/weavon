@@ -1,5 +1,3 @@
-//! The style of each cell, from the cell, its row or its column.
-
 use weavon_scene::{
     Border, CellHAlign, CellPos, CellVAlign, CellValue, SceneDoc, SheetCell, SheetSection,
     SheetStyle, SheetStyleId,
@@ -10,13 +8,9 @@ use crate::PdfResult as Result;
 use crate::layout::Align;
 use crate::slides::stage::{Look, Stage, points};
 
-/// The sizes that come from the default font of the workbook.
 pub(super) struct Styles {
-    /// The width of the widest digit of the default font, in pixels.
     pub(super) digit_pixels: f64,
-    /// The height of a row without its own height, in points.
     pub(super) default_height: f64,
-    /// The look of text without a style.
     pub(super) look: Look,
 }
 
@@ -37,13 +31,11 @@ impl Styles {
     }
 }
 
-/// The style that a conditional format gives to `cell`, or its own style.
 pub(super) fn of_cell(cell: &SheetCell) -> Option<SheetStyleId> {
     let conditional = cell.conditional.as_ref().and_then(|format| format.style);
     conditional.or(cell.style)
 }
 
-/// The style of the cell at `pos`, which can be a cell without content.
 pub(super) fn at<'s>(
     scene: &'s SceneDoc,
     sheet: &SheetSection,
@@ -70,7 +62,6 @@ pub(super) fn has_borders(style: &SheetStyle) -> bool {
     .any(Option::is_some)
 }
 
-/// Returns `true` for a cell with a fill or a border.
 pub(super) fn is_visible(scene: &SceneDoc, cell: &SheetCell) -> bool {
     of_cell(cell)
         .map(|id| scene.sheet_style(id))
@@ -93,7 +84,6 @@ pub(super) fn align(style: Option<&SheetStyle>, value: CellValue) -> Align {
     }
 }
 
-/// The part of the free height above the text of a cell.
 pub(super) fn free_above(style: Option<&SheetStyle>) -> f64 {
     match style.map_or(CellVAlign::Bottom, |style| style.v) {
         CellVAlign::Top | CellVAlign::Justify | CellVAlign::Distributed => 0.0,
@@ -102,7 +92,6 @@ pub(super) fn free_above(style: Option<&SheetStyle>) -> f64 {
     }
 }
 
-/// The order of two borders on the same line. The heavier one shows.
 pub(super) fn weight(border: &Border) -> (u64, bool) {
     let solid = border.style.basic() == weavon_scene::BasicBorder::Solid;
     (border.width.half_emu(), solid)

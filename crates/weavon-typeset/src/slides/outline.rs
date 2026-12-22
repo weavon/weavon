@@ -1,5 +1,3 @@
-//! The outlines of shapes, in points from the top left corner of the shape.
-
 mod presets;
 
 use std::fmt::Write as _;
@@ -11,7 +9,6 @@ use super::stage::{points, signed_points};
 
 type Point = (f64, f64);
 
-/// One step of an outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
     Move(Point),
@@ -20,7 +17,6 @@ pub(crate) enum Step {
     Close,
 }
 
-/// A part of an outline.
 #[derive(Clone, Debug)]
 pub(crate) struct Part {
     pub(crate) steps: Vec<Step>,
@@ -28,12 +24,9 @@ pub(crate) struct Part {
     pub(crate) line: bool,
 }
 
-/// The outline of a shape and the area of its text.
 #[derive(Clone, Debug)]
 pub(crate) struct Outline {
     pub(crate) parts: Vec<Part>,
-    /// The distances of the text area from the left, the top, the right and
-    /// the bottom edge.
     pub(crate) text: [f64; 4],
 }
 
@@ -86,7 +79,6 @@ impl Outline {
         self
     }
 
-    /// Mirrors the outline inside its box.
     pub(crate) fn flip(&mut self, horizontal: bool, vertical: bool, w: f64, h: f64) {
         let at = |(x, y): Point| {
             (
@@ -104,13 +96,11 @@ impl Outline {
         }
     }
 
-    /// Returns `true` when the outline is the full box of the shape.
     pub(crate) fn is_rect(&self, w: f64, h: f64) -> bool {
         matches!(self.parts.as_slice(), [part] if part.steps == rect(w, h))
     }
 }
 
-/// The data of an SVG path.
 pub(crate) fn path_data(steps: &[Step]) -> String {
     let mut out = String::new();
     for step in steps {

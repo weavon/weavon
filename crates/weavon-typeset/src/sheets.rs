@@ -1,10 +1,3 @@
-//! The printed pages of workbooks.
-//!
-//! A sheet has its own page setup: the paper, the margins, the print areas,
-//! the scale, the manual breaks and the titles that repeat. The layout divides
-//! the cells of each print area into pages, as a spreadsheet program does when
-//! it prints.
-
 mod cells;
 mod icon;
 mod pane;
@@ -31,34 +24,26 @@ use pane::TableTags;
 use style::Styles;
 use track::{Band, Track};
 
-/// The width of a pixel at 96 pixels for each inch, in points.
-const PIXEL: f64 = 0.75;
-/// The width and the height of the row and column headings, in points.
+const POINTS_PER_PIXEL: f64 = 0.75;
 const HEADING_SIZE: (f64, f64) = (27.0, 13.5);
-/// The smallest and the largest scale of a sheet, in percent.
-const FIT_SCALE: std::ops::RangeInclusive<u32> = 10..=100;
-/// The smallest side of the part of a page for the cells, in points.
+const FIT_PERCENT: std::ops::RangeInclusive<u32> = 10..=100;
 const MIN_BODY: f64 = 18.0;
 
-/// The pages of one sheet.
 pub(crate) struct SheetPlan<'a> {
     sheet: &'a SheetSection,
     styles: Styles,
-    /// The links of the cells, by [`Stage::links`].
     links: HashMap<CellPos, usize>,
     ranges: Vec<RangePlan>,
     body: Area,
     page: (f64, f64),
 }
 
-/// The pages of one print area.
 struct RangePlan {
     cols: Track,
     rows: Track,
     title_cols: Option<Track>,
     title_rows: Option<Track>,
     scale: f64,
-    /// The bands of the rows and of the columns of each page, in print order.
     pages: Vec<(Band, Band)>,
 }
 
@@ -118,7 +103,6 @@ fn first_link(blocks: &[Block]) -> Option<&str> {
     })
 }
 
-/// Divides a sheet into pages.
 pub(crate) fn plan<'a>(
     stage: &mut Stage,
     sheet: &'a SheetSection,
@@ -162,8 +146,6 @@ pub(crate) fn plan<'a>(
     })
 }
 
-/// The ranges that show something, one for each cell and each merged range.
-/// A text can continue over the empty cells after it.
 fn shown_ranges(
     stage: &mut Stage,
     sheet: &SheetSection,
@@ -190,15 +172,12 @@ fn shown_ranges(
     Ok(out)
 }
 
-/// The range from the first cell of the sheet to the last cell of `ranges`.
 fn around(ranges: &[CellRange]) -> Option<CellRange> {
     let row = ranges.iter().map(|range| range.rows.last()).max()?;
     let col = ranges.iter().map(|range| range.cols.last()).max()?;
     Some(CellRange::new(CellPos::default(), CellPos::new(row, col)))
 }
 
-/// The places of the pages in the row bands and the column bands. With
-/// `shown`, a page without a part of one of these ranges is not printed.
 fn page_places(
     stage: &Stage,
     (rows, row_bands): (&Track, &[Band]),
@@ -269,7 +248,7 @@ fn plan_range(
                 cols.bands::<ColIx>(w, title_cols.as_ref(), None).len() <= limit(width)
                     && rows.bands::<RowIx>(h, title_rows.as_ref(), None).len() <= limit(height)
             };
-            let (mut low, mut high) = (*FIT_SCALE.start(), *FIT_SCALE.end());
+            let (mut low, mut high) = (*FIT_PERCENT.start(), *FIT_PERCENT.end());
             while low < high {
                 let middle = (low + high).div_ceil(2);
                 if fits(middle) {
@@ -306,7 +285,6 @@ fn plan_range(
     })
 }
 
-/// The width of a column, in points at full scale.
 fn column_width(sheet: &SheetSection, styles: &Styles, col: u32) -> f64 {
     let band = ColIx::new(col).and_then(|col| sheet.columns.at(col));
     if band.is_some_and(|band| band.hidden) {
@@ -315,7 +293,7 @@ fn column_width(sheet: &SheetSection, styles: &Styles, col: u32) -> f64 {
     let digit = styles.digit_pixels;
     let pixels = |width: ColumnWidth| match width {
         ColumnWidth::Chars { width } => {
-            Some((f64::from(width.get()) / 256.0 * digit + 0.5).floor() * PIXEL)
+            Some((f64::from(width.get()) / 256.0 * digit + 0.5).floor() * POINTS_PER_PIXEL)
         }
         ColumnWidth::Abs { length } => Some(points(length)),
         _ => None,
@@ -323,7 +301,7 @@ fn column_width(sheet: &SheetSection, styles: &Styles, col: u32) -> f64 {
     band.and_then(|band| pixels(band.size))
         .or_else(|| pixels(sheet.default_width))
         // The default is 8 digits and the padding, as a multiple of 8 pixels.
-        .unwrap_or_else(|| ((8.0 * digit + 5.0) / 8.0).ceil() * 8.0 * PIXEL)
+        .unwrap_or_else(|| ((8.0 * digit + 5.0) / 8.0).ceil() * 8.0 * POINTS_PER_PIXEL)
 }
 
 fn row_height(sheet: &SheetSection, styles: &Styles, row: u32) -> f64 {
@@ -340,14 +318,12 @@ fn row_height(sheet: &SheetSection, styles: &Styles, row: u32) -> f64 {
         .unwrap_or(styles.default_height)
 }
 
-/// The width of the widest digit of a font, in whole pixels.
 fn digit_pixels(name: &str, size: Length) -> f64 {
-    (Metrics::of(name).digit * points(size) / PIXEL)
+    (Metrics::of(name).digit * points(size) / POINTS_PER_PIXEL)
         .round()
         .max(1.0)
 }
 
-/// Draws the pages of a sheet.
 pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     let page = &plan.sheet.page;
     if let Some(first) = page.first_page {

@@ -103,8 +103,6 @@ struct SvgText<'a> {
     has_pattern: bool,
 }
 
-/// The fonts of the document for the text of a filter result, which is an
-/// image. The stacks are regular, bold and monospaced.
 struct Outlines([FontStack; 3]);
 
 impl Outlines {

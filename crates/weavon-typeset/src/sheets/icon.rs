@@ -1,5 +1,3 @@
-//! The icons of conditional formats.
-
 use weavon_scene::{Adjust, CellIcon, Geometry, PrstGeom};
 
 use crate::PdfResult as Result;
@@ -13,7 +11,6 @@ const YELLOW: Rgb = [0.95, 0.71, 0.13];
 const GREEN: Rgb = [0.30, 0.65, 0.33];
 const GRAY: Rgb = [0.45; 3];
 const PALE: Rgb = [0.82; 3];
-/// The height of an icon at full scale, in points.
 const SIZE: f64 = 9.0;
 
 /// Draws an icon at the left side of a cell. The set has the name of
@@ -40,7 +37,6 @@ pub(super) fn draw(stage: &mut Stage, scale: f64, cell: Area, icon: &CellIcon) -
         GREEN
     };
     if name.contains("Arrows") {
-        // The highest level points up, and the lowest level points down.
         return stage.turned(90.0 - 180.0 * level, area.center(), |stage| {
             shape(stage, area, PrstGeom::RightArrow, Vec::new(), color);
             Ok(())
@@ -106,7 +102,6 @@ fn bars(stage: &mut Stage, area: Area, level: f64) {
     }
 }
 
-/// A cross, an exclamation mark or a check mark in a circle.
 fn symbol(stage: &mut Stage, area: Area, level: f64) {
     let line = |points: &[(f64, f64)]| -> Vec<Step> {
         let mut steps = Vec::with_capacity(points.len());

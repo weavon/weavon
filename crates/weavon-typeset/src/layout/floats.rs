@@ -12,23 +12,17 @@ use std::collections::VecDeque;
 use super::*;
 use crate::css::PageFloat;
 
-/// The largest part of a page for the floats above the text.
 const TOP_FRACTION: f64 = 0.7;
-/// The largest part of a page for the float under the text.
 const BOTTOM_FRACTION: f64 = 0.3;
-/// The part of a page that floats fill before they get a page of their own.
-const PAGE_FRACTION: f64 = 0.5;
-/// The fewest text lines on a page with floats.
+const MIN_FLOAT_PAGE_FRACTION: f64 = 0.5;
 const MIN_TEXT_LINES: f64 = 3.0;
 
-/// The places that a float accepts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Spots {
     here: bool,
     top: bool,
     bottom: bool,
     page: bool,
-    /// The float ignores [`TOP_FRACTION`] and [`BOTTOM_FRACTION`].
     relaxed: bool,
 }
 
@@ -74,32 +68,24 @@ impl Spots {
     }
 }
 
-/// A float that waits for a page.
 struct Float<'d> {
     block: &'d Block,
     spots: Spots,
-    /// The structure element at the place of the float in the document.
     elem: usize,
-    /// The figure and table numbers of the first caption in the float.
     numbers: (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug)]
 struct FloatSize {
     height: f64,
-    /// The height for the image of a figure that fills the page with its
-    /// caption.
     image_room: Option<f64>,
 }
 
-/// The heights that a page gives to floats.
 #[derive(Clone, Copy, Debug)]
 struct Limits {
     page: f64,
     text: f64,
-    /// The space between a float and the text.
     text_gap: f64,
-    /// The space between two floats.
     gap: f64,
 }
 
@@ -121,7 +107,6 @@ impl Limits {
         spots.bottom && height <= self.share(spots, BOTTOM_FRACTION)
     }
 
-    /// Tells whether the float can share no page with text.
     fn needs_page(self, spots: Spots, height: f64) -> bool {
         !self.fits_top(spots, height) && !self.fits_bottom(spots, height)
     }
@@ -130,22 +115,17 @@ impl Limits {
 #[derive(Default)]
 pub(super) struct Floats<'d> {
     queue: VecDeque<Float<'d>>,
-    /// The block that the text flow leaves out, because it is a float.
     taken: Option<&'d Block>,
-    /// The largest height of the image that a float draws now.
     pub(super) image_room: Option<f64>,
-    /// The height of the floats at the top of each page that has some.
     tops: Vec<(usize, f64)>,
 }
 
 impl Floats<'_> {
-    /// Tells whether `block` is a float that the text flow leaves out.
     pub(super) fn is_taken(&self, block: &Block) -> bool {
         self.taken.is_some_and(|taken| std::ptr::eq(taken, block))
     }
 }
 
-/// Counts the figure and table numbers that the layout of `blocks` uses.
 fn count_numbers(blocks: &[Block]) -> (usize, usize) {
     let (mut figures, mut tables) = (0, 0);
     let mut open: Vec<&Block> = blocks.iter().collect();
@@ -210,7 +190,6 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    /// Returns the index of the first block after `blocks[at]` that is no float.
     pub(super) fn next_in_text(&self, blocks: &[Block], at: usize) -> Option<usize> {
         (at + 1..blocks.len()).find(|&index| {
             blocks
@@ -219,8 +198,6 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
-    /// Measures a float for a column of width `w` on the current page.
-    /// Returns `None` for a float that needs more than one page.
     fn float_size(&mut self, block: &'d Block, w: f64) -> Result<Option<FloatSize>> {
         let page = self.float_limits().page;
         let whole = |height: f64| FloatSize {
@@ -270,8 +247,6 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
-    /// Takes `block` out of the text when it is a float that has no room
-    /// here. The caller then draws `block` only when the text keeps it.
     pub(super) fn take_float(&mut self, block: &'d Block) -> Result<()> {
         self.foot.floats.taken = None;
         let Some(spots) = self.float_spots(block) else {
@@ -314,8 +289,6 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// Puts floats from the queue on the new page. Returns `true` when the
-    /// floats leave no room for text.
     pub(super) fn place_floats(&mut self, fresh: bool) -> Result<bool> {
         if !fresh {
             // A column beside another one comes back to a page with floats.
@@ -395,7 +368,7 @@ impl<'d> Layout<'d, '_> {
             total += gap + size.height;
             sizes.push(size);
         }
-        if sizes.is_empty() || total < limits.page * PAGE_FRACTION {
+        if sizes.is_empty() || total < limits.page * MIN_FLOAT_PAGE_FRACTION {
             return Ok(false);
         }
         let mut y = self.top() - (limits.page - total) / 2.0;
@@ -408,7 +381,6 @@ impl<'d> Layout<'d, '_> {
         Ok(self.leave_float_room(limits.page))
     }
 
-    /// Draws a float at the foot of the current page, under the notes.
     fn place_bottom(&mut self, float: &Float<'d>, height: f64, limits: Limits) -> Result<()> {
         let bottom = self.page_geom(self.page).bottom;
         self.foot.reserve_float(self.page, height + limits.text_gap);
@@ -416,8 +388,6 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// Moves the text and the open frames of a new page under floats of
-    /// `height`. Returns `true` when the floats fill the page.
     fn leave_float_room(&mut self, height: f64) -> bool {
         let full = height >= self.float_limits().page;
         self.y = if full { self.bottom() } else { self.y - height };
@@ -428,8 +398,6 @@ impl<'d> Layout<'d, '_> {
         full
     }
 
-    /// Draws a float with its top at `y` on the current page and returns
-    /// the position under it. The text flow keeps its state.
     fn draw_float(&mut self, float: &Float<'d>, y: f64, image_room: Option<f64>) -> Result<f64> {
         let (_, w) = self.content_box();
         let first_note = self.notes.len();
@@ -461,8 +429,6 @@ impl<'d> Layout<'d, '_> {
         Ok(under)
     }
 
-    /// Draws the block of a float inside its structure element, with the
-    /// caption numbers of its place in the document.
     fn draw_queued(&mut self, float: &Float<'d>, x: f64, w: f64) -> Result<()> {
         let taken = self.foot.floats.taken.take();
         let numbers = (self.figure_counter, self.table_counter);

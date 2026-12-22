@@ -1,5 +1,3 @@
-//! The text of a cell.
-
 use std::collections::HashMap;
 
 use weavon_scene::{
@@ -14,18 +12,13 @@ use crate::layout::{Align, grapheme_clusters};
 use crate::slides::stage::{Area, BLACK, Stage};
 use crate::slides::text::{self, Laid, Para, Piece, Tagging, advance};
 
-/// The space between the sides of a cell and its text, in points.
 const PAD: f64 = 2.0;
-/// The space between the bottom of a cell and its text, in points.
 const PAD_BOTTOM: f64 = 1.0;
-/// The part of a row that its text leaves empty, in points.
 const ROW_GAP: f64 = 1.5;
-/// The width of one step of an indent, in points.
 const INDENT: f64 = 6.75;
 /// The smallest scale of a number that is a little wider than its cell. The
 /// font of the file and its substitute can have different widths.
 const SHRINK_LIMIT: f64 = 0.85;
-/// A width without a limit, in points.
 const OPEN: f64 = 1.0e6;
 
 pub(super) fn has_text(cell: &SheetCell) -> bool {
@@ -36,11 +29,9 @@ pub(super) fn has_text(cell: &SheetCell) -> bool {
     }
 }
 
-/// The parts of a style that change the layout of the text.
 struct Shape {
     wrap: bool,
     align: Align,
-    /// The space at the start edge and the end edge, in points.
     sides: (f64, f64),
 }
 
@@ -76,7 +67,6 @@ fn angle(style: Option<&SheetStyle>) -> f64 {
     }
 }
 
-/// The text of a cell as a paragraph. A line break in the text starts a line.
 fn para(
     stage: &mut Stage,
     styles: &Styles,
@@ -126,8 +116,6 @@ fn is_merged(sheet: &SheetSection, pos: CellPos) -> bool {
         .is_ok()
 }
 
-/// The heights of the rows whose text needs more than one line, or a larger
-/// font than the row has.
 pub(super) fn row_heights(
     stage: &mut Stage,
     sheet: &SheetSection,
@@ -174,13 +162,11 @@ fn has_line_break(cell: &SheetCell) -> bool {
     }
 }
 
-/// Returns `true` for a text that continues over the empty cells beside it.
 fn overflows(cell: &SheetCell, style: Option<&SheetStyle>, shape: &Shape) -> bool {
     let keeps = style.is_some_and(|style| style.shrink || style.h == CellHAlign::Fill);
     cell.value == CellValue::Text && !shape.wrap && !keeps && angle(style) == 0.0
 }
 
-/// The last column that the text of the last cell of a row reaches.
 pub(super) fn end_of_text(
     stage: &mut Stage,
     sheet: &SheetSection,
@@ -207,16 +193,11 @@ pub(super) fn end_of_text(
     Ok(last)
 }
 
-/// The place of a cell on a page.
 pub(super) struct Place {
-    /// The full area of the cell or of its merged range.
     pub(super) area: Area,
-    /// The left and the right limit of a text that is wider than the cell.
     pub(super) limits: (f64, f64),
 }
 
-/// Draws the text of a cell. Returns without a mark when the text has no part
-/// in the pane.
 pub(super) fn draw(
     stage: &mut Stage,
     styles: &Styles,
@@ -278,7 +259,6 @@ pub(super) fn draw(
     let Some(shown) = visible.intersect(&pane.area) else {
         return Ok(());
     };
-    // The box of the drawn text, for the choice of a clip.
     let over = laid.width - width;
     let (before, after) = match shape.align {
         Align::Right | Align::End => (over, 0.0),
@@ -325,7 +305,6 @@ fn draw_turned(
         return Ok(());
     };
     let (sin, cos) = turn.to_radians().sin_cos();
-    // A text that goes straight up wraps at the height of the cell.
     let wrap = shape.wrap && cos.abs() < 0.01;
     let room = if wrap { shape.width(area.h) } else { OPEN };
     let laid = text::lay_out(stage, std::slice::from_ref(para), room, wrap);
@@ -355,7 +334,6 @@ fn draw_turned(
     })
 }
 
-/// Puts each character on its own line.
 fn stack(para: &mut Para) {
     let mut pieces = Vec::new();
     for piece in &para.pieces {

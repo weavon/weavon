@@ -18,9 +18,7 @@ use crate::display::{Cap, Join, PaintOp, Pen, Segment};
 use crate::font::Rgb;
 use crate::text::cat2;
 
-/// The most tiles of an image fill.
 const MAX_TILES: f64 = 2500.0;
-/// The narrowest line of a shape, in points.
 const MIN_LINE: f64 = 0.25;
 
 /// Fills a rectangle.
@@ -29,8 +27,6 @@ pub(crate) fn fill_area(stage: &mut Stage, area: Area, fill: &Fill) -> Result<()
     draw(stage, area, &outline, Some(fill), None)
 }
 
-/// Draws an outline with its fill and its line. The outline starts at the top
-/// left corner of `area`.
 pub(crate) fn draw(
     stage: &mut Stage,
     area: Area,
@@ -186,7 +182,6 @@ fn gradient_defs(stage: &Stage, gradient: &Gradient, Area { w, h, .. }: Area) ->
                 let length = dx.hypot(dy);
                 (dx, dy) = (dx / length, dy / length);
             }
-            // The first and the last color are at the corners of the box.
             let half = (w * dx.abs() + h * dy.abs()) / 2.0;
             let (cx, cy) = (w / 2.0, h / 2.0);
             format!(
@@ -231,8 +226,6 @@ fn pattern_defs(stage: &Stage, pattern: &PatternFill) -> String {
     )
 }
 
-/// The box of the full image for the visible part that `image` keeps in a box
-/// of `w` by `h`.
 fn image_box(image: &ImageFill, w: f64, h: f64) -> (f64, f64, f64, f64) {
     let part = |value: weavon_scene::PctThousandths| f64::from(value.get()) / 100_000.0;
     let (mut x, mut y, mut w, mut h) = (0.0, 0.0, w, h);
@@ -259,7 +252,6 @@ fn image_area(stage: &mut Stage, area: Area, image: &ImageFill) -> Result<()> {
         };
         let scale = |scale: weavon_scene::Scale| f64::from(scale.get()) / 100_000.0;
         let (w, h) = (w * scale(tile.scale_x), h * scale(tile.scale_y));
-        // Larger tiles keep the count of the tiles below the limit.
         let grow = (area.w * area.h / (w * h) / MAX_TILES).sqrt().max(1.0);
         let (w, h) = (w * grow, h * grow);
         return stage.clipped(area, |stage| {
@@ -363,7 +355,6 @@ fn unit(from: Point, to: Point) -> Option<Point> {
     (length > 1e-6).then(|| (dx / length, dy / length))
 }
 
-/// The first point of an open path and the direction into the path.
 fn first_direction(steps: &[Step]) -> Option<(Point, Point)> {
     let [Step::Move(tip), next, ..] = steps else {
         return None;
@@ -378,7 +369,6 @@ fn first_direction(steps: &[Step]) -> Option<(Point, Point)> {
     Some((*tip, unit(*tip, *to)?))
 }
 
-/// The last point of an open path and the direction into the path.
 fn last_direction(steps: &[Step]) -> Option<(Point, Point)> {
     let end = |step: &Step| match *step {
         Step::Move(to) | Step::Line(to) | Step::Cubic(_, _, to) => Some(to),
@@ -430,8 +420,6 @@ fn shorten(steps: &mut [Step], line: &Line, width: f64) {
     }
 }
 
-/// Draws an arrow at `tip`. `back` is the direction from the tip along the
-/// line.
 fn arrow(
     stage: &mut Stage,
     area: Area,
@@ -492,7 +480,6 @@ fn arrow(
     stage.segments(Pen::fill(color), segments, PaintOp::Fill);
 }
 
-/// The alternate text of a picture without its own text.
 pub(crate) fn picture_name(src: &str) -> String {
     let name = src.rsplit(['/', '\\']).next().unwrap_or(src);
     match name.rsplit_once('.') {
