@@ -59,7 +59,6 @@ pub(crate) struct Entry {
     pub kind: String,
     pub id: String,
     pub fields: Values,
-    /// The bytes of the entry in the text.
     pub place: Range<usize>,
 }
 

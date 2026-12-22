@@ -88,8 +88,7 @@ struct Render<'a> {
     table_cells: usize,
     budget: usize,
     notes: Vec<Note<'a>>,
-    /// The number of notes before the note that the writer writes.
-    note_base: Option<usize>,
+    notes_before: Option<usize>,
     compat: bool,
     references: Vec<Doc>,
     fence: usize,
@@ -139,7 +138,7 @@ impl<'a> Render<'a> {
             )
             .unwrap_or(usize::MAX),
             notes: Vec::new(),
-            note_base: None,
+            notes_before: None,
             compat: context.compat_mode().is_compat(),
             references: Vec::new(),
             fence: 2,
@@ -339,8 +338,6 @@ impl<'a> Render<'a> {
         })
     }
 
-    /// Starts a container in which divs do not become sections, and returns the
-    /// state for [`Self::leave`].
     const fn enter(&mut self) -> (usize, bool, bool) {
         let saved = (self.fence, self.allow_section_div, self.in_tight_tail);
         self.leave((2, false, false));
@@ -640,7 +637,7 @@ impl<'a> Render<'a> {
                     blocks,
                     depth: next,
                 });
-                let number = number - self.note_base.unwrap_or_default();
+                let number = number - self.notes_before.unwrap_or_default();
                 layout::literal(weavon_data::wrap_u64("[^", number as u64, "]"))
             }
         })

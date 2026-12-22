@@ -15,7 +15,6 @@ pub(crate) enum Token<'a> {
     Symbol(char),
 }
 
-/// Splits the input into tokens. Adds the byte range of each token to `ranges`.
 pub(crate) fn tokenize<'a>(
     input: &'a str,
     max_depth: usize,

@@ -23,13 +23,8 @@ use lists::{ListScope, Marker, callouts, definition, marker, ordered_style};
 pub(super) enum Sections<'a> {
     Top,
     Include(&'a str),
-    /// The text of a cell is a paragraph when `loose` is true.
-    Cell {
-        loose: bool,
-    },
+    Cell { loose: bool },
     Restricted,
-    /// A block in a list item, where the next item ends a paragraph. The
-    /// marker is of the list that a `+` line continues.
     Item(Option<Marker<'a>>),
 }
 
@@ -151,8 +146,6 @@ impl State<'_> {
         self.regular_block(lines, i, path, scope, attributes, output)
     }
 
-    /// The fence of a block that starts with `text`.
-    ///
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads a fence
     /// without its end as text, except the fences of literal text.
     fn block_fence(
@@ -690,7 +683,6 @@ impl State<'_> {
         Ok(blocks)
     }
 
-    /// Reads a title that stands before the text of its block.
     fn title(&mut self, title: &str, kinds: &[NodeKind], depth: usize) -> Result<Vec<Inline>> {
         for kind in kinds {
             self.mark_nested(*kind, title);
@@ -819,8 +811,8 @@ impl State<'_> {
     }
 }
 
-/// The text of a heading for its identifier. A note counts, an image and a
-/// formula do not.
+/// Pandoc counts the text of a note in the identifier of a heading, but not an
+/// image or a formula.
 fn heading_text(title: &[Inline]) -> Text {
     let mut title = title.to_vec();
     weavon_ast::walk::walk_inlines_mut(&mut title, |inline| match inline {

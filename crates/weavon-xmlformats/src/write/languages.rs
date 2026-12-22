@@ -11,7 +11,6 @@
 //! with a capital first letter. An extension outside these probes has no
 //! language here.
 
-/// Returns the language of the first class that has one.
 pub(super) fn known_language(classes: &[weavon_ast::Text]) -> &str {
     let table = weavon_data::cold::get(weavon_data::cold::XMLFORMATS_LANGUAGES);
     let (names, exts) = table.split_once("\n\n").unwrap_or((table, ""));

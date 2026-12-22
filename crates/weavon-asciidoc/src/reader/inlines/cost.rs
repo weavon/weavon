@@ -1,5 +1,3 @@
-//! The memory that a copy of inlines or blocks needs.
-
 use weavon_ast::walk::{Visitor, Walkable};
 use weavon_ast::{Attr, Block, Inline};
 

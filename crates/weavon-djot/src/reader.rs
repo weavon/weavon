@@ -55,7 +55,6 @@ impl<'a> Line<'a> {
 struct State<'a, 's> {
     context: &'a mut Context,
     sourcepos: bool,
-    /// The positions are exact places and not the ranges of `sourcepos`.
     exact: bool,
     east_asian: bool,
     ids: HashSet<String>,
@@ -65,8 +64,7 @@ struct State<'a, 's> {
     notes: Vec<(String, Vec<Line<'s>>)>,
     budget: usize,
     table_cells: usize,
-    /// The width of the fence of the innermost open `Div`.
-    div: Option<usize>,
+    div_fence: Option<usize>,
 }
 
 pub(crate) fn read(
@@ -138,7 +136,7 @@ fn parse(
         headings: HashMap::new(),
         references: Vec::new(),
         notes: Vec::new(),
-        div: None,
+        div_fence: None,
     };
     let mut blocks = state.blocks(&lines, 0)?;
     state.resolve(&mut blocks, 0)?;
@@ -195,7 +193,7 @@ impl<'s> State<'_, 's> {
 
     fn blocks(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
-        let outer_div = self.div;
+        let outer_div = self.div_fence;
         let mut frames = vec![Frame {
             depth,
             ..Frame::default()
@@ -285,7 +283,7 @@ impl<'s> State<'_, 's> {
                 }
                 continue;
             }
-            self.div = frame.div.as_ref().map(|(width, ..)| *width);
+            self.div_fence = frame.div.as_ref().map(|(width, ..)| *width);
             let (node, next) = self.one(
                 lines,
                 cursor,
@@ -319,7 +317,7 @@ impl<'s> State<'_, 's> {
             return Ok(Vec::new());
         };
         self.close_sections(&mut root.sections, &mut root.blocks, 0)?;
-        self.div = outer_div;
+        self.div_fence = outer_div;
         Ok(root.blocks)
     }
 
@@ -553,9 +551,8 @@ impl<'s> State<'_, 's> {
         ))
     }
 
-    /// Tells if a line is the end of the innermost open `Div`.
     fn closes_div(&self, text: &str) -> bool {
-        self.div.is_some_and(|open| {
+        self.div_fence.is_some_and(|open| {
             fence(text, ':').is_some_and(|(width, name)| width >= open && name.is_empty())
         })
     }
@@ -763,8 +760,6 @@ fn east_asian(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
 }
 
-/// Gives each character of the source text with its offset and its column.
-/// A tab gives spaces up to the next tab stop.
 fn expand_tabs(source: &str, tab_stop: i64, emit: &mut dyn FnMut(usize, usize, char)) {
     let stop = usize::try_from(tab_stop)
         .ok()

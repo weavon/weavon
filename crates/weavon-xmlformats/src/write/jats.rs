@@ -110,8 +110,6 @@ pub(super) fn date_parts(value: &MetaValue) -> Option<Vec<String>> {
 }
 
 impl Write<'_> {
-    /// Writes `blocks`, with a wrapper paragraph around each block that `bare`
-    /// does not accept.
     pub(super) fn jats_blocks(
         &mut self,
         blocks: &[Block],
@@ -131,7 +129,6 @@ impl Write<'_> {
         Ok(vcat(result))
     }
 
-    /// Writes the blocks of a list item or a definition.
     pub(super) fn jats_item(
         &mut self,
         blocks: &[Block],

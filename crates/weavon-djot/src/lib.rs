@@ -41,7 +41,6 @@ pub fn writer(format: &str) -> Option<Writer> {
     })
 }
 
-/// The text of a heading for its identifier and for the references to it.
 fn heading_text(nodes: &[Inline]) -> Text {
     let mut nodes = nodes.to_vec();
     walk_inlines_mut(&mut nodes, |node| {

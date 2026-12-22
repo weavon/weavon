@@ -15,8 +15,8 @@ pub(super) struct Note<'a> {
 }
 
 impl Render<'_> {
-    /// Writes the notes. Pandoc loses the text of a note in a note, and the
-    /// number of the lost note starts again after the outer note.
+    /// Pandoc loses the text of a note in a note, and the number of the lost
+    /// note starts again after the outer note.
     pub(super) fn notes(&mut self) -> Result<Vec<Doc>> {
         self.allow_section_div = false;
         if self.compat {
@@ -36,7 +36,7 @@ impl Render<'_> {
             index += 1;
             let count = self.notes.len();
             if self.compat {
-                self.note_base = Some(count + 1 - number);
+                self.notes_before = Some(count + 1 - number);
             }
             let body = self.blocks(blocks, depth)?;
             if self.compat {

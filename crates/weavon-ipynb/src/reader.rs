@@ -206,7 +206,6 @@ impl Notebook<'_> {
         }
     }
 
-    /// Marks a node with the place of its text in `place`.
     fn mark_text(&mut self, path: &[usize], kind: NodeKind, place: Place<'_>, key: &str) {
         self.mark(path, kind, place.get(key).pieces(0).all());
     }

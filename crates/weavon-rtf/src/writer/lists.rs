@@ -5,7 +5,6 @@ use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
 
 use super::{Paragraph, Renderer};
 
-/// The code of a paragraph that starts with a list marker.
 pub(super) const HANGING: &str = "\\fi-360";
 
 impl Renderer<'_> {
@@ -45,8 +44,8 @@ impl Renderer<'_> {
             } else {
                 weavon_data::concat4(&rest, "\\tx360 {\\listtext\\tab ", &text, "\\tab}")
             };
-            // The first text in the list also starts with the code of the lists
-            // around it.
+            // Pandoc also starts the first text in a list with the code of the
+            // lists around it.
             let pending = |out: &str| if out.len() > start { "" } else { outer };
             let mut hanging = pending(out).to_owned();
             if !hanging.contains(HANGING) {

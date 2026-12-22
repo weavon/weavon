@@ -26,8 +26,6 @@ struct Paragraph<'a> {
     align: Alignment,
     size: usize,
     list_level: usize,
-    /// The list code before the text of the first paragraph. It is empty
-    /// outside a list item.
     lead: &'a str,
     simple_list: bool,
     depth: usize,
@@ -196,8 +194,6 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Writes blocks. Only the first block that writes text starts with the
-    /// list code of `p`.
     fn blocks<'b>(
         &mut self,
         out: &mut String,

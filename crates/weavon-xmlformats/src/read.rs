@@ -401,7 +401,6 @@ impl<'a> Read<'a, '_> {
     }
 }
 
-/// The caption of a figure or a table. An empty title gives no block.
 pub(crate) fn plain_caption(title: Vec<Inline>) -> Vec<Block> {
     let mut blocks = Vec::new();
     if !title.is_empty() {
@@ -410,7 +409,6 @@ pub(crate) fn plain_caption(title: Vec<Inline>) -> Vec<Block> {
     blocks
 }
 
-/// Moves the inlines to a block. Returns `true` when there is a block.
 fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) -> bool {
     trim(inlines);
     let content = !inlines.is_empty();

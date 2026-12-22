@@ -1,10 +1,6 @@
-//! The source spans of the nodes, from the positions of a second parse.
-
 use weavon_ast::source::{NodeKind, NodePath, NodeRef, SourceMap, SourceSpan};
 use weavon_ast::{Attr, Block, Inline};
 
-/// Records the span of each node of `blocks`. `positioned` is the tree of
-/// the same source text with a `data-pos` attribute on each node.
 pub(super) fn record(
     source: &str,
     tab_stop: i64,
@@ -31,9 +27,7 @@ pub(super) fn record(
 
 struct Trace<'a> {
     source: &'a str,
-    /// The index in `offsets` of the first character of each line.
     lines: Vec<usize>,
-    /// The offset of each character after the expansion of the tabs.
     offsets: Vec<usize>,
     spans: &'a mut SourceMap,
 }
@@ -120,7 +114,6 @@ impl Trace<'_> {
         SourceSpan::from_range(start..end)
     }
 
-    /// The index in `offsets` of a `line:column` place.
     fn index(&self, place: &str) -> Option<usize> {
         let (line, column) = place.split_once(':')?;
         let line = self
@@ -130,7 +123,6 @@ impl Trace<'_> {
     }
 }
 
-/// A mark that the reader joins with an equal mark before it.
 fn is_mark(node: NodeRef<'_>) -> bool {
     matches!(
         node.kind(),
@@ -138,7 +130,6 @@ fn is_mark(node: NodeRef<'_>) -> bool {
     )
 }
 
-/// The node in a `Span` that has only a position.
 fn inner(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
     match node {
         NodeRef::Inline(Inline::Span(b)) if b.0.id.is_empty() && b.0.classes.is_empty() => {
@@ -148,7 +139,6 @@ fn inner(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
     }
 }
 
-/// A space that only the positioned tree has, before or after a line end.
 fn is_space(node: NodeRef<'_>) -> bool {
     match node {
         NodeRef::Inline(Inline::Span(b)) => matches!(b.1.as_slice(), [Inline::Space]),

@@ -219,7 +219,6 @@ impl Scan<'_> {
         });
     }
 
-    /// Removes the space at the end of a line.
     fn trim_space(&mut self) {
         while self
             .nodes
@@ -520,7 +519,7 @@ impl Scan<'_> {
             && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
         let quote = matches!(c, '\'' | '"');
         let opening = if quote {
-            // A mark that is still open in a quotation keeps the quotation open.
+            // Pandoc does not close a quotation that has an open mark in it.
             let last = self.open.len().checked_sub(1);
             last.filter(|&i| {
                 let slot = self.open.at(i).slot;

@@ -317,7 +317,6 @@ impl Parser<'_> {
         Ok((weavon_core::shared::stringify(&inlines)).into_string())
     }
 
-    /// The inlines of a destination that is not in the document body.
     fn content(
         &mut self,
         tokens: &[Token<'_>],

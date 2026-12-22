@@ -1,10 +1,8 @@
 use weavon_ast::Block;
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
 
-/// The start and the end of a node in the input of the parser.
 pub(crate) type Place = (usize, usize);
 
-/// Records places of the parser input as spans of the source text.
 pub(crate) struct Trace {
     pub(crate) recorder: SpanRecorder,
     /// The input offset of each source byte that is not in the input, in order.
@@ -34,7 +32,6 @@ impl Trace {
         self.recorder.record(kind, span);
     }
 
-    /// Records a list or another container with the places of its items and terms.
     pub(crate) fn record_list(&mut self, block: &Block, place: Place, items: &[(Place, Place)]) {
         self.record(NodeKind::of_block(block), place);
         let terms = matches!(block, Block::DefinitionList(_));
@@ -51,7 +48,6 @@ impl Trace {
         }
     }
 
-    /// Records the inlines of a text that starts at an input offset.
     pub(crate) fn inlines(&mut self, start: usize) -> InlineTrace<'_> {
         InlineTrace {
             marks: Vec::new(),
@@ -61,7 +57,6 @@ impl Trace {
     }
 }
 
-/// Records the inlines of one text.
 pub(crate) struct InlineTrace<'a> {
     trace: &'a mut Trace,
     start: usize,
@@ -73,7 +68,6 @@ impl InlineTrace<'_> {
         self.marks.push(self.trace.recorder.mark());
     }
 
-    /// Records the last open code, or removes the records in it when it makes no node.
     pub(crate) fn close(&mut self, code: u8, (start, end): Place) {
         let kind = match code {
             b'B' => Some(NodeKind::Strong),

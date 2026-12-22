@@ -36,7 +36,6 @@ pub(super) struct ListDepth {
     bullet: usize,
     ordered: usize,
     definition: usize,
-    /// Whether a quotation or a figure holds the block.
     held: bool,
 }
 

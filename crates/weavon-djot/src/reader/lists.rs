@@ -120,7 +120,6 @@ fn roman_value(text: &str) -> Option<i64> {
     (total > 0).then_some(total)
 }
 
-/// Takes the text of a paragraph, also from the `Div` with its position.
 fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
     match block {
         Block::Para(text) => Some(std::mem::take(text)),
@@ -138,7 +137,8 @@ fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
     }
 }
 
-/// A blank line after a list or a heading does not make the outer list loose.
+/// Pandoc does not make a list loose for a blank line after a nested list or a
+/// heading.
 fn takes_blank_line(block: &Block) -> bool {
     match block {
         Block::BulletList(_)

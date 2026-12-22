@@ -121,7 +121,6 @@ struct State<'a> {
     expansion_allowance: u64,
     remaining: u64,
     expansion: u64,
-    /// Each line end is a line break.
     verse: bool,
 }
 

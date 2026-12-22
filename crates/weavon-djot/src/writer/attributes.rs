@@ -27,8 +27,6 @@ fn brace_body(attr: &Attr, title: &str) -> Option<Doc> {
     Some(layout::hsep(parts.into_iter().map(layout::literal)) + layout::literal("}"))
 }
 
-/// The attributes of a section heading. The identifier of the section and the
-/// attributes of the heading take priority.
 pub(super) fn section_attr(section: &Attr, heading: &Attr) -> Attr {
     let mut merged = section.clone();
     if merged.id.is_empty() {

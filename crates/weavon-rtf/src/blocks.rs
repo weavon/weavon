@@ -8,7 +8,7 @@ pub(crate) struct ListItem {
     pub(crate) level: usize,
     pub(crate) ordered: Option<ListAttributes>,
     pub(crate) marker: bool,
-    /// A return from a deeper level starts a separate list.
+    /// Pandoc starts a separate list after a return from a deeper level.
     pub(crate) separate: bool,
 }
 
@@ -25,16 +25,13 @@ struct Blocks {
     lists: Vec<List>,
 }
 
-/// The source spans of a paragraph and of its inlines, each outer inline first.
 #[derive(Default)]
 pub(crate) struct Traced {
     pub(crate) span: SourceSpan,
     pub(crate) inlines: Vec<(NodeKind, SourceSpan)>,
-    /// The paragraph and the list marker before it.
     pub(crate) item: SourceSpan,
 }
 
-/// The place of the reader in the source and the spans that it records.
 #[derive(Default)]
 pub(crate) struct Trace {
     pub(crate) recorder: Option<SpanRecorder>,
@@ -156,7 +153,6 @@ pub(crate) struct Flow {
     max_depth: usize,
 }
 
-/// The limits and the trace that all blocks of a document share.
 pub(crate) struct Budget {
     pub(crate) depth: usize,
     pub(crate) cells_left: usize,

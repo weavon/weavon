@@ -1,12 +1,8 @@
-//! The places of the JSON values of a notebook in its source text.
-
 use std::ops::Range;
 use weavon_ast::SortCold as _;
 use weavon_ast::source::SourceSpan;
 use weavon_core::shared::str_from;
 
-/// The source text of one JSON value that the parser accepted. The place of
-/// a value that does not exist, or that the reader does not track, is empty.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Place<'a> {
     at: usize,
@@ -33,8 +29,7 @@ impl<'a> Place<'a> {
         }
     }
 
-    /// The keys and the values of an object, or the items of an array with
-    /// empty keys.
+    /// The items of an array have empty keys.
     pub(crate) fn children(self) -> Vec<(&'a str, Self)> {
         let mut out = Vec::new();
         let (mut depth, mut start, mut key) = (0_usize, 0, "");
@@ -73,7 +68,6 @@ impl<'a> Place<'a> {
         out
     }
 
-    /// The keys and the values of an object, in the order of the keys.
     pub(crate) fn fields(self) -> Vec<(&'a str, Self)> {
         let mut fields = self.children();
         fields.sort_cold_by_key(|field| field.0);
@@ -88,7 +82,6 @@ impl<'a> Place<'a> {
         self.at..self.at + self.text.len()
     }
 
-    /// The parts of the decoded text of a string, or of an array of strings.
     /// The decoded text starts with `prefix` bytes that the source text does
     /// not have.
     pub(crate) fn pieces(self, prefix: usize) -> Pieces {
@@ -124,7 +117,6 @@ impl<'a> Place<'a> {
     }
 }
 
-/// The first value of a key in the result of [`Place::fields`].
 pub(crate) fn field<'a>(fields: &[(&str, Place<'a>)], key: &str) -> Place<'a> {
     let index = fields.partition_point(|field| field.0 < key);
     fields
@@ -133,7 +125,6 @@ pub(crate) fn field<'a>(fields: &[(&str, Place<'a>)], key: &str) -> Place<'a> {
         .map_or_else(Place::default, |field| field.1)
 }
 
-/// The length of the escape at the start of `text`, and of its decoded text.
 fn escape(text: &str) -> (usize, usize) {
     let Some(code) = text.strip_prefix("\\u") else {
         return (2, 1);
@@ -149,12 +140,9 @@ fn escape(text: &str) -> (usize, usize) {
     }
 }
 
-/// The source range of each part of a decoded text, with the end of the part
-/// in the text.
 pub(crate) struct Pieces(Vec<(usize, Range<usize>)>);
 
 impl Pieces {
-    /// The source range of all of the text.
     pub(crate) fn all(&self) -> Range<usize> {
         let start = self.0.first().map_or(0, |piece| piece.1.start);
         start..self.0.last().map_or(0, |piece| piece.1.end)
@@ -175,7 +163,6 @@ impl Pieces {
         source.end.min(source.start + offset - start)
     }
 
-    /// The source span of a span of the text.
     pub(crate) fn map(&self, span: SourceSpan) -> Range<usize> {
         let range = span.range();
         self.source(range.start, false)..self.source(range.end, true)

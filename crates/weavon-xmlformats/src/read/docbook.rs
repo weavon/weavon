@@ -72,7 +72,6 @@ pub(super) fn layout_text(out: &mut Vec<Inline>, value: &str) {
 }
 
 impl<'a> Read<'a, '_> {
-    /// The title of an element as a block. The block is empty without a title.
     pub(super) fn title_div(&mut self, el: &'a Element, depth: usize) -> Result<Block> {
         let mut blocks = Vec::new();
         if let Some(title) = el.child_local("title") {

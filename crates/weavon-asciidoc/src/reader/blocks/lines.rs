@@ -1,5 +1,3 @@
-//! The rules that find the start and the end of a block from one line.
-
 use super::lists::{definition, marker};
 use crate::reader::attrs;
 use weavon_core::CompatMode;
@@ -97,9 +95,6 @@ pub(super) fn horizontal(line: &str, mode: CompatMode) -> bool {
         || weavon_ast::is_name!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
 }
 
-/// Finds a line that ends a paragraph, or the text of a list item when
-/// `sections` is `None`.
-///
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
 /// over the start of each block that has no blank line before it.
 pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: CompatMode) -> bool {

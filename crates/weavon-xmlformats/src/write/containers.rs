@@ -1,5 +1,3 @@
-//! Figures, lists and definition lists.
-
 use super::*;
 
 impl Write<'_> {
@@ -21,8 +19,8 @@ impl Write<'_> {
                 return self.docbook_figure(a, caption, blocks, level);
             }
         }
-        // TEI has no figure here, and DocBook does not permit a table or a
-        // figure in a figure.
+        // Pandoc writes a TEI figure without a figure element. DocBook does not
+        // permit a table or a figure in a figure.
         if nested {
             let children = blocks.iter().chain(&caption.long).cloned().collect();
             let mut attr = Attr::default();
@@ -225,8 +223,8 @@ impl Write<'_> {
         Ok(container(tag, &attributes, vcat(result)))
     }
 
-    /// Renders the direct children of a DocBook list item, definition or
-    /// `Div`. Pandoc writes a `Plain` child there as a `<para>`.
+    /// Pandoc writes a `Plain` child of a DocBook list item, definition or
+    /// `Div` as a `<para>`.
     pub(super) fn docbook_child_blocks(&mut self, blocks: &[Block], level: usize) -> Result<Doc> {
         let mut item_docs = Vec::with_capacity(blocks.len());
         for block in blocks {
@@ -250,7 +248,7 @@ impl Write<'_> {
                 for blocks in definitions {
                     content.push(self.fb2_indented(blocks, fb2::INDENT, fb2::INDENT, false)?);
                 }
-                // The notes of the term come after the notes of the definition.
+                // Pandoc numbers the notes of the term after the notes of the definition.
                 let title = self.inlines(term)?;
                 output.push(tagged("p", "", compact_tag("strong", "", title)));
                 output.extend(content);

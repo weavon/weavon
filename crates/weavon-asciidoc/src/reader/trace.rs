@@ -1,5 +1,3 @@
-//! The source spans of the nodes, from the addresses of the text slices.
-
 use weavon_ast::Inline;
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
 use weavon_core::shared::str_range;
@@ -8,22 +6,17 @@ use super::{State, inlines};
 
 pub(super) struct Trace<'a> {
     pub recorder: SpanRecorder,
-    /// The text of the current source and its offset in all sources.
     pub source: &'a str,
     pub base: usize,
     joins: Vec<Join>,
-    /// The nodes go to their places in the records and not after them.
     pub nested: bool,
-    /// The reader makes a `Code` node of each word.
     pub mono: bool,
     words: Vec<SourceSpan>,
 }
 
-/// A text that the reader joined from lines, by address.
 struct Join {
     address: usize,
     len: usize,
-    /// The offset in the text of each line, with the place of the line.
     lines: Vec<(usize, Option<usize>)>,
 }
 
@@ -46,7 +39,6 @@ impl<'a> Trace<'a> {
         self.source = source;
     }
 
-    /// The source offset of the byte at an address.
     fn place(&self, address: usize) -> Option<usize> {
         let offset = |start: usize, len| Some(address.wrapping_sub(start)).filter(|at| *at < len);
         if let Some(at) = offset(self.source.as_ptr() as usize, self.source.len()) {
@@ -59,7 +51,6 @@ impl<'a> Trace<'a> {
         Some((*place)? + at - start)
     }
 
-    /// The span from the first word of `first` to the last word of `last`.
     fn span(&self, first: &str, last: &str) -> Option<SourceSpan> {
         let start = self.place(first.trim_start().as_ptr() as usize)?;
         let last = last.trim_end();
@@ -88,7 +79,6 @@ impl<'a> Trace<'a> {
     }
 }
 
-/// The run of text that an inline loop reads, for the words of a `Code` node.
 #[derive(Default)]
 pub(super) struct Word {
     pub start: Option<usize>,
@@ -96,7 +86,6 @@ pub(super) struct Word {
 }
 
 impl State<'_> {
-    /// Follows the words of `text` before the step at `at`.
     pub(super) fn follow_word(
         &mut self,
         word: &mut Word,
@@ -142,14 +131,12 @@ impl State<'_> {
         }
     }
 
-    /// Makes a `Code` node of each word up to [`State::end_mono`].
     pub(super) fn start_mono(&mut self) -> (bool, usize) {
         self.trace.as_mut().map_or((false, 0), |trace| {
             (std::mem::replace(&mut trace.mono, true), trace.words.len())
         })
     }
 
-    /// Records the words after a start, or `whole` when it is one node.
     pub(super) fn end_mono(&mut self, (mono, first): (bool, usize), whole: Option<&str>) {
         if let Some(trace) = &mut self.trace {
             trace.mono = mono;
@@ -164,7 +151,6 @@ impl State<'_> {
         }
     }
 
-    /// Records the inline of `text`. A reference is a link or a note later.
     pub(super) fn mark_inline(&mut self, inline: &Inline, text: &str) {
         if self.trace.is_some() {
             let kind = match inline {
@@ -176,7 +162,6 @@ impl State<'_> {
         }
     }
 
-    /// Records the line break of `text`, which can have no word.
     pub(super) fn mark_break(&mut self, text: &str) {
         if let Some(trace) = &mut self.trace
             && let Some(place) = trace.place(text.as_ptr() as usize)
@@ -186,7 +171,6 @@ impl State<'_> {
         }
     }
 
-    /// Records the nodes that the HTML reader made from `text`.
     pub(super) fn mark_html(&mut self, text: &str, inline: bool) {
         let Some(trace) = &mut self.trace else {
             return;
@@ -205,7 +189,6 @@ impl State<'_> {
         }
     }
 
-    /// Keeps the places of the lines of `text` until [`State::unjoin`].
     pub(super) fn join(&mut self, text: &str, lines: &[&str]) {
         if let Some(trace) = &mut self.trace {
             let mut at = 0;

@@ -100,7 +100,8 @@ impl State<'_> {
         depth: usize,
     ) -> Result<Vec<Row>> {
         let width = columns.len();
-        // One cell with more than one paragraph changes the text of all cells.
+        // Pandoc makes the text of all cells paragraphs when one cell holds
+        // a block or a blank line.
         let default = columns.iter().find_map(|column| column.style);
         let loose = entries.iter().any(|entry| {
             let value = entry.value.trim();

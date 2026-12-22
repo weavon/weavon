@@ -71,7 +71,6 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     Ok(document(references, context))
 }
 
-/// The places of the `record` elements in the text of a well-formed document.
 fn records(input: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut offset = 0;
     std::iter::from_fn(move || {
@@ -149,7 +148,6 @@ fn children<'a, 'b>(
     element.children_local(name)
 }
 
-/// The first element with the name `name` at any depth, in document order.
 fn descendant<'a>(element: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
     let mut pending = vec![element.children.iter()];
     while let Some(children) = pending.last_mut() {

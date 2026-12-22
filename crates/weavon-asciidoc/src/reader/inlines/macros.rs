@@ -54,7 +54,7 @@ impl State<'_> {
                 stop,
             )
         };
-        // The text of a link or an image has no brackets in compat mode.
+        // Pandoc ends the text of a link or an image at the first `]`.
         let mode = self.context.compat_mode();
         let compat = mode.is_compat();
         let labelled = name.ends_with("//") || matches!(name, "image:" | "link:" | "mailto:");
@@ -191,7 +191,6 @@ impl State<'_> {
     }
 }
 
-/// An image with a text, a width, and a height from `position`.
 pub(in crate::reader) fn image(path: &str, position: &[String], mut attr: Attr) -> Inline {
     for (key, value) in ["width", "height"].into_iter().zip(position.iter().skip(1)) {
         let number = value

@@ -6,7 +6,6 @@ use weavon_layout::{Doc, after_break, hcat, literal};
 
 use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};
 
-/// The indent of a definition and of a quotation in a list item.
 pub(super) const INDENT: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
 impl Write<'_> {
@@ -263,8 +262,6 @@ impl Write<'_> {
         Ok(hcat(lines))
     }
 
-    /// Writes the blocks of a list item, a definition or a quotation in one of
-    /// these. `first` starts the first block and `rest` each other block.
     pub(super) fn fb2_indented(
         &mut self,
         blocks: &[Block],

@@ -2,7 +2,6 @@ use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Text};
 use weavon_core::CompatMode;
 
-/// The marks that start an identifier, a class, and an option.
 const SHORTHAND: [char; 3] = ['#', '.', '%'];
 
 #[derive(Default)]
@@ -11,9 +10,7 @@ pub(super) struct Attributes<'a> {
     pub position: Vec<String>,
     pub options: Vec<String>,
     pub title: Option<&'a str>,
-    /// The label of the anchor line, in native mode.
     pub label: Option<&'a str>,
-    /// The first line of the attributes.
     pub first: Option<&'a str>,
 }
 
@@ -26,7 +23,6 @@ impl Attributes<'_> {
         self.options.iter().any(|option| option == value)
     }
 
-    /// Reads the text and the attributes in the brackets of a link or an image.
     pub(super) fn label(&mut self, text: &str, shorthand: bool, mode: CompatMode) {
         let first = fields(text).next().unwrap_or(text);
         if shorthand && !text.starts_with(char::is_whitespace) || first.contains('=') {
@@ -38,8 +34,6 @@ impl Attributes<'_> {
         }
     }
 
-    /// Reads a list of attributes.
-    ///
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads the short
     /// form of an identifier, a class, and an option only in the first field.
     pub(super) fn parse(&mut self, text: &str, mode: CompatMode) {

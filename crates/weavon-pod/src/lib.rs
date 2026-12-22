@@ -285,7 +285,6 @@ impl<'a> Parser<'a> {
             if let Some(item) = frame.items.last_mut() {
                 item.place.1 = place.1;
                 if item.marker == Marker::Empty && item.blocks.is_empty() {
-                    // An item without a marker can take its first paragraph as the term.
                     item.term_place = item.place;
                 }
             }
@@ -293,14 +292,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The offset of a line in the input.
     fn start(&self, row: usize) -> usize {
         self.lines.get(row).map_or(self.input.len(), |line| {
             line.as_ptr().addr() - self.input.as_ptr().addr()
         })
     }
 
-    /// The first `length` bytes from the start of a line.
     fn place(&self, row: usize, length: usize) -> Place {
         let start = self.start(row);
         (start, start + length)
@@ -314,7 +311,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Closes the last frame at the command line `line`.
     fn leave(&mut self, row: usize, line: &str) {
         if let Some(frame) = self.frames.pop() {
             let place = (frame.start, self.start(row) + line.trim_end().len());
@@ -342,7 +338,6 @@ impl<'a> Parser<'a> {
             .join("\n")
     }
 
-    /// Reads a verbatim block. Also returns the offset of its end.
     fn verbatim(&mut self) -> (Block, usize) {
         let mut text = String::new();
         let end = loop {

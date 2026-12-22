@@ -856,7 +856,6 @@ pub(super) fn code_block(el: &Element) -> Block {
 enum InlineContainer {
     DocBookParagraph,
     JatsParagraph,
-    /// A paragraph that JATS uses as a container of blocks.
     JatsWrapper,
     TableCell,
 }

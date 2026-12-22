@@ -4,25 +4,19 @@ use weavon_ast::SortCold as _;
 
 use super::{Element, Node, Read, space};
 
-/// The source places of the XML nodes, and the spans that the reader records.
 pub(super) struct Trace {
     pub(super) recorder: SpanRecorder,
-    /// The address, the span and the end of the start tag of each node, in address order.
     places: Vec<(usize, SourceSpan, u32)>,
 }
 
-/// The offsets of an element in the source.
 #[derive(Clone, Copy, Default)]
 struct Tags {
     start: usize,
-    /// The end of the start tag.
     open: usize,
-    /// The start of the end tag.
     close: usize,
     end: usize,
 }
 
-/// Finds the tags of each element of a well-formed input, in document order.
 fn tags(input: &str) -> Option<Vec<Tags>> {
     let mut elements: Vec<Tags> = Vec::new();
     let mut open = Vec::new();
@@ -61,7 +55,6 @@ fn tags(input: &str) -> Option<Vec<Tags>> {
     open.is_empty().then_some(elements)
 }
 
-/// The length of a start tag or of a document type declaration.
 fn tag_length(text: &str) -> Option<usize> {
     let (mut quote, mut subset) = (None, false);
     for (index, byte) in text.bytes().enumerate() {
@@ -79,8 +72,7 @@ fn tag_length(text: &str) -> Option<usize> {
 }
 
 impl Trace {
-    /// Returns `None` when the elements of the tree and of the text are not the same,
-    /// for example when an entity adds an element.
+    /// An XML entity can add elements that the source text does not show.
     pub(super) fn new(recorder: SpanRecorder, input: &str, nodes: &[Node]) -> Option<Self> {
         let mut elements = tags(input)?.into_iter();
         let mut places = Vec::new();
@@ -138,7 +130,6 @@ impl Trace {
         Some((*span, *open))
     }
 
-    /// The span of a list of nodes without the white space at its ends.
     pub(super) fn span(&self, nodes: &[Node]) -> Option<SourceSpan> {
         let places = nodes.iter().filter_map(|node| {
             let address = match node {
@@ -156,13 +147,11 @@ impl Trace {
 }
 
 impl Read<'_, '_> {
-    /// Records a node that the reader made from an element.
     pub(crate) fn mark(&mut self, kind: NodeKind, el: &Element) {
         let span = self.trace.as_ref().and_then(|trace| trace.element(el));
         self.mark_span(kind, span);
     }
 
-    /// Records a node that the reader made for an element without its content.
     pub(super) fn mark_open(&mut self, kind: NodeKind, el: &Element) {
         let address = std::ptr::from_ref(el).addr();
         let place = self.trace.as_ref().and_then(|trace| trace.place(address));
@@ -170,7 +159,6 @@ impl Read<'_, '_> {
         self.mark_span(kind, span);
     }
 
-    /// Records the label that the reader adds to a question or an answer, without a text.
     pub(super) fn mark_label(&mut self, el: &Element) {
         let first = el
             .elements()
@@ -180,7 +168,6 @@ impl Read<'_, '_> {
         self.mark_nested(label.map(|label| (NodeKind::Strong, label)));
     }
 
-    /// Records a mark after the nodes in it and after it.
     pub(super) fn mark_nested(&mut self, mark: Option<(NodeKind, SourceSpan)>) {
         if let (Some(trace), Some((kind, span))) = (&mut self.trace, mark) {
             trace.recorder.record_nested(kind, span);

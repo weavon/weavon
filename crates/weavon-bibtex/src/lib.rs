@@ -27,7 +27,6 @@ use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
 type Fields = BTreeMap<Text, MetaValue>;
 
-/// A reference with the bytes of its entry in the text.
 type Located = (Range<usize>, MetaValue);
 
 /// Returns the text reader for BibTeX, BibLaTeX or RIS.
@@ -125,8 +124,7 @@ fn read_references(
     }
 }
 
-/// Makes the document of a bibliography. When the context tracks source spans,
-/// the span of each reference has the path of its index in `references`.
+/// The path of a span is the index of its reference in `references`.
 fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
     if context.track_source_spans() {
         for (index, (place, _)) in (0..).zip(&references) {

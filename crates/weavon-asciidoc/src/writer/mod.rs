@@ -95,7 +95,6 @@ struct Renderer<'a> {
     dialect: Dialect,
     messages: Vec<LogMessage>,
     ids: weavon_core::shared::IdentifierSet,
-    /// Whether a list holds the block, where `+` joins a formula to its item.
     in_list: bool,
 }
 

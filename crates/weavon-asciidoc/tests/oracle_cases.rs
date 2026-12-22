@@ -1,11 +1,5 @@
 //! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "a failed step stops the test with a panic"
-)]
-
 use serde_json::Value;
 use weavon_ast::json;
 use weavon_core::{Context, Output, WriterOptions};

@@ -200,11 +200,8 @@ struct Write<'a> {
     remaining_encoded_media: usize,
     raw_table: bool,
     compat: bool,
-    /// Whether the current DocBook paragraph has a hard line break.
     hard_break: bool,
-    /// Whether a JATS heading becomes a paragraph, as in a list item.
     demote_headers: bool,
-    /// The markers of the list items around the current FB2 block.
     fb2_markers: String,
     fb2_images: usize,
     in_note: bool,
@@ -213,7 +210,6 @@ struct Write<'a> {
     fb2_upper: bool,
 }
 
-/// Whether each item starts with a `Plain` block or is only a tight list.
 fn is_tight<'a>(items: impl IntoIterator<Item = &'a Vec<Block>>) -> bool {
     items.into_iter().all(|item| match item.as_slice() {
         [] | [Block::Plain(_), ..] => true,

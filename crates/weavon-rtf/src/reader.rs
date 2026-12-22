@@ -60,19 +60,16 @@ const MONO: u8 = 128;
 
 #[derive(Default)]
 struct Runs {
-    /// The parts of the paragraph with their marks.
     parts: Vec<(u8, SourceSpan, Vec<Inline>)>,
     text: String,
-    /// The source of `text`, and the source of the token that the reader reads.
     span: SourceSpan,
     at: SourceSpan,
     traced: Traced,
     style: u8,
-    /// The bookmark around each run. Native mode wraps all runs in one span instead.
+    /// Pandoc puts the bookmark around each run.
     anchor: Option<String>,
-    /// The outline level of the first run and the marks that all runs have.
     first: Option<(Option<i64>, u8)>,
-    /// The marks that a heading does not show, because all its runs have them.
+    /// Pandoc drops bold and italic from a heading when all its runs have them.
     plain: u8,
 }
 
@@ -153,7 +150,6 @@ impl Runs {
     }
 }
 
-/// The kinds of the inlines that hold a whole part, from the outermost to the innermost.
 fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
     let mut kinds = Vec::new();
     let mut items = items;
@@ -179,7 +175,8 @@ fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
 
 type Mark = fn(Vec<Inline>) -> Inline;
 
-/// The marks of a run, from the innermost mark to the outermost mark.
+/// Pandoc nests the marks of a run in this order, from the innermost mark to the
+/// outermost mark.
 const MARKS: [(u8, Mark); 7] = [
     (UNDERLINE, Inline::Underline),
     (CAPS, Inline::SmallCaps),
@@ -190,7 +187,6 @@ const MARKS: [(u8, Mark); 7] = [
     (BOLD, Inline::Strong),
 ];
 
-/// Appends a run. Returns `true` when its outer mark joins the same mark before it.
 fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
     if let (Some(last), [first]) = (items.last_mut(), &mut run[..])
         && std::mem::discriminant(last) == std::mem::discriminant(first)
@@ -241,7 +237,6 @@ fn words(text: &str) -> Vec<Inline> {
     inlines
 }
 
-/// The text of a paragraph that has only code and line breaks.
 fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {
     let mut text = String::new();
     for item in items {
@@ -301,7 +296,6 @@ impl Output {
         }
     }
 
-    /// The inlines of the paragraph, and `true` when the paragraph had content before the trim.
     fn inlines(&mut self, link: Option<&str>) -> (Vec<Inline>, bool) {
         self.bookmark_part(link);
         let mut items = std::mem::take(&mut self.inlines);
@@ -658,7 +652,7 @@ impl Parser<'_> {
                 Token::Open(close) => {
                     let (name, content, starred) = destination(tokens, index, close);
                     self.budget.trace.at = self.budget.trace.at.cover(self.token_span(close));
-                    // The oracle reads a note only when its group has no star.
+                    // Pandoc reads a note only when its group has no star.
                     let ignored =
                         starred && name == "footnote" && self.context.compat_mode().is_compat();
                     if ignored

@@ -233,8 +233,8 @@ fn is_complex(cell: &Cell) -> bool {
     )
 }
 
-/// Whether the writer passes over each block. An empty list or paragraph still
-/// closes its line.
+/// In a cell with blocks, Pandoc ends the line after an empty list or paragraph,
+/// but not after a raw block or a figure.
 fn is_skipped(cell: &Cell) -> bool {
     cell.content
         .iter()

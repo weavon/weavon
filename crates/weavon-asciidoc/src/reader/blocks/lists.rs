@@ -201,7 +201,6 @@ impl State<'_> {
         })
     }
 
-    /// Reads the text of a list item, with its first line in `first`.
     fn item_text(
         &mut self,
         lines: &[&str],
@@ -227,7 +226,7 @@ impl State<'_> {
                 break;
             }
         }
-        // A task mark and its character have the same length.
+        // A task mark and its character have the same length in bytes.
         self.join(&text, &parts);
         let inlines = self.inlines(&text, depth)?;
         self.mark(NodeKind::Para, &text);
@@ -235,8 +234,6 @@ impl State<'_> {
         Ok(Block::Para(inlines))
     }
 
-    /// Tells if the block at line `i` belongs to the list item before it.
-    ///
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds each block
     /// that has no blank line before it, except after a block macro.
     fn attached(&self, lines: &[&str], i: usize) -> bool {
@@ -250,10 +247,6 @@ impl State<'_> {
                 .is_some_and(|line| is_image(line))
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the cursor, the path and the outer list are separate inputs"
-    )]
     pub(super) fn definitions(
         &mut self,
         lines: &[&str],
@@ -417,7 +410,6 @@ fn list_attributes(attributes: &attrs::Attributes<'_>, start: i64) -> ListAttrib
     }
 }
 
-/// The first line from `i` that is not blank.
 fn skip_blank(lines: &[&str], i: usize) -> usize {
     let rest = lines.get(i..).unwrap_or_default();
     let blank = rest.iter().take_while(|line| line.trim().is_empty());

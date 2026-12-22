@@ -3,7 +3,6 @@
 use weavon_ast::source::{LineIndex, resolve};
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
 
-/// Each span as `path kind line:column-line:column`, with its source text.
 fn spans(format: &str, text: &str) -> Vec<String> {
     let Some(Reader::Text(reader)) = weavon_xmlformats::reader(format) else {
         unreachable!("no text reader for {format}");

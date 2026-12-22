@@ -22,7 +22,6 @@ impl<'a> Read<'a, '_> {
             out: Vec<Inline>,
             depth: usize,
             element: Option<&'a Element>,
-            /// The mark at the end of `out`, which the next mark can join.
             last: Option<(NodeKind, SourceSpan)>,
         }
         let in_link = std::mem::take(&mut self.in_link);

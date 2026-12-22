@@ -106,7 +106,7 @@ impl Write<'_> {
                 content
             });
         }
-        // The notes of the caption come after the notes of the cells.
+        // Pandoc numbers the notes of the caption after the notes of the cells.
         let caption = if db {
             let caption = blocks_to_inlines(&table.caption.long, self.depth);
             if caption.is_some_and(|text| text.is_empty()) {
@@ -179,8 +179,7 @@ impl Write<'_> {
         }
     }
 
-    /// The attributes of a table, a row or a cell. `known` tells if JATS has
-    /// the key. Pandoc writes no attributes in the other formats.
+    /// Pandoc writes these attributes only in JATS.
     fn table_attributes(&self, attr: &Attr, known: fn(&str) -> bool) -> String {
         if !self.dialect.jats() {
             return if self.compat {

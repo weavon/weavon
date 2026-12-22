@@ -33,8 +33,7 @@ impl Write<'_> {
         })
     }
 
-    /// The `language` attribute of code. Pandoc writes only a language that it
-    /// can highlight.
+    /// Pandoc writes only a code language that it can highlight.
     fn code_language(&self, a: &Attr) -> String {
         let mut language = languages::known_language(&a.classes);
         if language.is_empty() && !self.compat {
@@ -399,7 +398,6 @@ impl Write<'_> {
 
     fn note(&mut self, blocks: &[Block]) -> Result<Doc> {
         if self.dialect.docbook() {
-            // A line break in a note does not change the paragraph around it.
             let saved = self.hard_break;
             let body = self.blocks(blocks, 0)?;
             self.hard_break = saved;
