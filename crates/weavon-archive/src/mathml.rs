@@ -24,10 +24,12 @@ pub fn mathml_str_to_tex(src: &str, limits: &XmlLimits, html_entities: bool) -> 
     mathml_to_tex(&doc.root, limits.max_depth)
 }
 
-/// Converts a MathML element into a TeX string.
-/// Returns `None` if the element has no convertible MathML content (e.g. StarMath-only `<semantics>`).
-pub fn mathml_to_tex(el: &XmlElement, max_depth: usize) -> Option<String> {
-    mathml_content_to_tex(el, max_depth).filter(|tex| !tex.is_empty())
+/// Converts a `math` element into a TeX string. Returns `None` for an element
+/// without TeX that has a child that Pandoc does not read, such as a
+/// `semantics` element with only an annotation.
+pub fn mathml_to_tex(math: &XmlElement, max_depth: usize) -> Option<String> {
+    mathml_content_to_tex(math, max_depth)
+        .filter(|tex| !tex.is_empty() || math.elements().all(is_supported))
 }
 
 /// Converts a MathML element into TeX, which is empty for an element that
@@ -52,7 +54,7 @@ pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String
 /// Returns the child that `maction` shows, or `None` when it has no child at
 /// the position of its `selection` attribute. A position that is no positive
 /// integer is the first one. A position wraps at 64 bits, as in Pandoc.
-pub fn action_child(el: &XmlElement) -> Option<&XmlElement> {
+fn action_child(el: &XmlElement) -> Option<&XmlElement> {
     let selection = el.attr_local("selection").unwrap_or_default().trim();
     let mut position = 0i64;
     if selection.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -64,6 +66,39 @@ pub fn action_child(el: &XmlElement) -> Option<&XmlElement> {
     }
     let index = position.wrapping_sub(1).max(0);
     el.elements().nth(usize::try_from(index).ok()?)
+}
+
+/// Tells whether Pandoc reads the element. The rules are from runs of the
+/// oracle with each element name and with each number of children.
+pub fn is_supported(element: &XmlElement) -> bool {
+    let children = || element.elements();
+    let is_row = |row: &XmlElement, labels: usize| {
+        row.elements()
+            .skip(labels)
+            .all(|cell| cell.name.local == "mtd" && cell.elements().all(is_supported))
+    };
+    match element.name.local.as_str() {
+        "mi" | "mn" | "mo" | "ms" | "mtext" | "mspace" | "merror" | "maligngroup"
+        | "malignmark" => true,
+        "mrow" | "mstyle" | "mpadded" | "mphantom" | "menclose" | "msqrt" | "mfenced" => {
+            children().all(is_supported)
+        }
+        "mfrac" | "mroot" | "msub" | "msup" | "munder" | "mover" => {
+            children().count() == 2 && children().all(is_supported)
+        }
+        "msubsup" | "munderover" => children().count() == 3 && children().all(is_supported),
+        "semantics" => children().next().is_some_and(is_supported),
+        "maction" => action_child(element).is_some_and(is_supported),
+        "mmultiscripts" => children().all(|child| {
+            matches!(child.name.local.as_str(), "none" | "mprescripts") || is_supported(child)
+        }),
+        "mtable" => children().all(|child| match child.name.local.as_str() {
+            "mtr" => is_row(child, 0),
+            "mlabeledtr" => is_row(child, 1),
+            _ => false,
+        }),
+        _ => false,
+    }
 }
 
 fn only_row(el: &XmlElement) -> Option<&XmlElement> {

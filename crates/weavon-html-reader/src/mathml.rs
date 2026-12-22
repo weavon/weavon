@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use weavon_archive::mathml::{action_child, mathml_content_to_tex};
+use weavon_archive::mathml::{is_supported, mathml_content_to_tex};
 use weavon_archive::xml::{QName, XmlElement, XmlNode};
 use weavon_ast::Text;
 use weavon_core::shared::text_from;
@@ -108,38 +108,5 @@ fn local_name(name: &str) -> QName {
         ns: None,
         prefix: None,
         local: text_from(name),
-    }
-}
-
-/// Tells whether Pandoc reads the element. The rules are from runs of the
-/// oracle with each element name and with each number of children.
-fn is_supported(element: &XmlElement) -> bool {
-    let children = || element.elements();
-    let is_row = |row: &XmlElement, labels: usize| {
-        row.elements()
-            .skip(labels)
-            .all(|cell| cell.name.local == "mtd" && cell.elements().all(is_supported))
-    };
-    match element.name.local.as_str() {
-        "mi" | "mn" | "mo" | "ms" | "mtext" | "mspace" | "merror" | "maligngroup"
-        | "malignmark" => true,
-        "mrow" | "mstyle" | "mpadded" | "mphantom" | "menclose" | "msqrt" | "mfenced" => {
-            children().all(is_supported)
-        }
-        "mfrac" | "mroot" | "msub" | "msup" | "munder" | "mover" => {
-            children().count() == 2 && children().all(is_supported)
-        }
-        "msubsup" | "munderover" => children().count() == 3 && children().all(is_supported),
-        "semantics" => children().next().is_some_and(is_supported),
-        "maction" => action_child(element).is_some_and(is_supported),
-        "mmultiscripts" => children().all(|child| {
-            matches!(child.name.local.as_str(), "none" | "mprescripts") || is_supported(child)
-        }),
-        "mtable" => children().all(|child| match child.name.local.as_str() {
-            "mtr" => is_row(child, 0),
-            "mlabeledtr" => is_row(child, 1),
-            _ => false,
-        }),
-        _ => false,
     }
 }

@@ -319,6 +319,84 @@ fn jats_prefers_tex_to_mathml() {
 }
 
 #[test]
+fn empty_mathml_formulas_match_the_oracle() {
+    const EMPTY: [&str; 4] = [
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"/>"#,
+        r#"<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"/>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><merror><mi>e</mi></merror></math>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow/></math>"#,
+    ];
+    const UNREAD: [&str; 2] = [
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><none/></math>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><annotation encoding="StarMath 5.0">x</annotation></semantics></math>"#,
+    ];
+    const OTHER_NAMESPACE: [&str; 2] = ["<math/>", r#"<math xmlns="urn:x"><mrow/></math>"#];
+    let empty = |kind| Some(Inline::Math(kind, "".into()));
+    let inline = empty(MathType::InlineMath);
+    let display = empty(MathType::DisplayMath);
+    for (format, before, after, expected, unread) in [
+        (
+            "docbook",
+            "<para>a<inlineequation>",
+            "</inlineequation></para>",
+            &inline,
+            &None,
+        ),
+        (
+            "docbook",
+            "<para>a<equation>",
+            "</equation></para>",
+            &display,
+            &None,
+        ),
+        (
+            "jats",
+            "<p>a<inline-formula>",
+            "</inline-formula></p>",
+            &inline,
+            &inline,
+        ),
+    ] {
+        let cases = (EMPTY.iter().map(|math| (math, expected)))
+            .chain(UNREAD.iter().map(|math| (math, unread)))
+            .chain(OTHER_NAMESPACE.iter().map(|math| (math, &None)));
+        for (math, formula) in cases {
+            let input = format!("{before}{math}{after}");
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let mut inlines = vec![Inline::Str("a".into())];
+            inlines.extend(formula.clone());
+            assert_eq!(doc.blocks, [Block::Para(inlines)], "{format} {input}");
+        }
+    }
+}
+
+#[test]
+fn the_element_of_a_formula_sets_its_math_type_as_in_the_oracle() {
+    let math =
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>x</mi></math>"#;
+    for (format, input, expected) in [
+        (
+            "docbook",
+            format!("<para><inlineequation>{math}</inlineequation></para>"),
+            Inline::Math(MathType::InlineMath, "x".into()),
+        ),
+        (
+            "jats",
+            format!("<p><inline-formula>{math}</inline-formula></p>"),
+            Inline::Math(MathType::InlineMath, "x".into()),
+        ),
+        (
+            "docbook",
+            format!("<para>{math}</para>"),
+            Inline::Str("x".into()),
+        ),
+    ] {
+        let doc = read(format, &input, &mut Context::pure()).unwrap();
+        assert_eq!(doc.blocks, [Block::Para(vec![expected])], "{input}");
+    }
+}
+
+#[test]
 fn jats_writes_math_for_each_variant() {
     let doc = Pandoc {
         blocks: vec![Block::Para(vec![Inline::Math(
