@@ -48,33 +48,31 @@ pub(super) fn numbered_heading_level(tag: &str) -> Option<u8> {
     }
 }
 
-pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
-    let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
-        return (
-            false,
-            "Missing /StructTreeRoot; cannot verify heading hierarchy.".to_owned(),
-        );
-    };
-    let Some(root) = root_obj.as_dict() else {
-        return (
-            false,
-            "Missing /StructTreeRoot; cannot verify heading hierarchy.".to_owned(),
-        );
+/// Calls `visit` with the role and the dictionary of each element of the
+/// structure tree, in document order. The error is the message of a check that
+/// cannot see the whole tree, where `audit` names the check.
+pub(super) fn walk_struct_tree(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    audit: &str,
+    mut visit: impl FnMut(&mut Document<'_>, &Dict, &str, &Dict),
+) -> std::result::Result<(), String> {
+    let root = doc.lookup(catalog, "StructTreeRoot").ok();
+    let Some(root) = root.as_ref().and_then(Object::as_dict) else {
+        return Err(weavon_ast::join_text!(
+            "Missing /StructTreeRoot; cannot verify ",
+            audit,
+            "."
+        ));
     };
     let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
-    let mut prev_level: Option<u8> = None;
-    let mut heading_count = 0usize;
-    let mut skips: Vec<String> = Vec::new();
     let mut visited: HashSet<u32> = HashSet::new();
     let mut nodes = 0usize;
-    let mut truncated = false;
     let mut stack: Vec<Object> = root.get("K").cloned().into_iter().collect();
-
     while let Some(item) = stack.pop() {
         nodes += 1;
         if nodes > MAX_STRUCT_NODES {
-            truncated = true;
-            break;
+            return Err(incomplete(doc, audit));
         }
         if let Some(id) = item.ref_id()
             && !visited.insert(id)
@@ -87,50 +85,57 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
         match resolved {
             Object::Array(kids) => {
                 if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
-                    truncated = true;
-                    break;
+                    return Err(incomplete(doc, audit));
                 }
-                for kid in kids.iter().rev() {
-                    stack.push(kid.clone());
-                }
+                stack.extend(kids.iter().rev().cloned());
             }
             Object::Dict(dict) => {
                 if let Some(tag) = dict.get("S").and_then(Object::as_name) {
-                    let mapped = resolve_role(&role_map, tag);
-                    if let Some(level) = numbered_heading_level(mapped) {
-                        heading_count += 1;
-                        if let Some(prev) = prev_level {
-                            if level > prev + 1 {
-                                skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
-                            }
-                        } else if level > 1 {
-                            skips.push(weavon_ast::join_text!(
-                                "first heading is H",
-                                level,
-                                " (expected H1)"
-                            ));
-                        }
-                        prev_level = Some(level);
-                    }
+                    visit(doc, root, resolve_role(&role_map, tag), &dict);
                 }
-                if let Some(k) = dict.get("K") {
-                    stack.push(k.clone());
-                }
+                stack.extend(dict.get("K").cloned());
             }
             _ => {}
         }
     }
+    Ok(())
+}
 
-    if truncated {
-        doc.limited = true;
-        return (
-            false,
-            weavon_ast::join_text!(
-                "Structure tree exceeded ",
-                MAX_STRUCT_NODES,
-                "-node limit; heading hierarchy audit is incomplete."
-            ),
-        );
+pub(super) fn incomplete(doc: &mut Document<'_>, audit: &str) -> String {
+    doc.limited = true;
+    weavon_ast::join_text!(
+        "Structure tree exceeded ",
+        MAX_STRUCT_NODES,
+        "-node limit; ",
+        audit,
+        " audit is incomplete."
+    )
+}
+
+pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+    let mut prev_level: Option<u8> = None;
+    let mut heading_count = 0usize;
+    let mut skips: Vec<String> = Vec::new();
+    let walk = walk_struct_tree(doc, catalog, "heading hierarchy", |_, _, tag, _| {
+        let Some(level) = numbered_heading_level(tag) else {
+            return;
+        };
+        heading_count += 1;
+        match prev_level {
+            Some(prev) if level > prev + 1 => {
+                skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
+            }
+            None if level > 1 => skips.push(weavon_ast::join_text!(
+                "first heading is H",
+                level,
+                " (expected H1)"
+            )),
+            _ => {}
+        }
+        prev_level = Some(level);
+    });
+    if let Err(message) = walk {
+        return (false, message);
     }
 
     if skips.is_empty() {

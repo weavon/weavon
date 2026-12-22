@@ -1,4 +1,9 @@
 use super::*;
+use crate::tags::DOCUMENT;
+
+mod grid;
+
+use grid::REPEATED;
 
 #[derive(Clone, Copy)]
 pub(super) struct TableGeometry<'a> {
@@ -148,6 +153,7 @@ impl<'d> Layout<'d, '_> {
             );
         }
 
+        let elems = self.table_elems(&flows, columns);
         let head_count = table.head.rows.len().min(flows.len());
         let frame_pad = self.reserved_bottom_pad();
         let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).max(1.0);
@@ -202,7 +208,7 @@ impl<'d> Layout<'d, '_> {
                 left += width;
             }
 
-            let layouts = self.band_row_layouts(&flows, band, &widths, pad, size);
+            let layouts = self.band_row_layouts(&flows, &elems, band, &widths, pad, size);
 
             let head_height: f64 = layouts
                 .get(..head_count)
@@ -276,16 +282,16 @@ impl<'d> Layout<'d, '_> {
     fn band_row_layouts(
         &mut self,
         flows: &[(Vec<CellFlow>, Vec<SpannedGap>)],
+        elems: &[Vec<usize>],
         band: &Range<usize>,
         widths: &[f64],
         pad: Pad,
         size: f64,
     ) -> Vec<RowLayout> {
         let mut layouts: Vec<RowLayout> = Vec::with_capacity(flows.len());
-        for (cells, spanned_gaps) in flows {
-            let row_elem = self.tags.create("TR", self.tags.top());
+        for ((cells, spanned_gaps), elems) in flows.iter().zip(elems) {
             let mut cell_layouts = Vec::new();
-            for cell in cells {
+            for (cell, &elem) in cells.iter().zip(elems) {
                 let cell_end = cell.col + cell.col_span;
                 if cell_end <= band.start || cell.col >= band.end {
                     continue;
@@ -299,19 +305,6 @@ impl<'d> Layout<'d, '_> {
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let elem = self
-                    .tags
-                    .create(if cell.header.is_some() { "TH" } else { "TD" }, row_elem);
-                if cell.header.is_some() || local_span > 1 || cell.row_span > 1 {
-                    self.tags.set_attributes(
-                        elem,
-                        Attributes::Cell {
-                            scope: cell.header,
-                            columns: local_span,
-                            rows: cell.row_span,
-                        },
-                    );
-                }
                 let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size);
                 cell_layouts.push(CellLayout {
                     col: local_col,
@@ -323,7 +316,11 @@ impl<'d> Layout<'d, '_> {
                     valign: cell.valign,
                     lines: cell_lines,
                     boxes,
-                    elem,
+                    elem: if cell.col < band.start {
+                        REPEATED
+                    } else {
+                        elem
+                    },
                 });
             }
             let local_gaps: Vec<SpannedGap> = spanned_gaps
@@ -675,6 +672,9 @@ impl<'d> Layout<'d, '_> {
                 .and_then(|last| Some((tops.get(last)?, cell.line_box(from + last, size, lh))))
                 .map_or(pad.top, |(offset, line)| offset + line.lh + line.after);
             let drop = cell.valign * (height - pad.bottom - used);
+            if cell.elem == REPEATED {
+                self.tags.begin_artifact();
+            }
             self.tags.push(cell.elem);
             for (offset, line) in lines.iter().enumerate() {
                 let line_top = tops
@@ -692,6 +692,9 @@ impl<'d> Layout<'d, '_> {
                 );
             }
             self.tags.end();
+            if cell.elem == REPEATED {
+                self.tags.end_artifact();
+            }
             let rect = [self.shift_x(cell_x), top - height, cell_w, height];
             let whole = cell.row_span <= 1;
             match &cell.edges {
