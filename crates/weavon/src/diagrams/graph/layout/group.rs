@@ -465,7 +465,7 @@ impl<'a> Bounds<'a> {
     }
 
     /// The space after a layer that the borders of the groups need.
-    pub(super) fn rank_gap(&self, layer: usize) -> f64 {
+    pub(super) fn rank_gap(&self, layer: usize, label_room: f64) -> f64 {
         let borders = |layer: usize, side: usize| {
             self.paths
                 .iter()
@@ -480,7 +480,11 @@ impl<'a> Bounds<'a> {
                 .fold(0.0, f64::max)
         };
         let total = borders(layer, 1) + borders(layer + 1, 0);
-        if total > 0.0 { total + 28.0 } else { 0.0 }
+        if total > 0.0 {
+            total + label_room.max(28.0)
+        } else {
+            0.0
+        }
     }
 
     /// How much a title across the ranks is longer than its group.

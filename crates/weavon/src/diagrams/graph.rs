@@ -19,7 +19,9 @@
 
 mod edge;
 mod layout;
-pub(crate) use edge::{EdgeLabel, End, draw_edge_label, node_boxes, place_edge_labels, route};
+pub(crate) use edge::{
+    EdgeLabel, End, draw_edge_label, label_room, node_boxes, place_edge_labels, route,
+};
 pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
@@ -394,13 +396,13 @@ pub(crate) fn render_with(
     }
     let edge_pairs: Vec<(Endpoint, Endpoint)> =
         graph.edges.iter().map(|e| (e.from, e.to)).collect();
-    let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
+    let label_room = label_room(graph.edges.iter().filter_map(|edge| edge.label.as_deref()));
     let layout = compute_layout(
         graph.direction,
         sizes,
         &edge_pairs,
         &graph.groups,
-        has_labels,
+        label_room,
         graph.limits,
         budget,
     )?;

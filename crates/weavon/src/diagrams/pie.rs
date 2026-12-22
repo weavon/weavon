@@ -161,7 +161,7 @@ fn draw(
     statements.finish(svg, "Pie chart")
 }
 
-/// A part of the circle as a whole percentage. A small part is not 0%.
+/// A part of the circle as a whole percentage. A small part is not zero.
 fn percent(part: f64) -> String {
     let whole = (part * 100.0).round();
     if whole < 1.0 {

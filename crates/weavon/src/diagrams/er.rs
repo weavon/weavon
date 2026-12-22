@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_label, node_boxes,
-    place_edge_labels, route,
+    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_label, label_room,
+    node_boxes, place_edge_labels, route,
 };
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
@@ -490,14 +490,14 @@ fn layout_and_draw(
         .iter()
         .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
         .collect();
-    let has_labels = diagram.relations.iter().any(|r| r.label.is_some());
+    let label_room = label_room(diagram.relations.iter().filter_map(|r| r.label.as_deref()));
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
         &edge_pairs,
         &[],
-        has_labels,
+        label_room,
         diagram.limits,
         budget,
     )?;

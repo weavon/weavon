@@ -3,7 +3,7 @@
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, End, Endpoint, Shape, compute_layout,
+    BoxLayout, Direction, EdgeLabel, End, Endpoint, Shape, compute_layout, label_room,
     node_boxes as place_boxes, route,
 };
 use crate::diagrams::svg::{
@@ -41,7 +41,7 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let has_labels = scope.edges.iter().any(|e| e.label.is_some());
+    let label_room = label_room(scope.edges.iter().filter_map(|e| e.label.as_deref()));
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
         edge_middle: vec![Vec::new(); scope.edges.len()],
@@ -75,7 +75,7 @@ pub(super) fn compute_scope_layout(
             sizes.get(region.clone()).unwrap_or_default(),
             &pairs,
             &[],
-            has_labels,
+            label_room,
             diagram.limits,
             budget,
         )?;

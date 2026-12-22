@@ -13,7 +13,7 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::graph::{
     Direction, Endpoint, Group, Limits, MAX_GROUPS, Shape, check_label, compute_layout,
-    draw_edge_label, node_boxes, one_line, place_edge_labels, route,
+    draw_edge_label, label_room, node_boxes, one_line, place_edge_labels, route,
 };
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
@@ -748,17 +748,18 @@ fn layout_and_draw(
         .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
         .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
         .collect();
-    let has_labels = diagram
+    let edge_labels = diagram
         .edges
         .iter()
-        .any(|e| e.label.is_some() || e.start_label.is_some() || e.end_label.is_some());
+        .flat_map(|e| [&e.label, &e.start_label, &e.end_label]);
+    let label_room = label_room(edge_labels.filter_map(Option::as_deref));
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
         &layout_pairs,
         &diagram.groups,
-        has_labels,
+        label_room,
         diagram.limits,
         budget,
     )?;

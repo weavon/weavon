@@ -470,7 +470,7 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// Whether the segment `a`-`b` enters the middle 70% of `rect`, which is
+/// Whether the segment `a`-`b` enters the middle of `rect`, which is
 /// also inside an ellipse of that size.
 fn enters(a: (f64, f64), b: (f64, f64), rect: Rect) -> bool {
     let inset = (rect.width * 0.15, rect.height * 0.15);
@@ -558,6 +558,39 @@ fn diagrams_mermaid_and_layout_draws_each_chart_type() {
         assert_has_texts(chart.name, &svg, chart.texts);
         assert_texts_apart(chart.name, &svg);
     }
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_each_c4_label_is_on_its_line() {
+    let labels = [
+        "Uses",
+        "Calls",
+        "Reads and writes",
+        "Publishes",
+        "Pushes",
+        "Has",
+    ];
+    let mut found = 0;
+    for chart in CHARTS.iter().filter(|chart| chart.name.starts_with("c4-")) {
+        let svg = draw(chart.name, "mermaid", chart.source);
+        let edges = metrics::geometry(&svg).edges;
+        for text in checks::texts(&svg) {
+            if !labels.contains(&text.content.as_str()) {
+                continue;
+            }
+            let rect = Rect {
+                x: text.left,
+                y: text.top,
+                width: text.right - text.left,
+                height: 2.0 * (text.bottom - text.top),
+            };
+            let mut segments = edges.iter().flat_map(|edge| edge.windows(2));
+            let on_line = segments.any(|pair| enters(pair[0], pair[1], rect));
+            assert!(on_line, "{}: {}", chart.name, text.content);
+            found += 1;
+        }
+    }
+    assert_eq!(found, 9);
 }
 
 /// The number of elements with a name.

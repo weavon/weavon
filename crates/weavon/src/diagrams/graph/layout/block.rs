@@ -123,7 +123,7 @@ pub(super) fn collapse(
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
     budget: &Budget,
 ) -> StrResult<Collapsed> {
@@ -151,7 +151,7 @@ pub(super) fn collapse(
     for &group in &roots {
         budget.step()?;
         blocks.push(layout_members(
-            direction, sizes, edges, groups, group, has_labels, limits, budget,
+            direction, sizes, edges, groups, group, label_room, limits, budget,
         )?);
     }
     let mut item_of = vec![usize::MAX; sizes.len()];
@@ -279,7 +279,7 @@ fn layout_members(
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
     group: usize,
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
     budget: &Budget,
 ) -> StrResult<Laid> {
@@ -341,7 +341,7 @@ fn layout_members(
         &local_sizes,
         &local_edges,
         &local_groups,
-        has_labels,
+        label_room,
         limits,
         budget,
     )?;
@@ -415,7 +415,7 @@ mod tests {
             &sizes,
             &[],
             &[],
-            false,
+            0.0,
             Limits::new(CHECK_EVERY, 10),
             &ending_at(past()),
         );
@@ -438,7 +438,7 @@ mod tests {
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
             &Budget::none(),
         )
@@ -465,7 +465,7 @@ mod tests {
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
             &Budget::none(),
         )
@@ -486,7 +486,7 @@ mod tests {
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
             &Budget::none(),
         )
@@ -512,7 +512,7 @@ mod tests {
             &sizes,
             &edges,
             &[],
-            false,
+            0.0,
             Limits::new(10, 10),
             &Budget::none(),
         )

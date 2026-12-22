@@ -54,7 +54,7 @@ fn the_layout_checks_the_budget() {
         &[(40.0, 20.0)],
         &[],
         &[],
-        false,
+        0.0,
         graph::Limits::new(10, 10),
         &budget,
     ) else {

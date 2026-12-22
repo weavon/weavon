@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::{Direction, Endpoint, Shape};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::layout::{BoxLayout, Rect};
-use crate::diagrams::svg::{Anchor, Svg, label_lines, label_size};
+use crate::diagrams::svg::{Anchor, LINE_HEIGHT, Svg, label_lines, label_size};
 
 type Point = (f64, f64);
 
@@ -32,6 +32,15 @@ fn self_loop(center: Point, (width, height): Point, shape: Shape, number: usize)
     let right = x + width / 2.0 + 24.0 + 8.0 * number as f64;
     let (top, bottom) = (y - height / 4.0, y + height / 4.0);
     vec![(start, top), (right, top), (right, bottom), (start, bottom)]
+}
+
+/// The distance that the largest of `labels` adds between two ranks.
+pub(crate) fn label_room<'a>(labels: impl Iterator<Item = &'a str>) -> f64 {
+    const MAX_LINES: usize = 5;
+    match labels.map(|label| label_lines(label).len()).max() {
+        Some(lines) => lines.min(MAX_LINES) as f64 * LINE_HEIGHT + 6.0,
+        None => 0.0,
+    }
 }
 
 /// Draws an edge label centered at `(x, y)`.

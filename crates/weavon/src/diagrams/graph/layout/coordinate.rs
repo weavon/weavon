@@ -62,18 +62,14 @@ pub(super) fn separation(a: &Item, b: &Item) -> f64 {
 /// Places the items in the order of `place`.
 pub(super) fn assign_coordinates(
     direction: Direction,
-    has_labels: bool,
+    label_room: f64,
     layers: &[Vec<Item>],
     place: &[Vec<f64>],
     chains: &[Vec<(usize, usize)>],
     bounds: &mut Bounds<'_>,
     budget: &Budget,
 ) -> Grid {
-    let rank_gap = if has_labels {
-        RANK_GAP + 24.0
-    } else {
-        RANK_GAP
-    };
+    let rank_gap = RANK_GAP + label_room;
     let orders: Vec<Vec<usize>> = place
         .iter()
         .map(|place| {
@@ -152,7 +148,7 @@ pub(super) fn assign_coordinates(
         centers.push(along.iter().map(|at| (at - min, middle)).collect());
         thickness.push(size);
         total_across = start + size;
-        start = total_across + rank_gap.max(bounds.rank_gap(index));
+        start = total_across + rank_gap.max(bounds.rank_gap(index, label_room));
     }
     bounds.shift(-min);
     Grid {

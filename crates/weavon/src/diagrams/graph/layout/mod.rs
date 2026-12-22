@@ -111,7 +111,7 @@ pub(crate) fn compute_layout(
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
     budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
@@ -125,7 +125,7 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
-    let collapsed = collapse(direction, sizes, edges, groups, has_labels, limits, budget)?;
+    let collapsed = collapse(direction, sizes, edges, groups, label_room, limits, budget)?;
     let outer_sizes = &collapsed.sizes;
     let count = outer_sizes.len();
     let edges = &collapsed.edges;
@@ -156,7 +156,7 @@ pub(crate) fn compute_layout(
     let mut bounds = Bounds::new(direction, &ranks.layers, &outer_groups, &tree.paths);
     let grid = assign_coordinates(
         direction,
-        has_labels,
+        label_room,
         &ranks.layers,
         &place,
         &ranks.chains,
