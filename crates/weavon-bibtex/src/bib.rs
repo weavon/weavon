@@ -468,7 +468,8 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
     if !map.contains_key("original-date")
         && let Some(year) = record.raw("origyear")
     {
-        let date = date_string(year.trim()).unwrap_or_else(|| year.into());
+        let date = date_string(year.trim()).filter(|date| !date.is_empty());
+        let date = date.unwrap_or_else(|| year.into());
         string(map, "original-date", date);
     }
     if let Some(value) = record.get("pubstate") {
