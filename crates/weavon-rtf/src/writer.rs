@@ -3,7 +3,7 @@ use weavon_core::shared::IntoText as _;
 
 mod lists;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::Path;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -18,17 +18,17 @@ use weavon_core::{Context, Error, FormatId, LogMessage, WriterOptions};
 use weavon_layout::Doc;
 use weavon_templates::Val;
 
-use self::lists::{add_spacing, bullet, write_markers};
+use self::lists::{HANGING, add_spacing, bullet};
 
 #[derive(Clone, Copy)]
 struct Paragraph<'a> {
     indent: usize,
     align: Alignment,
-    table_depth: usize,
     size: usize,
     list_level: usize,
-    marker: Option<&'a ListMarker<'a>>,
-    list: Option<(usize, usize)>,
+    /// The list code before the text of the first paragraph. It is empty
+    /// outside a list item.
+    lead: &'a str,
     simple_list: bool,
     depth: usize,
 }
@@ -38,23 +38,13 @@ impl Default for Paragraph<'_> {
         Self {
             indent: 0,
             align: Alignment::AlignDefault,
-            table_depth: 0,
             size: 24,
             list_level: 0,
-            marker: None,
-            list: None,
+            lead: "",
             simple_list: false,
             depth: 0,
         }
     }
-}
-
-struct ListMarker<'a> {
-    text: String,
-    id: usize,
-    level: usize,
-    pending: Cell<bool>,
-    parent: Option<&'a Self>,
 }
 
 struct Renderer<'a> {
@@ -62,6 +52,7 @@ struct Renderer<'a> {
     options: &'a WriterOptions,
     lists: Vec<(usize, Option<ListAttributes>)>,
     cells_left: usize,
+    table_depth: usize,
     metadata: bool,
 }
 
@@ -76,6 +67,7 @@ pub(crate) fn write(
         context,
         options,
         lists: Vec::new(),
+        table_depth: 0,
         metadata: false,
     };
     let mut body = String::new();
@@ -151,6 +143,38 @@ fn has_metadata_text(value: Option<&MetaValue>) -> bool {
 }
 
 impl Renderer<'_> {
+    fn in_table(&self, out: &mut String) {
+        for _ in 0..self.table_depth {
+            out.push_str("\\intbl");
+        }
+    }
+
+    fn paragraph_start(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
+        self.paragraph_prefix(out, p, plain);
+        out.push_str(p.lead);
+        out.push_str(if p.lead.contains(HANGING) {
+            " "
+        } else {
+            "\\fi0 "
+        });
+    }
+
+    fn paragraph_prefix(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
+        let alignment = match p.align {
+            Alignment::AlignCenter => "qc",
+            Alignment::AlignRight => "qr",
+            _ => "ql",
+        };
+        let spacing = if plain { 0 } else { 180 };
+        out.push_str("{\\pard");
+        self.in_table(out);
+        out.push_str(" \\");
+        out.push_str(alignment);
+        weavon_data::push_wrap_u64(out, " \\f0 \\fs", p.size as u64, " \\sa");
+        weavon_data::push_i64(out, spacing);
+        weavon_data::push_wrap_u64(out, " \\li", p.indent as u64, " ");
+    }
+
     fn base_paragraph(&self) -> Paragraph<'static> {
         if self.metadata {
             Paragraph {
@@ -172,9 +196,20 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn blocks(&mut self, out: &mut String, blocks: &[Block], p: Paragraph<'_>) -> Result<()> {
+    /// Writes blocks. Only the first block that writes text starts with the
+    /// list code of `p`.
+    fn blocks<'b>(
+        &mut self,
+        out: &mut String,
+        blocks: impl IntoIterator<Item = &'b Block>,
+        mut p: Paragraph<'_>,
+    ) -> Result<()> {
         for block in blocks {
+            let start = out.len();
             self.block(out, block, p)?;
+            if out.len() > start {
+                p.lead = "";
+            }
         }
         Ok(())
     }
@@ -187,12 +222,12 @@ impl Renderer<'_> {
         };
         match block {
             Block::Plain(items) | Block::Para(items) => {
-                paragraph_start(out, p, matches!(block, Block::Plain(_)));
+                self.paragraph_start(out, p, matches!(block, Block::Plain(_)));
                 self.inlines(out, items, nested.depth)?;
                 out.push_str("\\par}\n");
             }
             Block::LineBlock(lines) => {
-                paragraph_start(out, p, false);
+                self.paragraph_start(out, p, false);
                 for (index, line) in lines.iter().enumerate() {
                     if index > 0 {
                         out.push_str("\\line ");
@@ -203,7 +238,7 @@ impl Renderer<'_> {
             }
             Block::Header(bx) => {
                 let (level, _, items) = &**bx;
-                paragraph_start(out, p, false);
+                self.paragraph_start(out, p, false);
                 let outline = level.saturating_sub(1);
                 let size = (p.size as i64 + 12).saturating_sub(level.saturating_mul(2));
                 {
@@ -216,13 +251,17 @@ impl Renderer<'_> {
             }
             Block::CodeBlock(b) => {
                 let (_, text) = &**b;
-                paragraph_start(out, p, false);
+                let p = Paragraph {
+                    align: Alignment::AlignLeft,
+                    ..p
+                };
+                self.paragraph_start(out, p, false);
                 weavon_data::push_wrap_u64(out, "\\f1 \\fs", (p.size) as u64, " ");
                 escape(out, text.strip_suffix('\n').unwrap_or(text));
                 out.push_str("\\par}\n");
             }
             Block::HorizontalRule => {
-                paragraph_start(
+                self.paragraph_start(
                     out,
                     Paragraph {
                         align: Alignment::AlignCenter,
@@ -238,42 +277,17 @@ impl Renderer<'_> {
                     items,
                     Paragraph {
                         indent: p.indent + 720,
-                        list: None,
                         ..nested
                     },
                 )?;
             }
             Block::Div(b) => {
                 let (_, items) = &**b;
-                self.blocks(
-                    out,
-                    items,
-                    Paragraph {
-                        list: None,
-                        ..nested
-                    },
-                )?
+                self.blocks(out, items, nested)?
             }
             Block::Figure(b) => {
                 let (_, caption, items) = &**b;
-                for block in items {
-                    if let Block::Para(inlines) | Block::Plain(inlines) = block {
-                        paragraph_start(out, p, true);
-                        self.inlines(out, inlines, nested.depth)?;
-                        out.push_str("\\par}\n");
-                    } else {
-                        self.block(out, block, nested)?;
-                    }
-                }
-                for block in &caption.long {
-                    if let Block::Para(inlines) | Block::Plain(inlines) = block {
-                        paragraph_start(out, p, true);
-                        self.inlines(out, inlines, nested.depth)?;
-                        out.push_str("\\par}\n");
-                    } else {
-                        self.block(out, block, nested)?;
-                    }
-                }
+                self.blocks(out, items.iter().chain(&caption.long), nested)?;
             }
             Block::BulletList(items) => self.list(out, items, None, nested)?,
             Block::OrderedList(b) => {
@@ -282,12 +296,16 @@ impl Renderer<'_> {
             }
             Block::DefinitionList(items) => {
                 let start = out.len();
+                let mut p = p;
                 for (term, definitions) in items {
-                    paragraph_start(out, p, true);
+                    self.paragraph_start(out, p, true);
+                    p.lead = "";
                     self.inlines(out, term, nested.depth)?;
                     out.push_str("\\par}\n");
                     let p = Paragraph {
                         indent: p.indent + 360,
+                        list_level: p.list_level + 1,
+                        lead: "",
                         simple_list: true,
                         ..nested
                     };
@@ -352,7 +370,7 @@ impl Renderer<'_> {
             )
             .chain(std::iter::once((&table.foot.rows[..], false)));
         let mut spans = vec![0; cols];
-        let mut row_paragraph = p;
+        let mut p = p;
         for (rows, head) in groups {
             spans.fill(0);
             for (index, row) in rows.iter().enumerate() {
@@ -363,24 +381,17 @@ impl Renderer<'_> {
                     &boundaries,
                     &mut spans,
                     head && index == 0,
-                    row_paragraph,
+                    &mut p,
                 )?;
-                row_paragraph.list = None;
-                row_paragraph.marker = None;
             }
         }
-        let p = Paragraph {
-            list: None,
-            marker: None,
-            ..p
-        };
         if table.caption.long.is_empty() {
-            paragraph_start(out, p, false);
+            self.paragraph_start(out, p, false);
             out.push_str("\\par}\n");
         } else {
             for block in &table.caption.long {
                 if let Block::Plain(items) = block {
-                    paragraph_start(out, p, false);
+                    self.paragraph_start(out, p, false);
                     self.inlines(out, items, p.depth + 1)?;
                     out.push_str("\\par}\n");
                 } else {
@@ -403,7 +414,7 @@ impl Renderer<'_> {
         boundaries: &[i64],
         spans: &mut [usize],
         head: bool,
-        p: Paragraph<'_>,
+        paragraph: &mut Paragraph<'_>,
     ) -> Result<()> {
         out.push_str("{\n\\trowd \\trgaph120\n");
         for boundary in boundaries {
@@ -433,21 +444,17 @@ impl Renderer<'_> {
                 let rows_left = usize::try_from(cell.row_span.saturating_sub(1)).unwrap_or(0);
                 spans.at_mut(index..=index + covered).fill(rows_left);
                 out.push('{');
-                let Paragraph { list, marker, .. } = p;
                 let p = Paragraph {
-                    table_depth: p.table_depth + 1,
                     align: col.align,
-                    list: None,
-                    marker: None,
-                    ..p
+                    simple_list: true,
+                    ..*paragraph
                 };
-                if index == 0
-                    && let Some((first, rest)) = cell.content.split_first()
-                {
-                    self.block(out, first, Paragraph { list, marker, ..p })?;
-                    self.blocks(out, rest, p)?;
-                } else {
-                    self.blocks(out, &cell.content, p)?;
+                let start = out.len();
+                self.table_depth += 1;
+                self.blocks(out, &cell.content, p)?;
+                self.table_depth -= 1;
+                if out.len() > start {
+                    paragraph.lead = "";
                 }
                 out.push_str("\\cell}\n");
             } else {
@@ -512,12 +519,15 @@ impl Renderer<'_> {
                     self.image(out, attr, target)?
                 }
                 Inline::Note(blocks) => {
-                    out.push_str("{\\super\\chftn}{\\*\\footnote\\chftn\\~\\plain\\pard ");
+                    out.push_str("{\\super\\chftn}{\\*\\footnote\\chftn\\~\\plain\\pard");
+                    self.in_table(out);
+                    out.push(' ');
                     self.blocks(
                         out,
                         blocks,
                         Paragraph {
                             depth: depth + 1,
+                            simple_list: true,
                             ..self.base_paragraph()
                         },
                     )?;
@@ -777,43 +787,6 @@ impl Renderer<'_> {
         }
         out.push('}');
         Ok(())
-    }
-}
-
-fn paragraph_start(out: &mut String, p: Paragraph<'_>, plain: bool) {
-    paragraph_prefix(out, p, plain);
-    if let Some(marker) = p.marker
-        && marker.pending.get()
-    {
-        write_markers(out, marker, false);
-    } else if let Some((id, level)) = p.list.filter(|(id, _)| *id != 0) {
-        {
-            weavon_data::push_wrap_u64(out, "\\ls", (id) as u64, "\\ilvl");
-            weavon_data::push_usize(out, level);
-            (out).push_str("\\fi0 ");
-        }
-    } else {
-        out.push_str("\\fi0 ");
-    }
-}
-
-fn paragraph_prefix(out: &mut String, p: Paragraph<'_>, plain: bool) {
-    let alignment = match p.align {
-        Alignment::AlignCenter => "qc",
-        Alignment::AlignRight => "qr",
-        _ => "ql",
-    };
-    let spacing = if plain { 0 } else { 180 };
-    out.push_str("{\\pard");
-    for _ in 0..p.table_depth {
-        out.push_str("\\intbl");
-    }
-    {
-        (out).push_str(" \\");
-        (out).push_str(alignment);
-        weavon_data::push_wrap_u64(out, " \\f0 \\fs", (p.size) as u64, " \\sa");
-        weavon_data::push_i64(out, (spacing) as i64);
-        weavon_data::push_wrap_u64(out, " \\li", (p.indent) as u64, " ");
     }
 }
 
