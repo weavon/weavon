@@ -93,10 +93,7 @@ pub(super) fn assign_coordinates(
             chain_of[layer][slot] = Some(index);
         }
     }
-    for pass in 0..PASSES * 2 {
-        if budget.spent() {
-            break;
-        }
+    'passes: for pass in 0..PASSES * 2 {
         // The last passes look at the ranks on both sides.
         let both = pass + 8 >= PASSES * 2;
         let down = pass % 2 == 0;
@@ -107,6 +104,9 @@ pub(super) fn assign_coordinates(
             Vec::new()
         };
         for step in 0..count {
+            if budget.status().is_err() {
+                break 'passes;
+            }
             let layer = if down { step } else { count - 1 - step };
             let wishes: Vec<(f64, f64)> = links[layer]
                 .iter()
