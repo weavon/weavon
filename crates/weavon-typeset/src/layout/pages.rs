@@ -16,7 +16,6 @@ impl<'d> Layout<'d, '_> {
             // Pages ahead of this pass use the names of the previous pass.
             self.s.page_geom(page_index, &self.known_page_names)
         };
-        // The first page of the source gives the margins of the page rule.
         if let Some(page) = &self.s.source.page
             && has_stories(&self.s.sheet.page.default.boxes)
             && geom.top == page.top
@@ -30,7 +29,6 @@ impl<'d> Layout<'d, '_> {
         geom
     }
 
-    /// The place of a page in the sections of the source.
     pub(super) fn page_place(&self, page_index: usize) -> PagePlace {
         let strings = self.page_strings.iter().find(|(name, _)| name == SECTIONS);
         let starts = strings.map_or(&[][..], |(_, starts)| starts);

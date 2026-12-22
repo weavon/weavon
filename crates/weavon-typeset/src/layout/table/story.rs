@@ -16,14 +16,12 @@ use crate::source::{
 /// The narrowest column of a story, in points.
 const MIN_COLUMN: f64 = 12.0;
 
-/// The page that shows a story.
 struct StoryPage {
     geom: PageGeom,
     number: String,
     count: String,
 }
 
-/// The column of a story.
 #[derive(Clone, Copy)]
 struct Column {
     x: f64,
@@ -80,9 +78,7 @@ struct Segment {
 
 #[derive(Clone, Copy)]
 enum Tab {
-    /// A tab to the next tab stop.
     Next,
-    /// A tab to the start, the centre or the end of the column.
     Column(Align),
 }
 
@@ -251,12 +247,11 @@ impl Layout<'_, '_> {
 
     /// The pieces of a span with text or a picture. Returns the font size.
     fn span_pieces(&mut self, span: &Span, page: &StoryPage, out: &mut Vec<Piece>) -> Result<f64> {
-        // A page number next to a Bates stamp shows two numbers.
-        let counter = |text| if self.s.has_bates { "" } else { text };
+        let unless_bates = |text| if self.s.has_bates { "" } else { text };
         let (text, style) = match span {
             Span::Text(text, style) => (text.as_str(), style),
-            Span::PageNumber(style) => (counter(page.number.as_str()), style),
-            Span::PageCount(style) => (counter(page.count.as_str()), style),
+            Span::PageNumber(style) => (unless_bates(page.number.as_str()), style),
+            Span::PageCount(style) => (unless_bates(page.count.as_str()), style),
             Span::Picture(picture) => {
                 if let Some(index) = self.story_image(&picture.src)? {
                     let style = self.style(self.s.font_size);
@@ -551,7 +546,6 @@ impl Layout<'_, '_> {
             let laid = self.lay_story(&cell.story, inner, page)?;
             cells.push((cell, left + start, laid));
         }
-        // A cell over more than one row makes its last row higher.
         cells.sort_by_key(|(cell, ..)| cell.row + cell.rows);
         for (cell, _, laid) in &cells {
             let last = cell.row + cell.rows.max(1) - 1;
@@ -587,7 +581,6 @@ impl Layout<'_, '_> {
     }
 }
 
-/// The height of the rows from `from` to before `to`.
 fn rows_height(heights: &[f64], from: usize, to: usize) -> f64 {
     heights
         .get(from..to.min(heights.len()))

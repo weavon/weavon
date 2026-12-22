@@ -13,7 +13,6 @@ use weavon_scene::{
 
 use super::*;
 
-/// The result and the message of the table check of `pdf`.
 fn table_check(pdf: &[u8]) -> (bool, String) {
     let report = check_pdf_compliance(pdf, ComplianceStandard::PdfUa1);
     let check = report
@@ -256,7 +255,6 @@ fn line_format() -> ParaFormat {
     format
 }
 
-/// The blocks of the first cell of a table.
 const CELL: Slot = Slot::Cell { row: 0, col: 0 };
 
 fn run_text(text: &str) -> RunKind {
@@ -280,7 +278,6 @@ impl Word {
         self.add_item(story, format, kinds, None)
     }
 
-    /// Adds a paragraph with the list label `label`.
     fn add_item(
         &mut self,
         story: StoryId,
@@ -304,7 +301,6 @@ impl Word {
         self.b.para(story, para).unwrap()
     }
 
-    /// Adds a paragraph to `story`. The tree shows it at `path`.
     fn text(&mut self, story: StoryId, format: ParaFormat, text: &str, path: TreePath) {
         let id = self.add(story, format, vec![run_text(text)]);
         let pieces = NonEmpty::one(ParaPiece::new(id, 0..1));
@@ -370,8 +366,6 @@ impl Word {
         (stories[0], path)
     }
 
-    /// Adds list items with their labels to `story`. Returns the list that the
-    /// tree shows at `path`.
     fn list(&mut self, story: StoryId, path: TreePath, items: &[(&str, &str)]) -> Block {
         let items = (0..).zip(items).map(|(item, (label, text))| {
             let kinds = vec![run_text(text)];
@@ -426,7 +420,6 @@ fn row_of(edit: impl FnOnce(&mut scene::Row)) -> scene::Row {
     row
 }
 
-/// The height of the text `needle` on its page.
 fn y_of(page: &str, needle: &str) -> f64 {
     let place = text_xy(page, &format!("({needle}) Tj"));
     place.unwrap_or_else(|| panic!("{needle} is on the page")).1
@@ -496,8 +489,6 @@ fn the_empty_paragraphs_of_a_word_cell_keep_their_lines() {
     assert_drop(page, "Third", "After", 20.0);
 }
 
-/// The reader puts the paragraphs of the cells that continue a merged cell in
-/// the story of the merged cell.
 #[test]
 fn a_merged_word_cell_hides_the_empty_paragraphs_of_its_lower_rows() {
     let mut word = Word::new();

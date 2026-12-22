@@ -71,10 +71,9 @@ impl Layout<'_, '_> {
             let mut part = self.part(row, geometry, &start, room);
             let whole = is_whole(row, &part);
             let stuck = is_stuck(row, &part, first);
-            // A row whose text fits but whose height does not has no text to
-            // split.
-            let low = first && whole && row.rule.least > room + 0.01;
-            let moves = stuck || (first && fits_page && (low || !(whole || row.rule.splits)));
+            let least_fits = row.rule.least <= room + 0.01;
+            let stays = if whole { least_fits } else { row.rule.splits };
+            let moves = stuck || (first && fits_page && !stays);
             if moves && !fresh && !self.at_top() {
                 self.table_break(geometry, repeat)?;
                 fresh = true;
@@ -129,10 +128,9 @@ impl Layout<'_, '_> {
                     used <= room + 0.01
                 });
                 let end = from + lines.count();
-                // A list label stays on the page of its line.
                 let last = (from..end).last().and_then(|k| cell.boxes.get(k));
-                let alone = end < cell.lines.len() && last.is_some_and(|line| line.label);
-                from..end - usize::from(alone)
+                let label_alone = end < cell.lines.len() && last.is_some_and(|line| line.label);
+                from..end - usize::from(label_alone)
             })
             .collect()
     }
@@ -202,7 +200,6 @@ impl Layout<'_, '_> {
         self.repeated_rows(repeat.head, geometry)
     }
 
-    /// The height of a row on one page.
     pub(super) fn row_height(&self, row: &TableRow, geometry: &TableGeometry<'_>) -> f64 {
         let part: Part = row.cells.cells.iter().map(|c| 0..c.lines.len()).collect();
         self.segment_metrics(row, geometry, &part).1

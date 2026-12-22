@@ -251,8 +251,6 @@ impl<'d> Layout<'d, '_> {
             let (head, body) = rows.split_at(head_count);
             let foot = body.get(body.len() - foot_count..).unwrap_or_default();
             let (head_height, foot_height) = (height(head), height(foot));
-            // The rows draw again only when a page has room for them and for
-            // a line of the body.
             let room = page_room - lh - pad.y();
             let mut repeat = Repeat::NONE;
             if head_height <= room {

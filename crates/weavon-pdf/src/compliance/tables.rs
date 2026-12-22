@@ -1,8 +1,7 @@
 use super::structure::{incomplete, walk_struct_tree};
 use super::*;
 
-/// The most column ranges that the check of all tables compares.
-const MAX_RANGES: usize = 20_000_000;
+const MAX_STEPS: usize = 20_000_000;
 
 /// Checks that the rows of each table span the same number of columns, and
 /// that no cell spans rows after the last one.
@@ -10,7 +9,7 @@ pub(super) fn check_table_regularity(doc: &mut Document<'_>, catalog: &Dict) -> 
     const AUDIT: &str = "table regularity";
     let mut tables = 0usize;
     let mut issues: Vec<String> = Vec::new();
-    let mut budget = MAX_RANGES;
+    let mut budget = MAX_STEPS;
     let walk = walk_struct_tree(doc, catalog, AUDIT, |doc, root, tag, table| {
         if tag != "Table" {
             return;

@@ -138,7 +138,6 @@ impl SourceTable {
         self.rows.get(row).copied().unwrap_or_default()
     }
 
-    /// The number of rows at the top that draw again on each page.
     pub(crate) fn header_rows(&self) -> usize {
         self.rows.iter().take_while(|row| row.header).count()
     }
@@ -154,7 +153,6 @@ impl SourceTable {
     }
 }
 
-/// The format of a cell with `tail` points of empty paragraphs at its end.
 pub(super) fn source_cell(format: &CellFormat, tail: f64) -> SourceCell {
     let b = format.borders;
     SourceCell {
@@ -209,7 +207,6 @@ pub(super) fn cell_items<'s>(
     items
 }
 
-/// The height of the empty paragraphs in `items`.
 fn blank_height(scene: &SceneDoc, items: &[Content]) -> f64 {
     let blanks = items.iter().filter_map(|item| match item {
         Content::Para { para } => match blank(scene, *para) {

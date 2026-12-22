@@ -17,9 +17,7 @@ const MAX_DEPTH: usize = 8;
 /// The most columns of a table with no full grid.
 const MAX_COLUMNS: usize = 512;
 
-/// The largest height of a picture on a line of a header, in points. A higher
-/// picture is a watermark, because the scene gives no position for a VML
-/// picture.
+/// The largest height of a picture on a line of a header, in points.
 const MAX_LINE_PICTURE: f64 = 200.0;
 
 /// The content of a header, a footer, a table cell or a text box.
@@ -42,7 +40,6 @@ pub(crate) struct StoryPara {
     pub(crate) spans: Vec<Span>,
 }
 
-/// A part of a paragraph.
 #[derive(Debug)]
 pub(crate) enum Span {
     Text(String, SpanStyle),
@@ -116,7 +113,6 @@ pub(crate) struct StoryCell {
     pub(crate) story: Story,
 }
 
-/// The headers and the footers of one section.
 #[derive(Debug)]
 struct Section {
     title_page: bool,
@@ -201,7 +197,7 @@ impl Running {
                 for id in [set.default, set.first, set.even].into_iter().flatten() {
                     out.stories.entry(id).or_insert_with(|| {
                         let story = story(scene, scene.story(id).items(), 0);
-                        let height = story.height(width);
+                        let height = story.estimated_height(width);
                         (story, height)
                     });
                 }
@@ -241,7 +237,6 @@ impl Running {
         boxes
     }
 
-    /// The place of the first page.
     pub(crate) fn first_page(&self) -> PagePlace {
         self.start(0, 1, true)
     }
@@ -328,7 +323,6 @@ fn para_of(scene: &SceneDoc, id: ParaId, depth: usize) -> StoryPara {
     let para = scene.para(id);
     let (mut format, _) = placed_format(scene, id);
     let source = scene.para_format(para.format);
-    // A header can go into the margins of the page.
     format.start = indent(source.start, format.size);
     format.end = indent(source.end, format.size);
     format.first_line = indent(source.first_line, format.size);
@@ -499,13 +493,10 @@ fn table_of(scene: &SceneDoc, id: TableId, depth: usize) -> StoryTable {
 }
 
 impl Story {
-    /// The height of the story in a column that is `width` wide. The width
-    /// of the text comes from the mean widths of the characters, because the
-    /// page margins are necessary before the fonts are.
-    fn height(&self, width: f64) -> f64 {
+    fn estimated_height(&self, width: f64) -> f64 {
         let blocks = self.blocks.iter().map(|block| match block {
-            StoryBlock::Para(para) => para.height(width),
-            StoryBlock::Table(table) => table.height(width),
+            StoryBlock::Para(para) => para.estimated_height(width),
+            StoryBlock::Table(table) => table.estimated_height(width),
         });
         blocks.sum()
     }
@@ -533,9 +524,8 @@ impl LineCount {
 }
 
 impl StoryPara {
-    fn height(&self, width: f64) -> f64 {
+    fn estimated_height(&self, width: f64) -> f64 {
         let format = &self.format;
-        // The layout sets text with tabs on one line.
         let has_tabs = self.spans.iter().any(|span| matches!(span, Span::Tab));
         let mut count = LineCount {
             lines: 1.0,
@@ -584,7 +574,7 @@ impl StoryTable {
         vec![available / count as f64; count]
     }
 
-    fn height(&self, available: f64) -> f64 {
+    fn estimated_height(&self, available: f64) -> f64 {
         let columns = self.columns(available);
         let row_height = |(index, rule): (usize, &RowRule)| {
             if rule.exact {
@@ -596,7 +586,7 @@ impl StoryTable {
                 .filter(|cell| cell.row == index && cell.rows == 1);
             let heights = cells.map(|cell| {
                 let width = cell.width(&columns) - self.pad.x();
-                cell.story.height(width) + self.pad.y()
+                cell.story.estimated_height(width) + self.pad.y()
             });
             heights.fold(rule.least, f64::max)
         };
@@ -605,7 +595,6 @@ impl StoryTable {
 }
 
 impl StoryCell {
-    /// The width of the cell in a table with the column widths `columns`.
     pub(crate) fn width(&self, columns: &[f64]) -> f64 {
         columns.iter().skip(self.col).take(self.cols).sum()
     }
