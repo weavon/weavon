@@ -30,13 +30,13 @@ use weavon_font::{
 };
 
 use super::DocInfo;
-use super::display::DisplayList;
-use super::font::{Face, Fonts};
 use super::image::{Filter, Form, Image, deflate};
-use super::layout::{Action, Outline, Rendered};
 use super::page_import::{ImportedDocument, ImportedPage};
-use super::text::{push_num, push_parts};
 use weavon_data::push_u64;
+use weavon_typeset::display::DisplayList;
+use weavon_typeset::font::{Face, Fonts};
+use weavon_typeset::layout::{Action, Outline, Rendered};
+use weavon_typeset::text::{push_num, push_parts};
 use weavon_vector::PdfResources;
 
 mod content;

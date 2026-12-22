@@ -1,7 +1,7 @@
 //! The objects of the structure tree (PDF/UA).
 
 use super::*;
-use crate::embedded::tags::{Attributes, DOCUMENT, HeaderScope, Kid, StructTree};
+use weavon_typeset::tags::{Attributes, DOCUMENT, HeaderScope, Kid, StructTree};
 
 /// A link annotation in the PDF file.
 pub(super) struct AnnotRef {
@@ -211,7 +211,7 @@ fn push_attributes(out: &mut String, attributes: &Attributes) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::tags::Elem;
+    use weavon_typeset::tags::Elem;
 
     fn elem(tag: &'static str, kids: Vec<Kid>) -> Elem {
         Elem {

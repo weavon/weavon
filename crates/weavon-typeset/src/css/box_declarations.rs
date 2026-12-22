@@ -1,0 +1,552 @@
+use super::*;
+
+/// Parses a CSS or HTML `direction` value (`rtl` or `ltr`).
+pub fn parse_direction(value: &str) -> Option<Direction> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "rtl" => Some(Direction::Rtl),
+        "ltr" => Some(Direction::Ltr),
+        _ => None,
+    }
+}
+
+/// Applies box, flex, visual, and break declarations into a [`BoxRule`].
+pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRule) {
+    for (name, value) in decls {
+        let lower = value.to_ascii_lowercase();
+        weavon_ast::match_name! { name.as_str(),
+            "display" | "flex-direction" | "flex-wrap" | "flex-flow" | "justify-content"
+            | "align-items" | "flex" | "flex-grow" | "flex-shrink" | "flex-basis" => {
+                apply_flex_property(name, value, &lower, out);
+            },
+            "direction" => {
+                out.direction = parse_direction(value).or(out.direction);
+            },
+            "page" => out.page = parse_page_name(value).or_else(|| out.page.clone()),
+            "gap" | "grid-gap" => {
+                let parts: Vec<f64> = value
+                    .split_whitespace()
+                    .take(2)
+                    .filter_map(parse_non_neg_pts)
+                    .collect();
+                match parts[..] {
+                    [both] => {
+                        out.row_gap = Some(both);
+                        out.column_gap = Some(both);
+                    }
+                    [row, col] => {
+                        out.row_gap = Some(row);
+                        out.column_gap = Some(col);
+                    }
+                    _ => {}
+                }
+            },
+            "column-gap" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.column_gap = Some(pts);
+                }
+            },
+            "row-gap" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.row_gap = Some(pts);
+                }
+            },
+            "width" => {
+                if let Some(basis) = parse_flex_basis(value) {
+                    out.width = Some(basis);
+                }
+            },
+            "min-width" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.min_width = Some(pts);
+                }
+            },
+            "vertical-align" => {
+                out.vertical_align = VerticalAlign::parse(value).or(out.vertical_align);
+            },
+            "background" => {
+                if let Some(color) = parse_background_shorthand(value) {
+                    out.fill = Some(color);
+                }
+            },
+            "background-color" => {
+                if let Some(color) = parse_background_color(value) {
+                    out.fill = Some(color);
+                }
+            },
+            "border" | "border-color" | "border-width" | "border-style" | "border-radius"
+            | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-top-color"
+            | "border-right-color" | "border-bottom-color" | "border-left-color"
+            | "border-top-width" | "border-right-width" | "border-bottom-width"
+            | "border-left-width" | "border-top-style" | "border-right-style"
+            | "border-bottom-style" | "border-left-style" => {
+                apply_border_property(name, value, &lower, out);
+            },
+            "padding" => {
+                if let Some([top, right, bottom, left]) = parse_padding_value(value) {
+                    out.pad_top = Some(top);
+                    out.pad_right = Some(right);
+                    out.pad_bottom = Some(bottom);
+                    out.pad_left = Some(left);
+                }
+            },
+            "padding-top" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_top = Some(pts);
+                }
+            },
+            "padding-bottom" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_bottom = Some(pts);
+                }
+            },
+            "padding-left" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_left = Some(pts);
+                }
+            },
+            "padding-right" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_right = Some(pts);
+                }
+            },
+            "margin" => {
+                let (top, bottom) = margin_ends(value);
+                out.margin_top = top.or(out.margin_top);
+                out.margin_bottom = bottom.or(out.margin_bottom);
+            },
+            "margin-top" => out.margin_top = size(value).or(out.margin_top),
+            "margin-bottom" => out.margin_bottom = size(value).or(out.margin_bottom),
+            "font-size" => out.font_size = size(value).or(out.font_size),
+            "line-height" => out.line_height = line_height(value).or(out.line_height),
+            "text-align" => out.text_align = Align::parse(value).or(out.text_align),
+            "color" => out.color = parse_color(value).or(out.color),
+            "font-weight" => out.bold = Some(is_bold(&lower)),
+            "font-style" => out.italic = Some(is_slanted(&lower)),
+            "font-family" => out.family = FontFamily::parse(value).or(out.family.take()),
+            "text-decoration" | "text-decoration-line" => {
+                out.underline |= lower.contains("underline");
+                out.strike |= lower.contains("line-through");
+            },
+            "break-before" | "page-break-before" => {
+                out.break_before = parse_break_before(value).or(out.break_before);
+            },
+            "break-inside" | "page-break-inside" => {
+                out.break_inside = parse_break_inside(value).or(out.break_inside);
+            },
+            "break-after" | "page-break-after" => {
+                out.break_after = parse_break_after(value).or(out.break_after);
+            },
+            "string-set" => {
+                out.string_set = parse_string_set(value).or_else(|| out.string_set.clone());
+            },
+            _ => {}
+        }
+    }
+}
+
+fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
+    weavon_ast::match_name! { name,
+        "display" => weavon_ast::match_name! { lower,
+            "flex" | "inline-flex" => out.display = Some(Display::Flex),
+            "block" | "inline" | "inline-block" => out.display = Some(Display::Block),
+            "none" => out.display = Some(Display::None),
+            _ => {}
+        },
+        "flex-direction" => match lower {
+            "row" => out.flex_direction = Some(FlexDirection::Row),
+            "column" => out.flex_direction = Some(FlexDirection::Column),
+            _ => {}
+        },
+        "flex-wrap" => match lower {
+            "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
+            "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
+            _ => {}
+        },
+        "flex-flow" => {
+            for tok in lower.split_whitespace() {
+                weavon_ast::match_name! { tok,
+                    "row" => out.flex_direction = Some(FlexDirection::Row),
+                    "column" => out.flex_direction = Some(FlexDirection::Column),
+                    "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
+                    "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
+                    _ => {}
+                }
+            }
+        },
+        "justify-content" => weavon_ast::match_name! { lower,
+            "flex-start" | "start" | "left" => {
+                out.justify_content = Some(JustifyContent::FlexStart);
+            },
+            "center" => out.justify_content = Some(JustifyContent::Center),
+            "flex-end" | "end" | "right" => {
+                out.justify_content = Some(JustifyContent::FlexEnd);
+            },
+            "space-between" => out.justify_content = Some(JustifyContent::SpaceBetween),
+            "space-around" => out.justify_content = Some(JustifyContent::SpaceAround),
+            "space-evenly" => out.justify_content = Some(JustifyContent::SpaceEvenly),
+            _ => {}
+        },
+        "align-items" => weavon_ast::match_name! { lower,
+            "stretch" => out.align_items = Some(AlignItems::Stretch),
+            "flex-start" | "start" => out.align_items = Some(AlignItems::FlexStart),
+            "flex-end" | "end" => out.align_items = Some(AlignItems::FlexEnd),
+            "center" => out.align_items = Some(AlignItems::Center),
+            _ => {}
+        },
+        "flex" => apply_flex_shorthand(value, out),
+        "flex-grow" => out.flex_grow = flex_factor(lower).or(out.flex_grow),
+        "flex-shrink" => out.flex_shrink = flex_factor(lower).or(out.flex_shrink),
+        "flex-basis" => {
+            if let Some(basis) = parse_flex_basis(value) {
+                out.flex_basis = Some(basis);
+            }
+        },
+        _ => {}
+    }
+}
+
+fn flex_factor(value: &str) -> Option<f64> {
+    let factor: f64 = value.parse().ok()?;
+    (factor.is_finite() && factor >= 0.0).then(|| factor.min(MAX_FLEX_FACTOR))
+}
+
+fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
+    const ALL: [usize; 4] = [0, 1, 2, 3];
+    const TOP: [usize; 1] = [0];
+    const RIGHT: [usize; 1] = [1];
+    const BOTTOM: [usize; 1] = [2];
+    const LEFT: [usize; 1] = [3];
+    weavon_ast::match_name! { name,
+        "border" => {
+            if let Some(parsed) = parse_border_value(value) {
+                match parsed {
+                    Some((color, width)) => {
+                        for side in ALL {
+                            out.borders[side].style = Some(true);
+                            out.borders[side].color = Some(color);
+                            out.borders[side].width = Some(width);
+                        }
+                    }
+                    None => {
+                        for side in ALL {
+                            out.borders[side].style = Some(false);
+                            out.borders[side].color = Some(None);
+                            out.borders[side].width = Some(0.75);
+                        }
+                    }
+                }
+            }
+        },
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let side = match name {
+                "border-top" => TOP[0],
+                "border-right" => RIGHT[0],
+                "border-bottom" => BOTTOM[0],
+                _ => LEFT[0],
+            };
+            if let Some(parsed) = parse_border_value(value) {
+                match parsed {
+                    Some((color, width)) => {
+                        out.borders[side].style = Some(true);
+                        out.borders[side].color = Some(color);
+                        out.borders[side].width = Some(width);
+                    }
+                    None => {
+                        out.borders[side].style = Some(false);
+                        out.borders[side].color = Some(None);
+                        out.borders[side].width = Some(0.75);
+                    }
+                }
+            }
+        },
+        "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+        | "border-left-color" => {
+            if let Some(color) = parse_color(value) {
+                let sides: &[usize] = match name {
+                    "border-color" => &ALL,
+                    "border-top-color" => &TOP,
+                    "border-right-color" => &RIGHT,
+                    "border-bottom-color" => &BOTTOM,
+                    _ => &LEFT,
+                };
+                for &side in sides {
+                    out.borders[side].color = Some(Some(color));
+                }
+            }
+        },
+        "border-width" | "border-top-width" | "border-right-width" | "border-bottom-width"
+        | "border-left-width" => {
+            if name == "border-width" {
+                if let Some(widths) = parse_four_values(value, parse_non_neg_pts) {
+                    for (side, pts) in ALL.into_iter().zip(widths) {
+                        out.borders[side].width = Some(if pts == 0.0 {
+                            0.0
+                        } else {
+                            pts.clamp(0.25, 6.0)
+                        });
+                    }
+                }
+            } else if let Some(pts) = parse_non_neg_pts(value) {
+                let side = match name {
+                    "border-top-width" => TOP[0],
+                    "border-right-width" => RIGHT[0],
+                    "border-bottom-width" => BOTTOM[0],
+                    _ => LEFT[0],
+                };
+                out.borders[side].width = Some(if pts == 0.0 {
+                    0.0
+                } else {
+                    pts.clamp(0.25, 6.0)
+                });
+            }
+        },
+        "border-style" | "border-top-style" | "border-right-style" | "border-bottom-style"
+        | "border-left-style" => {
+            let state = if matches!(lower, "none" | "hidden") {
+                Some(false)
+            } else if weavon_ast::is_name!(
+                lower,
+                "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
+            ) {
+                Some(true)
+            } else {
+                None
+            };
+            if state.is_some() {
+                let sides: &[usize] = match name {
+                    "border-style" => &ALL,
+                    "border-top-style" => &TOP,
+                    "border-right-style" => &RIGHT,
+                    "border-bottom-style" => &BOTTOM,
+                    _ => &LEFT,
+                };
+                for &side in sides {
+                    out.borders[side].style = state;
+                }
+            }
+        },
+        "border-radius" => {
+            if let Some(pts) = value.split_whitespace().next().and_then(parse_non_neg_pts) {
+                out.border_radius = Some(pts.clamp(0.0, 36.0));
+            }
+        },
+        _ => {}
+    }
+}
+
+fn parse_four_values(value: &str, parse: impl Fn(&str) -> Option<f64>) -> Option<[f64; 4]> {
+    let mut tokens = value.split_whitespace();
+    let first = parse(tokens.next()?)?;
+    let second = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, first, first, first]),
+    };
+    let third = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, second, first, second]),
+    };
+    let fourth = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, second, third, second]),
+    };
+    if tokens.next().is_some() {
+        return None;
+    }
+    Some([first, second, third, fourth])
+}
+
+pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let keyword = weavon_ast::match_name! { lower.as_str(),
+        "none" => Some((0.0, 0.0)),
+        "auto" => Some((1.0, 1.0)),
+        "initial" => Some((0.0, 1.0)),
+        _ => None,
+    };
+    let (grow, shrink, basis) = if let Some((grow, shrink)) = keyword {
+        (grow, shrink, FlexBasis::Auto)
+    } else {
+        let mut nums = Vec::new();
+        let mut basis: Option<FlexBasis> = None;
+        for tok in split_tokens(trimmed) {
+            if nums.len() < 2
+                && let Some(n) = flex_factor(tok)
+            {
+                nums.push(n);
+            } else if let Some(b) = parse_flex_basis(tok) {
+                basis = Some(b);
+            }
+        }
+        if nums.is_empty() && basis.is_none() {
+            return;
+        }
+        (
+            nums.first().copied().unwrap_or(1.0),
+            nums.get(1).copied().unwrap_or(1.0),
+            basis.unwrap_or(FlexBasis::Percent(0.0)),
+        )
+    };
+    out.flex_grow = Some(grow);
+    out.flex_shrink = Some(shrink);
+    out.flex_basis = Some(basis);
+}
+
+/// Parses `auto`, `<length>`, `<percent>`, or `calc(<percent> +/- <length>)`.
+pub(crate) fn parse_flex_basis(value: &str) -> Option<FlexBasis> {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "auto" {
+        return Some(FlexBasis::Auto);
+    }
+    if let Some(inner) = lower
+        .strip_prefix("calc(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_calc_basis(inner);
+    }
+    if let Some(pct) = lower.strip_suffix('%') {
+        let p: f64 = pct.trim().parse().ok()?;
+        return (p.is_finite() && p >= 0.0).then_some(FlexBasis::Percent(p / 100.0));
+    }
+    parse_non_neg_pts(&lower).map(FlexBasis::Points)
+}
+
+pub(super) fn parse_calc_basis(inner: &str) -> Option<FlexBasis> {
+    let tokens: Vec<&str> = inner.split_whitespace().collect();
+    let [t0, t1, t2] = tokens.as_slice() else {
+        return None;
+    };
+    let sign = match *t1 {
+        "+" => 1.0,
+        "-" => -1.0,
+        _ => return None,
+    };
+    let pct = t0
+        .strip_suffix('%')?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)?;
+    let offset = parse_non_neg_pts(t2)?;
+    Some(FlexBasis::Calc {
+        percent: pct / 100.0,
+        offset_pt: sign * offset,
+    })
+}
+
+pub(super) fn parse_break_before(value: &str) -> Option<BreakBefore> {
+    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
+        "auto" => Some(BreakBefore::Auto),
+        "page" | "always" => Some(BreakBefore::Page),
+        "left" => Some(BreakBefore::Left),
+        "right" => Some(BreakBefore::Right),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_break_inside(value: &str) -> Option<BreakInside> {
+    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
+        "auto" => Some(BreakInside::Auto),
+        "avoid" | "avoid-page" => Some(BreakInside::Avoid),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_break_after(value: &str) -> Option<BreakAfter> {
+    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
+        "auto" => Some(BreakAfter::Auto),
+        "avoid" | "avoid-page" => Some(BreakAfter::Avoid),
+        "page" | "always" => Some(BreakAfter::Page),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_border_value(value: &str) -> Option<Option<(Option<Rgb>, f64)>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if weavon_ast::is_name!(lower.as_str(), "none" | "hidden" | "false") {
+        return Some(None);
+    }
+    if matches!(lower.as_str(), "true" | "yes") {
+        return Some(Some((None, 0.75)));
+    }
+    let mut width: Option<f64> = None;
+    let mut color: Option<Rgb> = None;
+    let mut saw_style = false;
+    for tok in split_tokens(trimmed) {
+        let lower_tok = tok.to_ascii_lowercase();
+        if matches!(lower_tok.as_str(), "none" | "hidden") {
+            return Some(None);
+        }
+        if weavon_ast::is_name!(
+            lower_tok.as_str(),
+            "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
+        ) {
+            saw_style = true;
+            continue;
+        }
+        weavon_ast::match_name! { lower_tok.as_str(),
+            "thin" => {
+                width = Some(0.5);
+                continue;
+            },
+            "medium" => {
+                width = Some(1.0);
+                continue;
+            },
+            "thick" => {
+                width = Some(2.0);
+                continue;
+            },
+            _ => {}
+        }
+        if let Some(pts) = parse_non_neg_pts(tok) {
+            width = Some(pts);
+            continue;
+        }
+        if let Some(rgb) = parse_color(tok) {
+            color = Some(rgb);
+        }
+    }
+    if width == Some(0.0) {
+        return Some(None);
+    }
+    if width.is_none() && color.is_none() && !saw_style {
+        return None;
+    }
+    let w = width.unwrap_or(0.75).clamp(0.25, 6.0);
+    Some(Some((color, w)))
+}
+
+pub(crate) fn parse_padding_value(value: &str) -> Option<[f64; 4]> {
+    parse_four_values(value, parse_non_neg_pts)
+}
+
+pub(super) fn parse_hanging_punctuation(value: &str) -> Option<bool> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower == "none" || lower == "false" || lower == "off" {
+        return Some(false);
+    }
+    if lower.split_whitespace().any(|tok| {
+        weavon_ast::is_name!(
+            tok,
+            "first" | "last" | "force-end" | "allow-end" | "auto" | "true" | "on"
+        )
+    }) {
+        return Some(true);
+    }
+    None
+}
+
+/// Reads a flag such as `true`, `on` or `none`. Returns `None` for other text.
+pub fn parse_bool_flag(value: &str) -> Option<bool> {
+    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
+        "true" | "yes" | "on" | "1" | "auto" => Some(true),
+        "false" | "no" | "off" | "0" | "none" => Some(false),
+        _ => None,
+    }
+}

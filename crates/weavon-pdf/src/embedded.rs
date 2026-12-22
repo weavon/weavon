@@ -14,32 +14,13 @@
 //! claims PDF/A-2u: it has a structure tree, marked content, the document
 //! language, the sRGB output intent and XMP metadata.
 
-mod cjk;
-mod css;
-mod display;
-pub(crate) mod font;
-mod font_index;
 mod fragment;
-mod graphics;
-mod html;
-mod hyphen;
 mod image;
 pub(crate) mod image_decode;
-mod inline_html;
-mod knuth_plass;
-mod latex_boundary;
-mod layout;
-mod math;
-mod pack_coverage;
 mod page_import;
-mod page_size;
 mod pdf;
 mod presets;
-mod source;
 mod svg;
-mod system_fonts;
-mod tags;
-mod text;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
@@ -49,16 +30,20 @@ use weavon_core::{
 };
 use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
+use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
+use weavon_typeset::font::{self, Font, FontFile, Fonts, Role};
+use weavon_typeset::layout::{self, DocInfo};
+use weavon_typeset::page_size::{parse_length, parse_margin};
+use weavon_typeset::source::{self, SourceLayout, use_source};
+use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary};
 
-pub use font_index::system_font_covering;
 pub use fragment::FRAGMENT_ENGINES;
-pub use html::{HtmlCoverage, visit_embedded_html};
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
+pub use weavon_typeset::html::{HtmlCoverage, visit_embedded_html};
+pub use weavon_typeset::page_size::PageSize;
+pub use weavon_typeset::system_font_covering;
 
-use display::{Artifact, DisplayList, DrawOp, Saved};
-use font::{Font, FontFile, Fonts, Role};
 use image::{Image, ImageLimit, ImageStore};
-use layout::DocInfo;
 
 /// Maximum cumulative indirect objects copied across all external prepended/appended PDFs.
 const MAX_ASSEMBLY_OBJECTS: usize = 65_536;
@@ -86,15 +71,12 @@ use options::{
     parse_pdf_max_pages_val, translated_notes_title, variable_flag, variable_texts, warn_help,
     warn_help_str,
 };
-pub use page_size::PageSize;
-use page_size::{parse_length, parse_margin};
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
     apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
     check_attachment_standards, check_preamble, document_css, explicit_fonts, first_text,
     load_highlight_style, parse_bates, resolve_fallback, resolve_standards, settings,
 };
-use source::{SourceLayout, use_source};
 use stamps::build_page_stamps;
 
 /// Writes a document as PDF with the embedded engine.

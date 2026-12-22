@@ -945,7 +945,6 @@ name = "weavon-pdf"
 version = "0.3.2"
 dependencies = [
  "flate2",
- "weavon-align",
  "weavon-archive",
  "weavon-ast",
  "weavon-buildutil",
@@ -955,10 +954,8 @@ dependencies = [
  "weavon-embed",
  "weavon-font",
  "weavon-highlight",
- "weavon-math",
  "weavon-pages",
- "weavon-scene",
- "weavon-tagsoup",
+ "weavon-typeset",
  "weavon-vector",
 ]
 
@@ -1072,6 +1069,23 @@ version = "0.3.2"
 dependencies = [
  "weavon-ast",
  "weavon-layout",
+]
+
+[[package]]
+name = "weavon-typeset"
+version = "0.3.2"
+dependencies = [
+ "flate2",
+ "weavon-align",
+ "weavon-ast",
+ "weavon-buildutil",
+ "weavon-core",
+ "weavon-data",
+ "weavon-font",
+ "weavon-highlight",
+ "weavon-math",
+ "weavon-scene",
+ "weavon-tagsoup",
 ]
 
 [[package]]

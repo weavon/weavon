@@ -1,0 +1,31 @@
+[package]
+name = "weavon-typeset"
+description = "Page layout with typed display lists for Weavon writers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+weavon-align = { workspace = true }
+weavon-ast = { workspace = true }
+weavon-core = { workspace = true }
+weavon-data = { workspace = true }
+weavon-font = { workspace = true }
+weavon-highlight = { workspace = true }
+weavon-math = { workspace = true }
+weavon-scene = { workspace = true }
+weavon-tagsoup = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+
+[build-dependencies]
+weavon-buildutil.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

@@ -9,11 +9,11 @@ use weavon_vector::{
 
 use crate::PdfResult as Result;
 
-use super::display::DisplayList;
-use super::font::{Font, Fonts, Rgb};
 use super::image::{Form, Image};
-use super::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
 use super::pdf::PAGE_CANVAS;
+use weavon_typeset::display::DisplayList;
+use weavon_typeset::font::{Font, Fonts, Rgb};
+use weavon_typeset::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
 
 /// What the PDF shows for an SVG image that is too large, in a unit square.
 const PLACEHOLDER: &str =

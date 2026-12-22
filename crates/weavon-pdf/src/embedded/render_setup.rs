@@ -1,7 +1,7 @@
 use super::*;
-use source::FirstSectionPage;
 use std::path::{Path, PathBuf};
 use weavon_core::FileId;
+use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
 /// The template variables and metadata fields that name font files for the

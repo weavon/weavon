@@ -66,6 +66,7 @@ members = [
     "crates/weavon-office",
     "crates/weavon-font",
     "crates/weavon-vector",
+    "crates/weavon-typeset",
     "crates/weavon-pdf",
     "crates/weavon-wasm-filter",
     "crates/weavon-c",
@@ -178,6 +179,7 @@ weavon-tail-writers = { path = "crates/weavon-tail-writers", version = "0.3.2" }
 weavon-office = { path = "crates/weavon-office", version = "0.3.2" }
 weavon-font = { path = "crates/weavon-font", version = "0.3.2" }
 weavon-vector = { path = "crates/weavon-vector", version = "0.3.2" }
+weavon-typeset = { path = "crates/weavon-typeset", version = "0.3.2" }
 weavon-pdf = { path = "crates/weavon-pdf", version = "0.3.2" }
 weavon-wasm-filter = { path = "crates/weavon-wasm-filter", version = "0.3.2" }
 serde = { version = "1", features = ["derive"] }

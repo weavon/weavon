@@ -1,9 +1,9 @@
 use super::*;
-use crate::embedded::display::{
+use weavon_typeset::display::{
     Artifact, Canvas, Cap, DisplayList, DrawOp, Join, Origin, PaintOp, Path, Point, Rect, Saved,
     Segment, Shape, Symbol, TextObject, TextRun, WritingMode,
 };
-use crate::embedded::font::FontId;
+use weavon_typeset::font::FontId;
 
 pub(in super::super) const PAGE_CANVAS: Canvas = Canvas {
     mode: WritingMode::HorizontalTb,
@@ -343,7 +343,7 @@ fn push_letter_spacing(out: &mut String, value: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::display::{Gap, Pen};
+    use weavon_typeset::display::{Gap, Pen};
 
     const VERTICAL: WritingMode = WritingMode::VerticalRl { inline_size: 800.0 };
 

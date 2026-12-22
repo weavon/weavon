@@ -15,7 +15,7 @@ use crate::PdfResult as Result;
 use super::budget::Steps;
 use super::document::Document;
 use super::parser::{Dict, Object};
-use crate::embedded::font::Font as StandardFont;
+use weavon_typeset::font::Font as StandardFont;
 
 mod parse;
 

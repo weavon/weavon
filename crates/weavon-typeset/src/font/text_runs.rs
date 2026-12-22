@@ -1,0 +1,366 @@
+use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+
+impl Fonts {
+    /// Returns the width of a text at size 1, resolving shared CJK punctuation
+    /// from CJK fallback faces first when fallback faces are loaded.
+    pub(crate) fn measure_prefer_cjk(&mut self, text: &str, font: Font) -> f64 {
+        if self.cjk_stacks.is_none() {
+            return self.measure(text, font);
+        }
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && let Some((_, _, adv)) = self.resolve_char_fast(c, font, true)
+        {
+            return adv;
+        }
+        let (placed, _, _) = self.place_with_cjk_pref(text, font, Direction::Ltr, true);
+        placed.iter().map(|glyph| glyph.advance + glyph.kern).sum()
+    }
+
+    /// Returns the width, the ascent and the descent of a text at size 1.
+    /// The call records no glyph use.
+    pub(crate) fn extent(&self, text: &str, font: Font) -> Extent {
+        let (placed, _, _) = self.place(text, font, Direction::Ltr);
+        let mut extent = Extent::default();
+        for glyph in &placed {
+            extent.width += glyph.advance + glyph.kern;
+            let Some(face_entry) = self.faces.get(glyph.face) else {
+                continue;
+            };
+            let data = face_entry.data.face();
+            let upem = f64::from(data.units_per_em().max(1));
+            if let Some(bbox) = data.bbox(GlyphId(glyph.glyph)) {
+                let asc = f64::from(bbox.y_max) / upem;
+                let desc = -f64::from(bbox.y_min) / upem;
+                if glyph.scale == 1.0 {
+                    extent.ascent = extent.ascent.max(asc);
+                    extent.descent = extent.descent.max(desc);
+                } else {
+                    extent.ascent = extent.ascent.max(asc * glyph.scale);
+                    extent.descent = extent.descent.max(desc * glyph.scale);
+                }
+            }
+        }
+        extent
+    }
+
+    /// Returns the width of a text at size 1 shaped in the given direction.
+    /// The call records no glyph use.
+    pub fn measure_with_dir(&self, text: &str, font: Font, dir: Direction) -> f64 {
+        let (placed, _, _) = self.place(text, font, dir);
+        placed.iter().map(|glyph| glyph.advance + glyph.kern).sum()
+    }
+
+    /// Returns the width of a text at size 1, from a cache.
+    pub fn measure(&mut self, text: &str, font: Font) -> f64 {
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && let Some((_, _, adv)) = self.resolve_char_fast(c, font, false)
+        {
+            return adv;
+        }
+        if let Some(&width) = self.widths.get(&font).and_then(|cache| cache.get(text)) {
+            return width;
+        }
+        let width = self.extent(text, font).width;
+        if self.cached_widths >= MAX_CACHED_WIDTHS {
+            self.widths.clear();
+            self.cached_widths = 0;
+        }
+        self.widths
+            .entry(font)
+            .or_default()
+            .insert(text.into(), width);
+        self.cached_widths += 1;
+        width
+    }
+
+    /// Shapes a text, records its glyphs and returns the glyph runs.
+    pub(crate) fn runs(&mut self, text: &str, font: Font, dir: Direction) -> Vec<GlyphRun> {
+        self.runs_with_cjk_pref(text, font, dir, false)
+    }
+
+    pub(super) fn runs_with_cjk_pref(
+        &mut self,
+        text: &str,
+        font: Font,
+        dir: Direction,
+        prefer_cjk: bool,
+    ) -> Vec<GlyphRun> {
+        let (placed, missing, norm) = self.place_with_cjk_pref(text, font, dir, prefer_cjk);
+        for c in missing {
+            if !c.is_control()
+                && !is_format(c)
+                && !c.is_whitespace()
+                && let Err(pos) = self.missing.binary_search(&c)
+            {
+                self.missing.insert_at(pos, c);
+            }
+        }
+        let mut runs: Vec<GlyphRun> = Vec::new();
+        for glyph in placed {
+            let mut chars: Vec<char> = if glyph.substitute {
+                vec!['?']
+            } else {
+                norm.get(glyph.cluster.clone())
+                    .map(|s| s.chars().collect())
+                    .unwrap_or_default()
+            };
+            // Only record a complex-shaper warning when at least one glyph of
+            // that script actually rendered instead of falling back to `?`.
+            if !glyph.substitute {
+                for &c in &chars {
+                    if let Some(script) = needs_complex_shaper(c)
+                        && !self.complex.contains(&script)
+                    {
+                        self.complex.push(script);
+                    }
+                }
+            }
+            // In visual-order RTL PDF streams, multi-character ligatures (such
+            // as lam-alef or Allah) must emit their Unicode characters in
+            // visual left-to-right order so readers reversing the RTL span
+            // recover the logical string cleanly.
+            if dir == Direction::Rtl && !glyph.substitute && !glyph.mirrored && chars.len() > 1 {
+                chars.reverse();
+            }
+            // `/ToUnicode` keeps the first text of a glyph. A glyph that a
+            // font shares between characters, for example U+2044 and
+            // U+2215 in Arimo, gets its other texts as `/ActualText`.
+            // A mirrored RTL bracket keeps its visual character in `/ToUnicode`
+            // (so LTR uses of the same glyph stay accurate) and always carries
+            // its logical character in `/ActualText`.
+            let Some(face_entry) = self.faces.get_mut(glyph.face) else {
+                continue;
+            };
+            let used = &mut face_entry.used;
+            let actual = if glyph.mirrored && !chars.is_empty() {
+                let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
+                if used.get(&GlyphId(glyph.glyph)).is_none() {
+                    used.insert(GlyphId(glyph.glyph), vec![visual]);
+                }
+                Some(chars.iter().collect::<String>())
+            } else {
+                match used.get(&GlyphId(glyph.glyph)) {
+                    Some(first) if *first != chars && !chars.is_empty() => {
+                        Some(chars.iter().collect::<String>())
+                    }
+                    Some(_) => None,
+                    None => {
+                        used.insert(GlyphId(glyph.glyph), chars);
+                        None
+                    }
+                }
+            };
+            let variant = self.variant(glyph.face, font);
+            let adjust = -(glyph.raw_kern * 1000.0).round() as i32;
+            match runs.last_mut() {
+                Some(run)
+                    if run.variant == variant
+                        && (run.scale - glyph.scale).abs() < 1e-6
+                        && run.actual.is_none()
+                        && actual.is_none() =>
+                {
+                    run.glyphs.push((glyph.glyph, adjust));
+                }
+                _ => runs.push(GlyphRun {
+                    variant,
+                    glyphs: vec![(glyph.glyph, adjust)],
+                    scale: glyph.scale,
+                    actual,
+                }),
+            }
+        }
+        runs
+    }
+
+    /// Draws `text` with its baseline start at `at`, in points. `stretch`
+    /// scales the glyphs along the block axis.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one text object needs each value"
+    )]
+    pub fn show(
+        &mut self,
+        out: &mut DisplayList,
+        text: &str,
+        font: Font,
+        size: f64,
+        color: Rgb,
+        at: (f64, f64),
+        dir: Direction,
+        stretch: f64,
+    ) {
+        if let Some(object) = self.text_object(text, font, size, color, at, dir, stretch, false) {
+            out.push(DrawOp::Text(object));
+        }
+    }
+
+    /// Draws a text object like [`Fonts::show`] for glyphs that stand for the
+    /// characters `actual`, for example `U+00AD` for a hyphen at a line break
+    /// (ISO 32000-1 §14.8.2.2.3).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one text object needs each value"
+    )]
+    pub(crate) fn show_with_actual(
+        &mut self,
+        out: &mut DisplayList,
+        text: &str,
+        actual: &str,
+        font: Font,
+        size: f64,
+        color: Rgb,
+        at: (f64, f64),
+        dir: Direction,
+        stretch: f64,
+    ) {
+        if let Some(mut object) = self.text_object(text, font, size, color, at, dir, stretch, false)
+        {
+            object.actual = Some(actual.to_owned());
+            for run in &mut object.runs {
+                run.actual = None;
+            }
+            out.push(DrawOp::Text(object));
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one text object needs each value"
+    )]
+    pub(crate) fn text_object(
+        &mut self,
+        text: &str,
+        font: Font,
+        size: f64,
+        color: Rgb,
+        at: (f64, f64),
+        dir: Direction,
+        stretch: f64,
+        prefer_cjk: bool,
+    ) -> Option<TextObject> {
+        let runs = self.runs_with_cjk_pref(text, font, dir, prefer_cjk);
+        if runs.is_empty() {
+            return None;
+        }
+        let (mut bold, mut any_italic, mut all_italic) = (false, false, true);
+        for variant in runs.iter().filter_map(|run| self.variants.get(run.variant)) {
+            bold |= variant.bold;
+            any_italic |= variant.italic;
+            all_italic &= variant.italic;
+        }
+        let mixed_italic = any_italic && !all_italic;
+        let origin = |inline: f64, italic: bool| Origin {
+            at: (inline, at.1).into(),
+            skew: if italic { OBLIQUE * stretch } else { 0.0 },
+            block_scale: stretch,
+        };
+        let mut cursor = at.0;
+        let mut shown = Vec::with_capacity(runs.len());
+        for run in runs {
+            let Some(variant) = self.variants.get(run.variant) else {
+                continue;
+            };
+            let start = cursor;
+            if mixed_italic && let Some(face_entry) = self.faces.get(variant.face) {
+                let data = face_entry.data.face();
+                let upem = f64::from(data.units_per_em().max(1));
+                for &(gid, adjust) in &run.glyphs {
+                    let adv =
+                        f64::from(data.advance(GlyphId(gid))) / upem - f64::from(adjust) / 1000.0;
+                    cursor += adv * size;
+                }
+            }
+            let mut glyphs = Vec::with_capacity(run.glyphs.len());
+            let mut gaps = Vec::new();
+            for (glyph, adjust) in run.glyphs {
+                glyphs.push(glyph);
+                if adjust != 0 {
+                    gaps.push(Gap {
+                        glyphs_before: glyphs.len(),
+                        adjust,
+                    });
+                }
+            }
+            shown.push(TextRun {
+                font: variant.id,
+                size: size * run.scale,
+                bold: variant.bold,
+                origin: mixed_italic.then(|| origin(start, variant.italic)),
+                letter_spacing: None,
+                actual: run.actual,
+                glyphs,
+                gaps,
+            });
+        }
+        Some(TextObject {
+            color,
+            bold_width: bold.then(|| (size * 0.03).max(0.1)),
+            origin: (!mixed_italic).then(|| origin(at.0, all_italic)),
+            actual: None,
+            runs: shown,
+        })
+    }
+
+    /// Reports the missing glyphs and the scripts that need a complex
+    /// shaper, each one time.
+    pub fn report(&self, context: &mut Context) {
+        for script in &self.complex {
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_PDF_SCRIPT_NEEDS_SHAPER",
+                    weavon_ast::join_text!(
+                        "The embedded PDF engine has no complex shaper for ",
+                        script,
+                        " text. Rendered glyphs appear without reordering or conjuncts."
+                    ),
+                )
+                .with_help(
+                    "Use an external engine, for example --pdf-engine=lualatex, for this script.",
+                ),
+            );
+        }
+        type MissingGroup = ((Script, Option<&'static str>), Vec<char>);
+        let mut groups: Vec<MissingGroup> = Vec::new();
+        for &c in &self.missing {
+            let script = Script::of(c);
+            let pack = script.pack_for(c);
+            let key = (script, pack);
+            if let Some((_, chars)) = groups.iter_mut().find(|(k, _)| *k == key) {
+                chars.push(c);
+            } else {
+                groups.push((key, vec![c]));
+            }
+        }
+        groups.sort_cold_by_key(|&(k, _)| k);
+        for ((script, pack), chars) in groups {
+            let shown: Vec<String> = chars
+                .iter()
+                .take(8)
+                .map(|c| format!("U+{:04X}", u32::from(*c)))
+                .collect();
+            let more = if chars.len() > 8 { ", ..." } else { "" };
+            let count = chars.len();
+            let noun = if count == 1 {
+                "character"
+            } else {
+                "characters"
+            };
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_PDF_GLYPH_MISSING",
+                    format!(
+                        "No embedded font has a glyph for {count} distinct {} {noun} ({}{more}); missing font: {}. The PDF shows `?`.",
+                        script.name(),
+                        shown.join(", "),
+                        script.missing_font_name()
+                    ),
+                )
+                .with_help(script.help_for(pack)),
+            );
+        }
+    }
+}

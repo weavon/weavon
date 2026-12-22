@@ -24,9 +24,9 @@ use crate::{BoxError, PdfResult as Result};
 use weavon_vector::{PdfResources, SvgLimits, parse_svg};
 
 use super::fragment::compile_page;
-use super::graphics::{Graphic, Graphics, MAX_POINTS, MIN_POINTS};
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
 use super::page_import::ImportedPage;
+use weavon_typeset::graphics::{Graphic, Graphics, MAX_POINTS, MIN_POINTS};
 
 mod jpeg_info;
 mod png;
