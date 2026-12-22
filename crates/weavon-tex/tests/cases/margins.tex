@@ -21,6 +21,9 @@
 \E{\penalty-10000 }\E{\kern1pt\penalty-10000 }\E{\penalty-10000 \penalty3 \hskip1pt}\E{\hbox{}\discretionary{}{}{}\penalty-10000 }
 \E{\hskip200pt minus200pt}\E{\kern200pt \hskip0pt minus200pt}\E{$\mathsurround200pt a.$\hskip0pt minus200pt}\E{$a.$\hskip200pt minus200pt}
 \E{\leaders\hrule\hskip200pt minus200pt}\E{\discretionary{a.}{b}{cccccccccccccc}}\E{\discretionary{}{b}{cccccccccccccc}}\E{\discretionary{}{}{cccccccccccccc}}
+\E{\discretionary{a.\kern0pt}{}{cccccccccccccc}}\E{\discretionary{\hbox{a.}}{}{cccccccccccccc}}\E{\discretionary{}{\hbox{}\kern0pt T}{cccccccccccccc}}
+\def\F#1#2#3{{\rpcode\rm`c=#3 \lpcode\rm`c=#3 \setbox2\vbox{\hsize#1 \parindent0pt qa aa \discretionary#2{} aa aa\par}\showbox2 }}
+\F{28pt}{{}{caa}}{900}\F{48pt}{{aa\hbox{c}}{}}{-900}\F{36pt}{{aac\kern0pt}{}}{900}\rpcode\rm`c=0 \lpcode\rm`c=0
 \hyphenchar\it=65 \skewchar\it=66 \fontdimen2\it=9pt \lpcode\it`A=50 \efcode\it`A=52
 \pdfcopyfont\copied\it \say{\fontname\copied,\the\lpcode\copied`A,\the\efcode\copied`A,\the\hyphenchar\copied,\the\skewchar\copied,\the\fontdimen2\copied}
 \letterspacefont\spaced\it 13 \say{\fontname\spaced,\the\lpcode\spaced`A,\the\hyphenchar\spaced,\the\skewchar\spaced,\the\fontdimen2\spaced}

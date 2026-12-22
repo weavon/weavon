@@ -15,6 +15,17 @@ enum Edge {
     Nothing,
 }
 
+impl Edge {
+    fn of(node: &Node) -> Edge {
+        match node {
+            Node::Char(glyph) => Edge::Glyph(*glyph),
+            Node::Ligature(ligature) => Edge::Glyph(ligature.glyph),
+            node if has_no_size(node) => Edge::Nothing,
+            _ => Edge::Other,
+        }
+    }
+}
+
 fn has_no_size(node: &Node) -> bool {
     match node {
         Node::Insert(_)
@@ -55,13 +66,10 @@ impl Engine<'_> {
         while let Some(node) = next() {
             self.charge(1)?;
             let found = match node {
-                Node::Char(glyph) => Edge::Glyph(*glyph),
-                Node::Ligature(ligature) => Edge::Glyph(ligature.glyph),
                 Node::Box(boxed) if boxed.kind == BoxKind::Horizontal && !boxed.list.is_empty() => {
                     self.edge(boxed.list.nodes().iter(), margin)?.1
                 }
-                node if has_no_size(node) => Edge::Nothing,
-                _ => Edge::Other,
+                node => Edge::of(node),
             };
             if !matches!(found, Edge::Nothing) {
                 return Ok((read, found));
@@ -77,8 +85,19 @@ impl Engine<'_> {
         margin: Margin,
     ) -> Run<(usize, Scaled)> {
         let (read, edge) = self.edge(nodes, margin)?;
+        Ok((read, self.edge_protrusion(edge, margin)))
+    }
+
+    /// The protrusion of a line that starts or ends with a part of a
+    /// discretionary. pdfTeX reads only `node`, the node at the edge of this
+    /// part. For the left margin of a finished line it reads all nodes.
+    pub(crate) fn protrusion_of_part(&self, node: &Node, margin: Margin) -> Scaled {
+        self.edge_protrusion(Edge::of(node), margin)
+    }
+
+    fn edge_protrusion(&self, edge: Edge, margin: Margin) -> Scaled {
         let Edge::Glyph(glyph) = edge else {
-            return Ok((read, Scaled::ZERO));
+            return Scaled::ZERO;
         };
         let table = match margin {
             Margin::Left => FontTable::LeftProtrusion,
@@ -86,8 +105,7 @@ impl Engine<'_> {
         };
         let index = font_code(glyph.font.into(), glyph.code.into());
         let quad = self.font(glyph.font).text_dimen(FontDimen::Quad);
-        let size = quad.thousandths(self.vars.scalar(table.into(), index));
-        Ok((read, size))
+        quad.thousandths(self.vars.scalar(table.into(), index))
     }
 
     pub(crate) fn add_margin_kerns(
@@ -95,9 +113,13 @@ impl Engine<'_> {
         line: &mut Nodes,
         start: usize,
         end: usize,
+        part: Option<&Node>,
     ) -> Run<()> {
         for (margin, index) in [(Margin::Right, end), (Margin::Left, start)] {
-            let (_, size) = self.protrusion(line[start..end].iter(), margin)?;
+            let size = match part {
+                Some(last) if margin == Margin::Right => self.protrusion_of_part(last, margin),
+                _ => self.protrusion(line[start..end].iter(), margin)?.1,
+            };
             if size != Scaled::ZERO {
                 line.insert(index, Node::Kern(-size, KernKind::Margin(margin)))?;
             }

@@ -413,6 +413,150 @@
 ..\penalty 10000
 ..\glue(\parfillskip) 0.0
 ..\glue(\rightskip) 0.0
+> \box2=
+\vbox(18.9444+0.0)x50.0
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\hbox(0.0+0.0)x0.0
+..\rm T
+..\rm .
+..\discretionary
+..\rm a
+..\rm .
+..\kern 0.0
+..\glue(\rightskip) 0.0
+.\penalty 401
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\rm T
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+> \box2=
+\vbox(18.9444+0.0)x50.0
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\hbox(0.0+0.0)x0.0
+..\rm T
+..\rm .
+..\discretionary
+..\hbox(4.3055+0.0)x14.44518
+...\rm a
+...\rm .
+..\glue(\rightskip) 0.0
+.\penalty 401
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\rm T
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+> \box2=
+\vbox(18.9444+0.0)x50.0
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\hbox(0.0+0.0)x0.0
+..\rm T
+..\rm .
+..\kern-7.00014 (right margin)
+..\discretionary
+..\glue(\rightskip) 0.0
+.\penalty 401
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x50.0
+..\kern-1.00002 (left margin)
+..\hbox(0.0+0.0)x0.0
+..\kern 0.0
+..\rm T
+..\rm T
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+> \box2=
+\vbox(28.3055+0.0)x28.0
+.\hbox(4.3055+0.0)x28.0, glue set 1.19987
+..\hbox(0.0+0.0)x0.0
+..\rm ^^B (ligature qa)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\discretionary
+..|\kern0.7
+..|\rm c
+..|\rm a
+..|\rm a
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x28.0
+..\kern0.55 (left margin)
+..\rm a
+..\rm a
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x28.0
+..\kern0.55 (left margin)
+..\rm a
+..\rm a
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+> \box2=
+\vbox(16.3055+0.0)x48.0
+.\hbox(4.3055+0.0)x48.0
+..\hbox(0.0+0.0)x0.0
+..\rm ^^B (ligature qa)
+..\glue(\rightskip) 0.0
+.\penalty 301
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x48.0, glue set - 0.76558
+..\kern0.55 (left margin)
+..\rm a
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\discretionary
+...\rm a
+...\rm a
+...\hbox(4.3055+0.0)x5.97798 []
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+> \box2=
+\vbox(16.3055+0.0)x36.0
+.\hbox(4.3055+0.0)x36.0, glue set 9.20003
+..\hbox(0.0+0.0)x0.0
+..\rm ^^B (ligature qa)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\glue(\rightskip) 0.0
+.\penalty 301
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x36.0, glue set 0.79967
+..\discretionary
+...\rm a
+...\rm a
+...\rm c
+...\kern 0.0
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm a
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
 >>wvtext at 9.0pt,0,1000,65,66,9.0pt
 >>wvtext+13ls at 9.0pt,0,45,0,2.99997pt
 >>wvtext-1000ls,wvtext+1000ls

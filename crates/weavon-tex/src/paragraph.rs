@@ -670,9 +670,12 @@ impl Engine<'_> {
     ) -> Run<(usize, Scaled)> {
         let end = place.node.unwrap_or(nodes.len());
         if let Some(Node::Discretionary(parts)) = nodes.get(end)
-            && !parts.pre.is_empty()
+            && let Some(last) = parts.pre.nodes().last()
         {
-            let (_, size) = self.protrusion_of(breaker, parts.pre.nodes(), Margin::Right)?;
+            let size = match breaker.protrudes {
+                true => self.protrusion_of_part(last, Margin::Right),
+                false => Scaled::ZERO,
+            };
             return Ok((end, size));
         }
         let (after, size) = self.protrusion_of(breaker, &nodes[..end], Margin::Right)?;
@@ -689,7 +692,7 @@ impl Engine<'_> {
             start.width += self.width_of_all(&nodes[index + 1..end]);
             start.width -= self.width_of_all(parts.post.nodes());
             index = end;
-            post = Some(parts.post.nodes()).filter(|post| !post.is_empty());
+            post = parts.post.nodes().first();
         }
         while let Some(node) = nodes.get(index)
             && post.is_none()
@@ -707,11 +710,18 @@ impl Engine<'_> {
             }
             index += 1;
         }
-        let text = post.unwrap_or(&nodes[index.min(nodes.len())..]);
+        let protrusion = match post {
+            Some(first) if breaker.protrudes => self.protrusion_of_part(first, Margin::Left),
+            Some(_) => Scaled::ZERO,
+            None => {
+                let text = &nodes[index.min(nodes.len())..];
+                self.protrusion_of(breaker, text, Margin::Left)?.1
+            }
+        };
         Ok(LineStart {
             sums: start.since(breaker.background),
             node: index,
-            protrusion: self.protrusion_of(breaker, text, Margin::Left)?.1,
+            protrusion,
         })
     }
 }

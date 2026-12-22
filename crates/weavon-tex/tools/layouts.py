@@ -50,6 +50,12 @@ class Layouts:
     def words(self, low=1, high=6):
         return " ".join(self.random.choice(WORDS) for _ in range(self.random.randint(low, high)))
 
+    def text_part(self):
+        """A part of a discretionary, which can also have a box, a kern or a rule at an end."""
+        ends = ("", "", "", "\\kern0pt ", f"\\kern{self.size(-2, 5)} ", "\\hbox{}", "\\copy1 ")
+        rule = "\\vrule width0pt "
+        return self.pick(*ends) + self.words(0, 1) + self.pick(*ends, rule, f"\\hbox{{{self.words()}}}")
+
     def rule(self, command):
         text = command
         for part in ("width", "height", "depth"):
@@ -139,7 +145,7 @@ class Layouts:
                 lambda: self.box(depth),
                 lambda: f"\\{self.pick('unhbox', 'unhcopy')}{self.random.randint(1, 3)} ",
                 lambda: f"\\vadjust{{{self.vertical(depth - 1)}}}",
-                lambda: "\\discretionary" + "".join(f"{{{self.words(0, 1)}}}" for _ in range(3)),
+                lambda: "\\discretionary" + "".join(f"{{{self.text_part()}}}" for _ in range(3)),
                 lambda: f"\\accent94 {self.pick('a', 'A', 'e', chr(92) + 'it o')}",
                 lambda: self.leaders("v", depth),
                 lambda: f"${self.formula(depth)}$",

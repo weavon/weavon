@@ -102,6 +102,7 @@ impl Engine<'_> {
             }
             let mut breaks_at_hyphen = false;
             let mut text_end = line.len();
+            let mut pre = List::default();
             match source.next().map(|(_, node)| node) {
                 None => text_end -= usize::from(ends_with_fill(&line)),
                 Some(Node::Glue(..) | Node::Leaders(_)) => {}
@@ -114,7 +115,7 @@ impl Engine<'_> {
                     });
                     breaks_at_hyphen = true;
                     carried = std::mem::take(&mut parts.post);
-                    let pre = std::mem::take(&mut parts.pre);
+                    pre = std::mem::take(&mut parts.pre);
                     parts.replace = 0;
                     line.push(Node::Discretionary(self.hold(parts)?))?;
                     if !pre.is_empty() {
@@ -126,7 +127,7 @@ impl Engine<'_> {
             }
             if protrudes {
                 let start = usize::from(!left.is_zero());
-                self.add_margin_kerns(&mut line, start, text_end)?;
+                self.add_margin_kerns(&mut line, start, text_end, pre.nodes().last())?;
             }
             line.push(right.clone())?;
             let (width, indent) = shape.line(number);
