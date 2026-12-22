@@ -107,9 +107,11 @@ impl<'a> Scanner<'a> {
         self.at
     }
 
-    /// Moves to byte offset `at` after a caller read an event itself.
+    /// Moves to byte offset `at`, or to the end of the input when `at` is past
+    /// it, after a caller read an event itself. When the caller slices a `str`
+    /// with the ranges of the next tokens, `at` must be a character boundary.
     pub fn seek(&mut self, at: usize) {
-        self.at = at;
+        self.at = at.min(self.bytes.len());
     }
 
     /// Reads one event. Offsets are valid string boundaries for UTF-8 input.
