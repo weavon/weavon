@@ -140,6 +140,12 @@ impl Interpreter<'_, '_> {
         }
         let from_actual_text = if let Some(actual) = self.take_active_actual_text() {
             text.clear();
+            if actual.is_none()
+                && let Some(last) = self.out.runs.last_mut()
+            {
+                // The first string of the span has the text of all strings.
+                last.end_x = last.end_x.max(x).max(end_x);
+            }
             if let Some(replacement) = actual {
                 for c in replacement
                     .chars()
