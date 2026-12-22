@@ -1,7 +1,8 @@
 use provenance::digest::Algorithm;
+use weavon_plugin_kit::testing::EmptyBlock;
 use weavon_plugin_sdk::Failure;
 
-use super::archive::{FILE, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
+use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
 use super::credential::{sized, superbox};
 use super::tampered::{bag_files, bag_tar, borrowed};
 use super::{
@@ -24,7 +25,13 @@ fn claim(content: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn cases() -> Vec<Case> {
-    [text_cases(), bag_cases(), credential_cases()].concat()
+    [
+        text_cases(),
+        bag_cases(),
+        long_bag_cases(),
+        credential_cases(),
+    ]
+    .concat()
 }
 
 fn text_cases() -> Vec<Case> {
@@ -92,8 +99,142 @@ fn text_cases() -> Vec<Case> {
     ]
 }
 
+const DECLARATION: &[u8] = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
+
+/// Bags that need much more work than their size shows.
+fn long_bag_cases() -> Vec<Case> {
+    let bag =
+        |name: &str, text: String| zip(&[("bagit.txt", DECLARATION), (name, text.as_bytes())]);
+    let zeros = |len: usize| tar_entry(FILE, "bag/data/b", len, &vec![0; len]);
+    let folders = |count: usize| {
+        let folder = |at| tar_entry(FOLDER, &format!("bag/data/{at}/"), 0, b"");
+        bag_tar(&(0..count).map(folder).collect::<Vec<_>>())
+    };
+    let zip_folders = |count: usize| {
+        let mut files = bag_files();
+        files.extend((0..count).map(|at| (format!("bag/data/{at}/"), Vec::new())));
+        zip(&borrowed(&files))
+    };
+    let empty_blocks = |block: EmptyBlock, count: usize| {
+        let header = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
+        [&header[..], &block.repeat(count), &[0; 8]].concat()
+    };
+    let digest = Algorithm::Md5.digest(b"");
+    let records = "6 a=b\n".repeat(10_000);
+    let records = tar_entry(PAX, "pax", records.len(), records.as_bytes());
+    let long_name = |at: usize| {
+        let path = format!("bag/{}{at}", "a/".repeat(32_000));
+        let name = tar_entry(b'L', "", path.len(), path.as_bytes());
+        [name, tar_entry(FILE, "b", 0, b"")].concat()
+    };
+    let long_names: Vec<_> = (0..60).map(long_name).collect();
+    let line = format!("{digest} data/b\n");
+    let spelling = |at| format!("manifest-{}md5.txt", "-".repeat(at));
+    let mut manifests = vec![("bagit.txt".to_owned(), DECLARATION.to_vec())];
+    manifests.extend((0..60).map(|at| (spelling(at), line.repeat(500).into_bytes())));
+    let payload: Vec<_> = (0..300)
+        .map(|at| (format!("bag/data/{at}"), vec![b'a'; 100]))
+        .collect();
+    let payload = [bag_files(), payload].concat();
+    vec![
+        (
+            "a compressed archive with only zero bytes",
+            gzip(&vec![0; (4 << 20) + 1]),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with a long file of zero bytes",
+            gzip(&bag_tar(&[zeros(3 << 20)])),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with stored blocks with no data",
+            empty_blocks(EmptyBlock::Stored, 100_000),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with dynamic blocks with no data",
+            empty_blocks(EmptyBlock::Dynamic, 500),
+            LIMIT,
+        ),
+        (
+            "a compressed tar archive with three hundred files",
+            gzip(&tar(&borrowed(&payload), &[])),
+            SUCCESS,
+        ),
+        ("a tar archive with too many folders", folders(6_000), LIMIT),
+        (
+            "a compressed tar archive with too many folders",
+            gzip(&folders(6_000)),
+            LIMIT,
+        ),
+        (
+            "a ZIP archive with too many folders",
+            zip_folders(12_000),
+            LIMIT,
+        ),
+        (
+            "a tar archive with too many extended records",
+            gzip(&bag_tar(&vec![records; 20])),
+            LIMIT,
+        ),
+        (
+            "a tar archive with too many names of links",
+            gzip(&bag_tar(&vec![tar_entry(b'K', "a", 0, b""); 6_000])),
+            LIMIT,
+        ),
+        (
+            "a tar archive with too many long paths",
+            gzip(&bag_tar(&long_names)),
+            LIMIT,
+        ),
+        (
+            "a bag with too many tags",
+            bag("bag-info.txt", "a:b\n".repeat(20_000)),
+            LIMIT,
+        ),
+        (
+            "a bag with too many lines in one tag",
+            bag("bag-info.txt", format!("a:b\n{}", " b\n".repeat(200_000))),
+            LIMIT,
+        ),
+        (
+            "a bag with too many empty lines",
+            bag("bag-info.txt", "\n".repeat(2_000_000)),
+            LIMIT,
+        ),
+        (
+            "a compressed tar archive with too many tags",
+            gzip(&bag_tar(&[tar_entry(
+                FILE,
+                "bag/bag-info.txt",
+                80_000,
+                "a:b\n".repeat(20_000).as_bytes(),
+            )])),
+            LIMIT,
+        ),
+        (
+            "a bag with too many files to fetch",
+            bag("fetch.txt", "a 1 b\n".repeat(20_000)),
+            LIMIT,
+        ),
+        (
+            "a manifest that names one file too many times",
+            bag(
+                "manifest-md5.txt",
+                format!("{digest} bagit.txt\n").repeat(20_000),
+            ),
+            LIMIT,
+        ),
+        (
+            "a bag with too many manifests",
+            zip(&borrowed(&manifests)),
+            LIMIT,
+        ),
+    ]
+}
+
 fn bag_cases() -> Vec<Case> {
-    const DECLARATION: &[u8] = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
     let bag = |name: &str, bytes: &[u8]| zip(&[("bagit.txt", DECLARATION), (name, bytes)]);
     let mut files = bag_files();
     files.retain(|(path, _)| !matches!(path.as_str(), "bag/bag-info.txt" | "bag/data/a.txt"));

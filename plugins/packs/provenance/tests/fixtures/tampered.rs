@@ -5,7 +5,10 @@ use provenance::c2pa::Exclusion;
 use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
 
-use super::archive::{FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_unix_mode, zip};
+use super::archive::{
+    FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_attributes, with_no_name, with_unix_mode,
+    zip,
+};
 use super::credential::{
     Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
 };
@@ -75,6 +78,19 @@ fn bag_zip(path: &str) -> Vec<u8> {
         }
     }
     archive
+}
+
+/// The files of a bag that is not in a folder.
+fn root_files() -> Vec<(String, Vec<u8>)> {
+    let files = bag_files().into_iter();
+    files
+        .map(|(path, bytes)| (path.replacen("bag/", "", 1), bytes))
+        .collect()
+}
+
+fn zip_with(mut files: Vec<(String, Vec<u8>)>, path: &str, bytes: &[u8]) -> Vec<u8> {
+    files.push((path.to_owned(), bytes.to_vec()));
+    zip(&borrowed(&files))
 }
 
 pub(crate) fn bag_tar(more: &[Vec<u8>]) -> Vec<u8> {
@@ -195,6 +211,34 @@ fn bag_paths() -> Vec<Tampered> {
             finding: "Error | notes/ | A part of the path is empty or is a dot.",
         },
         Tampered {
+            name: "a file with the path of the folder of the bag",
+            file: with(FILE, "bag/"),
+            finding: "Error | (no path) | The path of the file is empty.",
+        },
+        Tampered {
+            name: "a file with the path of the folder of the archive",
+            file: tar(
+                &borrowed(&root_files()),
+                &[tar_entry(FILE, "./", 4, b"more")],
+            ),
+            finding: "Error | (no path) | The path of the file is empty.",
+        },
+        Tampered {
+            name: "a file with no name in a tar archive",
+            file: tar(&borrowed(&root_files()), &[tar_entry(FILE, "", 4, b"more")]),
+            finding: "Error | (no path) | The path of the file is empty.",
+        },
+        Tampered {
+            name: "a file with no name in a ZIP archive",
+            file: with_no_name(zip_with(root_files(), "#", b"more")),
+            finding: "Error | (no path) | The path of the file is empty.",
+        },
+        Tampered {
+            name: "a file with the path of a folder",
+            file: with(FILE, "bag/data"),
+            finding: "Error | data/a.txt | A file has the path of a folder of this entry.",
+        },
+        Tampered {
             name: "a folder with a dot in its path",
             file: bag_tar(&[tar_entry(FOLDER, "bag/./data/b/", 0, b"")]),
             finding: "Error | ./data/b/ | A part of the path is empty or is a dot.",
@@ -209,6 +253,7 @@ fn bag_paths() -> Vec<Tampered> {
 
 fn bag_archives() -> Vec<Tampered> {
     let with_mode = |path, mode| with_unix_mode(bag_zip(path), path, mode);
+    let empty_with_mode = |path, mode| with_unix_mode(zip_with(bag_files(), path, b""), path, mode);
     let hidden = || tar_entry(FILE, "bag/data/b.txt", 4, b"more");
     let all = bag_tar(&[hidden()]);
     let first_member = bag_tar(&[]).len() - 1_024;
@@ -236,6 +281,26 @@ fn bag_archives() -> Vec<Tampered> {
             name: "a device in a ZIP archive",
             file: with_mode("bag/b.txt", 0o060_644),
             finding: "Error | b.txt | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a folder with data and with no slash in a ZIP archive",
+            file: with_mode("bag/b", 0o040_755),
+            finding: "Error | b | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a folder with no slash in a ZIP archive",
+            file: empty_with_mode("bag/data/b", 0o040_755),
+            finding: "Error | data/b | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a folder of MS-DOS with no slash in a ZIP archive",
+            file: with_attributes(bag_zip("bag/b"), "bag/b", 0x10),
+            finding: "Error | b | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a file with a slash in a ZIP archive",
+            file: empty_with_mode("bag/data/b/", 0o100_644),
+            finding: "Error | data/b/ | The entry is not a file or a folder.",
         },
         Tampered {
             name: "a folder with data in a ZIP archive",

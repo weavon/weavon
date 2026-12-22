@@ -8,17 +8,48 @@ pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().expect("the archive ends")
 }
 
-pub(crate) fn with_unix_mode(mut zip: Vec<u8>, name: &str, mode: u16) -> Vec<u8> {
+pub(crate) fn with_unix_mode(zip: Vec<u8>, name: &str, mode: u16) -> Vec<u8> {
+    with_attributes(zip, name, u32::from(mode) << 16)
+}
+
+/// Changes the external attributes of the entry `name`.
+pub(crate) fn with_attributes(mut zip: Vec<u8>, name: &str, attributes: u32) -> Vec<u8> {
     const HEADER: usize = 46;
     const UNIX: u8 = 3;
-    let name = name.as_bytes();
-    let is_header =
-        |at: &usize| zip[*at..].starts_with(b"PK\x01\x02") && zip[at + HEADER..].starts_with(name);
+    let len = [name.len() as u8, 0];
+    let is_header = |at: &usize| {
+        let header = &zip[*at..];
+        header.starts_with(b"PK\x01\x02")
+            && header[28..30] == len
+            && header[HEADER..].starts_with(name.as_bytes())
+    };
     let at = (0..zip.len() - HEADER).find(is_header);
     let at = at.expect("the archive has the entry");
     zip[at + 5] = UNIX;
-    zip[at + 40..at + 42].copy_from_slice(&mode.to_le_bytes());
+    zip[at + 38..at + 42].copy_from_slice(&attributes.to_le_bytes());
     zip
+}
+
+/// Removes the name of the last entry, which has the name `#`.
+pub(crate) fn with_no_name(zip: Vec<u8>) -> Vec<u8> {
+    const END: usize = 22;
+    const NAME: usize = 46;
+    let end = zip.len() - END;
+    let header = end - NAME - 1;
+    let offset = |at: usize| u32::from_le_bytes(zip[at..at + 4].try_into().expect("4 bytes"));
+    let local = offset(header + 42) as usize;
+    let start = offset(end + 16) as usize;
+    let mut out = zip[..local + 30].to_vec();
+    out[local + 26] = 0;
+    out.extend(&zip[local + 31..header + NAME]);
+    let header = header - 1;
+    out[header + 28] = 0;
+    out.extend(&zip[end..]);
+    let end = out.len() - END;
+    let size = (end - (start - 1)) as u32;
+    out[end + 12..end + 16].copy_from_slice(&size.to_le_bytes());
+    out[end + 16..end + 20].copy_from_slice(&(start as u32 - 1).to_le_bytes());
+    out
 }
 
 /// Moves each size and offset of the central directory and of its end record to
