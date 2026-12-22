@@ -1121,6 +1121,53 @@ mod tests {
         assert!(codes.is_empty());
     }
 
+    #[test]
+    fn the_reader_stops_at_the_deadline_and_at_a_cancel() {
+        let mut doubling = String::from("\\def\\aa{xx}");
+        for level in 1..16 {
+            let (inner, outer) = (letter_name(level - 1), letter_name(level));
+            doubling.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}"));
+        }
+        doubling.push_str(&format!("\\{}", letter_name(15)));
+        let list = "\\item a\n".repeat(5_000);
+        let table = "a & b \\\\\n".repeat(5_000);
+        for input in [
+            doubling,
+            "word\n\n".repeat(10_000),
+            "$x$ ".repeat(10_000),
+            "{\\bf x} ".repeat(10_000),
+            "\\section{x} ".repeat(10_000),
+            format!("\\begin{{itemize}}\n{list}\\end{{itemize}}"),
+            format!("\\begin{{tabular}}{{ll}}\n{table}\\end{{tabular}}"),
+        ] {
+            let start = input.get(..20).unwrap_or(&input);
+            let options = options("latex");
+            let steps = |context: &mut Context| {
+                let mut parser = new_parser(&input, options.extensions, context)
+                    .expect("the input has no limit error");
+                let _ = Cold(&mut parser).document();
+                Cold(&mut parser).steps()
+            };
+            let all = steps(&mut Context::pure());
+
+            let mut late = Context::pure();
+            late.set_deadline(Some(std::time::Instant::now()));
+            let result = read(&Sources::from_text(&*input), &options, &mut late);
+            assert!(matches!(result, Err(Error::Timeout)), "{start}");
+            let done = steps(&mut late);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+
+            let mut cancelled = Context::pure();
+            let token = weavon_core::CancelToken::new();
+            token.cancel();
+            cancelled.set_cancel_token(Some(token));
+            let result = read(&Sources::from_text(&*input), &options, &mut cancelled);
+            assert!(matches!(result, Err(Error::Cancelled)), "{start}");
+            let done = steps(&mut cancelled);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+        }
+    }
+
     fn letter_name(level: usize) -> String {
         let letter = |n: usize| char::from(b'a' + u8::try_from(n % 26).unwrap_or(0));
         format!("{}{}", letter(level / 26), letter(level))

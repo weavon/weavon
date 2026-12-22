@@ -159,6 +159,38 @@ mod tests {
     use weavon_core::{Error, Extensions, default_extensions};
 
     #[test]
+    fn raw_tex_has_the_macro_limit_of_the_caller() {
+        let mut definitions = String::from("\\def\\a{xx}\n");
+        for (inner, outer) in ('a'..'m').zip('b'..='m') {
+            definitions.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}\n"));
+        }
+        let input = format!(
+            "{definitions}\n$\\m$\n\n\\begin{{center}}\n{definitions}\\m\n\\graphicspath{{{{sub/}}}}\n\\end{{center}}\n"
+        );
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (limit, expanded) in [(None, true), (Some(0), false)] {
+            let mut context = Context::pure();
+            if let Some(limit) = limit {
+                context.limits.max_macro_expansions = limit;
+            }
+            let start = context.state.resource_path.len();
+            let doc = read_markdown(&input, "", &options, &mut context).expect("valid input");
+            let json = weavon_ast::json::to_json(&doc);
+            assert_eq!(
+                json.contains(r#"{"t":"InlineMath"},"\\m""#),
+                !expanded,
+                "{limit:?}"
+            );
+            assert_eq!(
+                context.state.resource_path.len() > start,
+                expanded,
+                "{limit:?}"
+            );
+        }
+    }
+
+    #[test]
     fn repeated_footnotes_charge_the_read_budget() {
         let mut options = ReaderOptions::default();
         options.extensions = default_extensions("markdown");
