@@ -43,7 +43,10 @@ impl DocumentUri {
         }
         let decode = |text| {
             decode_escapes(text)
-                .ok_or_else(|| invalid("the resource URI has a percent escape that is not valid"))
+                .filter(|text| !text.contains('\0'))
+                .ok_or_else(|| {
+                    invalid("the resource URI has a NUL character or an escape that is not valid")
+                })
         };
         let path = decode(path)?;
         if leaves_root(&path) {
