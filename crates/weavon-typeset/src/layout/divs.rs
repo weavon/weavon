@@ -389,7 +389,7 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         if full_height <= self.fresh_room() + 0.01 {
-            self.ensure_whole(full_height)?;
+            self.ensure(full_height)?;
             self.pending_gap = 0.0;
         }
         Ok(())

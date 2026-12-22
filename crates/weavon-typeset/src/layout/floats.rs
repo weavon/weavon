@@ -470,16 +470,4 @@ impl<'d> Layout<'d, '_> {
         (self.x_ref_left, self.w_ref) = refs;
         Ok(())
     }
-
-    /// Makes room for a block of `height` that cannot split. A page can
-    /// start with floats, so the block passes each page without the room.
-    pub(super) fn ensure_whole(&mut self, height: f64) -> Result<()> {
-        if self.foot.in_note() {
-            return Ok(());
-        }
-        while self.y - height < self.content_bottom() - 0.01 && !self.at_top() {
-            self.new_page()?;
-        }
-        Ok(())
-    }
 }

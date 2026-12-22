@@ -142,7 +142,7 @@ impl<'d> Layout<'d, '_> {
         let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).clamp(1.0, limit);
         let cur_w = self.effective_width(x, w);
         let (mut iw, mut ih) = fit((piece.width, piece.height), cur_w, page_room);
-        self.ensure_whole(ih)?;
+        self.ensure(ih)?;
         let ew = self.effective_width(x, w);
         let new_page_room =
             (self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad()).clamp(1.0, limit);

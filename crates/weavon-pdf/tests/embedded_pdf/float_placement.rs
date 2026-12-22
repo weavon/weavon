@@ -109,6 +109,25 @@ fn float_placement_fills_the_page_before_a_tall_float() {
 }
 
 #[test]
+fn float_placement_moves_a_tall_line_past_the_page_with_no_room() {
+    let rows = format!(
+        "\\begin{{matrix}} {} \\end{{matrix}}",
+        ["77"; 24].join(" \\\\ ")
+    );
+    let (pages, _) = layout(
+        vec![
+            text_lines("before", 25),
+            figure("Tall", 380, "htbp"),
+            Block::Para(vec![math(weavon_ast::MathType::DisplayMath, &rows)]),
+        ],
+        "",
+    );
+    assert_eq!(page_of(&pages, "Tall"), Some(1));
+    assert_eq!(page_of(&pages, "77"), Some(2));
+    assert!(lowest(&pages[2]) > MARGIN);
+}
+
+#[test]
 fn float_placement_keeps_a_float_that_fits_in_the_text() {
     let (pages, _) = layout(
         vec![

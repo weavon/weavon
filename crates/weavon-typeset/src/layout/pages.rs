@@ -281,8 +281,13 @@ impl<'d> Layout<'d, '_> {
         self.pending_gap = 0.0;
     }
 
+    /// Makes room for a line or a block of `height` that cannot split. A page
+    /// can start with floats, so the flow passes each page without the room.
     pub(super) fn ensure(&mut self, height: f64) -> Result<()> {
-        if self.y - height < self.content_bottom() - 0.01 && !self.at_top() {
+        if self.foot.in_note() {
+            return Ok(());
+        }
+        while self.y - height < self.content_bottom() - 0.01 && !self.at_top() {
             self.new_page()?;
         }
         Ok(())
