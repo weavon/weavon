@@ -326,6 +326,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 blocks.push(Block::BlockQuote(self.blocks(End::Environment(name))?));
             }
             EnvironmentKind::FileContents => self.store_file_contents(),
+            // Pandoc reads this as an unknown environment when no `]` ends
+            // the option.
+            EnvironmentKind::Figure
+                if name != "subfigure"
+                    && self.option_is_closed() == Some(false)
+                    && !self.native_features =>
+            {
+                if self.raw_tex() {
+                    return Err(self.unexpected_word());
+                }
+                return self.div_body(name, blocks);
+            }
             EnvironmentKind::Verbatim => {
                 if let Some(block) = self.verbatim(name) {
                     blocks.push(block);
@@ -545,8 +557,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             self.skip_blank();
         }
+        let mut valid = name != "enumerate" || self.option_is_closed() != Some(false);
         let option = self.bracket_tokens();
-        let mut valid = true;
         match &option {
             Some(_) if name == "description" => valid = false,
             Some(label) => {

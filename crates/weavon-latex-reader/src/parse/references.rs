@@ -229,11 +229,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             self.recorders = recorders;
         }
-        let first = self.bracket_inlines();
+        let first = self.option_inlines();
         let second = match first {
-            Ok(Some(_)) => self.bracket_inlines(),
+            Ok(Some(_)) => self.option_inlines(),
             _ => Ok(None),
         };
+        if self.option_is_closed() == Some(false) && !self.native_features {
+            // Pandoc drops the rest of an option or argument here.
+            self.recorders.discard();
+            while self.bump().is_some() {}
+            return Ok(());
+        }
         self.skip_spaces();
         let has_keys_group = self
             .peek_raw()
@@ -284,10 +290,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         while self.key_group_ahead() {
             self.round(&mut rounds)?;
             self.skip_spaces();
-            let options = self.bracket_inlines()?;
+            let options = self.option_inlines()?;
             self.skip_spaces();
             let options = match options {
-                Some(first) => (Some(first), self.bracket_inlines()?),
+                Some(first) => (Some(first), self.option_inlines()?),
                 None => (None, None),
             };
             let keys = self.citation_keys_text()?;

@@ -353,7 +353,34 @@ impl Argument {
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    /// Pandoc reads a definition without its arguments as an unknown command.
+    fn definition_arguments_ahead(&self, definition: Definition) -> bool {
+        let arguments = match definition {
+            Definition::Command(_) => 3,
+            Definition::Environment(_) => 4,
+            Definition::CopyCommand | Definition::CopyEnvironment => 2,
+        };
+        let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Open | Kind::Word | Kind::Symbol(_));
+        self.scan().find(|tok| !blank(tok)).is_some_and(is_name)
+            && self.count_arguments(0, arguments).0
+    }
+
+    fn skip_groups(&mut self) -> R<()> {
+        let mut rounds = Rounds::default();
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            self.round(&mut rounds)?;
+            self.closed_argument()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn document_definition(&mut self, definition: Definition, origin: Origin) -> R<()> {
+        if !self.definition_arguments_ahead(definition) {
+            return self.skip_groups();
+        }
         let level = self.group_level;
         match definition {
             Definition::Command(mode) => {
@@ -813,6 +840,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "IfBlankF" => ("Blank", false, true),
             _ => return self.expand_document_utility(name, depth),
         };
+        let branches = usize::from(true_branch) + usize::from(false_branch);
+        if !self.arguments_ahead(1 + branches) {
+            return Ok(false);
+        }
         self.bump();
         let test = self.argument_tokens().unwrap_or_default();
         let answer = match condition {
@@ -828,6 +859,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn expand_document_utility(&mut self, name: &str, depth: u32) -> R<bool> {
+        if matches!(name, "UseName" | "ExpandArgs")
+            && !self
+                .scan()
+                .skip(1)
+                .find(|tok| !blank(tok))
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            return Ok(false);
+        }
+        if matches!(name, "ShowCommand" | "expandableinput") {
+            self.as_ref().check_argument_slow(name, 1)?;
+        }
         match name {
             "ShowCommand" => {
                 self.bump();
@@ -906,6 +949,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             "expandableinput" if !self.raw_tex() => {
                 self.bump();
+                self.star();
+                self.skip_options()?;
                 self.nested(|parser| parser.include_file(depth, false))?;
             }
             _ => return Ok(false),

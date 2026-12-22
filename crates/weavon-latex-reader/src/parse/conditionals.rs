@@ -49,10 +49,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "iftoggle" => 3,
             _ => return Ok(false),
         };
+        self.as_ref().check_argument_slow(name, 1)?;
         if !self.arguments_ahead(arguments) {
             return Ok(false);
         }
         self.bump();
+        self.star();
         let flag = self.argument_source_text();
         let level = self.group_level;
         weavon_ast::match_name! { name,

@@ -358,20 +358,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn parameter_specification(&mut self) -> (usize, Option<Vec<Tok>>) {
         self.skip_spaces();
         let count = self
-            .closed_bracket_tokens()
+            .bracket_tokens()
             .and_then(|tokens| parameter_count(self.tokens_text(&tokens).trim()))
             .unwrap_or(0);
         self.skip_spaces();
-        let default = self.closed_bracket_tokens();
+        let default = self.bracket_tokens();
         (count, default)
-    }
-
-    /// The tokens of a `[...]` option. Pandoc reads a `[` that no `]` ends
-    /// as one token, not as an option.
-    fn closed_bracket_tokens(&mut self) -> Option<Vec<Tok>> {
-        let (gap, _) = self.bracket_gap()?;
-        self.option_end_ahead(gap)?;
-        self.bracket_tokens()
     }
 
     pub(super) fn store_file_contents(&mut self) {

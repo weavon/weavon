@@ -10,6 +10,7 @@ mod environments;
 mod eval;
 mod expansion;
 mod inline_commands;
+mod options;
 mod preamble;
 mod quantities;
 mod raw_content;
@@ -42,7 +43,7 @@ use expansion::substitute;
 use expansion::token_cost;
 use inline_commands::{
     babel_language, dir_attr, is_latex_block_only, is_latex_unknown_command, is_meta_command,
-    language_attr,
+    is_unknown_to_pandoc, language_attr,
 };
 pub(crate) use inline_commands::{is_block_only, is_unknown_command};
 use raw_content::{code_attributes, listing_extension};
@@ -117,6 +118,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     #[inline(always)]
     pub(super) fn scope<T>(&mut self, run: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> R<T>) -> R<T> {
         self.0.scope(|p| run(&mut Cold(p)))
+    }
+
+    #[inline(always)]
+    pub(super) fn before_group<T>(
+        &mut self,
+        run: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> R<T>,
+    ) -> R<T> {
+        self.0.before_group(|p| run(&mut Cold(p)))
     }
 
     #[inline(always)]

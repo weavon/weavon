@@ -20,6 +20,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             } else {
                 self.group(|parser| parser.blocks(End::Close))?
             };
+            if self.peek_raw().is_none() {
+                self.ends_inside("unexpected end of input")?;
+            }
             self.close_group()?;
             return Ok(blocks);
         }
@@ -34,8 +37,18 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         tok.tag() == KindTag::Par && self.tok_text(tok) == "\n"
     }
 
+    /// The `option_end` of the option that `open` starts, at any distance.
+    fn far_option_end(&self, open: &Tok) -> Option<usize> {
+        let offset = self.scan().position(|tok| std::ptr::eq(tok, open))?;
+        self.option_end_ahead(offset)
+    }
+
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
-        if self.native_features || name == "label" && self.raw_tex() {
+        let raw_without_argument = matches!(
+            name,
+            "expandableinput" | "include" | "input" | "label" | "subfile" | "usepackage" | "vref"
+        );
+        if self.native_features || raw_without_argument && self.raw_tex() {
             return Ok(());
         }
         let Some(grammar) = argument_grammar(name) else {
@@ -98,7 +111,15 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     .peek()
                     .is_some_and(|tok| tok.kind() == Kind::Other('['))
             {
-                return Ok(());
+                let open = tokens.next();
+                let near = option_end(tokens.take(MAX_OPTION_TOKENS));
+                return if near.is_some()
+                    || open.is_some_and(|open| self.far_option_end(open).is_some())
+                {
+                    Ok(())
+                } else {
+                    self.ends_inside(grammar.in_option)
+                };
             }
             while let Some(open) = tokens.next_if(|tok| tok.kind() == Kind::Other('[')) {
                 options += 1;
@@ -135,11 +156,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                         None => {}
                     }
                 }
-                let Some(end) = option_end(tokens.clone().take(MAX_OPTION_TOKENS)) else {
-                    if grammar.options == ArgumentOptions::MultiCitation {
-                        return self.ends_inside("unexpected end of input");
-                    }
-                    return Ok(());
+                let near = option_end(tokens.clone().take(MAX_OPTION_TOKENS));
+                let Some(end) = near.or_else(|| self.far_option_end(open)) else {
+                    return self.ends_inside(grammar.in_option);
                 };
                 tokens.nth(end);
                 if grammar.spaces_only {
@@ -347,6 +366,8 @@ struct ArgumentGrammar {
     pub(super) options: ArgumentOptions,
     /// The error when the input ends before the argument.
     at_end: &'static str,
+    /// The error when the input ends inside an option.
+    in_option: &'static str,
     /// True when Pandoc reads the argument as text. Then only a `{` opens
     /// it, and a group word such as `\begingroup` is an error.
     braced: bool,
@@ -366,6 +387,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         star: true,
         options: Options::Brackets,
         at_end: "unexpected ()",
+        in_option: "unexpected end of input",
         braced: false,
     };
     let text = ArgumentGrammar {
@@ -384,6 +406,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         ..no_options
     };
     Some(match name {
+        _ if is_unknown_to_pandoc(name) => return None,
         "def" | "gdef" | "edef" | "xdef" | "let" => ArgumentGrammar {
             required: ArgumentRule::Name,
             star: false,
@@ -394,7 +417,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "providecommand"
         | "DeclareMathOperator"
         | "DeclareRobustCommand" => definition,
-        "newenvironment" => ArgumentGrammar {
+        "newenvironment" | "renewenvironment" | "provideenvironment" => ArgumentGrammar {
             required: ArgumentRule::Group,
             spaces_only: false,
             braced: true,
@@ -405,34 +428,85 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             braced: true,
             ..no_options
         },
-        "includegraphics" => ArgumentGrammar {
+        "includegraphics" | "lstinputlisting" => ArgumentGrammar {
             spaces_only: true,
             options: Options::Graphics,
             ..text
+        },
+        "SIlist" | "qtylist" => ArgumentGrammar {
+            options: Options::Graphics,
+            ..text
+        },
+        "blockquote" => ArgumentGrammar {
+            in_option: "unexpected ()",
+            ..text
+        },
+        "ShowCommand" => ArgumentGrammar {
+            required: ArgumentRule::Name,
+            spaces_only: false,
+            star: false,
+            ..definition
         },
         "hyperref" => ArgumentGrammar {
             options: Options::Hyperref,
             ..text
         },
-        "label" | "ref" | "eqref" | "autoref" | "cref" | "Cref" | "url" | "href" | "nolinkurl"
-        | "hyperlink" | "hypertarget" | "foreignquote" | "ensuremath" => ArgumentGrammar {
+        "label"
+        | "ref"
+        | "eqref"
+        | "autoref"
+        | "cref"
+        | "Cref"
+        | "url"
+        | "href"
+        | "nolinkurl"
+        | "hyperlink"
+        | "hypertarget"
+        | "foreignquote"
+        | "ensuremath"
+        | "gls"
+        | "Gls"
+        | "glspl"
+        | "Glspl"
+        | "glsdesc"
+        | "Glsdesc"
+        | "ac"
+        | "acp"
+        | "acrshort"
+        | "Acrshort"
+        | "acrlong"
+        | "Acrlong"
+        | "acrfull"
+        | "Acrfull"
+        | "vref"
+        | "foreignlanguage"
+        | "foreignblockquote"
+        | "hyphenquote"
+        | "newtoggle"
+        | "toggletrue"
+        | "togglefalse"
+        | "iftoggle"
+        | "write"
+        | "titleformat"
+        | "pandocfootnotemark"
+        | "pandocfootnotetext"
+        | "DeclareTitlecaseExclusions" => ArgumentGrammar {
             spaces_only: true,
             braced: true,
             ..no_options
         },
-        "newtheorem" | "theoremstyle" | "gls" | "Gls" | "glspl" | "ac" | "addtocounter" => {
-            ArgumentGrammar {
-                braced: true,
-                ..no_options
-            }
-        }
+        "newtheorem" | "theoremstyle" | "addtocounter" | "epigraph" => ArgumentGrammar {
+            braced: true,
+            ..no_options
+        },
         "graphicspath" => no_options,
-        "vref" | "usepackage" | "documentclass" | "bibliography" | "addbibresource" | "input"
-        | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "SIlist" | "qtyrange"
-        | "qtylist" | "num" | "numlist" | "numrange" | "qty" | "ang" | "parbox" => text,
+        "usepackage" | "documentclass" | "bibliography" | "addbibresource" | "input"
+        | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "qtyrange" | "num"
+        | "numlist" | "numrange" | "qty" | "ang" | "parbox" | "setmainlanguage"
+        | "setdefaultlanguage" | "subfile" | "expandableinput" | "blockcquote" => text,
         "nocite" | "footnote" | "footnotetext" | "title" | "author" | "thanks" | "footcite"
-        | "part" | "chapter" | "section" | "subsection" | "subsubsection" | "paragraph"
-        | "subparagraph" => group,
+        | "minisec" | "part" | "chapter" | "section" | "subsection" | "subsubsection"
+        | "paragraph" | "subparagraph" => group,
         _ if multi_citation_mode(name).is_some() => ArgumentGrammar {
             options: Options::MultiCitation,
             ..group

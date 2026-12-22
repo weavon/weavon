@@ -206,7 +206,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// is none.
     pub(in super::super) fn arguments_ahead(&mut self, count: usize) -> bool {
         if plain_scans() {
-            return self.count_arguments(count).0;
+            return self.count_arguments(1, count).0;
         }
         let in_input = self.pending.is_empty() && self.skips.is_empty();
         let start = self.raw_position();
@@ -218,7 +218,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             return false;
         }
-        let (ahead, found, examined) = self.count_arguments(count);
+        let (ahead, found, examined) = self.count_arguments(1, count);
         // Without a group in the range, a search from a later position in
         // it sees a part of the same tokens, so it finds fewer arguments.
         let grouped = self
@@ -231,13 +231,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ahead
     }
 
-    /// The plain search of `arguments_ahead`: whether `count` arguments
-    /// follow, the arguments found, and the number of tokens examined.
-    fn count_arguments(&self, count: usize) -> (bool, usize, usize) {
+    /// The plain search of `arguments_ahead` after `skip` tokens: whether
+    /// `count` arguments follow, the arguments found, and the number of
+    /// tokens examined.
+    pub(in super::super) fn count_arguments(
+        &self,
+        skip: usize,
+        count: usize,
+    ) -> (bool, usize, usize) {
         let examined = std::cell::Cell::new(1usize);
         let mut tokens = self
             .scan()
-            .skip(1)
+            .skip(skip)
             .inspect(|_| examined.set(examined.get() + 1));
         let mut found = 0usize;
         while found < count {

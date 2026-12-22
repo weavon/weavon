@@ -72,6 +72,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.skip_word_spaces();
             self.star();
+            self.skip_options()?;
             let title = self.argument_inlines_untrimmed()?;
             self.heading(6, None, title, blocks)?;
             if let Some(Block::Header(b)) = blocks.last_mut() {
@@ -441,6 +442,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn main_language_command(&mut self) -> R<bool> {
         self.bump();
+        self.star();
         self.caption_language()?;
         Ok(true)
     }
