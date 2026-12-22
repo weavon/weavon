@@ -787,4 +787,83 @@ mod tests {
             "[ Para [ Str \"a\" , LineBreak ]\n, Header 1 ( \"b\" , [] , [] ) [ Str \"b\" ]\n]\n",
         );
     }
+
+    #[test]
+    fn broken_math_in_a_figure_drops_the_figure() {
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure}$a}b$\\end{figure}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure*}[h]x $a}b$ y\\end{figure*}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure}x\n\n$a}b$\\end{figure}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure}x $a\\end{figure}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure}x ``$a}b$''\\end{figure}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "b\n\n\\begin{figure}\\caption{c}\\label{q}$a}b$\\end{figure}\n\nd\n",
+            "[ Para [ Str \"b\" ] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{quote}x \\begin{figure}$a}b$\\end{figure} y\\end{quote}\n\nd\n",
+            "[ BlockQuote [ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n, Para [ Str \"d\" ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{quote}\\begin{figure}$a}b$\\end{figure}\\end{quote}\n\nd\n",
+            "[ BlockQuote [] , Para [ Str \"d\" ] ]\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{figure}x \\emph{$a}b$}\\end{figure}\n",
+            "Error at (line 1, column 24):\nunexpected a\n\\begin{figure}x \\emph{$a}b$}\\end{figure}\n                       ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{figure}x \\begin{center}$a}b$\\end{center}\\end{figure}\n",
+            "Error at (line 1, column 32):\nunexpected a\n\\begin{figure}x \\begin{center}$a}b$\\end{center}\\end{figure}\n                               ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{figure}x \\begin{subfigure}{1cm}$a}b$\\end{subfigure}\\end{figure}\n",
+            "Error at (line 1, column 40):\nunexpected a\n\\begin{figure}x \\begin{subfigure}{1cm}$a}b$\\end{subfigure}\\end{figure}\n                                       ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{subfigure}{1cm}$a}b$\\end{subfigure}\n",
+            "Error at (line 1, column 24):\nunexpected a\n\\begin{subfigure}{1cm}$a}b$\\end{subfigure}\n                       ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{table}x $a}b$\\end{table}\n",
+            "Error at (line 1, column 17):\nunexpected a\n\\begin{table}x $a}b$\\end{table}\n                ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{figure}x $$a}b$$\\end{figure}\n",
+            "Error at (line 1, column 20):\nunexpected }\nexpecting \\end{figure}\n\\begin{figure}x $$a}b$$\\end{figure}\n                   ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{figure}x $a}b$\n\nd\n",
+            "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure}\n\n ^\n",
+        );
+    }
 }
