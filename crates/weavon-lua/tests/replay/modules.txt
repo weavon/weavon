@@ -4768,6 +4768,87 @@ function Pandoc(document)
   return P.Pandoc({P.CodeBlock(table.concat(log, '\n'))})
 end
 
+@@@ filter list-length-and-errors empty small
+
+local P = pandoc
+local log = {}
+local function t(s) return P.Str(s) end
+local function H(level, text, attr) return P.Header(level, {t(text)}, attr or P.Attr()) end
+local function cell(text) return P.Cell{P.Plain{t(text)}} end
+local function show(value, depth)
+  depth = depth or 0
+  local kind = type(value)
+  -- Not `%q`: its escapes depend on the C locale (row I-LUA-13).
+  if kind == 'string' then
+    return '"' .. value:gsub('[\0-\31\127"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  if kind == 'number' then return math.type(value) .. ':' .. tostring(value) end
+  if kind == 'table' and depth < 6 then
+    local mt = getmetatable(value)
+    local name = mt and rawget(mt, '__name')
+    if name == 'Inlines' or name == 'Blocks' then return name .. ' ' .. tostring(value) end
+    local keys = {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local parts = {}
+    for _, key in ipairs(keys) do
+      parts[#parts + 1] = show(key, depth + 1) .. '=' .. show(value[key], depth + 1)
+    end
+    return (name and (tostring(name) .. ' ') or '') .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if kind == 'userdata' then return P.utils.type(value) .. ' ' .. tostring(value) end
+  if kind == 'function' then return 'function' end
+  return tostring(value)
+end
+local function probe(label, fn)
+  local results = table.pack(pcall(fn))
+  local parts = {}
+  for i = 2, results.n do parts[#parts + 1] = show(results[i]) end
+  -- Pandoc raises some errors as `PandocError` objects (row I-LUA-10):
+  -- the text of an error is compared, not its type.
+  if not results[1] then parts = {show(tostring(results[2]))} end
+  local line = label .. (results[1] and ' => ' or ' !! ') .. table.concat(parts, ' | ')
+  -- Addresses differ from run to run.
+  log[#log + 1] = (line:gsub('0x%x%x%x%x+', 'ADDR'))
+end
+
+
+local function logged_lists(first, second)
+  local l = {}
+  local function list(name, length)
+    return setmetatable({}, {
+      __len = function() l[#l + 1] = '#' .. name return length end,
+      __index = function(_, i) l[#l + 1] = name .. i return i end,
+    })
+  end
+  return l, list('x', first), list('y', second)
+end
+
+local function run(document)
+  probe('includes bad list', function() return P.List.includes(123, 1) end)
+  probe('includes no list', function() return P.List.includes() end)
+  probe('includes bad start', function() return P.List.includes({}, 1, 'x') end)
+  probe('includes traceback', function() return select(2, xpcall(P.List.includes, debug.traceback, 123, 1)) end)
+  probe('find bad list', function() return P.List.find(123, 1) end)
+  probe('concat reads', function() local l, x, y = logged_lists(1, 1) P.List.__concat(x, y) return table.concat(l, ' ') end)
+  probe('concat short', function() local _, x, y = logged_lists(2, 1) return P.List.__concat(x, y) end)
+  probe('concat negative length', function() local _, x, y = logged_lists(-3, 2) return P.List.__concat(x, y) end)
+  probe('extend reads', function() local l, x, y = logged_lists(1, 1) P.List.extend(x, y) return table.concat(l, ' ') end)
+  probe('find at the last integer', function() local l, x = logged_lists(math.maxinteger, 0) return P.List.find(x, 'q', math.maxinteger), table.concat(l, ' ') end)
+  probe('find_if at the last integer', function() local l, x = logged_lists(math.maxinteger, 0) return P.List.find_if(x, function() return false end, math.maxinteger), table.concat(l, ' ') end)
+  probe('includes at the last integer', function() local l, x = logged_lists(math.maxinteger, 0) return P.List.includes(x, 'q', math.maxinteger), table.concat(l, ' ') end)
+  probe('map negative length', function() local _, x = logged_lists(-1, 0) return P.List.map(x, print) end)
+  probe('new keeps the table', function() local t = setmetatable({1}, {}) return rawequal(P.List(t), t), t end)
+  probe('new with a metatable', function() local m = {} return getmetatable(P.List.new(m, setmetatable({}, {}))) == m end)
+  probe('new without a metatable', function() return getmetatable(P.List.new(nil, setmetatable({}, {}))) end)
+  probe('new of a protected table', function() local t = setmetatable({1}, {__metatable = 'locked'}) return rawequal(P.List(t), t), t, getmetatable(t) == P.List end)
+end
+
+function Pandoc(document)
+  run(document)
+  return P.Pandoc({P.CodeBlock(table.concat(log, '\n'))})
+end
+
 @@@ filter raw-bom empty small
 ﻿function Pandoc(d) d.meta.r = 'ok' return d end
 @@@ filter raw-bom-shebang empty small

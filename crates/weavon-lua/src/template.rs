@@ -203,15 +203,17 @@ pub(crate) fn extract_template(cx: &Cx, value: &Value) -> Peek<Template> {
 
 pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
     let cx = call.cx;
-    let name = call.required(
-        0,
-        if call.name == "default" {
-            "format"
-        } else {
-            "filename"
-        },
-        |v| cx.text(v),
-    )?;
+    let name = if call.name == "default" {
+        match call.optional(0, "writer", |v| cx.text(v))? {
+            Some(name) => name,
+            None => {
+                let format = push::raw_get_value(&cx.lua.globals(), "FORMAT")?;
+                cx.text(&format).map_err(PeekError::thrown)?
+            }
+        }
+    } else {
+        call.required(0, "filename", |v| cx.text(v))?
+    };
     let limit = usize::try_from(host.limits.max_resource_size).unwrap_or(usize::MAX);
     let data_name = if call.name == "default" {
         if matches!(

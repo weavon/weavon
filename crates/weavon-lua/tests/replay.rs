@@ -187,6 +187,16 @@ fn each_probe_of_the_run_filter_matrix_gives_the_result_of_the_oracle() {
     );
 }
 
+#[test]
+fn each_quarto_filter_gives_the_result_of_the_oracle() {
+    replay(
+        include_str!("replay/quarto.txt"),
+        include_str!("replay/quarto-expected.txt"),
+        23,
+        |_| {},
+    );
+}
+
 // Use the host hooks directly so that the replay covers Lua argument conversion.
 fn configure_nested_filters(environment: &mut FilterEnvironment) {
     environment.sandbox = true;

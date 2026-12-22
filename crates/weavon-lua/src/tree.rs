@@ -105,8 +105,7 @@ impl AstMemory {
 pub(crate) struct AstAlloc {
     used: Rc<Cell<usize>>,
     bytes: usize,
-    limit: Option<usize>,
-    lua: WeakLua,
+    limit: Option<(usize, WeakLua)>,
 }
 
 impl AstAlloc {
@@ -126,8 +125,10 @@ impl std::fmt::Debug for AstAlloc {
 impl Drop for AstAlloc {
     fn drop(&mut self) {
         self.used.set(self.used.get().saturating_sub(self.bytes));
-        if let Some(lua) = self.lua.try_upgrade() {
-            sync_lua_heap_limit(&lua, self.limit, self.used.get());
+        if let Some((limit, lua)) = &self.limit
+            && let Some(lua) = lua.try_upgrade()
+        {
+            sync_lua_heap_limit(&lua, *limit, self.used.get());
         }
     }
 }
@@ -135,11 +136,9 @@ impl Drop for AstAlloc {
 /// Gives the Lua heap the part of `max_memory` that host allocations do not
 /// use, so that the Lua heap and the host together stay inside `max_memory`.
 /// The Lua allocator of `mlua` refuses an allocation above this limit.
-fn sync_lua_heap_limit(lua: &Lua, limit: Option<usize>, host_used: usize) {
-    if let Some(limit) = limit {
-        // A limit of 0 means "no limit" in `mlua`. The smallest limit is 1.
-        let _ = lua.set_memory_limit(limit.saturating_sub(host_used).max(1));
-    }
+fn sync_lua_heap_limit(lua: &Lua, limit: usize, host_used: usize) {
+    // A limit of 0 means "no limit" in `mlua`. The smallest limit is 1.
+    let _ = lua.set_memory_limit(limit.saturating_sub(host_used).max(1));
 }
 
 fn memory_tracker(lua: &Lua) -> AstMemory {
@@ -158,7 +157,10 @@ fn memory_tracker(lua: &Lua) -> AstMemory {
 /// `max_memory`, collecting Lua garbage twice before failing with Lua's
 /// standard `"not enough memory"`.
 pub(crate) fn check_can_alloc_lua(lua: &Lua, extra_bytes: usize) -> mlua::Result<()> {
-    let tracker = memory_tracker(lua);
+    check_can_alloc(lua, &memory_tracker(lua), extra_bytes)
+}
+
+fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> mlua::Result<()> {
     if let Some(limit) = tracker.limit {
         let exceeds = |used: usize| {
             lua.used_memory()
@@ -196,10 +198,13 @@ pub(crate) fn remaining_memory(lua: &Lua) -> Option<usize> {
 /// Accounts `bytes` of new Rust AST/host heap allocation against `max_memory`.
 /// Triggers Lua GC twice before failing with Lua's standard `"not enough memory"`.
 pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> mlua::Result<Option<AstAlloc>> {
-    check_can_alloc_lua(lua, bytes)?;
     let tracker = memory_tracker(lua);
+    check_can_alloc(lua, &tracker, bytes)?;
     tracker.used.set(tracker.used.get().saturating_add(bytes));
-    sync_lua_heap_limit(lua, tracker.limit, tracker.used.get());
+    let limit = tracker.limit.map(|limit| (limit, lua.weak()));
+    if let Some((limit, _)) = &limit {
+        sync_lua_heap_limit(lua, *limit, tracker.used.get());
+    }
     #[cfg(test)]
     tracker
         .total_allocated
@@ -207,8 +212,7 @@ pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> mlua::Result<Option<AstAlloc
     Ok(Some(AstAlloc {
         used: tracker.used,
         bytes,
-        limit: tracker.limit,
-        lua: lua.weak(),
+        limit,
     }))
 }
 
@@ -374,6 +378,13 @@ impl SAttr {
 
     pub(crate) fn get(&self) -> &Attr {
         &self.0.value
+    }
+
+    pub(crate) fn into_attr(self) -> Attr {
+        match Rc::try_unwrap(self.0) {
+            Ok(inner) => inner.value,
+            Err(shared) => shared.value.clone(),
+        }
     }
 
     pub(crate) fn stats(&self) -> Stats {

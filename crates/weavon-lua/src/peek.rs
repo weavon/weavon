@@ -124,6 +124,13 @@ impl PeekError {
         matches!(self.0.as_ref(), PeekErrorKind::Failure { .. })
     }
 
+    pub(crate) fn failure_message(&self) -> Option<&str> {
+        match self.0.as_ref() {
+            PeekErrorKind::Failure { message, .. } => Some(message),
+            _ => None,
+        }
+    }
+
     /// Pops the outermost context frame if this error is a `Failure`.
     #[cold]
     #[inline(never)]
@@ -196,7 +203,7 @@ impl PeekError {
 
     #[cold]
     #[inline(never)]
-    fn with_index(self, index: usize) -> Self {
+    pub(crate) fn with_index(self, index: usize) -> Self {
         self.with_context(weavon_ast::join_text!("retrieving index ", index))
     }
 
@@ -381,6 +388,9 @@ pub(crate) struct Cx<'a> {
 /// conversion of the Rust library gives one U+FFFD for each maximal
 /// invalid part: `"\xE2\xA0"` gives one, Pandoc two.)
 pub(crate) fn text_from_bytes(bytes: &[u8]) -> Text {
+    if let Ok(valid) = std::str::from_utf8(bytes) {
+        return weavon_core::shared::text_from(valid);
+    }
     let mut text = String::with_capacity(bytes.len());
     let mut rest = bytes;
     loop {
@@ -707,21 +717,30 @@ impl Cx<'_> {
     /// Reads a value that can stand for one shared block.
     pub(crate) fn sblock_fuzzy(&self, value: &Value) -> Peek<SBlock> {
         let _scope = self.begin_conversion();
-        let result = or_else(self.sblock(value), || self.sblock_metamethod(value));
-        let result = or_else(result, || {
+        let plain = || {
             self.charge(1, 0)?;
             let inlines = self.sinlines_fuzzy(value)?;
             SBlock::new(self, SBlockKind::Plain(inlines))
-        });
+        };
+        let result = match value {
+            Value::UserData(_) => or_else(self.sblock(value), plain),
+            Value::Table(_) => or_else(self.sblock_metamethod(value), plain),
+            _ => plain(),
+        };
         or_else(result, || Err(mismatch("Block or list of Inlines", value)))
     }
 
     /// Reads a value that can stand for a list of shared blocks.
     pub(crate) fn sblocks_fuzzy(&self, value: &Value) -> Peek<Vec<SBlock>> {
         let _scope = self.begin_conversion();
-        let result = self.sblock_metamethod(value).map(|x| vec![x]);
-        let result = or_else(result, || self.list(value, |item| self.sblock_fuzzy(item)));
-        let result = or_else(result, || self.sblock_fuzzy(value).map(|x| vec![x]));
+        let one = || self.sblock_fuzzy(value).map(|x| vec![x]);
+        let result = if value.is_table() {
+            let result = self.sblock_metamethod(value).map(|x| vec![x]);
+            let result = or_else(result, || self.list(value, |item| self.sblock_fuzzy(item)));
+            or_else(result, one)
+        } else {
+            one()
+        };
         let items = or_else(result, || {
             Err(mismatch(
                 "Block, list of Blocks, or compatible element",

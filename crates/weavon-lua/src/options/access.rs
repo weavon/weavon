@@ -364,21 +364,26 @@ fn math_method(cx: &Cx, value: &Value) -> Peek<HtmlMathMethod> {
 }
 
 fn known_math_method(cx: &Cx, value: &Value) -> Peek<Option<HtmlMathMethod>> {
-    let (name, url) = match value {
+    let (name, given) = match value {
         Value::Table(table) => {
             let Value::String(method) = crate::push::raw_get_value(table, "method")? else {
                 return Ok(None);
             };
             let url = match crate::push::raw_get_value(table, "url")? {
-                Value::Nil => Text::default(),
-                Value::String(url) => url.text(),
+                Value::Nil => None,
+                Value::String(url) => Some(url.text()),
                 _ => return Ok(None),
             };
             (method.text(), url)
         }
-        Value::String(name) => (name.text(), Text::default()),
+        Value::String(name) => (name.text(), None),
         _ => return Ok(None),
     };
+    let url = given.unwrap_or_else(|| {
+        HtmlMathMethod::default_url(&name)
+            .unwrap_or_default()
+            .into()
+    });
     Ok(match name.as_str() {
         "plain" => Some(HtmlMathMethod::PlainMath),
         "mathml" => Some(HtmlMathMethod::MathMl),

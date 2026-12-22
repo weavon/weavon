@@ -6,7 +6,7 @@ Usage (from the root of the worktree, with `WEAVON_ORACLE_PANDOC` set and `GHCRT
     python3 -I crates/weavon-lua/tools/record-replay.py [SET]
 
 SET is `cases` (the default), `walk`, `modules`, `system`, `convert`,
-`mediabag`, `log`, `layout`, `zip`, `image`, `simple-table` or `run-filter`. The script reads
+`mediabag`, `log`, `layout`, `zip`, `image`, `simple-table`, `run-filter` or `quarto`. The script reads
 `crates/weavon-lua/tests/replay/SET.txt`. For each filter
 and each of its documents it runs
 
@@ -90,7 +90,8 @@ def main():
         sys.exit("set WEAVON_ORACLE_PANDOC and GHCRTS first")
     name = sys.argv[1] if len(sys.argv) > 1 else "cases"
     if name not in ("cases", "walk", "modules", "system", "convert",
-                    "mediabag", "log", "layout", "zip", "image", "simple-table", "run-filter"):
+                    "mediabag", "log", "layout", "zip", "image", "simple-table", "run-filter",
+                    "quarto"):
         sys.exit(f"unknown set: {name}")
     docs, filters = read_cases(os.path.join(REPLAY, name + ".txt"))
     expected = "expected.txt" if name == "cases" else name + "-expected.txt"
