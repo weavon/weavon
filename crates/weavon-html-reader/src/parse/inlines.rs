@@ -582,7 +582,7 @@ impl<'a> Parser<'a> {
             }
             self.recycle_inlines(content);
         } else {
-            codify_into(&attr, content.0.drain(..), out);
+            codify_into(&attr, content.0.drain(..), false, out);
             self.recycle_inlines(content);
         }
         Ok(())
@@ -766,14 +766,24 @@ thread_local! {
 /// reader makes no other `Cite`.
 fn codify(attr: &Attr, inlines: Vec<Inline>) -> Vec<Inline> {
     let mut out = Inlines::new();
-    codify_into(attr, inlines.into_iter(), &mut out);
+    codify_into(attr, inlines.into_iter(), false, &mut out);
     out.into_exact()
 }
 
-fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out: &mut Inlines) {
+/// Pandoc removes a space next to a line break of a nested code element.
+/// `after_space` tells that `out` ends with such a space.
+fn codify_into(
+    attr: &Attr,
+    inlines: impl ExactSizeIterator<Item = Inline>,
+    after_space: bool,
+    out: &mut Inlines,
+) {
     #[cfg(test)]
     CODIFY_VISITS.with(|visits| visits.set(visits.get() + inlines.len() as u64));
+    let start = out.0.len();
     let mut run = Text::default();
+    let mut ends_in_space = after_space;
+    let mut after_nested_break = false;
     let flush = |run: &mut Text, out: &mut Inlines| {
         if !run.is_empty() {
             out.push(Inline::code(attr.clone(), std::mem::take(run)));
@@ -783,14 +793,19 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
         let inner = match inline {
             Inline::Str(text) => {
                 run.push_str_cold(&text);
+                ends_in_space = false;
                 continue;
             }
             Inline::Space | Inline::SoftBreak => {
-                run.push_cold(' ');
+                if !(after_nested_break && run.is_empty()) {
+                    run.push_cold(' ');
+                    ends_in_space = true;
+                }
                 continue;
             }
             Inline::Quoted(..) => {
                 run.push_str_cold(&stringify(std::slice::from_ref(&inline)));
+                ends_in_space = false;
                 continue;
             }
             Inline::Emph(content) => Inline::Emph(codify(attr, content)),
@@ -817,14 +832,27 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
                 if let Some(Inline::Span(b)) = nested.pop() {
                     let (inner, content) = *b;
                     flush(&mut run, out);
-                    codify_into(&inner, content.into_iter(), out);
+                    codify_into(&inner, content.into_iter(), ends_in_space, out);
+                    after_nested_break = out.0.last() == Some(&Inline::LineBreak);
+                    ends_in_space = false;
                 }
                 continue;
+            }
+            Inline::LineBreak if ends_in_space && run.is_empty() && out.0.len() == start => {
+                if let Some(Inline::Code(b)) = out.0.last_mut() {
+                    b.1.pop();
+                    if b.1.is_empty() {
+                        out.0.pop();
+                    }
+                }
+                Inline::LineBreak
             }
             other => other,
         };
         flush(&mut run, out);
         out.push(inner);
+        after_nested_break = false;
+        ends_in_space = false;
     }
     flush(&mut run, out);
 }
