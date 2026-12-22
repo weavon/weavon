@@ -62,6 +62,30 @@ impl Lines<'_> {
     }
 }
 
+/// Changes the byte offsets of the reader input into offsets of the document
+/// text. The input has no byte order mark, and one `\n` for each `\r\n`.
+pub(super) struct Offsets {
+    /// The number of bytes of the byte order mark.
+    mark: usize,
+    /// The offset in the input of each `\n` that is a `\r\n` in the text.
+    pairs: Vec<usize>,
+}
+
+impl Offsets {
+    fn new(text: &str) -> Self {
+        let input = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let pairs = input.match_indices("\r\n").enumerate();
+        Offsets {
+            mark: text.len() - input.len(),
+            pairs: pairs.map(|(index, (at, _))| at - index).collect(),
+        }
+    }
+
+    pub(super) fn in_text(&self, input: usize) -> usize {
+        self.mark + input + self.pairs.partition_point(|at| *at < input)
+    }
+}
+
 pub(super) fn key_char(c: char) -> bool {
     c.is_alphanumeric() || "_:.#@-+/".contains(c)
 }
@@ -239,17 +263,8 @@ impl Doc {
         }
     }
 
-    /// The number of bytes before the reader input: a byte order mark.
-    pub(super) fn shift(&self) -> usize {
-        if self.text.starts_with('\u{feff}') {
-            3
-        } else {
-            0
-        }
-    }
-
     /// Reads the text, and finds its headings, identifiers and uses.
-    pub(super) fn parse(&mut self, cx: &mut Context) -> Result<ReadDocument> {
+    pub(super) fn parse(&mut self, cx: &mut Context) -> Result<(ReadDocument, Offsets)> {
         // The reader records the source span of each node, for exact
         // ranges of the diagnostics, the outline and the definitions.
         cx.set_track_source_spans(true);
@@ -264,8 +279,9 @@ impl Doc {
             cx,
         );
         let format = self.format();
+        let offsets = Offsets::new(&self.text);
         self.parsed = match &read {
-            Ok(read) => Parsed::new(&read.document, cx, self.shift()),
+            Ok(read) => Parsed::new(&read.document, cx, &offsets),
             Err(_) => Parsed {
                 bibliography: std::mem::take(&mut self.parsed.bibliography),
                 ..Parsed::default()
@@ -281,7 +297,7 @@ impl Doc {
             }
         }
         self.marks = marks(&self.text, format, &self.parsed);
-        read
+        read.map(|read| (read, offsets))
     }
 }
 
@@ -304,10 +320,9 @@ pub(super) struct Parsed {
 }
 
 impl Parsed {
-    /// Collects the headings and the identifiers of a document. `shift` is
-    /// the number of bytes before the reader input in the document text
-    /// (a byte order mark). Without spans, each range is empty.
-    fn new(doc: &weavon::ast::Pandoc, cx: &Context, shift: usize) -> Self {
+    /// Collects the headings and the identifiers of a document. Without
+    /// spans, each range is empty.
+    fn new(doc: &weavon::ast::Pandoc, cx: &Context, offsets: &Offsets) -> Self {
         let table = cx.span_table();
         let names = match doc.meta.get("bibliography") {
             Some(MetaValue::MetaList(names)) => names.as_slice(),
@@ -330,7 +345,8 @@ impl Parsed {
                 return true;
             }
             let (start, end) = span.map_or((0, 0), |span| {
-                (span.start as usize + shift, span.end as usize + shift)
+                let end = |at: u32| offsets.in_text(at as usize);
+                (end(span.start), end(span.end))
             });
             if parsed.spans && !matches!(node.kind(), NodeKind::Str | NodeKind::Space) {
                 parsed.nodes.push((node.kind(), start..end));

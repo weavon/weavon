@@ -417,7 +417,6 @@ impl Lsp<'_> {
         let Some(doc) = self.doc_mut(uri) else {
             return String::new();
         };
-        let shift = doc.shift();
         let read = doc.parse(&mut cx);
         let known = self.bibliography(uri, None).map(|entries| {
             let mut keys = std::collections::BTreeSet::new();
@@ -432,7 +431,7 @@ impl Lsp<'_> {
             return String::new();
         };
         doc.diagnostics = match read {
-            Ok(read) => {
+            Ok((read, offsets)) => {
                 let folder = path.as_ref().and_then(|path| path.parent());
                 let options = LintOptions {
                     base_dir: folder.map(|folder| folder.to_string_lossy().into_owned()),
@@ -440,23 +439,23 @@ impl Lsp<'_> {
                     known_citations: known,
                     ..LintOptions::default()
                 };
-                let source = doc.text.at(shift..);
                 let mut all = cx.diagnostics().to_vec();
                 all.extend(lint_document(
                     &read.document,
-                    Some(source),
+                    read.text.as_deref(),
                     &options,
                     &mut cx,
                 ));
                 for span in all.iter_mut().filter_map(|found| found.primary.as_mut()) {
-                    span.start += shift as u32;
-                    span.end += shift as u32;
+                    for end in [&mut span.start, &mut span.end] {
+                        *end = offsets.in_text(*end as usize) as u32;
+                    }
                 }
                 all
             }
             Err(error) => {
                 let message = error.to_string();
-                let span = parse_error_span(&message, &doc.lines(utf8), shift);
+                let span = parse_error_span(&message, &doc.lines(utf8));
                 let mut diagnostic = Diagnostic::error("E_PARSE", message);
                 diagnostic.primary = span;
                 vec![diagnostic]
@@ -477,9 +476,14 @@ impl Lsp<'_> {
     }
 }
 
-fn parse_error_span(message: &str, lines: &Lines<'_>, shift: usize) -> Option<weavon::ByteSpan> {
+fn parse_error_span(message: &str, lines: &Lines<'_>) -> Option<weavon::ByteSpan> {
     let (line, column) = weavon::lint::parse_error_line_col(message)?;
-    let start = lines.offset(line.saturating_sub(1) as usize, 0).max(shift);
+    let mark = if lines.text.starts_with('\u{feff}') {
+        3
+    } else {
+        0
+    };
+    let start = lines.offset(line.saturating_sub(1) as usize, 0).max(mark);
     let rest = lines.text.at(start..).lines().next().unwrap_or_default();
     let mut chars = rest.char_indices().skip(column.saturating_sub(1) as usize);
     let (at, len) = chars
