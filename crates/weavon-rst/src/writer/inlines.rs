@@ -4,7 +4,8 @@ use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 use weavon_layout::{Doc, blankline, cr, hang, literal, nest, nowrap, space};
 
-use super::{Image, Note, Writer, nesting};
+use super::nesting::{flatten, inlines_nest_within};
+use super::{Image, Note, Writer};
 
 fn escape(text: &str) -> Cow<'_, str> {
     if !text.contains(['\\', '*', '`', '_', '|']) {
@@ -80,7 +81,7 @@ fn wrap(start: &str, body: Doc, end: &str) -> Doc {
 
 impl Writer<'_> {
     pub(super) fn inlines(&mut self, text: &[Inline], depth: usize) -> Result<Doc> {
-        self.check_depth(depth)?;
+        self.check_limits(depth)?;
         let plain = |inline: &Inline| {
             matches!(
                 inline,
@@ -90,11 +91,15 @@ impl Writer<'_> {
         if text.iter().all(plain) {
             return self.inline_list(text, depth);
         }
-        self.inline_list(&nesting::flatten(text), depth)
+        if !inlines_nest_within(text, self.max_depth() - depth) {
+            return Err(super::too_deep());
+        }
+        let text = flatten(text, &mut self.repeats).ok_or_else(super::too_long)?;
+        self.inline_list(&text, depth)
     }
 
     fn inline_list(&mut self, text: &[Inline], depth: usize) -> Result<Doc> {
-        self.check_depth(depth)?;
+        self.check_limits(depth)?;
         let mut out = Doc::default();
         for inline in text {
             out += self.inline(inline, depth + 1)?;
@@ -162,7 +167,7 @@ impl Writer<'_> {
             }
             Inline::Image(b) => return self.image(b, None, depth),
             Inline::Note(blocks) => {
-                self.check_depth(depth)?;
+                self.check_limits(depth)?;
                 self.notes.push(Note {
                     blocks: blocks.clone(),
                     depth,
@@ -182,9 +187,12 @@ impl Writer<'_> {
         }
         let text = self.inline_list(label, depth)?;
         if self.options.reference_links {
-            let known = self.links.iter().find(|(known, _)| known == label);
+            let indices = self.link_labels.indices(label);
+            let mut known = indices.iter().filter_map(|index| self.links.get(*index));
+            let known = known.find(|(known, _)| known == label);
             if known.is_none_or(|(_, known)| known == target) {
                 if known.is_none() {
+                    indices.push(self.links.len());
                     self.links.push((label.to_vec(), target.clone()));
                 }
                 return Ok(wrap("`", text, "`_"));
@@ -213,14 +221,20 @@ impl Writer<'_> {
             url: url.clone(),
             target: target.cloned(),
         };
-        let known = self.images.iter().find(|old| old.label == image.label);
+        let indices = self.image_labels.indices(label);
+        let newest = indices.iter().rev();
+        let mut known = newest.filter_map(|index| self.images.get(*index));
+        let known = known.find(|old| old.label == image.label);
         let named = known.is_none_or(|old| *old == image);
         if label.is_empty() || !named {
             self.image_number += 1;
             let name = crate::concat_slices(&["image", &crate::usize_str(self.image_number)]);
             image.label = vec![Inline::Str(name.into())];
+            let indices = self.image_labels.indices(&image.label);
+            indices.push(self.images.len());
             self.images.push(image.clone());
         } else if known.is_none() {
+            indices.push(self.images.len());
             self.images.push(image.clone());
         }
         Ok(wrap("|", self.inline_list(&image.label, depth)?, "|"))

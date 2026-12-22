@@ -3,7 +3,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{ColSpec, ColWidth, Row, Table};
 use weavon_core::shared::blocks_to_inlines;
-use weavon_core::{Error, WrapOption};
+use weavon_core::{Context, Error, WrapOption};
 use weavon_layout::{Doc, blankline, chomp, cr, hang, literal, nest, real_length, vcat};
 
 use super::Writer;
@@ -12,6 +12,8 @@ use super::Writer;
 /// times, so their notes and images get new numbers. This limit on the tables
 /// around such a table bounds the time.
 const MAX_REPEATS: usize = 4;
+
+const MAX_WIDTH_IN_LINES: f64 = 1e6;
 
 struct Slot {
     doc: Doc,
@@ -50,7 +52,10 @@ impl Writer<'_> {
     }
 
     fn any_table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
-        let limit = self.context.limits.max_nesting_depth;
+        let limit = self.max_depth();
+        if !super::nesting::nests_within(&table.caption.long, limit) {
+            return Err(super::too_deep());
+        }
         let text = blocks_to_inlines(&table.caption.long, limit).ok_or_else(super::too_deep)?;
         let mut caption = self.inlines(&text, depth)?;
         if self.options.list_tables {
@@ -122,7 +127,7 @@ impl Writer<'_> {
             None => self.layout(table, depth, declared)?,
         };
         let unwrapped = self.options.wrap_text == WrapOption::WrapNone;
-        Ok(layout.grid(&layout.grid_widths(columns, unwrapped)))
+        layout.grid(&layout.grid_widths(columns, unwrapped), self.context)
     }
 
     fn layout(&mut self, table: &Table, depth: usize, columns: usize) -> Result<Layout> {
@@ -208,8 +213,10 @@ fn is_empty_row(row: &Row, columns: usize) -> bool {
 
 fn fraction(column: &ColSpec) -> f64 {
     match column.width {
-        ColWidth::ColWidth(width) => width,
-        ColWidth::ColWidthDefault => 0.0,
+        ColWidth::ColWidth(width) if width.is_finite() && width > 0.0 => {
+            width.min(MAX_WIDTH_IN_LINES)
+        }
+        _ => 0.0,
     }
 }
 
@@ -332,13 +339,21 @@ impl Layout {
         fixed.iter().zip(least).map(|(a, b)| (*a).max(b)).collect()
     }
 
-    fn grid(&self, widths: &[usize]) -> Doc {
-        if self.rows.is_empty() {
-            return Doc::default();
-        }
+    fn grid(&self, widths: &[usize], context: &Context) -> Result<Doc> {
         let count = self.rows.len();
+        if widths.is_empty() || count == 0 {
+            return Ok(literal(vec!["|  |"; count].join("\n")));
+        }
+        let line = widths.iter().sum::<usize>() + 3 * widths.len() + 1;
+        let mut left = super::output_limit(context) / line;
+        let mut take_lines = |lines: usize| {
+            left = left.checked_sub(lines).ok_or_else(super::too_long)?;
+            Ok::<_, crate::BoxError>(())
+        };
+        take_lines(2 * count + 1)?;
         let mut lines = Vec::new();
         for (index, row) in self.rows.iter().enumerate() {
+            context.check_deadline()?;
             lines.push(self.grid_rule(index, widths));
             let cells = row.iter().map(|cell| {
                 let width = widths.at(cell.start..cell.end).iter().sum::<usize>()
@@ -351,6 +366,7 @@ impl Layout {
                 .map(|(_, lines)| lines.len())
                 .max()
                 .unwrap_or(1);
+            take_lines(height.saturating_sub(1))?;
             for line in 0..height {
                 let mut out = "|".to_owned();
                 for (width, lines) in &cells {
@@ -363,7 +379,7 @@ impl Layout {
             }
         }
         lines.push(self.grid_rule(count, widths));
-        literal(lines.join("\n"))
+        Ok(literal(lines.join("\n")))
     }
 
     fn grid_rule(&self, index: usize, widths: &[usize]) -> String {

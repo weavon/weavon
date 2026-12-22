@@ -4,7 +4,7 @@ use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, MetaValue, Pandoc};
-use weavon_core::shared::meta_context::meta_to_context;
+use weavon_core::shared::meta_context::{check_variable_depth, meta_to_context};
 use weavon_layout::{Doc, chomp, literal, split_edges};
 use weavon_templates::Val;
 
@@ -23,6 +23,7 @@ impl Writer<'_> {
     pub(super) fn standalone(&mut self, doc: &Pandoc, titleblock: Doc) -> Result<String> {
         let options = self.options;
         let max_depth = self.context.limits.max_nesting_depth.min(128);
+        check_variable_depth(&options.variables, max_depth)?;
         let shared = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
             &doc.meta,
@@ -49,6 +50,9 @@ impl Writer<'_> {
             return Ok(String::new());
         };
         fields.0.remove("body");
+        if !super::nesting::nests_within(&doc.blocks, max_depth) {
+            return Err(super::too_deep());
+        }
         if !has_raw_tex(&doc.blocks) && !self.notes.iter().any(|note| has_raw_tex(&note.blocks)) {
             if self.raw_tex {
                 fields.insert("rawtex", Val::Bool(true));

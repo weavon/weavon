@@ -6,19 +6,41 @@ mod tables;
 mod uri;
 
 use crate::CrateResult as Result;
+use weavon_ast::align::{NoteBodies, key};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{Context, Error, WrapOption, WriterOptions};
 use weavon_layout::{Parts, Stream, literal, nest, vcat, vsep};
+
+/// Pandoc ends a link or an image at each link in its label, then writes the
+/// address again. This limit bounds the text of all these copies.
+const MAX_REPEATED_BYTES: usize = 16 << 20;
+
+const LABEL_BUCKETS: usize = 4_096;
 
 struct Writer<'a> {
     options: &'a WriterOptions,
     context: &'a mut Context,
     notes: Vec<Note>,
     links: Vec<(Vec<Inline>, Target)>,
+    link_labels: LabelBuckets,
     images: Vec<Image>,
+    image_labels: LabelBuckets,
     image_number: usize,
     raw_tex: bool,
     table_level: usize,
+    repeats: usize,
+}
+
+#[derive(Default)]
+struct LabelBuckets(Vec<Vec<usize>>);
+
+impl LabelBuckets {
+    fn indices(&mut self, label: &[Inline]) -> &mut Vec<usize> {
+        self.0.resize(LABEL_BUCKETS, Vec::new());
+        let bucket = key(label, NoteBodies::Mark) as usize % LABEL_BUCKETS;
+        self.0.at_mut(bucket)
+    }
 }
 
 #[derive(Default)]
@@ -42,9 +64,24 @@ fn too_deep() -> crate::BoxError {
     )))
 }
 
+fn too_long() -> crate::BoxError {
+    crate::BoxError::from(Error::App(weavon_core::shared::text_from(
+        "The reStructuredText document exceeds the output limit.",
+    )))
+}
+
+fn output_limit(context: &Context) -> usize {
+    usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)
+}
+
 impl Writer<'_> {
-    fn check_depth(&self, depth: usize) -> Result<()> {
-        if depth >= self.context.limits.max_nesting_depth.min(128) {
+    fn max_depth(&self) -> usize {
+        self.context.limits.max_nesting_depth.min(128)
+    }
+
+    fn check_limits(&self, depth: usize) -> Result<()> {
+        self.context.check_deadline()?;
+        if depth >= self.max_depth() {
             return Err(too_deep());
         }
         Ok(())
@@ -88,22 +125,28 @@ impl Writer<'_> {
 }
 
 pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
+    let limit = output_limit(context);
     let mut writer = Writer {
         options,
         context,
         notes: Vec::new(),
         links: Vec::new(),
+        link_labels: LabelBuckets::default(),
         images: Vec::new(),
+        image_labels: LabelBuckets::default(),
         image_number: 0,
         raw_tex: false,
         table_level: 0,
+        repeats: MAX_REPEATED_BYTES.min(limit),
     };
     // The notes of the title are the first notes, also without a template.
     let titleblock = writer.titleblock(doc)?;
     if options.template.is_some() {
         return writer.standalone(doc, titleblock).map(Text::from);
     }
-    let mut out = Stream::new(writer.width());
+    let mut out = Stream::limited(writer.width(), limit).with_stop(writer.context.layout_stop());
     writer.document(&doc.blocks, false, &mut out)?;
-    Ok(weavon_core::shared::text_owned(out.finish()))
+    let text = out.finish_limited();
+    writer.context.check_deadline()?;
+    (text.map(weavon_core::shared::text_owned)).ok_or_else(too_long)
 }

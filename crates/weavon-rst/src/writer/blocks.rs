@@ -42,7 +42,7 @@ impl Writer<'_> {
         compact_headings: bool,
         out: &mut dyn Parts,
     ) -> Result<()> {
-        self.check_depth(depth)?;
+        self.check_limits(depth)?;
         let mut indented = false;
         let mut section_levels = Vec::new();
         for block in blocks {

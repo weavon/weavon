@@ -1,6 +1,7 @@
 mod code;
 mod date;
 mod emphasis;
+mod limits;
 mod links;
 mod roles;
 mod separators;
