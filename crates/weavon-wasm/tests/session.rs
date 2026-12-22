@@ -6,17 +6,19 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use weavon_core::{CancelToken, ProgressEvent};
+use weavon_core::{CancelToken, CompatMode, ProgressEvent};
 use weavon_wasm::api::{
     CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, Operation,
     WasmOutput, run,
 };
-use weavon_wasm::session::Session;
+use weavon_wasm::session::{FetchedBody, Session};
+use weavon_wasm_filter::PluginLimits;
 
 fn convert(request: &Value, session: Session) -> WasmOutput {
     run(Operation::Convert, request.to_string().as_bytes(), session)
@@ -55,6 +57,20 @@ fn a_file_larger_than_the_limit_is_an_error() {
     session.hooks.read_file = Some(Box::new(|_, _| Ok(b"12345".to_vec())));
     let request = json!({ "input": "!include a.md", "to": "html", "enable_include": true });
     assert_eq!(convert(&request, session).code, CODE_CONVERT);
+}
+
+#[test]
+fn a_fetch_callback_does_not_change_the_sandbox() {
+    let settings = |fetch: bool| {
+        let mut session = Session::library(256);
+        if fetch {
+            session.hooks.fetch = Some(Box::new(|_| Ok(FetchedBody::default())));
+        }
+        let context = session.context(CompatMode::Native, None, BTreeMap::new());
+        (context.is_sandboxed(), PluginLimits::for_context(&context))
+    };
+    assert!(settings(false).0);
+    assert_eq!(settings(true), settings(false));
 }
 
 #[test]

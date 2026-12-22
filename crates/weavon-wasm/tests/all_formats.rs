@@ -7,11 +7,13 @@
 )]
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use weavon_wasm::api::{Operation, WasmOutput, formats, run};
-use weavon_wasm::session::Session;
+use weavon_wasm::session::{FetchedBody, Session};
 
 fn convert(input: &[u8], from: &str, to: &str) -> WasmOutput {
     let mut session = Session::wasm();
@@ -91,4 +93,38 @@ fn the_source_date_epoch_gives_the_latex_trailer_identifier() {
         text.contains("<dc05382add96eed532988d1ea93f056d>"),
         "{text}"
     );
+}
+
+#[test]
+fn a_fetch_callback_does_not_give_the_files_to_an_include() {
+    let includes = [
+        ("org", "#+INCLUDE: \"note.txt\"\n"),
+        ("rst", ".. include:: note.txt\n"),
+        ("asciidoc", "include::note.txt[]\n"),
+        ("typst", "#read(\"note.txt\")\n"),
+    ];
+    for (from, input) in includes {
+        let read = |fetch: bool| {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let paths = Arc::clone(&asked);
+            let mut session = Session::library(100);
+            let files = [("input", input), ("files/note.txt", "harbour")];
+            for (name, text) in files {
+                session.parts.insert(name.to_owned(), text.into());
+            }
+            session.hooks.read_file = Some(Box::new(move |path, _| {
+                paths.lock().unwrap().push(path.to_owned());
+                Err(io::ErrorKind::NotFound.into())
+            }));
+            if fetch {
+                session.hooks.fetch = Some(Box::new(|_| Ok(FetchedBody::default())));
+            }
+            let request = json!({ "from": from, "to": "html" }).to_string();
+            let output = run(Operation::Convert, request.as_bytes(), session);
+            assert!(!text_of(&output).contains("harbour"), "{from} read a file");
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            (output, asked)
+        };
+        assert_eq!(read(true), read(false), "{from}");
+    }
 }
