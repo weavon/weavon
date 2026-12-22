@@ -14,6 +14,9 @@
 //!   Each box, list and page counts for [`Limits::live_bytes`].
 //! - Files and font metrics (TFM) come from the [`Host`](weavon_core::Host)
 //!   only. The files that a program writes stay in memory.
+//! - [`Engine::save_format`] keeps the state after a program such as
+//!   `latex.ltx`, and [`Engine::load_format`] continues from this state. A
+//!   load checks the version, the digest and each value of the format.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -59,6 +62,7 @@ mod expand;
 mod expr;
 mod files;
 mod fonts;
+mod format;
 mod formula;
 mod hyphen;
 mod list;
@@ -76,6 +80,7 @@ mod scan;
 mod ship;
 mod show;
 mod store;
+mod stored;
 #[cfg(test)]
 mod termination;
 mod text;
@@ -87,6 +92,7 @@ pub use budget::Limits;
 pub use engine::{Config, Engine};
 pub use error::{Diagnostic, Halt, Limit, Problem};
 pub use fonts::FontInfo;
+pub use format::FormatError;
 pub use list::Mode;
 pub use mouth::Encoding;
 pub use pack::{BadBox, BoxFault};

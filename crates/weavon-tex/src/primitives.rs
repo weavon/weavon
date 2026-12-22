@@ -12,7 +12,7 @@ macro_rules! family {
 
         impl $family {
             const NAMES: &'static str = concat!($($name, "\n",)*);
-            const ALL: &'static [$family] = &[$($family::$variant,)*];
+            pub(crate) const ALL: &'static [$family] = &[$($family::$variant,)*];
 
             /// The name of the primitive, with no escape character.
             pub(crate) fn name(self) -> &'static str {
@@ -548,6 +548,30 @@ macro_rules! primitives {
         impl Primitive {
             pub(crate) fn name(self) -> &'static str {
                 match self { $(Primitive::$family(code) => code.name(),)* }
+            }
+
+            /// The number of the primitive in a format.
+            pub(crate) fn number(self) -> u16 {
+                let mut before = 0;
+                $(
+                    if let Primitive::$family(code) = self {
+                        return before + code as u16;
+                    }
+                    before += $family::ALL.len() as u16;
+                )*
+                before
+            }
+
+            pub(crate) fn from_number(number: u16) -> Option<Primitive> {
+                let mut rest = usize::from(number);
+                $(
+                    if let Some(code) = $family::ALL.get(rest) {
+                        return Some(Primitive::$family(*code));
+                    }
+                    rest -= $family::ALL.len();
+                )*
+                let _ = rest;
+                None
             }
 
             pub(crate) fn try_each<E>(

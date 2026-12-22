@@ -1,0 +1,325 @@
+//! The file of a format: the state of an engine after a program such as
+//! `latex.ltx`.
+//!
+//! A file has a magic number, a digest of the version, a digest of the
+//! contents, and the contents. [`Stored`] writes and reads each value of the
+//! contents, and [`Reader`] knows all that a value can refer to. So a value
+//! that the engine cannot use is an error of the load.
+
+#![allow(
+    unexpected_cfgs,
+    reason = "the Kani verifier sets the configuration `kani`"
+)]
+
+use weavon_core::Host;
+use weavon_core::shared::{sha256, sha256_parts};
+
+use crate::budget::{Meter, MeteredVec};
+use crate::engine::{Config, Engine};
+use crate::error::{Halt, Limit};
+use crate::fonts::Font;
+use crate::mouth::Encoding;
+use crate::primitives::{PageInt, Primitive};
+
+const MAGIC: [u8; 8] = *b"WVTEXFMT";
+
+/// A change of the contents that the names of the primitives do not show
+/// needs a new number.
+const REVISION: u8 = 1;
+
+const DIGEST: usize = 32;
+const HEADER: usize = MAGIC.len() + 2 * DIGEST;
+
+/// The reason why the engine cannot save or load a format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatError {
+    /// The run did not end, or it ended in a group.
+    NotComplete,
+    /// The data are not a format of this version of the engine.
+    WrongVersion,
+    /// The contents are not the contents that the engine saved.
+    Damaged,
+    /// The format does not fit in the limits.
+    Halt(Halt),
+}
+
+impl From<Halt> for FormatError {
+    fn from(halt: Halt) -> Self {
+        FormatError::Halt(halt)
+    }
+}
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FormatError::NotComplete => f.write_str("the TeX run did not end outside each group"),
+            FormatError::WrongVersion => {
+                f.write_str("the data are not a TeX format of this version")
+            }
+            FormatError::Damaged => f.write_str("the TeX format is damaged"),
+            FormatError::Halt(halt) => halt.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+pub(crate) type Formatted<T> = Result<T, FormatError>;
+
+/// Returns [`FormatError::Damaged`] for a value that the engine did not save.
+pub(crate) fn require(correct: bool) -> Formatted<()> {
+    if correct {
+        Ok(())
+    } else {
+        Err(FormatError::Damaged)
+    }
+}
+
+/// A value of a format.
+pub(crate) trait Stored: Sized {
+    fn save(&self, out: &mut Writer) -> Formatted<()>;
+
+    fn load(input: &mut Reader<'_>) -> Formatted<Self>;
+}
+
+/// The digest of all that gives the numbers in a format their meaning.
+fn version() -> [u8; DIGEST] {
+    let mut names = String::from(env!("CARGO_PKG_VERSION"));
+    let _ = Primitive::try_each(|name, _| {
+        names.push('\n');
+        names.push_str(name);
+        Ok::<(), Halt>(())
+    });
+    sha256_parts(&[&[REVISION], names.as_bytes()])
+}
+
+/// Returns the contents of a file of this version.
+fn unseal(file: &[u8]) -> Formatted<&[u8]> {
+    let rest = file.strip_prefix(&MAGIC).ok_or(FormatError::WrongVersion)?;
+    let (found, rest) = rest
+        .split_first_chunk::<DIGEST>()
+        .ok_or(FormatError::Damaged)?;
+    if *found != version() {
+        return Err(FormatError::WrongVersion);
+    }
+    let (digest, contents) = rest
+        .split_first_chunk::<DIGEST>()
+        .ok_or(FormatError::Damaged)?;
+    require(*digest == sha256(contents))?;
+    Ok(contents)
+}
+
+/// A file that the engine writes. All numbers are little-endian.
+#[derive(Debug)]
+pub(crate) struct Writer(MeteredVec<u8>);
+
+impl Writer {
+    fn new(meter: &Meter) -> Formatted<Self> {
+        let mut out = Writer(MeteredVec::new(meter));
+        out.raw(&MAGIC)?;
+        out.raw(&version())?;
+        out.raw(&[0; DIGEST])?;
+        Ok(out)
+    }
+
+    fn seal(self) -> Vec<u8> {
+        let mut file = self.0.into_vec();
+        let digest = sha256(&file[HEADER..]);
+        file[HEADER - DIGEST..HEADER].copy_from_slice(&digest);
+        file
+    }
+
+    pub(crate) fn raw(&mut self, bytes: &[u8]) -> Formatted<()> {
+        Ok(self.0.extend_from_slice(bytes)?)
+    }
+
+    /// Writes the number of the next items.
+    pub(crate) fn count(&mut self, count: usize) -> Formatted<()> {
+        match u32::try_from(count) {
+            Ok(count) => count.save(self),
+            Err(_) => Err(FormatError::Halt(Halt::Limit(Limit::LiveBytes))),
+        }
+    }
+
+    pub(crate) fn text(&mut self, bytes: &[u8]) -> Formatted<()> {
+        self.count(bytes.len())?;
+        self.raw(bytes)
+    }
+}
+
+/// The contents that the load did not read yet.
+#[derive(Debug)]
+pub(crate) struct Reader<'a> {
+    rest: &'a [u8],
+    pub(crate) meter: Meter,
+    /// The number of names that a token can have.
+    pub(crate) names: usize,
+    /// The number of fonts that a character can have.
+    pub(crate) fonts: usize,
+    /// The number of lists that the next list can have in each other.
+    pub(crate) levels: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(contents: &'a [u8], meter: &Meter, levels: usize) -> Self {
+        Reader {
+            rest: contents,
+            meter: meter.clone(),
+            names: 0,
+            fonts: 0,
+            levels,
+        }
+    }
+
+    pub(crate) fn raw(&mut self, count: usize) -> Formatted<&'a [u8]> {
+        let parts = self.rest.split_at_checked(count);
+        let (bytes, rest) = parts.ok_or(FormatError::Damaged)?;
+        self.rest = rest;
+        Ok(bytes)
+    }
+
+    pub(crate) fn array<const N: usize>(&mut self) -> Formatted<[u8; N]> {
+        let parts = self.rest.split_first_chunk();
+        let (bytes, rest) = parts.ok_or(FormatError::Damaged)?;
+        self.rest = rest;
+        Ok(*bytes)
+    }
+
+    /// Reads the number of the next items. Each item has one byte or more, so
+    /// the number cannot be larger than the number of bytes that come.
+    pub(crate) fn count(&mut self) -> Formatted<usize> {
+        let count = u32::load(self)? as usize;
+        require(count <= self.rest.len())?;
+        Ok(count)
+    }
+
+    pub(crate) fn text(&mut self) -> Formatted<&'a [u8]> {
+        let count = self.count()?;
+        self.raw(count)
+    }
+
+    fn finish(self) -> Formatted<()> {
+        require(self.rest.is_empty())
+    }
+}
+
+/// One step of the budget pays for one word of a format.
+const BYTES_PER_STEP: usize = size_of::<u32>();
+
+impl<'h> Engine<'h> {
+    /// Saves the macros, the registers, the parameters, the fonts and the
+    /// hyphenation of an engine after a run.
+    /// [`load_format`](Engine::load_format) continues from this state.
+    ///
+    /// The result depends only on the input of the run and on this version of
+    /// the crate. It does not have the pages, the messages, the written files
+    /// and the date of the run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FormatError::NotComplete`] when the run did not end or when
+    /// a group is open, and [`FormatError::Halt`] when the format does not fit
+    /// in the limits.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use weavon_core::PureHost;
+    /// use weavon_tex::{Config, Engine};
+    ///
+    /// let mut host = PureHost::default();
+    /// let mut engine = Engine::new(&mut host, Config::default())?;
+    /// engine.push_text("format", r"\catcode`\{=1 \catcode`\}=2 \def\name{TeX}\dump")?;
+    /// engine.run_text()?;
+    /// let format = engine.save_format()?;
+    ///
+    /// let mut host = PureHost::default();
+    /// let mut engine = Engine::load_format(&mut host, Config::default(), &format)?;
+    /// engine.push_text("document", r"\name")?;
+    /// assert_eq!(engine.run_text()?, "TeX");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn save_format(&mut self) -> Result<Vec<u8>, FormatError> {
+        if !self.ended || !self.groups.is_empty() || !self.nest.is_empty() {
+            return Err(FormatError::NotComplete);
+        }
+        let mut out = Writer::new(&self.meter)?;
+        self.config.encoding.save(&mut out)?;
+        self.names.save(&mut out)?;
+        out.count(self.fonts.len())?;
+        for font in &*self.fonts {
+            font.save(&mut out)?;
+        }
+        self.meanings.save(&mut out)?;
+        self.vars.save(&mut out)?;
+        self.shapes.save(&mut out)?;
+        self.page_ints[PageInt::InteractionMode as usize].save(&mut out)?;
+        self.hyphenation.save(&mut out)?;
+        let file = out.seal();
+        self.charge(file.len() / BYTES_PER_STEP)?;
+        Ok(file)
+    }
+
+    /// Makes an engine with the state that
+    /// [`save_format`](Engine::save_format) saved. The format sets
+    /// [`Config::encoding`], and `host` gives the date.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the data are not a format that this version of
+    /// the crate saved, or when the state does not fit in the limits.
+    pub fn load_format(
+        host: &'h mut dyn Host,
+        config: Config,
+        file: &[u8],
+    ) -> Result<Self, FormatError> {
+        let contents = unseal(file)?;
+        let mut engine = Engine::new(host, config)?;
+        engine.charge(contents.len() / BYTES_PER_STEP)?;
+        let levels = engine.config.limits.box_nesting;
+        let mut input = Reader::new(contents, &engine.meter, levels);
+        engine.config.encoding = Encoding::load(&mut input)?;
+        input.names = engine.names.load(&mut input)?;
+        input.fonts = input.count()?;
+        engine.fonts.truncate(0);
+        for number in 0..input.fonts {
+            engine.fonts.push(Font::load(&mut input, number)?)?;
+        }
+        require(!engine.fonts.is_empty())?;
+        engine.meanings.load(&mut input, |_, _, _| true)?;
+        engine.vars.load(&mut input)?;
+        engine.shapes.load(&mut input, |_, _, _| true)?;
+        let mode = i32::load(&mut input)?;
+        require((0..=3).contains(&mode))?;
+        engine.page_ints[PageInt::InteractionMode as usize] = mode;
+        engine.hyphenation.load(&mut input)?;
+        input.finish()?;
+        engine.set_clock()?;
+        Ok(engine)
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn a_count_is_never_larger_than_the_rest() {
+        let bytes: [u8; 8] = kani::any();
+        let len = kani::any();
+        kani::assume(len <= bytes.len());
+        let meter = Meter::new(0, Limit::LiveBytes);
+        let mut input = Reader::new(&bytes[..len], &meter, 0);
+        match input.count() {
+            Ok(count) => {
+                assert!(len >= 4 && count <= len - 4);
+                assert!(input.raw(count).is_ok_and(|items| items.len() == count));
+                assert!(input.rest.len() == len - 4 - count);
+            }
+            Err(error) => {
+                assert!(error == FormatError::Damaged);
+            }
+        }
+    }
+}

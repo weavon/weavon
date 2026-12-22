@@ -55,7 +55,9 @@ impl Engine<'_> {
             self.break_paragraph(true)?;
             self.last_line_size()?
         };
-        let (width, indent) = self.line_shape().line(self.list.prev_graf.wrapping_add(2));
+        let (width, indent) = self
+            .line_shape()
+            .line(self.list.prev_graf.saturating_add(2));
         self.begin_formula(Mode::DisplayMath, GroupData::None)?;
         for (param, size) in [
             (DimenParam::PreDisplaySize, size),
@@ -306,7 +308,7 @@ impl Engine<'_> {
     /// Ends the group of a display and starts the rest of the paragraph.
     fn resume_paragraph(&mut self) -> Run<()> {
         self.leave_group()?;
-        let lines = self.list.prev_graf.wrapping_add(3);
+        let lines = self.list.prev_graf.saturating_add(3);
         self.list.prev_graf = lines;
         self.push_level(Mode::Horizontal)?;
         self.set_first_language();

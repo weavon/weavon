@@ -1,5 +1,6 @@
 use crate::budget::{Meter, MeteredVec};
 use crate::error::Halt;
+use crate::format::{Formatted, Reader, Stored, Writer, require};
 use crate::node::BoxRef;
 use crate::primitives::{CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
 use crate::scaled::{Glue, Scaled};
@@ -116,6 +117,55 @@ impl<T: Clone> Store<T> {
         ))
     }
 
+    /// Writes the pages of each table, as they are outside each group.
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()>
+    where
+        T: Stored,
+    {
+        for pages in &self.tables {
+            out.count(pages.len())?;
+            for page in &**pages {
+                page.is_some().save(out)?;
+                for slot in page.iter().flatten() {
+                    slot.value.save(out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces all values by those of a format. `is_correct` checks a value
+    /// of a table.
+    pub(crate) fn load(
+        &mut self,
+        input: &mut Reader<'_>,
+        is_correct: impl Fn(usize, &T, &Reader<'_>) -> bool,
+    ) -> Formatted<()>
+    where
+        T: Stored,
+    {
+        for (table, pages) in self.tables.iter_mut().enumerate() {
+            for _ in pages.drain(..).flatten() {
+                self.meters.bytes.release(PAGE * size_of::<Slot<T>>());
+            }
+            for _ in 0..input.count()? {
+                if !bool::load(input)? {
+                    pages.push(None)?;
+                    continue;
+                }
+                self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;
+                let mut page = Vec::with_capacity(PAGE);
+                for _ in 0..PAGE {
+                    let value = T::load(input)?;
+                    require(is_correct(table, &value, input))?;
+                    page.push(Slot { value, level: 0 });
+                }
+                pages.push(Some(page.into()))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn enter(&mut self) {
         self.marks.push(self.saved.len());
     }
@@ -202,6 +252,12 @@ pub(crate) enum Kind {
 }
 
 impl Var {
+    pub(crate) fn index(self) -> u32 {
+        match self {
+            Var::Scalar(_, index) | Var::Glue(_, index) | Var::Toks(_, index) => index,
+        }
+    }
+
     pub(crate) fn kind(self) -> Kind {
         match self {
             Var::Scalar(table, _) if table.is_dimen() => Kind::Dimen,
@@ -376,6 +432,31 @@ impl Vars {
             return Ok(None);
         }
         self.boxes.replace(0, register as usize, value)
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        self.scalars.save(out)?;
+        self.glues.save(out)?;
+        self.lists.save(out)?;
+        self.boxes.save(out)
+    }
+
+    pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<()> {
+        const MATH_FONT: usize = Scalars::MathFont as usize;
+        const CURRENT_FONT: usize = Scalars::CurrentFont as usize;
+        self.scalars
+            .load(input, |table, value, input| match table {
+                MATH_FONT | CURRENT_FONT => {
+                    usize::try_from(*value).is_ok_and(|font| font < input.fonts)
+                }
+                _ => CodeTable::ALL
+                    .iter()
+                    .find(|code| Scalars::from(**code) as usize == table)
+                    .is_none_or(|code| code.range().contains(value)),
+            })?;
+        self.glues.load(input, |_, _, _| true)?;
+        self.lists.load(input, |_, _, _| true)?;
+        self.boxes.load(input, |_, _, _| true)
     }
 
     pub(crate) fn enter(&mut self) {

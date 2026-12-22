@@ -13,7 +13,7 @@ use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Name, Prefixes, Shared, Token};
 
 impl CodeTable {
-    fn range(self) -> std::ops::RangeInclusive<i32> {
+    pub(crate) fn range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             CodeTable::Cat => 0..=15,
             CodeTable::Lower | CodeTable::Upper => 0..=char::MAX as i32,

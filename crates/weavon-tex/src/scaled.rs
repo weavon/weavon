@@ -400,6 +400,15 @@ mod proofs {
     }
 
     #[kani::proof]
+    fn each_badness_is_in_its_range() {
+        let excess: i32 = kani::any();
+        kani::assume(excess >= 0);
+        let badness = badness(Scaled(excess), Scaled(kani::any()));
+        assert!((0..=INFINITELY_BAD).contains(&badness));
+        assert!(excess != 0 || badness == 0);
+    }
+
+    #[kani::proof]
     fn each_glue_has_a_negative() {
         let width: i32 = kani::any();
         let glue = Glue::rigid(width).negated();

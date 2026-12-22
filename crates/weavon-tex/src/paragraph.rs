@@ -305,7 +305,7 @@ impl Engine<'_> {
         }
         let broken = broken.unwrap_or(Broken {
             breaks: vec![None],
-            last_line: self.list.prev_graf + 1,
+            last_line: self.first_line_number(),
             fill: None,
         });
         self.build_lines(nodes, &breaker.shape, broken, first_line, before_display)
@@ -357,6 +357,12 @@ impl Engine<'_> {
         }
     }
 
+    /// The number of the first line of the paragraph. The numbers of its other
+    /// lines stay in the range of an integer.
+    fn first_line_number(&self) -> i32 {
+        self.list.prev_graf.min(i32::MAX / 2) + 1
+    }
+
     /// The width of a node that can be a part of a discretionary.
     pub(crate) fn width_of(&self, node: &Node) -> Scaled {
         match node {
@@ -386,7 +392,7 @@ impl Engine<'_> {
         breaker.active.push(Active {
             fit: Fit::Decent,
             hyphenated: false,
-            line: self.list.prev_graf + 1,
+            line: self.first_line_number(),
             demerits: 0,
             at: None,
             start: sums.since(breaker.background),
@@ -698,7 +704,7 @@ impl Engine<'_> {
         self.charge(nodes.len())?;
         self.pack_line = Some(first_line);
         let penalties = self.line_penalties(before_display);
-        let first = self.list.prev_graf + 1;
+        let first = self.first_line_number();
         let count = broken.last_line;
         let left = self.vars.glue(GlueParam::LeftSkip);
         let right = Node::param(self.vars.glue(GlueParam::RightSkip), GlueParam::RightSkip);

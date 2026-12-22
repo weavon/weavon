@@ -193,6 +193,20 @@ impl<T> MeteredVec<T> {
         Ok(())
     }
 
+    pub(crate) fn extend_from_slice(&mut self, items: &[T]) -> Result<(), Halt>
+    where
+        T: Copy,
+    {
+        self.reserve(self.items.len().saturating_add(items.len()))?;
+        self.items.extend_from_slice(items);
+        Ok(())
+    }
+
+    /// Gives the items to a caller that does not count its memory.
+    pub(crate) fn into_vec(self) -> Vec<T> {
+        self.items
+    }
+
     pub(crate) fn pop(&mut self) -> Option<T> {
         self.items.pop()
     }
@@ -374,7 +388,10 @@ mod proofs {
         let meter = Meter::new(limit, Limit::LiveBytes);
         let mut items = MeteredVec::new(&meter);
         for _ in 0..3 {
-            let added = items.push(0_u32);
+            let added = match kani::any() {
+                true => items.push(0_u32),
+                false => items.extend_from_slice(&[0; 2]),
+            };
             assert!(meter.used() == items.items.capacity() * size_of::<u32>());
             assert!(meter.used() <= limit);
             if added.is_err() {

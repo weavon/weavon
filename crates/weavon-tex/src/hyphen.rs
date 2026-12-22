@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::{Halt, Problem};
+use crate::format::{Formatted, Reader, Stored, Writer, require};
 use crate::node::{Discretionary, Glyph, KernKind, Language, MathEdge, Node, Nodes, Whatsit};
 use crate::primitives::{Command, IntParam, Primitive};
 use crate::store::Scalars;
@@ -107,6 +108,50 @@ impl Hyphenation {
             meter.keep(word.len() + EXCEPTION_OVERHEAD)?;
         }
         self.exceptions.insert(word, hyphens);
+        Ok(())
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        out.count(self.patterns.len())?;
+        self.patterns.iter().try_for_each(|node| node.save(out))?;
+        out.count(self.exceptions.len())?;
+        for (word, hyphens) in &self.exceptions {
+            out.text(word)?;
+            hyphens.save(out)?;
+        }
+        out.count(self.codes.len())?;
+        for (language, codes) in &self.codes {
+            language.save(out)?;
+            codes.save(out)?;
+        }
+        Ok(())
+    }
+
+    /// Reads the patterns and the exceptions of a format. As in TeX, no
+    /// `\patterns` can come after a format.
+    pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<()> {
+        self.is_used = true;
+        let count = input.count()?;
+        for number in 0..count {
+            let node = PatternNode::load(input)?;
+            // The links lead away from the root, so each search ends.
+            let (sibling, child) = (node.sibling as usize, node.child as usize);
+            require(sibling < number.max(1))?;
+            require(child == 0 || (number + 1..count).contains(&child))?;
+            self.patterns.push(node)?;
+        }
+        for _ in 0..input.count()? {
+            let word = input.text()?.to_vec();
+            require(!self.exceptions.contains_key(&word))?;
+            let hyphens = Shared::load(input)?;
+            let meter = input.meter.clone();
+            self.add_exception(word, hyphens, &meter)?;
+        }
+        for _ in 0..input.count()? {
+            let language = u8::load(input)?;
+            let codes = Shared::load(input)?;
+            require(self.codes.insert(language, codes).is_none())?;
+        }
         Ok(())
     }
 }

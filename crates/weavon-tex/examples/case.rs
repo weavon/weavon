@@ -4,13 +4,14 @@
 //! cargo run -p weavon-tex --example case -- FOLDER NAME
 //! ```
 //!
-//! The result has the form that `tools/oracle.py` records from `etex`.
+//! The result has the form that `tools/oracle.py` records from `etex`. When the
+//! folder has a file `NAME.ini`, a format of this file comes first.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, Halt, Item, Page};
+use weavon_tex::{Config, Encoding, Engine, FormatError, Item, Page};
 
 struct FolderHost(PathBuf);
 
@@ -84,18 +85,33 @@ fn said_text(message: &str) -> String {
         .fold(String::new(), |text, line| text + line + "\n")
 }
 
-pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, Halt> {
-    let text = std::fs::read(folder.join(format!("{name}.tex"))).unwrap_or_default();
-    let mut host = FolderHost(folder.to_owned());
-    let config = Config {
+fn config() -> Config {
+    Config {
         encoding: Encoding::Bytes,
         ..Config::default()
+    }
+}
+
+pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, FormatError> {
+    let mut host = FolderHost(folder.to_owned());
+    let mut engine = Engine::new(&mut host, config())?;
+    let Ok(text) = std::fs::read(folder.join(format!("{name}.ini"))) else {
+        return run(&mut engine, folder, name);
     };
-    let mut engine = Engine::new(&mut host, config)?;
+    engine.start_job(name, &text)?;
+    engine.run_text()?;
+    let format = engine.save_format()?;
+    let mut host = FolderHost(folder.to_owned());
+    let mut engine = Engine::load_format(&mut host, config(), &format)?;
+    run(&mut engine, folder, name)
+}
+
+fn run(engine: &mut Engine, folder: &Path, name: &str) -> Result<String, FormatError> {
+    let text = std::fs::read(folder.join(format!("{name}.tex"))).unwrap_or_default();
     engine.start_job(name, &text)?;
     let mut pages = String::new();
     while let Some(page) = engine.next_page()? {
-        pages.push_str(&page_text(&engine, &page));
+        pages.push_str(&page_text(engine, &page));
     }
     let problems = engine.diagnostics().len();
     engine.finish()?;

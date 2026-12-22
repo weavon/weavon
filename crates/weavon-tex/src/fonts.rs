@@ -1,9 +1,11 @@
 use std::fmt::{self, Write};
+use std::rc::Rc;
 
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
 use crate::files::BYTES_PER_STEP;
+use crate::format::{FormatError, Formatted, Reader, Stored, Writer, require};
 use crate::node::Glyph;
 use crate::primitives::{Assign, IntParam, MathFont, Primitive};
 use crate::scaled::{Glue, Scaled, write_scaled};
@@ -51,6 +53,8 @@ pub(crate) struct Font {
     pub(crate) skew_char: i32,
     pub(crate) dimens: MeteredVec<Scaled>,
     pub(crate) metrics: Metrics,
+    /// The TFM file, for a format.
+    file: MeteredVec<u8>,
 }
 
 impl Font {
@@ -64,7 +68,43 @@ impl Font {
             skew_char: -1,
             dimens,
             metrics: Metrics::empty(meter),
+            file: MeteredVec::new(meter),
         })
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        out.text(self.name.as_bytes())?;
+        self.identifier.save(out)?;
+        self.hyphen_char.save(out)?;
+        self.skew_char.save(out)?;
+        out.text(&self.file)?;
+        self.metrics.size.save(out)?;
+        out.count(self.dimens.len())?;
+        self.dimens.iter().try_for_each(|size| size.save(out))
+    }
+
+    /// Reads the font with this number of a format.
+    pub(crate) fn load(input: &mut Reader<'_>, number: usize) -> Formatted<Font> {
+        let meter = input.meter.clone();
+        let name = Rc::<str>::load(input)?;
+        meter.keep(name.len())?;
+        let mut font = Font::null(&meter)?;
+        font.name = (*name).into();
+        font.identifier = Token::load(input)?;
+        require(font.identifier.as_name().is_some())?;
+        font.hyphen_char = i32::load(input)?;
+        font.skew_char = i32::load(input)?;
+        font.file.extend_from_slice(input.text()?)?;
+        let size = Scaled::load(input)?;
+        if number != NULL_FONT as usize {
+            let read = Metrics::read(&font.file, FontSize::At(size), &meter)?;
+            (font.metrics, _) = read.ok_or(FormatError::Damaged)?;
+        }
+        font.dimens.truncate(0);
+        for _ in 0..input.count()? {
+            font.dimens.push(Scaled::load(input)?)?;
+        }
+        Ok(font)
     }
 
     pub(crate) fn dimen(&self, parameter: usize) -> Scaled {
@@ -257,6 +297,8 @@ impl Engine<'_> {
             return Ok(NULL_FONT as usize);
         };
         self.meter.keep(file.len())?;
+        let mut content = MeteredVec::new(&self.meter);
+        content.extend_from_slice(&bytes)?;
         self.fonts.push(Font {
             name: file.into(),
             identifier: Token::name(Name::INACCESSIBLE),
@@ -264,6 +306,7 @@ impl Engine<'_> {
             skew_char: self.vars.int(IntParam::DefaultSkewChar),
             dimens,
             metrics,
+            file: content,
         })?;
         Ok(self.fonts.len() - 1)
     }

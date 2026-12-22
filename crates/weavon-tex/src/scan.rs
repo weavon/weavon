@@ -17,7 +17,7 @@ const MINUS: Token = Token::other('-');
 const EQUALS: Token = Token::other('=');
 
 /// The largest number of a register and of a mark class in e-TeX.
-const MAX_REGISTER: i32 = 32_767;
+pub(crate) const MAX_REGISTER: i32 = 32_767;
 
 pub(crate) const UNITS: [(&str, i64, i64); 9] = [
     ("in", 7227, 100),

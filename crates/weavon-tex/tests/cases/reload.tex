@@ -1,0 +1,16 @@
+\message{first}\S{\copy1}\S{\copy2}\S{\copy3}\S{\ifvoid4 \hbox{void}\fi\copy30001}
+\mean\pair\expandafter\say\expandafter{\meaning\far}\mean\safe\mean\frozen\mean\hash\mean\signs\mean~\mean\open\mean\sup\mean\blank\mean\none
+\expandafter\mean\csname odd name\endcsname
+\ifx\same\pair\say{same}\fi \say{\pair12\frozen~3~\signs xy!\hash4{}}
+\say{\the\toks1/\the\list/\the\skip3/\the\gap/\the\muskip4/\the\total/\the\dimen255/\number\star/\number\plus}
+\say{\the\lccode`\[ \the\uccode`\a \the\sfcode`\! \the\mathcode`\! \the\delcode`\! \the\catcode`\@}
+\say{\the\fontdimen3\it/\the\hyphenchar\it/\the\fontdimen9\big/\the\skewchar\sy/\fontname\big/\the\textfont2/\the\font}
+\say{\the\parshape/\the\parshapedimen4/\the\interlinepenalties2/\the\clubpenalties1/\the\mag}
+\say{\the\deadcycles/\the\pagetotal/\the\lastnodetype/\topmark}
+\font\again=wvtext scaled 2000 \mean\again
+\patterns{late}\parshape0 \clubpenalties0 \interlinepenalties0
+\S{\vbox{\hsize=15pt\hbadness=10000 \uchyph=1\pretolerance=-1 \tolerance=10000 \noindent\ abcd xyz table unbreakable. \language=7 qkq qqqq}}
+\S{\hbox{$a\plus\sqrt{b\over c}^2\left(\hat x\right)$}}
+\everypar={}Text of the page, with a footnote\insert9{\hbox{note}}.\par
+\output={\shipout\vbox{\box255 \copy2\box3 \firstmark}}\vfil\penalty-10000
+\end

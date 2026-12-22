@@ -17,8 +17,8 @@
 \doublehyphendemerits=10000 \finalhyphendemerits=5000 \adjdemerits=10000 \predisplaypenalty=10000
 \clubpenalty=150 \widowpenalty=151 \displaywidowpenalty=50 \brokenpenalty=100
 \sfcode`\.=3000 \sfcode`\,=1250 \sfcode`\;=1500
-\mathcode`\+="202B \mathcode`\==303D \mathcode`\-="2200 \mathcode`\*="2203 \mathcode`\(="4028 \mathcode`\)="5029
-\mathcode`\,="613B \mathcode`\<="313C \mathcode`\[="405B \mathcode`\]="505D
+\mathcode`\+=8235 \mathcode`\=="303D \mathcode`\-="2200 \mathcode`\*="2203 \mathcode`\(="4028 \mathcode`\)="5029
+\mathcode`\,=24891 \mathcode`\<="313C \mathcode`\[=16475 \mathcode`\]="505D
 \delcode`\(="028300 \delcode`\)="029308 \delcode`\[="05B310 \delcode`\]="05D310 \delcode`\|="26A310 \delcode`\.=0
 \def\sum{\mathchar"1350 }\def\int{\mathchar"1352 \nolimits}\def\sqrt{\radical"270318 }\def\frac#1#2{{#1\over#2}}
 \def\hat{\mathaccent"705E }\def\widehat{\mathaccent"0362 }\long\def\S#1{\setbox0=#1\showbox0 }

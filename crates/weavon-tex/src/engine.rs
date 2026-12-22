@@ -296,7 +296,7 @@ impl<'h> Engine<'h> {
         Ok(engine)
     }
 
-    fn set_clock(&mut self) -> Run<()> {
+    pub(crate) fn set_clock(&mut self) -> Run<()> {
         let ((year, month, day), second) = local_time(self.start);
         for (param, value) in [
             (IntParam::Time, (second / 60) as i32),

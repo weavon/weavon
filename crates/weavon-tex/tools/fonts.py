@@ -107,7 +107,7 @@ def text_font():
     font = Font("wvtext", [0.0, 0.33333, 0.16666, 0.11111, 0.43055, 1.00002, 0.11111], boundary=1)
     for code in range(33, 126):
         letter = chr(code)
-        width = 0.27778 + (code * 7 % 19) * 0.02778
+        width = 0.27778 + ((7 * code) % 19) * 0.02778
         height, depth, italic = 0.69444, 0.0, 0.0
         if letter in "acemnorsuvwxz":
             height = 0.43055
@@ -162,7 +162,7 @@ def symbol_font():
     ]
     font = Font("wvsymbol", parameters)
     for code in range(0, 128):
-        width = 0.3 + (code * 5 % 13) * 0.05
+        width = 0.3 + ((5 * code) % 13) * 0.05
         font.char(code, width, 0.58333, 0.08333, 0.05 if code % 9 == 4 else 0.0)
     for code in range(0x62, 0x70):
         font.char(code, 0.44445, 0.75, 0.25)

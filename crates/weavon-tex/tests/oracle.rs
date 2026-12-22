@@ -26,7 +26,7 @@ fn each_case_gives_the_output_of_etex() {
     for name in names {
         let recorded = folder.join(format!("{name}.out"));
         let expected = std::fs::read_to_string(&recorded).expect("each case has a result");
-        let found = case::result_of(&folder, &name).unwrap_or_else(|halt| format!("{halt}\n"));
+        let found = case::result_of(&folder, &name).unwrap_or_else(|error| format!("{error}\n"));
         let result = results.join(format!("{name}.out"));
         std::fs::write(&result, &found).expect("the target folder is writable");
         if found != expected {

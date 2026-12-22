@@ -1,8 +1,14 @@
+#![allow(
+    unexpected_cfgs,
+    reason = "the Kani verifier sets the configuration `kani`"
+)]
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::budget::{Lease, Meter};
 use crate::error::{Halt, Limit};
+use crate::format::{Formatted, Reader, Stored, Writer, require};
 
 /// A category code of the TeXbook, chapter 7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +71,21 @@ impl Cat {
     pub(crate) fn from_bits(code: u32) -> Cat {
         CATS[(code & 15) as usize]
     }
+
+    /// Returns `None` for a category that no character token has.
+    pub(crate) fn of_token(code: u8) -> Option<Cat> {
+        CATS.get(usize::from(code)).copied().filter(|cat| {
+            !matches!(
+                cat,
+                Cat::Escape
+                    | Cat::EndOfLine
+                    | Cat::Ignored
+                    | Cat::Active
+                    | Cat::Comment
+                    | Cat::Invalid
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,6 +138,21 @@ impl Token {
         Token(CONTROL | name.0)
     }
 
+    pub(crate) fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the token with these [`bits`](Token::bits), or `None` when no
+    /// token of a list has them. `names` is the number of names.
+    pub(crate) fn from_bits(bits: u32, names: usize) -> Option<Token> {
+        let token = Token(bits);
+        let same = match token.as_char() {
+            Some((ch, cat)) => Token::char(ch, Cat::of_token(cat as u8)?),
+            None => Token::name(token.as_name().filter(|name| name.index() < names)?),
+        };
+        (token == same).then_some(token)
+    }
+
     /// The token of a character of a string that TeX makes, for example for
     /// `\string`. A space has category 10, and each other character has 12.
     pub(crate) fn of_text(ch: char) -> Token {
@@ -159,7 +195,7 @@ impl Token {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Spelling {
     Control(Rc<str>),
     Active(char),
@@ -243,6 +279,31 @@ impl Names {
 
     pub(crate) fn spelling(&self, name: Name) -> &Spelling {
         &self.spellings[name.index()]
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        out.count(self.spellings.len())?;
+        self.spellings.iter().try_for_each(|name| name.save(out))
+    }
+
+    /// Adds the names of a format to the names of a new engine. Returns the
+    /// number of names.
+    pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<usize> {
+        let count = input.count()?;
+        for number in 0..count {
+            let spelling = Spelling::load(input)?;
+            if let Some(known) = self.spellings.get(number) {
+                require(*known == spelling)?;
+                continue;
+            }
+            let name = match spelling {
+                Spelling::Control(text) => self.intern(&text)?,
+                Spelling::Active(ch) => self.active(ch)?,
+            };
+            require(name.index() == number)?;
+        }
+        require(self.spellings.len() == count)?;
+        Ok(count)
     }
 }
 
@@ -342,6 +403,22 @@ impl Word {
         })
     }
 
+    pub(crate) fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the word with these [`bits`](Word::bits), or `None` when no
+    /// macro has such a word. `names` is the number of names.
+    pub(crate) fn from_bits(bits: u32, names: usize) -> Option<Word> {
+        let word = Word(bits);
+        let correct = match word.op() {
+            Op::Token(token) => Token::from_bits(token.0, names).is_some(),
+            Op::Argument(number) if number >= 9 => false,
+            op => Word::new(op) == word,
+        };
+        correct.then_some(word)
+    }
+
     pub(crate) fn op(self) -> Op {
         if self.0 & (CONTROL | OPERATION) != OPERATION {
             return Op::Token(Token(self.0));
@@ -385,6 +462,40 @@ impl Macro {
             code: code.into(),
         })
     }
+
+    /// Returns `true` when the code is a match program for nine parameters or
+    /// less, and a replacement program with only these parameters.
+    pub(crate) fn is_program(code: &[Word], replacement_start: usize) -> bool {
+        let is_token = |word: &Word| matches!(word.op(), Op::Token(_));
+        let Some((mut matching, replacement)) = code.split_at_checked(replacement_start) else {
+            return false;
+        };
+        let mut parameters = 0;
+        while let [word, rest @ ..] = matching {
+            let delimiter = match word.op() {
+                Op::Token(_) | Op::Sign(_) => 0,
+                Op::Argument(_) => return false,
+                Op::Undelimited => {
+                    parameters += 1;
+                    0
+                }
+                Op::Delimited(count) => {
+                    parameters += 1;
+                    count
+                }
+            };
+            matching = match rest.split_at_checked(delimiter) {
+                Some((delimiter, rest)) if delimiter.iter().all(is_token) => rest,
+                _ => return false,
+            };
+        }
+        let is_known =
+            |word: &Word| matches!(word.op(), Op::Argument(number) if number < parameters);
+        parameters <= 9
+            && replacement
+                .iter()
+                .all(|word| is_token(word) || is_known(word))
+    }
 }
 
 /// The rule of `\ifx` for two macros.
@@ -401,6 +512,69 @@ impl std::fmt::Debug for Token {
         match self.as_char() {
             Some((ch, cat)) => write!(f, "{ch:?}:{cat:?}"),
             None => write!(f, "name {}", self.0 & NAME_MASK),
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_word(names: usize) -> Word {
+        let word = Word::from_bits(kani::any(), names);
+        kani::assume(word.is_some());
+        word.unwrap_or(Word(0))
+    }
+
+    #[kani::proof]
+    fn a_word_of_a_format_refers_to_a_name_and_an_argument_that_exist() {
+        let names = kani::any();
+        match any_word(names).op() {
+            Op::Token(token) => {
+                assert!(!token.is_frozen());
+                match token.as_name() {
+                    Some(name) => {
+                        assert!(name.index() < names);
+                    }
+                    None => {
+                        assert!(token.as_char().is_some());
+                    }
+                }
+            }
+            Op::Argument(number) => {
+                assert!(number < 9);
+            }
+            Op::Undelimited | Op::Delimited(_) | Op::Sign(_) => {}
+        }
+    }
+
+    /// The walk is that of a macro call.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn a_macro_of_a_format_has_each_delimiter_and_each_argument() {
+        const LEN: usize = 4;
+        let code: [Word; LEN] = std::array::from_fn(|_| any_word(1));
+        let start = kani::any();
+        if !Macro::is_program(&code, start) {
+            return;
+        }
+        let mut parameters = 0;
+        let mut at = 0;
+        while at < start {
+            at += 1;
+            match code[at - 1].op() {
+                Op::Undelimited => parameters += 1,
+                Op::Delimited(count) => {
+                    assert!(count <= start - at);
+                    at += count;
+                    parameters += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(parameters <= 9);
+        for word in &code[start..] {
+            assert!(!matches!(word.op(), Op::Argument(number) if number >= parameters));
         }
     }
 }

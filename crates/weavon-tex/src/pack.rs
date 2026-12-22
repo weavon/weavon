@@ -393,4 +393,4 @@ fn apply_spec(spec: BoxSpec, natural: Scaled) -> (Scaled, Scaled) {
     (size, size - natural)
 }
 
-const _: () = assert!(INFINITELY_BAD < OVERFULL);
+const _: () = assert!(INFINITELY_BAD < OVERFULL, "an overfull box is worst");

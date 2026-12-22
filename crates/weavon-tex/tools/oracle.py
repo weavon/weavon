@@ -6,12 +6,17 @@
     tools/oracle.py random FOLDER COUNT SEED    write random programs to FOLDER
     tools/oracle.py layouts FOLDER COUNT SEED   write random boxes and pages to FOLDER
     tools/oracle.py papers FOLDER CORPUS        write the preambles of papers to FOLDER
+    tools/oracle.py formats FOLDER              write each case to FOLDER, with a format
 
 The environment variable `WEAVON_ORACLE_ETEX` names the `etex` program, which
 is part of TeX Live. The tool reads only its output.
 
-The test `oracle` runs the engine on the cases. To run it on the cases of
-`random`, `layouts` or `papers`, set `WEAVON_TEX_CASES` to their folder.
+The test `oracle` runs the engine on the cases. To run it on the cases of a
+different folder, set `WEAVON_TEX_CASES` to the folder.
+
+When a case has a file `NAME.ini`, both programs make a format from this file
+and then run `NAME.tex` with the format. A case of `formats` runs one time to
+make its format and one time with the format.
 
 CORPUS is a folder with the sources of papers from arXiv, as `ID.tar.gz` and
 `ID.tex.gz`. A case has the text of a paper before `\\begin{document}`, with
@@ -122,6 +127,7 @@ PROBLEMS = [
     ("You can't \\insert", "\\insert255 is not possible"),
     ("Math formula deleted", "Math formula deleted because of insufficient fonts"),
     ("Ambiguous;", "Ambiguous fraction"),
+    ("Patterns can be loaded only by INITEX", "Too late for \\patterns"),
 ]
 
 # These start with the text of the `Problem`.
@@ -178,16 +184,27 @@ def etex_result(folder, name):
         error_line="254",
         half_error_line="238",
     )
-    done = subprocess.run(
-        [program, "-ini", "-etex", "-interaction=nonstopmode", name],
-        cwd=folder,
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        timeout=5,
-        check=False,
-    )
-    lines = done.stdout.decode("utf-8", "replace").split("\n")
+
+    def run(*arguments):
+        done = subprocess.run(
+            [program, "-interaction=nonstopmode", *arguments],
+            cwd=folder,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            timeout=5,
+            check=False,
+        )
+        return done.stdout.decode("utf-8", "replace").split("\n")
+
+    stem = Path(name).stem
+    if Path(folder, f"{stem}.ini").exists():
+        run("-ini", "-etex", f"{stem}.ini")
+        if not Path(folder, f"{stem}.fmt").exists():
+            return None
+        lines = run(f"-fmt={stem}", name)
+    else:
+        lines = run("-ini", "-etex", name)
     if any(line.startswith(STOPS) for line in lines):
         return None
     said, problems = [], []
@@ -227,7 +244,7 @@ def etex_result(folder, name):
 def with_copy(work):
     with tempfile.TemporaryDirectory() as folder:
         for path in CASES.iterdir():
-            if path.suffix in (".tex", ".inc", ".tfm"):
+            if path.suffix != ".out":
                 shutil.copy(path, folder)
         return work(folder)
 
@@ -246,7 +263,7 @@ def record(write):
     return different
 
 
-def write_cases(folder, sources):
+def write_cases(folder, sources, has_format=False):
     folder.mkdir(parents=True, exist_ok=True)
     for path in [*CASES.glob("*.inc"), *CASES.glob("*.tfm")]:
         shutil.copy(path, folder)
@@ -254,6 +271,8 @@ def write_cases(folder, sources):
     def write(name):
         case = folder / f"{name}.tex"
         case.write_text(sources[name], encoding="utf-8")
+        if has_format:
+            case.with_suffix(".ini").write_text("\\let\\end=\\dump " + sources[name], encoding="utf-8")
         try:
             lines = etex_result(folder, case.name)
         except subprocess.TimeoutExpired:
@@ -312,6 +331,11 @@ def paper_sources(corpus):
     return {re.sub(r"\.t\w+\.gz$", "", path.name): preamble(paper_files(path)) for path in papers}
 
 
+def own_sources():
+    cases = [case for case in CASES.glob("*.tex") if not case.with_suffix(".ini").exists()]
+    return {case.stem: case.read_text(encoding="utf-8") for case in cases}
+
+
 if __name__ == "__main__":
     command = sys.argv[1:2]
     if command == ["record"]:
@@ -323,5 +347,7 @@ if __name__ == "__main__":
         write_cases(Path(sys.argv[2]), random_sources(kind, int(sys.argv[3]), int(sys.argv[4])))
     elif command == ["papers"] and len(sys.argv) == 4:
         write_cases(Path(sys.argv[2]), paper_sources(Path(sys.argv[3])))
+    elif command == ["formats"] and len(sys.argv) == 3:
+        write_cases(Path(sys.argv[2]), own_sources(), has_format=True)
     else:
         sys.exit(__doc__)

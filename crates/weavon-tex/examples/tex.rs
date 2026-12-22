@@ -1,13 +1,15 @@
 //! Runs TeX files and prints the messages, the problems and the cost.
 //!
 //! ```text
-//! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet] FILE...
+//! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet]
+//!     [--load FORMAT] [--dump FORMAT] FILE...
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
-//! positions of each page in the form of `tools/dvi.py`.
+//! positions of each page in the form of `tools/dvi.py`. `--dump` saves the
+//! state after the last file, and `--load` starts with a saved state.
 
 use std::collections::HashMap;
 use std::io;
@@ -61,13 +63,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files: HashMap::new(),
     };
     let mut quiet = false;
-    let mut page_file = None;
+    let (mut page_file, mut dump_file, mut format_file) = (None, None, None);
     let mut files = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--texmf" => host.index(Path::new(&arguments.next().unwrap_or_default()))?,
             "--pages" => page_file = arguments.next(),
+            "--dump" => dump_file = arguments.next(),
+            "--load" => format_file = arguments.next(),
             "--quiet" => quiet = true,
             _ => files.push(argument),
         }
@@ -80,7 +84,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..Config::default()
     };
-    let mut engine = Engine::new(&mut host, config)?;
+    let mut engine = match format_file {
+        Some(file) => {
+            let format = std::fs::read(&file)?;
+            let start = std::time::Instant::now();
+            let engine = Engine::load_format(&mut host, config, &format)?;
+            eprintln!(
+                "{file}: {} steps, {:?}, {} bytes, {} live bytes",
+                engine.steps(),
+                start.elapsed(),
+                format.len(),
+                engine.live_bytes(),
+            );
+            engine
+        }
+        None => Engine::new(&mut host, config)?,
+    };
     let (mut messages, mut problems) = (0, 0);
     let mut pages = String::new();
     for file in files {
@@ -120,6 +139,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(halt) => halt.to_string(),
             }
         );
+    }
+    if let Some(file) = dump_file {
+        let start = std::time::Instant::now();
+        let format = engine.save_format()?;
+        eprintln!("{file}: {:?}, {} bytes", start.elapsed(), format.len());
+        std::fs::write(file, format)?;
     }
     if let Some(file) = page_file {
         std::fs::write(file, pages)?;
