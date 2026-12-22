@@ -114,7 +114,7 @@ impl Filter {
         limits: &CosLimits,
         out: &mut Vec<u8>,
     ) -> Result<DataEnd> {
-        self.decode_from(|| data, parms, limits, out)
+        self.decode_from(|| Checked::new(data, limits), parms, limits, out)
     }
 
     pub(crate) fn decode_from<R: Read>(
@@ -257,8 +257,7 @@ pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
         // The count needs the reads of `pump`, on which the output depends.
         let parms = FilterParms::new(|_| None);
         let mut out = Vec::new();
-        let input = || Checked::new(data, limits);
-        let end = Filter::Flate.decode_from(input, &parms, limits, &mut out);
+        let end = Filter::Flate.decode_ending(data, &parms, limits, &mut out);
         return (out.len() as u64, end);
     }
     let cap = limits.max_decoded_len;
