@@ -29,6 +29,10 @@ mod symbol;
 mod table_look_tests;
 mod xml;
 
+mod fonts;
+#[allow(deprecated)]
+pub use fonts::{WordFonts, word_fonts};
+
 mod pages;
 pub use pages::stored_page_count;
 

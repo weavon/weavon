@@ -10,3 +10,7 @@
 - Apply the table style to a Word table that has no `w:tblGrid` when Weavon writes a PDF.
 - Keep the format of the paragraphs of a Word list or table cell that also has a paragraph with no text when Weavon writes a PDF. Each paragraph of such a list or cell lost its size, colour, spacing, and indents.
 - Use the levels of `w:lvlOverride` for the labels and the indents of a Word list when Weavon writes a PDF.
+
+### Deprecated
+
+- `weavon_docx::word_fonts` is deprecated. The scene model holds the font of each run, and `weavon_docx::stored_page_count` gives the page count.
