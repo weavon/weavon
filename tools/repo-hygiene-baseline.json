@@ -520,6 +520,12 @@
         "reason": "the HTML element html, not a format name"
       },
       {
+        "path": "crates/weavon-html-reader/src/mathml.rs",
+        "fn": "is_supported",
+        "name": "ms",
+        "reason": "the MathML element ms, not a format name"
+      },
+      {
         "path": "crates/weavon-html-reader/src/parse.rs",
         "fn": "closes",
         "name": "html",
