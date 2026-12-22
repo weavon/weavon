@@ -95,7 +95,7 @@ pub use {
     },
     encoding::{BaseEncoding, glyph_text},
     error::CosError,
-    filters::{Filter, FilterParms},
+    filters::{DataEnd, Filter, FilterParms, flate_len},
     font::StandardFont,
     forms::{
         FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
@@ -112,12 +112,13 @@ pub use {
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
         redact_pdf, verify_redaction,
     },
+    repair::object_header,
     revision::{Anomaly, AnomalyKind},
     serialize::write_object,
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },
     stamp_font::{EmbeddedFont, FontFormat, StampFont},
-    syntax::{Lexer, ParsePolicy, Token, is_delimiter, is_whitespace},
-    xref::{Revision, XrefEntry, XrefKind},
+    syntax::{Lexer, OpenString, ParsePolicy, Token, is_delimiter, is_whitespace},
+    xref::{Revision, StreamRow, TableRow, XrefEntry, XrefKind, stream_rows},
 };

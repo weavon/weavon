@@ -29,6 +29,15 @@ pub enum Filter {
     RunLength,
 }
 
+/// Tells if a filter found the end of its data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataEnd {
+    /// The data has no sign that a part is absent.
+    Complete,
+    /// The Flate data ends, or is damaged, before the end of its checksum.
+    Early,
+}
+
 /// The decode parameters of a filter (ISO 32000-1, Table 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FilterParms {
@@ -79,8 +88,9 @@ impl Filter {
     /// [`CosError::Limit`] when the output passes
     /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for data
     /// that the filter cannot decode. Flate data that ends early after some
-    /// output is not an error. With [`ParsePolicy::Repair`], damaged Flate
-    /// data gives the output before the damage, Flate data can start without
+    /// output is not an error, but gives [`DataEnd::Early`]. With
+    /// [`ParsePolicy::Repair`], damaged Flate data also gives the output
+    /// before the damage and [`DataEnd::Early`], Flate data can start without
     /// its zlib header, and `RunLengthDecode` data can end inside a run.
     pub fn decode(
         self,
@@ -88,7 +98,7 @@ impl Filter {
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
-    ) -> Result<()> {
+    ) -> Result<DataEnd> {
         self.decode_from(|| data, parms, limits, out)
     }
 
@@ -98,7 +108,7 @@ impl Filter {
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
-    ) -> Result<()> {
+    ) -> Result<DataEnd> {
         let result = self.read(&mut open_input(), parms, limits, out);
         if self == Filter::Flate
             && limits.policy == ParsePolicy::Repair
@@ -116,15 +126,16 @@ impl Filter {
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
-    ) -> Result<()> {
+    ) -> Result<DataEnd> {
         let buffered = &mut BufReader::new(&mut *input);
         match self {
-            Filter::Flate => inflate(&mut ZlibDecoder::new(input), limits, out),
-            Filter::Lzw => lzw(buffered, parms.early_change, limits, out),
-            Filter::AsciiHex => ascii_hex(buffered, limits, out),
-            Filter::Ascii85 => ascii85(buffered, limits, out),
-            Filter::RunLength => run_length(buffered, limits, out),
+            Filter::Flate => return inflate(&mut ZlibDecoder::new(input), limits, out),
+            Filter::Lzw => lzw(buffered, parms.early_change, limits, out)?,
+            Filter::AsciiHex => ascii_hex(buffered, limits, out)?,
+            Filter::Ascii85 => ascii85(buffered, limits, out)?,
+            Filter::RunLength => run_length(buffered, limits, out)?,
         }
+        Ok(DataEnd::Complete)
     }
 
     /// Undoes the predictor of a Flate or LZW stream (ISO 32000-1,
@@ -196,18 +207,41 @@ fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Resu
 
 /// Data that ends early after some output gives that output, because some
 /// PDF writers leave out the Adler-32 checksum.
-fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Result<()> {
-    let Err(error) = pump(input, limits, out) else {
-        return Ok(());
+fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Result<DataEnd> {
+    match pump(input, limits, out) {
+        Ok(()) => Ok(DataEnd::Complete),
+        Err(error) => flate_end(error, !out.is_empty(), limits),
+    }
+}
+
+/// Decodes Flate `data` and keeps no byte of the output. Returns the number of
+/// bytes that the data gave, and the result that [`Filter::decode`] gives for
+/// it. The number is at most one more than [`CosLimits::max_decoded_len`].
+pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
+    let cap = limits.max_decoded_len;
+    let mut input = ZlibDecoder::new(data).take(cap.saturating_add(1));
+    let mut buffer = [0; 16 * 1024];
+    let mut len = 0;
+    let end = loop {
+        match input.read(&mut buffer) {
+            Ok(0) if len > cap => break Err(CosError::Limit(Limit::DecodedLen)),
+            Ok(0) => break Ok(DataEnd::Complete),
+            Ok(count) => len += count as u64,
+            Err(error) => break flate_end(error, len > 0, limits),
+        }
     };
+    (len, end)
+}
+
+fn flate_end(error: io::Error, has_output: bool, limits: &CosLimits) -> Result<DataEnd> {
     match error.downcast::<CosError>() {
         Ok(stop) => Err(stop),
         Err(error)
-            if !out.is_empty()
+            if has_output
                 && (error.kind() == io::ErrorKind::UnexpectedEof
                     || limits.policy == ParsePolicy::Repair) =>
         {
-            Ok(())
+            Ok(DataEnd::Early)
         }
         Err(_) => Err(malformed("the Flate data is not valid")),
     }

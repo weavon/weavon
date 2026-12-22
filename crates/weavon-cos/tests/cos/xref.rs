@@ -1,8 +1,8 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, ParsePolicy, PdfString, Version,
-    XrefEntry, XrefKind,
+    CosDoc, CosError, CosLimits, Indirect, Lexer, Limit, ObjRef, Object, ParsePolicy, PdfString,
+    StreamRow, TableRow, Token, Version, XrefEntry, XrefKind, stream_rows,
 };
 
 use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair, position, zlib};
@@ -574,4 +574,102 @@ fn a_prev_that_names_the_stream_of_a_hybrid_section_comes_back() {
     let doc = CosDoc::open(&source, repair).unwrap();
     assert_eq!(doc.revisions().len(), 1);
     assert_eq!(doc.decoded_len(), 7);
+}
+
+#[test]
+fn a_damaged_table_gives_the_rows_before_the_damage() {
+    let read = |text: &'static [u8], max_rows, stop_at: Option<u32>| {
+        let mut lexer = Lexer::new(text, 0, ParsePolicy::Repair);
+        let mut rows = Vec::new();
+        let result = lexer.table_rows(&mut |rows| rows <= max_rows, &mut |row| {
+            rows.push((row.num, row.field));
+            (Some(row.num) != stop_at).then_some(())
+        });
+        (result, rows, lexer.next_token().ok().flatten())
+    };
+    let text = b"3 2\n10 0 n\n0 1 f\n9 3\n20 0 n\n21 0 n\n22 0 n\ntrailer << >>";
+    let (result, rows, next) = read(text, 3, None);
+    result.unwrap();
+    assert_eq!(rows, [(3, 10), (4, 0), (9, 20), (10, 21), (11, 22)]);
+    assert_eq!(next, Some(Token::DictOpen));
+
+    let (result, rows, _) = read(text, 2, None);
+    assert!(matches!(result, Err(CosError::Limit(Limit::Objects))));
+    assert_eq!(rows, [(3, 10), (4, 0)]);
+
+    let (result, rows, _) = read(text, 3, Some(4));
+    assert!(matches!(result, Err(CosError::Malformed { .. })));
+    assert_eq!(rows, [(3, 10), (4, 0)]);
+
+    for damaged in [&b"3 2 10 0 n 0 /N f"[..], b"3 2 10 0 n", b"3 1 10 0 n (a"] {
+        let (result, rows, _) = read(damaged, 9, None);
+        assert!(matches!(result, Err(CosError::Malformed { .. })));
+        assert_eq!(rows, [(3, 10)], "{damaged:?}");
+    }
+
+    let mut kinds = Vec::new();
+    Lexer::new(b"0 1 7 65535 f trailer", 0, ParsePolicy::Strict)
+        .table_rows(&mut |rows| rows == 1, &mut |row| {
+            kinds.push(row);
+            Some(())
+        })
+        .unwrap();
+    let free = TableRow {
+        num: 0,
+        field: 7,
+        generation: 65535,
+        kind: b"f",
+    };
+    assert_eq!(kinds, [free]);
+}
+
+#[test]
+fn a_short_cross_reference_stream_gives_the_rows_before_its_end() {
+    let read = |widths, subsections: &[(u32, u32)], data: &[u8]| {
+        let mut rows = Vec::new();
+        let result = stream_rows(widths, subsections, data, &mut |row| {
+            rows.push(row);
+            Some(())
+        });
+        (result, rows)
+    };
+    let row = |num, kind, second, third| StreamRow {
+        num: Some(num),
+        kind,
+        second,
+        third,
+    };
+    let data = [1, 0, 9, 0, 2, 1, 0, 4];
+    let rows = [row(5, 1, 9, 0), row(8, 2, 256, 4)];
+    assert_eq!(
+        read([1, 2, 1], &[(5, 1), (8, 1)], &data),
+        (Some(()), rows.to_vec())
+    );
+    assert_eq!(
+        read([1, 2, 1], &[(5, 1), (8, 2)], &data),
+        (None, rows.to_vec())
+    );
+    assert_eq!(
+        read([0, 1, 0], &[(0, 1)], &[7]),
+        (Some(()), vec![row(0, 1, 7, 0)]),
+        "a type field with no width is 1"
+    );
+    assert_eq!(
+        read([0, 1, 0], &[(u32::MAX, 4), (3, 1)], &[7, 8, 9]),
+        (
+            Some(()),
+            vec![
+                row(u32::MAX, 1, 7, 0),
+                StreamRow {
+                    num: None,
+                    ..row(0, 1, 8, 0)
+                },
+                row(3, 1, 9, 0)
+            ]
+        ),
+        "a subsection ends at its first row past the last object number"
+    );
+    for widths in [[0; 3], [9, 1, 1], [1, usize::MAX, 1]] {
+        assert_eq!(read(widths, &[(0, 1)], &data), (None, Vec::new()));
+    }
 }

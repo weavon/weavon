@@ -1,7 +1,8 @@
 use flate2::Compression;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
+    CosDoc, CosError, CosLimits, DataEnd, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
+    flate_len,
 };
 
 use crate::common::{Failing, Pdf, no_repair, position, zlib, zlib_at};
@@ -202,6 +203,38 @@ fn flate_data_cut_after_some_output_gives_that_output() {
     let half = flate(&full[..full.len() / 2]).unwrap();
     assert!(!half.is_empty() && half.len() < text.len());
     assert!(text.starts_with(&half));
+}
+
+#[test]
+fn a_filter_tells_that_flate_data_ends_early() {
+    let full = zlib(&[b'a'; 4096]);
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        let limits = CosLimits {
+            policy,
+            ..CosLimits::default()
+        };
+        let end = |filter: Filter, data: &[u8]| {
+            let parms = FilterParms::new(|_| None);
+            filter.decode(data, &parms, &limits, &mut Vec::new())
+        };
+        assert_eq!(end(Filter::Flate, &full).unwrap(), DataEnd::Complete);
+        let cut = &full[..full.len() - 4];
+        assert_eq!(end(Filter::Flate, cut).unwrap(), DataEnd::Early);
+        for (data, max, len, expected) in [
+            (&full[..], 4096, 4096, Some(DataEnd::Complete)),
+            (cut, 4096, 4096, Some(DataEnd::Early)),
+            (&full[..], 4095, 4096, None),
+            (b"no", 4096, 0, None),
+        ] {
+            let limits = CosLimits {
+                max_decoded_len: max,
+                ..limits.clone()
+            };
+            let (count, end) = flate_len(data, &limits);
+            assert_eq!((count, end.ok()), (len, expected));
+        }
+        assert_eq!(end(Filter::AsciiHex, b"41").unwrap(), DataEnd::Complete);
+    }
 }
 
 fn stored_blocks(len: usize) -> Vec<u8> {

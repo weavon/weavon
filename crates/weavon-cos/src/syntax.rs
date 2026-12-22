@@ -29,6 +29,22 @@ impl ParsePolicy {
     }
 }
 
+/// What a [`Lexer`] does at a string without an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenString {
+    /// The string is an error.
+    #[default]
+    Refuse,
+    /// The string has the bytes to the end of the data.
+    ToEnd,
+    /// A literal string is empty, and the lexer goes on at the byte after
+    /// its `(`. Each such string costs a read to the end of the data, so
+    /// the lexer does this only the given number of times. After that, `(`
+    /// is a delimiter that starts no token. A hexadecimal string has the
+    /// bytes to the end of the data.
+    GoOn(u8),
+}
+
 /// One token of the PDF syntax.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token<'a> {
@@ -91,6 +107,11 @@ pub struct Lexer<'a> {
     pub data: &'a [u8],
     /// The place of the next byte.
     pub pos: usize,
+    /// What the lexer does at a string without an end.
+    pub open_string: OpenString,
+    /// Keeps the bytes of a line end in a literal string. The lexer else gives
+    /// one line feed (ISO 32000-1, 7.3.4.2), and not each viewer does so.
+    pub keep_line_ends: bool,
     policy: ParsePolicy,
     max_name_len: usize,
     max_string_len: usize,
@@ -103,6 +124,8 @@ impl<'a> Lexer<'a> {
         Lexer {
             data,
             pos,
+            open_string: OpenString::Refuse,
+            keep_line_ends: false,
             policy,
             max_name_len: usize::MAX,
             max_string_len: usize::MAX,
@@ -133,28 +156,45 @@ impl<'a> Lexer<'a> {
 
     /// Skips white space and comments.
     pub fn skip_space(&mut self) {
-        while let Some(byte) = self.peek() {
-            if byte == b'%' {
-                while self
-                    .peek()
-                    .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
-                {
-                    self.pos += 1;
-                }
-            } else if is_whitespace(byte) {
-                self.pos += 1;
-            } else {
-                break;
-            }
+        while self.next_comment().is_some() {}
+    }
+
+    /// Skips white space and the comment after it. Returns the bytes after
+    /// the `%`, or `None` when no comment comes next.
+    pub fn next_comment(&mut self) -> Option<&'a [u8]> {
+        while self.peek().is_some_and(is_whitespace) {
+            self.pos += 1;
         }
+        if !self.eat(b'%') {
+            return None;
+        }
+        let start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
+        {
+            self.pos += 1;
+        }
+        Some(self.since(start))
+    }
+
+    /// Reads the bytes up to the next white space or delimiter. The result
+    /// can be empty.
+    pub fn word(&mut self) -> &'a [u8] {
+        let start = self.pos;
+        while self.peek().is_some_and(is_regular) {
+            self.pos += 1;
+        }
+        self.since(start)
     }
 
     /// Returns the next token, or `None` at the end of the data.
     ///
     /// # Errors
     ///
-    /// [`CosError::Malformed`] for a string without an end. With
-    /// [`ParsePolicy::Strict`], also for each other damaged token.
+    /// [`CosError::Malformed`] for a string without an end, unless
+    /// [`Lexer::open_string`] permits it. With [`ParsePolicy::Strict`], also
+    /// for each other damaged token.
     pub fn next_token(&mut self) -> Result<Option<Token<'a>>> {
         self.skip_space();
         self.token()
@@ -167,7 +207,9 @@ impl<'a> Lexer<'a> {
         };
         Ok(Some(match byte {
             b'/' => Token::Name(self.name()?),
-            b'(' => Token::String(self.literal_string(start)?),
+            b'(' if self.open_string != OpenString::GoOn(0) => {
+                Token::String(self.literal_string(start)?)
+            }
             b'<' if self.eat(b'<') => Token::DictOpen,
             b'<' => Token::String(self.hex_string(start)?),
             b'>' if self.eat(b'>') => Token::DictClose,
@@ -294,10 +336,12 @@ impl<'a> Lexer<'a> {
     fn literal_string(&mut self, start: usize) -> Result<PdfString> {
         let mut bytes = Vec::new();
         let mut depth = 1usize;
+        let mut reason = "a literal string has no closing parenthesis";
         while let Some(byte) = self.bump() {
             let value = match byte {
                 b'\\' if self.peek().is_none() => {
-                    return Err(malformed(start, "a literal string ends in a backslash"));
+                    reason = "a literal string ends in a backslash";
+                    break;
                 }
                 b'\\' => match self.escape() {
                     Some(value) => value,
@@ -314,7 +358,7 @@ impl<'a> Lexer<'a> {
                     }
                     byte
                 }
-                b'\r' => {
+                b'\r' if !self.keep_line_ends => {
                     self.eat(b'\n');
                     b'\n'
                 }
@@ -322,10 +366,16 @@ impl<'a> Lexer<'a> {
             };
             self.push(&mut bytes, value)?;
         }
-        Err(malformed(
-            start,
-            "a literal string has no closing parenthesis",
-        ))
+        match self.open_string {
+            OpenString::Refuse => return Err(malformed(start, reason)),
+            OpenString::ToEnd => {}
+            OpenString::GoOn(left) => {
+                self.open_string = OpenString::GoOn(left.saturating_sub(1));
+                self.pos = start + 1;
+                bytes.clear();
+            }
+        }
+        Ok(PdfString::literal(bytes))
     }
 
     /// A backslash at the end of a line gives no byte.
@@ -361,10 +411,7 @@ impl<'a> Lexer<'a> {
         let mut high: Option<u8> = None;
         while let Some(byte) = self.bump() {
             if byte == b'>' {
-                if let Some(first) = high {
-                    self.push(&mut bytes, first << 4)?;
-                }
-                return Ok(PdfString::hex(bytes));
+                return self.end_hex(bytes, high);
             }
             let Some(digit) = hex_digit(byte) else {
                 if is_whitespace(byte) || self.policy == ParsePolicy::Repair {
@@ -380,10 +427,20 @@ impl<'a> Lexer<'a> {
                 None => high = Some(digit),
             }
         }
-        Err(malformed(
-            start,
-            "a hexadecimal string has no closing bracket",
-        ))
+        if self.open_string == OpenString::Refuse {
+            return Err(malformed(
+                start,
+                "a hexadecimal string has no closing bracket",
+            ));
+        }
+        self.end_hex(bytes, high)
+    }
+
+    fn end_hex(&self, mut bytes: Vec<u8>, high: Option<u8>) -> Result<PdfString> {
+        if let Some(first) = high {
+            self.push(&mut bytes, first << 4)?;
+        }
+        Ok(PdfString::hex(bytes))
     }
 }
 
