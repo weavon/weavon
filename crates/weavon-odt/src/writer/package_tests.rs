@@ -139,8 +139,18 @@ fn packaged_formula_and_image_round_trip() -> Result<()> {
     let fodt = write_fodt(&doc, &options, &mut context)?;
     assert!(fodt.contains("office:binary-data"));
     let reader_options = ReaderOptions::default();
-    let odt = crate::reader::read_odt(&odt, &reader_options, &mut context)?;
-    let fodt = crate::reader::read_fodt(&Sources::from_text(fodt), &reader_options, &mut context)?;
+    let odt = crate::reader::read_package(
+        crate::reader::Body::Text,
+        &odt,
+        &reader_options,
+        &mut context,
+    )?;
+    let fodt = crate::reader::read_flat(
+        crate::reader::Body::Text,
+        &Sources::from_text(fodt),
+        &reader_options,
+        &mut context,
+    )?;
     for (doc, path) in [(odt, "Pictures/2.gif"), (fodt, "Pictures/image1.gif")] {
         assert_eq!(
             doc.blocks,

@@ -99,14 +99,6 @@ fn help_json_matches_the_screen_and_every_topic() -> Result {
         if matches!(name, "convert" | "build" | "watch") {
             let flags = command["options"].as_array().ok_or("options")?;
             let refused: &[&str] = match name {
-                "build" => &[
-                    "-o",
-                    "--output",
-                    "--depfile",
-                    "--map",
-                    "--envelope",
-                    "--loss-report-file",
-                ],
                 "watch" => &["--output-dir", "--depfile", "--jobs", "-j"],
                 _ => &[],
             };

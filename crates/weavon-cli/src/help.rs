@@ -162,7 +162,6 @@ const INFORMATION: &str = "--bash-completion --completion --help-all --list-exte
 
 fn refused(command: &str) -> &'static str {
     match command {
-        "build" => "-o --output --depfile --map --envelope --loss-report-file",
         "watch" => "--output-dir --depfile --jobs -j",
         _ => "",
     }

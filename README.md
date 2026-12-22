@@ -267,6 +267,9 @@ weavon init
 # Convert a whole folder in parallel with the web profile.
 weavon build docs/ --output-dir site/ --profile web
 
+# Join files of different formats into one Word document.
+weavon build notes.md data.csv chart.svg -o report.docx
+
 # Compare two versions as Word tracked changes.
 weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 ```

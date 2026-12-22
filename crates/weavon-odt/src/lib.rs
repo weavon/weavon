@@ -1,4 +1,5 @@
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers.
+//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers, and
+//! readers of OpenDocument spreadsheets and presentations.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
@@ -11,38 +12,54 @@ pub use ods::sheet_cells;
 
 use std::sync::Arc;
 
-use weavon_ast::Pandoc;
-use weavon_core::{
-    BinaryReader, Context, FormatId, Reader, ReaderOptions, Result, Sources, TextReader,
-};
+use weavon_ast::{Pandoc, Text};
+use weavon_core::shared::text_from;
+use weavon_core::{BinaryReader, Context, Error, FormatId, Reader, ReaderOptions, Result, Sources};
 
-/// Returns the ODT or FODT reader for `"odt"` and `"fodt"`.
+use crate::reader::Body;
+
+/// Returns the reader of an OpenDocument format.
+///
+/// Pandoc knows only `odt` and `fodt`. In compat mode the readers of `ods`,
+/// `odp`, `fods` and `fodp` give [`Error::UnknownReader`].
 pub fn reader(format: &str) -> Option<Reader> {
-    match FormatId::from_name(format) {
-        Some(FormatId::Odt) => Some(Reader::Binary(Arc::new(OdtReader))),
-        Some(FormatId::Fodt) => Some(Reader::Text(Arc::new(FodtReader))),
-        _ => None,
-    }
+    let body = match format {
+        "ods" | "fods" => Body::Spreadsheet,
+        "odp" | "fodp" => Body::Presentation,
+        _ => match FormatId::from_name(format)? {
+            FormatId::Odt | FormatId::Fodt => Body::Text,
+            _ => return None,
+        },
+    };
+    let name = text_from(format);
+    Some(if format.starts_with('f') {
+        Reader::Text(Arc::new(
+            move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
+                check_mode(body, &name, context)?;
+                reader::read_flat(body, sources, options, context).map_err(Into::into)
+            },
+        ))
+    } else {
+        Reader::Binary(Arc::new(PackageReader { body, name }))
+    })
 }
 
-struct OdtReader;
+fn check_mode(body: Body, name: &Text, context: &Context) -> Result<()> {
+    if body != Body::Text && context.compat_mode().is_compat() {
+        return Err(Error::UnknownReader(name.clone()));
+    }
+    Ok(())
+}
 
-impl BinaryReader for OdtReader {
+struct PackageReader {
+    body: Body,
+    name: Text,
+}
+
+impl BinaryReader for PackageReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        (reader::read_odt(bytes, options, context)).map_err(Into::into)
-    }
-}
-
-struct FodtReader;
-
-impl TextReader for FodtReader {
-    fn read(
-        &self,
-        sources: &Sources,
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> Result<Pandoc> {
-        (reader::read_fodt(sources, options, context)).map_err(Into::into)
+        check_mode(self.body, &self.name, context)?;
+        reader::read_package(self.body, bytes, options, context).map_err(Into::into)
     }
 }
 

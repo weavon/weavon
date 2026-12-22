@@ -10,6 +10,7 @@ use weavon::{
 };
 
 use super::format_from_extension;
+use super::join::JoinReader;
 use crate::lua::ScriptKind;
 use crate::pack_loader::Plugin;
 use crate::settings::Settings;
@@ -620,6 +621,23 @@ impl VisitorMut for FileScope<'_> {
     }
 }
 
+/// The name and the identifier prefix of each input of `--file-scope`.
+pub(super) fn file_scope_paths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(Text, Text)> {
+    names
+        .map(|name| (name.into_text(), file_scope_prefix(name)))
+        .collect()
+}
+
+/// The identifiers of a document tree in JSON or native format stay.
+pub(super) fn scope_file(part: &mut Pandoc, format: &str, prefix: &str, paths: &[(Text, Text)]) {
+    if !matches!(
+        FormatId::from_name(format),
+        Some(FormatId::Json | FormatId::Native)
+    ) {
+        walk_mut(part, &mut FileScope { prefix, paths });
+    }
+}
+
 /// Returns the input files: the files of the defaults files first, then the
 /// files of the command line, as Pandoc reads them.
 pub(super) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
@@ -634,6 +652,7 @@ pub(super) enum InputReader {
     Text(ReaderSource<dyn weavon::TextReader>),
     Binary(ReaderSource<dyn weavon::BinaryReader>),
     Plugin(Plugin),
+    Join(JoinReader),
 }
 
 pub(super) enum ReaderSource<R: ?Sized> {
@@ -662,6 +681,14 @@ impl InputReader {
             InputReader::Text(ReaderSource::Builtin(_))
                 | InputReader::Binary(ReaderSource::Builtin(_))
         )
+    }
+
+    /// The format that reads `input`. `format` is the format of the run.
+    pub(super) fn format_of(&self, input: &RawInput, format: &Text) -> Result<Text> {
+        match self {
+            InputReader::Join(reader) => reader.format_of(input, format),
+            _ => Ok(format.clone()),
+        }
     }
 
     pub(super) fn plugin_for_files(&self, inputs: &[String]) -> Option<&Plugin> {
@@ -731,6 +758,7 @@ impl InputReader {
         context: &mut Context,
     ) -> Result<Pandoc> {
         Ok(match self {
+            InputReader::Join(reader) => reader.read(format, settings, raw, options, context)?,
             InputReader::Plugin(plugin) => {
                 let mut combined = Pandoc::default();
                 for input in raw {
@@ -799,26 +827,12 @@ impl InputReader {
                 }
                 let sources = sources.0;
                 if settings.file_scope && sources.len() > 1 {
-                    let paths: Vec<(Text, Text)> = sources
-                        .iter()
-                        .map(|source| (source.name.clone(), file_scope_prefix(&source.name)))
-                        .collect();
+                    let paths = file_scope_paths(sources.iter().map(|source| source.name.as_str()));
                     let mut combined = Pandoc::default();
                     for (source, (_, prefix)) in sources.into_iter().zip(&paths) {
                         let mut part =
                             reader.read_text(&Sources(vec![source]), reader_options, context)?;
-                        if !matches!(
-                            FormatId::from_name(format),
-                            Some(FormatId::Json | FormatId::Native)
-                        ) {
-                            walk_mut(
-                                &mut part,
-                                &mut FileScope {
-                                    prefix,
-                                    paths: &paths,
-                                },
-                            );
-                        }
+                        scope_file(&mut part, format, prefix, &paths);
                         for (key, value) in part.meta.0 {
                             combined.meta.0.entry(key).or_insert(value);
                         }

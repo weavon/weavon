@@ -1,87 +1,140 @@
-//! ODT (ZIP) and FODT (single XML) readers.
+//! OpenDocument readers for packages (ZIP) and flat files (one XML document).
 
 mod convert;
+mod metadata;
 mod styles;
 
 use crate::CrateResult as Result;
-use weavon_archive::xml::{self, XmlBudget, XmlError, XmlOptions};
+use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlError, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::Pandoc;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::ns::{OFFICE, is_el};
-use crate::reader::convert::convert_office_text;
+use crate::reader::convert::{Source, convert_body};
 use crate::reader::styles::StyleTable;
 
-/// Reads a binary `.odt` ZIP archive into a [`Pandoc`] document.
-pub(crate) fn read_odt(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Body {
+    Text,
+    Spreadsheet,
+    Presentation,
+}
+
+impl Body {
+    fn find(self, root: &XmlElement) -> Result<&XmlElement> {
+        let name = match self {
+            Body::Text => "text",
+            Body::Spreadsheet => "spreadsheet",
+            Body::Presentation => "presentation",
+        };
+        (root
+            .child(OFFICE, "body")
+            .and_then(|body| body.child(OFFICE, name))
+            .ok_or_else(not_opendocument))
+        .map_err(Into::into)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Body::Text => "ODT",
+            Body::Spreadsheet => "ODS",
+            Body::Presentation => "ODP",
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn not_opendocument() -> Error {
+    crate::parse_err("Could not convert opendocument")
+}
+
+pub(crate) fn read_package(
+    body: Body,
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    let label = body.label();
+    let unzip_error = |err: &dyn std::fmt::Display| {
+        crate::parse_err_fmt(format_args!("Could not unzip {label}: {err}"))
+    };
     let limits = ArchiveLimits::from_limits(&context.limits);
     let mode = context.compat_mode();
     let mut archive = Archive::open_in_mode(bytes, limits, mode).map_err(|err| {
-        err.native_refusal("ODT", mode)
-            .unwrap_or_else(|| crate::parse_err_fmt(format_args!("Could not unzip ODT: {err}")))
+        err.native_refusal(label, mode)
+            .unwrap_or_else(|| unzip_error(&err))
     })?;
 
     let content_bytes = archive
         .read("content.xml")
-        .map_err(|err| crate::parse_err_fmt(format_args!("Could not unzip ODT: {err}")))?
+        .map_err(|err| unzip_error(&err))?
         .ok_or_else(|| crate::parse_err("Could not find content.xml"))?;
     let styles_bytes = archive
         .read("styles.xml")
-        .map_err(|err| crate::parse_err_fmt(format_args!("Could not unzip ODT: {err}")))?
-        .ok_or_else(|| crate::parse_err("Could not find styles.xml"))?;
+        .map_err(|err| unzip_error(&err))?;
+    if styles_bytes.is_none() && body == Body::Text {
+        return Err(crate::parse_err("Could not find styles.xml").into());
+    }
 
     let content_str = decode_part(&content_bytes)?;
-    let styles_str = decode_part(&styles_bytes)?;
+    let styles_str = styles_bytes.as_deref().map(decode_part).transpose()?;
 
     let xml_budget = XmlBudget::for_document(context);
-    let xml_opts = XmlOptions::default();
+    let parse = |name, text| parse_part(label, name, text, &xml_budget, XmlOptions::default());
 
-    let styles_doc = parse_part("styles.xml", styles_str, &xml_budget, xml_opts)?;
-    let content_doc = parse_part("content.xml", content_str, &xml_budget, xml_opts)?;
+    let styles_doc = styles_str
+        .map(|text| parse("styles.xml", text))
+        .transpose()?;
+    let content_doc = parse("content.xml", content_str)?;
 
-    if !is_el(&styles_doc.root, OFFICE, "document-styles") {
-        return Err(crate::BoxError::from(crate::parse_err(
-            "Could not convert opendocument",
-        )));
+    if styles_doc
+        .as_ref()
+        .is_some_and(|doc| !is_el(&doc.root, OFFICE, "document-styles"))
+        || !is_el(&content_doc.root, OFFICE, "document-content")
+    {
+        return Err(not_opendocument().into());
     }
-    if !is_el(&content_doc.root, OFFICE, "document-content") {
-        return Err(crate::BoxError::from(crate::parse_err(
-            "Could not convert opendocument",
-        )));
-    }
+    let element = body.find(&content_doc.root)?;
 
-    let office_text = content_doc
-        .root
-        .child(OFFICE, "body")
-        .and_then(|body| body.child(OFFICE, "text"))
-        .ok_or_else(|| crate::parse_err("Could not convert opendocument"))?;
+    let style_roots = styles_doc.iter().chain([&content_doc]).map(|doc| &doc.root);
+    let style_table = StyleTable::from_roots(style_roots, context)?;
 
-    let style_table = StyleTable::from_roots(
-        [&styles_doc.root, &content_doc.root],
-        context.limits.max_nesting_depth,
-    );
+    // Pandoc does not read the metadata of an ODT file.
+    let meta_doc = if body == Body::Text {
+        None
+    } else {
+        let meta_bytes = archive.read("meta.xml").map_err(|err| unzip_error(&err))?;
+        meta_bytes
+            .as_deref()
+            .map(decode_part)
+            .transpose()?
+            .map(|text| parse("meta.xml", text))
+            .transpose()?
+    };
 
-    convert_office_text(
-        office_text,
+    let mut doc = convert_body(
+        body,
+        element,
         &style_table,
-        Some(&mut archive),
-        false,
+        Source::Package(&mut archive),
         options,
         context,
-    )
+    )?;
+    if let Some(meta_doc) = meta_doc {
+        doc.meta = metadata::read(&meta_doc.root);
+    }
+    Ok(doc)
 }
 
-/// Reads a flat `.fodt` XML document into a [`Pandoc`] document.
-pub(crate) fn read_fodt(
+pub(crate) fn read_flat(
+    body: Body,
     sources: &Sources,
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    let label = weavon_data::concat2("F", body.label());
     let size = sources
         .0
         .iter()
@@ -92,23 +145,20 @@ pub(crate) fn read_fodt(
                 ))
         });
     if size as u64 > context.limits.max_input_size {
-        return Err(crate::BoxError::from(Error::Parse(
-            weavon_core::shared::text_owned(weavon_data::concat5(
-                "FODT input size ",
-                &weavon_data::usize_str(size),
-                " exceeds limit of ",
-                &weavon_data::u64_str(context.limits.max_input_size),
-                " bytes",
-            )),
-        )));
+        return Err(crate::BoxError::from(crate::parse_err_fmt(format_args!(
+            "{label} input size {size} exceeds limit of {} bytes",
+            context.limits.max_input_size
+        ))));
     }
     let xml_budget = XmlBudget::for_document(context);
     let xml_opts = XmlOptions::default();
     let doc = xml_budget
         .parse(&sources.concat(), xml_opts)
-        .map_err(|err| Error::Xml {
-            file: weavon_ast::Text::default(),
-            message: err.format_pandoc(),
+        .map_err(|err| {
+            err.native_refusal(&label).unwrap_or_else(|| Error::Xml {
+                file: weavon_ast::Text::default(),
+                message: err.format_pandoc(),
+            })
         })?;
 
     if !is_el(&doc.root, OFFICE, "document") {
@@ -126,15 +176,15 @@ pub(crate) fn read_fodt(
             "Could not read styles",
         )));
     }
-    let office_text = doc
-        .root
-        .child(OFFICE, "body")
-        .and_then(|body| body.child(OFFICE, "text"))
-        .ok_or_else(|| crate::parse_err("Could not convert opendocument"))?;
+    let element = body.find(&doc.root)?;
 
-    let style_table = StyleTable::from_roots([&doc.root], context.limits.max_nesting_depth);
+    let style_table = StyleTable::from_roots([&doc.root], context)?;
 
-    convert_office_text(office_text, &style_table, None, true, options, context)
+    let mut converted = convert_body(body, element, &style_table, Source::Flat, options, context)?;
+    if body != Body::Text {
+        converted.meta = metadata::read(&doc.root);
+    }
+    Ok(converted)
 }
 
 fn decode_part(bytes: &[u8]) -> Result<&str> {
@@ -145,9 +195,15 @@ fn decode_part(bytes: &[u8]) -> Result<&str> {
     .map_err(Into::into)
 }
 
-fn parse_part(name: &str, text: &str, budget: &XmlBudget, opts: XmlOptions) -> Result<xml::XmlDoc> {
+fn parse_part(
+    label: &str,
+    name: &str,
+    text: &str,
+    budget: &XmlBudget,
+    opts: XmlOptions,
+) -> Result<xml::XmlDoc> {
     (budget.parse(text, opts).map_err(|err| {
-        err.native_refusal("ODT").unwrap_or_else(|| Error::Xml {
+        err.native_refusal(label).unwrap_or_else(|| Error::Xml {
             file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
             message: err.format_pandoc(),
         })
@@ -170,7 +226,8 @@ mod tests {
             crate::ns::DRAW,
             crate::ns::XLINK,
         );
-        read_fodt(
+        read_flat(
+            Body::Text,
             &Sources::from_text(document),
             &ReaderOptions::default(),
             context,
@@ -180,7 +237,8 @@ mod tests {
     #[test]
     fn fodt_reports_the_pandoc_span_for_an_unexpected_close_tag() {
         assert_eq!(
-            read_fodt(
+            read_flat(
+                Body::Text,
                 &Sources::from_text("<a><b></a>"),
                 &ReaderOptions::default(),
                 &mut Context::pure(),
@@ -743,7 +801,7 @@ mod tests {
         let bytes = zip
             .finish()
             .map_err(|error| Error::App(error.to_string().into()))?;
-        let doc = read_odt(&bytes, &ReaderOptions::default(), &mut context)?;
+        let doc = read_package(Body::Text, &bytes, &ReaderOptions::default(), &mut context)?;
         assert!(matches!(doc.blocks.as_slice(), [Block::Para(inlines)]
             if matches!(inlines.as_slice(), [Inline::Image(b)]
                 if b.2.url == href && context.media.get(&b.2.url).is_some())));
@@ -752,7 +810,8 @@ mod tests {
 
     #[test]
     fn flat_document_reports_the_expected_root() {
-        let error = read_fodt(
+        let error = read_flat(
+            Body::Text,
             &Sources::from_text("<unrelated/>"),
             &ReaderOptions::default(),
             &mut Context::pure(),
@@ -852,11 +911,11 @@ mod tests {
         let options = ReaderOptions::default();
         let mut context = Context::pure();
         assert!(
-            matches!(read_fodt(&input, &options, &mut context).map_err(Error::from),
+            matches!(read_flat(Body::Text, &input, &options, &mut context).map_err(Error::from),
             Err(Error::Parse(message)) if message == "Could not read styles")
         );
         context.set_compat_mode(weavon_core::CompatMode::Native);
-        let doc = read_fodt(&input, &options, &mut context)?;
+        let doc = read_flat(Body::Text, &input, &options, &mut context)?;
         assert_eq!(
             doc.blocks,
             [Block::Para(vec![Inline::Str("Checked.".into())])]
