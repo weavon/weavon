@@ -318,16 +318,17 @@ impl Settings {
         }
     }
 
-    /// Applies the heading rules of the style sheet.
+    /// Applies the heading rules of the style sheet. A size and a line height
+    /// that are out of range get the nearest value in range.
     pub fn apply_heading_rules(&mut self, sheet: &Sheet) {
         for (style, rule) in self.headings.iter_mut().zip(&sheet.headings) {
             if let Some(size) = rule.font_size {
-                style.size = size.resolve(self.font_size);
+                style.size = size.resolve(self.font_size).clamp(4.0, 96.0);
                 style.before = style.size * 0.9;
                 style.after = style.size * 0.45;
             }
             if let Some(height) = rule.line_height {
-                style.line_height = height;
+                style.line_height = height.clamp(0.5, 3.0);
             }
             if let Some(top) = rule.margin_top {
                 style.before = top.resolve(style.size);
