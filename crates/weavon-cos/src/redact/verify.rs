@@ -245,7 +245,6 @@ struct Shown {
 #[derive(Default)]
 struct Check<'p> {
     patterns: &'p [Pattern],
-    /// Takes the text in place of a comparison with the targets.
     reader: Option<remaining::Reader<'p>>,
     texts: Vec<usize>,
     areas: BTreeMap<usize, Vec<(usize, Bounds)>>,

@@ -9,7 +9,7 @@ use crate::sort::insert_all;
 use crate::text;
 
 /// The usual names of the PDF syntax with three characters or more (ISO
-/// 32000-1).
+/// 32000-1 and ISO 32000-2).
 const SYNTAX: &str = "AFRelationship AIS ASCII85Decode ASCIIHexDecode AbsoluteColorimetric \
     AcroForm Action ActualText After All Alpha Alt Alternate Alternates And \
     Angle Annot Annots AntiAlias AppDefault Approved Art ArtBox Artifact \
@@ -95,7 +95,6 @@ pub(crate) fn is_shown_text(operator: &[u8], operand: &Object) -> bool {
 
 pub(crate) struct Names<'p> {
     pub(crate) patterns: &'p [Pattern],
-    /// The new name of each name, or `None` for a name that holds no text.
     renamed: BTreeMap<Name, Option<Name>>,
     destinations: BTreeSet<Name>,
     /// The glyph names and the names of the encodings. A font program or a
@@ -103,7 +102,6 @@ pub(crate) struct Names<'p> {
     fixed: BTreeSet<Name>,
     /// Names of the file that can be equal to a new name.
     taken: BTreeSet<Name>,
-    /// The strings and the names of [`Names::clean`] that lost text.
     pub(crate) cleaned: u64,
 }
 
@@ -171,13 +169,10 @@ impl<'p> Names<'p> {
         patterns.any(|pattern| pattern::in_name(pattern, name))
     }
 
-    /// Returns `true` when a name that the file chooses holds the text.
     pub(crate) fn remains(&self, name: &Name) -> bool {
         self.holds_text(name) && !self.is_syntax(name)
     }
 
-    /// Returns `true` for a name that has its meaning from the PDF syntax or
-    /// from a font, so a rename breaks the file.
     fn is_syntax(&self, name: &Name) -> bool {
         let bytes = name.as_bytes();
         bytes.len() < 3
@@ -213,7 +208,6 @@ impl<'p> Names<'p> {
         new
     }
 
-    /// Cleans the operands that are not shown text.
     pub(crate) fn clean_items(&mut self, items: &mut [Item]) -> bool {
         let mut changed = false;
         for item in items {
@@ -239,8 +233,6 @@ impl<'p> Names<'p> {
         changed
     }
 
-    /// Removes the text from each string and each name of `object`. Returns
-    /// `None` when nothing changes.
     pub(crate) fn clean(&mut self, object: &Object) -> Option<Object> {
         let clean = match object {
             Object::Name(name) => Object::Name(self.escaped(name)?),
@@ -264,8 +256,6 @@ impl<'p> Names<'p> {
         Some(clean)
     }
 
-    /// Cleans the values of `dict` as [`Names::clean`] does. A date or a
-    /// language that holds the text goes with its key.
     pub(crate) fn clean_dict(&mut self, dict: &Dict) -> Option<Dict> {
         let mut changed = false;
         let mut new = Vec::with_capacity(dict.len());

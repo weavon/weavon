@@ -1,5 +1,3 @@
-//! The removal of a text from XMP metadata.
-
 use std::ops::Range;
 
 use super::pattern::{self, Encoding, Pattern};
@@ -13,11 +11,6 @@ fn holds(patterns: &[Pattern], text: &str) -> bool {
     patterns.any(|pattern| pattern::contains(pattern, text))
 }
 
-/// Removes each match from the XMP packet `data`, or returns `None` when no
-/// value, name or comment of the packet holds a match. The packet stays valid.
-/// A property that is a free text loses the characters of the match, and
-/// another property goes as a whole. The packet becomes empty when a namespace
-/// holds a match. In data that is not XMP, each match goes.
 pub(super) fn scrub(
     patterns: &[Pattern],
     data: &[u8],
@@ -38,7 +31,6 @@ pub(super) fn scrub(
     Ok(Some(encoding.encode(&clean.unwrap_or_default())))
 }
 
-/// Returns `None` when a namespace outside the properties holds a match.
 fn scrub_properties(patterns: &[Pattern], packet: &str, xmp: &Xmp) -> Option<String> {
     let mut cuts: Vec<(Range<usize>, String)> = Vec::new();
     for text in xmp.texts.iter().filter(|text| holds(patterns, &text.value)) {
@@ -50,7 +42,7 @@ fn scrub_properties(patterns: &[Pattern], packet: &str, xmp: &Xmp) -> Option<Str
             .checked_sub(1)
             .and_then(|index| xmp.properties.get(index));
         let property = before.filter(|property| place.end <= property.place.end);
-        if text.is_value && property.is_none_or(Property::is_free_text) {
+        if text.is_editable && property.is_none_or(Property::is_free_text) {
             let raw = packet.get(place.clone()).unwrap_or_default();
             let clean = pattern::scrub_xml(patterns, raw).unwrap_or_default();
             cuts.push((place.clone(), clean));

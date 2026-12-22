@@ -75,7 +75,6 @@ fn each_project_template_builds_a_pdf_that_passes_each_check() {
     }
 }
 
-/// Adds a tagged text field with the name `name` and the extra `entries`.
 fn with_text_field(pdf: &[u8], entries: &str) -> Vec<u8> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -195,7 +194,6 @@ fn each_command_that_writes_a_pdf_keeps_both_standards() {
     }
 }
 
-/// The decoded data of each stream and the file itself.
 fn searchable(pdf: Vec<u8>) -> Vec<Vec<u8>> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -386,8 +384,6 @@ fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
     }
 }
 
-/// Writes a copy of `from` to `to` with changes to its catalog and its XMP
-/// packet.
 fn with_catalog(from: &Path, to: &Path, change: impl FnOnce(&mut Dict, &mut String)) {
     let source = SliceSource(std::fs::read(from).unwrap());
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();

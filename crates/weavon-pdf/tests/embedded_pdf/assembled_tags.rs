@@ -65,7 +65,6 @@ fn assembled(
     )
 }
 
-/// Changes the dictionary of the first page of `pdf`.
 fn with_page(
     pdf: Vec<u8>,
     change: impl FnOnce(&mut IncrementalWriter<'_, '_>, &mut Dict),
@@ -260,8 +259,6 @@ fn claims(pdf: &[u8]) -> StandardClaims {
     StandardClaims::of(&CosDoc::open(&source, CosLimits::default()).unwrap()).unwrap()
 }
 
-/// Asserts that an assembly with `file` makes no PDF/A claim, and that it
-/// stops when the caller names PDF/A.
 fn assert_no_archive_claim(file: &[u8], reason: &str) {
     for is_prepended in [true, false] {
         let files = |variables: &[(&str, &str)], context: &mut Context| {

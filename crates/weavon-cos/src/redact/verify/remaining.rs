@@ -66,8 +66,9 @@ impl Reader<'_> {
 /// Reads the text of the newest revision of `doc`. This is the text that the
 /// pages, the forms, the annotations, the tiling patterns and the soft masks
 /// show, each string of an object or of a content stream, and the text of the
-/// XMP metadata. The result shows if a name that is not a word of the PDF
-/// syntax holds a match, but it does not list the names.
+/// XMP metadata. The result shows if a name that
+/// [`redact_pdf`](crate::redact_pdf) can change holds a match, but it does
+/// not list the names.
 ///
 /// Use this function to find text for new targets, and to check a file that
 /// [`redact_pdf`](crate::redact_pdf) wrote. A target can thus be a word of the
@@ -106,7 +107,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
         overlay.limits().check()?;
         match overlay.get(r)? {
             Node::Object(object) => check.object(r, &object),
-            Node::Stream(stream) => check.other_stream(&overlay, r, &stream)?,
+            Node::Stream(stream) => check.undrawn_stream(&overlay, r, &stream)?,
         }
     }
     if let Some(info) = overlay.info() {
@@ -131,8 +132,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
 }
 
 impl Check<'_> {
-    /// Reads the metadata, or content that no page draws with an operator.
-    fn other_stream(
+    fn undrawn_stream(
         &mut self,
         overlay: &Overlay<'_, '_>,
         r: ObjRef,

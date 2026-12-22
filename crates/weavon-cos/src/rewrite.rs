@@ -56,8 +56,6 @@ pub(crate) struct Copier<'a, 's> {
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     parent_keys: BTreeMap<(usize, ObjRef), (&'static str, i64)>,
     dropped: BTreeSet<(usize, ObjRef)>,
-    /// The objects of `lender` that take the place of an object of another
-    /// source.
     stand_ins: BTreeMap<(usize, ObjRef), ObjRef>,
     lender: Option<Source<'a, 's>>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
@@ -164,14 +162,10 @@ impl<'a, 's> Copier<'a, 's> {
         }
     }
 
-    /// Makes `source` the source that has a copy of each page of the other
-    /// sources.
     pub(crate) fn lend_from(&mut self, source: Source<'a, 's>) {
         self.lender = Some(source);
     }
 
-    /// Puts `to` of the lender in the place of `from`. Returns `false` when
-    /// `from` already has a stand-in.
     pub(crate) fn stand_in(&mut self, source: Source<'a, 's>, from: ObjRef, to: ObjRef) -> bool {
         let key = (source.index, from);
         if self.stand_ins.contains_key(&key) {

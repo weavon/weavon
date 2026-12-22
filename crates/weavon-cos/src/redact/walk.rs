@@ -42,8 +42,6 @@ pub(crate) enum Mark {
     Shading {
         clip: Bounds,
     },
-    /// A `BDC` operation, with the glyphs and the operations before its
-    /// `EMC` or the end of the content.
     Marked {
         glyphs: Range<usize>,
         items: Range<usize>,
@@ -561,8 +559,6 @@ impl Walker<'_, '_, '_, '_> {
     }
 }
 
-/// The text of `glyphs` in the order of the content. A gap gives a space, and
-/// a new line or a wide gap gives a line end.
 pub(crate) fn joined(glyphs: &[Glyph]) -> String {
     let mut text = String::new();
     let mut before: Option<&Glyph> = None;

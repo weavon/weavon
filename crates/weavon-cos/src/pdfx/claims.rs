@@ -133,9 +133,7 @@ pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> Result<StandardC
     })
 }
 
-/// Returns the XMP packet of `doc` without each claim that a file of
-/// `others` does not share, or `None` when the packet can stay. A PDF/UA
-/// claim needs a PDF that is `tagged` as a whole.
+/// A PDF/UA claim needs a PDF that is `tagged` as a whole.
 pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
     others: impl Iterator<Item = &'d CosDoc<'s>>,
@@ -156,8 +154,6 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
     Ok(packet_without(doc, &broken)?.map(|(_, _, text)| text))
 }
 
-/// Returns the reference and the dictionary of the XMP metadata of `doc`, and
-/// the packet without the claims of `broken`.
 fn packet_without(
     doc: &CosDoc<'_>,
     broken: &StandardClaims,

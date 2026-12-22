@@ -29,11 +29,9 @@ impl QName {
 
 /// Each range is the place of the markup in the decoded text.
 pub(super) enum Event<'e> {
-    /// The attributes include the namespace declarations.
     Open(&'e QName, Vec<Attribute>, Range<usize>),
     Text(&'e str, Range<usize>),
-    /// A comment, a processing instruction or a declaration.
-    Other(&'e str, Range<usize>),
+    Markup(&'e str, Range<usize>),
     Close(Range<usize>),
 }
 
@@ -41,14 +39,13 @@ pub(super) struct Attribute {
     pub(super) name: QName,
     pub(super) value: String,
     pub(super) place: Range<usize>,
-    /// The length of the markup of the value.
-    raw_len: usize,
+    raw_value_len: usize,
 }
 
 impl Attribute {
     pub(super) fn value_place(&self) -> Range<usize> {
         let end = self.place.end - 1;
-        end - self.raw_len..end
+        end - self.raw_value_len..end
     }
 }
 
@@ -169,7 +166,7 @@ pub(super) fn read(text: &str, limits: &CosLimits, visit: &mut dyn FnMut(Event<'
                 visit(Event::Text(ch.encode_utf8(&mut [0; 4]), place));
             }
             Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {
-                visit(Event::Other(body, place));
+                visit(Event::Markup(body, place));
             }
             Kind::Eof => break,
         }
@@ -226,8 +223,8 @@ fn open_element<'t>(
         let quote = body
             .get(attribute.at..)
             .and_then(|text| text.find(['"', '\'']));
-        let raw_len = attribute.value.len();
-        let place = start..start + quote.unwrap_or_default() + raw_len + 2;
+        let raw_value_len = attribute.value.len();
+        let place = start..start + quote.unwrap_or_default() + raw_value_len + 2;
         let prefix = match attribute.name {
             "xmlns" => Some(""),
             name => name.strip_prefix("xmlns:"),
@@ -247,7 +244,7 @@ fn open_element<'t>(
             },
             value,
             place,
-            raw_len,
+            raw_value_len,
         });
     }
     let name = namespaces.qname(tag, false)?;

@@ -80,7 +80,6 @@ const SCHEMAS: [(&str, &str, &str); 21] = [
     ("aux", "http://ns.adobe.com/exif/1.0/aux/", "*"),
 ];
 
-/// The words of the XML declaration and of the packet wrapper.
 const WRAPPER: &str =
     "xml version 1.0 encoding UTF-8 utf-8 xpacket begin id W5M0MpCehiHzreSzNTczkc9d end w r";
 
@@ -91,13 +90,10 @@ fn names_of(namespace: &str) -> &'static str {
         .map_or("", |schema| schema.2)
 }
 
-/// Returns `true` when the name is not part of the syntax of RDF.
-fn is_field(name: &QName) -> bool {
+fn is_outside_rdf(name: &QName) -> bool {
     ![XMLNS, XML, RDF].contains(&&*name.namespace)
 }
 
-/// The array type and the value type of a name. A known name with no types
-/// gives an empty text.
 fn types_of(name: &QName) -> Option<&'static str> {
     names_of(&name.namespace)
         .split_whitespace()
@@ -106,19 +102,15 @@ fn types_of(name: &QName) -> Option<&'static str> {
         .map(|(_, types)| types)
 }
 
-/// A property of the packet.
 pub(crate) struct Property {
     name: QName,
-    /// The items of an array are lines.
     value: String,
     array: u8,
-    /// The value has fields with names.
     is_structure: bool,
     pub(crate) place: Range<usize>,
 }
 
 impl Property {
-    /// Returns `true` when the value can lose characters and stay valid.
     pub(crate) fn is_free_text(&self) -> bool {
         types_of(&self.name).is_some_and(|types| types.ends_with('t'))
     }
@@ -165,14 +157,10 @@ fn is_mime_type(text: &str) -> bool {
         .is_some_and(|(kind, subtype)| is_part(kind) && is_part(subtype))
 }
 
-/// A text of the packet that is not a word of XMP, such as a value, a
-/// comment or an unknown name.
 pub(crate) struct Text {
     pub(crate) value: String,
-    /// The place of the markup of the text.
     pub(crate) place: Range<usize>,
-    /// The packet stays well-formed when the text loses characters.
-    pub(crate) is_value: bool,
+    pub(crate) is_editable: bool,
 }
 
 /// An XMP packet.
@@ -180,7 +168,6 @@ pub(crate) struct Text {
 pub struct Xmp {
     pub(crate) properties: Vec<Property>,
     pub(crate) texts: Vec<Text>,
-    /// The namespaces and the property names of the extension schemas.
     declared: Vec<String>,
 }
 
@@ -188,10 +175,7 @@ struct Reader {
     xmp: Xmp,
     level: usize,
     rdf: usize,
-    /// The property that is open.
     property: Option<Property>,
-    /// The level of an open entry of an extension schema, and the length of
-    /// the property value at its start.
     entry: Option<(usize, usize)>,
 }
 
@@ -204,14 +188,14 @@ impl Reader {
                     property.value.push_str(text);
                 }
                 match self.xmp.texts.last_mut() {
-                    Some(last) if last.is_value && last.place.end == place.start => {
+                    Some(last) if last.is_editable && last.place.end == place.start => {
                         last.value.push_str(text);
                         last.place.end = place.end;
                     }
                     _ => self.text(text, place, true),
                 }
             }
-            Event::Other(text, place) => {
+            Event::Markup(text, place) => {
                 let words = text.split(|c: char| c.is_whitespace() || "=\"'\u{FEFF}".contains(c));
                 let words = words.filter(|word| !WRAPPER.split(' ').any(|known| known == *word));
                 let words: Vec<&str> = words.collect();
@@ -224,12 +208,12 @@ impl Reader {
         }
     }
 
-    fn text(&mut self, value: &str, place: Range<usize>, is_value: bool) {
+    fn text(&mut self, value: &str, place: Range<usize>, is_editable: bool) {
         if !value.trim().is_empty() {
             self.xmp.texts.push(Text {
                 value: value.to_owned(),
                 place,
-                is_value,
+                is_editable,
             });
         }
     }
@@ -261,7 +245,7 @@ impl Reader {
         } else if self.rdf != 0 && self.level == self.rdf + 1 {
             let properties = attributes
                 .into_iter()
-                .filter(|attribute| is_field(&attribute.name))
+                .filter(|attribute| is_outside_rdf(&attribute.name))
                 .map(|attribute| Property {
                     name: attribute.name,
                     value: attribute.value,
@@ -275,11 +259,13 @@ impl Reader {
                 name: name.clone(),
                 value: String::new(),
                 array: b'-',
-                is_structure: attributes.iter().any(|attribute| is_field(&attribute.name)),
+                is_structure: attributes
+                    .iter()
+                    .any(|attribute| is_outside_rdf(&attribute.name)),
                 place,
             });
         } else if let Some(property) = &mut self.property {
-            property.is_structure |= is_field(name);
+            property.is_structure |= is_outside_rdf(name);
             let is_array = *name.namespace == *RDF && matches!(&*name.local, "Alt" | "Seq" | "Bag");
             if self.level == self.rdf + 3 && is_array {
                 property.array = name.local.as_bytes()[0];
@@ -335,7 +321,6 @@ impl Xmp {
         Ok(reader.xmp)
     }
 
-    /// The inner error is the reason why the packet cannot be read.
     pub(super) fn of(
         doc: &CosDoc<'_>,
         catalog: &Dict,
@@ -409,8 +394,6 @@ impl Xmp {
     }
 }
 
-/// Returns `text` with a new text for each place. The places are in order, and
-/// a place inside the place before it has no effect.
 pub(crate) fn replaced(text: &str, cuts: Vec<(Range<usize>, String)>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;

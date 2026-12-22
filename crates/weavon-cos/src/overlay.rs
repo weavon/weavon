@@ -148,12 +148,10 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
-    /// Returns the dictionary of `r`, or an empty one when `r` has none.
     pub(crate) fn dict_at(&self, r: ObjRef) -> Result<Dict> {
         Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
     }
 
-    /// Sets `key` in the dictionary of `r`, when `r` has one.
     pub(crate) fn set_entry(&mut self, r: ObjRef, key: &str, value: Object) -> Result<()> {
         if let Some(mut dict) = self.dict(Some(&Object::Ref(r)))? {
             dict.insert(key, value);

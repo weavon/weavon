@@ -1,9 +1,3 @@
-//! The entry points of the embedded engine.
-//!
-//! The engine imports the pages of the prepended and appended files with no
-//! structure tags. This module puts the tags back, and it decides which
-//! standards the PDF claims.
-
 use std::borrow::Cow;
 
 use weavon_ast::{MetaValue, Pandoc, join_text};
@@ -229,7 +223,6 @@ impl UaClaim {
 
 struct Request {
     claim: UaClaim,
-    /// The caller named a level of PDF/A.
     asks_archive: bool,
     /// The standards for the engine, when they are not those of the caller.
     engine: Option<Vec<PdfStandard>>,
@@ -363,7 +356,6 @@ enum Gap {
     Checks(String),
 }
 
-/// Reports that the files do not permit the claim of `standard`.
 fn refuse(
     standard: &str,
     code: &str,
@@ -395,8 +387,6 @@ impl Attached<'_> {
         self.before.is_empty() && self.after.is_empty()
     }
 
-    /// Puts the structure tags of the files into `pdf`, the output of the
-    /// engine, and settles its claims.
     fn finish(
         &self,
         pdf: Vec<u8>,
@@ -452,8 +442,6 @@ impl Attached<'_> {
         Ok(pdf)
     }
 
-    /// Returns the name of the first file that cannot be read or does not
-    /// pass `test`.
     fn first_without(
         &self,
         test: &dyn Fn(&CosDoc<'_>) -> std::result::Result<bool, CosError>,
@@ -471,7 +459,6 @@ impl Attached<'_> {
         None
     }
 
-    /// Removes the PDF/A claim of `pdf` when a file does not make it.
     fn settle_archive(
         &self,
         pdf: Vec<u8>,

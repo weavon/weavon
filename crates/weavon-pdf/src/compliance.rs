@@ -1647,8 +1647,6 @@ mod tests {
         assert!(msg.contains("(Real & Valid)"), "{msg}");
     }
 
-    /// Returns a packet with these attributes and properties in its
-    /// `rdf:Description`.
     fn packet(attributes: &str, properties: &str) -> String {
         format!(
             "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \

@@ -145,9 +145,9 @@ fn adopt<'a, 's>(
             .as_ref()
             .and_then(Object::as_dict)
             .and_then(|holder| holder.get(b"Resources"));
-        pair(copier, source, main, page.get(b"Resources"), resources)?;
+        lend_values(copier, source, main, page.get(b"Resources"), resources)?;
         let (annots, copies) = (page.dict.get(b"Annots"), copy.dict.get(b"Annots"));
-        pair(copier, source, main, annots, copies)?;
+        lend_values(copier, source, main, annots, copies)?;
     }
     Ok(at + tree.pages.len())
 }
@@ -183,10 +183,7 @@ fn content_form(
     Ok((!is_own).then_some(found))
 }
 
-/// Makes each reference in `copy` the stand-in of the reference at the same
-/// place in `value`. One of the two can be a reference to a value that the
-/// other holds.
-fn pair<'a, 's>(
+fn lend_values<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
     main: Source<'a, 's>,

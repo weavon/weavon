@@ -74,8 +74,6 @@ fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
         .collect()
 }
 
-/// Adds the matches of `rule` in the text that the PDF reader does not read,
-/// such as the value of a form field or the text of an annotation.
 pub(crate) fn add_hidden_matches(
     input: &[u8],
     rule: &Rule,
@@ -98,11 +96,6 @@ pub(crate) fn add_hidden_matches(
     Ok(())
 }
 
-/// Removes each term from the pages and the strings of a PDF and keeps the
-/// layout, the images and the form fields. With `scrub_metadata`, the
-/// document information and the XMP metadata of the catalog go too, except
-/// the PDF/A claim. Returns the new file and the message of
-/// [`claims::settle`], or an error when a term remains in the new file.
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],

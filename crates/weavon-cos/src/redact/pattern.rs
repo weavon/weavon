@@ -243,7 +243,6 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     )
 }
 
-/// Removes each match from XML text. A reference goes as a whole.
 pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
     scrub_units(patterns, xml_units(text))
 }

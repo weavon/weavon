@@ -133,13 +133,13 @@ pub(super) fn check_no_forbidden_actions(
     }
 }
 
+const INVISIBLE: i64 = 1;
 const HIDDEN: i64 = 1 << 1;
 const PRINT: i64 = 1 << 2;
-/// Invisible, Hidden, NoView and ToggleNoView.
-const UNSEEN: i64 = 1 | HIDDEN | 1 << 5 | 1 << 8;
+const NO_VIEW: i64 = 1 << 5;
+const TOGGLE_NO_VIEW: i64 = 1 << 8;
+const UNSEEN: i64 = INVISIBLE | HIDDEN | NO_VIEW | TOGGLE_NO_VIEW;
 
-/// Runs a check on the dictionary and the subtype of each annotation. The
-/// check gives the defect of the annotation, or an empty text.
 fn check_each_annotation(
     doc: &mut Document<'_>,
     pages: &[Page],

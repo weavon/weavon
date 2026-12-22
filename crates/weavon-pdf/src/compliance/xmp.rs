@@ -6,7 +6,6 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 
-/// The packet of the catalog, or the reason why the checks cannot read it.
 pub(super) type Packet = std::result::Result<Xmp, String>;
 
 pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {

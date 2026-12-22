@@ -5,10 +5,6 @@ use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
 use super::edit::{failed, limits};
 
-/// Removes a PDF/A-2 or PDF/UA-1 claim from `bytes` when `bytes` does not
-/// pass the check of the standard. An edit can break a claim. For example, a
-/// selection of pages can start with a heading below level 1. Returns a
-/// message with the failed checks, or `None` when the claims stay.
 pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
     let source = SliceSource(&bytes[..]);
     let output = CosDoc::open(&source, limits(false)).map_err(failed)?;

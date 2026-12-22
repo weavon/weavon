@@ -3,7 +3,6 @@ use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
-/// A page with a title, so the packet has a date, a MIME type and a title.
 fn sample() -> Vec<u8> {
     let document = doc(&[("title", meta_text("Contract"))], vec![para("Text")]);
     write_embedded_pdf(
