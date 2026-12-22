@@ -2,11 +2,12 @@ use std::path::Path;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
 
 use super::{
     State, attrs,
-    blocks::{Sections, caption},
+    blocks::Sections,
     inlines::{block_cost, monospace},
 };
 use crate::limit;
@@ -75,7 +76,15 @@ impl State<'_> {
                 },
             })
             .collect();
+        // The copies of a cell have no text of their own.
+        let copied = entries.iter().any(|entry| entry.copies > 1);
+        let trace = self.trace.take_if(|_| copied);
+        self.join(&body, lines);
         let rows = self.place_cells(entries, &columns, &mut generated, path, depth)?;
+        self.unjoin();
+        if copied {
+            self.trace = trace;
+        }
         self.assemble_table(lines, attributes, specs, rows, depth)
     }
 
@@ -148,7 +157,7 @@ impl State<'_> {
                         copy
                     } else {
                         let before = self.headings.len();
-                        let content = self.table_cell(item.value, mode, loose, path, depth)?;
+                        let content = self.table_cell(item.value, style, loose, path, depth)?;
                         if copy != 0 {
                             self.charge(block_cost(&content))?;
                         }
@@ -205,9 +214,7 @@ impl State<'_> {
             col_specs: specs,
             ..Table::default()
         };
-        if let Some(title) = attributes.title {
-            table.caption = caption(self.inlines(title, depth + 1)?);
-        }
+        table.caption = self.caption(attributes.title, depth)?;
         if footer
             && !rows.is_empty()
             && let Some(row) = rows.pop()
@@ -243,23 +250,26 @@ impl State<'_> {
     fn table_cell(
         &mut self,
         raw: &str,
-        mode: Option<char>,
+        style: Option<char>,
         loose: bool,
         path: &Path,
         depth: usize,
     ) -> Result<Vec<Block>> {
         let value = raw.trim();
-        let content = match mode {
+        let content = match style {
             Some('a') => self.blocks(
                 &value.lines().collect::<Vec<_>>(),
                 path,
                 depth + 1,
                 Sections::Cell,
             )?,
-            Some('l') => vec![Block::code_block(
-                Default::default(),
-                weavon_core::shared::text_from(raw.trim_start()),
-            )],
+            Some('l') => {
+                self.mark(NodeKind::CodeBlock, value);
+                vec![Block::code_block(
+                    Default::default(),
+                    weavon_core::shared::text_from(raw.trim_start()),
+                )]
+            }
             _ if value.is_empty() => Vec::new(),
             _ => {
                 let mut contents = Vec::new();
@@ -268,14 +278,33 @@ impl State<'_> {
                     let comment =
                         |line: &str| line.trim_start().starts_with("//") && line.trim() != "//";
                     let trailing_comment = text.lines().last().is_some_and(comment);
-                    let text = text
+                    let lines = text
                         .lines()
                         .filter(|line| {
                             !comment(line) && !(line.starts_with('[') && line.ends_with(']'))
                         })
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                        .collect::<Vec<_>>();
+                    let text = lines.join("\n");
+                    self.join(&text, &lines);
+                    let mono = (style == Some('m')).then(|| self.start_mono());
                     let mut inline = self.inlines(&text, depth + 1)?;
+                    if let Some(mono) = mono {
+                        self.end_mono(mono, None);
+                    }
+                    if !inline.is_empty() {
+                        let kind = if loose {
+                            NodeKind::Para
+                        } else {
+                            NodeKind::Plain
+                        };
+                        self.mark(kind, &text);
+                        match style {
+                            Some('e') => self.mark_nested(NodeKind::Emph, &text),
+                            Some('s') => self.mark_nested(NodeKind::Strong, &text),
+                            _ => {}
+                        }
+                    }
+                    self.unjoin();
                     if trailing_comment && !inline.is_empty() {
                         inline.push(Inline::SoftBreak);
                     }

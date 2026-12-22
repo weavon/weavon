@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, ListAttributes, ListNumberStyle};
 
 use super::{Sections, State, attrs, interrupt, is_comment, pending};
@@ -23,30 +24,36 @@ impl State<'_> {
         self.depth(depth)?;
         let mode = self.context.compat_mode();
         let mut items = Vec::new();
+        let start = *i;
         while let Some(current) = lines
             .get(*i)
             .and_then(|line| marker(line))
             .filter(|current| current.kind == first.kind && current.level == first.level)
         {
-            let mut text = current.text.to_owned();
+            let item_start = *i;
+            let mut parts = vec![current.text];
             *i += 1;
             while let Some(line) = lines
                 .get(*i)
                 .filter(|line| !interrupt(line, false, mode) && line.trim() != "+")
             {
                 if !is_comment(line.trim_start()) {
-                    text.push('\n');
-                    text.push_str(line.trim());
+                    parts.push(line.trim());
                 }
                 *i += 1;
             }
+            let mut text = parts.join("\n");
             for (task, mark) in [("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
                 if let Some(rest) = text.strip_prefix(task) {
                     text = weavon_data::concat2(mark, rest);
                     break;
                 }
             }
+            // A task mark and its character have the same length.
+            self.join(&text, &parts);
             let mut item = vec![Block::Para(self.inlines(&text, depth)?)];
+            self.mark(NodeKind::Para, &text);
+            self.unjoin();
             loop {
                 let mut next = *i;
                 while lines.get(next).is_some_and(|line| line.trim().is_empty()) {
@@ -91,6 +98,7 @@ impl State<'_> {
                         })
                     {
                         let term = self.inlines(term, depth)?;
+                        self.mark_lines(NodeKind::DefinitionList, &lines[*i..=*i]);
                         item.push(Block::DefinitionList(vec![(term, vec![vec![]])]));
                         *i += 1;
                     } else if scope.definition == Some(count) {
@@ -107,6 +115,8 @@ impl State<'_> {
                     {
                         let name = self.inlines(term, depth)?;
                         let label = self.inlines(child, depth + 1)?;
+                        self.mark_lines(NodeKind::DefinitionList, &lines[*i + 1..=*i + 1]);
+                        self.mark_lines(NodeKind::DefinitionList, &lines[*i..=*i + 1]);
                         let nested = Block::DefinitionList(vec![(label, vec![vec![]])]);
                         item.push(Block::DefinitionList(vec![(name, vec![vec![nested]])]));
                         *i += 2;
@@ -156,6 +166,10 @@ impl State<'_> {
                 }
                 break;
             }
+            self.mark_lines(
+                NodeKind::Item,
+                lines.get(item_start..*i).unwrap_or_default(),
+            );
             items.push(item);
         }
         let style = weavon_ast::match_name! { attributes.style(),
@@ -175,6 +189,14 @@ impl State<'_> {
             style,
             ..ListAttributes::default()
         };
+        let kind = match first.kind {
+            ListKind::Bullet => NodeKind::BulletList,
+            _ => NodeKind::OrderedList,
+        };
+        self.mark_lines(kind, lines.get(start..*i).unwrap_or_default());
+        if first.kind == ListKind::Callout {
+            self.mark_lines(NodeKind::Div, lines.get(start..*i).unwrap_or_default());
+        }
         Ok(match first.kind {
             ListKind::Bullet => Block::BulletList(items),
             ListKind::Ordered => Block::ordered_list(options, items),
@@ -200,26 +222,28 @@ impl State<'_> {
         self.depth(depth)?;
         let mode = self.context.compat_mode();
         let mut entries = Vec::new();
+        let start = *i;
         while let Some((term, current, content)) = lines
             .get(*i)
             .and_then(|line| definition(line))
             .filter(|(_, current, _)| *current == count)
         {
             let _ = current;
-            let term = self.inlines(term, depth)?;
+            let text = term;
+            let term = self.inlines(text, depth)?;
+            self.mark(NodeKind::Term, text);
             *i += 1;
             let mut body = Vec::new();
             if !content.is_empty() {
-                let mut paragraph = content.to_owned();
+                let mut parts = vec![content];
                 while let Some(line) = lines
                     .get(*i)
                     .filter(|line| !interrupt(line, false, mode) && line.trim() != "+")
                 {
-                    paragraph.push('\n');
-                    paragraph.push_str(line.trim());
+                    parts.push(line.trim());
                     *i += 1;
                 }
-                body.push(Block::Para(self.inlines(&paragraph, depth)?));
+                body.push(self.joined_paragraph(&parts, depth)?);
             }
             loop {
                 let mut next = *i;
@@ -284,15 +308,14 @@ impl State<'_> {
                     {
                         next += 1;
                     }
-                    let paragraph = lines
+                    let parts = lines
                         .get(start..next)
                         .unwrap_or_default()
                         .iter()
                         .filter(|line| !is_comment(line.trim_start()))
                         .copied()
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    body.push(Block::Para(self.inlines(&paragraph, depth)?));
+                        .collect::<Vec<_>>();
+                    body.push(self.joined_paragraph(&parts, depth)?);
                 } else {
                     break;
                 }
@@ -300,7 +323,20 @@ impl State<'_> {
             }
             entries.push((term, vec![body]));
         }
+        self.mark_lines(
+            NodeKind::DefinitionList,
+            lines.get(start..*i).unwrap_or_default(),
+        );
         Ok(Block::DefinitionList(entries))
+    }
+
+    fn joined_paragraph(&mut self, lines: &[&str], depth: usize) -> Result<Block> {
+        let text = lines.join("\n");
+        self.join(&text, lines);
+        let inlines = self.inlines(&text, depth)?;
+        self.mark(NodeKind::Para, &text);
+        self.unjoin();
+        Ok(Block::Para(inlines))
     }
 }
 

@@ -3,6 +3,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::walk::{Visitor, Walkable};
 use weavon_ast::{Attr, Block, Inline, Pandoc, QuoteType, Target, Text};
 use weavon_core::{Extension, shared};
@@ -12,10 +13,11 @@ use weavon_core::shared::ascii_words_to_inlines as plain_text;
 
 mod macros;
 
+use super::trace::Word;
 use macros::MACROS;
 
-const REFERENCE: &str = "asciidoc-reference";
-const NOTE: &str = "asciidoc-note";
+pub(super) const REFERENCE: &str = "asciidoc-reference";
+pub(super) const NOTE: &str = "asciidoc-note";
 const DELIMITERS: &[&str] = &[
     "+++", "++", "+", "**", "*", "__", "_", "``", "`", "##", "#", "~", "^", "`\"", "`'", ">>",
 ];
@@ -160,13 +162,24 @@ impl State<'_> {
         self.depth(depth)?;
         let mut output = Vec::new();
         let mut i = start;
+        let mut word = Word {
+            step: start,
+            ..Word::default()
+        };
         while i < end {
+            self.follow_word(
+                &mut word,
+                weavon_core::shared::str_to(text, end),
+                &output,
+                i,
+            );
             let tail = weavon_core::shared::str_range(text, i, end);
             let Some(ch) = tail.chars().next() else { break };
             let before = weavon_core::shared::str_range(text, start, i)
                 .chars()
                 .next_back();
             if tail.starts_with(" +\n") {
+                self.mark_break(weavon_core::shared::str_range(text, i, i + 2));
                 output.push(Inline::LineBreak);
                 i += 3;
                 continue;
@@ -189,16 +202,26 @@ impl State<'_> {
             } else if let Some(next) = self.markup_at(text, index, at, end, depth, &mut output)? {
                 next
             } else {
-                typography_at(at, &mut output)
+                let next = typography_at(at, &mut output);
+                if let Some(link @ Inline::Link(_)) = output.last() {
+                    self.mark_inline(link, weavon_core::shared::str_range(text, i, next));
+                }
+                next
             };
         }
+        self.follow_word(
+            &mut word,
+            weavon_core::shared::str_to(text, end),
+            &output,
+            i,
+        );
         if matches!(output.last(), Some(Inline::Space)) {
             output.pop();
         }
         Ok(output)
     }
 
-    fn line_end(&self, at: Cursor<'_>, hard: bool, output: &mut Vec<Inline>) -> Option<usize> {
+    fn line_end(&mut self, at: Cursor<'_>, hard: bool, output: &mut Vec<Inline>) -> Option<usize> {
         let Cursor {
             i,
             ch,
@@ -217,6 +240,9 @@ impl State<'_> {
                     .is_some_and(wide);
             if matches!(output.last(), Some(Inline::Space)) {
                 output.pop();
+            }
+            if hard {
+                self.mark_break(weavon_core::shared::str_to(tail, 1));
             }
             if !east_asian || hard {
                 output.push(if hard {
@@ -308,6 +334,7 @@ impl State<'_> {
         if ch == '<'
             && let Some((url, length)) = angle_link(tail)
         {
+            self.mark(NodeKind::Link, weavon_core::shared::str_to(tail, length));
             output.push(Inline::link(
                 Attr::default(),
                 vec![Inline::Str(weavon_core::shared::text_from(url))],
@@ -331,8 +358,11 @@ impl State<'_> {
                 weavon_core::shared::str_range(text, i + 2, *close).strip_suffix(']')
         {
             let (id, label) = value.split_once(',').unwrap_or((value, value));
-            let label = self.inlines(label, depth + 1)?;
-            self.define_label(id, label);
+            self.anchor_label(id, label, depth)?;
+            self.mark(
+                NodeKind::Span,
+                weavon_core::shared::str_range(text, i, *close + 1),
+            );
             output.push(Inline::span(Attr::new(id, vec![], vec![]), vec![]));
             return Ok(Some(close + 1));
         }
@@ -431,19 +461,24 @@ impl State<'_> {
             };
             let nodes = weavon_ast::match_name! { *delimiter,
                 "+" | "++" => plain_text(value),
-                "+++" => html_inlines(self.html(value, depth)?),
+                "+++" => html_inlines(self.html(value, depth, true)?),
                 "`" | "``" => {
+                    let mono = self.start_mono();
                     let parsed = self.inline_range(text, index, inner, close, depth + 1, false)?;
+                    let whole = matches!(*parsed, [Inline::Str(_)]);
+                    self.end_mono(mono, whole.then_some(weavon_core::shared::str_range(text, i, next)));
                     monospace(parsed)
                 },
                 ">>" => {
                     let (id, label) = value.split_once(',').unwrap_or((value, ""));
-                    vec![self.xref(id, label, depth + 1)?]
+                    let link = self.xref(id, label, depth + 1)?;
+                    self.mark(NodeKind::Link, weavon_core::shared::str_range(text, i, next));
+                    vec![link]
                 },
                 _ => {
                     let contents =
                         self.inline_range(text, index, inner, close, depth + 1, false)?;
-                    vec![match *delimiter {
+                    let node = match *delimiter {
                         "*" | "**" => Inline::Strong(contents),
                         "_" | "__" => Inline::Emph(contents),
                         "~" => Inline::Subscript(contents),
@@ -456,7 +491,9 @@ impl State<'_> {
                             }),
                             contents,
                         ),
-                    }]
+                    };
+                    self.mark_inline(&node, weavon_core::shared::str_range(text, i, next));
+                    vec![node]
                 }
             };
             let mut nodes = if let Some(mut wrapper) = wrapper {
@@ -466,6 +503,10 @@ impl State<'_> {
                         weavon_core::shared::text_from("wrapper"),
                         weavon_core::shared::text_from("1"),
                     ),
+                );
+                self.mark(
+                    NodeKind::Span,
+                    weavon_core::shared::str_range(text, start, next),
                 );
                 vec![Inline::span(wrapper, nodes)]
             } else {

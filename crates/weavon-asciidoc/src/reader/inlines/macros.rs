@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Target, Text};
 
 use super::{Index, NOTE, REFERENCE, State, attrs, html_inlines, inline_cost, link, strong_span};
@@ -92,13 +93,17 @@ impl State<'_> {
             }
             "image:" => self.image(&url, value, depth + 1)?,
             "xref:" => self.xref(&url, value, depth + 1)?,
-            "pass:" => return Ok(Some((close + 1, html_inlines(self.html(value, depth)?)))),
+            "pass:" => {
+                let nodes = html_inlines(self.html(value, depth, true)?);
+                return Ok(Some((close + 1, nodes)));
+            }
             "kbd:" => {
                 let mut nodes = Vec::new();
                 for key in value.split('+') {
                     if !nodes.is_empty() {
                         nodes.push(Inline::Str(weavon_core::shared::text_from("+")));
                     }
+                    self.mark(NodeKind::Span, key);
                     nodes.push(strong_span("kbd", key.into()));
                 }
                 return Ok(Some((close + 1, nodes)));
@@ -146,6 +151,13 @@ impl State<'_> {
                 Inline::link(attr, label, Target::new(url, ""))
             }
         };
+        if value.trim() != "" && name.starts_with("footnote") {
+            self.mark(NodeKind::Para, value);
+        }
+        self.mark_inline(
+            &inline,
+            weavon_core::shared::str_range(text, start, close + 1),
+        );
         Ok(Some((close + 1, vec![inline])))
     }
 

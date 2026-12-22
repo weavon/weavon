@@ -7,6 +7,9 @@ pub(super) struct Attributes<'a> {
     pub options: Vec<String>,
     pub title: Option<&'a str>,
     pub anchor: Option<&'a str>,
+    pub anchor_line: Option<&'a str>,
+    /// The first line of the attributes.
+    pub first: Option<&'a str>,
 }
 
 impl Attributes<'_> {
