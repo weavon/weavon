@@ -1,6 +1,5 @@
-//! The output schemas of the listed tools. A schema gives the type of each
-//! member that a tool adds to its result and of `untrusted`. It names no
-//! other member, because each word of `tools/list` can go to a model.
+//! `tools/list` can go to a model, so a schema names only the members that a
+//! tool adds to its result and `untrusted`.
 
 pub(super) struct Field {
     name: &'static str,

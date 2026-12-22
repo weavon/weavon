@@ -12,7 +12,6 @@ use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, q
 const DOCUMENT: &str = "weavon://doc/";
 /// The MCP error code for a resource that does not exist.
 const RESOURCE_NOT_FOUND: i64 = -32002;
-/// The largest resource URI in bytes.
 const MAX_URI_BYTES: usize = 4096;
 
 const TEMPLATES: &str = concat!(
@@ -43,8 +42,8 @@ impl DocumentUri {
             ));
         }
         let decode = |text| {
-            percent_decode(text)
-                .ok_or_else(|| invalid("a percent escape of the resource URI is not valid UTF-8"))
+            decode_escapes(text)
+                .ok_or_else(|| invalid("the resource URI has a percent escape that is not valid"))
         };
         let path = decode(path)?;
         if leaves_root(&path) {
@@ -62,9 +61,7 @@ impl DocumentUri {
     }
 }
 
-/// Decodes each percent escape one time. Returns `None` when an escape is not
-/// complete or when the bytes are not UTF-8.
-fn percent_decode(text: &str) -> Option<String> {
+fn decode_escapes(text: &str) -> Option<String> {
     let mut parts = text.split('%');
     let mut bytes = parts.next()?.as_bytes().to_vec();
     for part in parts {
@@ -191,9 +188,8 @@ impl McpServer {
             .collect()
     }
 
-    /// Returns `path` relative to the root, with `/` between its parts and
-    /// with no `.` or `..` part. A `..` part after a link names the parent of
-    /// the link target, so the host resolves it.
+    /// On Unix, a `..` part after a link names the parent of the link target,
+    /// so the host must resolve the path.
     fn path_in_root(&self, path: &str, cx: &mut Context) -> Option<String> {
         let root = self.root.as_deref()?;
         let resolved;

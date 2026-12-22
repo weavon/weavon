@@ -436,7 +436,8 @@ impl Tool {
     }
 
     fn annotations(&self, title: &str) -> String {
-        // MCP gives the other two hints a meaning only when a tool writes.
+        // MCP gives `destructiveHint` and `idempotentHint` a meaning only when
+        // `readOnlyHint` is false.
         let hints = match self.effect {
             Effect::ReadOnly => r#""readOnlyHint":true"#,
             Effect::AdditiveIdempotent => {

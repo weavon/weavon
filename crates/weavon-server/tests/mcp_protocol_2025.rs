@@ -134,9 +134,7 @@ fn links(result: &Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Checks the members of `value` that `schema` names, and returns the names of
-/// the other members.
-fn check<'v>(schema: &Value, value: &'v Value) -> Result<Vec<&'v str>, String> {
+fn members_without_schema<'v>(schema: &Value, value: &'v Value) -> Result<Vec<&'v str>, String> {
     assert_eq!(schema["type"], "object");
     let properties = schema["properties"].as_object().unwrap();
     let mut others = Vec::new();
@@ -339,7 +337,11 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
         if index >= failures {
             others.insert(0, "diagnostics");
         }
-        assert_eq!(check(schema(tool), root), Ok(others), "{tool} {args}");
+        assert_eq!(
+            members_without_schema(schema(tool), root),
+            Ok(others),
+            "{tool} {args}"
+        );
         let text = result["content"][0]["text"].as_str().unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(text).unwrap(),
@@ -365,7 +367,7 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
     assert_eq!(found["skipped"], json!(["sub/bad.md"]));
     found["truncated"] = json!("no");
     assert_eq!(
-        check(schema("find"), &found),
+        members_without_schema(schema("find"), &found),
         Err(r#"truncated: "no" does not fit {"type":"boolean"}"#.to_owned())
     );
 }
