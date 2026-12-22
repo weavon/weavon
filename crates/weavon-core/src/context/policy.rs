@@ -994,7 +994,7 @@ mod tests {
     use crate::context::PureHost;
 
     /// A new empty directory for one test, in canonical form.
-    fn scratch(name: &str) -> PathBuf {
+    pub(super) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "weavon-policy-{name}-{}-{:?}",
             std::process::id(),
@@ -1005,7 +1005,7 @@ mod tests {
         std::fs::canonicalize(dir).unwrap()
     }
 
-    fn text(path: &Path) -> String {
+    pub(super) fn text(path: &Path) -> String {
         path.to_str().unwrap().to_owned()
     }
 
@@ -1179,15 +1179,15 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn read_during_swaps<H: Host>(
-        host: &mut PolicyHost<H>,
-        path: &Path,
-        swap: impl Fn() + Sync,
-    ) -> Reads {
+    pub(super) fn during_swaps(swap: impl Fn() + Sync, work: impl FnOnce()) {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let path = text(path);
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
         let is_done = AtomicBool::new(false);
-        let mut reads = Reads::default();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let pause = |nanos| {
@@ -1205,6 +1205,20 @@ mod tests {
                     pause(turn * 15_013 % 50_000);
                 }
             });
+            let _done = Done(&is_done);
+            work();
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn read_during_swaps<H: Host>(
+        host: &mut PolicyHost<H>,
+        path: &Path,
+        swap: impl Fn() + Sync,
+    ) -> Reads {
+        let path = text(path);
+        let mut reads = Reads::default();
+        during_swaps(swap, || {
             for round in 0..2500 {
                 let bytes = match round % 4 {
                     0 => host.read_file(&path),
@@ -1226,7 +1240,6 @@ mod tests {
                     }
                 }
             }
-            is_done.store(true, Ordering::Relaxed);
         });
         reads
     }
@@ -1270,7 +1283,7 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn exchange(one: &Path, other: &Path) {
+    pub(super) fn exchange(one: &Path, other: &Path) {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).unwrap();
     }
@@ -1658,6 +1671,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod swap_tests;
 
 #[cfg(test)]
 #[path = "policy_windows_tests.rs"]
