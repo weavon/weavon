@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, blocks_to_inlines, text_from};
 
 use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
@@ -336,6 +336,17 @@ impl<'a, 'b> Converter<'a, 'b> {
             || !self.active_comments.is_empty()
     }
 
+    pub(super) fn nesting_error(&self) -> Error {
+        Error::Parse(
+            weavon_ast::join_text!(
+                "DOCX nesting exceeded limit of ",
+                self.context.limits.max_nesting_depth,
+                " levels"
+            )
+            .into_text(),
+        )
+    }
+
     pub(super) fn charge_expanded_node(&mut self) -> Result<()> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
@@ -633,19 +644,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.active_comments.remove(id);
         let items = res?;
 
-        let mut blocks = self.build_blocks(items, false, true)?;
+        let mut blocks = self.build_blocks(items, false, false)?;
         trim_all_block_edges(&mut blocks, self.keep_heading_edges());
-        let mut out = Vec::new();
-        for (idx, block) in blocks.into_iter().enumerate() {
-            if idx > 0 && !out.is_empty() {
-                out.push(Inline::LineBreak);
-            }
-            match block {
-                Block::Para(inlines) | Block::Plain(inlines) => out.extend(inlines),
-                _ => {}
-            }
-        }
-        Ok(out)
+        blocks_to_inlines(&blocks, self.context.limits.max_nesting_depth)
+            .ok_or_else(|| self.nesting_error().into())
     }
 
     pub(super) fn parse_drawing(

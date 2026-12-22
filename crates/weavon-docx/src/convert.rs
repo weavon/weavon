@@ -678,15 +678,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         rels: PartRels<'_>,
     ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX nesting exceeded limit of ",
-                    self.context.limits.max_nesting_depth,
-                    " levels"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(self.nesting_error().into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;

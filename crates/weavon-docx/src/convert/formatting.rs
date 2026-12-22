@@ -213,10 +213,13 @@ impl<'a, 'b> Converter<'a, 'b> {
             || props.is_on(RunFlag::Highlight)
             || props.is_on(RunFlag::Bold)
             || props.is_on(RunFlag::Italic)
-            || (self.keep_styles()
-                && props
-                    .style_name()
-                    .is_some_and(|name| !is_default_char_style(name)))
+            || self.kept_char_style(props).is_some()
+    }
+
+    pub(super) fn kept_char_style<'p>(&self, props: &'p RunProps) -> Option<&'p str> {
+        props
+            .style_name()
+            .filter(|name| self.keep_styles() && !is_default_char_style(name))
     }
 
     /// Wraps `out[floor..]` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s nesting order (innermost -> outermost),
@@ -269,18 +272,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if props.is_on(RunFlag::Italic) {
             wrap_with!(Inline::Emph);
         }
-        if self.keep_styles()
-            && let Some(style_name) = props.style_name()
-            && !is_default_char_style(style_name)
-        {
-            wrap_with!(|v| Inline::span(
-                Attr::new(
-                    "",
-                    vec![],
-                    vec![("custom-style".into_text(), text_from(style_name))],
-                ),
-                v,
-            ));
+        if let Some(name) = self.kept_char_style(props) {
+            wrap_with!(|v| char_style_span(name, v));
         }
 
         if let Some(w) = wrapped {
@@ -778,7 +771,7 @@ fn lift_edge_spaces_out_of_formatting_unchecked(inlines: Vec<Inline>) -> Vec<Inl
             wrap_moving_spaces(inner, |core| rewrap_formatted(tag, core))
         } else {
             match inl {
-                Inline::Span(b) if b.0.get("custom-style").is_some() => {
+                Inline::Span(b) if b.0.get("custom-style").is_some() && !b.1.is_empty() => {
                     let (attr, inner) = *b;
                     let inner = lift_edge_spaces_out_of_formatting(inner);
                     wrap_moving_spaces(inner, |core| Inline::span(attr, core))
@@ -955,6 +948,17 @@ fn emit_wrapped_moving_spaces(
             },
         );
     }
+}
+
+pub(super) fn char_style_span(name: &str, inlines: Vec<Inline>) -> Inline {
+    Inline::span(
+        Attr::new(
+            "",
+            vec![],
+            vec![("custom-style".into_text(), text_from(name))],
+        ),
+        inlines,
+    )
 }
 
 fn is_default_char_style(name: &str) -> bool {

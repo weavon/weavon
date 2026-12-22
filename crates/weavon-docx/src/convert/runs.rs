@@ -3,8 +3,9 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
-use weavon_core::{Error, TrackChanges};
+use weavon_core::TrackChanges;
 
+use super::formatting::char_style_span;
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
 use super::{ChangeInfo, Converter, ParaExtra};
 use crate::ns::DocxNs;
@@ -64,15 +65,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         extra: &mut ParaExtra,
     ) -> Result<()> {
         if self.depth > self.context.limits.max_nesting_depth {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX nesting exceeded limit of ",
-                    self.context.limits.max_nesting_depth,
-                    " levels"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(self.nesting_error().into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;
@@ -505,6 +498,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         match child.known_tag() {
             KnownTag::Tab => {
                 push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
+            }
+            KnownTag::Other if child.local() == "annotationRef" => {
+                out.extend(
+                    self.kept_char_style(props)
+                        .map(|name| RawInline::Inline(char_style_span(name, Vec::new()))),
+                );
             }
             KnownTag::Other
                 if child.local() == "ptab" && self.context.compat_mode().is_native() =>
