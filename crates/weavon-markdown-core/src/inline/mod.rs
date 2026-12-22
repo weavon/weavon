@@ -11,7 +11,7 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::{autolink_len, bare_email_len, cite_key, find_cite_key, is_email, split_citations};
+pub use links::{CiteGroup, autolink_len, bare_email_len, is_email};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
@@ -797,13 +797,14 @@ impl<'s> Inl<'_, 's> {
             }
             '-' if self.peek(1) == Some('@')
                 && self.ext(Extension::Citations)
-                && !is_alnum(self.prev()) =>
+                && !self.after_word() =>
             {
                 (self.p.cold.inline_suppress_cite)(self, out)
             }
             '-' if self.ext(Extension::Smart) => (self.p.cold.inline_dash)(self, out),
             '.' if self.ext(Extension::Smart) && self.starts_with("...") => {
                 self.i += 3;
+                self.word_end = (self.i, false);
                 out.push(Inline::Str("\u{2026}".into_text()));
                 true
             }

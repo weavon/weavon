@@ -119,6 +119,9 @@ pub struct Tables {
     /// The TeX environments of the text, for the environments whose content
     /// `checks_nesting` checks.
     pub environments: Option<Box<dyn std::any::Any>>,
+    /// The `[` of each bracket pair that is no citation group, and whether
+    /// the attempt was for a group after an author-in-text citation.
+    pub(super) cite_misses: FastHashSet<(usize, bool)>,
     /// For each `(`, the byte index of its `)`, or `u32::MAX`.
     pub(super) parens: Vec<u32>,
     pub(super) parens_ready: bool,
@@ -168,6 +171,9 @@ impl Tables {
             self.math_braces.clear();
         }
         self.math_boundaries_ready = false;
+        if !self.cite_misses.is_empty() {
+            self.cite_misses.clear();
+        }
         self.env_ends = None;
         self.environments = None;
         self.parens_ready = false;

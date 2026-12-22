@@ -129,6 +129,16 @@ pub struct PendingHeader {
     pub has_lbracket: bool,
 }
 
+/// The parts of `Parser` that an inline parse changes.
+pub(crate) struct Trace {
+    note_number: i64,
+    used_notes: usize,
+    log: usize,
+    pub(crate) emphasis_failures: usize,
+    block_tag_cuts: usize,
+    crossing_closers: usize,
+}
+
 /// The parser state of both phases.
 pub struct Parser {
     pub cold: &'static ColdHooks,
@@ -216,6 +226,9 @@ pub struct Parser {
     /// The characters that the note count of the labels of failed images
     /// can still read again.
     pub label_budget: usize,
+    /// The bytes that nested brackets can still read again when an attempt
+    /// to read them as citations fails.
+    pub cite_budget: usize,
     /// The inline parse runs only for a note count or a syntax check: it
     /// defines no macro and copies no note.
     pub counting: bool,
@@ -387,6 +400,7 @@ impl Parser {
             in_fenced_div: false,
             split_budget: 0,
             label_budget: 0,
+            cite_budget: 0,
             counting: false,
             emphasis_failures: 0,
             crossing_closers: 0,
@@ -499,6 +513,7 @@ impl Parser {
     pub fn parse_document(&mut self, text: &str) -> Result<Pandoc> {
         self.split_budget = text.len().saturating_mul(4).saturating_add(4096);
         self.label_budget = text.len().saturating_add(4096);
+        self.cite_budget = text.len().saturating_mul(8).saturating_add(4096);
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
         let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 8);
@@ -804,24 +819,31 @@ impl Parser {
     /// messages and the failure counts, so that a parse made only for an
     /// identifier leaves no trace.
     pub fn without_effects<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let note_number = self.note_number;
-        let used_notes = self.used_notes.len();
-        let log = self.log.len();
-        let counts = (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        );
+        let trace = self.trace();
         let out = f(self);
-        self.note_number = note_number;
-        self.used_notes.truncate(used_notes);
-        self.log.truncate(log);
-        (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        ) = counts;
+        self.restore(trace);
         out
+    }
+
+    /// Returns what an inline parse changes in the parser.
+    pub(crate) fn trace(&self) -> Trace {
+        Trace {
+            note_number: self.note_number,
+            used_notes: self.used_notes.len(),
+            log: self.log.len(),
+            emphasis_failures: self.emphasis_failures,
+            block_tag_cuts: self.block_tag_cuts,
+            crossing_closers: self.crossing_closers,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, trace: Trace) {
+        self.note_number = trace.note_number;
+        self.used_notes.truncate(trace.used_notes);
+        self.log.truncate(trace.log);
+        self.emphasis_failures = trace.emphasis_failures;
+        self.block_tag_cuts = trace.block_tag_cuts;
+        self.crossing_closers = trace.crossing_closers;
     }
 
     /// Returns the format of an explicit raw element (`{=html}`): a raw HTML

@@ -224,6 +224,30 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("nested brackets with a reference", "markdown", |n| {
         format!("{}x{}\n\n[x]: u\n", "[".repeat(n), "]".repeat(n))
     }),
+    ("nested citations that fail", "markdown", |n| {
+        format!("{}x{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested citation parts with no key", "markdown", |n| {
+        format!("{}x{}", "[@a; ".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations", "markdown", |n| {
+        format!("{}x{}", "[@a ".repeat(n), "]".repeat(n))
+    }),
+    ("nested locators", "markdown", |n| {
+        format!("{}x{}", "@a [x ".repeat(n), "]".repeat(n))
+    }),
+    ("nested locators that fail", "markdown", |n| {
+        format!("{}x{}", "@a [x ".repeat(n), "](".repeat(n))
+    }),
+    ("citations with open brackets", "markdown", |n| {
+        "@a [x; [@b ".repeat(n)
+    }),
+    ("open braced keys", "markdown", |n| {
+        format!("{}}}", "@{a".repeat(n))
+    }),
+    ("citations one after the other", "markdown", |n| {
+        "@a [p. 3; @b] [@c; see @d *x*] ".repeat(n)
+    }),
     (
         "closed html divs before paragraphs on one line",
         "markdown",

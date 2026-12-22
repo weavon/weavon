@@ -358,7 +358,6 @@ impl<'s> Inl<'_, 's> {
             return true;
         }
         if !image
-            && (after != Some(b'[') || self.s.byte(close + 2) == Some(b']'))
             && self.ext(Extension::Citations)
             && if close - open <= 128 {
                 self.slice(open + 1, close).as_bytes().contains(&b'@')
@@ -366,20 +365,15 @@ impl<'s> Inl<'_, 's> {
                 self.find(Find::Char('@'), open + 1)
                     .is_some_and(|at| at < close)
             }
+            // Oracle: `![@a][b]` has a citation after the `!`, `[@a][b]` has none.
+            && (after == Some(b'[') && self.prev() == Some('!') && !self.escaped(self.i - 1)
+                || !self.bracket_continues(close))
+            && let Some(group) = self.cite_group(open, close, false)
         {
-            let label = self.slice(open + 1, close);
-            let cites = if label.contains(';') {
-                let parts = split_citations(label);
-                self.citations(&parts)
-            } else {
-                self.citations(&[label])
-            };
-            if let Some(cites) = cites {
-                let fallback = raw_content(self.slice(self.i, close + 1));
-                self.i = close + 1;
-                out.push(Inline::cite(cites, fallback));
-                return true;
-            }
+            let fallback = raw_content(self.slice(open, close + 1));
+            self.i = close + 1;
+            out.push(Inline::cite(group.cites, fallback));
+            return true;
         }
         if image || self.in_link {
             return false;

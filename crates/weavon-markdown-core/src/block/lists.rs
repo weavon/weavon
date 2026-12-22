@@ -1,6 +1,21 @@
 use super::*;
 use weavon_core::shared::text_from;
 
+/// Returns the byte length of the example label at the start of `s`. In a
+/// label, a letter or a digit follows each `_` and each `-` (oracle: `(@a_)`
+/// and `(@a--b)` hold a citation).
+pub fn example_label_len(s: &str) -> usize {
+    let mut chars = s.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let joins =
+            matches!(c, '_' | '-') && chars.peek().is_some_and(|(_, c)| c.is_alphanumeric());
+        if !c.is_alphanumeric() && !joins {
+            return at;
+        }
+    }
+    s.len()
+}
+
 /// Tells whether `t` starts with an example marker (`(@)`, `@x.`, `(@x)`)
 /// and a space or the line end.
 fn is_example_marker(t: &str) -> bool {
@@ -14,7 +29,7 @@ fn is_example_marker(t: &str) -> bool {
     else {
         return false;
     };
-    let rest = label.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-');
+    let rest = label.get(example_label_len(label)..).unwrap_or("");
     let after = if paren {
         rest.strip_prefix(')')
     } else {
@@ -111,7 +126,7 @@ impl Parser {
         {
             return None;
         }
-        let base = ind + width;
+        let base = ind + t.get(..width)?.chars().count();
         let text_from = s.len() - rest_text.len();
         let (content, rest_from) = if rest_text.is_empty() {
             (base + spaces.max(1), s.len())
@@ -179,17 +194,18 @@ impl Parser {
             Some(rest) if fancy => (true, rest),
             _ => (false, t),
         };
-        // The token has ASCII characters only, so its byte count is its
-        // character count.
         let body_bytes = body.as_bytes();
         let mut token_len = 0usize;
         while token_len < body_bytes.len() {
             let b = body_bytes[token_len];
-            if b.is_ascii_alphanumeric() || matches!(b, b'#' | b'@' | b'_' | b'-') {
-                token_len += 1;
-            } else {
+            if b == b'@' {
+                token_len += 1 + example_label_len(body.get(token_len + 1..)?);
                 break;
             }
+            if !b.is_ascii_alphanumeric() && !matches!(b, b'#' | b'_' | b'-') {
+                break;
+            }
+            token_len += 1;
         }
         let token = body.get(..token_len)?;
         let delim_byte = *body_bytes.get(token_len)?;
@@ -216,11 +232,7 @@ impl Parser {
         } else if let Some((number, label)) = token.split_once('@')
             && number.bytes().all(|b| b.is_ascii_digit())
         {
-            if !self.ext(Extension::ExampleLists)
-                || !label
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-            {
+            if !self.ext(Extension::ExampleLists) {
                 return None;
             }
             // A number before `@` sets the number of the example.

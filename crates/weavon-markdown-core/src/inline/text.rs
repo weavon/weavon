@@ -8,7 +8,7 @@ use weavon_core::shared::PushCold as _;
 /// stops inside a multi-byte UTF-8 sequence.
 pub(super) const SPECIAL_BYTE: [bool; 256] = {
     let mut table = [false; 256];
-    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:";
+    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:;";
     let mut i = 0;
     while i < special.len() {
         table[special[i] as usize] = true;

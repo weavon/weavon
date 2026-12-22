@@ -5,7 +5,7 @@ use weavon_core::shared::text_from;
 
 mod citations;
 
-pub use citations::{cite_key, find_cite_key, split_citations};
+pub use citations::CiteGroup;
 
 struct LinkDestination<'s> {
     url: DestinationUrl<'s>,
@@ -213,46 +213,12 @@ impl Inl<'_, '_> {
         if self.in_link && !image {
             return false;
         }
-        if self.s.byte(close + 2) != Some(b'<') && self.paren_close(close + 1).is_none() {
-            return false;
-        }
-        let mut k = close + 2;
-        while let Some(c) = self.s.char_at(k) {
-            if !c.is_whitespace() {
-                break;
-            }
-            k += c.len_utf8();
-        }
-        let destination = if self.s.byte(k) == Some(b'<') {
-            self.angle_destination(k)
-        } else {
-            self.bare_destination(k)
-        };
-        let Some(LinkDestination {
-            url: destination_url,
-            needs_slow: url_needs_slow,
-            end: mut k,
-        }) = destination
-        else {
+        let Some((destination, title, end)) = self.link_target(close) else {
             return false;
         };
-        while let Some(c) = self.s.char_at(k) {
-            if !c.is_whitespace() {
-                break;
-            }
-            k += c.len_utf8();
-        }
-        let Some((title, k)) = self.link_title(k) else {
-            self.give_back_scratch(destination_url.into_scratch());
-            return false;
-        };
-        if self.s.byte(k) != Some(b')') {
-            self.give_back_scratch(destination_url.into_scratch());
-            return false;
-        }
-        self.i = k + 1;
-        let url_raw = destination_url.as_str();
-        let url = if !url_needs_slow {
+        self.i = end;
+        let url_raw = destination.url.as_str();
+        let url = if !destination.needs_slow {
             text_from(url_raw)
         } else {
             let url_clean: Cow<'_, str> = if url_raw.contains(['\n', '\u{a0}']) {
@@ -264,7 +230,7 @@ impl Inl<'_, '_> {
             let decoded = decode_entities_cow(&unescaped);
             text_from(escape_uri_cow(&decoded).as_ref())
         };
-        self.give_back_scratch(destination_url.into_scratch());
+        self.give_back_scratch(destination.url.into_scratch());
         let attr = self
             .trailing_attr(Extension::LinkAttributes)
             .unwrap_or_default();
@@ -529,6 +495,61 @@ impl Inl<'_, '_> {
 }
 
 impl<'s> Inl<'_, 's> {
+    /// Reads the `(url "title")` after the bracket at `close`, and returns the
+    /// destination, the title and the position after the parenthesis.
+    fn link_target(&mut self, close: usize) -> Option<(LinkDestination<'s>, Text, usize)> {
+        if self.s.byte(close + 2) != Some(b'<') && self.paren_close(close + 1).is_none() {
+            return None;
+        }
+        let mut k = close + 2;
+        while let Some(c) = self.s.char_at(k) {
+            if !c.is_whitespace() {
+                break;
+            }
+            k += c.len_utf8();
+        }
+        let destination = if self.s.byte(k) == Some(b'<') {
+            self.angle_destination(k)
+        } else {
+            self.bare_destination(k)
+        };
+        let destination = destination?;
+        k = destination.end;
+        while let Some(c) = self.s.char_at(k) {
+            if !c.is_whitespace() {
+                break;
+            }
+            k += c.len_utf8();
+        }
+        let Some((title, k)) = self.link_title(k) else {
+            self.give_back_scratch(destination.url.into_scratch());
+            return None;
+        };
+        if self.s.byte(k) != Some(b')') {
+            self.give_back_scratch(destination.url.into_scratch());
+            return None;
+        }
+        Some((destination, title, k + 1))
+    }
+
+    /// Tells whether the bracket at `close` belongs to a link, a reference
+    /// link or a bracketed span, also when the reference has no definition.
+    pub fn bracket_continues(&mut self, close: usize) -> bool {
+        match self.s.byte(close + 1) {
+            Some(b'(') => {
+                let target = self.link_target(close);
+                let found = target.is_some();
+                self.give_back_scratch(target.and_then(|(target, ..)| target.url.into_scratch()));
+                found
+            }
+            Some(b'{') if self.ext(Extension::BracketedSpans) => self.attrs_at(close + 1).is_some(),
+            Some(b'[') => self.second_label(close).is_some_and(|(open, _)| {
+                self.s.byte(open + 1) != Some(b'^') || !self.ext(Extension::Footnotes)
+            }),
+            _ => false,
+        }
+    }
+
     #[inline]
     fn angle_destination(&mut self, k: usize) -> Option<LinkDestination<'s>> {
         let mut url_needs_slow = false;
