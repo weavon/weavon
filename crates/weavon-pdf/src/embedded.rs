@@ -30,12 +30,13 @@ use weavon_core::{
 };
 use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
+use weavon_scene::SceneDoc;
 use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
 use weavon_typeset::font::{self, Font, FontFile, Fonts, Role};
 use weavon_typeset::layout::{self, DocInfo};
 use weavon_typeset::page_size::{parse_length, parse_margin};
 use weavon_typeset::source::{self, SourceLayout, use_source};
-use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary};
+use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary, render_scene_sections};
 
 pub use fragment::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
@@ -61,6 +62,7 @@ use crate::{PdfResult, pdf_err};
 
 mod options;
 mod render_setup;
+mod scene_pages;
 mod stamps;
 
 pub use options::{
@@ -458,6 +460,7 @@ fn render(
         html::Prepared::unchanged(doc)
     };
     let doc: &Pandoc = &prepared.doc;
+    let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
     let mut sheet = css::parse_sheet(&css);
     let source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
@@ -498,20 +501,15 @@ fn render(
     settings.apply_heading_rules(&sheet);
     // Native mode may load the installed font of a CSS family name, so only
     // native mode collects the names.
-    let css_families = if native {
-        css::family_names(doc, &sheet)
-    } else {
-        Vec::new()
-    };
+    let css_families = native.then(|| css::family_names(doc, &sheet));
+    let mut css_families = css_families.unwrap_or_default();
     settings.sheet = sheet;
     apply_running_texts(&mut settings, &options, info);
 
     // Native mode orders the optional font packs and may find an installed
     // system font for the document's CJK language. Compat mode uses the core
     // faces only, so it never scans.
-    let cjk = context
-        .compat_mode()
-        .is_native()
+    let cjk = native
         .then(|| font::document_cjk_lang(doc, &info.lang))
         .flatten();
 
@@ -528,10 +526,11 @@ fn render(
     settings.has_bates = bates.is_some();
     if has_attachments && bates.is_some() {
         settings.page_numbers = false;
-        for doc_in in &mut attachments.prepend {
-            doc_in.strip_bare_pagination_footers();
-        }
-        for doc_in in &mut attachments.append {
+        for doc_in in attachments
+            .prepend
+            .iter_mut()
+            .chain(&mut attachments.append)
+        {
             doc_in.strip_bare_pagination_footers();
         }
     }
@@ -549,24 +548,27 @@ fn render(
 
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
-    let doc_text = if context.compat_mode().is_native() {
-        collect_document_text(
-            doc,
-            &effective_info,
-            &options,
-            watermark.as_deref(),
-            bates_raw.as_deref(),
-        )
+    let marks = [watermark.as_deref(), bates_raw.as_deref()];
+    let mut doc_text = if native {
+        collect_document_text(doc, &effective_info, &options, marks)
     } else {
         String::new()
     };
+    scene_pages::add_text(scene.as_deref(), &mut doc_text, &mut css_families);
     let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
     let image_limit = ImageLimit::new(image_mib, context.limits.max_output_size);
     let new_store = || ImageStore::new(pdfa, image_limit, preamble.source.clone());
-    let (mut rendered, images) =
-        layout_with_font_retry(doc, &effective_info, &settings, fonts, &new_store, context)?;
+    let content = (doc, scene.as_deref());
+    let (mut rendered, images) = layout_with_font_retry(
+        content,
+        &effective_info,
+        &settings,
+        fonts,
+        &new_store,
+        context,
+    )?;
     let total_pages = attached_pages.saturating_add(rendered.pages.len());
     if total_pages > options.max_pages {
         return Err(pdf_err(format!(
@@ -692,7 +694,7 @@ fn import_attachments(
 /// chain. The diagnostics of the earlier layout go, as the next layout
 /// gives them again.
 fn layout_with_font_retry(
-    doc: &Pandoc,
+    (doc, scene): (&Pandoc, Option<&SceneDoc>),
     effective_info: &DocInfo,
     settings: &layout::Settings,
     mut fonts: Fonts,
@@ -705,15 +707,26 @@ fn layout_with_font_retry(
     let laid_out = loop {
         context.check_deadline()?;
         let mut store = new_store();
-        let mut rendered = layout::render(
-            doc,
-            effective_info,
-            settings,
-            fonts,
-            pdf::PAGE_CANVAS,
-            &mut store,
-            context,
-        )?;
+        let mut rendered = match scene {
+            Some(scene) => render_scene_sections(
+                scene,
+                doc,
+                fonts,
+                pdf::PAGE_CANVAS,
+                &mut store,
+                settings.max_pages,
+                context,
+            )?,
+            None => layout::render(
+                doc,
+                effective_info,
+                settings,
+                fonts,
+                pdf::PAGE_CANVAS,
+                &mut store,
+                context,
+            )?,
+        };
         let mut images = store.into_images();
         let budget = rendered.pages.iter().fold(output_limit, |left, page| {
             left.saturating_sub(page.byte_len())
@@ -860,8 +873,7 @@ fn collect_document_text(
     doc: &Pandoc,
     info: &DocInfo,
     options: &EmbeddedPdfOptions,
-    watermark: Option<&str>,
-    bates: Option<&str>,
+    [watermark, bates]: [Option<&str>; 2],
 ) -> String {
     use weavon_ast::walk::{Visitor, query};
     struct Collector {

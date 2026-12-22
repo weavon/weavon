@@ -956,6 +956,7 @@ dependencies = [
  "weavon-font",
  "weavon-highlight",
  "weavon-pages",
+ "weavon-scene",
  "weavon-typeset",
  "weavon-vector",
 ]

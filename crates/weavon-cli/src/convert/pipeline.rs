@@ -37,7 +37,8 @@ struct FormatPlan<'a> {
     to_spec: weavon::FormatSpec,
     pdf_plan: Option<weavon_pdf::PdfPlan>,
     east_asian_line_breaks: bool,
-    /// The embedded engine lays out a Word source with its layout model.
+    /// The embedded engine lays out a Word or a workbook source with its
+    /// layout model.
     /// The AST cache keeps no layout model, so this conversion reads the
     /// source each time.
     needs_source_layout: bool,
@@ -388,6 +389,12 @@ pub(super) fn convert_with_cache(
     )
 }
 
+/// A source format whose reader keeps the pages of the file as a layout model.
+fn has_page_layout(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(format, Some(FormatId::Docx | FormatId::Xlsx))
+}
+
 /// Resolves the input and the output formats, the reader and the PDF route.
 fn resolve_formats<'a>(
     job: &Job<'a>,
@@ -567,7 +574,7 @@ fn resolve_formats<'a>(
         (to_spec, None)
     };
     reader_options.output_format = Some(to_spec.name.clone());
-    let needs_source_layout = embedded_pdf && from_spec.name == FormatId::Docx;
+    let needs_source_layout = embedded_pdf && has_page_layout(&from_spec.name);
     let format = FormatPlan {
         output,
         pdf_output,

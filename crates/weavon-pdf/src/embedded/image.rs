@@ -17,6 +17,7 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use weavon_archive::fetch::fetch_resource;
 use weavon_archive::image::image_size;
+use weavon_archive::media::base64_encode;
 use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
@@ -602,6 +603,20 @@ impl Graphics for ImageStore {
                 baseline: image.baseline,
             }
         }))
+    }
+
+    fn data_uri(&mut self, context: &mut Context, url: &str) -> Option<String> {
+        // The load gives the diagnostic of an image that the PDF cannot show.
+        self.load(context, url, "").ok()??;
+        let resource_path = context.state.resource_path.clone();
+        let limit = context.limits.max_resource_size;
+        let (bytes, mime) = fetch_resource(context, url.trim(), &resource_path, &[], limit).ok()?;
+        Some(weavon_ast::join_text!(
+            "data:",
+            mime,
+            ";base64,",
+            base64_encode(&bytes)
+        ))
     }
 
     fn fragment(

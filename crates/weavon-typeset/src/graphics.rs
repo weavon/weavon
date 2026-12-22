@@ -37,6 +37,10 @@ pub trait Graphics {
     /// text. Returns an error only when the conversion must stop.
     fn image(&mut self, context: &mut Context, url: &str, alt: &str) -> Result<Option<Graphic>>;
 
+    /// Returns the image at `url` as a data URI, for an SVG graphic that
+    /// contains the image. Returns `None` when the image does not load.
+    fn data_uri(&mut self, context: &mut Context, url: &str) -> Option<String>;
+
     /// Compiles raw LaTeX as a standalone graphic. Returns the reason when it
     /// fails.
     fn fragment(
@@ -53,6 +57,10 @@ pub(crate) struct NoGraphics;
 impl Graphics for NoGraphics {
     fn image(&mut self, _: &mut Context, _: &str, _: &str) -> Result<Option<Graphic>> {
         Ok(None)
+    }
+
+    fn data_uri(&mut self, _: &mut Context, _: &str) -> Option<String> {
+        None
     }
 
     fn fragment(&mut self, _: &mut Context, _: &str) -> std::result::Result<Graphic, String> {

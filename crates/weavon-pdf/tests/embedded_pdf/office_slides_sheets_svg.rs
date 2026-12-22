@@ -1,5 +1,15 @@
 use super::*;
 
+#[path = "office_deck.rs"]
+mod office_deck;
+
+use weavon_scene::tree::{PandocCell, TreePath};
+use weavon_scene::{
+    Attach, Breaks, CellPos, CellRange, CellValue, ColIx, DocSettings, Family, GridIndex as _,
+    Orientation, PageOrder, PageSetup, RowIx, SceneBuilder, Section, SectionKind, SheetCell,
+    SheetGrid, SheetScaling, SheetSection, Span,
+};
+
 fn svg_pdf(svg: &str) -> (Vec<u8>, Context) {
     let mut context = media_context(&[("art.svg", svg.as_bytes())]);
     let document = doc(&[], vec![Block::Para(vec![image("art.svg", "Art", &[])])]);
@@ -53,4 +63,243 @@ fn svg_shadows_and_data_images_become_image_objects_with_real_text() {
     );
     assert_eq!(body.matches("/SMask ").count(), 2);
     assert_eq!(codes(&context), [""; 0]);
+}
+
+/// The PDF of a workbook with one sheet, and the diagnostics of the PDF engine.
+fn sheet_pdf(sheet: SheetSection) -> (Vec<u8>, Context) {
+    let (doc, mut context) = workbook(sheet, vec![]);
+    let pdf = render_with(&doc, &mut context);
+    (pdf, context)
+}
+
+/// A workbook with one sheet, as the reader gives it with the blocks `blocks`.
+fn workbook(sheet: SheetSection, blocks: Vec<Block>) -> (Pandoc, Context) {
+    let mut scene = SceneBuilder::new(Family::Xlsx, DocSettings::default(), 1 << 26);
+    let kind = SectionKind::Sheet { sheet };
+    let section = scene.end_section(Section::new(kind)).unwrap();
+    for (block, index) in blocks.iter().zip(0..) {
+        if matches!(block, Block::Table(_)) {
+            let table = TreePath::top(index);
+            let attach = Attach::Sheet { section };
+            scene.attach(table.clone(), attach).unwrap();
+            // The table has its cells in the order of the sheet.
+            let cells = scene_cells(block).into_iter().zip(0..);
+            for (cell, source) in cells {
+                scene.attach_cell(table.clone(), cell, source).unwrap();
+            }
+        }
+    }
+    let doc = doc(&[], blocks);
+    let built = scene.finish(&doc);
+    assert!(built.faults.is_empty() && built.warnings.is_empty());
+    let mut context = context_with_files(&[]);
+    context.scene = Some(std::sync::Arc::new(built.scene));
+    (doc, context)
+}
+
+fn scene_cells(table: &Block) -> Vec<PandocCell> {
+    let Block::Table(table) = table else {
+        return Vec::new();
+    };
+    let rows = weavon_scene::tree::table_shape(table).into_iter().zip(0..);
+    rows.flat_map(|(cells, row)| (0..cells).map(move |col| PandocCell::new(row, col)))
+        .collect()
+}
+
+/// The position of a cell such as `B3`.
+fn at(name: &str) -> CellPos {
+    let (col, row) = name.split_at(1);
+    let col = u32::from(col.as_bytes()[0] - b'A');
+    let row: u32 = row.parse().unwrap();
+    CellPos::new(RowIx::new(row - 1).unwrap(), ColIx::new(col).unwrap())
+}
+
+/// A sheet of `rows` by `cols` cells. The cell `B3` has the text `B3.`.
+fn grid(rows: u32, cols: u8) -> SheetSection {
+    let names = (1..=rows)
+        .flat_map(|row| (0..cols).map(move |col| format!("{}{row}", char::from(b'A' + col))));
+    sheet_of(names)
+}
+
+fn sheet_of(names: impl Iterator<Item = String>) -> SheetSection {
+    let cells = names.map(|name| {
+        let text = format!("{name}.").into();
+        SheetCell::new(at(&name), CellValue::Text, text)
+    });
+    let mut sheet = SheetSection::default();
+    sheet.grid = SheetGrid::from_source(cells.collect(), vec![]);
+    sheet
+}
+
+/// The cell texts of each page of a PDF, in paint order.
+fn cells_of_pages(pdf: &[u8]) -> Vec<Vec<String>> {
+    let shown = |content: String| {
+        let strings = content.split('(').skip(1);
+        strings
+            .filter_map(|part| Some(part.split_once(") Tj")?.0.to_owned()))
+            .collect()
+    };
+    let pages: Vec<Vec<String>> = content_streams(pdf).into_iter().map(shown).collect();
+    assert_eq!(pages.len(), page_count(pdf));
+    pages
+}
+
+fn sheet_pages(sheet: SheetSection) -> Vec<Vec<String>> {
+    let (pdf, context) = sheet_pdf(sheet);
+    assert_eq!(codes(&context), [""; 0]);
+    cells_of_pages(&pdf)
+}
+
+/// The first and the last cell of each page.
+fn corners(pages: &[Vec<String>]) -> Vec<[&str; 2]> {
+    pages
+        .iter()
+        .map(|page| {
+            [
+                page.first().unwrap().as_str(),
+                page.last().unwrap().as_str(),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn xlsx_to_pdf_prints_only_the_print_area() {
+    let mut sheet = grid(5, 5);
+    sheet.print_areas = vec![CellRange::new(at("B2"), at("C3"))];
+    assert_eq!(sheet_pages(sheet), [["B2.", "C2.", "B3.", "C3."]]);
+}
+
+#[test]
+fn xlsx_to_pdf_makes_a_wide_sheet_one_page_wide() {
+    // The body of 7.1 inches holds 10 columns of 64 pixels.
+    assert_eq!(
+        corners(&sheet_pages(grid(3, 20))),
+        [["A1.", "J3."], ["K1.", "T3."]]
+    );
+    let mut fit = grid(3, 20);
+    fit.page.scaling = SheetScaling::Fit {
+        width: std::num::NonZeroU16::new(1),
+        height: None,
+    };
+    assert_eq!(corners(&sheet_pages(fit)), [["A1.", "T3."]]);
+}
+
+#[test]
+fn xlsx_to_pdf_repeats_the_title_rows_and_the_title_columns() {
+    let mut sheet = grid(60, 12);
+    sheet.title_rows = Some(Span::new(at("A1").row, at("A1").row));
+    sheet.title_cols = Some(Span::new(at("A1").col, at("A1").col));
+    let pages = sheet_pages(sheet);
+    assert_eq!(pages.len(), 4);
+    for page in &pages {
+        assert_eq!(page[0], "A1.", "the title cell is on each page");
+    }
+    let second = &pages[1];
+    assert!(second.contains(&"B1.".to_owned()), "the title row");
+    assert!(second.contains(&"A60.".to_owned()), "the title column");
+    assert!(!second.contains(&"A2.".to_owned()));
+}
+
+#[test]
+fn xlsx_to_pdf_starts_a_page_at_each_manual_break() {
+    let sheet = |order| {
+        let mut sheet = grid(4, 2);
+        sheet.row_breaks = Breaks::from_source(vec![at("A3").row]);
+        sheet.col_breaks = Breaks::from_source(vec![at("B1").col]);
+        sheet.page.order = order;
+        sheet
+    };
+    let [first, below] = [["A1.", "A2."], ["A3.", "A4."]];
+    let [right, last] = [["B1.", "B2."], ["B3.", "B4."]];
+    assert_eq!(
+        sheet_pages(sheet(PageOrder::DownThenOver)),
+        [first, below, right, last]
+    );
+    assert_eq!(
+        sheet_pages(sheet(PageOrder::OverThenDown)),
+        [first, right, below, last]
+    );
+}
+
+#[test]
+fn xlsx_to_pdf_skips_a_page_without_a_value() {
+    let far = ["A1", "Z1", "A200"].map(str::to_owned);
+    assert_eq!(
+        sheet_pages(sheet_of(far.into_iter())),
+        [["A1."], ["A200."], ["Z1."]]
+    );
+    assert_eq!(sheet_pages(SheetSection::default()), [[""; 0]]);
+}
+
+#[test]
+fn xlsx_to_pdf_draws_gridlines_only_when_the_sheet_prints_them() {
+    let lines = |gridlines: bool| {
+        let mut sheet = grid(3, 2);
+        sheet.page.gridlines = gridlines;
+        content_streams(&sheet_pdf(sheet).0)[0]
+            .matches(" l ")
+            .count()
+    };
+    assert_eq!(lines(false), 0);
+    assert!(lines(true) >= 7);
+}
+
+#[test]
+fn xlsx_to_pdf_keeps_the_link_of_a_cell() {
+    let plain = |text: &str| vec![Block::Plain(words(text))];
+    let linked = vec![Block::Plain(vec![link("https://weavon.org/", "B2.")])];
+    let rows = vec![vec![plain("A1."), plain("B1.")], vec![plain("A2."), linked]];
+    let (doc, mut context) = workbook(grid(2, 2), vec![table_of(vec![], rows)]);
+    let body = text(&render_with(&doc, &mut context));
+    assert_eq!(body.matches("/URI (https://weavon.org/)").count(), 1);
+    assert_eq!(body.matches("/S /Link ").count(), 1);
+}
+
+#[test]
+fn xlsx_to_pdf_uses_the_document_flow_after_a_change_or_with_page_options() {
+    let source = || {
+        let mut sheet = grid(2, 2);
+        let setup = PageSetup::default();
+        let size = setup.size();
+        let size = weavon_scene::PageSize::new(size.height, size.width);
+        sheet.page.setup = PageSetup::new(size, *setup.margins(), Orientation::Landscape);
+        workbook(sheet, vec![para("A1.")])
+    };
+    let landscape = |pdf: &[u8]| text(pdf).contains("/MediaBox [0 0 792 612]");
+
+    let (doc, mut context) = source();
+    assert!(landscape(&render_with(&doc, &mut context)));
+
+    let (mut changed, mut context) = source();
+    changed.blocks.push(para("Added by a filter"));
+    let pdf = render_with(&changed, &mut context);
+    assert!(!landscape(&pdf));
+    assert!(extracted_text(&pdf).contains("Added by a filter"));
+
+    let (mut sized, mut context) = source();
+    sized.meta.insert("papersize", meta_text("a5"));
+    assert!(!landscape(&render_with(&sized, &mut context)));
+}
+
+#[test]
+fn a_slide_deck_becomes_one_tagged_page_for_each_shown_slide() {
+    let (doc, scene) = office_deck::deck();
+    let mut context = media_context(&[("photo.jpg", RGB_JPEG)]).with_compat(CompatMode::Native);
+    context.scene = Some(scene);
+    let pdf = render_with(&doc, &mut context);
+    assert_eq!(codes(&context), [""; 0]);
+    let body = text(&pdf);
+    assert_eq!(body.matches("/MediaBox [0 0 960 540]").count(), 3);
+    assert!(!body.contains("(Hidden) Tj"));
+    assert!(body.contains("/ShadingType 2") && body.contains("/ShadingType 3"));
+    assert!(body.contains("/URI (https://weavon.org)"));
+    for (tag, count) in [("H1", 3), ("Table", 1), ("TH", 3), ("TD", 9)] {
+        let found = body.matches(&format!("/S /{tag} ")).count();
+        assert_eq!(found, count, "{tag}");
+    }
+    let pages = content_streams(&pdf);
+    for (page, number) in pages.iter().zip(1..) {
+        assert!(page.contains(&format!("(Slide {number}) Tj")));
+    }
 }
