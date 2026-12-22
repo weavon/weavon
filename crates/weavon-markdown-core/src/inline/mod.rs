@@ -751,6 +751,7 @@ impl<'s> Inl<'_, 's> {
         // A nested call takes an empty list and gives back its own one.
         let mut out = std::mem::take(&mut self.spare);
         self.inline(InlineDestination::EmphasisBuffer, &mut out);
+        crate::step(out.len());
         self.buf.append(&mut out);
         self.spare = out;
         if self.i == start {

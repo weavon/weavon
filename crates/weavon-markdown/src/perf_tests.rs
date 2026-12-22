@@ -314,6 +314,20 @@ const ROUND_3_FORMS: &[Round3Form] = &[
             "](<x>".repeat(n)
         )
     }),
+    ("nested brackets in open emphasis", "markdown", |n| {
+        format!("{}x{}", "_[".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested brackets with words in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a [b ".repeat(n), "] c".repeat(n)),
+    ),
+    (
+        "nested labels of images in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a ![b ".repeat(n), "] c".repeat(n)),
+    ),
+    ("open emphasis with words", "markdown", |n| "_x ".repeat(n)),
     ("nested brackets with words", "markdown", |n| {
         format!("{}{}", "[x ".repeat(n), "]".repeat(n))
     }),

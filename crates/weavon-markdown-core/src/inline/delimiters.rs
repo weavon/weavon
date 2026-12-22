@@ -170,6 +170,7 @@ impl Inl<'_, '_> {
                     out.push(item);
                 }
             } else {
+                crate::step(self.buf.len() - mark);
                 out.extend(self.buf.drain(mark..));
             }
         }
@@ -216,6 +217,7 @@ impl Inl<'_, '_> {
             if self.i >= self.s.len() {
                 let mut t = Text::default();
                 t.push(c);
+                crate::step(self.buf.len() - mark);
                 self.buf.insert_at(mark, Inline::Str(t));
                 return false;
             }
@@ -250,6 +252,7 @@ impl Inl<'_, '_> {
                 let mut t = Text::default();
                 t.push(c);
                 t.push(c);
+                crate::step(self.buf.len() - mark);
                 self.buf.insert_at(mark, Inline::Str(t));
                 return false;
             }
@@ -291,6 +294,7 @@ impl Inl<'_, '_> {
         t.push(c);
         t.push(c);
         t.push(c);
+        crate::step(self.buf.len() - mark);
         self.buf.insert_at(mark, Inline::Str(t));
         false
     }
