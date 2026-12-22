@@ -52,6 +52,8 @@ fn hwp_cases() -> Vec<Case> {
         hwp::hwp(&[para("").table(table)])
     };
     let one_cell = |place: [u16; 4]| table(2, 2, vec![cell(place, vec![para("a")])]);
+    let equation = |script: String| hwp::hwp(&[para("").equation(&script)]);
+    let long_section = || hwp::deflate(&hwp::skipped_record(50 << 20));
     let compressed = hwp::deflate(&hwp::section(&[para(&"text ".repeat(500))]));
     let mut long_record = hwp::section(&[para("text")]);
     long_record.extend([0x42, 0, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -95,6 +97,19 @@ fn hwp_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "sections that are together longer than the cap",
+            hwp::file(
+                COMPRESSED,
+                info(),
+                long_section(),
+                vec![
+                    ("BodyText/Section1", long_section()),
+                    ("BodyText/Section2", long_section()),
+                ],
+            ),
+            LIMIT,
+        ),
+        (
             "a record that is too long",
             plain_section(long_record),
             MALFORMED,
@@ -119,6 +134,11 @@ fn hwp_cases() -> Vec<Case> {
         (
             "a cell after the end of its table",
             one_cell([9, 9, 1, 1]),
+            SUCCESS,
+        ),
+        (
+            "a cell after the end of its row, below a header",
+            hwp::table_with_a_cell_outside(),
             SUCCESS,
         ),
         (
@@ -154,8 +174,22 @@ fn hwp_cases() -> Vec<Case> {
         ),
         (
             "an equation in too many braces",
-            hwp::hwp(&[para("").equation(&"{".repeat(5_000))]),
+            equation("{".repeat(5_000)),
             SUCCESS,
+        ),
+        (
+            "an equation with a long column and many columns",
+            equation(format!(
+                "matrix {{col{{{}}}{}}}",
+                "a#".repeat(2_000),
+                "col{}".repeat(1_000)
+            )),
+            LIMIT,
+        ),
+        (
+            "an equation with fractions in too many fractions",
+            equation(format!("a{}", " over b".repeat(8_000))),
+            LIMIT,
         ),
     ]
 }
@@ -217,6 +251,30 @@ fn jtd_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "pieces with no text that share their styles",
+            with_streams(&[
+                jtd::piece_list(&[(0, 1); 2_000]),
+                jtd::text_stream(&[], &jtd::change(jtd::BOLD).repeat(500)),
+            ]),
+            LIMIT,
+        ),
+        (
+            "pieces with no text that share a long stream",
+            with_streams(&[
+                jtd::piece_list(&[(0, 1); 17_000]),
+                jtd::text_stream(&[], &jtd::keep(0).repeat(400)),
+            ]),
+            LIMIT,
+        ),
+        (
+            "a text with too many styles",
+            with_streams(&[jtd::text_stream(
+                &[],
+                &jtd::change(jtd::BOLD).repeat(66_000),
+            )]),
+            LIMIT,
+        ),
+        (
             "a record that ends too early",
             jtd::jtd(&[RECORD, 0x10, 20, 0, 0]),
             MALFORMED,
@@ -275,6 +333,27 @@ fn ofd_cases() -> Vec<Case> {
             "<ofd:PageBlock>".repeat(depth),
             "</ofd:PageBlock>".repeat(depth)
         ))
+    };
+    let tagged = |texts: usize, text_len: usize, references: usize| {
+        let text = format!(
+            r#"<ofd:TextCode X="0" Y="3">{}</ofd:TextCode>"#,
+            "a".repeat(text_len)
+        );
+        let page = format!(
+            r#"<ofd:TextObject ID="51" Boundary="1 1 9 9" Size="3">{}</ofd:TextObject>"#,
+            text.repeat(texts)
+        );
+        let reference = r#"<ofd:ObjectRef PageRef="100">51</ofd:ObjectRef>"#;
+        let tag = format!("<Invoice>{}</Invoice>", reference.repeat(references));
+        let mut files = ofd::invoice_files();
+        for (path, xml) in &mut files {
+            match *path {
+                "Doc_0/Pages/Page_0/Content.xml" => *xml = Content::default().raw(&page).page(""),
+                "Doc_0/Tags/Invoice.xml" => tag.clone_into(xml),
+                _ => {}
+            }
+        }
+        ofd::zip(&files)
     };
     let grid: Vec<[f32; 4]> = (0..200)
         .flat_map(|line| {
@@ -365,6 +444,12 @@ fn ofd_cases() -> Vec<Case> {
         ),
         ("a grid with too many places", ofd::ofd(&[grid]), SUCCESS),
         ("elements in too many elements", blocks(60), LIMIT),
+        (
+            "a tag that repeats a long text",
+            tagged(1, 4_000, 2_000),
+            LIMIT,
+        ),
+        ("a tag with too many texts", tagged(500, 1, 500), LIMIT),
     ]
 }
 

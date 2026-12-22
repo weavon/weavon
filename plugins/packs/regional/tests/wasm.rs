@@ -3,9 +3,11 @@
 
 mod fixtures;
 
-use weavon_plugin_kit::testing::{Module, canonical_outline, check_pack, convert, module, run};
-use weavon_plugin_sdk::Failure;
-use weavon_wasm_filter::PluginError;
+use weavon_core::byte_source::SliceSource;
+use weavon_core::{Context, PureHost};
+use weavon_plugin_kit::testing::{Module, check_pack, convert, module, run};
+use weavon_plugin_sdk::run_on_bytes;
+use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use fixtures::hwp::{self, COMPRESSED, DISTRIBUTION, para};
 use fixtures::ofd::{self, Content, text};
@@ -34,21 +36,31 @@ fn module_gives_the_outline_of_each_format() {
     }
 }
 
+/// The status and the output of the module, or the error of the host.
+fn status(input: &[u8], limits: &PluginLimits) -> Result<(i32, Vec<u8>), PluginError> {
+    let context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut output = Vec::new();
+    let source = SliceSource(input);
+    let bytes = &regional().bytes;
+    match run_plugin_to_writer_with_context(bytes, &source, &mut output, limits, &context) {
+        Ok(_) => Ok((0, output)),
+        Err(PluginError::PluginReturned(status)) => Ok((status, output)),
+        Err(error) => Err(error),
+    }
+}
+
 #[test]
-fn damaged_files_end_with_their_status_in_the_restricted_memory() {
-    for (name, input, status) in damage::cases() {
-        match run(regional(), &input) {
-            (Ok(_), output) => {
-                assert_eq!(status, 0, "{name}");
-                canonical_outline(&output);
+fn damaged_files_end_with_their_status_in_each_limit() {
+    for (name, input, expected) in damage::cases() {
+        let native = run_on_bytes(::regional::run, &input);
+        for limits in [PluginLimits::restricted(), PluginLimits::default()] {
+            match status(&input, &limits) {
+                Ok((status, output)) => {
+                    assert_eq!(status, expected, "{name}");
+                    assert!(output == native.output, "{name}: the output is different");
+                }
+                Err(error) => panic!("{name}: {error:?}"),
             }
-            (Err(PluginError::PluginReturned(returned)), _) => {
-                assert_eq!(returned, status, "{name}");
-            }
-            (Err(PluginError::OutOfFuel | PluginError::MemoryLimit), _) => {
-                assert_eq!(status, Failure::Limit.status(), "{name}");
-            }
-            (Err(error), _) => panic!("{name}: {error:?}"),
         }
     }
 }

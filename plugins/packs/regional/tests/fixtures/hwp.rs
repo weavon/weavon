@@ -245,6 +245,28 @@ pub(crate) fn cell(place: [u16; 4], text: Vec<Para>) -> Vec<Tree> {
     list(&header, text)
 }
 
+/// A table of three rows and two columns. Its header has two rows, and one of
+/// its cells has a column that the table does not have.
+pub(crate) fn table_with_a_cell_outside() -> Vec<u8> {
+    let table = [
+        vec![table_properties(3, 2, true)],
+        cell([0, 0, 1, 1], vec![para("a")]),
+        cell([1, 0, 1, 2], vec![para("b")]),
+        cell([5, 0, 1, 3], vec![para("outside")]),
+        cell([0, 1, 1, 1], vec![para("c")]),
+        cell([0, 2, 1, 1], vec![para("d")]),
+        cell([1, 2, 1, 1], vec![para("e")]),
+    ];
+    hwp(&[para("").table(table.concat())])
+}
+
+/// A record of `len` bytes with a tag that the reader does not use.
+pub(crate) fn skipped_record(len: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    Tree::new(FIRST_TAG, vec![0; len]).write(0, &mut out);
+    out
+}
+
 pub(crate) fn section(text: &[Para]) -> Vec<u8> {
     let mut out = Vec::new();
     for para in text {

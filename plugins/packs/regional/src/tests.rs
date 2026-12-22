@@ -137,6 +137,18 @@ fn table_in_a_cell_stays_in_the_cell() {
     assert_eq!(blocks(&hwp::hwp(&[outer])), "td: para: 앞 td: 안");
 }
 
+#[test]
+fn cell_outside_its_table_has_no_place() {
+    let file = hwp::table_with_a_cell_outside();
+    assert_eq!(blocks(&file), "th: a | b\nth: c\ntd: d | e");
+    let json = String::from_utf8_lossy(&run_on_bytes(crate::run, &file).output).into_owned();
+    let cells = |spans: &str| {
+        json.matches(&format!(r#""AlignDefault"}},{spans},["#))
+            .count()
+    };
+    assert_eq!((cells("1,1"), cells("2,1")), (4, 1), "{json}");
+}
+
 fn equation(script: &str) -> String {
     let outline = blocks(&hwp::hwp(&[para("").equation(script)]));
     let math = outline.strip_prefix("para: Math(DisplayMath, \"");
