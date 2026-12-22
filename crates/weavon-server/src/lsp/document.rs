@@ -1,0 +1,438 @@
+//! The documents of the language server: the text, its line index, and what
+//! the reader found in the text.
+
+use std::ffi::OsStr;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon::ast::MetaValue;
+use weavon::ast::json::JsonValue;
+use weavon::ast::source::{ColumnUnit, LineIndex, LspPosition, NodeKind, NodeRef, for_each_node};
+use weavon::pipeline::{ReadDocument, read_bytes};
+use weavon::{Context, Diagnostic, FormatId, Result};
+use weavon_core::shared::{stringify, stringify_meta};
+
+use super::references::{Heading, outline};
+use super::scan::{Mark, marks};
+use super::{json_str, num_at};
+
+/// A document text with its line index, which [`Doc`] builds once for
+/// each text. It changes byte offsets to LSP positions and back.
+pub(super) struct Lines<'a> {
+    pub(super) text: &'a str,
+    index: &'a LineIndex,
+    unit: ColumnUnit,
+}
+
+impl Lines<'_> {
+    /// Returns the line and the column of a byte offset. The column counts
+    /// UTF-16 code units, or bytes with the `utf-8` position encoding.
+    pub(super) fn position(&self, byte: usize) -> (usize, usize) {
+        let at = self.index.lsp_position(self.text, byte, self.unit);
+        (at.line as usize, at.character as usize)
+    }
+
+    /// Returns the byte offset of a line and a column. A column after the
+    /// end of a line is the end of the line, before a `\r\n`.
+    pub(super) fn offset(&self, line: usize, column: usize) -> usize {
+        let at = LspPosition {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            character: u32::try_from(column).unwrap_or(u32::MAX),
+        };
+        self.index.lsp_offset(self.text, at, self.unit)
+    }
+
+    /// Returns an LSP range.
+    pub(super) fn range(&self, start: usize, end: usize) -> String {
+        let ((l1, c1), (l2, c2)) = (self.position(start), self.position(end));
+        format!(
+            r#"{{"start":{{"line":{l1},"character":{c1}}},"end":{{"line":{l2},"character":{c2}}}}}"#
+        )
+    }
+
+    /// Returns an LSP text edit.
+    pub(super) fn edit(&self, start: usize, end: usize, new_text: &str) -> String {
+        format!(
+            "{{\"range\":{},\"newText\":{}}}",
+            self.range(start, end),
+            json_str(new_text)
+        )
+    }
+}
+
+pub(super) fn key_char(c: char) -> bool {
+    c.is_alphanumeric() || "_:.#@-+/".contains(c)
+}
+
+pub(super) fn line_start(text: &str, at: usize) -> usize {
+    text.at(..at).rfind('\n').map_or(0, |at| at + 1)
+}
+
+/// Returns the byte range of the citation, label or word at a byte offset.
+pub(super) fn token(text: &str, at: usize) -> (usize, usize) {
+    let start = text
+        .at(..at)
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| key_char(c))
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = text
+        .at(at..)
+        .find(|c: char| !key_char(c))
+        .map_or(text.len(), |i| at + i);
+    let trimmed = text.at(start..end).trim_end_matches(['.', ':', ',', '-']);
+    (start, start + trimmed.len())
+}
+
+/// Returns the file path of a `file:` URI.
+pub(super) fn uri_path(uri: &str) -> Option<PathBuf> {
+    let decoded = weavon_core::shared::percent_decode(uri.strip_prefix("file://")?);
+    let path = if cfg!(windows) {
+        let stripped = decoded.strip_prefix("//?/").unwrap_or(&decoded);
+        let b = stripped.as_bytes();
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+            &stripped[1..]
+        } else {
+            stripped
+        }
+    } else {
+        &decoded
+    };
+    Some(PathBuf::from(path))
+}
+
+/// Returns the `file:` URI of a path.
+pub(super) fn path_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let normalized = if cfg!(windows) {
+        let stripped = raw
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!("//{rest}"))
+            .or_else(|| {
+                raw.strip_prefix(r"\\?\")
+                    .filter(|rest| {
+                        let b = rest.as_bytes();
+                        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+                    })
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| raw.into_owned());
+        stripped.replace('\\', "/")
+    } else {
+        raw.into_owned()
+    };
+    let mut out = String::from("file://");
+    if !normalized.starts_with('/') {
+        out.push('/');
+    }
+    for (idx, byte) in normalized.bytes().enumerate() {
+        let is_drive_colon =
+            idx == 1 && byte == b':' && normalized.as_bytes().at(0).is_ascii_alphabetic();
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) || is_drive_colon {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Returns the canonical path of a file that possibly does not exist yet.
+fn canonical(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok().or_else(|| {
+        Some(
+            std::fs::canonicalize(path.parent()?)
+                .ok()?
+                .join(path.file_name()?),
+        )
+    })
+}
+
+/// A document that a client opened, or a file of the workspace.
+pub(super) struct Doc {
+    pub(super) uri: String,
+    /// The canonical path. An `untitled:` document has none.
+    pub(super) path: Option<PathBuf>,
+    pub(super) text: String,
+    /// The line index of `text`.
+    index: LineIndex,
+    pub(super) from: Option<String>,
+    pub(super) diagnostics: Vec<Diagnostic>,
+    /// The parse of the last text, with the source spans of its nodes.
+    pub(super) parsed: Parsed,
+    /// The identifiers of the text and their uses, in text order.
+    pub(super) marks: Vec<Mark>,
+    /// The change time and the length of a file of the workspace, when they
+    /// are sufficient to find the next change.
+    pub(super) stamp: Option<(SystemTime, u64)>,
+}
+
+impl Doc {
+    pub(super) fn new(uri: &str, text: String, from: Option<&str>) -> Self {
+        Doc {
+            uri: uri.to_owned(),
+            path: uri_path(uri).and_then(|path| canonical(&path)),
+            index: LineIndex::new(&text),
+            text,
+            from: from.map(str::to_owned),
+            diagnostics: Vec::new(),
+            parsed: Parsed::default(),
+            marks: Vec::new(),
+            stamp: None,
+        }
+    }
+
+    /// Returns the canonical path for a comparison by bytes.
+    pub(super) fn path(&self) -> Option<&OsStr> {
+        self.path.as_deref().map(Path::as_os_str)
+    }
+
+    pub(super) fn format(&self) -> Option<FormatId> {
+        FormatId::from_name(self.from.as_deref()?)
+    }
+
+    /// Applies the `contentChanges` of `textDocument/didChange` in order. A
+    /// change with no `range` replaces the text.
+    pub(super) fn change(&mut self, changes: JsonValue<'_>, utf8: bool) {
+        // The line index is correct for the lines before `stale`, so a change
+        // there needs no new index.
+        let mut stale = usize::MAX;
+        for change in changes.items() {
+            let Some(text) = change.lookup("text").and_then(|text| text.as_str()) else {
+                continue;
+            };
+            let range = change.lookup("range").filter(|range| range.is_object());
+            if range.is_none() {
+                text.clone_into(&mut self.text);
+                stale = 0;
+                continue;
+            }
+            let line = |end| num_at(range, &[end, "line"]);
+            if line("start").max(line("end")) >= stale {
+                self.index = LineIndex::new(&self.text);
+                stale = usize::MAX;
+            }
+            let lines = self.lines(utf8);
+            let at = |end| lines.offset(line(end), num_at(range, &[end, "character"]));
+            let (start, end) = (at("start"), at("end"));
+            let (start, end) = (start.min(end), start.max(end));
+            stale = stale.min(lines.position(start).0);
+            self.text.replace_range(start..end, text);
+        }
+        if stale != usize::MAX {
+            self.index = LineIndex::new(&self.text);
+        }
+    }
+
+    pub(super) fn lines(&self, utf8: bool) -> Lines<'_> {
+        Lines {
+            text: &self.text,
+            index: &self.index,
+            unit: if utf8 {
+                ColumnUnit::Utf8
+            } else {
+                ColumnUnit::Utf16
+            },
+        }
+    }
+
+    /// The number of bytes before the reader input: a byte order mark.
+    pub(super) fn shift(&self) -> usize {
+        if self.text.starts_with('\u{feff}') {
+            3
+        } else {
+            0
+        }
+    }
+
+    /// Reads the text, and finds its headings, identifiers and uses.
+    pub(super) fn parse(&mut self, cx: &mut Context) -> Result<ReadDocument> {
+        // The reader records the source span of each node, for exact
+        // ranges of the diagnostics, the outline and the definitions.
+        cx.set_track_source_spans(true);
+        cx.span_table_mut().clear();
+        let name = uri_path(&self.uri).unwrap_or_default();
+        let read = read_bytes(
+            self.text.as_bytes(),
+            &name.to_string_lossy(),
+            self.from.as_deref(),
+            false,
+            false,
+            cx,
+        );
+        let format = self.format();
+        self.parsed = match &read {
+            Ok(read) => Parsed::new(&read.document, cx, self.shift()),
+            Err(_) => Parsed {
+                bibliography: std::mem::take(&mut self.parsed.bibliography),
+                ..Parsed::default()
+            },
+        };
+        if !self.parsed.spans {
+            let ids = std::mem::take(&mut self.parsed.outline);
+            self.parsed.outline = outline(&self.text, format);
+            if ids.len() == self.parsed.outline.len() {
+                for (heading, read) in self.parsed.outline.iter_mut().zip(ids) {
+                    heading.id = read.id;
+                }
+            }
+        }
+        self.marks = marks(&self.text, format, &self.parsed);
+        read
+    }
+}
+
+/// The parts of a document that the reader found, with exact source
+/// ranges. `spans` is `false` when the reader of the format records no
+/// spans. Then `outline` comes from a text scan, and `anchors` and `nodes`
+/// are empty.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Parsed {
+    pub(super) spans: bool,
+    /// The headings in document order.
+    pub(super) outline: Vec<Heading>,
+    /// Each element identifier with the byte range of its element.
+    anchors: Vec<(String, usize, usize)>,
+    /// The kind and the byte range of each node with a span, except `Str`
+    /// and `Space`, in tree order. A file that is not open has none.
+    pub(super) nodes: Vec<(NodeKind, Range<usize>)>,
+    /// The names of the bibliography files in the metadata.
+    pub(super) bibliography: Vec<String>,
+}
+
+impl Parsed {
+    /// Collects the headings and the identifiers of a document. `shift` is
+    /// the number of bytes before the reader input in the document text
+    /// (a byte order mark). Without spans, each range is empty.
+    fn new(doc: &weavon::ast::Pandoc, cx: &Context, shift: usize) -> Self {
+        let table = cx.span_table();
+        let names = match doc.meta.get("bibliography") {
+            Some(MetaValue::MetaList(names)) => names.as_slice(),
+            name => name.map_or(&[][..], std::slice::from_ref),
+        };
+        let mut parsed = Parsed {
+            spans: !table.is_empty(),
+            bibliography: names
+                .iter()
+                .map(|name| stringify_meta(name).to_string())
+                .collect(),
+            ..Parsed::default()
+        };
+        for_each_node(&doc.blocks, &mut |path, node| {
+            let span = table
+                .entry(path)
+                .filter(|entry| entry.kind.matches(node.kind()))
+                .map(|entry| entry.span);
+            if span.is_none() && parsed.spans {
+                return true;
+            }
+            let (start, end) = span.map_or((0, 0), |span| {
+                (span.start as usize + shift, span.end as usize + shift)
+            });
+            if parsed.spans && !matches!(node.kind(), NodeKind::Str | NodeKind::Space) {
+                parsed.nodes.push((node.kind(), start..end));
+            }
+            let id = match node {
+                NodeRef::Block(weavon::ast::Block::Header(b)) => {
+                    let (level, attr, inlines) = &**b;
+                    parsed.outline.push(Heading {
+                        level: usize::try_from(*level).unwrap_or(1).clamp(1, 6),
+                        id: attr.id.to_string(),
+                        title: stringify(inlines).trim().to_owned(),
+                        start,
+                        end,
+                    });
+                    &attr.id
+                }
+                NodeRef::Block(weavon::ast::Block::Div(b)) => &b.0.id,
+                NodeRef::Block(weavon::ast::Block::Figure(b)) => &b.0.id,
+                NodeRef::Block(weavon::ast::Block::Table(t)) => &t.attr.id,
+                NodeRef::Block(weavon::ast::Block::CodeBlock(b)) => &b.0.id,
+                NodeRef::Inline(weavon::ast::Inline::Span(b)) => &b.0.id,
+                NodeRef::Inline(weavon::ast::Inline::Image(b)) => &b.0.id,
+                NodeRef::Inline(weavon::ast::Inline::Code(b)) => &b.0.id,
+                _ => return true,
+            };
+            if parsed.spans && !id.is_empty() {
+                parsed.anchors.push((id.to_string(), start, end));
+            }
+            true
+        });
+        parsed
+    }
+
+    /// Returns the byte range of the element with an identifier.
+    pub(super) fn anchor(&self, id: &str) -> Option<(usize, usize)> {
+        self.anchors
+            .iter()
+            .find(|(key, _, _)| key == id)
+            .map(|(_, start, end)| (*start, *end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsp_capabilities_random_edits_keep_the_text_and_its_line_index() {
+        const PARTS: [&str; 9] = [
+            "a",
+            "é",
+            "漢",
+            "😀",
+            "👨\u{200d}👩",
+            "\n",
+            "\r\n",
+            "\n\n",
+            "",
+        ];
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % limit as u64).unwrap()
+        };
+        for round in 0..400 {
+            let utf8 = round % 2 == 0;
+            let mut model = String::from("# 漢😀\r\n\nb é\n");
+            let mut doc = Doc::new("untitled:a", model.clone(), None);
+            for _ in 0..20 {
+                let mut changes = Vec::new();
+                for _ in 0..=below(5) {
+                    let mut places: Vec<usize> = (0..=model.len())
+                        .filter(|at| model.is_char_boundary(*at))
+                        .filter(|at| !model[..*at].ends_with('\r'))
+                        .collect();
+                    let start = places.swap_remove(below(places.len()));
+                    places.retain(|at| (start..start + 12).contains(at));
+                    places.push(start);
+                    let end = places[below(places.len())];
+                    let text: String = (0..below(4)).map(|_| PARTS[below(PARTS.len())]).collect();
+                    let position = |at: usize| {
+                        let line = model[..at].rfind('\n').map_or(0, |at| at + 1);
+                        let column = &model[line..at];
+                        let units = column.encode_utf16().count();
+                        let units = if utf8 { column.len() } else { units };
+                        let line = model[..at].matches('\n').count();
+                        format!(r#"{{"line":{line},"character":{units}}}"#)
+                    };
+                    let (from, to) = (position(start), position(end));
+                    let text_json = json_str(&text);
+                    changes.push(format!(
+                        r#"{{"range":{{"start":{from},"end":{to}}},"text":{text_json}}}"#
+                    ));
+                    model.replace_range(start..end, &text);
+                }
+                let changes = format!("[{}]", changes.join(","));
+                doc.change(crate::rpc::parse(changes.as_bytes()).unwrap().root(), utf8);
+                assert_eq!(doc.text, model, "{changes}");
+                assert_eq!(doc.index, LineIndex::new(&model), "{changes}");
+            }
+        }
+    }
+}
