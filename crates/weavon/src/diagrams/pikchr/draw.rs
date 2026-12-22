@@ -11,6 +11,8 @@ use crate::diagrams::svg::{
 use crate::diagrams::theme::Theme;
 use weavon_ast::SortCold as _;
 
+const MAX_SCALE: f64 = 1_000_000.0;
+
 struct Canvas {
     svg: Svg,
     metrics: Metrics,
@@ -26,7 +28,20 @@ struct Ink {
     dashes: Option<String>,
 }
 
+impl Ink {
+    fn stroke_width(&self) -> crate::StrResult<String> {
+        if self.width <= MAX_CANVAS {
+            Ok(num(self.width))
+        } else {
+            Err("a border is wider than 16384 pixels (the size limit)".into())
+        }
+    }
+}
+
 pub(super) fn draw(parser: &Parser<'_>, ids: &str, theme: Theme) -> crate::StrResult<String> {
+    if parser.variable("scale") > MAX_SCALE {
+        return Err("'scale' is larger than 1000000 (the size limit)".into());
+    }
     let metrics = parser.metrics();
     let pixels = metrics.pixels;
     let mut canvas = Canvas {
@@ -41,7 +56,7 @@ pub(super) fn draw(parser: &Parser<'_>, ids: &str, theme: Theme) -> crate::StrRe
     order.sort_cold_by_key(|object| object.layer);
     for object in order {
         parser.budget.step()?;
-        canvas.object(object);
+        canvas.object(object)?;
     }
     let sides = ["leftmargin", "topmargin", "rightmargin", "bottommargin"];
     let margin = parser.variable("margin");
@@ -56,18 +71,19 @@ impl Canvas {
         (x * self.metrics.pixels, -y * self.metrics.pixels)
     }
 
-    fn object(&mut self, object: &Object) {
+    fn object(&mut self, object: &Object) -> crate::StrResult<()> {
         if !matches!(object.class, Class::Block | Class::Place) {
             let ink = self.ink(object);
             if object.class.is_line() {
                 if !object.invisible {
-                    self.line(object, &ink);
+                    self.line(object, &ink)?;
                 }
             } else {
-                self.block(object, &ink);
+                self.block(object, &ink)?;
             }
         }
         self.labels(object);
+        Ok(())
     }
 
     fn ink(&self, object: &Object) -> Ink {
@@ -103,23 +119,23 @@ impl Canvas {
         }
     }
 
-    fn block(&mut self, object: &Object, ink: &Ink) {
+    fn block(&mut self, object: &Object, ink: &Ink) -> crate::StrResult<()> {
         let pixels = self.metrics.pixels;
         let (width, height) = (object.width * pixels, object.height * pixels);
         let (x, y) = self.point(object.center);
         let (left, top) = (x - width / 2.0, y - height / 2.0);
-        let stroke_width = num(ink.width);
+        let svg = &mut self.svg;
+        svg.include_box(left, top, width, height);
+        if object.class == Class::Text || ink.stroke == "none" && ink.fill == "none" {
+            return Ok(());
+        }
+        let stroke_width = ink.stroke_width()?;
         let paint = Paint {
             stroke: Some(&ink.stroke),
             stroke_width: Some(&stroke_width),
             dasharray: ink.dashes.as_deref(),
             opacity: None,
         };
-        let svg = &mut self.svg;
-        svg.include_box(left, top, width, height);
-        if ink.stroke == "none" && ink.fill == "none" {
-            return;
-        }
         let fill = ink.fill.as_str();
         match object.class {
             Class::Circle | Class::Ellipse | Class::Dot => {
@@ -158,16 +174,21 @@ impl Canvas {
             Class::Text | Class::Block | Class::Place => {}
             Class::Arc | Class::Arrow | Class::Line | Class::Move | Class::Spline => {}
         }
+        Ok(())
     }
 
     /// Draws a line object with its arrowheads.
-    fn line(&mut self, object: &Object, ink: &Ink) {
+    fn line(&mut self, object: &Object, ink: &Ink) -> crate::StrResult<()> {
         let mut points: Vec<Point> = object.path.iter().map(|&p| self.point(p)).collect();
+        for &(x, y) in &points {
+            self.svg.require_in_range(x);
+            self.svg.require_in_range(y);
+        }
         points.dedup();
         if points.len() < 2 {
-            return;
+            return Ok(());
         }
-        let stroke_width = num(ink.width);
+        let stroke_width = ink.stroke_width()?;
         let paint = Paint {
             stroke: Some(&ink.stroke),
             stroke_width: Some(&stroke_width),
@@ -187,7 +208,7 @@ impl Canvas {
         let mut data = String::new();
         if object.class == Class::Arc {
             self.arc(object, ink, paint);
-            return;
+            return Ok(());
         }
         let corner = object.radius * pixels;
         if object.closed {
@@ -201,7 +222,7 @@ impl Canvas {
             push_polyline(&mut data, &points, corner);
             data.push_str(" Z");
             self.svg.raw_path(&data, &ink.fill, paint, area);
-            return;
+            return Ok(());
         }
         let count = points.len();
         let mut heads = Vec::new();
@@ -214,6 +235,7 @@ impl Canvas {
         push_polyline(&mut data, &points, corner);
         self.svg.raw_path(&data, "none", paint, bounds(&points));
         self.heads(&heads, ink);
+        Ok(())
     }
 
     fn arc(&mut self, object: &Object, ink: &Ink, paint: Paint<'_>) {
@@ -225,6 +247,7 @@ impl Canvas {
         };
         let pixels = self.metrics.pixels;
         let (radius, center) = (radius * pixels, self.point(center));
+        self.svg.require_in_range(radius);
         let turn = if object.clockwise { 1.0 } else { -1.0 };
         let (mut from, mut to) = (self.point(from), self.point(to));
         // The point that is `length` pixels clockwise from `at`.

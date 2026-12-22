@@ -278,6 +278,10 @@ impl Svg {
         self.area.include(x + width, y + height);
     }
 
+    pub(crate) fn require_in_range(&mut self, number: f64) {
+        self.area.require_in_range(number);
+    }
+
     /// Adds free space to the left, the top, the right and the bottom.
     pub(crate) fn pad(&mut self, sides: [f64; 4]) {
         self.area.pad(sides);

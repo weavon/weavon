@@ -15,9 +15,16 @@ pub(super) enum Area {
 }
 
 impl Area {
+    pub(super) fn require_in_range(&mut self, number: f64) {
+        if !(-MAX_COORDINATE..=MAX_COORDINATE).contains(&number) {
+            *self = Area::OutOfRange;
+        }
+    }
+
     pub(super) fn include(&mut self, x: f64, y: f64) {
+        self.require_in_range(x);
+        self.require_in_range(y);
         *self = match *self {
-            _ if !(x.abs() <= MAX_COORDINATE && y.abs() <= MAX_COORDINATE) => Area::OutOfRange,
             Area::Empty => Area::Covered {
                 min: (x, y),
                 max: (x, y),
