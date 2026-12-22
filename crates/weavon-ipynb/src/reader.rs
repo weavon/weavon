@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-use crate::place::Place;
+use crate::place::{Place, field};
 use crate::schema::{
     Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
     is_text, metadata, object, text,
@@ -139,15 +139,7 @@ pub(crate) fn read(
         .and_then(|value| value.lookup("language"))
         .and_then(|value| value.as_str())
         .unwrap_or("python");
-    let mut places = if version == 4 {
-        place.get("cells").items().collect::<Vec<_>>()
-    } else {
-        let sheets = place.get("worksheets").items();
-        sheets
-            .flat_map(|sheet| sheet.get("cells").items())
-            .collect()
-    }
-    .into_iter();
+    let mut places = place.get("cells").children();
     let cells = if version == 4 {
         required(&root, "cells", array)
             .map_err(explain)?
@@ -157,6 +149,10 @@ pub(crate) fn read(
             return Err(decoding("Error in $: key \"worksheets\" not found"));
         }
         let mut cells = Vec::new();
+        places.clear();
+        for (_, sheet) in place.get("worksheets").children() {
+            places.extend(sheet.get("cells").children());
+        }
         for sheet in required(&root, "worksheets", array).map_err(explain)? {
             let sheet = object(sheet).ok_or_else(|| explain(Fault::Field("worksheets")))?;
             cells.extend(required(&sheet, "cells", array).map_err(explain)?);
@@ -175,9 +171,10 @@ pub(crate) fn read(
         "nbformat_minor".into_text(),
         MetaValue::MetaString(minor.to_string().into_text()),
     );
+    let mut places = places.into_iter();
     let mut blocks = Vec::with_capacity(cells.len());
     for (number, cell) in (1_usize..).zip(cells) {
-        let place = places.next().unwrap_or_default();
+        let place = places.next().unwrap_or_default().1;
         let index = blocks.len();
         let block = object(cell)
             .ok_or(Fault::CellNotObject)
@@ -207,6 +204,11 @@ impl Notebook<'_> {
             let path = path.iter().map(|index| *index as u32);
             self.spans.insert(NodePath::from_indices(path), kind, span);
         }
+    }
+
+    /// Marks a node with the place of its text in `place`.
+    fn mark_text(&mut self, path: &[usize], kind: NodeKind, place: Place<'_>, key: &str) {
+        self.mark(path, kind, place.get(key).pieces(0).all());
     }
 
     fn attrs(&mut self, metadata: Object<'_>, strings: bool) -> Result<Vec<(Text, Text)>> {
@@ -241,8 +243,7 @@ impl Notebook<'_> {
         let mut attr = Attr::new(id, vec!["cell".into_text(), kind.into_text()], Vec::new());
         let blocks = match kind {
             "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
-                let source = place.get("source").pieces(0).all();
-                self.mark(&[index, 0], NodeKind::RawBlock, source);
+                self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
                 vec![Block::raw_block(
                     Format("markdown".into_text()),
                     required(cell, "source", text)?.into_text(),
@@ -316,11 +317,7 @@ impl Notebook<'_> {
             "code" => {
                 let key = if legacy { "input" } else { "source" };
                 let source = required(cell, key, text)?;
-                self.mark(
-                    &[index, 0],
-                    NodeKind::CodeBlock,
-                    place.get(key).pieces(0).all(),
-                );
+                self.mark_text(&[index, 0], NodeKind::CodeBlock, place, key);
                 if let Some(count) = optional(
                     cell,
                     if legacy {
@@ -343,10 +340,10 @@ impl Notebook<'_> {
                     source.into_text(),
                 );
                 let mut blocks = vec![code];
-                let mut places = place.get("outputs").items();
+                let mut places = place.get("outputs").children().into_iter();
                 for output in required(cell, "outputs", array)? {
                     let output = object(output).ok_or(Fault::Field("outputs"))?;
-                    let place = places.next().unwrap_or_default();
+                    let place = places.next().unwrap_or_default().1;
                     let path = [index, blocks.len()];
                     blocks.push(self.output(&output, path, place, legacy)?);
                 }
@@ -357,8 +354,7 @@ impl Notebook<'_> {
                     .into_iter()
                     .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
                     .unwrap_or("ipynb");
-                let source = place.get("source").pieces(0).all();
-                self.mark(&[index, 0], NodeKind::RawBlock, source);
+                self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
                 vec![Block::raw_block(
                     Format(raw_format(mime).unwrap_or(mime).into_text()),
                     required(cell, "source", text)?.into_text(),
@@ -410,8 +406,7 @@ impl Notebook<'_> {
                     vec![]
                 } else {
                     let key = if kind == "stream" { "text" } else { "traceback" };
-                    let source = place.get(key).pieces(0).all();
-                    self.mark(&[cell, index, 0], NodeKind::CodeBlock, source);
+                    self.mark_text(&[cell, index, 0], NodeKind::CodeBlock, place, key);
                     vec![Block::code_block(
                         Attr::default(),
                         if all {
@@ -493,7 +488,7 @@ impl Notebook<'_> {
                 for (mime, raw) in data {
                     let mut names = LEGACY_MIMES.iter().filter(|_| legacy);
                     let key = names.find(|name| name.1 == mime).map_or(mime, |name| name.0);
-                    let place = places.get(key).copied().unwrap_or_default();
+                    let place = field(&places, key);
                     let at = [cell, index, blocks.len()];
                     let mut source = place.pieces(0).all();
                     let block = if mime == "application/pdf" || mime.starts_with("image/") {

@@ -1,6 +1,7 @@
 //! The places of the JSON values of a notebook in its source text.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::ops::Range;
+use weavon_ast::SortCold as _;
 use weavon_ast::source::SourceSpan;
 use weavon_core::shared::str_from;
 
@@ -34,7 +35,7 @@ impl<'a> Place<'a> {
 
     /// The keys and the values of an object, or the items of an array with
     /// empty keys.
-    fn children(self) -> Vec<(&'a str, Self)> {
+    pub(crate) fn children(self) -> Vec<(&'a str, Self)> {
         let mut out = Vec::new();
         let (mut depth, mut start, mut key) = (0_usize, 0, "");
         let mut bytes = self.text.bytes().enumerate();
@@ -72,18 +73,15 @@ impl<'a> Place<'a> {
         out
     }
 
-    pub(crate) fn items(self) -> impl Iterator<Item = Self> {
-        self.children().into_iter().map(|(_, item)| item)
-    }
-
-    /// The first value of each key.
-    pub(crate) fn fields(self) -> BTreeMap<&'a str, Self> {
-        self.children().into_iter().rev().collect()
+    /// The keys and the values of an object, in the order of the keys.
+    pub(crate) fn fields(self) -> Vec<(&'a str, Self)> {
+        let mut fields = self.children();
+        fields.sort_cold_by_key(|field| field.0);
+        fields
     }
 
     pub(crate) fn get(self, key: &str) -> Self {
-        let mut fields = self.children().into_iter();
-        fields.find(|field| field.0 == key).unwrap_or_default().1
+        field(&self.fields(), key)
     }
 
     pub(crate) fn span(self) -> Range<usize> {
@@ -97,11 +95,11 @@ impl<'a> Place<'a> {
         let mut pieces = Vec::new();
         let mut len = prefix;
         let lines = if self.text.starts_with('"') {
-            vec![self]
+            vec![("", self)]
         } else {
-            self.items().collect()
+            self.children()
         };
-        for line in lines {
+        for (_, line) in lines {
             let end = line.text.len().saturating_sub(1);
             let line = line.part(1..end.max(1));
             if pieces.is_empty() {
@@ -124,6 +122,15 @@ impl<'a> Place<'a> {
         }
         Pieces(pieces)
     }
+}
+
+/// The first value of a key in the result of [`Place::fields`].
+pub(crate) fn field<'a>(fields: &[(&str, Place<'a>)], key: &str) -> Place<'a> {
+    let index = fields.partition_point(|field| field.0 < key);
+    fields
+        .get(index)
+        .filter(|field| field.0 == key)
+        .map_or_else(Place::default, |field| field.1)
 }
 
 /// The length of the escape at the start of `text`, and of its decoded text.
