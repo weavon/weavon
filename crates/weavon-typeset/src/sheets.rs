@@ -5,7 +5,7 @@ mod style;
 mod table;
 mod track;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
@@ -24,7 +24,7 @@ use crate::slides::stage::{Area, Stage, points, signed_points};
 use crate::slides::text::{self, Fit, Tagging, story_paras};
 use pane::Tags;
 use style::Styles;
-use table::Table;
+use table::{Axis, Table};
 use track::{Band, Bands, Track};
 
 const POINTS_PER_PIXEL: f64 = 0.75;
@@ -141,11 +141,11 @@ pub(crate) fn plan<'a>(
     if sheet.print_areas.is_empty() {
         let shown = shown_ranges(stage, sheet, &styles)?;
         if let Some(area) = around(&shown) {
-            ranges.push(plan_range(stage, sheet, &styles, area, body, Some(&shown))?);
+            ranges.push(plan_range(stage, sheet, &styles, area, body, &shown)?);
         }
     }
     for area in &sheet.print_areas {
-        let range = plan_range(stage, sheet, &styles, *area, body, None)?;
+        let range = plan_range(stage, sheet, &styles, *area, body, &[*area])?;
         pages += range.pages.len();
         stage.check_pages(pages)?;
         ranges.push(range);
@@ -199,26 +199,21 @@ fn page_places(
     stage: &Stage,
     (rows, row_bands): (&Track, &Bands),
     (cols, col_bands): (&Track, &Bands),
-    shown: Option<&[CellRange]>,
-) -> Result<BTreeSet<(u64, u64)>> {
-    let mut out = BTreeSet::new();
-    let mut add = |row_bands: Range<u64>, col_bands: Range<u64>| {
+    shown: &[CellRange],
+) -> Result<BTreeMap<(u64, u64), CellRange>> {
+    let mut out: BTreeMap<_, CellRange> = BTreeMap::new();
+    for range in shown {
         stage.context.check_deadline()?;
+        let row_bands = rows.bands_of(row_bands, range.rows);
+        let col_bands = cols.bands_of(col_bands, range.cols);
         let count = |bands: &Range<u64>| bands.end.saturating_sub(bands.start);
         let pages = count(&row_bands).saturating_mul(count(&col_bands));
         stage.check_pages(usize::try_from(pages).unwrap_or(usize::MAX))?;
-        out.extend(row_bands.flat_map(|row| col_bands.clone().map(move |col| (row, col))));
-        stage.check_pages(out.len())
-    };
-    let Some(shown) = shown else {
-        add(0..row_bands.len(), 0..col_bands.len())?;
-        return Ok(out);
-    };
-    for range in shown {
-        add(
-            rows.bands_of(row_bands, range.rows),
-            cols.bands_of(col_bands, range.cols),
-        )?;
+        for place in row_bands.flat_map(|row| col_bands.clone().map(move |col| (row, col))) {
+            let used = out.entry(place).or_insert(*range);
+            *used = table::joined(*used, *range);
+        }
+        stage.check_pages(out.len())?;
     }
     Ok(out)
 }
@@ -229,7 +224,7 @@ fn plan_range(
     styles: &Styles,
     area: CellRange,
     body: Area,
-    shown: Option<&[CellRange]>,
+    shown: &[CellRange],
 ) -> Result<RangePlan> {
     let cols = col_track(sheet, styles, area.cols);
     let title_cols = sheet.title_cols.map(|span| col_track(sheet, styles, span));
@@ -295,11 +290,19 @@ fn plan_range(
     let (tables, table_of) = table::tables_of_equal_columns(
         stage.context,
         &places,
-        (&rows, title_rows.as_ref(), &row_bands),
-        (&cols, title_cols.as_ref(), &col_bands),
+        &Axis {
+            track: &rows,
+            titles: title_rows.as_ref(),
+            pages: &row_bands,
+        },
+        &Axis {
+            track: &cols,
+            titles: title_cols.as_ref(),
+            pages: &col_bands,
+        },
         sheet.grid.merges(),
     )?;
-    let mut places: Vec<(u64, u64)> = places.into_iter().collect();
+    let mut places: Vec<(u64, u64)> = places.into_keys().collect();
     if sheet.page.order != PageOrder::OverThenDown {
         places.sort_cold_by_key(|(row, col)| (*col, *row));
     }

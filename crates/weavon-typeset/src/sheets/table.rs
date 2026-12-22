@@ -1,10 +1,10 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use weavon_core::Context;
-use weavon_scene::{CellRange, GridIndex, Span};
+use weavon_scene::{CellPos, CellRange, GridIndex, Span};
 
-use super::track::{Band, Bands, Track};
+use super::track::{Bands, Track};
 use crate::PdfResult as Result;
 
 /// The rows and the columns that one table of the PDF file has. Each row has
@@ -19,16 +19,21 @@ pub(super) struct Table {
 pub(super) struct Indexes(Vec<Range<u32>>);
 
 impl Indexes {
-    fn of_bands(track: &Track, titles: Option<&Track>, bands: impl Iterator<Item = Band>) -> Self {
+    fn of_pages(axis: &Axis, pages: impl Iterator<Item = (u64, Range<u32>)>) -> Self {
         let mut out = Self::default();
-        for (index, band) in bands.enumerate() {
+        let bands = pages.filter_map(|(page, used)| Some((axis.pages.get(page)?, used)));
+        for (index, (band, used)) in bands.enumerate() {
             if index == 0
                 && band.titles > 0.0
-                && let Some(titles) = titles
+                && let Some(titles) = axis.titles
             {
                 out.add(titles, titles.between(0.0, titles.total()));
             }
-            out.add(track, track.between(band.from, band.to));
+            let range = axis.track.between(band.from, band.to);
+            let range = range.start.max(used.start)..range.end.min(used.end);
+            if !range.is_empty() {
+                out.add(axis.track, range);
+            }
         }
         out
     }
@@ -123,36 +128,83 @@ impl Table {
     }
 }
 
-pub(super) type Axis<'a> = (&'a Track, Option<&'a Track>, &'a Bands);
+/// The smallest range that holds both ranges.
+pub(super) fn joined(a: CellRange, b: CellRange) -> CellRange {
+    let first = CellPos::new(
+        a.rows.first().min(b.rows.first()),
+        a.cols.first().min(b.cols.first()),
+    );
+    let last = CellPos::new(
+        a.rows.last().max(b.rows.last()),
+        a.cols.last().max(b.cols.last()),
+    );
+    CellRange::new(first, last)
+}
+
+pub(super) struct Axis<'a> {
+    pub(super) track: &'a Track,
+    pub(super) titles: Option<&'a Track>,
+    pub(super) pages: &'a Bands,
+}
+
+impl Axis<'_> {
+    /// The part of `used`, a range of the other axis, that a table needs. A
+    /// title row can have a cell in each column, and a title column in each row.
+    fn used_by_other<I: GridIndex>(&self, used: Span<I>) -> Range<u32> {
+        match self.titles {
+            Some(_) => 0..u32::MAX,
+            None => used.first().get()..used.last().get() + 1,
+        }
+    }
+}
+
+/// The pages side by side that show the same rows.
+struct PageRow {
+    row: u64,
+    cols: Vec<u64>,
+    used: CellRange,
+}
 
 pub(super) fn tables_of_equal_columns(
     context: &Context,
-    places: &BTreeSet<(u64, u64)>,
-    rows: Axis,
-    cols: Axis,
+    places: &BTreeMap<(u64, u64), CellRange>,
+    rows: &Axis,
+    cols: &Axis,
     merges: &[CellRange],
 ) -> Result<(Vec<Table>, HashMap<u64, usize>)> {
-    let mut pages: Vec<(u64, Vec<u64>)> = Vec::new();
-    for &(row, col) in places {
+    let mut pages: Vec<PageRow> = Vec::new();
+    for (&(row, col), &used) in places {
         match pages.last_mut() {
-            Some((last, cols)) if *last == row => cols.push(col),
-            _ => pages.push((row, vec![col])),
+            Some(page) if page.row == row => {
+                page.cols.push(col);
+                page.used = joined(page.used, used);
+            }
+            _ => pages.push(PageRow {
+                row,
+                cols: vec![col],
+                used,
+            }),
         }
     }
-    let indexes = |(track, titles, bands): Axis, at: &mut dyn Iterator<Item = u64>| {
-        Indexes::of_bands(track, titles, at.filter_map(|at| bands.get(at)))
-    };
     let mut table_of = HashMap::with_capacity(pages.len());
     let mut tables = Vec::new();
-    for group in pages.chunk_by(|a, b| a.1 == b.1) {
+    for group in pages.chunk_by(|a, b| a.cols == b.cols) {
         context.check_deadline()?;
-        let Some((_, col_bands)) = group.first() else {
+        let Some(first) = group.first() else {
             continue;
         };
-        table_of.extend(group.iter().map(|(row, _)| (*row, tables.len())));
+        table_of.extend(group.iter().map(|page| (page.row, tables.len())));
+        let used = group
+            .iter()
+            .fold(first.used, |all, page| joined(all, page.used));
+        let row_pages = group
+            .iter()
+            .map(|page| (page.row, cols.used_by_other(page.used.rows)));
+        let used_cols = rows.used_by_other(used.cols);
+        let col_pages = first.cols.iter();
         let table = Table {
-            rows: indexes(rows, &mut group.iter().map(|(row, _)| *row)),
-            cols: indexes(cols, &mut col_bands.iter().copied()),
+            rows: Indexes::of_pages(rows, row_pages),
+            cols: Indexes::of_pages(cols, col_pages.map(|page| (*page, used_cols.clone()))),
         };
         tables.push(table.without_covered_rows(merges));
     }
