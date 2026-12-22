@@ -110,26 +110,32 @@ fn inflate(mut bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
     const GROWTH: usize = 64 << 10;
     sizes.compressed += bytes.len() as u64;
     let total = (sizes.compressed * MAX_RATIO).clamp(RATIO_MIN_BYTES, MAX_TOTAL_BYTES);
-    let cap = MAX_STREAM_BYTES.min(total - sizes.decompressed) as usize;
+    let left = total.saturating_sub(sizes.decompressed);
+    let cap = MAX_STREAM_BYTES.min(left) as usize;
     let mut inflater = Decompress::new(false);
     let mut out = Vec::new();
     loop {
-        if out.len() >= cap {
-            return Err(Failure::Limit);
-        }
-        out.try_reserve(GROWTH.min(cap - out.len()))
-            .map_err(|_| Failure::Limit)?;
-        let before = (inflater.total_in(), out.len());
+        // One more byte than the cap shows that the data continues.
+        let start = out.len();
+        let growth = GROWTH.min(cap + 1 - start);
+        out.try_reserve(growth).map_err(|_| Failure::Limit)?;
+        out.resize(start + growth, 0);
+        let before = (inflater.total_in(), inflater.total_out());
         let status = inflater
-            .decompress_vec(bytes, &mut out, FlushDecompress::None)
+            .decompress(bytes, &mut out[start..], FlushDecompress::None)
             .map_err(|_| Failure::Malformed)?;
         let taken = (inflater.total_in() - before.0) as usize;
+        let written = (inflater.total_out() - before.1) as usize;
         bytes = bytes.get(taken..).unwrap_or_default();
+        out.truncate(start + written);
+        if out.len() > cap {
+            return Err(Failure::Limit);
+        }
         if status == Status::StreamEnd {
             sizes.decompressed += out.len() as u64;
             return Ok(out);
         }
-        if taken == 0 && out.len() == before.1 {
+        if taken == 0 && written == 0 {
             return Err(Failure::Malformed);
         }
     }

@@ -10,6 +10,10 @@ const STORE: &[u8] = b"SsmgV.01";
 const TEXT: &[u8] = b"TextV.01";
 const PIECES: &[u8] = b"QLSTV.01";
 const MAX_STYLES: usize = 1 << 16;
+/// The largest number of streams, and of pieces.
+const MAX_STREAMS: usize = 1 << 12;
+/// The smallest size of a block. Ichitaro writes blocks of 256.
+const MIN_BLOCK: usize = 16;
 /// Two pieces can name one stream. The streams of all pieces together can be
 /// this number of times as long as the store.
 const MAX_STORE_READS: usize = 4;
@@ -28,29 +32,48 @@ fn count_at(bytes: &[u8], at: usize) -> Option<usize> {
     u32_at(bytes, at).map(index)
 }
 
+struct Stream<'a> {
+    number: u32,
+    len: usize,
+    blocks: &'a [[u8; 4]],
+}
+
 struct Store<'a> {
     blocks: &'a [u8],
     block_size: usize,
-    streams: Vec<(u32, usize, &'a [[u8; 4]])>,
+    /// In the order of their numbers.
+    streams: Vec<Stream<'a>>,
 }
 
 impl<'a> Store<'a> {
-    fn read(bytes: &'a [u8]) -> Option<Self> {
+    fn read(bytes: &'a [u8]) -> Result<Self, Failure> {
+        if count_at(bytes, 8).is_some_and(|count| count > MAX_STREAMS) {
+            return Err(Failure::Limit);
+        }
+        Self::parse(bytes).ok_or(Failure::Malformed)
+    }
+
+    fn parse(bytes: &'a [u8]) -> Option<Self> {
         const HEADER: usize = 20;
         const ENTRY: usize = 20;
         let count = count_at(bytes, 8)?;
-        let block_size = count_at(bytes, 12).filter(|&size| size > 0)?;
+        let block_size = count_at(bytes, 12).filter(|&size| size >= MIN_BLOCK)?;
         let blocks_len = count_at(bytes, 16)?.checked_mul(block_size)?;
         let blocks = slice(bytes, HEADER, blocks_len)?;
         let mut rest = bytes.get(HEADER + blocks_len..)?;
         let mut streams = Vec::new();
         for _ in 0..count {
-            let (number, len) = (u32_at(rest, 0)?, count_at(rest, 8)?);
             let list_len = count_at(rest, 12)?.checked_mul(4)?;
-            let list = slice(rest, ENTRY, list_len)?;
-            streams.push((number, len, list.as_chunks().0));
+            streams.push(Stream {
+                number: u32_at(rest, 0)?,
+                len: count_at(rest, 8)?,
+                blocks: slice(rest, ENTRY, list_len)?.as_chunks().0,
+            });
             rest = rest.get(ENTRY + list_len..)?;
         }
+        // The first of the streams with one number is the correct one.
+        streams.sort_by_key(|stream| stream.number);
+        streams.dedup_by_key(|stream| stream.number);
         Some(Store {
             blocks,
             block_size,
@@ -59,19 +82,21 @@ impl<'a> Store<'a> {
     }
 
     fn stream(&self, number: u32) -> Option<Vec<u8>> {
-        let &(_, len, blocks) = self.streams.iter().find(|stream| stream.0 == number)?;
-        if len > self.blocks.len() || blocks.len() > self.blocks.len() / self.block_size {
+        let found = self
+            .streams
+            .binary_search_by_key(&number, |stream| stream.number);
+        let &Stream { len, blocks, .. } = self.streams.get(found.ok()?)?;
+        if len > self.blocks.len() {
             return None;
         }
+        let blocks = blocks.get(..len.div_ceil(self.block_size))?;
         let mut stream = Vec::with_capacity(blocks.len() * self.block_size);
         for block in blocks {
             let at = index(u32::from_be_bytes(*block)).checked_mul(self.block_size)?;
             stream.extend_from_slice(slice(self.blocks, at, self.block_size)?);
         }
-        (len <= stream.len()).then(|| {
-            stream.truncate(len);
-            stream
-        })
+        stream.truncate(len);
+        Some(stream)
     }
 }
 
@@ -79,12 +104,15 @@ pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
     if !bytes.starts_with(STORE) {
         return Err(Failure::UnknownFormat);
     }
-    let store = Store::read(bytes).ok_or(Failure::Malformed)?;
+    let store = Store::read(bytes)?;
     let first = store.stream(0).ok_or(Failure::Malformed)?;
     let mut text = Text::default();
     let mut bytes_left = bytes.len().saturating_mul(MAX_STORE_READS);
     if first.starts_with(PIECES) {
         let count = count_at(&first, 8).ok_or(Failure::Malformed)?;
+        if count > MAX_STREAMS {
+            return Err(Failure::Limit);
+        }
         let pieces = first.get(12..).unwrap_or_default().as_chunks::<8>().0;
         for piece in pieces.get(..count).ok_or(Failure::Malformed)? {
             let (len, number) = u32_at(piece, 0)

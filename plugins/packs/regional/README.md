@@ -103,6 +103,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Storages, streams, or ZIP entries of the file | `MAX_ENTRIES` in `src/lib.rs` |
 | One stream or ZIP entry, before and after decompression | `MAX_STREAM_BYTES` in `src/lib.rs` |
 | All streams or ZIP entries that the plugin reads, after decompression | `MAX_TOTAL_BYTES` in `src/lib.rs` |
+| All streams of a compound file that the plugin reads, before decompression | the length of the file |
 | Compression ratio of all HWP streams that the plugin reads | `MAX_RATIO` in `src/lib.rs` |
 | One XML file of an OFD document | `MAX_XML_BYTES` in `weavon-plugin-kit/src/xml.rs` |
 | Characters of the document text | `MAX_TEXT_CHARS` in `src/lib.rs` |
@@ -111,6 +112,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Tables, text boxes, and notes in each other | `MAX_NESTING` in `src/lib.rs` |
 | Pages of an OFD document | `MAX_PAGES` in `src/lib.rs` |
 | Elements of the tag files of an OFD document, the pieces of text that the tags name, and the texts of the tags | `MAX_TAGS` and `MAX_TAG_BYTES` in `src/lib.rs` |
+| Streams of an Ichitaro text store, and the pieces of its text | `MAX_STREAMS` in `src/jtd/store.rs` |
 | Changes of the style in an Ichitaro text, and reads of its text store | `MAX_STYLES` and `MAX_STORE_READS` in `src/jtd/store.rs` |
 | Data records of an HWP stream | `MAX_RECORDS` in `src/hwp/record.rs` |
 
@@ -118,7 +120,7 @@ These caps do not end the run. An equation with more groups in each other than `
 
 ## Fuel and memory
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. An HWP stream then gives `Limit`.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

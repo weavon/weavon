@@ -21,33 +21,45 @@ impl ByteSource for PluginSource<'_> {
     }
 }
 
-pub(crate) struct Container<'a>(CfbArchive<'a>);
+pub(crate) struct Container<'a> {
+    archive: CfbArchive<'a>,
+    file_len: u64,
+}
 
 impl<'a> Container<'a> {
     pub(crate) fn open(source: &'a PluginSource<'a>) -> Result<Self, Failure> {
+        let file_len = source.len();
         let limits = CfbLimits {
             max_entries: MAX_ENTRIES,
             max_depth: MAX_STORAGE_DEPTH,
             max_stream_bytes: MAX_STREAM_BYTES,
-            max_total_bytes: MAX_TOTAL_BYTES,
+            // Streams that are together longer than the file share sectors.
+            max_total_bytes: MAX_TOTAL_BYTES.min(file_len),
             ..CfbLimits::from_limits(&Limits {
                 max_input_size: MAX_INPUT_BYTES,
                 ..Limits::default()
             })
         };
-        CfbArchive::open(source, limits)
-            .map(Container)
-            .map_err(failure)
+        let archive = CfbArchive::open(source, limits).map_err(failure)?;
+        Ok(Container { archive, file_len })
     }
 
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.0
+        self.archive
             .entry(name)
             .is_some_and(|entry| entry.kind == CfbEntryKind::Stream)
     }
 
     pub(crate) fn stream(&self, name: &str) -> Result<Vec<u8>, Failure> {
-        self.0.read_stream(name).map_err(failure)
+        let size = self.archive.entry(name).map_or(0, |entry| entry.size);
+        let mut stream = Vec::new();
+        stream
+            .try_reserve_exact(size.min(self.file_len) as usize)
+            .map_err(|_| Failure::Limit)?;
+        self.archive
+            .read_stream_to_writer(name, &mut stream)
+            .map_err(failure)?;
+        Ok(stream)
     }
 }
 
