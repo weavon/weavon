@@ -291,10 +291,10 @@ impl TokenIndex {
                 b'\\' => {
                     if !escaped
                         && let Some(after) = t.get(i..).and_then(|r| r.strip_prefix("\\end{"))
-                        && let Some(close) = after.find('}')
+                        && let Some(close) = after.find(['}', '{', '\\'])
+                        && close > 0
+                        && after.as_bytes().get(close) == Some(&b'}')
                         && let Some(name) = after.get(..close)
-                        && !name.is_empty()
-                        && !name.contains(['{', '\\'])
                     {
                         let ends = self.tex_ends.entry(text_from(name)).or_default();
                         ends.0.push(at(i));
@@ -682,10 +682,11 @@ impl TokenIndex {
 /// Returns the name of the math environment whose `\begin` starts `s`.
 fn math_environment(s: &str) -> Option<&str> {
     let after = s.strip_prefix("\\begin{")?;
-    let name = after.get(..after.find('}')?)?;
-    MATH_ENVIRONMENTS
-        .contains(&name.trim_end_matches('*'))
-        .then_some(name)
+    let end = after.find(|c: char| !c.is_ascii_alphabetic() && c != '*')?;
+    let name = after.get(..end)?;
+    (after.as_bytes().get(end) == Some(&b'}')
+        && MATH_ENVIRONMENTS.contains(&name.trim_end_matches('*')))
+    .then_some(name)
 }
 
 #[cfg(test)]
