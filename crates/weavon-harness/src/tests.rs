@@ -318,6 +318,34 @@ cmd = ["--reference-doc=conformance/fixtures/docs/reference.docx"]
     assert_eq!(actual.stdout_bytes().unwrap(), [0x50, 0x4b, 0xff, 0, 0xfe]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_case_sets_environment_variables_for_the_oracle_and_for_weavon() {
+    let fixture = Fixture::new("case-env");
+    fixture.cases(
+        r#"
+[[case]]
+id = "set"
+cmd = ["x"]
+env = { PANDOC_USER_DATA_DIR = "ud" }
+
+[[case]]
+id = "unset"
+cmd = ["x"]
+"#,
+    );
+    let program = fixture.program(
+        "print-variable",
+        "if [ \"$1\" = --version ]; then echo 'fake 1'; exit 0; fi\nprintf '[%s]' \"$PANDOC_USER_DATA_DIR\"",
+    );
+    assert!(record(fixture.session("record", &[], &program, &program)).unwrap());
+    assert_eq!(stored_unit(&fixture, "set#cmd")["stdout"], "[ud]");
+    assert_eq!(stored_unit(&fixture, "unset#cmd")["stdout"], "[]");
+    let session = fixture.session("run", &[], &program, &program);
+    let results = run_units(&session, &session.weavon().unwrap());
+    assert!(results.iter().all(|result| result.outcome.passes()));
+}
+
 /// The harness refuses the argument before it starts the program, on each platform.
 #[test]
 fn rejects_fixture_arguments_that_escape_the_repository() {

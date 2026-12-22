@@ -30,6 +30,7 @@ Fields of a case:
 | `from`, `to`, `args` | Replace the defaults of the file. |
 | `cmd` | A full argument list. The case then has one unit and uses no `from` or `to`. |
 | `files` | More files for the working directory: a table from file name to text. |
+| `env` | More environment variables: a table from name to value, for example `{ XDG_DATA_HOME = "xdg" }`. |
 | `capture_files` | Capture work-folder changes. Use `{}` for byte comparison or `{ zip = ["result.docx"] }` to compare the entries of named ZIP outputs. A file can set this field as a default for its cases. |
 | `covers` | More capability tags, for example `["ext:smart", "opt:toc"]`. |
 | `reader_error` | `true` when the reader rejects the input. The case then has no write units, because the oracle gives no document tree. A file can set this field as a default for its cases. |
@@ -138,7 +139,7 @@ files/media/` to run those cases and inspect their reports.
 - The harness runs each program with a fixed environment and a fixed clock
   (`SOURCE_DATE_EPOCH=1700000000`), under the program name `pandoc`.
 - A stored result belongs to one command line, one standard input, one set
-  of files and the contents of each `conformance/fixtures/` file that the
+  of files, one set of environment variables and the contents of each `conformance/fixtures/` file that the
   arguments name. When you change a case or one of its fixtures, its stored
   results are out of date. `run` reports such a unit as "not recorded", which
   is a failure. Run `record` again.

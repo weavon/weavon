@@ -414,6 +414,7 @@ mod tests {
             args: Vec::new(),
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
+            env: BTreeMap::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
