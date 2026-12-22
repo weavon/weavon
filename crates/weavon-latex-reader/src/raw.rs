@@ -10,7 +10,7 @@ use weavon_core::{Context, Extension, Extensions};
 
 use crate::parse::translations::caption_term;
 use crate::parse::{self, COLD_HOOKS, Cold, MacroState, Parser, R, Rounds, new_parser};
-use crate::tokens::KindTag;
+use crate::tokens::{Kind, KindTag, Tok};
 
 /// The longest text that one call reads. A longer raw TeX text is no raw TeX.
 const MAX_RAW_LENGTH: usize = 1 << 20;
@@ -73,7 +73,7 @@ pub fn command_class(name: &str) -> CommandClass {
             | "smallskip"
     ) {
         CommandClass::BlockOrInline
-    } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal") {
+    } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal" | "hl") {
         CommandClass::Inline
     } else {
         CommandClass::Unknown
@@ -795,61 +795,136 @@ pub fn graphicspath_folders_by_use<'t>(
     folders
 }
 
-/// The rules for the commands that make a block are from black-box runs of
-/// Pandoc.
+/// How Pandoc reads a command in a text that it drops after a block. The rules
+/// are from black-box runs.
+enum DroppedCommand {
+    /// A raw block with this number of argument groups at most.
+    Raw { groups: usize },
+    /// A block of the LaTeX reader.
+    Block,
+    /// A command that starts a run of unknown commands, or goes on with one.
+    Unknown,
+    /// Content that makes no block.
+    Inline,
+}
+
+impl DroppedCommand {
+    fn new(name: &str) -> Self {
+        weavon_ast::match_name! { name,
+            "par" => Self::Raw { groups: 0 },
+            "input" | "subfile" | "opening" | "closing" | "signature" | "frametitle"
+            | "framesubtitle" => Self::Raw { groups: 1 },
+            "newpage" | "clearpage" | "pagebreak" | "vspace" | "hspace" | "addcontentsline"
+            | "markboth" | "markright" => Self::Raw { groups: usize::MAX },
+            "" | "index" | "label" => Self::Inline,
+            _ => match command_class(name) {
+                _ if name == "begin" || parse::is_definition(name) => Self::Block,
+                CommandClass::Block => Self::Block,
+                CommandClass::BlockOrInline | CommandClass::Unknown => Self::Unknown,
+                CommandClass::Inline => Self::Inline,
+            }
+        }
+    }
+}
+
 fn read_block_commands(parser: &mut Parser) -> R<()> {
     parser.math_mode = Some(false);
     let mut blocks = Vec::new();
     let mut rounds = Rounds::default();
+    // The commands since an unknown command on this line. Pandoc reads them
+    // as one raw text, and a space after an argument ends the attempt.
+    let mut in_run = false;
     loop {
         parser.round(&mut rounds)?;
         let Some(tok) = parser.peek_raw() else {
             return Ok(());
         };
-        if matches!(tok.tag(), KindTag::Space | KindTag::Newline | KindTag::Par) {
+        let is_group_word = tok.is_group_word();
+        let word = if tok.tag() == KindTag::Par && parser.tok_text(tok).starts_with('\\') {
+            "par".into()
+        } else if matches!(tok.tag(), KindTag::Space | KindTag::Newline | KindTag::Par) {
+            in_run &= tok.tag() == KindTag::Space;
             parser.bump();
             continue;
-        }
-        let word = parser.tok_word_cow(tok).unwrap_or_default();
-        let is_block = match &*word {
-            "" if tok.is_group_word() => (COLD_HOOKS.raw_block_command)(parser, &mut blocks)?,
-            "" | "noindent" | "ifstrequal" | "index" => false,
-            "begin" => {
-                let name = parser.environment_name_ahead_cow().unwrap_or_default();
-                !(COLD_HOOKS.begin_environment)(parser, &name, &mut blocks, false)?
-            }
-            _ => {
-                parser.start_record();
-                let is_block = (COLD_HOOKS.block_command)(parser, &word, &mut blocks);
-                let raw = parser.stop_record();
-                let has_arguments = !raw.ends_with([' ', ']', '*']) && !raw.ends_with(&*word);
-                let space_follows = parser.peek_raw().is_some_and(|t| t.tag() == KindTag::Space);
-                is_block? && !(has_arguments && space_follows && space_ends_block(&word))
-            }
+        } else {
+            parser.tok_word_cow(tok).unwrap_or_default()
         };
-        if !is_block {
+        let start = parser.raw_position();
+        let command = if is_group_word {
+            DroppedCommand::Unknown
+        } else {
+            DroppedCommand::new(&word)
+        };
+        match command {
+            DroppedCommand::Inline => return Ok(()),
+            DroppedCommand::Raw { groups } => raw_arguments(parser, groups)?,
+            DroppedCommand::Unknown => raw_arguments(parser, usize::MAX)?,
+            DroppedCommand::Block if word == "begin" => {
+                let name = parser.environment_name_ahead_cow().unwrap_or_default();
+                if in_run || (COLD_HOOKS.begin_environment)(parser, &name, &mut blocks, false)? {
+                    return Ok(());
+                }
+            }
+            DroppedCommand::Block => {
+                if !(COLD_HOOKS.block_command)(parser, &word, &mut blocks)? {
+                    return Ok(());
+                }
+            }
+        }
+        in_run |= matches!(command, DroppedCommand::Unknown);
+        in_run &= !matches!(&*word, "graphicspath" | "newtheorem");
+        if space_follows_argument(parser, start) && in_run {
             return Ok(());
         }
     }
 }
 
-/// Pandoc makes no block of an unknown command with an argument when a space
-/// follows it. The commands in the list are exceptions.
-fn space_ends_block(name: &str) -> bool {
-    command_class(name) == CommandClass::Unknown
-        && !parse::is_definition(name)
-        && !weavon_ast::is_name!(
-            name,
-            "hspace"
-                | "addcontentsline"
-                | "markboth"
-                | "markright"
-                | "frametitle"
-                | "framesubtitle"
-                | "opening"
-                | "closing"
-                | "signature"
+/// Reads a command with its star, its options and `groups` groups at most.
+fn raw_arguments(parser: &mut Parser, groups: usize) -> R<()> {
+    parser.bump();
+    parser.skip_spaces();
+    parser.star();
+    parser.skip_spaces();
+    if groups == usize::MAX {
+        return (COLD_HOOKS.raw_inline_suffix)(parser);
+    }
+    while parser.skip_bracket_tokens() {
+        parser.skip_spaces();
+    }
+    for _ in 0..groups {
+        if (parser.peek_raw()).is_some_and(|tok| tok.literal_tag() == KindTag::Open) {
+            parser.argument_tokens();
+        }
+    }
+    Ok(())
+}
+
+/// Gives back the blanks behind the command at `start`, which Pandoc reads
+/// before the next command. Returns true when a space follows an argument that
+/// is no option.
+fn space_follows_argument(parser: &mut Parser, start: usize) -> bool {
+    let is_blank = |tok: &Tok| {
+        matches!(
+            tok.tag(),
+            KindTag::Space | KindTag::Newline | KindTag::Par | KindTag::Comment
         )
+    };
+    if !parser.pending.is_empty() {
+        return false;
+    }
+    let arguments = parser
+        .tokens
+        .get(start + 1..parser.position)
+        .unwrap_or_default();
+    let blanks = arguments
+        .iter()
+        .rev()
+        .take_while(|tok| is_blank(tok))
+        .count();
+    let is_argument = (arguments.iter().rev().nth(blanks))
+        .is_some_and(|tok| !matches!(tok.kind(), Kind::Other(']' | '*')));
+    parser.position -= blanks;
+    is_argument && (parser.peek_raw()).is_some_and(|tok| tok.tag() == KindTag::Space)
 }
 
 fn macro_extensions() -> Extensions {
@@ -963,6 +1038,7 @@ mod tests {
         );
         assert_eq!(raw_tex_block("\\centering text"), None);
         assert_eq!(raw_tex_block("\\emph{x}"), None);
+        assert_eq!(raw_tex_block("\\hl{x}"), None);
         assert_eq!(raw_tex_block("\\foo\n{a} d"), Some((4, "\\foo".into())));
         for (text, block) in [
             (r"\section{q}\foo b", r"\section{q}"),
@@ -995,6 +1071,33 @@ mod tests {
         }
         for text in ["\\emph<1\n2>{x}", r"\emph<1<2>>{x}", r"\emph<unclosed{x}"] {
             assert_eq!(raw(text).unwrap().1, r"\emph<");
+        }
+    }
+
+    #[test]
+    fn a_dropped_text_is_read_to_the_first_command_that_makes_no_block() {
+        for (before, found) in [
+            (r"\input{a}", true),
+            (r"\input{a}{b}", false),
+            (r"\vspace{1em}{b} \newpage", true),
+            (r"\foo \vspace{1em}\newpage", true),
+            (r"\foo \vspace{1em} \newpage", false),
+            (r"\foo \title{t}", true),
+            (r"\foo \title{t} ", false),
+            (r"\foo<1> ", false),
+            (r"\foo[a] ", true),
+            (r"\foo \begin{x}y\end{x}", false),
+            (r"\newpage \begin{x}y\end{x}", true),
+            (r"\section{q}\label{x}", true),
+            (r"\newpage\label{x}", false),
+            (r"\section{q} \par* ", true),
+            (r"\par{b}", false),
+            (r"\hl{a}", false),
+            ("\\section{q} % a\n", false),
+        ] {
+            let text = format!(r"{before}\graphicspath{{{{sub/}}}}");
+            let folders = graphicspath_folders_by_use([(&*text, RawUse::Dropped)], true);
+            assert_eq!(!folders.is_empty(), found, "{text}");
         }
     }
 
