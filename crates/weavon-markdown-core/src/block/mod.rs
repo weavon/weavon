@@ -225,7 +225,11 @@ pub struct Parser {
     /// The characters that the note count of the labels of failed images
     /// can still read again.
     pub label_budget: usize,
+    /// The characters of failed citation groups that the reader can still
+    /// read again. A group that is valid uses none.
     pub failed_cite_budget: usize,
+    /// The number of citation groups that the reader now tries.
+    pub open_cite_groups: usize,
     /// The inline parse runs only for a note count or a syntax check: it
     /// defines no macro and copies no note.
     pub counting: bool,
@@ -398,6 +402,7 @@ impl Parser {
             split_budget: 0,
             label_budget: 0,
             failed_cite_budget: 0,
+            open_cite_groups: 0,
             counting: false,
             emphasis_failures: 0,
             crossing_closers: 0,

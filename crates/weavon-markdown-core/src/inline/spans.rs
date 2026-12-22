@@ -370,10 +370,18 @@ impl<'s> Inl<'_, 's> {
                 || !self.bracket_continues(close))
             && let Some(group) = self.cite_group(open, close, false)
         {
+            // A group in a group keeps its text once more.
+            if self.p.open_cite_groups > 0 && !self.p.charge_expansion((close - open) as u64) {
+                return false;
+            }
             let fallback = raw_content(self.slice(open, close + 1));
             self.i = close + 1;
             self.word_end = (self.i, false);
             out.push(Inline::cite(group.cites, fallback));
+            return true;
+        }
+        if self.drops_cite_group() {
+            self.i = close + 1;
             return true;
         }
         if image || self.in_link {

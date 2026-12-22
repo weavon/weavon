@@ -156,11 +156,9 @@ impl Inl<'_, '_> {
     /// can start with its locator, and they belong to its note.
     pub fn cite_group(&mut self, open: usize, close: usize, after_key: bool) -> Option<CiteGroup> {
         let miss = (open, after_key);
-        let len = close - open;
-        if len > self.p.failed_cite_budget || self.ix.tables.borrow().cite_misses.contains(&miss) {
+        if self.p.failed_cite_budget == 0 || self.ix.tables.borrow().cite_misses.contains(&miss) {
             return None;
         }
-        self.p.failed_cite_budget -= len;
         let checkpoint = self.p.checkpoint();
         let spans = self.p.inline_sink.as_ref().map(|sink| sink.entries.len());
         let note = if after_key {
@@ -174,7 +172,9 @@ impl Inl<'_, '_> {
         let ix = self.shared_index();
         let mut inner = Inl::new(&mut *self.p, window, ix, self.in_link, self.depth);
         inner.window = Window::Content;
+        inner.p.open_cite_groups += 1;
         let mut group = inner.read_cites(close, after_key, note);
+        inner.p.open_cite_groups -= 1;
         inner.recycle_buffers();
         if let (Some(len), Some(sink)) = (spans, self.p.inline_sink.as_mut()) {
             sink.entries.truncate(len);
@@ -190,10 +190,15 @@ impl Inl<'_, '_> {
         if group.is_none() {
             self.p.restore(checkpoint);
             self.ix.tables.borrow_mut().cite_misses.insert(miss);
-        } else {
-            self.p.failed_cite_budget += len;
+            self.p.failed_cite_budget = self.p.failed_cite_budget.saturating_sub(close - open);
         }
         group
+    }
+
+    /// Tells whether an open citation group fails because the failed groups
+    /// used the budget. The rest of its text then needs no parse.
+    pub fn drops_cite_group(&self) -> bool {
+        self.p.open_cite_groups > 0 && self.p.failed_cite_budget == 0
     }
 
     fn read_cites(&mut self, close: usize, after_key: bool, note: i64) -> Option<CiteGroup> {
@@ -239,6 +244,9 @@ impl Inl<'_, '_> {
     fn cite_part(&mut self, close: usize, keys: bool) -> Option<(Vec<Inline>, PartEnd)> {
         let mut out = Vec::new();
         loop {
+            if self.drops_cite_group() || !self.p.can_read() {
+                return None;
+            }
             if self.i == close {
                 return Some((out, PartEnd::Close));
             }
@@ -276,9 +284,6 @@ impl Inl<'_, '_> {
                     }
                 }
                 _ => {}
-            }
-            if !self.p.can_read() {
-                return None;
             }
             self.inline(InlineDestination::Result, &mut out);
             if self.i == start {

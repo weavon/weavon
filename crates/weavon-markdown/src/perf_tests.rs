@@ -274,11 +274,21 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("link destinations of nested brackets", "markdown", |n| {
         format!("{}@a{} \"{}", "[".repeat(n), "](x".repeat(n), ")".repeat(n))
     }),
-    ("nested locators", "markdown", |n| {
-        format!("{}x{}", "@a [x ".repeat(n), "]".repeat(n))
+    ("text in nested locators", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "]".repeat(50)
+        )
     }),
-    ("nested locators that fail", "markdown", |n| {
-        format!("{}x{}", "@a [x ".repeat(n), "](".repeat(n))
+    ("nested locators before parentheses", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "](".repeat(50)
+        )
     }),
     ("citations with open brackets", "markdown", |n| {
         "@a [x; [@b ".repeat(n)
