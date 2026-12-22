@@ -139,9 +139,9 @@ files/media/` to run those cases and inspect their reports.
 - The harness runs each program with a fixed environment and a fixed clock
   (`SOURCE_DATE_EPOCH=1700000000`), under the program name `pandoc`.
 - A stored result belongs to one command line, one standard input, one set
-  of files, one set of environment variables and the contents of each `conformance/fixtures/` file that the
-  arguments name. When you change a case or one of its fixtures, its stored
-  results are out of date. `run` reports such a unit as "not recorded", which
+  of files, one set of environment variables and the contents of each
+  `conformance/fixtures/` file that the arguments name. When you change a case
+  or one of its fixtures, its stored results are out of date. `run` reports such a unit as "not recorded", which
   is a failure. Run `record` again.
 - A run that the harness stops (time limit) or cannot start is never a result.
   `record` refuses it, and `run` reports the unit as "no result".

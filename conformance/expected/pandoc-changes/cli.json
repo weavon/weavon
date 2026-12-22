@@ -1,0 +1,69 @@
+{
+  "oracle": "pandoc 3.14",
+  "units": {
+    "chunkedhtml-output-folder-exists#cmd": {
+      "key": "0396f39cc911437b",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "pandoc: od: createDirectory: already exists (File exists)\nHasCallStack backtrace:\n  collectBacktraces, called at libraries/ghc-internal/src/GHC/Internal/Exception.hs:169:13 in ghc-internal:GHC.Internal.Exception\n  toExceptionWithBacktrace, called at libraries/ghc-internal/src/GHC/Internal/IO.hs:260:11 in ghc-internal:GHC.Internal.IO\n  throwIO, called at libraries/ghc-internal/src/GHC/Internal/IO/Exception.hs:315:19 in ghc-internal:GHC.Internal.IO.Exception\n  ioException, called at libraries/ghc-internal/src/GHC/Internal/IO/Exception.hs:319:20 in ghc-internal:GHC.Internal.IO.Exception\n\n\n"
+    },
+    "empty-data-dir-defaults-file#cmd": {
+      "key": "d04ab8a075048f1a",
+      "exit": 0,
+      "stdout": "*hi*\n",
+      "stderr": ""
+    },
+    "file-uri-percent-encoding-image#cmd": {
+      "key": "a3843226d59333ce",
+      "exit": 0,
+      "stdout": "<img src=\"file:a%20b.svg\" />\n",
+      "stderr": "[WARNING] Could not fetch resource a%20b.svg\n"
+    },
+    "file-uri-percent-encoding-input#cmd": {
+      "key": "971b1f8496a6dd7c",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "a%20b.md: withBinaryFile: does not exist (No such file or directory)\n"
+    },
+    "sandbox-date#cmd": {
+      "key": "90c7f2501dc8009a",
+      "exit": 0,
+      "stdout": "Now 1970-01-01.\n",
+      "stderr": ""
+    },
+    "sandbox-epub-cover-image#cmd": {
+      "key": "3ae468f16acb1cd6",
+      "exit": 99,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "File 'conformance/fixtures/pandoc-changes/cover.png' not found in resource path\n",
+      "file_changes": {}
+    },
+    "user-data-dir#cmd": {
+      "key": "e43715460f8b6196",
+      "exit": 0,
+      "stdout": "XDG <p>hi</p>\n",
+      "stderr": ""
+    },
+    "user-data-dir-defaults-file#cmd": {
+      "key": "f5e2eafc99399325",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "foo: withBinaryFile: does not exist (No such file or directory)\n"
+    },
+    "user-data-dir-empty#cmd": {
+      "key": "898f82bcacdedd85",
+      "exit": 0,
+      "stdout": "XDG <p>hi</p>\n",
+      "stderr": ""
+    },
+    "user-data-dir-in-a-defaults-file#cmd": {
+      "key": "3cd99bc21b7a4d6c",
+      "exit": 97,
+      "stdout": "",
+      "stderr": "Could not find data file 'templates/x.html'\n"
+    }
+  }
+}

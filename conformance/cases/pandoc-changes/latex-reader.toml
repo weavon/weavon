@@ -1,0 +1,179 @@
+[[case]]
+id = "cleveref-label"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\section{A}\label[section]{x} t \label[eq]{y} z'
+
+[[case]]
+id = "plain-tex-font-declarations"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\font\foo=cmr10 scaled 1200 a {\foo b}'
+
+[[case]]
+id = "empty-key-values"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\includegraphics[width=,height=2cm,,]{a.png}'
+
+[[case]]
+id = "newcolumntype-in-body"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{document}\newcolumntype{L}[1]{>{\raggedright}p{#1}} a\end{document}'
+
+[[case]]
+id = "tcolorbox-definitions-in-body"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{document}\newtcolorbox{mybox}[1]{title=#1} \tcbset{a=b} \tcbuselibrary{skins} a\end{document}'
+
+[[case]]
+id = "newcommand-name-in-two-braces"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\newcommand{{\x}}{Z} \x'
+
+[[case]]
+id = "active-characters"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\catcode`\~=13 \def~{x} a'
+
+[[case]]
+id = "signs-and-spaces-before-a-dimension"
+cmd = ["-f", "latex", "-t", "native"]
+input = 'a\hskip - 2pt b \hspace{+ 1em}c \vskip -  1cm d \kern -1pt e'
+
+[[case]]
+id = "apacite-cite-p-s-k"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\cite<see>[p.~3]{knuth} \citeA<cf.>{b}'
+
+[[case]]
+id = "ampersand-and-percent-in-urls-in-cells"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{tabular}{ll}\url{http://a.b/?x=1&y=2%20} & b \\ \href{http://a/?p&q}{t} & c\end{tabular}'
+
+[[case]]
+id = "path"
+cmd = ["-f", "latex", "-t", "native"]
+input = 'see \path{/usr/bin/x_y} and \path|a_b| end'
+
+[[case]]
+id = "xltabular"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{xltabular}{\textwidth}{lX} a & b \\ c & d \end{xltabular}'
+
+[[case]]
+id = "longtable-head-and-foot"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{longtable}{ll}\caption{C}\\ H & I \\ \endfirsthead h & i \\ \endhead f & g \\ \endfoot l & m \\ \endlastfoot a & b \\ c & d \\ \end{longtable}'
+
+[[case]]
+id = "newline-in-def"
+cmd = ["-f", "latex", "-t", "native"]
+input = "\\def\n\\foo{Z} \\foo"
+
+[[case]]
+id = "length-register-in-a-skip"
+cmd = ["-f", "latex", "-t", "native"]
+input = 'a\vskip\baselineskip b \hskip\parindent c \vspace{\topsep} d'
+
+[[case]]
+id = "titleformat"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\titleformat*{\section}{\itshape} \titleformat{\section}[block]{\bf}{\thesection}{1em}{}[\rule{1cm}{1pt}] a'
+
+[[case]]
+id = "algnewcommand"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\algnewcommand\foo{Z}\algrenewcommand\foo{Y} a \foo'
+
+[[case]]
+id = "tokens-after-a-macro-name-in-braces"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\newcommand{\x y}{Z} \x'
+
+[[case]]
+id = "def-delimiters"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\def\a#1 #2\stop{[#1|#2]} \a x y\stop z'
+
+[[case]]
+id = "block-content-in-caption"
+cmd = ["-f", "latex", "-t", "native"]
+input = "\\begin{figure}\\includegraphics{a}\\caption{A\n\nB}\\end{figure}"
+
+[[case]]
+id = "group-open-at-end-document"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begin{document}{\bf a \end{document}'
+
+[[case]]
+id = "true-dimension"
+cmd = ["-f", "latex", "-t", "native"]
+input = 'a\hskip 1 true cm b \hspace{2truein} c'
+
+[[case]]
+id = "block-content-in-centerline"
+cmd = ["-f", "latex", "-t", "native"]
+input = "\\centerline{a\n\nb} c"
+
+[[case]]
+id = "characters-in-a-cite-key"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\cite{a#b;c~d/e:f} x'
+
+[[case]]
+id = "rule-and-centerline-inline"
+cmd = ["-f", "latex", "-t", "native"]
+input = 'a \rule{1cm}{2pt} b \centerline{c} d'
+
+[[case]]
+id = "begingroup-pairs"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\begingroup a \begingroup b \endgroup c \endgroup d \endgroup e'
+
+[[case]]
+id = "institute"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\institute{I \and J}\begin{document}\section{S}\end{document}'
+
+[[case]]
+id = "graphicx-and-adjustbox-boxes"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\resizebox{\textwidth}{!}{a b} \scalebox{2}{c} \rotatebox{90}{d} \begin{adjustbox}{width=1cm}e\end{adjustbox} \adjustbox{x}{f}'
+
+[[case]]
+id = "bgroup-egroup"
+cmd = ["-f", "latex", "-t", "native"]
+input = '\bgroup a\egroup b \bgroup c \endgroup d \bgroup e'
+
+[[case]]
+id = "and-between-author-blocks-2"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\author{A} \and \author{B}\begin{document}x\end{document}'
+
+[[case]]
+id = "and-between-author-blocks-amsart"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = "\\documentclass{amsart}\\author{A}\\address{Q}\n\\and\n\\author{B}\\begin{document}x\\end{document}"
+
+[[case]]
+id = "cleveref-label-argument"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\section{S}\label[appendix]{x} \ref{x}'
+
+[[case]]
+id = "path-2"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\path{/a/b_c%d} x'
+
+[[case]]
+id = "signs-before-a-dimension"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = 'a\vskip -1cm b\hskip - 2pt c\kern+-3pt d'
+
+[[case]]
+id = "titleformat-with-last-argument"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\titleformat{\section}[hang]{\bf}{\thesection}{1em}{\x}[\hrule]\titleformat*{\section}{\bf} a'
+
+[[case]]
+id = "url-in-a-cell"
+cmd = ["-f", "latex", "-s", "-t", "native"]
+input = '\begin{tabular}{ll}\url{http://x.org/?a=1&b=2%20c} & \href{http://y.org/?a=1&b=2%203}{t}\\\end{tabular}'
