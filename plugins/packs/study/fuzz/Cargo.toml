@@ -1,0 +1,32 @@
+[package]
+name = "weavon-plugin-study-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+weavon-plugin-study = { path = ".." }
+weavon-plugin-sdk = { path = "../../weavon-plugin-sdk" }
+# The builders of the seeds use these crates.
+weavon-archive = { path = "../../../../crates/weavon-archive" }
+
+[[bin]]
+name = "study_read"
+path = "fuzz_targets/study_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "make_seeds"
+path = "make_seeds.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate is not a member of the plugin packs workspace.
+[workspace]

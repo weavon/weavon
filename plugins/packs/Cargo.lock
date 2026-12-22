@@ -513,6 +513,20 @@ name = "weavon-plugin-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "weavon-plugin-study"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
+
+[[package]]
 name = "weavon-plugin-xliff"
 version = "0.1.0"
 dependencies = [

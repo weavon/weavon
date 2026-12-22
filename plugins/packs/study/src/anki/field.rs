@@ -1,0 +1,444 @@
+//! The text of a note field, which is HTML from the editor of Anki with the
+//! marks of Anki in it.
+//!
+//! | Mark | Meaning |
+//! | --- | --- |
+//! | `{{c1::text::hint}}` | a cloze deletion, with or without a hint |
+//! | `[sound:name.mp3]` | a sound or a video |
+//! | `\(x\)`, `[$]x[/$]` | a formula in a line |
+//! | `\[x\]`, `[$$]x[/$$]`, `[latex]x[/latex]` | a formula in its own line |
+
+use std::collections::BTreeSet;
+
+use weavon_archive::xml::{QName, XmlElement, XmlNode};
+use weavon_ast::{Block, Inline, MathType};
+use weavon_core::shared::{named_entity, numeric_entity};
+use weavon_plugin_kit::doc::{text_cell, trim_end, words};
+use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
+use weavon_plugin_sdk::Failure;
+
+const MAX_DEPTH: usize = 32;
+const MAX_ENTITY_LEN: usize = 32;
+
+const CLOZE: &str = "cloze";
+const SOUND: &str = "sound";
+const FORMULA: &str = "formula";
+const DISPLAY: &str = "display";
+
+const EMPTY_ELEMENTS: [&str; 8] = ["br", "img", "hr", "input", "wbr", "meta", "link", "col"];
+
+const FORMULAS: [(&str, &str, &str); 5] = [
+    ("\\(", "\\)", FORMULA),
+    ("\\[", "\\]", DISPLAY),
+    ("[$]", "[/$]", FORMULA),
+    ("[$$]", "[/$$]", DISPLAY),
+    ("[latex]", "[/latex]", DISPLAY),
+];
+
+pub(super) fn blocks(html: &str) -> Result<Vec<Block>, Failure> {
+    if next_mark(html).is_none() {
+        return Ok(text_cell(html));
+    }
+    let mut blocks = Walker::new(&Field).blocks(&nodes(html), 1)?;
+    if let [Block::Para(inlines)] = blocks.as_mut_slice() {
+        blocks = vec![Block::Plain(std::mem::take(inlines))];
+    }
+    Ok(blocks)
+}
+
+struct Field;
+
+impl Dialect for Field {
+    fn role(&self, element: &XmlElement) -> Role {
+        match element.name.local.as_str() {
+            CLOZE => Role::Span(CLOZE),
+            SOUND => Role::Link("href"),
+            FORMULA | DISPLAY | "rt" => Role::Custom,
+            "rp" => Role::Skip,
+            name => html_role(name),
+        }
+    }
+
+    fn custom(&self, element: &XmlElement) -> Vec<Inline> {
+        let text = element.all_text();
+        match element.name.local.as_str() {
+            FORMULA => vec![Inline::Math(MathType::InlineMath, text.trim().into())],
+            DISPLAY => vec![Inline::Math(MathType::DisplayMath, text.trim().into())],
+            _ => {
+                let mut reading = words(&format!("({text})"));
+                trim_end(&mut reading);
+                reading
+            }
+        }
+    }
+}
+
+fn name(local: &str) -> QName {
+    QName {
+        ns: None,
+        prefix: None,
+        local: local.into(),
+    }
+}
+
+fn element(local: &str) -> XmlElement {
+    XmlElement {
+        name: name(local),
+        attrs: Vec::new(),
+        children: Vec::new(),
+        ns_decls: Vec::new(),
+    }
+}
+
+struct Tree {
+    open: Vec<XmlElement>,
+    text: String,
+    missing: Vec<&'static str>,
+}
+
+fn next_mark(text: &str) -> Option<usize> {
+    let is_mark = |byte: &u8| matches!(byte, b'<' | b'&' | b'\\' | b'[' | b'{' | b'}');
+    text.as_bytes().iter().position(is_mark)
+}
+
+fn nodes(html: &str) -> Vec<XmlNode> {
+    let mut tree = Tree {
+        open: vec![element("")],
+        text: String::with_capacity(html.len()),
+        missing: Vec::new(),
+    };
+    let mut rest = html;
+    while let Some(at) = next_mark(rest) {
+        let (text, marked) = rest.split_at(at);
+        tree.text.push_str(text);
+        rest = match tree.mark(marked) {
+            Some(after) => after,
+            None => {
+                let (mark, after) = marked.split_at(1);
+                tree.text.push_str(mark);
+                after
+            }
+        };
+    }
+    tree.text.push_str(rest);
+    tree.close(0);
+    tree.open
+        .pop()
+        .map(|root| root.children)
+        .unwrap_or_default()
+}
+
+impl Tree {
+    fn mark<'t>(&mut self, text: &'t str) -> Option<&'t str> {
+        if text.starts_with('<') {
+            return self.tag(text);
+        }
+        if text.starts_with('&') {
+            let (character, after) = reference(text)?;
+            self.text.push_str(&character);
+            return Some(after);
+        }
+        if text.starts_with("}}") {
+            let cloze = self.innermost(&[CLOZE], &[])?;
+            self.end_cloze(cloze);
+            return text.get(2..);
+        }
+        if text.starts_with("{{") {
+            let (numbers, after) = cloze_start(text)?;
+            let mut cloze = element(CLOZE);
+            cloze.attrs.push((name(CLOZE), numbers.into()));
+            self.push(cloze);
+            return Some(after);
+        }
+        if let Some((file, after)) = self.enclosed(text, "[sound:", "]") {
+            let file = plain(file);
+            let mut sound = element(SOUND);
+            sound.attrs.push((name("href"), file.as_str().into()));
+            sound.children.push(XmlNode::Text(file.into()));
+            self.child(sound);
+            return Some(after);
+        }
+        for (start, end, kind) in FORMULAS {
+            if let Some((content, after)) = self.enclosed(text, start, end) {
+                let mut formula = element(kind);
+                let content = plain(&without_clozes(content));
+                formula.children.push(XmlNode::Text(content.into()));
+                self.child(formula);
+                return Some(after);
+            }
+        }
+        None
+    }
+
+    fn enclosed<'t>(
+        &mut self,
+        text: &'t str,
+        start: &str,
+        end: &'static str,
+    ) -> Option<(&'t str, &'t str)> {
+        let content = text.strip_prefix(start)?;
+        if self.missing.contains(&end) {
+            return None;
+        }
+        let found = content.split_once(end);
+        if found.is_none() {
+            self.missing.push(end);
+        }
+        found
+    }
+
+    fn flush(&mut self) {
+        if !self.text.is_empty()
+            && let Some(parent) = self.open.last_mut()
+        {
+            parent
+                .children
+                .push(XmlNode::Text(self.text.as_str().into()));
+            self.text.clear();
+        }
+    }
+
+    fn child(&mut self, child: XmlElement) {
+        self.flush();
+        if let Some(parent) = self.open.last_mut() {
+            parent.children.push(XmlNode::Element(child));
+        }
+    }
+
+    fn push(&mut self, element: XmlElement) {
+        self.flush();
+        if self.open.len() < MAX_DEPTH {
+            self.open.push(element);
+        }
+    }
+
+    fn close(&mut self, place: usize) {
+        self.flush();
+        while self.open.len() > place.max(1)
+            && let Some(child) = self.open.pop()
+        {
+            self.child(child);
+        }
+    }
+
+    fn innermost(&self, names: &[&str], walls: &[&str]) -> Option<usize> {
+        let is_in = |place: usize, names: &[&str]| {
+            let name = self.open.get(place).map(|element| &element.name.local);
+            name.is_some_and(|name| names.contains(&name.as_str()))
+        };
+        let places = (1..self.open.len()).rev();
+        let mut places = places.take_while(|&place| !is_in(place, walls));
+        places.find(|&place| is_in(place, names))
+    }
+
+    /// Ends a cloze deletion. The text after its first `::` is the hint.
+    fn end_cloze(&mut self, place: usize) {
+        self.close(place + 1);
+        let Some(mut cloze) = self.open.pop() else {
+            return;
+        };
+        if let Some(XmlNode::Text(text)) = cloze.children.last_mut()
+            && let Some((answer, hint)) = text.split_once("::")
+        {
+            cloze.attrs.push((name("hint"), hint.into()));
+            *text = answer.into();
+        }
+        // Not all output formats show the span.
+        let mut strong = element("b");
+        strong.children = std::mem::take(&mut cloze.children);
+        cloze.children.push(XmlNode::Element(strong));
+        self.child(cloze);
+    }
+
+    fn tag<'t>(&mut self, text: &'t str) -> Option<&'t str> {
+        if let Some(comment) = text.strip_prefix("<!--") {
+            // Authors write `:<!-- -->:` for two colons that start no hint.
+            self.flush();
+            return Some(comment.split_once("-->").map_or("", |(_, after)| after));
+        }
+        let body = text.get(1..)?;
+        let (is_end, body) = match body.strip_prefix('/') {
+            Some(body) => (true, body),
+            None => (false, body),
+        };
+        if !body.starts_with(|c: char| c.is_ascii_alphabetic()) || self.missing.contains(&">") {
+            return None;
+        }
+        let name_end = body.find(|c: char| !c.is_ascii_alphanumeric());
+        let (name, attributes) = body.split_at(name_end.unwrap_or(body.len()));
+        let name = name.to_ascii_lowercase();
+        let mut tag = element(&name);
+        let Some(after) = read_attributes(attributes, &mut tag) else {
+            self.missing.push(">");
+            return None;
+        };
+        if is_end {
+            if let Some(place) = self.innermost(&[&name], &[]) {
+                self.close(place);
+            }
+            return Some(after);
+        }
+        let (ended, walls): (&[&str], &[&str]) = match name.as_str() {
+            "li" => (&["li"], &["ul", "ol"]),
+            "dt" | "dd" => (&["dt", "dd"], &["dl"]),
+            "td" | "th" => (&["td", "th"], &["tr", "table"]),
+            "tr" => (&["tr"], &["table"]),
+            "p" | "div" | "ul" | "ol" | "table" | "pre" | "blockquote" => {
+                (&["p"], &["div", "li", "td", "th", "dd", "blockquote"])
+            }
+            "script" | "style" => {
+                let end = after.find(&format!("</{name}"));
+                return Some(end.and_then(|end| after.get(end..)).unwrap_or(""));
+            }
+            _ => (&[], &[]),
+        };
+        if let Some(place) = self.innermost(ended, walls) {
+            self.close(place);
+        }
+        if EMPTY_ELEMENTS.contains(&name.as_str()) {
+            self.child(tag);
+        } else {
+            self.push(tag);
+        }
+        Some(after)
+    }
+}
+
+fn read_attributes<'t>(text: &'t str, tag: &mut XmlElement) -> Option<&'t str> {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        if let Some(after) = rest.strip_prefix('>') {
+            return Some(after);
+        }
+        let name_end = rest.find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/'));
+        // A name can start with an equals sign in a damaged tag.
+        let (attribute, after) = rest.split_at(name_end?.max(1));
+        rest = after.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let Some(after) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let after = after.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''));
+        let value = match quote {
+            Some(quote) => {
+                let (value, after) = after.get(1..)?.split_once(quote)?;
+                rest = after;
+                value
+            }
+            None => {
+                let end = after.find(|c: char| c.is_ascii_whitespace() || c == '>');
+                let (value, after) = after.split_at(end?);
+                rest = after;
+                value
+            }
+        };
+        let attribute = attribute.to_ascii_lowercase();
+        if matches!(attribute.as_str(), "href" | "src" | "alt") {
+            if attribute == "alt" && tag.name.local == "img" {
+                tag.children.push(XmlNode::Text(plain(value).into()));
+            }
+            tag.attrs.push((name(&attribute), plain(value).into()));
+        }
+    }
+}
+
+fn reference(text: &str) -> Option<(String, &str)> {
+    let body = text.strip_prefix('&')?;
+    let end = body
+        .bytes()
+        .take(MAX_ENTITY_LEN)
+        .position(|byte| byte == b';')?;
+    let (name, after) = body.split_at(end + 1);
+    let character = match name.strip_prefix('#') {
+        Some(number) => {
+            let number = number.strip_suffix(';')?;
+            let character = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => numeric_entity(hex, true),
+                None => numeric_entity(number, false),
+            };
+            character?.to_string()
+        }
+        None => named_entity(name)?.to_owned(),
+    };
+    Some((character, after))
+}
+
+pub(crate) fn plain(html: &str) -> String {
+    let mut out = String::new();
+    let last_end = html.rfind('>').unwrap_or(0);
+    let mut rest = html;
+    while let Some(at) = rest.find(['<', '&']) {
+        let (text, marked) = rest.split_at(at);
+        out.push_str(text);
+        let has_end = html.len() - marked.len() < last_end;
+        if has_end && let Some(after) = after_tag(marked) {
+            out.push(' ');
+            rest = after;
+        } else if let Some((character, after)) = reference(marked) {
+            out.push_str(&character);
+            rest = after;
+        } else {
+            let (mark, after) = marked.split_at(1);
+            out.push_str(mark);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn after_tag(text: &str) -> Option<&str> {
+    let body = text.strip_prefix('<')?;
+    let name = body.strip_prefix('/').unwrap_or(body);
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    body.split_once('>').map(|(_, after)| after)
+}
+
+/// Reads `{{c1::` or `{{c1,2::`, which puts one gap on more than one card.
+fn cloze_start(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_prefix("{{c")?;
+    let end = body.find(|c: char| !c.is_ascii_digit() && c != ',')?;
+    let (numbers, rest) = body.split_at(end);
+    let has_number = numbers.starts_with(|c: char| c.is_ascii_digit());
+    has_number.then_some((numbers, rest.strip_prefix("::")?))
+}
+
+/// Gives the number of each card, or `None` for a number that is not valid.
+pub(crate) fn cloze_numbers(text: &str) -> Option<BTreeSet<u32>> {
+    let starts = text.match_indices("{{c");
+    starts
+        .filter_map(|(at, _)| cloze_start(text.get(at..)?))
+        .flat_map(|(numbers, _)| numbers.split(','))
+        .map(|number| number.parse().ok())
+        .collect()
+}
+
+fn without_clozes(formula: &str) -> String {
+    let mut out = String::new();
+    let end = formula.rfind("}}").map_or(0, |end| end + 2);
+    let (mut rest, tail) = formula.split_at(end);
+    while let Some(at) = rest.find("{{c") {
+        let (text, marked) = rest.split_at(at);
+        out.push_str(text);
+        let content = cloze_start(marked).and_then(|(_, after)| after.split_once("}}"));
+        match content {
+            Some((content, after)) => {
+                let answer = content
+                    .split_once("::")
+                    .map_or(content, |(answer, _)| answer);
+                out.push_str(answer);
+                rest = after;
+            }
+            None => {
+                out.push_str("{{c");
+                rest = marked.get(3..).unwrap_or_default();
+            }
+        }
+    }
+    out.push_str(rest);
+    out.push_str(tail);
+    out
+}

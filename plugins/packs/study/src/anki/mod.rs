@@ -1,0 +1,47 @@
+//! Anki packages. A package is a ZIP archive with the collection, which is
+//! a `SQLite` database, and with the media files.
+
+mod collection;
+pub(crate) mod field;
+mod page;
+
+use weavon_plugin_kit::zip::{Archive, Limits};
+use weavon_plugin_sdk::{Failure, Input, Output};
+
+use crate::sqlite::Database;
+use crate::{MAX_COLLECTION_BYTES, MAX_ENTRIES, zstd};
+
+use collection::Collection;
+
+/// The name of the collection in a package. A new package also has a
+/// `collection.anki2` for old programs, with one note that tells the reader
+/// to update the program. So the newest name comes first.
+const COLLECTIONS: [(&str, bool); 3] = [
+    ("collection.anki21b", true),
+    ("collection.anki21", false),
+    ("collection.anki2", false),
+];
+
+const LIMITS: Limits = Limits {
+    entries: MAX_ENTRIES,
+    directory_bytes: 32 << 20,
+    entry_bytes: MAX_COLLECTION_BYTES as u64,
+    inflated_bytes: MAX_COLLECTION_BYTES as u64,
+    ratio: 1_000,
+};
+
+pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
+    let mut archive = Archive::open(input, LIMITS)?;
+    let mut names = COLLECTIONS.into_iter();
+    let (entry, is_zstd) = names
+        .find_map(|(name, is_zstd)| Some((archive.find(name)?, is_zstd)))
+        .ok_or(Failure::UnknownFormat)?;
+    let mut bytes = archive.read(entry, LIMITS.entry_bytes)?;
+    drop(archive);
+    if is_zstd {
+        bytes = zstd::decompress(&bytes, MAX_COLLECTION_BYTES)?;
+    }
+    let collection = Collection::read(&Database::open(&bytes)?)?;
+    drop(bytes);
+    page::write(collection, output)
+}
