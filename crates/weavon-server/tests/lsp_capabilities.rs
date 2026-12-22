@@ -399,6 +399,106 @@ fn lsp_capabilities_inlay_hints_of_citations_notes_and_broken_links() {
     assert_eq!(hints(7, 9), [line(8, 41, "no target")]);
 }
 
+/// Returns `(key, detail)` of each bibliography key that the completion of
+/// `@` offers for the text of a bibliography file.
+fn bibliography(folder: &Folder, bib: &str) -> Vec<(String, String)> {
+    folder.write("refs.bib", bib);
+    let text = "---\nbibliography: refs.bib\n---\n\n@";
+    let uri = folder.write("doc.md", text);
+    let mut client = Client::start(Some(&folder.0), json!({}));
+    client.open(&uri, "markdown", text);
+    let at = json!({"line": 4, "character": 1});
+    let found = client.at("textDocument/completion", &uri, &at);
+    let items = found["items"].as_array().unwrap().iter();
+    items
+        .map(|item| {
+            let part = |key: &str| item[key].as_str().unwrap().to_owned();
+            (part("label"), part("detail"))
+        })
+        .collect()
+}
+
+#[test]
+fn lsp_capabilities_bibliography_entries_of_each_form() {
+    let folder = Folder::new("lsp-bib-forms");
+    let cases: &[(&str, &[(&str, &str)])] = &[
+        (
+            "@Book{a, AUTHOR = {Ann {de} Vos}, Title = \"The {B}ig\n  One\", year = 2020}\n",
+            &[("a", "Ann de Vos (2020) The Big One")],
+        ),
+        // Two entries in one line, and an entry in parentheses.
+        (
+            "@book{a, year=1, title={A}} @misc(b, title = {B) b}, year = \"2\")@misc{c,year=3}",
+            &[("a", " (1) A"), ("b", " (2) B) b"), ("c", " (3) ")],
+        ),
+        // The names in a value and in a longer name are not fields.
+        (
+            "@book{a, booktitle={No}, note={x, title = {No}, @misc{no, year=1}}, title={Yes}}",
+            &[("a", " () Yes")],
+        ),
+        // A quotation mark in braces does not end a value.
+        (
+            "@book{a, title = \"A {\"}b{\"} c\", author = \"X\" # \" title = \" # y, year = 3}",
+            &[("a", "X (3) A \"b\" c")],
+        ),
+        // Without a closing brace, an entry ends at the next entry.
+        (
+            "@book{a, title={A\n  @book{b, title={B}, year={2\n@book{c,\n@book{d, year=\n@book{e}\n@book{\n@book{f, title=\"F",
+            &[
+                ("a", " () A"),
+                ("b", " (2) B"),
+                ("c", " () "),
+                ("d", " () "),
+                ("f", " () F"),
+            ],
+        ),
+        // An address or a decorator at the start of a line is not an entry.
+        (
+            "@book{a, abstract={x\n@home y\n  @b.c (d)}, year={4}}\nann@example.org {x, year=1}",
+            &[("a", " (4) ")],
+        ),
+        (
+            "@string{x = \"y\"}\n@comment{@book{in, year=1}}\n@book{漢é, title={😀}}",
+            &[("in", " (1) "), ("漢é", " () 😀")],
+        ),
+    ];
+    for (bib, expected) in cases {
+        let found = bibliography(&folder, bib);
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(key, detail)| (key.as_str(), detail.as_str()))
+            .collect();
+        assert_eq!(found, *expected, "{bib}");
+    }
+}
+
+#[test]
+fn lsp_capabilities_bibliography_time_grows_with_the_length() {
+    let folder = Folder::new("lsp-bib-time");
+    let shapes = [
+        "@a{k,",
+        "@a(k,",
+        "@a{",
+        "@a(",
+        "@",
+        "@a ",
+        "@a{k,title=",
+        "@a{k,title={",
+        "@a{k,title=\"",
+        "@a{k,\n",
+        "\n@a{k,title={",
+        "\n@a{k,title=\"{",
+        "\n @a",
+        "@a{k\n",
+    ];
+    for shape in shapes {
+        let start = std::time::Instant::now();
+        bibliography(&folder, &shape.repeat(200_000 / shape.len()));
+        let time = start.elapsed();
+        assert!(time.as_secs() < 5, "{shape:?}: {time:?}");
+    }
+}
+
 #[test]
 fn lsp_capabilities_rename_in_one_document() {
     let mut client = client();
