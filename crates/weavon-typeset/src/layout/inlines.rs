@@ -1,5 +1,6 @@
 use super::ruby::RubyAccum;
 use super::*;
+use crate::source::BodyPicture;
 use weavon_scene::RelativeRect;
 
 impl<'d, 'c> Layout<'d, 'c> {
@@ -922,10 +923,7 @@ impl<'d> Layout<'d, '_> {
             ImageAlt::Text(alt.to_owned())
         };
         Ok(Some(ImagePiece {
-            image: ImageView {
-                index: graphic.index,
-                crop: self.image_crop(attr),
-            },
+            image: self.image_view(graphic.index, attr),
             width,
             height,
             alt,
@@ -948,13 +946,16 @@ impl<'d> Layout<'d, '_> {
         swap(requested_size(attr, swap(natural), swap(content)))
     }
 
-    fn image_crop(&self, attr: &Attr) -> RelativeRect {
-        let crop = self.s.source.crop(attr);
+    fn image_view(&self, index: usize, attr: &Attr) -> ImageView {
+        let BodyPicture { crop, place } = self.s.source.picture(attr);
         if !self.s.vertical {
-            return crop;
+            return ImageView { index, crop, place };
         }
         let turned = RelativeRect::new(crop.top(), crop.right(), crop.bottom(), crop.left());
-        turned.unwrap_or_default()
+        ImageView {
+            crop: turned.unwrap_or_default(),
+            ..ImageView::full(index)
+        }
     }
 
     pub(super) fn image_align(&self, attr: &Attr) -> Option<VerticalAlign> {

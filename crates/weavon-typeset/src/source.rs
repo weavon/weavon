@@ -8,9 +8,10 @@ use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Text};
 use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, DrawingContent,
-    FieldKind, Fill, FontId, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx,
-    ParaFormat, ParaId, Paragraph, RelativeRect, Run, RunFormat, RunFormatId, RunKind, SceneDoc,
-    SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, StoryKind, WordSection,
+    DrawingPlacement, FieldKind, Fill, FontId, HPos, HeaderSet, Indent, LabelSuffix, Length,
+    LineSpacing, NodeIx, ParaFormat, ParaId, Paragraph, RelativeRect, Run, RunFormat, RunFormatId,
+    RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId,
+    StoryKind, WordSection,
 };
 
 use weavon_core::{Context, Diagnostic};
@@ -205,6 +206,13 @@ struct Entry {
     label: Option<Label>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct BodyPicture {
+    pub(crate) crop: RelativeRect,
+    /// The horizontal place of a floating picture.
+    pub(crate) place: Option<HPos>,
+}
+
 /// The formats of the source file, by the address of each block of the tree.
 #[derive(Debug, Default)]
 pub struct SourceLayout {
@@ -220,7 +228,7 @@ pub struct SourceLayout {
     named: Vec<(FontId, Option<FontId>)>,
     entries: HashMap<usize, Entry>,
     border_rules: HashSet<usize>,
-    crops: HashMap<usize, RelativeRect>,
+    pictures: HashMap<usize, BodyPicture>,
     /// The page margin boxes that select the Word headers and footers.
     pub running: [Option<MarginBoxRule>; 6],
     pub(crate) stories: Running,
@@ -265,13 +273,13 @@ impl SourceLayout {
             Some((placed, placed.format.source()))
         };
         let mut ends = HashMap::new();
-        let mut crops = HashMap::new();
+        let mut pictures = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
             let (NodeRef::Block(block), Some((_, Some(source)))) = (node.node, node_source(index))
             else {
                 continue;
             };
-            add_crops(scene, source, block, &mut crops);
+            add_pictures(scene, source, block, &mut pictures);
             if let Some((story, _, last)) = story_items(scene, source) {
                 let end = ends.entry(story).or_insert(0);
                 *end = last.max(*end);
@@ -358,7 +366,7 @@ impl SourceLayout {
             first_para,
             entries,
             border_rules,
-            crops,
+            pictures,
             running: stories.boxes(),
             stories,
         }
@@ -444,8 +452,9 @@ impl SourceLayout {
         self.border_rules.contains(&key(block))
     }
 
-    pub(crate) fn crop(&self, attr: &Attr) -> RelativeRect {
-        self.crops.get(&address(attr)).copied().unwrap_or_default()
+    pub(crate) fn picture(&self, attr: &Attr) -> BodyPicture {
+        let picture = self.pictures.get(&address(attr));
+        picture.copied().unwrap_or_default()
     }
 
     #[inline(never)]
@@ -483,20 +492,27 @@ fn picture(content: &DrawingContent) -> Option<(&Text, RelativeRect)> {
     }
 }
 
-fn add_crops(
+fn add_pictures(
     scene: &SceneDoc,
     source: NodeIx,
     block: &Block,
-    crops: &mut HashMap<usize, RelativeRect>,
+    out: &mut HashMap<usize, BodyPicture>,
 ) {
     let attach = scene.node(source).attach.iter();
     let paras = attach.flat_map(|attach| scene.attach_paras(attach));
-    let mut pictures: HashMap<&Text, VecDeque<RelativeRect>> = HashMap::new();
+    let mut pictures: HashMap<&Text, VecDeque<BodyPicture>> = HashMap::new();
     for run in paras.flat_map(|para| &scene.para(para).runs) {
-        if let RunKind::Drawing { drawing } = &run.kind
-            && let Some((src, crop)) = picture(&scene.drawing(*drawing).content)
-        {
-            pictures.entry(src).or_default().push_back(crop);
+        let RunKind::Drawing { drawing } = &run.kind else {
+            continue;
+        };
+        let drawing = scene.drawing(*drawing);
+        if let Some((src, crop)) = picture(&drawing.content) {
+            let place = match &drawing.placement {
+                DrawingPlacement::Floating { floating } => Some(floating.position.h),
+                _ => None,
+            };
+            let shown = BodyPicture { crop, place };
+            pictures.entry(src).or_default().push_back(shown);
         }
     }
     if pictures.is_empty() {
@@ -504,10 +520,10 @@ fn add_crops(
     }
     query_inlines(block, |inline| {
         if let Inline::Image(image) = inline
-            && let Some(crop) = pictures.get_mut(&image.2.url).and_then(VecDeque::pop_front)
-            && crop != RelativeRect::default()
+            && let Some(shown) = pictures.get_mut(&image.2.url).and_then(VecDeque::pop_front)
+            && shown != BodyPicture::default()
         {
-            crops.insert(address(&image.0), crop);
+            out.insert(address(&image.0), shown);
         }
     });
 }

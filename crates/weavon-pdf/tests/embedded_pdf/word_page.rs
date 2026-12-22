@@ -1,6 +1,6 @@
 use weavon_scene::{
-    Align, Border, Fiftieths, Fill, ImageFill, Orientation, PageMargins, PageSetup, PageSize,
-    PctThousandths, RelativeRect, SectionStart, ShapeFormat, TableFormat, Width,
+    Align, Border, Fiftieths, Fill, HAlign, ImageFill, Orientation, PageMargins, PageSetup,
+    PageSize, PctThousandths, RelativeRect, SectionStart, ShapeFormat, TableFormat, Width,
 };
 
 use super::*;
@@ -21,6 +21,21 @@ fn clips(page: &str) -> Vec<(&str, &str)> {
     pairs.map(|pair| (pair[0], pair[1])).collect()
 }
 
+fn add_body_picture(word: &mut Word, drawing: Drawing, align: Align) {
+    let body = word.b.body();
+    let (drawing, _) = word.b.drawing(body, drawing).unwrap();
+    let mut format = ParaFormat::default();
+    format.align = align;
+    let id = word.add(body, format, vec![RunKind::Drawing { drawing }]);
+    let pieces = NonEmpty::one(ParaPiece::new(id, 0..1));
+    let path = TreePath::top(u32::try_from(word.blocks.len()).unwrap());
+    word.b.attach(path, Attach::Paras { pieces }).unwrap();
+    let sides = ["width", "height"].map(|side| (side.into(), "100pt".into()));
+    let attr = Attr::new("", vec![], sides.to_vec());
+    let image = Inline::image(attr, vec![], Target::new("logo.png", ""));
+    word.blocks.push(Block::Para(vec![image]));
+}
+
 fn word_with_cropped_pictures(align: Align) -> Word {
     let mut word = Word::new();
     let story = word.b.header().unwrap();
@@ -28,20 +43,9 @@ fn word_with_cropped_pictures(align: Align) -> Word {
     let (drawing, _) = word.b.drawing(story, drawing).unwrap();
     word.add(story, line_format(), vec![RunKind::Drawing { drawing }]);
     word.section.headers.default = Some(story);
-    let body = word.b.body();
-    for (index, crop) in (0..).zip([[0, 0, 0, 0], [50, -10, 0, 10]]) {
+    for crop in [[0, 0, 0, 0], [50, -10, 0, 10]] {
         let picture = Drawing::new(DrawingPlacement::Inline, size(100, 100), cropped(crop));
-        let (drawing, _) = word.b.drawing(body, picture).unwrap();
-        let mut format = ParaFormat::default();
-        format.align = align;
-        let id = word.add(body, format, vec![RunKind::Drawing { drawing }]);
-        let pieces = NonEmpty::one(ParaPiece::new(id, 0..1));
-        let path = TreePath::top(index);
-        word.b.attach(path, Attach::Paras { pieces }).unwrap();
-        let sides = ["width", "height"].map(|side| (side.into(), "100pt".into()));
-        let attr = Attr::new("", vec![], sides.to_vec());
-        let image = Inline::image(attr, vec![], Target::new("logo.png", ""));
-        word.blocks.push(Block::Para(vec![image]));
+        add_body_picture(&mut word, picture, align);
     }
     word
 }
@@ -74,6 +78,38 @@ fn a_word_picture_has_the_alignment_of_its_paragraph() {
         let page = &content_streams(&pdf)[0];
         let body = clips(page).last().map(|(clip, _)| *clip);
         assert_eq!(body, Some(clip), "{align:?}");
+    }
+}
+
+#[test]
+fn a_floating_word_picture_has_its_own_horizontal_place() {
+    let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
+    let offset = |from, by| HPos::Offset {
+        from,
+        by: SignedLength::points(by),
+    };
+    let right = HPos::Align {
+        from: HRef::Margin,
+        align: HAlign::Right,
+    };
+    for (h, left) in [
+        (offset(HRef::Column, 200), 272),
+        (offset(HRef::Page, 20), 20),
+        (offset(HRef::Page, 600), 512),
+        (right, 440),
+    ] {
+        let mut floating = Floating::default();
+        floating.position.h = h;
+        let place = DrawingPlacement::Floating { floating };
+        let content = DrawingContent::Picture {
+            src: "logo.png".into(),
+        };
+        let mut word = Word::new();
+        let picture = Drawing::new(place, size(100, 100), content);
+        add_body_picture(&mut word, picture, Align::Center);
+        let pdf = word.pdf(&mut media_context(&[("logo.png", &logo)]));
+        let page = &content_streams(&pdf)[0];
+        assert_eq!(pictures(page), [format!("100 0 0 100 {left} 620")], "{h:?}");
     }
 }
 

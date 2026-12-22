@@ -1,7 +1,8 @@
+use super::story::{Column, float_x};
 use super::*;
 use crate::display::Saved;
 use crate::graphics::uncropped;
-use weavon_scene::RelativeRect;
+use weavon_scene::{HPos, RelativeRect};
 
 /// Returns the alt text of an image, or its title when the alt text is
 /// empty.
@@ -118,7 +119,7 @@ impl<'d> Layout<'d, '_> {
         } else {
             Mark::Artifact
         };
-        let ImageView { index, crop } = image;
+        let ImageView { index, crop, .. } = image;
         let (w, h) = (x2 - x1, y2 - y1);
         let out = self.fg(mark);
         if crop == RelativeRect::default() {
@@ -169,12 +170,7 @@ impl<'d> Layout<'d, '_> {
         if ih > room {
             (iw, ih) = fit((iw, ih), ew, room.max(1.0));
         }
-        let share = match self.drawn_para_format.map(|format| format.align) {
-            None | Some(Align::Center) => 0.5,
-            Some(Align::Right | Align::End) => 1.0,
-            Some(Align::Left | Align::Start | Align::Justify) => 0.0,
-        };
-        let left = sx + (ew - iw).max(0.0) * share;
+        let left = self.image_left(piece.image.place, iw, sx, ew);
         let bottom = self.y - ih;
         let link = self.ts.style(piece.style).link;
         let link_elem = link.and_then(|link| self.link_elem(link));
@@ -198,6 +194,24 @@ impl<'d> Layout<'d, '_> {
         self.y = bottom;
         self.gap(self.s.font_size * 0.3);
         self.check_size()
+    }
+
+    fn image_left(&self, place: Option<HPos>, width: f64, x: f64, w: f64) -> f64 {
+        if let Some(place) = place {
+            let geom = self.page_geom(self.page);
+            let column = Column {
+                x: x + self.col_dx,
+                w,
+            };
+            let left = float_x(place, width, column, &geom);
+            return left.clamp(0.0, (geom.width - width).max(0.0)) - self.col_dx;
+        }
+        let share = match self.drawn_para_format.map(|format| format.align) {
+            None | Some(Align::Center) => 0.5,
+            Some(Align::Right | Align::End) => 1.0,
+            Some(Align::Left | Align::Start | Align::Justify) => 0.0,
+        };
+        x + (w - width).max(0.0) * share
     }
 
     /// Draws caption blocks as a `/Caption` element.

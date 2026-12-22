@@ -6,7 +6,7 @@
 
 use weavon_ast::Attr;
 use weavon_core::Context;
-use weavon_scene::RelativeRect;
+use weavon_scene::{HPos, RelativeRect};
 
 use crate::PdfResult as Result;
 
@@ -32,12 +32,17 @@ pub struct Graphic {
 pub(crate) struct ImageView {
     pub(crate) index: usize,
     pub(crate) crop: RelativeRect,
+    /// The horizontal place of a picture that floats in the source.
+    pub(crate) place: Option<HPos>,
 }
 
 impl ImageView {
     pub(crate) fn full(index: usize) -> Self {
-        let crop = RelativeRect::default();
-        Self { index, crop }
+        Self {
+            index,
+            crop: RelativeRect::default(),
+            place: None,
+        }
     }
 }
 

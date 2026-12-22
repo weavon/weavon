@@ -24,9 +24,9 @@ struct StoryPage {
 }
 
 #[derive(Clone, Copy)]
-struct Column {
-    x: f64,
-    w: f64,
+pub(super) struct Column {
+    pub(super) x: f64,
+    pub(super) w: f64,
 }
 
 enum Shape {
@@ -299,6 +299,7 @@ impl Layout<'_, '_> {
         Ok(graphic.map(|graphic| ImageView {
             index: graphic.index,
             crop: image.crop,
+            ..ImageView::full(graphic.index)
         }))
     }
 
@@ -480,7 +481,7 @@ impl Layout<'_, '_> {
         out: &mut Laid,
     ) -> Result<()> {
         let geom = &page.geom;
-        let x = float_x(float, column, geom);
+        let x = float_x(float.position.h, float.width, column, geom) + float.offset.0;
         let (top, on_page) = float_top(float, para_top, geom);
         let frame = |shape| Item {
             shape,
@@ -580,7 +581,8 @@ fn rows_height(heights: &[f64], from: usize, to: usize) -> f64 {
         .sum()
 }
 
-fn float_x(float: &Float, column: Column, geom: &PageGeom) -> f64 {
+/// The left edge of a float that is `width` wide.
+pub(super) fn float_x(place: HPos, width: f64, column: Column, geom: &PageGeom) -> f64 {
     let right = geom.width - geom.right;
     let area = |from| match from {
         HRef::Page => (0.0, geom.width),
@@ -589,12 +591,12 @@ fn float_x(float: &Float, column: Column, geom: &PageGeom) -> f64 {
         HRef::RightMargin | HRef::OutsideMargin => (right, geom.right),
         _ => (column.x, column.w),
     };
-    let x = match float.position.h {
+    match place {
         HPos::Offset { from, by } => area(from).0 + signed_points(by),
         HPos::Align { from, align } => {
             let (start, w) = area(from);
             start
-                + (w - float.width)
+                + (w - width)
                     * match align {
                         HAlign::Center => 0.5,
                         HAlign::Right | HAlign::Outside => 1.0,
@@ -606,8 +608,7 @@ fn float_x(float: &Float, column: Column, geom: &PageGeom) -> f64 {
             start + w * f64::from(pct.get()) / 100_000.0
         }
         _ => column.x,
-    };
-    x + float.offset.0
+    }
 }
 
 /// The top of a float, and whether it is a distance from the top of the page.
