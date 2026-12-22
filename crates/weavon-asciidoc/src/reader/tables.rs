@@ -1,16 +1,19 @@
 use std::path::Path;
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
 
+use super::blocks::lines::interrupt;
 use super::{
     State, attrs,
     blocks::Sections,
     inlines::{block_cost, monospace},
 };
 use crate::limit;
+use weavon_core::CompatMode;
 
 #[derive(Default)]
 struct Column {
@@ -97,9 +100,20 @@ impl State<'_> {
         depth: usize,
     ) -> Result<Vec<Row>> {
         let width = columns.len();
-        let loose = entries
-            .iter()
-            .any(|entry| entry.value.trim().contains("\n\n"));
+        // One cell with more than one paragraph changes the text of all cells.
+        let default = columns.iter().find_map(|column| column.style);
+        let loose = entries.iter().any(|entry| {
+            let value = entry.value.trim();
+            let first = value.lines().next();
+            value.contains("\n\n")
+                || match column_style(entry.spec).or(default) {
+                    Some('l') => first.is_some(),
+                    Some('a') => {
+                        first.is_some_and(|line| interrupt(line, Some(true), CompatMode::Native))
+                    }
+                    _ => false,
+                }
+        });
         let mut rows = Vec::new();
         let mut row = Row::default();
         let mut col = 0;
@@ -215,6 +229,11 @@ impl State<'_> {
             ..Table::default()
         };
         table.caption = self.caption(attributes.title, depth)?;
+        table.attr = attributes.attr.clone();
+        table.attr.attributes.retain(|(key, _)| {
+            !weavon_ast::is_name!(key.as_str(), "cols" | "format" | "separator")
+        });
+        table.attr.attributes.sort_cold();
         if footer
             && !rows.is_empty()
             && let Some(row) = rows.pop()
@@ -261,7 +280,7 @@ impl State<'_> {
                 &value.lines().collect::<Vec<_>>(),
                 path,
                 depth + 1,
-                Sections::Cell,
+                Sections::Cell { loose },
             )?,
             Some('l') => {
                 self.mark(NodeKind::CodeBlock, value);

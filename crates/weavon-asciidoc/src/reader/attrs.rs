@@ -1,4 +1,9 @@
+use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Text};
+use weavon_core::CompatMode;
+
+/// The marks that start an identifier, a class, and an option.
+const SHORTHAND: [char; 3] = ['#', '.', '%'];
 
 #[derive(Default)]
 pub(super) struct Attributes<'a> {
@@ -6,8 +11,8 @@ pub(super) struct Attributes<'a> {
     pub position: Vec<String>,
     pub options: Vec<String>,
     pub title: Option<&'a str>,
-    pub anchor: Option<&'a str>,
-    pub anchor_line: Option<&'a str>,
+    /// The label of the anchor line, in native mode.
+    pub label: Option<&'a str>,
     /// The first line of the attributes.
     pub first: Option<&'a str>,
 }
@@ -21,7 +26,23 @@ impl Attributes<'_> {
         self.options.iter().any(|option| option == value)
     }
 
-    pub(super) fn parse(&mut self, text: &str) {
+    /// Reads the text and the attributes in the brackets of a link or an image.
+    pub(super) fn label(&mut self, text: &str, shorthand: bool, mode: CompatMode) {
+        let first = fields(text).next().unwrap_or(text);
+        if shorthand && !text.starts_with(char::is_whitespace) || first.contains('=') {
+            return self.parse(text, mode);
+        }
+        self.position.push(unquote(first.trim()).into());
+        if let Some((_, rest)) = weavon_core::shared::str_from(text, first.len()).split_once(',') {
+            self.parse(rest, mode);
+        }
+    }
+
+    /// Reads a list of attributes.
+    ///
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads the short
+    /// form of an identifier, a class, and an option only in the first field.
+    pub(super) fn parse(&mut self, text: &str, mode: CompatMode) {
         for (index, field) in fields(text).enumerate() {
             let field = field.trim();
             if let Some((key, value)) = field.split_once('=') {
@@ -40,34 +61,28 @@ impl Attributes<'_> {
                 }
                 continue;
             }
-            let mut parts = field.split_inclusive(['#', '.', '%']);
-            let mut start = 0;
-            if !field.starts_with(['#', '.', '%']) {
-                let positional = if field.starts_with('"') || index > 0 {
-                    field
-                } else {
-                    field.split(['#', '.', '%']).next().unwrap_or(field)
-                };
-                self.position.push(unquote(positional).into());
-                start = positional.len();
-                parts =
-                    weavon_core::shared::str_from(field, start).split_inclusive(['#', '.', '%']);
+            let name = |ch: char| ch.is_alphanumeric() || matches!(ch, '-' | '_');
+            let mut rest = field.trim_start_matches(name);
+            let first = index == 0 || mode.is_native() && rest.len() == field.len();
+            if !first || !rest.starts_with(SHORTHAND) {
+                rest = "";
             }
-            for part in parts {
-                let end = start + part.len();
-                if start > 0 {
-                    let value = part.trim_end_matches(['#', '.', '%']);
-                    match field.as_bytes().get(start - 1).copied().unwrap_or(0) {
-                        b'#' => self.attr.id = weavon_core::shared::text_from(value),
-                        b'.' => self
-                            .attr
-                            .classes
-                            .push(weavon_core::shared::text_from(value)),
-                        b'%' => self.options.push(value.into()),
-                        _ => {}
-                    }
+            if rest.len() < field.len() || field.is_empty() {
+                let positional = weavon_core::shared::str_to(field, field.len() - rest.len());
+                self.position.push(unquote(positional).into());
+            }
+            while let Some(kind) = rest.chars().next() {
+                let text = weavon_core::shared::str_from(rest, 1);
+                let (value, _) = text.split_at(text.find(SHORTHAND).unwrap_or(text.len()));
+                rest = weavon_core::shared::str_from(text, value.len());
+                match kind {
+                    '#' => self.attr.id = weavon_core::shared::text_from(value.trim()),
+                    '.' => self
+                        .attr
+                        .classes
+                        .extend(value.split_whitespace().map(Text::new)),
+                    _ => self.options.push(value.trim().into()),
                 }
-                start = end;
             }
         }
     }
@@ -79,6 +94,7 @@ impl Attributes<'_> {
                 self.options.join(",").into(),
             ));
         }
+        self.attr.attributes.sort_cold();
         self.attr
     }
 }

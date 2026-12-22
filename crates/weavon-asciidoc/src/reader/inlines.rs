@@ -4,17 +4,20 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
-use weavon_ast::walk::{Visitor, Walkable};
 use weavon_ast::{Attr, Block, Inline, Pandoc, QuoteType, Target, Text};
 use weavon_core::{Extension, shared};
 
 use super::{State, attrs};
 use weavon_core::shared::ascii_words_to_inlines as plain_text;
 
+mod cost;
 mod macros;
 
 use super::trace::Word;
+pub(super) use cost::block_cost;
+use cost::inline_cost;
 use macros::MACROS;
+pub(super) use macros::image;
 
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
@@ -178,10 +181,18 @@ impl State<'_> {
             let before = weavon_core::shared::str_range(text, start, i)
                 .chars()
                 .next_back();
-            if tail.starts_with(" +\n") {
-                self.mark_break(weavon_core::shared::str_range(text, i, i + 2));
+            let start_of_break = match before {
+                None => self.context.compat_mode().is_compat(),
+                Some('+') => weavon_core::shared::str_range(text, start, i).ends_with("\n+++"),
+                Some(ch) => ch.is_whitespace(),
+            };
+            if tail.starts_with("+\n") && start_of_break {
+                if matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
+                    output.pop();
+                }
+                self.mark_break(weavon_core::shared::str_to(tail, 2));
                 output.push(Inline::LineBreak);
-                i += 3;
+                i += 2;
                 continue;
             }
             if tail.starts_with(" -- ") {
@@ -215,7 +226,7 @@ impl State<'_> {
             &output,
             i,
         );
-        if matches!(output.last(), Some(Inline::Space)) {
+        if matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
             output.pop();
         }
         Ok(output)
@@ -229,6 +240,7 @@ impl State<'_> {
             before,
         } = at;
         if ch == '\n' {
+            let hard = hard || self.verse;
             let east_asian = self
                 .options
                 .extensions
@@ -416,10 +428,15 @@ impl State<'_> {
                 continue;
             };
             let value = weavon_core::shared::str_range(text, inner, close);
-            if weavon_ast::is_name!(*delimiter, "*" | "_" | "#" | "`")
-                && (style.is_none() && before.is_some_and(char::is_alphanumeric)
-                    || value.starts_with(char::is_whitespace)
-                    || value.ends_with(char::is_whitespace))
+            if value.starts_with(delimiter) && delimiter.starts_with(['*', '_', '#', '`']) {
+                continue;
+            }
+            let spaced =
+                value.starts_with(char::is_whitespace) || value.ends_with(char::is_whitespace);
+            let constrained = weavon_ast::is_name!(*delimiter, "*" | "_" | "#" | "`");
+            if constrained && style.is_none() && before.is_some_and(char::is_alphanumeric)
+                || spaced && constrained
+                || value.starts_with(char::is_whitespace) && matches!(*delimiter, "`\"" | "`'")
             {
                 continue;
             }
@@ -443,14 +460,21 @@ impl State<'_> {
                 continue;
             }
             let next = close + delimiter.len();
+            let mode = self.context.compat_mode();
             let attributes = style.map(|close| {
                 let mut parsed = attrs::Attributes::default();
-                parsed.parse(weavon_core::shared::str_range(text, start + 1, close));
+                parsed.parse(weavon_core::shared::str_range(text, start + 1, close), mode);
                 if !parsed.style().is_empty() {
                     parsed
                         .attr
                         .classes
                         .insert(0, weavon_core::shared::text_from(parsed.style()));
+                }
+                if delimiter.starts_with('#') && parsed.attr.classes.is_empty() {
+                    parsed
+                        .attr
+                        .classes
+                        .push(weavon_core::shared::text_from("mark"));
                 }
                 parsed.finish()
             });
@@ -470,8 +494,11 @@ impl State<'_> {
                     monospace(parsed)
                 },
                 ">>" => {
-                    let (id, label) = value.split_once(',').unwrap_or((value, ""));
-                    let link = self.xref(id, label, depth + 1)?;
+                    let link = match value.split_once(',') {
+                        Some((id, "")) => link(id, Vec::new()),
+                        Some((id, label)) => self.xref(id, label, depth + 1)?,
+                        None => self.xref(value, "", depth + 1)?,
+                    };
                     self.mark(NodeKind::Link, weavon_core::shared::str_range(text, i, next));
                     vec![link]
                 },
@@ -673,7 +700,7 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
             || tail.starts_with("ftp://"))
     {
         let url = tail
-            .split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>' | ']' | '"' | '`'))
+            .split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>' | '[' | '"' | '`'))
             .next()
             .unwrap_or(tail)
             .trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
@@ -684,10 +711,12 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         ));
         return i + url.len();
     }
+    let scheme = if tail.starts_with("mailto:") { 7 } else { 0 };
     if ch.is_ascii_alphanumeric()
-        && before.is_none_or(|ch| !email_char(ch))
-        && let Some(email) = email(tail)
+        && (scheme > 0 || before.is_none_or(|ch| !email_char(ch)))
+        && let Some(email) = email(weavon_core::shared::str_from(tail, scheme))
     {
+        let email = weavon_core::shared::str_to(tail, scheme + email.len());
         output.push(Inline::link(
             Attr::default(),
             vec![Inline::Str(weavon_core::shared::text_from(email))],
@@ -844,125 +873,6 @@ pub(super) fn monospace(mut inlines: Vec<Inline>) -> Vec<Inline> {
         }
     }
     inlines
-}
-
-fn inline_cost(inlines: &[Inline]) -> u64 {
-    clone_cost(inlines)
-}
-
-pub(super) fn block_cost(blocks: &[Block]) -> u64 {
-    clone_cost(blocks)
-}
-
-struct CloneCost(u64);
-
-impl CloneCost {
-    fn add(&mut self, bytes: usize) {
-        self.0 = self.0.saturating_add(bytes as u64);
-    }
-
-    fn attr(&mut self, attr: &Attr) {
-        self.add(attr.id.len());
-        for class in &attr.classes {
-            self.add(std::mem::size_of::<String>() + class.len());
-        }
-        for (key, value) in &attr.attributes {
-            self.add(std::mem::size_of::<(String, String)>() + key.len() + value.len());
-        }
-    }
-
-    fn rows(&mut self, rows: &[weavon_ast::Row]) {
-        self.add(std::mem::size_of_val(rows));
-        for row in rows {
-            self.attr(&row.attr);
-            self.add(row.cells.len() * std::mem::size_of::<weavon_ast::Cell>());
-            for cell in &row.cells {
-                self.attr(&cell.attr);
-            }
-        }
-    }
-}
-
-impl Visitor for CloneCost {
-    fn inline(&mut self, inline: &Inline) {
-        use std::mem::size_of;
-        self.add(size_of::<Inline>());
-        match inline {
-            Inline::Str(text) | Inline::Math(_, text) => self.add(text.len()),
-            Inline::RawInline(b) => {
-                let (format, text) = &**b;
-                self.add(format.0.len() + text.len())
-            }
-            Inline::Code(b) => {
-                let (attr, text) = &**b;
-                self.attr(attr);
-                self.add(text.len());
-            }
-            Inline::Span(b) => {
-                let (attr, _) = &**b;
-                self.attr(attr)
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (attr, _, target) = &**b;
-                self.attr(attr);
-                self.add(target.url.len() + target.title.len());
-            }
-            _ => {}
-        }
-    }
-
-    fn block(&mut self, block: &Block) {
-        use std::mem::size_of;
-        use weavon_ast::{ColSpec, Table, TableBody};
-        self.add(size_of::<Block>());
-        match block {
-            Block::CodeBlock(b) => {
-                let (attr, text) = &**b;
-                self.attr(attr);
-                self.add(text.len());
-            }
-            Block::RawBlock(b) => {
-                let (format, text) = &**b;
-                self.add(format.0.len() + text.len())
-            }
-            Block::Header(b) => {
-                let (_, attr, _) = &**b;
-                self.attr(attr);
-            }
-            Block::Figure(b) => {
-                let (attr, ..) = &**b;
-                self.attr(attr);
-            }
-            Block::Div(b) => {
-                let (attr, _) = &**b;
-                self.attr(attr);
-            }
-            Block::Table(table) => {
-                self.add(size_of::<Table>());
-                self.attr(&table.attr);
-                self.add(table.col_specs.len() * size_of::<ColSpec>());
-                self.attr(&table.head.attr);
-                self.rows(&table.head.rows);
-                self.add(table.bodies.len() * size_of::<TableBody>());
-                for body in &table.bodies {
-                    self.attr(&body.attr);
-                    self.rows(&body.head);
-                    self.rows(&body.body);
-                }
-                self.attr(&table.foot.attr);
-                self.rows(&table.foot.rows);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn clone_cost(nodes: &[impl Walkable]) -> u64 {
-    let mut cost = CloneCost(128);
-    for node in nodes {
-        node.query(&mut cost);
-    }
-    cost.0
 }
 
 #[cfg(test)]

@@ -5,21 +5,32 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
-use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType};
+use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType, Text};
 use weavon_core::{CompatMode, Error, shared};
 
 use super::{State, attrs, include_key};
 
+pub(super) mod lines;
 mod lists;
 
-use lists::{ListScope, callouts, definition, marker, ordered_style};
+use lines::{
+    Fence, admonition, attribute_line, code_fence, fence, heading, horizontal, interrupt,
+    is_comment, is_fence, take_fence, title_line,
+};
+use lists::{ListScope, Marker, callouts, definition, marker, ordered_style};
 
 #[derive(Clone, Copy)]
 pub(super) enum Sections<'a> {
     Top,
     Include(&'a str),
-    Cell,
+    /// The text of a cell is a paragraph when `loose` is true.
+    Cell {
+        loose: bool,
+    },
     Restricted,
+    /// A block in a list item, where the next item ends a paragraph. The
+    /// marker is of the list that a `+` line continues.
+    Item(Option<Marker<'a>>),
 }
 
 impl State<'_> {
@@ -43,6 +54,9 @@ impl State<'_> {
                 continue;
             }
             let attributes = pending(lines, &mut i, self.context.compat_mode());
+            if let Some(label) = attributes.label {
+                self.anchor_label(&attributes.attr.id, label.trim(), depth)?;
+            }
             if i >= lines.len() {
                 break;
             }
@@ -128,13 +142,41 @@ impl State<'_> {
             ));
             return Ok(());
         }
-        if let Some(fence) = fence(text) {
+        let fence = self.block_fence(lines.get(*i + 1..).unwrap_or_default(), text, &attributes);
+        if let Some(fence) = fence {
             let (start, content) = take_fence(lines, i, text);
             let content = (lines.get(start..*i).unwrap_or_default(), content);
             output.extend(self.fenced_block(content, path, scope.0, attributes, fence, text)?);
             return Ok(());
         }
         self.regular_block(lines, i, path, scope, attributes, output)
+    }
+
+    /// The fence of a block that starts with `text`.
+    ///
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads a fence
+    /// without its end as text, except the fences of literal text.
+    fn block_fence(
+        &self,
+        after: &[&str],
+        text: &str,
+        attributes: &attrs::Attributes<'_>,
+    ) -> Option<Fence> {
+        let native = self.context.compat_mode().is_native();
+        let fence = fence(text)?;
+        let literal = matches!(
+            fence,
+            Fence::Literal | Fence::Listing | Fence::Pass | Fence::Comment
+        );
+        if !native && !literal && !after.iter().any(|line| line.trim_end() == text) {
+            return None;
+        }
+        Some(match attributes.style() {
+            "quote" | "verse" if fence == Fence::Open => Fence::Quote,
+            "source" | "listing" if fence == Fence::Open && native => Fence::Listing,
+            "source" | "listing" | "literal" if fence == Fence::Open => return None,
+            _ => fence,
+        })
     }
 
     fn fenced_block(
@@ -178,7 +220,8 @@ impl State<'_> {
             }
             Fence::Quote => {
                 let style = attributes.style();
-                let mut body = if style == "verse" {
+                let verse = style == "verse";
+                let mut body = if verse && self.context.compat_mode().is_native() {
                     let text = content.join("\n");
                     self.join(&text, content);
                     let body = self.paragraph(&text, depth + 1, true)?;
@@ -186,7 +229,11 @@ impl State<'_> {
                     self.unjoin();
                     vec![Block::Para(body)]
                 } else {
-                    self.blocks(content, path, depth + 1, Sections::Restricted)?
+                    let outer = self.verse;
+                    self.verse |= verse;
+                    let body = self.blocks(content, path, depth + 1, Sections::Restricted)?;
+                    self.verse = outer;
+                    body
                 };
                 self.attribution(&attributes, &mut body, depth)?;
                 self.mark_lines(NodeKind::BlockQuote, lines);
@@ -200,7 +247,12 @@ impl State<'_> {
                     _ => "",
                 };
                 let style = attributes.style().to_owned();
-                let style = if style.is_empty() { default } else { &style };
+                let named = if self.context.compat_mode().is_native() {
+                    !style.is_empty()
+                } else {
+                    fence == Fence::Example && admonition(&style).is_some()
+                };
+                let style = if named { &style } else { default };
                 vec![self.styled(attributes, style, body, depth)?]
             }
         };
@@ -229,7 +281,7 @@ impl State<'_> {
     ) -> Result<()> {
         let line = lines.copy_at(*i);
         let text = line.trim_end();
-        let sections_allowed = !matches!(sections, Sections::Restricted);
+        let sections_allowed = !matches!(sections, Sections::Restricted | Sections::Item(_));
         if sections_allowed && let Some((level, heading)) = heading(text) {
             return self.section_heading(
                 lines,
@@ -245,54 +297,38 @@ impl State<'_> {
             *i += 1;
             return Ok(());
         }
-        if let Some((target, value)) =
-            attrs::macro_args(text, "video::").or_else(|| attrs::macro_args(text, "audio::"))
+        if let Some((kind, target, value)) = ["image::", "video::", "audio::"]
+            .into_iter()
+            .find_map(|kind| Some((kind, attrs::macro_args(text, kind)?)))
+            .map(|(kind, (target, value))| (kind, target, value))
         {
-            let image = self.image(
+            let mode = self.context.compat_mode();
+            let compat = mode.is_compat();
+            let start = attributes.position.len();
+            attributes.label(value, compat, mode);
+            let mut position = attributes.position.split_off(start);
+            let figure = kind == "image::";
+            if !figure && (compat || value.is_empty()) {
+                position = vec![target.into()];
+            }
+            let image = vec![Block::Plain(vec![super::inlines::image(
                 target,
-                if value.is_empty() { target } else { value },
-                depth + 1,
-            )?;
+                &position,
+                Attr::default(),
+            )])];
+            let title = attributes.title.take_if(|_| figure);
+            let caption = self.caption(title, depth)?;
             self.mark(NodeKind::Image, text);
             self.mark(NodeKind::Plain, text);
-            output.push(Block::Plain(vec![image]));
-            *i += 1;
-            return Ok(());
-        }
-        if let Some((target, value)) = attrs::macro_args(text, "image::") {
-            let (position, named): (Vec<_>, Vec<_>) =
-                attrs::fields(value).partition(|field| !field.contains('='));
-            let image = self.image(target, &position.join(","), depth + 1)?;
-            let caption = self.caption(attributes.title, depth)?;
-            self.mark(NodeKind::Image, text);
-            self.mark(NodeKind::Plain, text);
-            if let Some(trace) = &mut self.trace {
-                let first = attributes.title.and(attributes.first).unwrap_or(text);
-                trace.mark(NodeKind::Figure, first, text);
-            }
-            let figure = Block::figure(Attr::default(), caption, vec![Block::Plain(vec![image])]);
-            for field in named {
-                attributes.parse(field);
-            }
-            if attributes.attr.id.is_empty()
-                && let Some(anchor) = attributes.anchor
-            {
-                let (id, label) = anchor
-                    .split_once(',')
-                    .map_or((anchor, None), |(id, label)| (id, Some(label)));
-                if !id.is_empty()
-                    && !id.contains(char::is_whitespace)
-                    && (label.is_none() || self.context.compat_mode().is_native())
-                {
-                    attributes.attr.id = weavon_core::shared::text_from(id);
-                    if let Some(label) = label {
-                        self.anchor_label(id, label.trim(), depth)?;
-                    }
+            let mut blocks = image;
+            if figure {
+                if let Some(trace) = &mut self.trace {
+                    let first = title.and(attributes.first).unwrap_or(text);
+                    trace.mark(NodeKind::Figure, first, text);
                 }
+                blocks = vec![Block::figure(Attr::default(), caption, blocks)];
             }
-            attributes.attr.attributes.sort_cold();
-            attributes.title = None;
-            output.extend(self.with_title(attributes, vec![figure], depth)?);
+            output.extend(self.with_title(attributes, blocks, depth)?);
             *i += 1;
             return Ok(());
         }
@@ -331,7 +367,7 @@ impl State<'_> {
             *i += 1;
             return Ok(());
         }
-        if horizontal(text) {
+        if horizontal(text, self.context.compat_mode()) {
             self.mark(NodeKind::HorizontalRule, text);
             output.push(Block::HorizontalRule);
             *i += 1;
@@ -349,15 +385,11 @@ impl State<'_> {
             )?;
             let style = attributes.style().to_owned();
             attributes.attr.attributes.retain(|(key, _)| key != "start");
-            if !style.is_empty() && !ordered_style(&style) && attributes.title.is_some() {
-                output.push(self.styled(attributes, &style, vec![block], depth)?);
-            } else if attributes.title.is_some() {
-                output.push(self.styled(attributes, "", vec![block], depth)?);
+            if attributes.title.is_some() {
+                let named = self.context.compat_mode().is_native() && !ordered_style(&style);
+                let style = if named { &style } else { "" };
+                output.push(self.styled(attributes, style, vec![block], depth)?);
             } else {
-                if let Some(anchor) = attributes.anchor.take() {
-                    attributes.attr.id =
-                        weavon_core::shared::text_from(anchor.split(',').next().unwrap_or(anchor));
-                }
                 output.extend(self.with_title(attributes, vec![block], depth)?);
             }
             return Ok(());
@@ -366,7 +398,11 @@ impl State<'_> {
             let start = *i;
             let ordered = attributes.style() == "ordered";
             let trace = self.trace.take_if(|_| ordered);
-            let mut block = self.definitions(lines, i, path, count, depth + 1)?;
+            let outer = match sections {
+                Sections::Item(outer) => outer,
+                _ => None,
+            };
+            let mut block = self.definitions(lines, i, path, count, depth + 1, outer)?;
             if ordered && let Block::DefinitionList(items) = block {
                 self.trace = trace;
                 self.mark_lines(
@@ -388,7 +424,7 @@ impl State<'_> {
         {
             return self.literal_paragraph(lines, i, path, depth, attributes, output);
         }
-        self.paragraph_block(lines, i, sections_allowed, depth, attributes, output)
+        self.paragraph_block(lines, i, sections, depth, attributes, output)
     }
 
     fn section_heading(
@@ -445,10 +481,6 @@ impl State<'_> {
             self.sections.push(level);
             self.sections.len()
         };
-        if let Some(anchor) = attributes.anchor {
-            attributes.attr.id =
-                weavon_core::shared::text_from(anchor.split(',').next().unwrap_or(anchor));
-        }
         let prefix = self.attributes.get("idprefix").map_or("_", String::as_str);
         let separator = self
             .attributes
@@ -456,7 +488,7 @@ impl State<'_> {
             .map_or("_", String::as_str);
         let generated = attributes.attr.id.is_empty() && !discrete;
         let base = if generated {
-            let title = shared::stringify(&title).to_lowercase();
+            let title = heading_text(&title).to_lowercase();
             weavon_data::concat2(
                 prefix,
                 &(title
@@ -534,7 +566,7 @@ impl State<'_> {
         &mut self,
         lines: &[&str],
         i: &mut usize,
-        sections_allowed: bool,
+        sections: Sections<'_>,
         depth: usize,
         attributes: attrs::Attributes<'_>,
         output: &mut Vec<Block>,
@@ -546,10 +578,14 @@ impl State<'_> {
             .iter()
             .any(|prefix| line.starts_with(prefix));
         let mode = self.context.compat_mode();
-        while lines
-            .get(*i)
-            .is_some_and(|line| !interrupt(line, sections_allowed && !conditional, mode))
-        {
+        let headings = match sections {
+            Sections::Item(_) => None,
+            Sections::Restricted => Some(false),
+            _ => Some(!conditional),
+        };
+        while lines.get(*i).is_some_and(|line| {
+            !interrupt(line, headings, mode) && (headings.is_some() || line.trim() != "+")
+        }) {
             *i += 1;
         }
         let parts = lines
@@ -565,30 +601,23 @@ impl State<'_> {
             .split_once(": ")
             .filter(|(style, _)| admonition(style).is_some())
             .unwrap_or(("", &value));
-        let mut inline = self.paragraph(
+        let inline = self.paragraph(
             value,
             depth,
             attributes.option("hardbreaks")
                 || self.attributes.contains_key("hardbreaks")
                 || attributes.style() == "verse",
         )?;
-        if let Some(anchor) = attributes.anchor {
-            let (id, label) = anchor.split_once(',').unwrap_or((anchor, anchor));
-            self.anchor_label(id, label, depth)?;
-            self.mark_nested(NodeKind::Span, attributes.anchor_line.unwrap_or(anchor));
-            inline.insert(0, Inline::span(Attr::new(id, vec![], vec![]), vec![]));
-        }
-        if let Some(trace) = &mut self.trace {
-            trace.mark(
-                NodeKind::Para,
-                attributes.anchor_line.unwrap_or(value),
-                value,
-            );
-        }
+        let block = if matches!(sections, Sections::Cell { loose: false }) {
+            Block::Plain(inline)
+        } else {
+            Block::Para(inline)
+        };
+        self.mark(NodeKind::of_block(&block), value);
         self.unjoin();
-        let block = Block::Para(inline);
         let style = if style.is_empty() {
-            attributes.style().to_owned()
+            let named = mode.is_native() || admonition(attributes.style()).is_none();
+            if named { attributes.style() } else { "" }.to_owned()
         } else {
             style.into()
         };
@@ -651,13 +680,15 @@ impl State<'_> {
         if attr.is_empty() && title.is_none() {
             return Ok(blocks);
         }
-        attr.attributes.insert_at(
-            0,
-            (
-                weavon_core::shared::text_from("wrapper"),
-                weavon_core::shared::text_from("1"),
-            ),
-        );
+        if title.is_none() {
+            attr.attributes.insert_at(
+                0,
+                (
+                    weavon_core::shared::text_from("wrapper"),
+                    weavon_core::shared::text_from("1"),
+                ),
+            );
+        }
         Ok(vec![Block::div(
             attr,
             self.add_title(title, blocks, depth)?,
@@ -774,7 +805,8 @@ impl State<'_> {
     ) -> Block {
         let mut attr = attributes.attr.clone();
         if let Some(style) = attributes.position.first().filter(|value| {
-            !value.is_empty()
+            self.context.compat_mode().is_native()
+                && !value.is_empty()
                 && !weavon_ast::is_name!(value.as_str(), "source" | "listing" | "literal")
         }) {
             attr.classes
@@ -811,16 +843,20 @@ impl State<'_> {
     }
 }
 
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let first = line.as_bytes().first()?;
-    if !matches!(first, b'=' | b'#') {
-        return None;
-    }
-    let count = line.bytes().take_while(|byte| byte == first).count();
-    let title = weavon_core::shared::str_from(line, count)
-        .strip_prefix(' ')?
-        .trim();
-    (!title.is_empty()).then_some((count - 1, title))
+/// The text of a heading for its identifier. A note counts, an image and a
+/// formula do not.
+fn heading_text(title: &[Inline]) -> Text {
+    let mut title = title.to_vec();
+    weavon_ast::walk::walk_inlines_mut(&mut title, |inline| match inline {
+        Inline::Image(_) | Inline::Math(..) => *inline = Inline::Str(Text::default()),
+        Inline::Note(blocks) => {
+            if let Some(Block::Para(text)) = blocks.first_mut() {
+                *inline = Inline::Emph(std::mem::take(text));
+            }
+        }
+        _ => {}
+    });
+    shared::stringify(&title)
 }
 
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads an anchor line
@@ -837,126 +873,27 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
             .and_then(|value| value.strip_suffix("]]"))
             .filter(|_| mode.is_native() || text.len() == line.len())
         {
-            attributes.anchor = Some(value);
-            attributes.anchor_line = Some(text);
+            let id = match value.split_once(',') {
+                Some((id, label)) if mode.is_native() => {
+                    attributes.label = Some(label);
+                    id
+                }
+                _ => value,
+            };
+            attributes.attr.id = weavon_core::shared::text_from(id);
         } else if let Some(value) = attribute_line(text) {
-            attributes.parse(value);
+            attributes.parse(value, mode);
         } else if let Some(title) = title_line(text) {
             attributes.title = Some(title);
         } else {
             break;
         }
         *i += 1;
+        while lines.get(*i).is_some_and(|line| line.trim().is_empty()) {
+            *i += 1;
+        }
     }
     attributes
-}
-
-fn attribute_line(text: &str) -> Option<&str> {
-    let value = text.strip_prefix('[')?.strip_suffix(']')?;
-    (!value.starts_with('[') && !value.contains(']')).then_some(value)
-}
-
-fn title_line(text: &str) -> Option<&str> {
-    let value = text.strip_prefix('.')?;
-    value
-        .starts_with(|ch: char| !ch.is_whitespace() && ch != '.')
-        .then_some(value)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Fence {
-    Comment,
-    Literal,
-    Listing,
-    Pass,
-    Quote,
-    Example,
-    Sidebar,
-    Open,
-    Table,
-}
-
-fn is_fence(line: &str, delimiter: char) -> bool {
-    line.len() >= 4 && line.bytes().all(|ch| ch == delimiter as u8)
-}
-
-fn fence(line: &str) -> Option<Fence> {
-    let first = line.chars().next()?;
-    if line == "--" {
-        return Some(Fence::Open);
-    }
-    if matches!(first, '|' | ':' | ',' | '!')
-        && weavon_core::shared::str_from(line, 1).starts_with("===")
-        && weavon_core::shared::str_from(line, 1)
-            .bytes()
-            .all(|ch| ch == b'=')
-    {
-        return Some(Fence::Table);
-    }
-    if !first.is_ascii() || !is_fence(line, first) {
-        return None;
-    }
-    Some(match first {
-        '/' => Fence::Comment,
-        '.' => Fence::Literal,
-        '-' => Fence::Listing,
-        '+' => Fence::Pass,
-        '_' => Fence::Quote,
-        '=' => Fence::Example,
-        '*' => Fence::Sidebar,
-        _ => return None,
-    })
-}
-
-fn take_fence<'a, 'b>(lines: &'a [&'b str], i: &mut usize, fence: &str) -> (usize, &'a [&'b str]) {
-    let position = *i;
-    let start = position + 1;
-    let end = lines
-        .get(start..)
-        .unwrap_or_default()
-        .iter()
-        .position(|line| line.trim_end() == fence)
-        .map_or(lines.len(), |end| end + start);
-    *i = (end + 1).min(lines.len());
-    (position, lines.get(start..end).unwrap_or_default())
-}
-
-fn horizontal(line: &str) -> bool {
-    (line.len() >= 3 && line.bytes().all(|ch| ch == b'\''))
-        || weavon_ast::is_name!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
-}
-
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
-/// over heading, anchor, title and block macro lines.
-fn interrupt(line: &str, sections: bool, mode: CompatMode) -> bool {
-    let text = line.trim_end();
-    text.trim().is_empty()
-        || fence(text).is_some()
-        || horizontal(text)
-        || code_fence(text).is_some()
-        || text == "<<<"
-        || attribute_line(text).is_some()
-        || marker(text).is_some()
-        || definition(text).is_some()
-        || attrs::macro_args(text, "include::").is_some_and(|(_, value)| value.is_empty())
-        || mode.is_native()
-            && (sections && heading(text).is_some()
-                || text.starts_with("[[") && text.ends_with("]]")
-                || title_line(text).is_some()
-                || ["image::", "video::", "audio::", "toc::"]
-                    .into_iter()
-                    .any(|name| attrs::macro_args(text, name).is_some()))
-}
-
-fn admonition(style: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { style,
-        "NOTE" => "Note",
-        "TIP" => "Tip",
-        "IMPORTANT" => "Important",
-        "WARNING" => "Warning",
-        "CAUTION" => "Caution",
-        _ => return None,
-    })
 }
 
 fn attributes_for_wrapper(attr: Option<Attr>) -> attrs::Attributes<'static> {
@@ -964,18 +901,4 @@ fn attributes_for_wrapper(attr: Option<Attr>) -> attrs::Attributes<'static> {
         attr: attr.unwrap_or_default(),
         ..attrs::Attributes::default()
     }
-}
-
-fn code_fence(line: &str) -> Option<(&str, &str)> {
-    let count = line.bytes().take_while(|ch| *ch == b'`').count();
-    (count >= 3).then(|| {
-        (
-            weavon_core::shared::str_to(line, count),
-            weavon_core::shared::str_from(line, count).trim(),
-        )
-    })
-}
-
-fn is_comment(line: &str) -> bool {
-    line == "//" || line.starts_with("// ")
 }

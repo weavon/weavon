@@ -4,7 +4,7 @@ use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, ListAttributes, ListNumberStyle};
 
-use super::{Sections, State, attrs, interrupt, is_comment, pending};
+use super::{Sections, State, attrs, fence, interrupt, is_comment, pending};
 
 impl State<'_> {
     #[allow(
@@ -25,35 +25,16 @@ impl State<'_> {
         let mode = self.context.compat_mode();
         let mut items = Vec::new();
         let start = *i;
-        while let Some(current) = lines
-            .get(*i)
-            .and_then(|line| marker(line))
-            .filter(|current| current.kind == first.kind && current.level == first.level)
+        let mut ended = false;
+        while !ended
+            && let Some(current) = lines
+                .get(*i)
+                .and_then(|line| marker(line))
+                .filter(|current| current.kind == first.kind && current.level == first.level)
         {
             let item_start = *i;
-            let mut parts = vec![current.text];
             *i += 1;
-            while let Some(line) = lines
-                .get(*i)
-                .filter(|line| !interrupt(line, false, mode) && line.trim() != "+")
-            {
-                if !is_comment(line.trim_start()) {
-                    parts.push(line.trim());
-                }
-                *i += 1;
-            }
-            let mut text = parts.join("\n");
-            for (task, mark) in [("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
-                if let Some(rest) = text.strip_prefix(task) {
-                    text = weavon_data::concat2(mark, rest);
-                    break;
-                }
-            }
-            // A task mark and its character have the same length.
-            self.join(&text, &parts);
-            let mut item = vec![Block::Para(self.inlines(&text, depth)?)];
-            self.mark(NodeKind::Para, &text);
-            self.unjoin();
+            let mut item = vec![self.item_text(lines, i, current.text, depth)?];
             loop {
                 let mut next = *i;
                 while lines.get(next).is_some_and(|line| line.trim().is_empty()) {
@@ -65,6 +46,16 @@ impl State<'_> {
                         *i = next;
                         continue;
                     }
+                    if mode.is_compat()
+                        && let Some(line) = lines.get(next)
+                        && (line.trim().is_empty() || marker(line).is_some())
+                    {
+                        *i = next;
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        continue;
+                    }
                     let attr = pending(lines, &mut next, mode);
                     if next >= lines.len() {
                         *i = next;
@@ -74,11 +65,18 @@ impl State<'_> {
                         lines,
                         &mut next,
                         path,
-                        (depth, Sections::Restricted),
+                        (depth, Sections::Item(Some(first))),
                         attr,
                         &mut item,
                     )?;
                     *i = next;
+                    ended = mode.is_compat()
+                        && lines
+                            .get(next.saturating_sub(1))
+                            .is_some_and(|line| is_image(line));
+                    if ended {
+                        break;
+                    }
                     continue;
                 }
                 if next == *i
@@ -121,7 +119,7 @@ impl State<'_> {
                         item.push(Block::DefinitionList(vec![(name, vec![vec![nested]])]));
                         *i += 2;
                     } else {
-                        item.push(self.definitions(lines, i, path, count, depth + 1)?);
+                        item.push(self.definitions(lines, i, path, count, depth + 1, None)?);
                     }
                     continue;
                 }
@@ -163,6 +161,17 @@ impl State<'_> {
                     {
                         *i = next;
                     }
+                } else if self.attached(lines, *i) {
+                    self.block(
+                        lines,
+                        &mut nested,
+                        path,
+                        (depth, Sections::Item(None)),
+                        attr,
+                        &mut item,
+                    )?;
+                    *i = nested;
+                    continue;
                 }
                 break;
             }
@@ -172,23 +181,7 @@ impl State<'_> {
             );
             items.push(item);
         }
-        let style = weavon_ast::match_name! { attributes.style(),
-            "arabic" => ListNumberStyle::Decimal,
-            "loweralpha" => ListNumberStyle::LowerAlpha,
-            "upperalpha" => ListNumberStyle::UpperAlpha,
-            "lowerroman" => ListNumberStyle::LowerRoman,
-            "upperroman" => ListNumberStyle::UpperRoman,
-            _ => ListNumberStyle::DefaultStyle,
-        };
-        let options = ListAttributes {
-            start: attributes
-                .attr
-                .get("start")
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(first.start),
-            style,
-            ..ListAttributes::default()
-        };
+        let options = list_attributes(attributes, first.start);
         let kind = match first.kind {
             ListKind::Bullet => NodeKind::BulletList,
             _ => NodeKind::OrderedList,
@@ -211,6 +204,59 @@ impl State<'_> {
         })
     }
 
+    /// Reads the text of a list item, with its first line in `first`.
+    fn item_text(
+        &mut self,
+        lines: &[&str],
+        i: &mut usize,
+        first: &str,
+        depth: usize,
+    ) -> Result<Block> {
+        let mode = self.context.compat_mode();
+        let mut parts = vec![first];
+        while let Some(line) = lines
+            .get(*i)
+            .filter(|line| !interrupt(line, None, mode) && line.trim() != "+")
+        {
+            if !is_comment(line.trim_start()) {
+                parts.push(line.trim());
+            }
+            *i += 1;
+        }
+        let mut text = parts.join("\n");
+        for (task, mark) in [("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
+            if let Some(rest) = text.strip_prefix(task) {
+                text = weavon_data::concat2(mark, rest);
+                break;
+            }
+        }
+        // A task mark and its character have the same length.
+        self.join(&text, &parts);
+        let inlines = self.inlines(&text, depth)?;
+        self.mark(NodeKind::Para, &text);
+        self.unjoin();
+        Ok(Block::Para(inlines))
+    }
+
+    /// Tells if the block at line `i` belongs to the list item before it.
+    ///
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds each block
+    /// that has no blank line before it, except after a block macro.
+    fn attached(&self, lines: &[&str], i: usize) -> bool {
+        self.context.compat_mode().is_compat()
+            && lines
+                .get(i)
+                .is_some_and(|line| !line.trim().is_empty() && line.trim() != "+")
+            && !i
+                .checked_sub(1)
+                .and_then(|last| lines.get(last))
+                .is_some_and(|line| is_image(line))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the cursor, the path and the outer list are separate inputs"
+    )]
     pub(super) fn definitions(
         &mut self,
         lines: &[&str],
@@ -218,6 +264,7 @@ impl State<'_> {
         path: &Path,
         count: usize,
         depth: usize,
+        outer: Option<Marker<'_>>,
     ) -> Result<Block> {
         self.depth(depth)?;
         let mode = self.context.compat_mode();
@@ -238,7 +285,7 @@ impl State<'_> {
                 let mut parts = vec![content];
                 while let Some(line) = lines
                     .get(*i)
-                    .filter(|line| !interrupt(line, false, mode) && line.trim() != "+")
+                    .filter(|line| !interrupt(line, None, mode) && line.trim() != "+")
                 {
                     parts.push(line.trim());
                     *i += 1;
@@ -255,7 +302,14 @@ impl State<'_> {
                 };
                 if let Some((_, child, _)) = definition(line) {
                     if child > count {
-                        body.push(self.definitions(lines, &mut next, path, child, depth + 1)?);
+                        body.push(self.definitions(
+                            lines,
+                            &mut next,
+                            path,
+                            child,
+                            depth + 1,
+                            outer,
+                        )?);
                         *i = next;
                         continue;
                     }
@@ -267,6 +321,11 @@ impl State<'_> {
                 if next == *i
                     && let Some(marker) = marker(line)
                 {
+                    if outer.is_some_and(|outer| {
+                        outer.kind == marker.kind && outer.level == marker.level
+                    }) {
+                        break;
+                    }
                     body.push(self.list(
                         lines,
                         &mut next,
@@ -291,20 +350,20 @@ impl State<'_> {
                             lines,
                             &mut next,
                             path,
-                            (depth, Sections::Restricted),
+                            (depth, Sections::Item(None)),
                             attr,
                             &mut body,
                         )?;
                     }
-                } else if !interrupt(line, false, mode)
+                } else if !interrupt(line, None, mode)
                     && (matches!(body.last(), Some(Block::DefinitionList(_)))
-                        || body.is_empty() && next == *i)
+                        || body.is_empty() && next == *i && fence(line.trim_end()).is_none())
                 {
                     let start = next;
                     next += 1;
                     while lines
                         .get(next)
-                        .is_some_and(|line| !interrupt(line, false, mode))
+                        .is_some_and(|line| !interrupt(line, None, mode))
                     {
                         next += 1;
                     }
@@ -316,6 +375,10 @@ impl State<'_> {
                         .copied()
                         .collect::<Vec<_>>();
                     body.push(self.joined_paragraph(&parts, depth)?);
+                } else if next == *i && self.attached(lines, next) {
+                    let attr = pending(lines, &mut next, mode);
+                    let scope = (depth, Sections::Item(None));
+                    self.block(lines, &mut next, path, scope, attr, &mut body)?;
                 } else {
                     break;
                 }
@@ -340,6 +403,30 @@ impl State<'_> {
     }
 }
 
+fn list_attributes(attributes: &attrs::Attributes<'_>, start: i64) -> ListAttributes {
+    let style = weavon_ast::match_name! { attributes.style(),
+        "arabic" => ListNumberStyle::Decimal,
+        "loweralpha" => ListNumberStyle::LowerAlpha,
+        "upperalpha" => ListNumberStyle::UpperAlpha,
+        "lowerroman" => ListNumberStyle::LowerRoman,
+        "upperroman" => ListNumberStyle::UpperRoman,
+        _ => ListNumberStyle::DefaultStyle,
+    };
+    ListAttributes {
+        start: attributes
+            .attr
+            .get("start")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(start),
+        style,
+        ..ListAttributes::default()
+    }
+}
+
+fn is_image(line: &str) -> bool {
+    attrs::macro_args(line.trim_end(), "image::").is_some()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ListKind {
     Bullet,
@@ -348,7 +435,7 @@ enum ListKind {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Marker<'a> {
+pub(in crate::reader) struct Marker<'a> {
     kind: ListKind,
     level: usize,
     start: i64,

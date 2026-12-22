@@ -42,6 +42,7 @@ pub(super) fn read(
             .checked_sub(source_bytes)
             .ok_or_else(|| limit("input size"))?,
         expansion,
+        verse: false,
         expansion_allowance: expansion,
         input_bytes: source_bytes,
         meta: Meta::default(),
@@ -120,6 +121,8 @@ struct State<'a> {
     expansion_allowance: u64,
     remaining: u64,
     expansion: u64,
+    /// Each line end is a line break.
+    verse: bool,
 }
 
 impl State<'_> {
