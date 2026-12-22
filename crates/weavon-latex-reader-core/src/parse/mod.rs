@@ -16,7 +16,7 @@ pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
-pub use places::{Closes, Skip};
+pub use places::{Closes, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
@@ -622,8 +622,7 @@ pub struct Parser<'a, 'c> {
     pub flags: Scoped<bool>,
     pub toggles: Scoped<bool>,
     pub conditionals: std::cell::OnceCell<HashMap<usize, (Option<CondMark>, CondMark)>>,
-    /// The jumps, by the index of the first token that each one passes over.
-    pub skips: BTreeMap<usize, Skip>,
+    pub skips: Skips,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
     pub branches: std::collections::BTreeMap<usize, Branch>,
@@ -763,7 +762,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
             toggles: Scoped::default(),
-            skips: BTreeMap::new(),
+            skips: Skips::default(),
             branches: std::collections::BTreeMap::new(),
             body: None,
             conditionals: std::cell::OnceCell::new(),

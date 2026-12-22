@@ -3,6 +3,7 @@
 //! token at `index` is `tokens.len() - index`, and the tokens of `pending`
 //! have the places above `tokens.len()`.
 
+use std::cell::Cell;
 use std::num::NonZeroU32;
 
 use super::*;
@@ -14,6 +15,56 @@ pub struct Skip {
     pub to: usize,
     /// The value of [`Parser::bumps`] when the conditional was read.
     pub bumps: usize,
+}
+
+/// The jumps, by the index of the first token that each one passes over.
+#[derive(Default)]
+pub struct Skips {
+    jumps: BTreeMap<usize, Skip>,
+    /// An index, and the index of the first jump from there on.
+    last_lookup: Cell<Option<(usize, usize)>>,
+}
+
+impl Skips {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.jumps.is_empty()
+    }
+
+    fn insert(&mut self, from: usize, skip: Skip) {
+        self.last_lookup.set(None);
+        self.jumps.insert(from, skip);
+    }
+
+    fn remove(&mut self, from: usize) {
+        self.last_lookup.set(None);
+        self.jumps.remove(&from);
+    }
+
+    /// The index of the first jump from `index` on, or `usize::MAX`.
+    #[inline]
+    pub fn next_from(&self, index: usize) -> usize {
+        match self.last_lookup.get() {
+            Some((from, next)) if from <= index && index <= next => next,
+            _ => self.find_next(index),
+        }
+    }
+
+    #[inline(never)]
+    fn find_next(&self, index: usize) -> usize {
+        let next = self.jumps.range(index..).next();
+        let next = next.map_or(usize::MAX, |(&from, _)| from);
+        self.last_lookup.set(Some((index, next)));
+        next
+    }
+
+    /// Gives each index its new value after a change of the tokens.
+    pub fn move_indexes(&mut self, moved: impl Fn(usize) -> usize) {
+        for (from, skip) in std::mem::take(self).jumps {
+            let to = moved(skip.to);
+            self.insert(moved(from), Skip { to, ..skip });
+        }
+    }
 }
 
 /// The first `]` and the first `}` outside `{}` from a place on. A `{` that
@@ -59,6 +110,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn forget_conditionals_since(&mut self, bumps: usize) {
         let later: Vec<usize> = self
             .skips
+            .jumps
             .range(self.position..)
             .filter_map(|(&from, skip)| (skip.bumps > bumps).then_some(from))
             .collect();
@@ -66,7 +118,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.failed_delimiters.clear();
         }
         for from in later {
-            self.skips.remove(&from);
+            self.skips.remove(from);
             self.forget_closes_before(from);
         }
         self.branches.split_off(&(self.position + 1));
@@ -81,7 +133,9 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// The position after the jumps that start at `position`.
     #[inline]
     pub fn live_position(&self, mut position: usize) -> usize {
-        while let Some(skip) = self.skips.get(&position) {
+        while self.skips.next_from(position) == position
+            && let Some(skip) = self.skips.jumps.get(&position)
+        {
             position = skip.to;
         }
         position
@@ -162,7 +216,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         for at in input.len()..=wanted {
             self.scanned.set(self.scanned.get() + 1);
             let index = inputs - at;
-            let closes = match (self.skips.get(&index), self.tokens.get(index)) {
+            let closes = match (self.skips.jumps.get(&index), self.tokens.get(index)) {
                 (Some(skip), _) => input.copy_at(inputs - skip.to),
                 (None, Some(tok)) => Closes::new(tok, at, |place| input.copy_at(place - 1)),
                 (None, None) => Closes::default(),

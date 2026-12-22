@@ -305,10 +305,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             Some(offset) => indexes.get(offset).copied().unwrap_or(end),
             None => index,
         };
-        for (index, skip) in std::mem::take(&mut self.skips) {
-            let to = moved(skip.to);
-            self.skips.insert(moved(index), Skip { to, ..skip });
-        }
+        self.skips.move_indexes(moved);
         for (start, mut branch) in std::mem::take(&mut self.branches) {
             branch.parent = branch.parent.map(moved);
             branch.end = moved(branch.end);
@@ -377,8 +374,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn ahead(&self) -> impl Iterator<Item = &Tok> + Clone + '_ {
         let run = |from: usize| {
             let from = self.live_position(from);
-            let next_skip = self.skips.range(from..).next();
-            from..next_skip.map_or(self.tokens.len(), |(&index, _)| index)
+            from..self.skips.next_from(from).min(self.tokens.len())
         };
         let runs = std::iter::successors(Some(run(self.position)), move |last| {
             (last.end < self.tokens.len()).then(|| run(last.end))
