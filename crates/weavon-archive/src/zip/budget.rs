@@ -96,3 +96,6 @@ impl Budget {
         Ok(())
     }
 }
+
+#[cfg(kani)]
+mod proofs;

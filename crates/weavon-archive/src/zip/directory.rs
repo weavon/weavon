@@ -296,3 +296,6 @@ pub(super) fn set_entry_ends(entries: &mut [Entry<'_>], directory_start: u64) {
         };
     }
 }
+
+#[cfg(kani)]
+pub(super) mod proofs;

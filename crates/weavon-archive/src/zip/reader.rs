@@ -531,3 +531,6 @@ pub(super) fn next_zip_buffer_extra(
     let extra = usize::try_from(step).ok()?;
     (extra >= needed).then_some(extra)
 }
+
+#[cfg(kani)]
+mod proofs;
