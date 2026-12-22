@@ -1,0 +1,335 @@
+use super::Repository;
+
+const CLAUSE: &str = "The buyer pays the price within 30 days of the delivery.";
+
+fn commented(words: &str, id: u32, author: &str, text: &str) -> String {
+    format!(
+        "[{text}]{{.comment-start id=\"{id}\" author=\"{author}\" date=\"2026-01-10T09:00:00Z\"}}{words}[]{{.comment-end id=\"{id}\"}}"
+    )
+}
+
+fn point(id: u32, text: &str) -> String {
+    format!("[{text}]{{.comment-start id=\"{id}\"}}[]{{.comment-end id=\"{id}\"}}")
+}
+
+fn ids(xml: &str, tag: &str) -> Vec<String> {
+    let mut ids: Vec<_> = xml
+        .split(&format!("<w:{tag} "))
+        .skip(1)
+        .map(|rest| {
+            let (_, id) = rest.split_once("w:id=\"").unwrap();
+            id.split_once('"').unwrap().0.to_owned()
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+impl Repository {
+    /// Returns the merged text with its comments. Each comment must have one
+    /// start, one end, one reference and one text in the package.
+    fn comments(&self) -> String {
+        let document = self.document();
+        let part = self.parts("word/comments.xml").pop().unwrap_or_default();
+        let part = String::from_utf8(part).unwrap();
+        let texts = ids(&part, "comment");
+        let mut unique = texts.clone();
+        unique.dedup();
+        assert_eq!(texts, unique, "{part}");
+        for tag in ["commentRangeStart", "commentRangeEnd", "commentReference"] {
+            assert_eq!(ids(&document, tag), texts, "{tag}: {document}");
+        }
+        let format = "markdown+x_criticmarkup";
+        self.ok(&[
+            super::REPORT,
+            "--track-changes=all",
+            "-t",
+            format,
+            "--wrap=none",
+        ])
+    }
+
+    /// Commits a text with one comment and the state that Word keeps for it.
+    fn commit_with_state(&self, text: &str, done: u8) {
+        let state = format!(
+            r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="0A0B0C0D" w15:done="{done}"/></w15:commentsEx>"#
+        );
+        let additions = [
+            (
+                "[Content_Types].xml",
+                "</Types>",
+                r#"<Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/>"#,
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                "</Relationships>",
+                r#"<Relationship Id="rId901" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>"#,
+            ),
+            (
+                "word/comments.xml",
+                "</w:comment>",
+                r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="0A0B0C0D"/>"#,
+            ),
+        ];
+        let part = ("word/commentsExtended.xml", state.as_str());
+        self.commit_with_parts(text, Some(part), &additions);
+    }
+}
+
+fn assert_parts(text: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+#[test]
+fn a_comment_with_a_new_text_of_theirs_gets_the_new_text() {
+    let repository = Repository::new("comment-edit");
+    let base = format!(
+        "Clause one {} text.\n\nClause two.\n",
+        point(1, "old comment")
+    );
+    repository.commit(&base);
+    let ours = base.replace("two.", "two edited by ours.");
+    let theirs = base.replace("old comment", "URGENT DO NOT SIGN");
+    let (code, stderr) = repository.merge(&ours, &theirs);
+    assert_eq!(code, 0, "{stderr}");
+    let text = repository.comments();
+    assert_parts(
+        &text,
+        &["{>>URGENT DO NOT SIGN<<}", "Clause two edited by ours."],
+    );
+    assert!(!text.contains("old comment"), "{text}");
+}
+
+#[test]
+fn a_new_comment_of_theirs_keeps_its_text() {
+    let repository = Repository::new("comment-new");
+    let base = "Clause one text.\n\nClause two text.\n";
+    repository.commit(base);
+    let ours = base.replace("one text", "one edited");
+    let comment = point(1, "theirs new comment");
+    let theirs = base.replace("two ", &format!("two {comment} "));
+    repository.merge(&ours, &theirs);
+    let text = repository.comments();
+    assert_parts(&text, &["Clause one edited.", "{>>theirs new comment<<}"]);
+}
+
+#[test]
+fn the_new_comments_of_both_branches_stay() {
+    let repository = Repository::new("comment-both-new");
+    let base = "Para one.\n\nPara two.\n";
+    repository.commit(base);
+    let ours = base.replace("one", &format!("one {}", point(1, "OURS COMMENT")));
+    let theirs = base.replace("two", &format!("two {}", point(1, "THEIRS COMMENT")));
+    repository.merge(&ours, &theirs);
+    let text = repository.comments();
+    assert_parts(
+        &text,
+        &[
+            "Para one {>>OURS COMMENT<<}",
+            "Para two {>>THEIRS COMMENT<<}",
+        ],
+    );
+}
+
+#[test]
+fn a_comment_of_theirs_goes_on_the_text_of_ours_with_its_format() {
+    let repository = Repository::new("comment-in-place");
+    let red =
+        r#"`<w:r><w:rPr><w:color w:val="C00000"/></w:rPr><w:t>red words</w:t></w:r>`{=openxml}"#;
+    let base = format!("{CLAUSE} Some {red} stay.\n");
+    repository.commit(&base);
+    let ours = base.replace("Some", &commented("Some", 0, "Olga", "Which ones?"));
+    let ours = ours.replace("The buyer pays", "The buyer must pay");
+    let theirs = base.replace("30 days", &commented("30 days", 0, "Theo", "Too short."));
+    let (code, stderr) = repository.merge(&ours, &theirs);
+    assert_eq!(code, 0, "{stderr}");
+    let text = repository.comments();
+    let theirs = "{==30 days==}{>>Too short.<<}";
+    assert_parts(&text, &["The buyer must pay", theirs, "Which ones?"]);
+    assert_parts(&repository.document(), &[r#"<w:color w:val="C00000"/>"#]);
+}
+
+#[test]
+fn a_comment_of_theirs_on_words_that_ours_changes_is_not_a_conflict() {
+    let repository = Repository::new("comment-on-edit");
+    repository.commit(CLAUSE);
+    let ours = CLAUSE.replace("30 days", &commented("45 days", 0, "Olga", "Longer."));
+    let theirs = CLAUSE.replace("30 days", &commented("30 days", 0, "Theo", "Too short."));
+    let (code, stderr) = repository.merge(&ours, &theirs);
+    assert!(!stderr.contains("conflict"), "{code} {stderr}");
+    let text = repository.comments();
+    assert_parts(&text, &["Longer.", "Too short.", "45 days", "Olga", "Theo"]);
+    assert!(!text.contains("30"), "{text}");
+}
+
+#[test]
+fn a_comment_on_a_conflict_occurs_one_time() {
+    let repository = Repository::new("comment-conflict");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    repository.commit(&base);
+    let (code, stderr) = repository.merge(
+        &base.replace("30 days", "60 days"),
+        &base.replace("30 days", "90 days"),
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("Ours \"60\", theirs \"90\"."), "{stderr}");
+    let text = repository.comments();
+    assert_eq!(text.matches("Check this.").count(), 1, "{text}");
+    for (changes, days) in [("reject", "60 days"), ("accept", "90 days")] {
+        assert_parts(&repository.text(changes), &[days]);
+    }
+}
+
+#[test]
+fn a_comment_that_both_branches_change_keeps_both_texts() {
+    let repository = Repository::new("comment-both-edit");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    repository.commit(&base);
+    let (code, stderr) = repository.merge(
+        &base.replace("Check this.", "Ours says yes."),
+        &base.replace("Check this.", "Theirs says no."),
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("Both sides changed a comment."), "{stderr}");
+    let text = repository.comments();
+    assert_parts(&text, &["Ours says yes.", "Theirs says no."]);
+}
+
+/// Word numbers the comments of a file from 0 each time it saves the file.
+#[test]
+fn a_comment_with_a_new_number_is_the_same_comment() {
+    let repository = Repository::new("comment-numbers");
+    let old = |id| commented("delivery", id, "Bea", "Which one?");
+    let base = CLAUSE.replace("delivery", &old(0));
+    repository.commit(&base);
+    let ours = CLAUSE.replace("buyer", &commented("buyer", 0, "Olga", "Who?"));
+    let ours = ours.replace("delivery", &old(1));
+    let theirs = base.replace("price", &commented("price", 1, "Theo", "How much?"));
+    let (code, stderr) = repository.merge(&ours, &theirs);
+    assert_eq!(code, 0, "{stderr}");
+    let text = repository.comments();
+    for comment in ["Who?", "How much?", "Which one?"] {
+        assert_eq!(text.matches(comment).count(), 1, "{comment}: {text}");
+    }
+}
+
+#[test]
+fn a_comment_that_theirs_deletes_is_not_in_the_file() {
+    let repository = Repository::new("comment-delete");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    let base = format!("{base}\n\nThe other clause.\n");
+    repository.commit(&base);
+    let (_, stderr) = repository.merge(
+        &base.replace("other", "second"),
+        &format!("{CLAUSE}\n\nThe other clause.\n"),
+    );
+    assert!(!stderr.contains("conflict"), "{stderr}");
+    let text = repository.comments();
+    assert_parts(&text, &["The second clause.", "30 days"]);
+    assert!(!text.contains("Check this."), "{text}");
+}
+
+#[test]
+fn a_deleted_comment_does_not_take_the_place_of_a_new_one() {
+    let repository = Repository::new("comment-delete-and-new");
+    let commented_words = |by: &str, count: u32| {
+        let word = |id| commented(&format!("word{id}"), id, by, &format!("{by} {id}."));
+        (0..count).map(word).collect::<Vec<_>>().join(" ")
+    };
+    let words = |count: u32| {
+        (0..count)
+            .map(|id| format!("word{id} "))
+            .collect::<String>()
+    };
+    let text = |first: &str, second: &str, third: &str| {
+        format!("One {first}\n\nTwo {second}\n\nThree {third}\n")
+    };
+    let old = commented_words("Bea", 4);
+    repository.commit(&text(&old, &words(8), &words(4)));
+    let ours = commented_words("Olga", 8);
+    let theirs = commented_words("Theo", 4).replace("id=\"", "id=\"1");
+    let (_, stderr) = repository.merge(
+        &text(&words(4), &ours, &words(4)),
+        &text(&old, &words(8), &theirs),
+    );
+    assert!(!stderr.contains("Compare"), "{stderr}");
+    let text = repository.comments();
+    for (by, count) in [("Bea", 0), ("Olga", 8), ("Theo", 4)] {
+        assert_eq!(text.matches(&format!("{{>>{by} ")).count(), count, "{text}");
+    }
+}
+
+#[test]
+fn a_comment_that_one_branch_deletes_and_the_other_changes_stays() {
+    let repository = Repository::new("comment-edit-delete");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    repository.commit(&base);
+    let ours = base.replace("Check this.", "Check this now.");
+    let (_, stderr) = repository.merge(&ours, CLAUSE);
+    assert_parts(&repository.comments(), &["Check this now."]);
+    assert!(!stderr.contains("no merge"), "{stderr}");
+}
+
+#[test]
+fn a_comment_that_theirs_resolves_asks_for_a_comparison() {
+    let repository = Repository::new("comment-resolve");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    repository.commit_with_state(&base, 0);
+    repository.git(&["checkout", "-q", "-b", "theirs"]);
+    repository.commit_with_state(&base, 1);
+    repository.git(&["checkout", "-q", "main"]);
+    repository.commit_with_state(&base.replace("The buyer", "A buyer"), 0);
+    let (code, stderr) = repository.merge_theirs();
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("Compare the comments with the file of theirs."),
+        "{stderr}"
+    );
+    assert_parts(&repository.comments(), &["A buyer", "Check this."]);
+}
+
+#[test]
+fn the_state_of_a_comment_that_theirs_deletes_is_not_in_the_file() {
+    let repository = Repository::new("comment-delete-state");
+    let base = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    repository.commit_with_state(&base, 1);
+    repository.git(&["checkout", "-q", "-b", "theirs"]);
+    repository.commit(CLAUSE);
+    repository.git(&["checkout", "-q", "main"]);
+    repository.commit_with_state(&format!("{base}\n\nA new clause.\n"), 1);
+    let (_, stderr) = repository.merge_theirs();
+    assert!(!stderr.contains("the comments"), "{stderr}");
+    let text = repository.comments();
+    assert_parts(&text, &["30 days", "A new clause."]);
+    let states = repository.parts("word/commentsExtended.xml").remove(0);
+    let states = String::from_utf8(states).unwrap();
+    assert!(!states.contains("0A0B0C0D"), "{states}");
+}
+
+/// Word can write a comment with a reference and with no start and no end.
+#[test]
+fn a_change_of_a_comment_with_no_words_asks_for_a_comparison() {
+    let repository = Repository::new("comment-reference");
+    let commit = |text: &str, comment: &str| {
+        let comment = format!(
+            r#"<w:comment w:id="7" w:author="Bea"><w:p><w:r><w:t>{comment}</w:t></w:r></w:p></w:comment>"#
+        );
+        let addition = ("word/comments.xml", "</w:comments>", comment.as_str());
+        let reference = "`<w:r><w:commentReference w:id=\"7\"/></w:r>`{=openxml}";
+        let text = format!("{text}{reference} {}\n", point(1, "A note."));
+        repository.commit_with_parts(&text, None, &[addition]);
+    };
+    commit(CLAUSE, "Check this.");
+    repository.git(&["checkout", "-q", "-b", "theirs"]);
+    commit(CLAUSE, "Do not sign.");
+    repository.git(&["checkout", "-q", "main"]);
+    commit(&CLAUSE.replace("The buyer", "A buyer"), "Check this.");
+    let (code, stderr) = repository.merge_theirs();
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("Compare the comments with the file of theirs."),
+        "{stderr}"
+    );
+}

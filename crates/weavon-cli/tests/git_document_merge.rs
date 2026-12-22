@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
+#[path = "git_document_merge/comments.rs"]
+mod comments;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const REPORT: &str = "the report.docx";
 const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
@@ -117,7 +120,14 @@ impl Repository {
         parts.collect()
     }
 
-    fn commit_with_header(&self, text: &str, header: &str) {
+    /// Commits the text as a report with a new part. `additions` gives the XML
+    /// to add before the end tag of a part.
+    fn commit_with_parts(
+        &self,
+        text: &str,
+        new_part: Option<(&str, &str)>,
+        additions: &[(&str, &str, &str)],
+    ) {
         fs::write(self.0.join("input.md"), text).unwrap();
         self.ok(&["input.md", "-o", REPORT]);
         let bytes = self.bytes(REPORT);
@@ -130,22 +140,7 @@ impl Repository {
         let mut writer = ArchiveWriter::new();
         for name in names {
             let mut part = package.read(&name).unwrap().unwrap();
-            let (at, new) = match name.as_str() {
-                "[Content_Types].xml" => (
-                    "</Types>",
-                    r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#,
-                ),
-                "word/_rels/document.xml.rels" => (
-                    "</Relationships>",
-                    r#"<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
-                ),
-                "word/document.xml" => (
-                    "</w:body>",
-                    r#"<w:sectPr><w:headerReference w:type="default" r:id="rId900"/></w:sectPr>"#,
-                ),
-                _ => ("", ""),
-            };
-            if !at.is_empty() {
+            if let Some((_, at, new)) = additions.iter().find(|(part, ..)| *part == name) {
                 let xml = String::from_utf8(part).unwrap();
                 let xml = xml.replace("<w:sectPr />", "").replace("<w:sectPr/>", "");
                 assert!(xml.contains(at), "{name}");
@@ -153,14 +148,35 @@ impl Repository {
             }
             writer.write_deflated(&name, &part).unwrap();
         }
+        if let Some((name, part)) = new_part {
+            writer.write_deflated(name, part.as_bytes()).unwrap();
+        }
+        fs::write(self.0.join(REPORT), writer.finish().unwrap()).unwrap();
+        self.commit_file();
+    }
+
+    fn commit_with_header(&self, text: &str, header: &str) {
         let header = format!(
             r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{header}</w:t></w:r></w:p></w:hdr>"#
         );
-        writer
-            .write_deflated("word/header1.xml", header.as_bytes())
-            .unwrap();
-        fs::write(self.0.join(REPORT), writer.finish().unwrap()).unwrap();
-        self.commit_file();
+        let additions = [
+            (
+                "[Content_Types].xml",
+                "</Types>",
+                r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#,
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                "</Relationships>",
+                r#"<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            ),
+            (
+                "word/document.xml",
+                "</w:body>",
+                r#"<w:sectPr><w:headerReference w:type="default" r:id="rId900"/></w:sectPr>"#,
+            ),
+        ];
+        self.commit_with_parts(text, Some(("word/header1.xml", &header)), &additions);
     }
 
     fn document(&self) -> String {
