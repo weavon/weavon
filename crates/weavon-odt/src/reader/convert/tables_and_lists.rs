@@ -28,7 +28,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let continue_list = el.attr(TEXT, "continue-list");
         let level_kind = style_name
-            .and_then(|sn| self.styles.list_level(sn, level))
+            .and_then(|sn| self.styles.nearest_list_level(sn, level))
             .or((self.body != Body::Text).then_some(ListLevelKind::Bullet));
         let native = self.context.compat_mode().is_native();
         let numbered = matches!(level_kind, Some(ListLevelKind::Number { .. }));

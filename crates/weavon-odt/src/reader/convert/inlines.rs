@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_archive::mathml::mathml_to_tex;
 use weavon_archive::media::{base64_decode, image_size_and_mime, is_safe_media_path};
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
+use weavon_archive::zip::{Archive, ArchiveError};
 use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
 use weavon_core::shared::IntoText as _;
 use weavon_core::shared::{auto_identifier, percent_decode, stringify, text_owned};
@@ -75,13 +76,13 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .extensions
                 .contains(weavon_core::Extension::Styles)
             {
-                style_name.and_then(|sn| self.styles.custom_style_name(sn, self.max_depth))
+                style_name.and_then(|sn| self.styles.custom_style_name(sn))
             } else {
                 None
             };
             let language = style_name
                 .filter(|_| self.context.compat_mode().is_native())
-                .and_then(|name| self.styles.latin_language(name, self.max_depth))
+                .and_then(|name| self.styles.latin_language(name))
                 .filter(|_| has_only_latin_text(el))
                 .map(weavon_core::shared::text_from);
             if has_any_text_prop(props) || custom_style.is_some() || language.is_some() {
@@ -93,8 +94,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 };
                 let mut attr = Attr::default();
                 if let Some(custom) = custom_style {
-                    attr.attributes
-                        .push(("custom-style".into(), text_owned(custom)));
+                    attr.attributes.push(("custom-style".into(), custom.into()));
                 }
                 if let Some(lang) = language {
                     attr.attributes.push(("lang".into(), lang));
@@ -498,10 +498,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             )));
         }
 
+        let mut url = href;
         if let Source::Package(archive) = &mut self.source {
             let entry_name = href.strip_prefix("./").unwrap_or(href);
             if is_safe_media_path(entry_name)
-                && let Ok(Some(bytes)) = archive.read(entry_name)
+                && let Some(bytes) = read_image(archive, entry_name, self.body.label())?
             {
                 let (_, mime_opt) = image_size_and_mime(&bytes, Some(entry_name));
                 let mime = img
@@ -521,16 +522,30 @@ impl<'a, 'b> Converter<'a, 'b> {
                         contents: bytes,
                     },
                 );
+                // Compat mode keeps the address, because Pandoc does.
+                if self.context.compat_mode().is_native() {
+                    url = key;
+                }
             }
         }
 
         Ok(Some((
             Attr::new(String::new(), Vec::new(), kvs),
             Target {
-                url: weavon_core::shared::text_from(href),
+                url: weavon_core::shared::text_from(url),
                 title,
             },
         )))
+    }
+}
+
+fn read_image(archive: &mut Archive<'_>, name: &str, label: &str) -> Result<Option<Vec<u8>>> {
+    match archive.read(name) {
+        Err(ArchiveError::Corrupt { .. }) => Ok(None),
+        entry => entry.map_err(|err| {
+            crate::parse_err_fmt(format_args!("Could not read {label} image '{name}': {err}"))
+                .into()
+        }),
     }
 }
 

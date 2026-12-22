@@ -99,7 +99,7 @@ pub(crate) fn read_package(
     let element = body.find(&content_doc.root)?;
 
     let style_roots = styles_doc.iter().chain([&content_doc]).map(|doc| &doc.root);
-    let style_table = StyleTable::from_roots(style_roots, context.limits.max_nesting_depth);
+    let style_table = StyleTable::from_roots(style_roots, context)?;
 
     // Pandoc does not read the metadata of an ODT file.
     let meta_doc = if body == Body::Text {
@@ -134,6 +134,7 @@ pub(crate) fn read_flat(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    let label = weavon_data::concat2("F", body.label());
     let size = sources
         .0
         .iter()
@@ -145,8 +146,7 @@ pub(crate) fn read_flat(
         });
     if size as u64 > context.limits.max_input_size {
         return Err(crate::BoxError::from(crate::parse_err_fmt(format_args!(
-            "F{} input size {size} exceeds limit of {} bytes",
-            body.label(),
+            "{label} input size {size} exceeds limit of {} bytes",
             context.limits.max_input_size
         ))));
     }
@@ -154,9 +154,11 @@ pub(crate) fn read_flat(
     let xml_opts = XmlOptions::default();
     let doc = xml_budget
         .parse(&sources.concat(), xml_opts)
-        .map_err(|err| Error::Xml {
-            file: weavon_ast::Text::default(),
-            message: err.format_pandoc(),
+        .map_err(|err| {
+            err.native_refusal(&label).unwrap_or_else(|| Error::Xml {
+                file: weavon_ast::Text::default(),
+                message: err.format_pandoc(),
+            })
         })?;
 
     if !is_el(&doc.root, OFFICE, "document") {
@@ -176,7 +178,7 @@ pub(crate) fn read_flat(
     }
     let element = body.find(&doc.root)?;
 
-    let style_table = StyleTable::from_roots([&doc.root], context.limits.max_nesting_depth);
+    let style_table = StyleTable::from_roots([&doc.root], context)?;
 
     let mut converted = convert_body(body, element, &style_table, Source::Flat, options, context)?;
     if body != Body::Text {

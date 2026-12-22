@@ -84,7 +84,7 @@ impl Converter<'_, '_> {
                 if is_el(cell, TABLE, "table-cell")
                     && !rows.is_empty()
                     && !cols.is_empty()
-                    && !cell_text(cell).is_empty()
+                    && (!cell_text(cell).is_empty() || has_frame_in_text(cell))
                 {
                     area.include(&rows, &cols);
                     stored += 1;
@@ -274,6 +274,18 @@ pub(super) fn use_first_row_as_header(table: &mut Table) {
             ..TableHead::default()
         };
     }
+}
+
+fn has_frame_in_text(cell: &XmlElement) -> bool {
+    let is_text = |element: &&XmlElement| element.name.ns.as_deref() == Some(TEXT);
+    let mut open: Vec<&XmlElement> = cell.elements().filter(is_text).collect();
+    while let Some(element) = open.pop() {
+        if is_el(element, DRAW, "frame") {
+            return true;
+        }
+        open.extend(element.elements());
+    }
+    false
 }
 
 fn clip(places: &Range<u32>, area: &Range<u32>) -> Range<u32> {

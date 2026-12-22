@@ -2539,12 +2539,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-odt/src/reader/styles.rs",
-      "text": "/// Whether `fo:margin-left` was a percentage value (treated as blockquote when > 0%).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-pdf/NOTICE.md",
       "text": "and exceptions for 11 languages derived from `hyphenation/tex-hyphen`",
       "class": "not-a-fact",

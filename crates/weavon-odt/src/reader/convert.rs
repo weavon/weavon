@@ -339,13 +339,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .options
                 .extensions
                 .contains(weavon_core::Extension::Styles)
-                && let Some(custom) =
-                    style_name.and_then(|sn| self.styles.custom_style_name(sn, self.max_depth))
+                && let Some(custom) = style_name.and_then(|sn| self.styles.custom_style_name(sn))
             {
-                attributes.push((
-                    "custom-style".into(),
-                    weavon_core::shared::text_owned(custom),
-                ));
+                attributes.push(("custom-style".into(), custom.into()));
             }
             let block = if attributes.is_empty() {
                 para

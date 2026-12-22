@@ -1,12 +1,12 @@
 //! ODF style table: paragraph styles, text styles, and list styles.
-//!
-//! Resolves `style:parent-style-name` chains with explicit cycle detection and
-//! depth bounds so hostile style graphs cannot loop or overflow the stack.
+
+use std::collections::{BTreeMap, HashMap};
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{ListNumberDelim, ListNumberStyle};
+use weavon_core::Context;
 
+use crate::CrateResult as Result;
 use crate::ns::{FO, OFFICE, PRESENTATION, STYLE, TEXT, is_el};
 
 /// Vertical script position from `style:text-position`.
@@ -37,24 +37,36 @@ pub(super) struct TextProps {
 
 /// One `<style:style>` definition.
 #[derive(Debug, Clone, Default)]
-pub(super) struct StyleDef {
+struct StyleDef {
     /// Parent style name (`style:parent-style-name`).
-    pub parent: Option<String>,
-    /// Optional human-readable display name (`style:display-name`).
-    pub display_name: Option<String>,
-    /// True when defined under `<office:automatic-styles>`.
-    pub is_automatic: bool,
-    /// The style names a list style. Its margin gives the list indentation.
-    pub is_list_paragraph: bool,
+    parent: Option<String>,
+    custom_name: Option<String>,
     /// Direct text properties declared on this style.
-    pub text: TextProps,
+    text: TextProps,
     latin_language: Option<String>,
-    /// Left margin in millimeters, if explicitly specified on this style.
-    pub margin_left_mm: Option<f64>,
-    /// Whether `fo:margin-left` was a percentage value (treated as blockquote when > 0%).
-    pub margin_left_pct: Option<f64>,
-    writing_mode: Option<WritingMode>,
     is_hidden_page: bool,
+    inherited: Inherited,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Inherited {
+    preformatted: bool,
+    blockquote: Option<bool>,
+    writing_mode: Option<WritingMode>,
+    language_style: Option<usize>,
+    named_style: Option<usize>,
+}
+
+impl Inherited {
+    fn or(self, parent: Self) -> Self {
+        Self {
+            preformatted: self.preformatted || parent.preformatted,
+            blockquote: self.blockquote.or(parent.blockquote),
+            writing_mode: self.writing_mode.or(parent.writing_mode),
+            language_style: self.language_style.or(parent.language_style),
+            named_style: self.named_style.or(parent.named_style),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,30 +92,16 @@ pub(super) enum ListLevelKind {
     },
 }
 
-/// A `<text:list-style>` mapping 1-based `text:level` to its level kind.
-#[derive(Debug, Clone, Default)]
-pub(super) struct ListStyle {
-    /// Level definitions keyed by 1-based level (kept sorted by level).
-    pub levels: Vec<(usize, ListLevelKind)>,
-}
-
-impl ListStyle {
-    fn set_level(&mut self, level: usize, kind: ListLevelKind) {
-        match self.levels.binary_search_by_key(&level, |(l, _)| *l) {
-            Ok(idx) => self.levels[idx].1 = kind,
-            Err(idx) => self.levels.insert(idx, (level, kind)),
-        }
-    }
-}
+/// The levels of a `<text:list-style>`, by their 1-based `text:level`.
+type ListStyle = BTreeMap<usize, ListLevelKind>;
 
 /// Collected named and automatic styles for an ODF document.
 #[derive(Debug, Clone, Default)]
 pub(super) struct StyleTable {
-    /// Paragraph and text styles keyed by `style:name`.
-    styles: Vec<(String, StyleDef)>,
+    styles: Vec<StyleDef>,
+    positions: HashMap<String, usize>,
     /// List styles keyed by `style:name`.
-    list_styles: Vec<(String, ListStyle)>,
-    paragraph_flags: Vec<(String, ParagraphFlags)>,
+    list_styles: HashMap<String, ListStyle>,
 }
 
 /// Left margin threshold in millimeters for BlockQuote detection (oracle-verified: 5.5 mm).
@@ -117,11 +115,10 @@ pub(super) struct ParagraphFlags {
 }
 
 impl StyleTable {
-    /// Loads named and automatic styles, then resolves paragraph properties.
     pub(super) fn from_roots<'a>(
         roots: impl IntoIterator<Item = &'a XmlElement>,
-        max_depth: usize,
-    ) -> Self {
+        context: &Context,
+    ) -> Result<Self> {
         let mut table = Self::default();
         for root in roots {
             for child in root.elements() {
@@ -132,44 +129,83 @@ impl StyleTable {
                 }
             }
         }
-        let names: Vec<String> = table.styles.iter().map(|(k, _)| k.clone()).collect();
-        table.paragraph_flags = names
-            .into_iter()
-            .map(|name| {
-                let flags = table.resolve_paragraph_flags(&name, max_depth.max(1));
-                (name, flags)
-            })
-            .collect();
-        table
+        table.resolve_parents(context)?;
+        Ok(table)
     }
 
     fn style_def(&self, name: &str) -> Option<&StyleDef> {
-        self.styles.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        self.styles.get(*self.positions.get(name)?)
     }
 
     fn load_style_container(&mut self, container: &XmlElement, is_automatic: bool) {
         for child in container.elements() {
+            let Some(name) = child.attr(STYLE, "name") else {
+                continue;
+            };
             if is_el(child, STYLE, "style") {
-                if let Some(name) = child.attr(STYLE, "name") {
-                    let mut def = parse_style_def(child);
-                    def.is_automatic = is_automatic;
-                    if let Some((_, slot)) = self.styles.iter_mut().find(|(k, _)| k == name) {
-                        *slot = def;
-                    } else {
-                        self.styles.push((name.to_owned(), def));
-                    }
+                let position = *self
+                    .positions
+                    .entry(name.to_owned())
+                    .or_insert(self.styles.len());
+                let mut def = parse_style_def(child);
+                def.inherited.preformatted = is_preformatted(name);
+                def.inherited.language_style = def.latin_language.is_some().then_some(position);
+                if !is_automatic {
+                    def.inherited.named_style = Some(position);
+                    let display_name = child.attr(STYLE, "display-name");
+                    def.custom_name = (name != "Standard" && display_name != Some("Standard"))
+                        .then(|| {
+                            display_name.map_or_else(|| name.replace("_20_", " "), str::to_owned)
+                        });
                 }
-            } else if is_el(child, TEXT, "list-style")
-                && let Some(name) = child.attr(STYLE, "name")
-            {
-                let ls = parse_list_style(child);
-                if let Some((_, slot)) = self.list_styles.iter_mut().find(|(k, _)| k == name) {
-                    *slot = ls;
-                } else {
-                    self.list_styles.push((name.to_owned(), ls));
+                match self.styles.get_mut(position) {
+                    Some(slot) => *slot = def,
+                    None => self.styles.push(def),
                 }
+            } else if is_el(child, TEXT, "list-style") {
+                self.list_styles
+                    .insert(name.to_owned(), parse_list_style(child));
             }
         }
+    }
+
+    fn resolve_parents(&mut self, context: &Context) -> Result<()> {
+        let mut is_known = vec![false; self.styles.len()];
+        let mut path = Vec::new();
+        for start in 0..self.styles.len() {
+            let mut inherited = Inherited::default();
+            let mut next = Some(start);
+            path.clear();
+            while let Some(position) = next
+                && let Some(style) = self.styles.get(position)
+            {
+                context.check_deadline()?;
+                if std::mem::replace(&mut is_known[position], true) {
+                    inherited = style.inherited;
+                    break;
+                }
+                path.push(position);
+                let parent = style.parent.as_deref();
+                next = parent.and_then(|name| self.positions.get(name).copied());
+                inherited.preformatted = next.is_none() && parent.is_some_and(is_preformatted);
+            }
+            let cycle_start = path.iter().position(|&position| Some(position) == next);
+            if let Some(cycle) = cycle_start.and_then(|start| path.get(start..)) {
+                inherited = self.inherit(cycle, inherited);
+            }
+            self.inherit(&path, inherited);
+        }
+        Ok(())
+    }
+
+    fn inherit(&mut self, path: &[usize], from_parent: Inherited) -> Inherited {
+        path.iter().rev().fold(from_parent, |inherited, &position| {
+            let Some(style) = self.styles.get_mut(position) else {
+                return inherited;
+            };
+            style.inherited = style.inherited.or(inherited);
+            style.inherited
+        })
     }
 
     /// Returns the direct text formatting properties of `name` (Pandoc's ODT
@@ -184,16 +220,10 @@ impl StyleTable {
             .is_some_and(|style| style.is_hidden_page)
     }
 
-    pub(super) fn latin_language(&self, name: &str, max_depth: usize) -> Option<&str> {
-        let mut current = name;
-        for _ in 0..=max_depth {
-            let style = self.style_def(current)?;
-            if let Some(tag) = style.latin_language.as_deref() {
-                return (!tag.is_empty()).then_some(tag);
-            }
-            current = style.parent.as_deref()?;
-        }
-        None
+    pub(super) fn latin_language(&self, name: &str) -> Option<&str> {
+        let position = self.style_def(name)?.inherited.language_style?;
+        let tag = self.styles.get(position)?.latin_language.as_deref()?;
+        (!tag.is_empty()).then_some(tag)
     }
 
     /// Returns `true` if `name` is an inline code style (`Source_20_Text` or `Source_Text`).
@@ -203,100 +233,39 @@ impl StyleTable {
 
     /// Returns the named style for `custom-style` under `+styles`, resolving
     /// through automatic styles to the first named style (skipping `Standard`).
-    pub(super) fn custom_style_name(&self, name: &str, max_depth: usize) -> Option<String> {
-        let mut seen = Vec::new();
-        let mut current = name;
-        for _ in 0..=max_depth.max(1) {
-            if seen.contains(&current) {
-                return None;
-            }
-            seen.push(current);
-            let style = self.style_def(current)?;
-            if !style.is_automatic {
-                if current == "Standard" || style.display_name.as_deref() == Some("Standard") {
-                    return None;
-                }
-                return Some(
-                    style
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| current.replace("_20_", " ")),
-                );
-            }
-            current = style.parent.as_deref()?;
-        }
-        None
+    pub(super) fn custom_style_name(&self, name: &str) -> Option<&str> {
+        let position = self.style_def(name)?.inherited.named_style?;
+        self.styles.get(position)?.custom_name.as_deref()
     }
 
-    /// Returns the cached properties of a paragraph style.
     pub(super) fn paragraph_flags(&self, name: &str) -> ParagraphFlags {
-        self.paragraph_flags
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|&(_, flags)| flags)
-            .unwrap_or_else(|| ParagraphFlags {
+        let Some(style) = self.style_def(name) else {
+            return ParagraphFlags {
                 preformatted: is_preformatted(name),
                 ..ParagraphFlags::default()
-            })
-    }
-
-    fn resolve_paragraph_flags(&self, name: &str, max_depth: usize) -> ParagraphFlags {
-        let mut flags = ParagraphFlags::default();
-        let mut blockquote = None;
-        let mut writing_mode = None;
-        let mut seen = Vec::new();
-        let mut current = name;
-        for _ in 0..=max_depth {
-            flags.preformatted |= is_preformatted(current);
-            if seen.contains(&current) {
-                break;
-            }
-            seen.push(current);
-            let Some(style) = self.style_def(current) else {
-                break;
             };
-            writing_mode = writing_mode.or(style.writing_mode);
-            if blockquote.is_none() {
-                blockquote = if style.is_list_paragraph {
-                    Some(false)
-                } else if let Some(mm) = style.margin_left_mm {
-                    Some(mm >= BLOCKQUOTE_MARGIN_MM)
-                } else {
-                    style.margin_left_pct.map(|pct| pct > 0.0)
-                };
-            }
-            let Some(parent) = style.parent.as_deref() else {
-                break;
-            };
-            current = parent;
-        }
-        flags.blockquote = blockquote.unwrap_or(false);
-        flags.direction = match writing_mode {
-            Some(WritingMode::Ltr) => Some("ltr"),
-            Some(WritingMode::Rtl) => Some("rtl"),
-            Some(WritingMode::Other) | None => None,
         };
-        flags
+        ParagraphFlags {
+            preformatted: style.inherited.preformatted,
+            blockquote: style.inherited.blockquote.unwrap_or(false),
+            direction: match style.inherited.writing_mode {
+                Some(WritingMode::Ltr) => Some("ltr"),
+                Some(WritingMode::Rtl) => Some("rtl"),
+                Some(WritingMode::Other) | None => None,
+            },
+        }
     }
 
-    /// Looks up the list level definition for `list_style_name` at 1-based `level`.
-    pub(super) fn list_level(&self, list_style_name: &str, level: usize) -> Option<ListLevelKind> {
-        let ls = self
-            .list_styles
-            .iter()
-            .find(|(k, _)| k == list_style_name)
-            .map(|(_, v)| v)?;
-        match ls.levels.binary_search_by_key(&level, |(l, _)| *l) {
-            Ok(idx) => Some(ls.levels.at(idx).1),
-            Err(idx) => {
-                // Fallback: use the nearest defined level <= level, or level 1.
-                if idx > 0 {
-                    Some(ls.levels.at(idx - 1).1)
-                } else {
-                    ls.levels.first().map(|(_, k)| *k)
-                }
-            }
-        }
+    pub(super) fn nearest_list_level(
+        &self,
+        list_style_name: &str,
+        level: usize,
+    ) -> Option<ListLevelKind> {
+        let levels = self.list_styles.get(list_style_name)?;
+        let nearest = levels.range(..=level).next_back();
+        nearest
+            .or_else(|| levels.first_key_value())
+            .map(|(_, kind)| *kind)
     }
 }
 
@@ -307,18 +276,10 @@ fn is_preformatted(name: &str) -> bool {
 fn parse_style_def(el: &XmlElement) -> StyleDef {
     let mut def = StyleDef {
         parent: el.attr(STYLE, "parent-style-name").map(str::to_owned),
-        display_name: el.attr(STYLE, "display-name").map(str::to_owned),
-        is_automatic: false,
-        is_list_paragraph: el
-            .attr(STYLE, "list-style-name")
-            .is_some_and(|name| !name.is_empty()),
-        text: TextProps::default(),
-        latin_language: None,
-        margin_left_mm: None,
-        margin_left_pct: None,
-        writing_mode: None,
-        is_hidden_page: false,
+        ..StyleDef::default()
     };
+    let mut margin_mm = None;
+    let mut margin_percent = None;
 
     for child in el.elements() {
         if is_el(child, STYLE, "text-properties") {
@@ -326,27 +287,33 @@ fn parse_style_def(el: &XmlElement) -> StyleDef {
             def.latin_language = parse_latin_language(child);
         } else if is_el(child, STYLE, "drawing-page-properties") {
             def.is_hidden_page = child.attr(PRESENTATION, "visibility") == Some("hidden");
-        } else if is_el(child, STYLE, "paragraph-properties")
-            && let Some(ml) = child.attr(FO, "margin-left")
-        {
-            if let Some(pct) = ml.trim().strip_suffix('%') {
-                if let Ok(v) = pct.trim().parse::<f64>()
-                    && v.is_finite()
-                {
-                    def.margin_left_pct = Some(v);
+        } else if is_el(child, STYLE, "paragraph-properties") {
+            if let Some(margin) = child.attr(FO, "margin-left") {
+                if let Some(percent) = margin.trim().strip_suffix('%') {
+                    let percent = percent.trim().parse::<f64>().ok();
+                    margin_percent = percent.filter(|p| p.is_finite()).or(margin_percent);
+                } else {
+                    margin_mm = parse_length_mm(margin).or(margin_mm);
                 }
-            } else if let Some(mm) = parse_length_mm(ml) {
-                def.margin_left_mm = Some(mm);
             }
-        }
-        if is_el(child, STYLE, "paragraph-properties") {
-            def.writing_mode = child.attr(STYLE, "writing-mode").map(|mode| match mode {
+            def.inherited.writing_mode = child.attr(STYLE, "writing-mode").map(|mode| match mode {
                 "lr-tb" | "lr" => WritingMode::Ltr,
                 "rl-tb" | "rl" => WritingMode::Rtl,
                 _ => WritingMode::Other,
             });
         }
     }
+    // The margin of a style with a list style gives the list indentation.
+    let has_list = el
+        .attr(STYLE, "list-style-name")
+        .is_some_and(|name| !name.is_empty());
+    def.inherited.blockquote = if has_list {
+        Some(false)
+    } else {
+        margin_mm
+            .map(|mm| mm >= BLOCKQUOTE_MARGIN_MM)
+            .or(margin_percent.map(|percent| percent > 0.0))
+    };
     def
 }
 
@@ -426,7 +393,7 @@ fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
 }
 
 fn parse_list_style(el: &XmlElement) -> ListStyle {
-    let mut ls = ListStyle::default();
+    let mut levels = ListStyle::new();
     for child in el.elements() {
         let Some(level) = child
             .attr(TEXT, "level")
@@ -437,7 +404,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         if is_el(child, TEXT, "list-level-style-bullet")
             || is_el(child, TEXT, "list-level-style-image")
         {
-            ls.set_level(level, ListLevelKind::Bullet);
+            levels.insert(level, ListLevelKind::Bullet);
         } else if is_el(child, TEXT, "list-level-style-number") {
             let start = child
                 .attr(TEXT, "start-value")
@@ -459,7 +426,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
                 ("(", ")") => ListNumberDelim::TwoParens,
                 _ => ListNumberDelim::DefaultDelim,
             };
-            ls.set_level(
+            levels.insert(
                 level,
                 ListLevelKind::Number {
                     start,
@@ -469,7 +436,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
             );
         }
     }
-    ls
+    levels
 }
 
 /// Parses an ODF/CSS length string (e.g. `"1cm"`, `"0.5in"`, `"15.9pt"`, `"5.5mm"`)
