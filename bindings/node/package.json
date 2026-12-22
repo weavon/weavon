@@ -42,7 +42,7 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["index.mjs", "index.d.ts", "ast.mjs", "ast.d.ts", "core.mjs", "core.d.ts", "src/vite.mjs", "src/vite.d.ts", "src/worker.mjs", "src/adapters/", "README.md", "weavon*.node", "weavon_wasm.wasm"],
+  "files": ["index.mjs", "index.d.ts", "ast.mjs", "ast.d.ts", "core.mjs", "core.d.ts", "src/vite.mjs", "src/vite.d.ts", "src/worker.mjs", "src/backend.mjs", "src/document.mjs", "src/output.mjs", "src/adapters/", "README.md", "weavon*.node", "weavon_wasm.wasm"],
   "engines": {
     "node": ">=22"
   },

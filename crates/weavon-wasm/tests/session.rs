@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use weavon_core::{CancelToken, ProgressEvent};
 use weavon_wasm::api::{
-    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_TIMEOUT, Operation, WasmOutput, run,
+    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, Operation,
+    WasmOutput, run,
 };
 use weavon_wasm::session::Session;
 
@@ -74,6 +75,19 @@ fn a_host_filter_changes_the_document_or_stops_the_conversion() {
     assert_eq!(
         convert(&request, Session::library(100)).code,
         CODE_INVALID_ARG
+    );
+}
+
+#[test]
+fn a_panic_gives_an_internal_error() {
+    let request = json!({ "input": "one", "to": "html", "filters": [{ "type": "host" }] });
+    let mut session = Session::library(100);
+    session.hooks.filter = Some(Box::new(|_, _| std::panic::panic_any("boom")));
+    let output = convert(&request, session);
+    assert_eq!(output.code, CODE_PANIC);
+    assert_eq!(
+        text(&output),
+        r#"{"error":"Weavon stopped on an internal error: boom"}"#
     );
 }
 

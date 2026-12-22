@@ -13,7 +13,7 @@ use std::time::Instant;
 use weavon_ast::Text;
 use weavon_core::{
     CancelToken, CompatMode, Context, ConversionLimits, Error, FetchRequest, FetchResponse, Host,
-    PathKind, ProgressSink, PureHost,
+    PathKind, ProgressEvent, ProgressSink, PureHost,
 };
 
 use crate::api::{MAX_INPUT_BYTES, MAX_NESTING_DEPTH, MAX_OUTPUT_BYTES};
@@ -44,6 +44,54 @@ pub struct Hooks {
     /// Runs the `host` filters of the request.
     pub filter: Option<DocumentFilter>,
 }
+
+/// The callbacks of a JavaScript host. `HostCalls` in `js/weavon.mjs` has
+/// the same numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Callback {
+    /// The payload is a path, and the argument is the largest size.
+    ReadFile = 1,
+    /// The payload is a URL, and the argument is the largest size.
+    Fetch = 2,
+    /// The payload is a document, and the argument is the index of the filter.
+    Filter = 3,
+    /// The payload is a progress event in JSON.
+    Progress = 4,
+}
+
+/// The reply of a [`Callback`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// The bytes, and the content type of a fetched resource.
+    Data(Vec<u8>, Option<Text>),
+    /// The message of the error in the callback.
+    Failed(String),
+    /// The callback has no data for the payload.
+    NotFound(String),
+}
+
+impl Reply {
+    /// Makes a reply from the fields that `HostCalls` gives.
+    pub fn new(status: i32, body: Vec<u8>, info: &[u8]) -> Self {
+        let info = String::from_utf8_lossy(info).into_owned();
+        match status {
+            0 => Reply::Data(body, (!info.is_empty()).then(|| info.into())),
+            2 => Reply::NotFound(info),
+            _ => Reply::Failed(info),
+        }
+    }
+
+    fn into_result(self) -> Result<(Vec<u8>, Option<Text>), String> {
+        match self {
+            Reply::Data(body, info) => Ok((body, info)),
+            Reply::Failed(message) | Reply::NotFound(message) => Err(message),
+        }
+    }
+}
+
+/// Runs a callback with its argument and its payload.
+pub type CallHost = Arc<dyn Fn(Callback, u32, &str) -> Reply + Send + Sync>;
 
 /// The settings, the callbacks and the binary inputs of one operation.
 pub struct Session {
@@ -94,6 +142,65 @@ impl Session {
             progress: None,
             hooks: Hooks::default(),
             parts: BTreeMap::new(),
+        }
+    }
+
+    /// Takes each callback whose bit `1 << callback` is in `offered` from
+    /// `call`. An error in the progress callback cancels the operation.
+    pub fn set_host(&mut self, offered: u32, call: &CallHost) {
+        let ask = |callback: Callback| {
+            let call = Arc::clone(call);
+            (offered & (1 << callback as u32) != 0).then_some(
+                move |argument: usize, payload: &str| {
+                    call(
+                        callback,
+                        u32::try_from(argument).unwrap_or(u32::MAX),
+                        payload,
+                    )
+                },
+            )
+        };
+        self.hooks.read_file = ask(Callback::ReadFile).map(|ask| {
+            Box::new(
+                move |path: &str, max_bytes: usize| match ask(max_bytes, path) {
+                    Reply::Data(body, _) => Ok(body),
+                    Reply::Failed(message) => Err(io::Error::other(format!("{path}: {message}"))),
+                    Reply::NotFound(_) => Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("{path}: does not exist"),
+                    )),
+                },
+            ) as ReadFile
+        });
+        self.hooks.fetch = ask(Callback::Fetch).map(|ask| {
+            Box::new(move |request: &FetchRequest<'_>| {
+                let max_bytes = usize::try_from(request.max_bytes).unwrap_or(usize::MAX);
+                match ask(max_bytes, request.url).into_result() {
+                    Ok((body, content_type)) => Ok(FetchedBody { body, content_type }),
+                    Err(message) => Err(Error::Http {
+                        url: request.url.into(),
+                        message: message.into(),
+                    }),
+                }
+            }) as Fetch
+        });
+        self.hooks.filter = ask(Callback::Filter).map(|ask| {
+            Box::new(move |index: usize, document: &str| {
+                let (body, _) = ask(index, document).into_result()?;
+                String::from_utf8(body).map_err(|_| "the filter output is not valid UTF-8".into())
+            }) as DocumentFilter
+        });
+        if let Some(ask) = ask(Callback::Progress) {
+            let token = self.cancel_token.get_or_insert_default().clone();
+            self.progress = Some(Arc::new(move |event: &ProgressEvent| {
+                let payload = serde_json::json!({
+                    "stage": event.stage.as_str(),
+                    "message": event.message,
+                });
+                if ask(0, &payload.to_string()).into_result().is_err() {
+                    token.cancel();
+                }
+            }));
         }
     }
 

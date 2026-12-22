@@ -17,7 +17,9 @@
 
 #![forbid(unsafe_code)]
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -279,8 +281,30 @@ impl Operation {
 }
 
 /// Runs an operation on the bytes of a request with the callbacks and the
-/// limits of `session`.
-pub fn run(operation: Operation, request: &[u8], mut session: Session) -> WasmOutput {
+/// limits of `session`. A panic gives [`CODE_PANIC`].
+pub fn run(operation: Operation, request: &[u8], session: Session) -> WasmOutput {
+    catch_unwind(AssertUnwindSafe(|| {
+        run_operation(operation, request, session)
+    }))
+    .unwrap_or_else(|payload| {
+        let detail = panic_detail(payload.as_ref());
+        WasmOutput::error(
+            CODE_PANIC,
+            &format!("Weavon stopped on an internal error: {detail}"),
+        )
+    })
+}
+
+/// Returns the message of a panic.
+pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
+}
+
+fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> WasmOutput {
     let max_bytes = session.max_output_bytes();
     let session = &mut session;
     let result = match operation {

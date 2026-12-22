@@ -8,6 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 import {
   backend,
@@ -25,6 +26,8 @@ import {
   space,
   code,
 } from "../index.mjs";
+import { getDefaultCore } from "../src/backend.mjs";
+import { coreChecks } from "../../../crates/weavon-wasm/tests/core_checks.mjs";
 
 const SAMPLE = `---
 title: Hello *Weavon*
@@ -541,4 +544,34 @@ test("depth 256 nesting is safe on host thread stack", () => {
       assert.ok(err instanceof WeavonError, `expected WeavonError, got ${err}`);
     }
   }
+});
+
+for (const [name, run] of coreChecks(getDefaultCore(), { ResultCode, lua: backend() === "native" })) {
+  test(`each backend: ${name}`, run);
+}
+
+test("callbacks of many async calls can read files and start more calls", async () => {
+  const quote = async (document) => {
+    const inner = await convertAsync("*in*", { from: "markdown", to: "html" });
+    document.blocks.push({ t: "RawBlock", c: ["html", inner] });
+  };
+  const options = {
+    from: "markdown",
+    to: "html",
+    enableInclude: true,
+    readFile: async (path) => (path === "README.md" ? readFile(new URL("../README.md", import.meta.url)) : null),
+    filters: [quote],
+  };
+  const inputs = Array.from({ length: 40 }, (_, i) => `n${i}\n\n!include README.md`);
+  const outputs = await Promise.all(inputs.map((input) => convertAsync(input, options)));
+  outputs.forEach((output, i) => {
+    assert.ok(output.startsWith(`<p>n${i}</p>`), output);
+    assert.match(output, /<h1 id="weavon-for-node.js">/);
+    assert.ok(output.endsWith("<p><em>in</em></p>\n"), output);
+  });
+});
+
+test("a stop does not wait for a callback", async () => {
+  const options = { from: "markdown", to: "html", filters: [() => new Promise(() => {})], timeoutMs: 30 };
+  await assert.rejects(convertAsync("a", options), (error) => error.code === ResultCode.TIMEOUT);
 });

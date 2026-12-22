@@ -9,19 +9,16 @@ use napi::{Error as NapiError, Status};
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::formats;
 use weavon::lint::{LintOptions, lint_document};
-use weavon::pipeline::{PipelineOptions, PipelineResult, convert_bytes, read_bytes};
 use weavon::rag::{
     ChunkOptions, DocChunk, chunk_document, clean_ast_for_llm, resolve_relative_urls,
 };
 use weavon::templates::{CompileError, Template};
-use weavon_ast::diff::{DiffOptions, diff_documents, render_criticmarkup_diff};
 use weavon_ast::{Pandoc, drop_deep};
 use weavon_core::{
     CancelToken, CompatMode, Context, ConversionLimits, Diagnostic, DiagnosticFormat, Error,
     Extension, HtmlMathMethod, Limits, MediaItem, Output, ProgressEvent, ProgressSink, PureHost,
-    Reader, ReaderOptions, SniffConfidence, Source, SourceMap, Sources, Stage, WriterOptions,
-    default_extensions, is_safe_media_segment, render_human, render_sarif, sniff_format,
-    templates::Val,
+    Reader, ReaderOptions, Source, SourceMap, Sources, Stage, WriterOptions, is_safe_media_segment,
+    render_human, render_sarif, sniff_format, templates::Val,
 };
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
 
@@ -231,13 +228,6 @@ fn default_template(
         })
 }
 
-/// Sniffs format signature, returning `None` if fallback.
-pub fn sniff(bytes: &[u8]) -> Result<Option<&'static str>, EngineError> {
-    check_input_size("input", bytes)?;
-    let found = sniff_format(bytes);
-    Ok((found.confidence != SniffConfidence::Fallback).then_some(found.format))
-}
-
 /// Options for parsing input directly into a Rust `Pandoc` AST.
 pub struct ParseOpts {
     pub from: Option<String>,
@@ -434,220 +424,6 @@ pub fn render_pdf(
     Ok(bytes)
 }
 
-/// Options for one-shot sync/async conversion.
-pub struct ConvertOpts {
-    pub from: Option<String>,
-    pub to: String,
-    pub compat: CompatMode,
-    pub standalone: bool,
-    pub math: HtmlMathMethod,
-    pub pdf_engine: Option<String>,
-    pub main_content: bool,
-    pub clean: bool,
-    pub base_url: Option<String>,
-}
-
-/// Converts input bytes to target format.
-pub fn convert_direct(
-    input: &[u8],
-    opts: &ConvertOpts,
-    context: &mut Context,
-) -> Result<Output, EngineError> {
-    check_input_size("input", input)?;
-    let mode = opts.compat;
-    if !mode.is_native() && (opts.main_content || opts.clean || opts.base_url.is_some()) {
-        return Err(EngineError::InvalidArg(
-            "main_content, clean and base_url need native mode. Remove compat or set it to \"native\"."
-                .to_owned(),
-        ));
-    }
-
-    let is_pdf = formats::format_spec_with_mode(&opts.to, CompatMode::Native).name == "pdf";
-    if is_pdf {
-        if mode.is_compat() {
-            return Err(EngineError::InvalidArg(
-                "PDF output needs native mode. Remove compat or set it to \"native\".".to_owned(),
-            ));
-        }
-        if let Some(ref engine) = opts.pdf_engine
-            && engine != "embedded"
-        {
-            return Err(EngineError::InvalidArg(format!(
-                "unknown pdf_engine \"{engine}\". Only \"embedded\" is supported."
-            )));
-        }
-        let parse_opts = ParseOpts {
-            from: opts.from.clone(),
-            compat: CompatMode::Native,
-            standalone: opts.standalone,
-            main_content: opts.main_content,
-            clean: opts.clean,
-            base_url: opts.base_url.clone(),
-        };
-        let doc = parse_document(input, &parse_opts, context)?;
-        let res = render_document(
-            &doc,
-            "pdf",
-            CompatMode::Native,
-            false,
-            opts.math.clone(),
-            context,
-        );
-        drop_deep(doc);
-        return res;
-    } else if opts.pdf_engine.is_some() {
-        return Err(EngineError::InvalidArg(
-            "pdf_engine needs to = \"pdf\".".to_owned(),
-        ));
-    }
-
-    context.set_compat_mode(mode);
-    let mut pipeline = PipelineOptions::new(mode, opts.to.as_str());
-    pipeline.from = opts.from.clone().filter(|s| !s.is_empty());
-    pipeline.main_content = opts.main_content;
-    pipeline.clean = opts.clean;
-    pipeline.base_url = opts.base_url.clone();
-    pipeline.writer_options.html_math_method = opts.math.clone();
-    if opts.standalone {
-        pipeline.reader_options.standalone = true;
-        let writer_name = formats::format_spec_with_mode(&opts.to, mode).name;
-        let renders = formats::writer_with_mode(&writer_name, mode)
-            .is_some_and(|writer| writer.renders_template());
-        if renders {
-            pipeline.writer_options.template = default_template(&writer_name, mode, context)?;
-            if pipeline
-                .writer_options
-                .variables
-                .get("pandoc-version")
-                .is_none()
-            {
-                pipeline
-                    .writer_options
-                    .variables
-                    .insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
-            }
-        }
-    }
-    let PipelineResult {
-        output, document, ..
-    } = convert_bytes(input, None, &pipeline, context)?;
-    drop_deep(document);
-    Ok(match output {
-        Output::Binary(bytes) => {
-            check_output_size(&bytes)?;
-            Output::Binary(bytes)
-        }
-        Output::Text(mut text) => {
-            if !opts.standalone && !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            check_output_size(text.as_bytes())?;
-            Output::Text(text)
-        }
-    })
-}
-
-/// Compares two documents in native mode.
-#[allow(clippy::too_many_arguments)]
-pub fn diff_direct(
-    old_input: &[u8],
-    old_from: Option<&str>,
-    new_input: &[u8],
-    new_from: Option<&str>,
-    to: &str,
-    author: Option<&str>,
-    date: Option<&str>,
-    context: &mut Context,
-) -> Result<Output, EngineError> {
-    check_input_size("old", old_input)?;
-    check_input_size("new", new_input)?;
-    let to_lower = to.to_ascii_lowercase();
-    let (writer, extra) = match to_lower.as_str() {
-        "criticmarkup" => (None, None),
-        "html" | "html5" => (Some("html"), None),
-        "markdown" | "md" => (Some("markdown"), Some(Extension::XCriticmarkup)),
-        "docx" => (Some("docx"), None),
-        "json" => (Some("json"), None),
-        "pdf" => (Some("pdf"), None),
-        _ => {
-            return Err(EngineError::InvalidArg(format!(
-                "unknown diff format \"{to}\". The formats are criticmarkup, html, markdown, docx, json and pdf."
-            )));
-        }
-    };
-
-    context.set_compat_mode(CompatMode::Native);
-    context.report_progress(&ProgressEvent::new(Stage::Read));
-    context.check_deadline()?;
-    let old_from = old_from.filter(|s| !s.is_empty());
-    let new_from = new_from.filter(|s| !s.is_empty());
-    let old_doc = read_bytes(old_input, "old", old_from, false, false, context)?.document;
-    let new_doc = match read_bytes(new_input, "new", new_from, false, false, context) {
-        Ok(read) => read.document,
-        Err(err) => {
-            drop_deep(old_doc);
-            return Err(EngineError::from(err));
-        }
-    };
-
-    context.report_progress(&ProgressEvent::new(Stage::Diff));
-    context.check_deadline()?;
-    let diff_opts = DiffOptions {
-        author: author.map(Into::into),
-        date: date.map(Into::into),
-        ..DiffOptions::default()
-    };
-    let diffed = diff_documents(&old_doc, &new_doc, &diff_opts).document;
-    drop_deep(old_doc);
-    drop_deep(new_doc);
-
-    context.report_progress(&ProgressEvent::new(Stage::Write));
-    context.check_deadline()?;
-    let output = match writer {
-        None => Ok(Output::Text(render_criticmarkup_diff(&diffed).into())),
-        Some("pdf") => {
-            let mut options = WriterOptions::default();
-            options.native_features = true;
-            weavon_pdf::write_embedded_pdf_from_writer_options(&diffed, &options, context)
-                .map(Output::Binary)
-                .map_err(EngineError::from)
-        }
-        Some(name) => write_native(&diffed, name, extra, context),
-    };
-    drop_deep(diffed);
-    let output = output?;
-    Ok(match output {
-        Output::Binary(bytes) => {
-            check_output_size(&bytes)?;
-            Output::Binary(bytes)
-        }
-        Output::Text(mut text) => {
-            if !text.ends_with('\n') {
-                text.push('\n');
-            }
-            check_output_size(text.as_bytes())?;
-            Output::Text(text)
-        }
-    })
-}
-
-fn write_native(
-    doc: &Pandoc,
-    name: &str,
-    extra: Option<Extension>,
-    context: &mut Context,
-) -> Result<Output, EngineError> {
-    let writer = formats::writer_with_mode(name, CompatMode::Native)
-        .ok_or_else(|| Error::UnknownWriter(name.into()))?;
-    let mut options = WriterOptions::default();
-    options.extensions = default_extensions(name);
-    options.native_features = true;
-    if let Some(extension) = extra {
-        options.extensions.enable(extension);
-    }
-    Ok(writer.write(doc, &options, context)?)
-}
-
 /// Chunks an already-parsed in-memory `Pandoc` document.
 pub fn chunk_doc(
     doc: &Pandoc,
@@ -674,34 +450,6 @@ pub fn chunk_doc(
     } else {
         Ok(chunk_document(doc, &options, context)?)
     }
-}
-
-/// Parses and chunks raw bytes.
-pub fn chunk_direct(
-    input: &[u8],
-    from: Option<&str>,
-    max_tokens: usize,
-    overlap_tokens: usize,
-    main_content: bool,
-    clean: bool,
-    context: &mut Context,
-) -> Result<Vec<DocChunk>, EngineError> {
-    check_input_size("input", input)?;
-    let max_tokens = max_tokens.max(1);
-    let overlap_tokens = overlap_tokens.min(max_tokens - 1);
-    context.set_compat_mode(CompatMode::Native);
-    context.report_progress(&ProgressEvent::new(Stage::Read));
-    context.check_deadline()?;
-    let from = from.filter(|s| !s.is_empty());
-    let loaded = read_bytes(input, "input", from, main_content, clean, context)?;
-    let options = ChunkOptions {
-        max_tokens,
-        overlap_tokens,
-        ..ChunkOptions::default()
-    };
-    let chunks = chunk_document(&loaded.document, &options, context);
-    drop_deep(loaded.document);
-    Ok(chunks?)
 }
 
 /// Lint result representation.
@@ -736,27 +484,4 @@ pub fn lint_doc(
         ))),
         DiagnosticFormat::Human => Ok(LintOutput::Human(render_human(&findings, &sources, false))),
     }
-}
-
-/// Parses and lints raw bytes.
-pub fn lint_direct(
-    input: &[u8],
-    from: Option<&str>,
-    format: &str,
-    context: &mut Context,
-) -> Result<LintOutput, EngineError> {
-    check_input_size("input", input)?;
-    let _ = DiagnosticFormat::parse(format).ok_or_else(|| {
-        EngineError::InvalidArg(format!(
-            "unknown lint format \"{format}\". The formats are json, sarif and human."
-        ))
-    })?;
-    context.set_compat_mode(CompatMode::Native);
-    context.report_progress(&ProgressEvent::new(Stage::Read));
-    context.check_deadline()?;
-    let from = from.filter(|s| !s.is_empty());
-    let loaded = read_bytes(input, "input", from, false, false, context)?;
-    let res = lint_doc(&loaded.document, loaded.text.as_deref(), format, context);
-    drop_deep(loaded.document);
-    res
 }

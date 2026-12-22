@@ -8,7 +8,9 @@ The published npm package ships the Weavon WebAssembly module (`weavon_wasm.wasm
 
 The default npm WebAssembly bundle supports Markdown (and its dialects), HTML, Pandoc JSON and PDF (both reading and writing PDF 1.7 with the built-in engine, with no TeX install). Diff outputs in the default bundle include `criticmarkup`, `html`, `markdown`, `json` and `pdf`.
 
-The full format matrix (DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org, Typst, <!-- fact:native_inputs -->56<!-- /fact --> input formats, and <!-- fact:native_outputs -->83<!-- /fact --> output formats) is available through the native Node-API addon, a custom WebAssembly build compiled with extra Cargo features such as `--features all-formats`, or the `weavon` CLI.
+The full format matrix (DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org, Typst, <!-- fact:native_inputs -->56<!-- /fact --> input formats, and <!-- fact:native_outputs -->83<!-- /fact --> output formats) is available through the native Node-API addon, a custom WebAssembly build compiled with extra Cargo features such as `--features all-formats`, or the `weavon` CLI. `formats()` returns the format names that `from` and `to` accept in the loaded backend.
+
+The Node-API addon and the WebAssembly module take the same options and give the same results. `backend()` returns `"native"` or `"wasm"`.
 
 ## Install and load
 
@@ -44,9 +46,52 @@ weavon.sniffFormat(bytes); // "html", "pdf", or null for plain text and Markdown
 
 `sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: "pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `"pandoc-3.13"` is an alias of `"pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->"`, so older code keeps working.
 
+`convertWithLog` returns `{ output, log, diagnostics }`. `log` has the warnings in the JSON format of Pandoc.
+
+## Files, filters and citations
+
+A conversion reads no file and no URL until you give it one. Pass the files in `files`, or pass the callbacks `readFile` and `fetch`.
+
+```js
+import { readFile } from "node:fs/promises";
+import { convertAsync } from "weavon";
+
+const docx = await convertAsync(markdown, {
+  from: "markdown",
+  to: "docx",
+  referenceDoc: await readFile("styles.docx"),
+  files: { "refs.bib": await readFile("refs.bib") },
+  bibliography: "refs.bib",
+  citeproc: true,
+  readFile: (path) => readFile(new URL(path, import.meta.url)),
+  fetch: (url) => fetch(url),
+});
+```
+
+| Option | Value |
+| --- | --- |
+| `files` | An object that maps a path to text or bytes. |
+| `readFile` | A function that gets a path and `{ maxBytes }`. It returns text or bytes, or `null` for a missing file. |
+| `fetch` | A function that gets an `http` or `https` URL and `{ maxBytes }`. It returns text, bytes, `{ body, contentType }` or a `Response`. |
+| `filters` | A list of filters that run in order. |
+| `progress` | A function that gets an event at the start of each stage. |
+
+`readFile` and `fetch` get each path and URL that the document names. For a document from another person, permit only the paths and the hosts that you expect.
+
+Each entry of `filters` is one of these values.
+
+- A function gets the Pandoc JSON document. It changes the document, or it returns a new one.
+- `"citeproc"` runs the citations at that position.
+- `{ wasm: bytes }` runs a WebAssembly filter.
+- `{ lua: source }` runs a Lua filter. Only the Node-API addon has Lua.
+
+The callbacks of an async function can return a promise. The callbacks of a sync function cannot. The WebAssembly module cannot wait for a promise, so it repeats the conversion when a promise has its value. An async filter can therefore run more than one time on the same document.
+
 ## Limits
 
 The WebAssembly module runs in a memory sandbox with no file or network access. `MAX_INPUT_BYTES` is 16 MiB for a single input document plus its `media` entries. `MAX_REQUEST_BYTES` is 32 MiB for the entire serialized JSON request buffer, including JSON framing, escaping, and base64 encoding, so a 16 MiB binary input fits cleanly while a diff call shares that 32 MiB serialized budget across both inputs and their JSON overhead. Output size is capped at 32 MiB and the nesting depth limit is 512.
+
+The Node-API addon has the limits of the C ABI, which permit larger documents.
 
 ## Compare, chunk and check
 
@@ -56,6 +101,18 @@ weavon.diff({ old, new: changed, to: "pdf" });                    // Uint8Array
 weavon.chunk({ input: text, maxTokens: 512 });                    // chunks with heading_path
 weavon.lint({ input: text, format: "sarif" });                    // a SARIF 2.1.0 log
 ```
+
+## Edit
+
+`edit` replaces a text and keeps each other byte of the document. The text must occur one time, or you set `replaceAll`. The receipt has the address and the SHA-256 before and after the edit.
+
+```js
+import { edit } from "weavon";
+
+const { output, receipt } = edit(markdown, { from: "markdown", source: "notes.md", old: "30 days", new: "45 days" });
+```
+
+`address` limits the edit to one block, and `expectSha256` refuses an input that has other bytes. `trackChanges: { author, date }` writes the edit of a DOCX file as a tracked change.
 
 ## Addresses
 
@@ -68,7 +125,7 @@ weavon.lint({ input: text, format: "sarif" });                    // a SARIF 2.1
 | PDF and PPTX | `pN`, the page or slide N, and `pN/bM`, its block M | `report.pdf#p14/b3` |
 | XLSX and ODS | `SHEET/CELL:CELL`, a cell range | `book.xlsx#Summary/A1:C4` |
 
-Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates. These calls always use the WebAssembly module. DOCX, PPTX, XLSX and ODS need a module with the Cargo feature `office`, which the packaged module does not have.
+Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates. In the WebAssembly module, DOCX, PPTX, XLSX and ODS need the Cargo feature `office`, which the packaged module does not have.
 
 ```js
 import { check, extract, inspect } from "weavon";
@@ -178,7 +235,7 @@ try {
 }
 ```
 
-`convertAsync`, `chunkAsync`, `diffAsync`, `inspectAsync`, `extractAsync` and `checkAsync` also stop while they run. Give a `CancelToken` as `cancelToken` or an `AbortSignal` as `signal`. In Node.js, these functions run the WebAssembly module in a `worker_threads` worker. A cancel stops the worker, and the promise rejects with `ResultCode.CANCELLED` after the worker stops. With the native Node-API addon, `convertAsync` runs on the libuv thread pool and checks the token while it converts.
+Each operation also has an async function, for example `convertAsync`, `chunkAsync`, `diffAsync` and `editAsync`. An async function stops while it runs. Give a `CancelToken` as `cancelToken` or an `AbortSignal` as `signal`. The promise rejects with `ResultCode.CANCELLED` and does not wait for the conversion to end.
 
 ```js
 import { chunkAsync } from "weavon";
@@ -187,6 +244,19 @@ const controller = new AbortController();
 const pending = chunkAsync(text, { from: "markdown", signal: controller.signal });
 controller.abort(); // pending rejects with ResultCode.CANCELLED
 ```
+
+The Node-API addon runs an async call in its own thread. In Node.js, the WebAssembly module runs in a `worker_threads` worker when the call has `cancelToken`, `signal` or `timeoutMs`. A cancel ends that worker. An async call with none of these options runs on the calling thread.
+
+In a browser, `createWeavon` runs on the calling thread, and a cancel takes effect at the next check of the module. `createWeavonWorker` runs each call in a Web Worker, so a cancel does not wait for the module.
+
+```js
+import { createWeavonWorker } from "weavon";
+
+const weavon = await createWeavonWorker(fetch("/weavon_wasm.wasm"));
+const html = await weavon.convertAsync({ input: text, from: "markdown", to: "html", signal });
+```
+
+When the content security policy of the page refuses a `blob:` worker, give the option `spawn`. It returns a module worker whose script calls `serveWorker(self)`.
 
 ## Timeouts
 
@@ -198,9 +268,7 @@ import { convertAsync } from "weavon";
 const html = await convertAsync(text, { from: "markdown", to: "html", timeoutMs: 5000 });
 ```
 
-The sync functions, for example `convert` and `chunk`, refuse `timeoutMs`, because a timer cannot stop a call that holds the thread. Use the async function of the same name.
-
-The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. They refuse `timeoutMs` too. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
+The sync functions, for example `convert` and `chunk`, refuse `timeoutMs`. Use the async function of the same name. The methods of a `WeavonClient` follow the same rule.
 
 ## Vite and Rollup
 
@@ -232,15 +300,25 @@ Each method throws a `WeavonError` on failure. The `code` property holds one of 
 | `CANCELLED` | 5 | The call was cancelled through its `CancelToken` or `AbortSignal`. |
 | `TIMEOUT` | 6 | The call passed its `timeoutMs` limit. |
 
-After an internal error, the instance refuses later calls. Load a new instance.
+After an internal error, the next call loads the WebAssembly module again, so you keep the same client. An error in a callback is the `cause` of the `WeavonError`.
 
 ## Run the tests
 
 From a source checkout, build the WebAssembly module and run the test suite.
 
 ```sh
-cargo build -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features pdf
+cargo build -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features all-formats
 npm test
+```
+
+To test the Node-API addon, build it in `bindings/node/native` and set `WEAVON_NATIVE_PATH` to a copy of the library whose name ends in `.node`.
+
+```sh
+cd bindings/node/native
+cargo build --release
+cp target/release/libweavon_napi.dylib /tmp/weavon.node # On Linux, copy libweavon_napi.so.
+cd ../../..
+WEAVON_NATIVE_PATH=/tmp/weavon.node WEAVON_EXPECT_BACKEND=native node --test bindings/node/tests/*.mjs
 ```
 
 ## License
