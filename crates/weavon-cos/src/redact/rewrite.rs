@@ -455,7 +455,7 @@ impl<'p> Redactor<'p> {
             ops: self.work.ops - before.ops,
             glyphs: self.work.glyphs - before.glyphs,
         };
-        let renamed = self.names.rename_items(&mut outcome.items);
+        let renamed = self.names.clean_items(&mut outcome.items);
         let result = if outcome.changed || renamed || source.holds {
             let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {

@@ -43,7 +43,7 @@ pub(crate) enum Mark {
         clip: Bounds,
     },
     /// A `BDC` operation, with the glyphs and the operations before its
-    /// `EMC`.
+    /// `EMC` or the end of the content.
     Marked {
         glyphs: Range<usize>,
         items: Range<usize>,
@@ -162,6 +162,9 @@ pub(crate) fn walk(
                 walker.out.marks.insert(index, Mark::Image(bounds));
             }
         }
+    }
+    for open in std::mem::take(&mut walker.marked).into_iter().flatten() {
+        walker.close_marked(&open, items.len());
     }
     Ok(walker.out)
 }
@@ -383,16 +386,20 @@ impl Walker<'_, '_, '_, '_> {
             })),
             b"EMC" => {
                 if let Some(Some(open)) = self.marked.pop() {
-                    let mark = Mark::Marked {
-                        glyphs: open.first_glyph..self.out.glyphs.len(),
-                        items: open.item + 1..index,
-                    };
-                    self.out.marks.insert(open.item, mark);
+                    self.close_marked(&open, index);
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn close_marked(&mut self, open: &OpenMarked, end: usize) {
+        let mark = Mark::Marked {
+            glyphs: open.first_glyph..self.out.glyphs.len(),
+            items: open.item + 1..end,
+        };
+        self.out.marks.insert(open.item, mark);
     }
 
     fn next_line(&mut self, x: f64, y: f64) {

@@ -33,7 +33,6 @@ use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
 use crate::pages::{Page, PageTree};
 use crate::stream::{self, Codec};
-use crate::text::{self, text_string};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
 use structure::{Removed, redact_structure};
@@ -359,7 +358,7 @@ pub fn redact_pdf(
         images: found.images,
         paths: found.paths,
         shadings: found.shadings,
-        strings: found.strings + run.stats.strings,
+        strings: found.strings + run.stats.strings + run.redactor.names.cleaned,
         unchecked: found.unchecked + run.stats.unchecked,
         ..run.stats
     })
@@ -407,7 +406,7 @@ impl Run<'_> {
         let mut outcome =
             self.redactor
                 .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
-        let renamed = self.redactor.names.rename_items(&mut outcome.items);
+        let renamed = self.redactor.names.clean_items(&mut outcome.items);
         if outcome.changed || stale || renamed || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
             self.redactor.redacted.insert(r);
@@ -548,7 +547,7 @@ impl Run<'_> {
 
     fn sweep(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         if let Some(info @ Object::Dict(_)) = overlay.info().cloned()
-            && let Some(clean) = self.scrub(&info)
+            && let Some(clean) = self.redactor.names.clean(&info)
         {
             overlay.set_info(Some(clean));
         }
@@ -560,15 +559,13 @@ impl Run<'_> {
             overlay.limits().check()?;
             match overlay.get(r)? {
                 Node::Object(object) => {
-                    if let Some(clean) = self.scrub(&object) {
+                    if let Some(clean) = self.redactor.names.clean(&object) {
                         overlay.set_object(r, clean);
                     }
                 }
                 Node::Stream(mut stream) => {
                     let mut changed = false;
-                    if let Some(Object::Dict(clean)) =
-                        self.scrub(&Object::Dict(stream.dict.clone()))
-                    {
+                    if let Some(clean) = self.redactor.names.clean_dict(&stream.dict) {
                         stream.dict = clean;
                         changed = true;
                     }
@@ -631,66 +628,6 @@ impl Run<'_> {
             }
         }
         Ok(())
-    }
-
-    fn scrub(&mut self, object: &Object) -> Option<Object> {
-        match object {
-            Object::Name(name) => {
-                let new = self.redactor.names.escaped(name)?;
-                self.stats.strings += 1;
-                Some(Object::Name(new))
-            }
-            Object::String(string) => {
-                let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes))?;
-                self.stats.strings += 1;
-                Some(Object::String(text_string(&clean)))
-            }
-            Object::Array(items) => {
-                let mut changed = false;
-                let clean = items
-                    .iter()
-                    .map(|item| match self.scrub(item) {
-                        Some(clean) => {
-                            changed = true;
-                            clean
-                        }
-                        None => item.clone(),
-                    })
-                    .collect();
-                changed.then_some(Object::Array(clean))
-            }
-            Object::Dict(dict) => {
-                let mut changed = false;
-                let mut clean = Dict::new();
-                for (key, value) in dict.iter() {
-                    if matches!(value, Object::String(_))
-                        && matches!(
-                            key.as_bytes(),
-                            b"CreationDate" | b"ModDate" | b"M" | b"Lang"
-                        )
-                        && self.scrub(value).is_some()
-                    {
-                        changed = true;
-                        continue;
-                    }
-                    let names = &mut self.redactor.names;
-                    let new_key = names.escaped(key);
-                    let new_value = match value {
-                        Object::Name(dest) if matches!(key.as_bytes(), b"Dest" | b"D") => {
-                            names.destination(dest).map(Object::Name)
-                        }
-                        _ => self.scrub(value),
-                    };
-                    changed |= new_key.is_some() || new_value.is_some();
-                    clean.insert(
-                        new_key.unwrap_or_else(|| key.clone()),
-                        new_value.unwrap_or_else(|| value.clone()),
-                    );
-                }
-                changed.then_some(Object::Dict(clean))
-            }
-            _ => None,
-        }
     }
 
     /// Empties the `name` table of a font file that holds a text. A text in

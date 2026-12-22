@@ -7,6 +7,7 @@ use crate::overlay::{Node, Overlay};
 use crate::redact::pattern::{self, Pattern};
 use crate::serialize::is_plain_name_byte;
 use crate::sort::insert_all;
+use crate::text;
 
 pub(crate) struct Names<'p> {
     patterns: &'p [Pattern],
@@ -14,6 +15,8 @@ pub(crate) struct Names<'p> {
     destinations: BTreeSet<Name>,
     /// Names of the file that can be equal to a new name.
     taken: BTreeSet<Name>,
+    /// The strings and the names of [`Names::clean`] that lost text.
+    pub(crate) cleaned: u64,
 }
 
 impl<'p> Names<'p> {
@@ -23,6 +26,7 @@ impl<'p> Names<'p> {
             renamed: BTreeMap::new(),
             destinations: BTreeSet::new(),
             taken: BTreeSet::new(),
+            cleaned: 0,
         }
     }
 
@@ -95,20 +99,25 @@ impl<'p> Names<'p> {
         Some(new)
     }
 
-    pub(crate) fn rename_items(&mut self, items: &mut [Item]) -> bool {
+    /// Cleans the operands. The string of a text operator is not changed,
+    /// because its bytes are the codes of a font.
+    pub(crate) fn clean_items(&mut self, items: &mut [Item]) -> bool {
         let mut changed = false;
         for item in items {
             match item {
-                Item::Op { operands, .. } => {
+                Item::Op { operands, operator } => {
+                    let shows = matches!(operator.as_slice(), b"Tj" | b"TJ" | b"'" | b"\"");
                     for operand in operands {
-                        if let Some(new) = self.object(operand) {
+                        let is_text =
+                            shows && matches!(operand, Object::String(_) | Object::Array(_));
+                        if !is_text && let Some(new) = self.clean(operand) {
                             *operand = new;
                             changed = true;
                         }
                     }
                 }
                 Item::Image { dict, .. } => {
-                    if let Some(new) = self.dict(dict) {
+                    if let Some(new) = self.clean_dict(dict) {
                         *dict = new;
                         changed = true;
                     }
@@ -118,34 +127,55 @@ impl<'p> Names<'p> {
         changed
     }
 
-    fn object(&mut self, object: &Object) -> Option<Object> {
-        match object {
-            Object::Name(name) => self.escaped(name).map(Object::Name),
+    /// Removes the text from each string and each name of `object`. Returns
+    /// `None` when nothing changes.
+    pub(crate) fn clean(&mut self, object: &Object) -> Option<Object> {
+        let clean = match object {
+            Object::Name(name) => Object::Name(self.escaped(name)?),
+            Object::String(string) => {
+                let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes))?;
+                Object::String(text::text_string(&clean))
+            }
             Object::Array(items) => {
-                let new: Vec<Option<Object>> = items.iter().map(|item| self.object(item)).collect();
-                new.iter().any(Option::is_some).then(|| {
+                let new: Vec<Option<Object>> = items.iter().map(|item| self.clean(item)).collect();
+                return new.iter().any(Option::is_some).then(|| {
                     let pairs = new.into_iter().zip(items);
                     Object::Array(pairs.map(|(new, old)| new.unwrap_or(old.clone())).collect())
-                })
+                });
             }
-            Object::Dict(dict) => self.dict(dict).map(Object::Dict),
-            _ => None,
-        }
+            Object::Dict(dict) => return self.clean_dict(dict).map(Object::Dict),
+            _ => return None,
+        };
+        self.cleaned += 1;
+        Some(clean)
     }
 
-    fn dict(&mut self, dict: &Dict) -> Option<Dict> {
+    /// Cleans the values of `dict` as [`Names::clean`] does. A date or a
+    /// language that holds the text goes with its key.
+    pub(crate) fn clean_dict(&mut self, dict: &Dict) -> Option<Dict> {
         let mut changed = false;
-        let new = dict
-            .iter()
-            .map(|(key, value)| {
-                let (new_key, new_value) = (self.escaped(key), self.object(value));
-                changed |= new_key.is_some() || new_value.is_some();
-                (
-                    new_key.unwrap_or_else(|| key.clone()),
-                    new_value.unwrap_or_else(|| value.clone()),
-                )
-            })
-            .collect();
+        let mut new = Dict::new();
+        for (key, value) in dict.iter() {
+            let new_key = self.escaped(key);
+            let new_value = match value {
+                Object::Name(dest) if matches!(key.as_bytes(), b"Dest" | b"D") => {
+                    self.destination(dest).map(Object::Name)
+                }
+                _ => self.clean(value),
+            };
+            changed |= new_key.is_some() || new_value.is_some();
+            let is_typed = matches!(
+                key.as_bytes(),
+                b"CreationDate" | b"ModDate" | b"M" | b"Lang"
+            );
+            if is_typed && matches!(new_value, Some(Object::String(_))) {
+                continue;
+            }
+            new.insert(
+                new_key.unwrap_or_else(|| key.clone()),
+                new_value.unwrap_or_else(|| value.clone()),
+            );
+        }
         changed.then_some(new)
     }
 }
