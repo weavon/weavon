@@ -11,7 +11,7 @@ It has two backends, and `weavon.backend()` gives the name of the active one.
 
 ## Install
 
-Install the prebuilt wheel from PyPI. Wheels bundle `libweavon_c` for macOS, Linux, and Windows, so no Rust toolchain or `WEAVON_LIB_PATH` is needed.
+Install the prebuilt wheel from PyPI. The wheels for macOS, Linux and Windows have the native extension `weavon._native` and the C library `libweavon_c`, so you need no Rust toolchain and no `WEAVON_LIB_PATH`.
 
 ```sh
 pip install weavon
@@ -27,7 +27,7 @@ With a Rust toolchain, one command builds the native extension and installs the 
 pip install ./bindings/python
 ```
 
-The build makes the extension when `bindings/python/weavon/` has no C library. Set the environment variable `WEAVON_PYTHON_NATIVE` to `1` to make it in each case, or to `0` to leave it out.
+The build makes the extension when `bindings/python/weavon/` has no C library. Set the environment variable `WEAVON_PYTHON_NATIVE` to `1` to make it in each case, or to `0` to leave it out. The variables of Cargo also apply, for example `CARGO_BUILD_TARGET` and `RUSTFLAGS`. On macOS, `MACOSX_DEPLOYMENT_TARGET` sets the oldest system version for the extension, and its default is 13.0.
 
 To use the `ctypes` backend, build the C library with the `dist-lib` profile. This profile keeps `panic = "unwind"`, so an internal error becomes an exception.
 
@@ -112,7 +112,7 @@ def read_file(name):
 docx = weavon.convert_bytes(text, "docx", "markdown", read_file=read_file)
 ```
 
-The document chooses the path and the URL, so check both before you read the data. With `read_file`, a native-mode conversion also replaces each `!include FILE` line with that file. Set `enable_include=False` to keep the line.
+The document chooses the path and the URL, so check both before you read the data. With `read_file`, a native-mode conversion also replaces each `!include FILE` line with that file. Set `enable_include=False` to keep the line. An include directive of reStructuredText, Org, AsciiDoc or Typst reads no file, also when you give a callback.
 
 ### Filters
 
@@ -299,11 +299,13 @@ pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")
 
 `convert_text`, `convert_file`, `get_pandoc_formats`, `get_pandoc_path`, and `get_pandoc_version` take the same arguments as in pypandoc, and the output matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX.
 
-`extra_args` takes the options of `weavon.compat.SUPPORTED_EXTRA_ARGS`, for example `--citeproc`, `--bibliography=FILE`, `--template=FILE`, `--reference-doc=FILE`, `--lua-filter=FILE`, `--resource-path=FOLDERS`, `-M KEY=VALUE`, `-V KEY=VALUE`, `--wrap=none` and `--number-sections`. `filters` takes Lua files and Python functions. The `ctypes` backend has `--standalone`, `--toc`, the math options, `--reference-doc=FILE` and `--pdf-engine=embedded`.
+`extra_args` takes the options of `weavon.compat.SUPPORTED_EXTRA_ARGS`, for example `--citeproc`, `--bibliography=FILE`, `--template=FILE`, `--reference-doc=FILE`, `--lua-filter=FILE`, `--resource-path=FOLDERS`, `-M KEY=VALUE`, `-V KEY=VALUE`, `--wrap=none` and `--number-sections`. `filters` takes Lua files with the extension `.lua` and Python functions. The `ctypes` backend has `--standalone`, `--toc`, the math options, `--reference-doc=FILE` and `--pdf-engine=embedded`.
 
 Any other option raises `weavon.compat.CompatError`, which is a `RuntimeError` like the errors of pypandoc. A filter program, for example `pandoc-crossref`, also raises `CompatError`, because the package starts no process.
 
-`convert_file` reads the images and the included files that the document names. It searches the folder of the input file, the folders of `--resource-path` and the folder of the template. It does not follow a symbolic link or a path that leaves these folders. The `ctypes` backend reads only the images of DOCX, PDF and other packaged outputs.
+`convert_file` reads the images and the included files that the document names. It searches the folder of the input file and the folders of `--resource-path`. It does not follow a symbolic link or a path that leaves these folders. The `ctypes` backend reads only the images of DOCX, PDF and other packaged outputs.
+
+`--template=FILE` reads this file and the partials that it names, from the folder of the template. The document gets no other file of that folder.
 
 ## Errors
 

@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- `Document.parse` of the Node.js addon takes the same options as the WebAssembly module.
+- An error of a `progress` callback does not change the `CancelToken` of the caller.
 - `Document.toFormat` and `Document.to_format` write the metadata of a standalone `native`, `xml` or `llm-markdown` output.
 - A `SOURCE_DATE_EPOCH` option gives a standalone LaTeX output its trailer identifier.
 - `formatsAsync` works without an argument on the WebAssembly module.

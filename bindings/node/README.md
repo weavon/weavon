@@ -2,13 +2,13 @@
 
 This package converts, compares, chunks and checks documents in the JavaScript process. It also runs Pandoc AST filters that you write in JavaScript.
 
-The published npm package ships the Weavon WebAssembly module (`weavon_wasm.wasm`) compiled with Markdown, HTML, Pandoc JSON and PDF support. It starts no subprocess and has no npm dependency. It replaces `node-pandoc` and JSON filters that run as separate processes. It needs Node.js 22 or later. `createWeavon` also runs in browsers, Deno and Bun.
+The published npm package has the Weavon WebAssembly module (`weavon_wasm.wasm`) with all formats. It starts no subprocess and has no npm dependency. It replaces `node-pandoc` and JSON filters that run as separate processes. It needs Node.js 22 or later. `createWeavon` also runs in browsers, Deno and Bun.
 
 ## Supported formats
 
-The default npm WebAssembly bundle supports Markdown (and its dialects), HTML, Pandoc JSON and PDF (both reading and writing PDF 1.7 with the built-in engine, with no TeX install). Diff outputs in the default bundle include `criticmarkup`, `html`, `markdown`, `json` and `pdf`.
+The package reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats, for example Markdown, HTML, Pandoc JSON, DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org and Typst. The built-in engine writes PDF 1.7 and needs no TeX. The outputs of `diff` are `criticmarkup`, `html`, `markdown`, `docx`, `json` and `pdf`.
 
-The full format matrix (DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org, Typst, <!-- fact:native_inputs -->56<!-- /fact --> input formats, and <!-- fact:native_outputs -->83<!-- /fact --> output formats) is available through the native Node-API addon, a custom WebAssembly build compiled with extra Cargo features such as `--features all-formats`, or the `weavon` CLI. `formats()` returns the format names that `from` and `to` accept in the loaded backend.
+`formats()` returns the format names that `from` and `to` accept in the loaded module. A module that you build from the repository with fewer Cargo features has fewer formats, and a page loads it faster.
 
 The Node-API addon and the WebAssembly module take the same options and give the same results. `backend()` returns `"native"` or `"wasm"`.
 
@@ -76,7 +76,7 @@ const docx = await convertAsync(markdown, {
 | `filters` | A list of filters that run in order. |
 | `progress` | A function that gets an event at the start of each stage. |
 
-`readFile` and `fetch` get each path and URL that the document names. For a document from another person, permit only the paths and the hosts that you expect.
+`readFile` and `fetch` get each path and URL that the document names. For a document from another person, permit only the paths and the hosts that you expect. An include directive of reStructuredText, Org, AsciiDoc or Typst reads no file, also when you give a callback.
 
 Each entry of `filters` is one of these values.
 
@@ -125,7 +125,7 @@ const { output, receipt } = edit(markdown, { from: "markdown", source: "notes.md
 | PDF and PPTX | `pN`, the page or slide N, and `pN/bM`, its block M | `report.pdf#p14/b3` |
 | XLSX and ODS | `SHEET/CELL:CELL`, a cell range | `book.xlsx#Summary/A1:C4` |
 
-Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates. In the WebAssembly module, DOCX, PPTX, XLSX and ODS need the Cargo feature `office`, which the packaged module does not have.
+Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates. In a WebAssembly module that you build, DOCX, PPTX, XLSX and ODS need the Cargo feature `office`. The packaged module has this feature.
 
 ```js
 import { check, extract, inspect } from "weavon";
