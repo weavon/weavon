@@ -678,6 +678,54 @@ fn diagrams_mermaid_and_layout_bars_have_the_height_of_their_values() {
     assert!((heights[2] / heights[0] - 4.0).abs() < 0.02, "{heights:?}");
 }
 
+/// Draws a chart in both directions, checks its labels, and returns one
+/// number of each `element` along the value axis.
+fn along_the_values(
+    source: &str,
+    labels: &[&str],
+    element: &str,
+    [upright, level]: [&str; 2],
+) -> [Vec<f64>; 2] {
+    [("xychart", upright), ("xychart horizontal", level)].map(|(head, name)| {
+        let source = format!("{head}\n  {source}\n");
+        let svg = draw(&source, "mermaid", &source);
+        assert_has_texts(&source, &svg, labels);
+        svg.split(element)
+            .skip(1)
+            .filter_map(|tag| checks::number(tag, name))
+            .collect()
+    })
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_small_values_have_a_full_axis() {
+    let cases: [(&str, &[&str]); 7] = [
+        ("line [1e-14, 2e-14]", &["1e-14", "1.2e-14", "2e-14"]),
+        ("line [-2e-14, 2e-14]", &["-2e-14", "0", "2e-14"]),
+        ("line [1e-300, 4e-300]", &["1e-300", "4e-300"]),
+        ("line [0.00001, 0.00002]", &["1e-5", "1.2e-5", "2e-5"]),
+        ("line [1, 1.000000001]", &["1", "1.0000000005"]),
+        ("y-axis 0 --> 1e-14\n  line [0, 1e-14]", &["2e-15", "1e-14"]),
+        ("x-axis 1e-9 --> 2e-9\n  line [1, 2]", &["1e-9", "1.2e-9"]),
+    ];
+    for (source, labels) in cases {
+        for points in along_the_values(source, labels, "<circle", ["cy", "cx"]) {
+            let far = (points[1] - points[0]).abs();
+            assert!(far >= 200.0, "{source}: {points:?}");
+        }
+    }
+    let labels = &["2e-15", "1e-14"];
+    for lengths in along_the_values("bar [1e-14]", labels, "<rect", ["height", "width"]) {
+        assert_eq!(lengths, [300.0]);
+    }
+    // These values are nearer to each other than one step of an axis.
+    for source in ["line [0, 5e-324]", "line [1, 1.0000000000000002]"] {
+        for points in along_the_values(source, &[], "<circle", ["cy", "cx"]) {
+            assert_eq!(points[0], points[1], "{source}");
+        }
+    }
+}
+
 #[test]
 fn diagrams_mermaid_and_layout_a_wrong_chart_gives_a_message_with_its_line() {
     let cases = [

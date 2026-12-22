@@ -121,6 +121,11 @@ pub(crate) fn check_svg(name: &str, svg: &str) {
             Some("rect") => [value("x"), value("y"), value("width"), value("height")],
             Some("circle") => round(value("r"), value("r")),
             Some("ellipse") => round(value("rx"), value("ry")),
+            Some("line") => {
+                let (x, y) = (value("x1").min(value("x2")), value("y1").min(value("y2")));
+                let (width, height) = (value("x2") - value("x1"), value("y2") - value("y1"));
+                [x, y, width.abs(), height.abs()]
+            }
             _ => continue,
         };
         assert!(width >= 0.0 && height >= 0.0, "{name}: {tag}");
