@@ -20,12 +20,18 @@
 //! [`Limits::restricted`]: weavon_core::Limits::restricted
 //! [`drop_deep`]: weavon_ast::drop_deep
 
+#[cfg(kani)]
+#[macro_use]
+mod proofs;
+
 mod call;
 mod documents;
 mod operations;
 
 use std::ffi::{CStr, CString, c_char};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
+#[cfg(not(kani))]
+use std::panic::catch_unwind;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -43,6 +49,8 @@ use operations::{
     Control, ConvertRequest, Document, DocumentRequest, chunk, convert, diff, lint,
     list_input_formats, list_output_formats,
 };
+#[cfg(kani)]
+use proofs::catch_unwind;
 
 /// The call succeeded.
 pub const WEAVON_OK: i32 = 0;
@@ -702,7 +710,11 @@ pub unsafe extern "C" fn weavon_result_free(result: *mut WeavonResult) {
         if !result.error.is_null() {
             // SAFETY: `failure` made `error` with `CString::into_raw`, and the
             // caller releases it one time.
+            #[cfg(not(kani))]
             drop(unsafe { CString::from_raw(result.error) });
+            // SAFETY: as above.
+            #[cfg(kani)]
+            drop(unsafe { proofs::c_string_from_raw(result.error) });
         }
     }));
 }
@@ -713,8 +725,8 @@ pub unsafe extern "C" fn weavon_result_free(result: *mut WeavonResult) {
 ///
 /// # Safety
 ///
-/// A non-null `data` points to `len` readable bytes that do not change
-/// during the call.
+/// When `len` is in the limit, a non-null `data` points to `len` readable
+/// bytes that do not change during the call.
 #[allow(
     unsafe_code,
     reason = "is an unsafe function over a raw pointer from the C caller"

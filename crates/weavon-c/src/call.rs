@@ -123,7 +123,7 @@ pub(super) fn finish(outcome: std::thread::Result<Result<Vec<u8>, Failure>>) -> 
     }
 }
 
-fn success(mut bytes: Vec<u8>) -> WeavonResult {
+pub(super) fn success(mut bytes: Vec<u8>) -> WeavonResult {
     let len = bytes.len();
     bytes.push(0);
     WeavonResult {
