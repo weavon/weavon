@@ -45,6 +45,12 @@ mod unit_e;
 mod unit_fg_1;
 #[path = "clean_languages/unit_fg_2.rs"]
 mod unit_fg_2;
+#[path = "clean_languages/unit_lua.rs"]
+mod unit_lua;
+#[path = "clean_languages/unit_yaml_1.rs"]
+mod unit_yaml_1;
+#[path = "clean_languages/unit_yaml_2.rs"]
+mod unit_yaml_2;
 
 use weavon_highlight::{Registry, SourceLine, TokenType};
 
@@ -250,5 +256,13 @@ fn probe_inputs() {
     println!(
         "PROBE-OUTPUT {}",
         serde_json::to_string(&dumps).unwrap_or_default()
+    );
+}
+
+#[test]
+fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
+    assert_cases(
+        &[unit_lua::CASES, unit_yaml_1::CASES, unit_yaml_2::CASES],
+        Comparison::Exact,
     );
 }
