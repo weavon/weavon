@@ -1,7 +1,7 @@
 //! Text that ends at a block tag or at raw TeX that is a block, where no
 //! block can follow. Pandoc drops the text after the cut.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use weavon_core::{Context, Error, ReaderOptions, default_extensions};
 
@@ -75,17 +75,16 @@ fn a_cut_keeps_the_folders_of_the_raw_tex_blocks_at_the_cut() {
     }
 }
 
-/// `steps_done` is the number of deadline checks that the parser has made.
 fn line_cut_after_the_deadline(
     text: &str,
-    steps_done: usize,
+    deadline_steps: usize,
 ) -> (Option<usize>, Option<Error>, u64) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
     let mut parser = crate::block::new_parser(&options, "", 128);
     parser.split_budget = text.len();
     parser.deadline = Some(Instant::now());
-    parser.deadline_steps = steps_done;
+    parser.deadline_steps = deadline_steps;
     crate::STEPS.with(|steps| steps.set(0));
     let cut = crate::block::Cold(&mut parser).line_cut(text);
     (
@@ -118,8 +117,8 @@ fn the_scan_of_a_long_command_stops_at_the_deadline() {
     assert!(steps < 2 * text.len() as u64, "{steps} steps");
 }
 
-/// A command at the start of a block starts one scan of all commands after
-/// it. The scan needs much more time than the deadline gives.
+/// The parser reads the time at each 256th step, and these inputs need fewer
+/// steps outside the scan of the commands.
 #[test]
 fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
     let commands = r"\a ".repeat(40_000);
@@ -137,9 +136,10 @@ fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
     ] {
         let mut options = ReaderOptions::default();
         options.extensions = default_extensions("markdown");
-        let mut context = Context::pure();
-        context.set_deadline(Some(Instant::now() + Duration::from_millis(3)));
-        let result = crate::read_markdown(&input, "", &options, &mut context);
+        let mut parser = crate::block::new_parser(&options, "", 128);
+        parser.deadline = Some(Instant::now());
+        parser.deadline_steps = 1;
+        let result = parser.parse_document(&input);
         assert!(matches!(result, Err(Error::Timeout)), "{construct}");
     }
 }

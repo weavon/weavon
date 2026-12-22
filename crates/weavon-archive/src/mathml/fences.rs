@@ -7,14 +7,13 @@ use super::{Tok, drop_empty_rows, render_tokens};
 /// The most open fences around a token. Each one copies its content again.
 const MAX_OPEN: usize = 256;
 
-/// Makes one token of each fence in a row. An open fence without its
-/// close fence reaches to the end of the row, and a close fence without
-/// its open fence starts after the fence before it.
+/// In Pandoc, an opening delimiter without its closing delimiter makes a
+/// fence up to the end of the row. A closing delimiter without its opening
+/// delimiter makes a fence that starts after the fence before it.
 pub(super) fn resolve_fences(tokens: Vec<Tok>) -> Vec<Tok> {
     let first = tokens.iter().position(Tok::has_place);
     let last = tokens.iter().rposition(Tok::has_place);
     let mut row = Vec::with_capacity(tokens.len());
-    // The open fences around `row`, each with the row before it.
     let mut open: Vec<(String, Vec<Tok>)> = Vec::new();
     for (index, token) in tokens.into_iter().enumerate() {
         let token = match token {
@@ -58,8 +57,8 @@ pub(super) fn resolve_fences(tokens: Vec<Tok>) -> Vec<Tok> {
     row
 }
 
-/// Tells whether the bar at `index` divides the content of a fence. A bar
-/// between two fences is a symbol.
+/// A bar divides the content of a fence, but it is a symbol when each token
+/// beside it is a fence.
 fn is_middle(content: &[Tok], index: usize) -> bool {
     matches!(content.get(index), Some(Tok::Bar(_)))
         && (index > 0 && !content.at(index - 1).is_fence()
@@ -70,7 +69,6 @@ pub(super) fn has_middle(content: &[Tok]) -> bool {
     (0..content.len()).any(|index| is_middle(content, index))
 }
 
-/// Adds `close`, which no open fence precedes, to `row`.
 fn close_row(row: &mut Vec<Tok>, close: Tok) {
     let start = row.iter().rposition(Tok::is_fence).map_or(0, |k| k + 1);
     let content = row.split_off(start);

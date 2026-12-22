@@ -28,7 +28,6 @@ fn valid_overlay(body: &str) -> bool {
 
 /// The TeX scanner accepts any single-line angle group. Hide invalid openers
 /// from the scanner. Each replacement keeps the original byte offsets.
-/// Returns `None` when `can_read` returns `false`.
 fn overlay_input<'t>(text: &'t str, can_read: &mut dyn FnMut() -> bool) -> Option<Cow<'t, str>> {
     if !can_read() {
         return None;

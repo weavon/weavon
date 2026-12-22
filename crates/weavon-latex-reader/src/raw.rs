@@ -129,10 +129,10 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
 
 /// Reads the raw TeX block of commands at the start of `text`, the lines of
 /// a paragraph. The commands are separated by spaces and single line ends.
-/// The block ends at the end of a line, or before text on the line of a
-/// command of class `Block` or `BlockOrInline` with no command of class
-/// `Unknown` before it on that line. Returns the number of bytes
-/// that the block uses and its text, without white space at the ends.
+/// The block ends at the end of a line, or before text on a line. A command
+/// of class `Unknown` with text after it on its line is no part of the block.
+/// Returns the number of bytes that the block uses and its text, without
+/// white space at the ends.
 pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
     raw_tex_block_until(text, &mut || true)
 }
@@ -149,8 +149,7 @@ pub fn raw_tex_block_until(
     let mut end = 0;
     let mut kept = 0;
     let mut out = Text::default();
-    // The last end where text can follow the block on its line. A command
-    // that needs the end of its line holds back the commands after it.
+    // The last `end` and `kept` where text can follow the block on its line.
     let mut settled = None;
     let mut needs_line_end = false;
     let mut at_letter = false;
@@ -170,8 +169,8 @@ pub fn raw_tex_block_until(
                 text,
                 kind: RawKind::Definition,
             }) => (len, text, true),
-            // A control symbol such as `\1` is a part of the block when it
-            // follows a command that needs the end of its line.
+            // Pandoc reads a control symbol such as `\1` as a part of the block
+            // only after a command of class `Unknown` on the same line.
             None if needs_line_end && command_name(rest).is_none() => {
                 let Some(symbol) = rest
                     .chars()
@@ -796,8 +795,8 @@ pub fn graphicspath_folders_by_use<'t>(
     folders
 }
 
-/// Reads the commands that make a block, up to the first text that makes
-/// none. The rules were found with Pandoc as a black box.
+/// The rules for the commands that make a block are from black-box runs of
+/// Pandoc.
 fn read_block_commands(parser: &mut Parser) -> R<()> {
     parser.math_mode = Some(false);
     let mut blocks = Vec::new();
@@ -834,8 +833,8 @@ fn read_block_commands(parser: &mut Parser) -> R<()> {
     }
 }
 
-/// Tells whether the command `name` with an argument makes no block when a
-/// space follows it.
+/// Pandoc makes no block of an unknown command with an argument when a space
+/// follows it. The commands in the list are exceptions.
 fn space_ends_block(name: &str) -> bool {
     command_class(name) == CommandClass::Unknown
         && !parse::is_definition(name)

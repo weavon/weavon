@@ -551,7 +551,7 @@ fn markdown_raw_tex_cases_match_the_oracle() {
 
 /// Pandoc drops the text after a block in a table cell or a link. It reads the
 /// block commands at the start of that text, and each takes only its own
-/// arguments. `before` stands before `\graphicspath{{sub/}}`.
+/// arguments.
 #[test]
 fn dropped_text_adds_a_folder_only_after_block_commands_as_in_the_oracle() {
     let long_section = format!("\\section{{{}}} ", "x".repeat(1200));

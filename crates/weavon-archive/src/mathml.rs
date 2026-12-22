@@ -24,9 +24,10 @@ pub fn mathml_str_to_tex(src: &str, limits: &XmlLimits, html_entities: bool) -> 
     mathml_to_tex(&doc.root, limits.max_depth)
 }
 
-/// Converts a `math` element into a TeX string. Returns `None` for an element
-/// without TeX that has a child that Pandoc does not read, such as a
-/// `semantics` element with only an annotation.
+/// Converts a `math` element into a TeX string. Returns `None` where
+/// [`mathml_content_to_tex`] does. It also returns `None` for an empty result
+/// when Pandoc does not read a child, such as a `semantics` element with only
+/// an annotation.
 pub fn mathml_to_tex(math: &XmlElement, max_depth: usize) -> Option<String> {
     mathml_content_to_tex(math, max_depth)
         .filter(|tex| !tex.is_empty() || math.elements().all(is_supported))
@@ -156,16 +157,14 @@ enum Tok {
     Open(String),
     /// Closing delimiter (`)`, `]`, `\}`).
     Close(String),
-    /// The delimiter `|` or `\|`, which its place in the row makes an
-    /// opening, a closing or a dividing delimiter.
+    /// The delimiter `|` or `\|`. Its place in the row makes it an opening or
+    /// a closing delimiter. Only `|` can also divide a fence.
     Bar(&'static str),
-    /// A fence with its content.
     Fence(String),
     /// The script of the delimiter before it, with its `^` or `_`.
     Script(String),
     /// Function (`\sin`, `\cos`, `\lim`).
     Func(String),
-    /// Text of an `mtext` element.
     Text(String),
     /// Explicit MathML spacing.
     Space(String),
@@ -198,8 +197,8 @@ impl Tok {
         }
     }
 
-    /// Tells whether the token has a place in its row. The MathML
-    /// specification ignores space-like elements for the form of an operator.
+    /// The MathML specification ignores space-like elements for the form of an
+    /// operator.
     fn has_place(&self) -> bool {
         !matches!(
             self,
@@ -211,7 +210,8 @@ impl Tok {
         matches!(self, Self::Open(_) | Self::Close(_) | Self::Fence(_))
     }
 
-    /// Makes a symbol of a delimiter and of a fence, for an outer row.
+    /// Pandoc reads the delimiter of a nested element as a symbol of the outer
+    /// row.
     fn into_symbol(self) -> Self {
         match self {
             Self::Open(tex) | Self::Close(tex) | Self::Fence(tex) => Self::Raw(tex),
@@ -227,7 +227,7 @@ impl Tok {
 
 struct MmlCtx {
     max_depth: usize,
-    /// The content is in a script, where a fence does not stretch.
+    /// Pandoc does not stretch a fence in a script.
     in_script: bool,
     unsupported: bool,
 }
@@ -275,7 +275,6 @@ impl MmlCtx {
         }
     }
 
-    /// Reads an element whose delimiter makes no fence in the row of `out`.
     fn parse_symbol(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let tokens = self.parse_single(el, depth);
         out.extend(tokens.into_iter().map(Tok::into_symbol));
@@ -670,7 +669,8 @@ impl MmlCtx {
         }
         let mut out = Vec::new();
         self.parse_node(el, depth, &mut out);
-        // A delimiter with a script is a row of its own here.
+        // No row resolves the tokens of a single element, so a delimiter takes
+        // its script here.
         match out.as_slice() {
             [Tok::Open(_), Tok::Script(_)] => self.resolve_fences(out),
             [_, Tok::Script(_)] => vec![Tok::Compound(render_tokens(&out))],
@@ -801,7 +801,6 @@ fn render_ungrouped(tokens: &[Tok]) -> String {
 
 fn render_script_base(base: &[Tok]) -> String {
     match base {
-        // The operator keeps the space before it.
         [Tok::Bin(base) | Tok::Rel(base)] => format!(" {base}"),
         [base] if !matches!(base, Tok::Compound(_)) => base.text().to_owned(),
         tokens => format!("{{{}}}", render_content(tokens)),
