@@ -55,8 +55,24 @@ const OWNERS: &[(&str, &str)] = &[
         "the network client of the native host",
     ),
     (
+        "weavon-core/src/context/open_folder.rs",
+        "the open root folder of the native host",
+    ),
+    (
         "weavon-core/src/context/pack_store.rs",
         "the pack store of the native host",
+    ),
+    (
+        "weavon-core/src/context/policy.rs",
+        "the access policy of the native host",
+    ),
+    (
+        "weavon-core/src/context/policy/pinned_root.rs",
+        "the root folders of the access policy",
+    ),
+    (
+        "weavon-core/src/context/policy/real_files.rs",
+        "the file access of the access policy",
     ),
     (
         "weavon-core/src/context/scoped.rs",
