@@ -458,7 +458,7 @@
     },
     {
       "path": "bindings/python/weavon/_ffi.py",
-      "text": "if compat in (\"pandoc\", \"pandoc-3.14\", \"pandoc-3.13\"):",
+      "text": "_OLD_PANDOC_ALIAS = \"pandoc-3.13\"",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },

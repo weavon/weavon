@@ -93,6 +93,9 @@ class CompatMode(enum.IntEnum):
     """Backward-compatible alias for ``PANDOC_3_14``."""
 
 
+_OLD_PANDOC_ALIAS = "pandoc-3.13"
+
+
 def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatMode:
     if compat is None:
         return CompatMode(mode)
@@ -102,7 +105,7 @@ def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatM
         raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.14).", 1)
     if compat == "native":
         return CompatMode.NATIVE
-    if compat in ("pandoc", "pandoc-3.14", "pandoc-3.13"):
+    if compat in ("pandoc", "pandoc-3.14", _OLD_PANDOC_ALIAS):
         return CompatMode.PANDOC_3_14
     raise WeavonInvalidArgError('compat must be "native", "pandoc", or "pandoc-3.14".', 1)
 
