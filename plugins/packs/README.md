@@ -14,6 +14,8 @@ This folder is a Cargo workspace for the plugin modules of ADR 0013 ([`docs/adr/
 | `legacy-office/` | The legacy-office plugin, its `plugin.json` descriptor, and its tests |
 | `apiref/` | The apiref plugin, its `plugin.json` descriptor, and its tests |
 | `xliff/` | The xliff plugin, its `plugin.json` descriptor, and its tests |
+| `regional/` | The regional plugin, its `plugin.json` descriptor, and its tests |
+| `study/` | The study plugin, its `plugin.json` descriptor, and its tests |
 | `deny.toml` | The licence policy of the plugin dependencies |
 
 ## Build and test
@@ -29,12 +31,14 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-legacy-office
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-apiref
 cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-xliff
+cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-regional
+cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-study
 cargo test --manifest-path plugins/packs/Cargo.toml
 ```
 
 The `plugin-packs` job of CI runs `python3 -B scripts/gate.py --profile plugin-packs`. It checks the format, builds each module for `wasm32-unknown-unknown`, and runs clippy on the host and on `wasm32-unknown-unknown`, rustdoc, and the tests. The `cargo-deny` check of the gate also reads `deny.toml` of this folder.
 
-The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, `xml.wasm`, `legacy_office.wasm`, `apiref.wasm`, and `xliff.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
+The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, `xml.wasm`, `legacy_office.wasm`, `apiref.wasm`, `xliff.wasm`, `regional.wasm`, and `study.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
 
 ## Install a plugin
 
@@ -183,3 +187,11 @@ The plugin reads the definitions of interfaces (OpenAPI, AsyncAPI, GraphQL, and 
 ## The xliff plugin
 
 The plugin reads translation files (XLIFF, gettext PO and POT, and TMX) as tables of segments. [`xliff/README.md`](xliff/README.md) gives its formats, caps, and fuel.
+
+## The regional plugin
+
+The plugin reads the documents of Hangul word processor (HWP), OFD (GB/T 33190), and Ichitaro (JTD). [`regional/README.md`](regional/README.md) gives its formats, caps, and fuel.
+
+## The study plugin
+
+The plugin reads Anki packages as tables of notes, and quiz files as questions with an answer sheet and an answer key. [`study/README.md`](study/README.md) gives its formats, caps, and fuel.
