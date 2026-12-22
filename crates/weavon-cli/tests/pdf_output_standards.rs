@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use weavon::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Object, parse_object};
+use weavon_cos::{
+    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, Object, parse_object,
+};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
 
 const DOCUMENT: &str = "---\ntitle: Contract\nlang: en\n---\n\n\
@@ -68,7 +70,8 @@ fn each_project_template_builds_a_pdf_that_passes_each_check() {
     }
 }
 
-fn with_text_field(pdf: &[u8]) -> Vec<u8> {
+/// Adds a tagged text field with the name `name` and the extra `entries`.
+fn with_text_field(pdf: &[u8], entries: &str) -> Vec<u8> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
     let mut edit = IncrementalWriter::new(&doc).unwrap();
@@ -93,7 +96,7 @@ fn with_text_field(pdf: &[u8]) -> Vec<u8> {
     let (page_num, top_num) = (page_ref.num, top_ref.num);
     let field = edit.add_object(object(format!(
         "<</Type /Annot /Subtype /Widget /FT /Tx /T (name) /TU (Name) /Rect [72 20 272 40] \
-         /F 4 /P {page_num} 0 R /StructParent {key}>>"
+         /F 4 /P {page_num} 0 R /StructParent {key} {entries}>>"
     )));
     let element = edit.add_object(object(format!(
         "<</Type /StructElem /S /Form /P {top_num} 0 R \
@@ -138,7 +141,7 @@ fn each_command_that_writes_a_pdf_keeps_both_standards() {
     std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
     work.ok(".", &["doc.md", "-o", "a.pdf"]);
     work.ok(".", &["doc.md", "-V", "title=Annex", "-o", "b.pdf"]);
-    let form = with_text_field(&std::fs::read(work.0.join("a.pdf")).unwrap());
+    let form = with_text_field(&std::fs::read(work.0.join("a.pdf")).unwrap(), "");
     std::fs::write(work.0.join("form.pdf"), form).unwrap();
     work.ok(".", &["pdf", "merge", "a.pdf", "b.pdf", "-o", "two.pdf"]);
 
@@ -184,6 +187,49 @@ fn each_command_that_writes_a_pdf_keeps_both_standards() {
         let out = format!("out-{index}.pdf");
         work.ok(".", &[command, &["-o", &out][..]].concat());
         check(&work.0.join(out), ComplianceStandard::All);
+    }
+}
+
+/// The decoded data of each stream and the file itself.
+fn searchable(pdf: Vec<u8>) -> Vec<Vec<u8>> {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut parts: Vec<Vec<u8>> = (1..doc.size())
+        .filter_map(|num| match doc.get_object(ObjRef::new(num, 0)) {
+            Ok(Indirect::Stream(stream)) => doc.decode_stream(&stream).ok(),
+            _ => None,
+        })
+        .collect();
+    parts.push(source.0);
+    parts
+}
+
+#[test]
+fn a_flattened_password_field_shows_asterisks_in_an_embedded_font() {
+    let work = Work::new("password");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let form = with_text_field(&std::fs::read(work.0.join("a.pdf")).unwrap(), "/Ff 8192");
+    std::fs::write(work.0.join("form.pdf"), form).unwrap();
+
+    for (out, password) in [("plain.pdf", "Q7z"), ("star.pdf", "Q*7z")] {
+        let value = format!("name={password}");
+        let fill = ["pdf", "fill", "form.pdf", "--set", &value, "--flatten"];
+        work.ok(".", &[&fill[..], &["-o", out]].concat());
+        let path = work.0.join(out);
+        check(&path, ComplianceStandard::All);
+        let pdf = std::fs::read(path).unwrap();
+        let shown = extract_pdf_audit_surface(&pdf).unwrap().page_texts;
+        assert!(
+            shown[0].1.contains(&"*".repeat(password.len())),
+            "{shown:?}"
+        );
+        for part in searchable(pdf) {
+            let part = String::from_utf8_lossy(&part);
+            for code in ["<0051>", "<0037>", "<007A>"] {
+                assert!(!part.contains(code), "{out} {part}");
+            }
+        }
     }
 }
 
