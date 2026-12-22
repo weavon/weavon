@@ -13,6 +13,8 @@ use weavon_pdf::{EmbeddedPdfOptions, read_pdf, write_embedded_pdf};
 
 #[path = "font_fallback/css.rs"]
 mod css;
+#[path = "font_fallback/word.rs"]
+mod word;
 
 // ---------------------------------------------------------------------------
 // Minimal synthetic TrueType font builder (ASCII-only mainfont & vector test fonts)

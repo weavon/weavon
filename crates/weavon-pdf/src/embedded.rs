@@ -36,7 +36,9 @@ use weavon_typeset::font::{self, Font, FontFile, Fonts, Role};
 use weavon_typeset::layout::{self, DocInfo};
 use weavon_typeset::page_size::{parse_length, parse_margin};
 use weavon_typeset::source::{self, SourceLayout, use_source};
-use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary, render_scene_sections};
+use weavon_typeset::{
+    SceneText, css, html, hyphen, inline_html, latex_boundary, render_scene_sections,
+};
 
 pub use fragment::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
@@ -555,7 +557,13 @@ fn render(
         String::new()
     };
     scene_pages::add_text(scene.as_deref(), &mut doc_text, &mut css_families);
+    if settings.source.page.is_some()
+        && let Some(word) = context.scene.as_deref()
+    {
+        doc_text.push_str(&SceneText::of(word).text);
+    }
     let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
+    settings.source.fit_labels(&fonts);
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
     let image_limit = ImageLimit::new(image_mib, context.limits.max_output_size);

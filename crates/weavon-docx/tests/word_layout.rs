@@ -314,16 +314,16 @@ fn text_in_a_symbol_font_reads_as_the_symbols_that_word_shows() -> TestResult {
 }
 
 #[test]
-fn a_symbol_font_bullet_gives_a_label_that_the_pdf_font_has() -> TestResult {
+fn a_symbol_font_bullet_gives_the_label_that_word_shows() -> TestResult {
     let bullets = [
         ("Wingdings", "\u{F0A7}", "▪", false),
-        ("Wingdings", "\u{F0D8}", "►", false),
-        ("Wingdings", "\u{F076}", "♦", false),
-        ("Wingdings", "\u{F075}", "♦", false),
-        ("Wingdings 2", "\u{F097}", "●", false),
+        ("Wingdings", "\u{F0D8}", "➢", false),
+        ("Wingdings", "\u{F076}", "❖", false),
+        ("Wingdings", "\u{F075}", "◆", false),
+        ("Wingdings 2", "\u{F097}", "⚫", false),
         ("Wingdings", "\u{F06E}", "■", false),
         ("Wingdings", "\u{F0A8}", "☐", true),
-        ("Wingdings 3", "\u{F07D}", "►", false),
+        ("Wingdings 3", "\u{F07D}", "▸", false),
         ("Symbol", "\u{F0B7}", "•", false),
         ("Courier New", "o", "o", false),
         ("Tahoma", "\u{F0B7}", "•", false),

@@ -15,7 +15,7 @@ use weavon_scene::{
 use weavon_core::{Context, Diagnostic};
 
 use super::css::MarginBoxRule;
-use super::font::Rgb;
+use super::font::{Fonts, Rgb};
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
 
@@ -354,6 +354,21 @@ impl SourceLayout {
         }
     }
 
+    /// Gives each label symbol with no outline in `fonts` the nearest symbol
+    /// of the text font.
+    pub fn fit_labels(&mut self, fonts: &Fonts) {
+        for label in self.entries.values_mut().filter_map(|e| e.label.as_mut()) {
+            let shown = |c| {
+                if fonts.has_outline(c) {
+                    c
+                } else {
+                    near_symbol(c)
+                }
+            };
+            label.text = label.text.chars().map(shown).collect();
+        }
+    }
+
     pub(crate) fn block(&self, block: &Block) -> Option<&BlockFormat> {
         match &self.entries.get(&key(block))?.source {
             Source::Block(format) => Some(format),
@@ -528,6 +543,17 @@ fn list_label(scene: &SceneDoc, para: &Paragraph) -> Option<Label> {
         text: mark.text.to_string(),
         suffix: level.suffix,
     })
+}
+
+fn near_symbol(c: char) -> char {
+    match c {
+        '➢' | '➣' | '▸' | '‣' => '►',
+        '❖' | '◆' | '⬥' | '⬧' | '⟡' => '♦',
+        '⚫' => '●',
+        '⚪' | '◉' | '◎' => '○',
+        '⇒' => '→',
+        _ => c,
+    }
 }
 
 fn key(block: &Block) -> usize {
