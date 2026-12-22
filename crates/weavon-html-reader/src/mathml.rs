@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use weavon_archive::mathml::mathml_content_to_tex;
+use weavon_archive::mathml::{action_child, mathml_content_to_tex};
 use weavon_archive::xml::{QName, XmlElement, XmlNode};
 use weavon_ast::Text;
 use weavon_core::shared::text_from;
@@ -122,7 +122,8 @@ fn is_supported(element: &XmlElement) -> bool {
             children().count() == 2 && children().all(is_supported)
         }
         "msubsup" | "munderover" => children().count() == 3 && children().all(is_supported),
-        "semantics" | "maction" => children().next().is_some_and(is_supported),
+        "semantics" => children().next().is_some_and(is_supported),
+        "maction" => action_child(element).is_some_and(is_supported),
         "mmultiscripts" => children().all(|child| {
             matches!(child.name.local.as_str(), "none" | "mprescripts") || is_supported(child)
         }),
