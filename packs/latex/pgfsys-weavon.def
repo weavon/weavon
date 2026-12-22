@@ -59,16 +59,14 @@
   \edef\weavon@dash{#1}%
   \ifx\weavon@dash\weavon@empty\else
     \edef\weavon@dash{%
-      \expandafter\weavon@dashes\weavon@dash,\weavon@end,\weavon@end,;}%
+      \expandafter\weavon@dashes\weavon@dash,\weavon@end,}%
   \fi
   \pgfsysprotocol@literal{\weavon@dash\weavon@sp{#2}d\space}}
 \def\weavon@empty{}
-% An odd list uses its last length two times.
-\def\weavon@dashes#1,#2,#3;{%
+\def\weavon@dashes#1,{%
   \ifx\weavon@end#1\else
     \weavon@sp{#1}%
-    \ifx\weavon@end#2\weavon@sp{#1}\else\weavon@sp{#2}\fi
-    \weavon@dashes#3\weavon@end,;%
+    \expandafter\weavon@dashes
   \fi}
 
 \def\pgfsys@color@gray@stroke#1{\pgfsysprotocol@literal{#1 G\space}}

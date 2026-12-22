@@ -410,12 +410,13 @@ impl Engine<'_> {
             ("j", &[2.0]) => state.join = LineJoin::Bevel,
             ("M", &[limit]) => state.miter_limit = limit.clamp(1.0, 1e6) as f32,
             ("d", [lengths @ .., phase]) => {
-                if lengths.len() % 2 == 1 {
-                    return Ok(false);
-                }
                 let is_dashed = lengths.iter().any(|length| *length >= 1.0);
                 let used = if is_dashed { lengths } else { &[] };
-                self.add_output(size_of_val(used))?;
+                // As in PDF, the lengths of an odd list change from a dash to a
+                // space each time that the list starts again.
+                let turns = 1 + used.len() % 2;
+                self.add_output(turns * size_of_val(used))?;
+                let used = used.repeat(turns);
                 state.dash = Dash {
                     lengths: used.iter().map(|value| length(value.max(0.0))).collect(),
                     phase: length(*phase),

@@ -254,7 +254,7 @@ fn a_line_has_its_width_its_ends_its_corners_and_its_dashes() -> Tested<()> {
         (r"\pgfsys@setdash{3pt}{0pt}", dashed(dash(&[3.0, 3.0], 0.0))),
         (
             r"\def\list{1pt, 2pt,3pt}\pgfsys@setdash{\list}{0pt}",
-            dashed(dash(&[1.0, 2.0, 3.0, 3.0], 0.0)),
+            dashed(dash(&[1.0, 2.0, 3.0, 1.0, 2.0, 3.0], 0.0)),
         ),
         (r"\pgfsys@setdash{3pt}{0pt}\pgfsys@setdash{}{0pt}", line()),
         (r"\pgfsys@setdash{0pt,0pt}{0pt}", line()),
@@ -540,7 +540,7 @@ fn an_incorrect_special_is_a_problem_and_draws_nothing() -> Tested<()> {
         ("weavon:pgf:h", "h"),
         ("weavon:pgf:1 m 2", "m"),
         ("weavon:pgf:3 J", "J"),
-        ("weavon:pgf:1 2 d", "d"),
+        ("weavon:pgf:d", "d"),
         ("weavon:pgf:1 2 rg", "rg"),
         ("weavon:pgf:1 0 0 1 1 cm", "cm"),
         ("weavon:pgf:1e300 0 0 1e300 1 1 1e99 cm", "cm"),
