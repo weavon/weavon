@@ -550,6 +550,43 @@ mod tests {
     }
 
     #[test]
+    fn native_describes_an_image_with_its_title_when_it_has_no_description() -> Result<()> {
+        use weavon_core::{CompatMode, shared::stringify};
+
+        let frame = |text: &str| {
+            format!(
+                r#"<text:p><draw:frame xmlns:svg="{}"><draw:image xlink:href="chart.png"/>{text}</draw:frame></text:p>"#,
+                crate::ns::SVG,
+            )
+        };
+        let body = [
+            frame("<svg:title>Sales chart</svg:title>"),
+            frame("<svg:title>Sales chart</svg:title><svg:desc> </svg:desc>"),
+            frame("<svg:title/>"),
+        ]
+        .concat();
+        for (mode, expected) in [
+            (CompatMode::Native, ["Sales chart", "Sales chart", ""]),
+            (CompatMode::Pandoc3_14, ["", "", ""]),
+        ] {
+            let doc = flat("", &body, &mut Context::pure().with_compat(mode))?;
+            let alts: Vec<_> = doc
+                .blocks
+                .iter()
+                .map(|block| match block {
+                    Block::Para(inlines) => match inlines.as_slice() {
+                        [Inline::Image(image)] => stringify(&image.1),
+                        other => panic!("expected an image, found {other:?}"),
+                    },
+                    other => panic!("expected a paragraph, found {other:?}"),
+                })
+                .collect();
+            assert_eq!(alts, expected, "{mode:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn native_keeps_linked_drawing_images() -> Result<()> {
         use weavon_core::{CompatMode, shared::stringify};
         let frame = r#"<draw:frame><draw:image draw:mime-type="image/gif"><office:binary-data>R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7</office:binary-data></draw:image></draw:frame>"#;

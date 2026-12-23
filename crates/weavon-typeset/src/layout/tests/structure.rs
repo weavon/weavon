@@ -2,11 +2,32 @@
 
 use crate::display::{DrawOp, TEST_CANVAS};
 use crate::font::Fonts;
-use crate::graphics::NoGraphics;
+use crate::graphics::{Graphic, Graphics};
 use crate::layout::{self, DocInfo, NotePlacement, Rendered, Settings};
 use crate::tags::{DOCUMENT, Kid};
-use weavon_ast::{Attr, Block, Inline, Pandoc};
+use weavon_ast::{Attr, Block, Caption, Inline, Pandoc, Target};
 use weavon_core::Context;
+
+/// Gives a square image for each address.
+struct SquareImages;
+
+impl Graphics for SquareImages {
+    fn image(&mut self, _: &mut Context, _: &str, _: &str) -> crate::PdfResult<Option<Graphic>> {
+        Ok(Some(Graphic {
+            index: 0,
+            natural: (10.0, 10.0),
+            baseline: None,
+        }))
+    }
+
+    fn data_uri(&mut self, _: &mut Context, _: &str) -> Option<String> {
+        None
+    }
+
+    fn fragment(&mut self, _: &mut Context, _: &str) -> Result<Graphic, String> {
+        Err("no engine".to_owned())
+    }
+}
 
 fn words(text: &str) -> Vec<Inline> {
     vec![Inline::Str(text.into())]
@@ -30,7 +51,7 @@ fn structure(blocks: Vec<Block>) -> Rendered {
         },
         Fonts::core().unwrap(),
         TEST_CANVAS,
-        &mut NoGraphics,
+        &mut SquareImages,
         &mut Context::pure(),
     )
     .unwrap()
@@ -100,4 +121,69 @@ fn a_heading_in_a_note_counts_at_the_place_of_the_note() {
         header(3, words("Three")),
     ];
     assert_eq!(headings(blocks), ["H1", "H2", "H2", "H3"]);
+}
+
+fn image(attributes: &[(&str, &str)], alt: &str, title: &str) -> Inline {
+    let attributes = attributes.iter().map(|&(k, v)| (k.into(), v.into()));
+    let alt = if alt.is_empty() {
+        Vec::new()
+    } else {
+        words(alt)
+    };
+    Inline::image(
+        Attr::new("", vec![], attributes.collect()),
+        alt,
+        Target::new("a.png", title),
+    )
+}
+
+fn figure(caption: Vec<Block>, blocks: Vec<Block>) -> Block {
+    let caption = Caption {
+        short: None,
+        long: caption,
+    };
+    Block::figure(Attr::default(), caption, blocks)
+}
+
+/// Returns the alternate text of each `/Figure` element.
+fn figure_texts(blocks: Vec<Block>) -> Vec<Option<String>> {
+    let elems = structure(blocks).tree.elems.into_iter();
+    elems
+        .filter(|elem| elem.tag == "Figure")
+        .map(|elem| elem.alt)
+        .collect()
+}
+
+#[test]
+fn an_image_takes_the_nearest_text_that_describes_it() {
+    let caption = || vec![Block::Plain(words("Caption")), Block::Para(words("more"))];
+    let cases = [
+        (image(&[("alt", "Attribute")], "Text", "Title"), "Text"),
+        (image(&[("alt", "Attribute")], "", "Title"), "Attribute"),
+        (image(&[("alt", " ")], "", "fig:Title"), "Title"),
+        (image(&[], "", ""), "Caption more"),
+    ];
+    for (image, text) in cases {
+        let alone = Block::Plain(vec![image.clone()]);
+        let mut in_text = words("See");
+        in_text.extend([Inline::Space, image]);
+        let blocks = vec![figure(caption(), vec![alone, Block::Para(in_text)])];
+        assert_eq!(
+            figure_texts(blocks),
+            [Some(text.to_owned()), Some(text.to_owned())]
+        );
+    }
+}
+
+#[test]
+fn a_caption_describes_only_the_images_of_its_figure() {
+    let bare = || Block::Para(vec![image(&[], "", "")]);
+    let inner = figure(vec![Block::Plain(words("Inner"))], vec![bare()]);
+    let outer = figure(vec![Block::Plain(words("Outer"))], vec![inner, bare()]);
+    let blocks = vec![outer, bare(), figure(Vec::new(), vec![bare()])];
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        figure_texts(blocks),
+        [text("Inner"), text("Outer"), None, None]
+    );
 }

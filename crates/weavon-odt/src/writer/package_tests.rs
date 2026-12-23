@@ -265,6 +265,48 @@ fn data_uri_images_use_intrinsic_size_without_description() -> Result<()> {
 }
 
 #[test]
+fn native_images_keep_their_alternate_text() -> Result<()> {
+    use weavon_core::CompatMode;
+
+    let image = |alt: Vec<Inline>| {
+        Block::Para(vec![Inline::image(
+            Attr::default(),
+            alt,
+            Target::new("data:image/gif;base64,R0lGODlhAQABAA==", ""),
+        )])
+    };
+    let alt = vec![
+        Inline::Str("Costs".into()),
+        Inline::Space,
+        Inline::Emph(vec![Inline::Str("<&>".into())]),
+    ];
+    let doc = Pandoc {
+        blocks: vec![image(alt), image(Vec::new())],
+        ..Pandoc::default()
+    };
+    let options = WriterOptions::default();
+    for (mode, descriptions) in [
+        (
+            CompatMode::Native,
+            &["</draw:image><svg:desc>Costs &lt;&amp;&gt;</svg:desc></draw:frame>"][..],
+        ),
+        (CompatMode::Pandoc3_14, &[]),
+    ] {
+        let mut context = Context::pure().with_compat(mode);
+        let fodt = write_fodt(&doc, &options, &mut context)?;
+        assert_eq!(fodt.matches("<svg:desc").count(), descriptions.len());
+        for description in descriptions {
+            assert!(fodt.contains(description), "{fodt}");
+        }
+        let odt = write_odt(&doc, &options, &mut context)?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let content = xml_part(&mut zip, "content.xml")?;
+        assert_eq!(content.matches("<svg:desc").count(), descriptions.len());
+    }
+    Ok(())
+}
+
+#[test]
 fn pdf_data_uri_has_a_pdf_entry() -> Result<()> {
     let doc = Pandoc {
         blocks: vec![Block::Para(vec![Inline::image(
