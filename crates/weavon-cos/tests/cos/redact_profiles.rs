@@ -2,7 +2,9 @@ use weavon_cos::{RedactOptions, RedactStats};
 
 use crate::common::contains;
 use crate::redact::{redacted, report, text_target};
-use crate::redact_channels::{TERM, boxed, codestream, remaining, with_jpeg_2000};
+use crate::redact_channels::{
+    TERM, boxed, codestream, remaining, shown_texts, with_jpeg_2000, with_stream,
+};
 
 const GRAY: &[u8] = b"\x01\0\0\0\0\0\x11";
 const SRGB: &[u8] = b"\x01\0\0\0\0\0\x10";
@@ -250,4 +252,54 @@ fn a_term_in_a_box_that_nothing_can_replace_stays_and_is_counted() {
     let (out, stats) = without_term(&swallowed, true);
     assert_eq!(stats.unchecked, 1, "a profile that holds the samples");
     assert!(contains(&out, &swallowed));
+}
+
+#[test]
+fn each_name_of_a_color_profile_is_one_text_of_the_file() {
+    let names = [
+        "Copyright",
+        "mail alice@secret.example",
+        "sRGB\0",
+        "Copyright",
+    ];
+    let wide = names.map(|name| {
+        let units = name.encode_utf16().flat_map(u16::to_be_bytes);
+        units.collect::<Vec<u8>>()
+    });
+    let mut records = Vec::new();
+    let mut start = 16 + 12 * names.len();
+    for name in &wide {
+        records.extend([b"enUS", &number(name.len())[..], &number(start)].concat());
+        start += name.len();
+    }
+    let tag = [
+        &b"mluc\0\0\0\0"[..],
+        &number(names.len()),
+        &number(12),
+        &records,
+        &wide.concat(),
+    ]
+    .concat();
+    let mut data = profile(b"RGB ", "ASCII name");
+    let end = data.len();
+    data.extend(&tag);
+    // The two last tags name the same data.
+    for index in [2, 3] {
+        let entry = [&b"dmdd"[..], &number(end), &number(tag.len())].concat();
+        data[132 + 12 * index..][..12].copy_from_slice(&entry);
+    }
+    let color = boxed(b"colr", &colr(2, &data));
+    for file in [
+        with_jpeg_2000(&image(&boxed(b"jp2h", &header(3, &color)))),
+        with_stream("/Own 9 0 R", "/N 3", &data),
+    ] {
+        let texts = shown_texts(&file);
+        let count = |name: &str| texts.iter().filter(|text| *text == name).count();
+        assert_eq!(
+            names.map(|name| count(name.trim_end_matches('\0'))),
+            [2, 1, 1, 2]
+        );
+        let mails = texts.iter().filter(|text| text.contains("alice@"));
+        assert_eq!(mails.count(), 1, "{texts:?}");
+    }
 }

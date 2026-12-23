@@ -10,19 +10,19 @@ use crate::object::{Dict, Object};
 use crate::stream::Codec;
 
 pub(crate) struct Reader<'d> {
-    data: &'d [u8],
-    at: usize,
+    pub(super) data: &'d [u8],
+    pub(super) at: usize,
 }
 
 impl<'d> Reader<'d> {
-    fn take(&mut self, len: usize) -> Option<&'d [u8]> {
+    pub(super) fn take(&mut self, len: usize) -> Option<&'d [u8]> {
         let end = self.at.checked_add(len)?;
         let taken = self.data.get(self.at..end)?;
         self.at = end;
         Some(taken)
     }
 
-    fn number(&mut self, len: usize) -> Option<usize> {
+    pub(super) fn number(&mut self, len: usize) -> Option<usize> {
         let bytes = self.take(len)?.iter();
         let number = bytes.fold(0u64, |sum, &byte| sum << 8 | u64::from(byte));
         usize::try_from(number).ok()
@@ -46,7 +46,19 @@ pub(crate) fn format(codec: &Codec) -> Option<Format> {
 struct Part {
     place: Range<usize>,
     text: Range<usize>,
-    replacement: Option<Vec<u8>>,
+    change: Change,
+}
+
+enum Change {
+    /// The image needs the part, and no other part can replace it.
+    None,
+    Metadata(Vec<u8>),
+    /// The image needs a color, so only a match replaces it. The box around the color has its
+    /// length at `box_len`.
+    Color {
+        new: Vec<u8>,
+        box_len: Range<usize>,
+    },
 }
 
 impl Format {
@@ -57,23 +69,39 @@ impl Format {
         }
     }
 
+    /// Returns the image without each part that `holds` finds. `strips_metadata` also removes
+    /// each other part that the image does not need.
     pub(crate) fn without(
         self,
         data: &[u8],
-        is_removed: &dyn Fn(&[u8]) -> bool,
+        strips_metadata: bool,
+        holds: &dyn Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(data.len());
         let mut at = 0;
+        let mut shorter = None;
         for part in self.parts(data)? {
-            if let Some(replacement) = part.replacement
-                && is_removed(data.get(part.text)?)
-            {
-                out.extend_from_slice(data.get(at..part.place.start)?);
-                out.extend(replacement);
-                at = part.place.end;
+            let is_metadata = matches!(part.change, Change::Metadata(_));
+            if !(is_metadata && strips_metadata || holds(data.get(part.text)?)) {
+                continue;
             }
+            let new = match part.change {
+                Change::None => continue,
+                Change::Metadata(new) => new,
+                Change::Color { new, box_len } => {
+                    let (_, cut) = shorter.get_or_insert((box_len, 0));
+                    *cut += part.place.len().checked_sub(new.len())?;
+                    new
+                }
+            };
+            out.extend_from_slice(data.get(at..part.place.start)?);
+            out.extend(new);
+            at = part.place.end;
         }
         out.extend_from_slice(data.get(at..)?);
+        if let Some((place, cut)) = shorter {
+            jpx::shorten(out.get_mut(place)?, cut)?;
+        }
         Some(out)
     }
 

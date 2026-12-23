@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+use super::icc;
 use super::markup::{DIVIDER, shown};
 use super::pattern::Encoding;
 use crate::text;
@@ -23,7 +24,12 @@ pub(super) fn read(data: &[u8]) -> Plain {
     let whole = whole(data);
     let mut texts = whole.as_deref().map(with_markup).unwrap_or_default();
     let is_utf8 = matches!(whole, Some(Cow::Borrowed(_)));
-    if !is_utf8 {
+    if whole.is_none()
+        && let Some((names, rest)) = icc::split_names(data)
+    {
+        texts.extend(names.iter().flat_map(|name| with_markup(name)));
+        texts.extend(runs(&rest, None));
+    } else if !is_utf8 {
         let encoding = Encoding::of_xml(data);
         let first_divider = match encoding {
             Encoding::Utf8 => '\u{80}',
@@ -93,6 +99,10 @@ fn whole(data: &[u8]) -> Option<Cow<'_, str>> {
     };
     let is_text = |c: char| !is_control(c) && c != char::REPLACEMENT_CHARACTER;
     text.chars().all(is_text).then_some(text)
+}
+
+pub(super) fn is_text_of_run(c: char) -> bool {
+    !is_control(c) && c < AFTER_CYRILLIC
 }
 
 fn is_control(c: char) -> bool {

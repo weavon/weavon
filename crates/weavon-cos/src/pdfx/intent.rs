@@ -11,7 +11,7 @@ pub(super) const WRONG_CHANNEL_COUNT: &str =
 const HEADER_LEN: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Process {
+pub(crate) enum Process {
     Gray,
     Rgb,
     Cmyk,
@@ -46,13 +46,13 @@ impl Process {
 
 /// ICC.1, clause 7.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct IccHeader {
+pub(crate) struct IccHeader {
     pub(super) class: [u8; 4],
     space: [u8; 4],
 }
 
 impl IccHeader {
-    pub(super) fn parse(profile: &[u8]) -> Option<IccHeader> {
+    pub(crate) fn parse(profile: &[u8]) -> Option<IccHeader> {
         let header = profile.get(..HEADER_LEN)?;
         let field = |at: usize| header.get(at..at + 4)?.try_into().ok();
         (field(36)? == *b"acsp").then_some(IccHeader {
@@ -61,7 +61,7 @@ impl IccHeader {
         })
     }
 
-    pub(super) fn process(self) -> Option<Process> {
+    pub(crate) fn process(self) -> Option<Process> {
         Some(match &self.space {
             b"GRAY" => Process::Gray,
             b"RGB " => Process::Rgb,
