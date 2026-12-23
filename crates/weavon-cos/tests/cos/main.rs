@@ -27,6 +27,7 @@ mod pdfx;
 mod poppler;
 mod random_access;
 mod redact;
+mod redact_channels;
 mod redact_hidden;
 mod redact_limits;
 mod redact_region;
