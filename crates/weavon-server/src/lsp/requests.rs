@@ -28,14 +28,7 @@ impl Lsp<'_> {
             let encodings = ["capabilities", "general", "positionEncodings"];
             self.utf8 = value_at(call.params, &encodings)
                 .is_some_and(|list| list.items().any(|e| e.as_str() == Some("utf-8")));
-            let mut add = |path: Option<PathBuf>| {
-                if let Some(shown) = path
-                    && let Ok(canonical) = std::fs::canonicalize(&shown)
-                    && canonical.is_dir()
-                {
-                    self.roots.push(Root { canonical, shown });
-                }
-            };
+            let mut add = |path: Option<PathBuf>| self.roots.extend(path.and_then(Root::new));
             for folder in call
                 .param("workspaceFolders")
                 .iter()
