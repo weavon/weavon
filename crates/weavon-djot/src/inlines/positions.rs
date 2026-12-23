@@ -20,6 +20,12 @@ pub(crate) const fn position_key(exact: bool) -> &'static str {
     if exact { EXACT_KEY } else { "data-pos" }
 }
 
+/// A document cannot contain the exact key, because an attribute name cannot
+/// contain a NUL character.
+pub(crate) const fn wrapper_key(exact: bool) -> &'static str {
+    if exact { "\0wrapper" } else { "wrapper" }
+}
+
 pub(crate) fn is_position(key: &str) -> bool {
     key == "data-pos" || key == EXACT_KEY
 }

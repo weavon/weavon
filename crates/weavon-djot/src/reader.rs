@@ -517,7 +517,7 @@ impl<'s> State<'_, 's> {
             }
             let mut children = self.blocks(&quotes, depth + 1 + chain.len())?;
             for attr in chain.into_iter().rev() {
-                children = vec![attrs::block(attr, Block::BlockQuote(children))];
+                children = vec![attrs::block(attr, Block::BlockQuote(children), self.exact)];
             }
             Block::BlockQuote(children)
         } else if let Some(marker) = list_marker(line.text) {
@@ -555,7 +555,7 @@ impl<'s> State<'_, 's> {
             end(last_line)
         };
         self.set_pos(&mut attr, (line.number, line.column), positioned_end);
-        let block = attrs::block(attr, block);
+        let block = attrs::block(attr, block, self.exact);
         Ok((
             Positioned {
                 block,
@@ -753,14 +753,15 @@ fn make_plain(blocks: &mut [Block]) {
 }
 
 fn unposition(node: &Inline) -> &Inline {
-    if let Inline::Span(b) = node
-        && b.0.get("wrapper") == Some("1")
-        && b.0
-            .attributes
-            .iter()
-            .any(|(key, _)| inlines::is_position(key))
-        && let [inner] = b.1.as_slice()
-    {
+    let Inline::Span(b) = node else { return node };
+    let (attr, [inner]) = (&b.0, b.1.as_slice()) else {
+        return node;
+    };
+    let exact = attr.get(inlines::wrapper_key(true)).is_some()
+        && attr.id.is_empty()
+        && attr.classes.is_empty()
+        && attr.attributes.len() == 2;
+    if exact || attr.get("wrapper") == Some("1") && attr.get("data-pos").is_some() {
         inner
     } else {
         node

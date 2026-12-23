@@ -123,15 +123,13 @@ fn roman_value(text: &str) -> Option<i64> {
 fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
     match block {
         Block::Para(text) => Some(std::mem::take(text)),
-        Block::Div(b)
-            if b.0
-                .attributes
-                .iter()
-                .all(|(key, _)| key == "wrapper" || inlines::is_position(key))
-                && b.0.classes.is_empty()
-                && b.0.get("wrapper").is_some() =>
-        {
-            take_paragraph(b.1.first_mut()?)
+        Block::Div(b) => {
+            let is_wrapper = |key: &str| [false, true].map(inlines::wrapper_key).contains(&key);
+            let mut keys = b.0.attributes.iter().map(|(key, _)| key.as_str());
+            let wraps = b.0.classes.is_empty()
+                && keys.clone().any(is_wrapper)
+                && keys.all(|key| is_wrapper(key) || inlines::is_position(key));
+            wraps.then(|| b.1.first_mut().and_then(take_paragraph))?
         }
         _ => None,
     }
@@ -301,7 +299,7 @@ impl<'s> State<'_, 's> {
                     (first.number, first.column),
                     self.line_boundary(lines.get(stop.saturating_sub(1)).copied().unwrap_or(first)),
                 );
-                leading.push(attrs::block(attr, Block::Para(para)));
+                leading.push(attrs::block(attr, Block::Para(para), self.exact));
                 start = stop;
                 break;
             }
@@ -340,7 +338,11 @@ impl<'s> State<'_, 's> {
             {
                 make_plain(&mut blocks);
             }
-            blocks = vec![attrs::block(attr, list_block(marker, vec![blocks]))];
+            blocks = vec![attrs::block(
+                attr,
+                list_block(marker, vec![blocks]),
+                self.exact,
+            )];
         }
         Ok(blocks)
     }

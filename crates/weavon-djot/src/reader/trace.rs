@@ -95,7 +95,7 @@ impl Trace<'_> {
         {
             self.spans.insert(path.clone(), kind, span);
         }
-        let wrapper = attr(node).is_some_and(|attr| attr.get("wrapper") == Some("1"));
+        let wrapper = attribute(positioned, crate::inlines::wrapper_key(true)).is_some();
         self.children(
             &path,
             node.children(),
@@ -162,8 +162,12 @@ fn attr(node: NodeRef<'_>) -> Option<&Attr> {
 }
 
 fn position(node: NodeRef<'_>) -> Option<&str> {
+    attribute(node, crate::inlines::position_key(true))
+}
+
+fn attribute<'a>(node: NodeRef<'a>, name: &str) -> Option<&'a str> {
     let mut attributes = attr(node)?.attributes.iter().rev();
     attributes
-        .find(|(key, _)| key == crate::inlines::position_key(true))
+        .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
 }

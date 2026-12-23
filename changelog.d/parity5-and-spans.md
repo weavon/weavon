@@ -6,7 +6,7 @@
 
 - Write the same line breaks, attributes, notes, tables and definition lists as Pandoc in AsciiDoc, Djot, DocBook, JATS, TEI, FB2 and RTF.
 - Read lists, code blocks, anchors, labels and table cells of AsciiDoc as Pandoc does.
-- Read paragraphs, quotes, lists and automatic identifiers of Djot as Pandoc does.
+- Read paragraphs, quotes, lists, attributes and automatic identifiers of Djot as Pandoc does.
 - Read marks, headings, lists and code of RTF as Pandoc does.
 - Read spaces, empty paragraphs and adjacent marks of DocBook, JATS and FB2 as Pandoc does.
 - Use the record key of an EndNote XML reference as its identifier.

@@ -8,7 +8,7 @@ use weavon_core::shared::emoji_from_alias;
 use crate::{attrs, depth_error, heading_text};
 
 mod positions;
-pub(crate) use positions::{Positions, is_position, position_key, position_text};
+pub(crate) use positions::{Positions, is_position, position_key, position_text, wrapper_key};
 
 pub(crate) const REFERENCE: &str = "\0djot-reference";
 pub(crate) const NOTE: &str = "\0djot-note";
@@ -644,7 +644,7 @@ impl Scan<'_> {
         if let Some(last) = self.nodes.pop() {
             let Token { node, start, end } = self.attribute_word(last);
             self.nodes.push(Token {
-                node: attrs::inline(attr, node),
+                node: attrs::inline(attr, node, self.positions.is_some_and(|p| p.exact)),
                 start,
                 end,
             });
@@ -879,6 +879,7 @@ fn positioned(node: Inline, positions: Option<&Positions<'_>>, start: usize, end
             )],
         ),
         node,
+        positions.exact,
     )
 }
 

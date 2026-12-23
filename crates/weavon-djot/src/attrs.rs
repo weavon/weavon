@@ -1,6 +1,8 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline};
 
+use crate::inlines::wrapper_key;
+
 pub(crate) fn merge(target: &mut Attr, other: Attr) {
     if !other.id.is_empty() {
         target.id = other.id;
@@ -15,7 +17,7 @@ pub(crate) fn merge(target: &mut Attr, other: Attr) {
     }
 }
 
-pub(crate) fn block(attr: Attr, block: Block) -> Block {
+pub(crate) fn block(attr: Attr, block: Block, exact: bool) -> Block {
     if attr.is_empty() {
         return block;
     }
@@ -29,7 +31,7 @@ pub(crate) fn block(attr: Attr, block: Block) -> Block {
             merge(&mut table.attr, attr);
             return block;
         }
-        _ => return Block::div(wrapper(attr), vec![block]),
+        _ => return Block::div(wrapper(attr, exact), vec![block]),
     };
     let mut attr = attr;
     merge(&mut attr, std::mem::take(old));
@@ -37,7 +39,11 @@ pub(crate) fn block(attr: Attr, block: Block) -> Block {
     block
 }
 
-fn wrapper(mut attr: Attr) -> Attr {
+fn wrapper(mut attr: Attr, exact: bool) -> Attr {
+    let key = wrapper_key(exact);
+    if attr.get(key).is_some() {
+        return attr;
+    }
     let position = attr
         .attributes
         .iter()
@@ -46,14 +52,14 @@ fn wrapper(mut attr: Attr) -> Attr {
     attr.attributes.insert_at(
         position,
         (
-            weavon_core::shared::text_from("wrapper"),
+            weavon_core::shared::text_from(key),
             weavon_core::shared::text_from("1"),
         ),
     );
     attr
 }
 
-pub(crate) fn inline(attr: Attr, mut inline: Inline) -> Inline {
+pub(crate) fn inline(attr: Attr, mut inline: Inline, exact: bool) -> Inline {
     if attr.is_empty() {
         return inline;
     }
@@ -61,7 +67,7 @@ pub(crate) fn inline(attr: Attr, mut inline: Inline) -> Inline {
         Inline::Code(b) => &mut b.0,
         Inline::Image(b) | Inline::Link(b) => &mut b.0,
         Inline::Span(b) => &mut b.0,
-        _ => return Inline::span(wrapper(attr), vec![inline]),
+        _ => return Inline::span(wrapper(attr, exact), vec![inline]),
     };
     merge(old, attr);
     inline
