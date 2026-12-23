@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/measure"))
@@ -96,7 +97,32 @@ int main(void) {
     return getentropy ? getentropy(&byte, 1) : 1;
 }
 """
+OWN_PID = HEADERS + r"""
+int main(void) {
+    printf("%d\n", getpid());
+    return 0;
+}
+"""
+INTERRUPTED_WRITE = r"""
+#include <sys/uio.h>
+ssize_t write(int file, const void *bytes, size_t count) {
+    static int calls;
+    if (calls++ % 2 == 0) { errno = EINTR; return -1; }
+    return writev(file, &(struct iovec){(void *)bytes, count > 1 ? 1 : count}, 1);
+}
+"""
 LIBRARY = "/usr/lib/system/lib%s.dylib"
+# A signal handler or the child of a fork can call these functions, and `dlopen` is not safe there.
+STAY_IMPORTS = """
+__stack_chk_fail _exit close dup dup2 fcntl kill mprotect open openat pipe pthread_get_stackaddr_np
+pthread_get_stacksize_np pthread_self read readlink sigaction sigaddset sigaltstack sigemptyset signal unlink
+waitpid writev
+_NSGetEnviron chdir chroot execvp fork setgid setgroups setpgid setsid setuid
+""".split()
+STRICT = """
+-arch arm64 -mmacosx-version-min=12.0 -std=c11 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wsign-conversion
+-Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wundef -Wformat=2
+""".split()
 
 
 @unittest.skipUnless(sys.platform == "darwin" and platform.machine() == "arm64", "needs macOS on Apple silicon")
@@ -167,6 +193,88 @@ class LazyLink(unittest.TestCase):
         self.assertEqual(lazy_link.main(self.arguments(source, "build-script")), 0)
         self.assertIn("getppid", self.imports("build-script"))
         self.assertEqual(self.run_program(name="build-script").returncode, 9)
+
+    def test_a_function_of_a_signal_handler_or_a_forked_child_stays_an_import(self) -> None:
+        names = [*STAY_IMPORTS, "getppid"]
+        source = "".join(f"extern void {name}(void);\n" for name in names)
+        source += f"void (*const calls[])(void) = {{{', '.join(names)}}};\nint main(void) {{ return 0; }}\n"
+        self.assertEqual(lazy_link.main([*self.arguments(source), "-w"]), 0)
+        self.assertEqual({*names} - self.imports(), {"getppid"})
+
+    def test_a_missing_owner_never_gives_the_function_of_a_different_library(self) -> None:
+        other = self.folder / "libother.dylib"
+        code = "int getpid(void) { return 424242; }\n"
+        subprocess.run(["cc", "-dynamiclib", "-x", "c", "-", "-o", str(other)], input=code, text=True, check=True)
+        for owner in ("weavon_no_library", "system_c"):
+            with self.subTest(owner=owner):
+                arguments = [str(other), *self.arguments(OWN_PID)]
+                self.assertEqual(lazy_link.link(arguments, {"getpid": LIBRARY % owner}), 0)
+                with subprocess.Popen([str(self.folder / "weavon-test")], stdout=subprocess.PIPE, text=True) as process:
+                    self.assertEqual(int(process.communicate(timeout=120)[0]), process.pid)
+
+    def test_each_form_of_the_output_argument_names_the_program(self) -> None:
+        *arguments, _, program = self.arguments(CALLS.replace("extern const", "//"))
+        response = self.folder / "arguments"
+        response.write_text(f"-o\n{program}\n", encoding="utf-8")
+        forms = {
+            "attached": [f"-o{program}"],
+            "repeated": ["-o", str(self.folder / "other"), "-o", program],
+            "response file": [f"@{response}"],
+        }
+        for form, output in forms.items():
+            with self.subTest(form=form):
+                self.assertEqual(lazy_link.main([*arguments, *output]), 0)
+                self.assertNotIn("getppid", self.imports())
+                self.assertEqual(self.run_program().returncode, 9)
+                Path(program).unlink()
+        self.assertEqual({path.name for path in self.folder.iterdir()}, {"main.c", "arguments"})
+
+    def test_an_output_argument_without_a_path_fails_as_in_cc(self) -> None:
+        self.assertEqual(lazy_link.main(["-o"]), 1)
+
+    def test_an_image_that_is_not_a_program_keeps_its_imports(self) -> None:
+        source = CALLS.replace("extern const", "//")
+        kinds = [("weavon-plugin", kind) for kind in ("-dynamiclib", "-shared", "-bundle", "-Wl,-dylib", "-dylib")]
+        kinds += [("weavon-plugin.dylib", "-dynamiclib"), ("weavon-plugin.dylib", "-g"), ("weavon-plugin.so", "-g")]
+        for name, kind in kinds:
+            with self.subTest(name=name, kind=kind):
+                self.assertEqual(lazy_link.main([kind, *self.arguments(source, name)]), 0)
+                self.assertIn("getppid", self.imports(name))
+
+    def test_a_failed_second_link_leaves_the_folder_as_it_was(self) -> None:
+        arguments = self.arguments(CALLS)
+        program = self.folder / "weavon-test"
+        too_long = {"x" * 70000: LIBRARY % "system_c"}
+        for before in (None, b"an earlier program"):
+            with self.subTest(before=before), mock.patch.object(lazy_link, "deferred_functions", return_value=too_long):
+                if before:
+                    program.write_bytes(before)
+                self.assertNotEqual(lazy_link.main(arguments), 0)
+                self.assertEqual(program.read_bytes() if program.exists() else None, before)
+                self.assertEqual({path.name for path in self.folder.iterdir()} - {program.name}, {"main.c"})
+
+    def test_a_name_that_assembly_cannot_hold_stops_the_link(self) -> None:
+        for name in ('a"b', "a b", "a\n", ""):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                lazy_link.assembly({name: LIBRARY % "system_c"})
+        self.assertIn("_realpath$DARWIN_EXTSN:", lazy_link.assembly({"realpath$DARWIN_EXTSN": LIBRARY % "system_c"}))
+
+    def test_the_name_of_a_missing_function_survives_an_interrupted_write(self) -> None:
+        source = CHECK.replace("int no_such_function", f"{INTERRUPTED_WRITE}int no_such_function")
+        self.assertEqual(lazy_link.link(self.arguments(source), {"no_such_function": LIBRARY % "system_c"}), 0)
+        call = self.run_program("call")
+        self.assertEqual(call.stderr, "weavon: this macOS has no function no_such_function\n")
+
+    def test_the_resolver_compiles_without_a_warning_and_only_for_apple_silicon(self) -> None:
+        def compiled(*flags: str) -> subprocess.CompletedProcess:
+            command = ["cc", *flags, "-c", str(lazy_link.RESOLVER), "-o", str(self.folder / "resolver.o")]
+            return subprocess.run(command, capture_output=True, text=True)
+
+        strict = compiled(*STRICT)
+        self.assertEqual((strict.returncode, strict.stderr), (0, ""))
+        other = compiled("-arch", "x86_64")
+        self.assertEqual(other.returncode, 1)
+        self.assertIn("lazy_imports.c needs macOS on Apple silicon", other.stderr)
 
 
 if __name__ == "__main__":

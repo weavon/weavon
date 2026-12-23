@@ -318,7 +318,7 @@ class PublishedBuild(unittest.TestCase):
                 apple = target == "aarch64-apple-darwin"
                 self.assertEqual("--cfg=weavon_lazy_imports" in flags, apple)
                 self.assertEqual(len(linkers), int(apple))
-                self.assertTrue(all(os.access(ROOT / linker, os.X_OK) for linker in linkers))
+                self.assertTrue(all(Path(linker).is_absolute() and os.access(linker, os.X_OK) for linker in linkers))
                 self.assertFalse(set(dist_build.LAZY_IMPORTS) & set(dist_build.rustflags(target, without="lazy-imports")))
 
     @unittest.skipIf(os.name == "nt", "Windows does not start a shell script")
