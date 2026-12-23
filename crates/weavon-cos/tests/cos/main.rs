@@ -31,6 +31,7 @@ mod redact_channels;
 mod redact_hidden;
 mod redact_images;
 mod redact_limits;
+mod redact_profiles;
 mod redact_region;
 mod redact_tags;
 mod remaining;
