@@ -3,7 +3,7 @@ use super::super::font::FontId;
 use super::*;
 
 impl<'d> Layout<'d, '_> {
-    fn show_object(&mut self, mark: Mark, object: Option<TextObject>) {
+    pub(super) fn show_object(&mut self, mark: Mark, object: Option<TextObject>) {
         let index = self.page;
         let Some(page) = self.pages.get_mut(index) else {
             return;
@@ -151,6 +151,21 @@ impl<'d> Layout<'d, '_> {
             self.show_object(mark, Some(object));
             return;
         }
+        if !(prefer_cjk && self.ts.fonts.has_cjk_fallback())
+            && let Some(object) = plain_line(
+                &mut self.ts.fonts,
+                pieces,
+                font,
+                size,
+                color,
+                y,
+                tz,
+                cjk_precise,
+            )
+        {
+            self.show_object(mark, Some(object));
+            return;
+        }
         let objects: Vec<Option<TextObject>> = pieces
             .iter()
             .map(|&LinePiece { text, start, .. }| {
@@ -182,7 +197,7 @@ impl<'d> Layout<'d, '_> {
         let mut rest = &*norm;
         while let Some((words, cell, after)) = self.split_cell(rest, id, out) {
             push_words_with(out, words, id, caps, strictness, word_break);
-            out.push(Piece::Ruby(cell));
+            out.push(Piece::Ruby(Box::new(cell)));
             rest = after;
         }
         push_words_with(out, rest, id, caps, strictness, word_break);
@@ -314,8 +329,67 @@ fn cjk_glyph_run(
             text: RunText::Glyphs,
             glyphs: glyphs.iter().map(|glyph| glyph.id).collect(),
             gaps,
+            written: None,
         }],
     }
+}
+
+/// Returns the same text object as [`merged_line`] for a line of plain text.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one justified text run needs each value"
+)]
+pub(super) fn plain_line(
+    fonts: &mut Fonts,
+    pieces: &[LinePiece<'_>],
+    font: Font,
+    size: f64,
+    color: Rgb,
+    y: f64,
+    tz: f64,
+    cjk_precise: bool,
+) -> Option<TextObject> {
+    let denom = (size * (tz / 100.0)).max(1e-6);
+    let glyphs = pieces.iter().map(|piece| piece.text.len()).sum();
+    let gaps = 2 * pieces.len();
+    let mut pieces = pieces.iter().filter(|piece| !piece.text.is_empty());
+    let first = pieces.next()?;
+    let mut line = fonts.plain_object(first.text, font, size, color, (first.start, y), 1.0)?;
+    let run = line.runs.first_mut()?;
+    run.glyphs.reserve_exact(glyphs);
+    run.gaps.reserve_exact(gaps);
+    if run.bold {
+        return None;
+    }
+    let (mut cursor, mut space) = (first.start + first.width, first.space_after);
+    for piece in pieces {
+        let distance = if cjk_precise {
+            piece.start - cursor
+        } else {
+            space
+        };
+        let adjust = (-distance / denom * 1000.0).round() as i32;
+        run.gaps.push(Gap {
+            glyphs_before: run.glyphs.len(),
+            adjust,
+        });
+        let id = fonts.push_plain(piece.text, font, &mut run.glyphs, &mut run.gaps)?;
+        if fonts.variants.get(id)?.id != run.font {
+            return None;
+        }
+        cursor -= f64::from(adjust) / 1000.0 * denom;
+        cursor += piece.width;
+        space = piece.space_after;
+    }
+    // The PDF of a merged line is always an array of strings, and one gap makes
+    // the array.
+    if run.gaps.is_empty() {
+        run.gaps.push(Gap {
+            glyphs_before: run.glyphs.len(),
+            adjust: 0,
+        });
+    }
+    Some(line)
 }
 
 fn merged_line(

@@ -320,9 +320,10 @@ fn bounds_item_construction_and_solver_budget_on_adversarial_inputs() -> Result<
     let t1 = Instant::now();
     let BuiltItems { items, .. } = build_items(&dense_active, wide_cfg, &mut ts)
         .expect("6000 1-char words fit under MAX_KP_ITEMS");
-    let prefix = Prefix::build(&items);
+    let mut prefix = Prefix::default();
+    prefix.fill(&items);
     let mut budget = MAX_KP_WORK_BUDGET;
-    let solved = solve_dp(
+    let solved = Solver::default().solve(
         &items,
         &prefix,
         wide_cfg,

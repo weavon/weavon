@@ -38,6 +38,7 @@ pub(crate) mod office;
 mod outlines;
 mod packs;
 mod pictures;
+mod plain;
 mod resolve;
 mod script;
 mod system;
@@ -56,6 +57,7 @@ use packs::{
     primary_pack_matches_class,
 };
 pub use pictures::{PICTURES_PER_FONT, Picture, Pictures, picture};
+pub(crate) use plain::WrittenText;
 pub(crate) use script::is_han_run_char;
 pub use script::{CjkLang, document_cjk_lang, is_cjk_lang_tag};
 use script::{Script, is_format};
@@ -433,6 +435,15 @@ impl Face {
         }
     }
 
+    fn without_usage(&self) -> Self {
+        Self {
+            data: Arc::clone(&self.data),
+            used: GlyphSet::new(),
+            pictures: self.pictures.without_usage(),
+            ..*self
+        }
+    }
+
     fn text_of(&self, glyph: GlyphId, codes: Codes) -> Option<&[char]> {
         match codes {
             Codes::Glyphs | Codes::Upright => self.used.get(&glyph).map(Vec::as_slice),
@@ -554,6 +565,7 @@ type Chain = (FontStack, Vec<usize>);
 
 /// The fallback chain of one font with one CJK face moved ahead of the
 /// other CJK faces. [`Font::cjk`] names it.
+#[derive(Clone)]
 struct CjkChain {
     /// The font with the CJK chain 0.
     base: Font,
@@ -598,6 +610,8 @@ pub struct Fonts {
     widths: HashMap<Font, HashMap<String, f64>>,
     /// The number of widths in `widths`.
     cached_widths: usize,
+    plain: Vec<plain::PlainFont>,
+    last_plain: usize,
     box_metrics: CharCache<PunctMetricsEntry>,
     char_fast: CharCache<(usize, u16, f64)>,
     missing: Vec<char>,

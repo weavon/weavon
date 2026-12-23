@@ -45,12 +45,7 @@ pub(super) fn line_right_protrusion(
     {
         return hyphen_right_prot.min(max_right);
     }
-    if let Some(idx) = prefix
-        .prev_box
-        .get(b.min(items.len()))
-        .copied()
-        .flatten()
-        .filter(|&idx| idx >= start)
+    if let Some(idx) = (prefix.at(b).box_end.checked_sub(1)).filter(|&idx| idx >= start)
         && let Some(KpItem::Box {
             payload: BoxPayload::Text { right_prot, .. },
             ..
@@ -108,7 +103,7 @@ pub(super) fn is_cjk_widow_last_line(
                     return false;
                 }
             }
-            BoxPayload::Image { .. } | BoxPayload::Math { .. } | BoxPayload::Checkbox(..) => {
+            BoxPayload::Image(..) | BoxPayload::Math(_) | BoxPayload::Checkbox(..) => {
                 return false;
             }
         }
@@ -129,185 +124,186 @@ pub(super) fn fitness_class(r: f64) -> u8 {
     }
 }
 
-/// Core Knuth–Plass dynamic-programming solver.
-///
-/// Returns the ordered list of break indices in `items` (ending with the
-/// finishing forced break `items.len() - 1`), or `None` if no feasible break
-/// sequence exists under `(allow_auto, max_r, emergency_stretch)` or if
-/// `work_budget` is exhausted.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Knuth-Plass DP pass needs items, prefix sums, config, mode, tolerances, and work budget"
-)]
-pub(super) fn solve_dp(
-    items: &[KpItem],
-    prefix: &Prefix,
-    config: BreakConfig,
-    has_cjk_items: bool,
-    allow_auto: bool,
-    max_r: f64,
-    emergency_stretch: f64,
-    work_budget: &mut usize,
-) -> Option<Vec<usize>> {
-    let first_start = prefix.next_box.first().copied().unwrap_or(items.len());
-    if first_start >= items.len() {
-        return None;
-    }
+#[derive(Default)]
+pub(super) struct Solver {
+    nodes: Vec<Node>,
+    active: Vec<usize>,
+    next_active: Vec<usize>,
+}
 
-    let mut nodes: Vec<Node> = Vec::with_capacity(items.len().min(1024) + 16);
-    nodes.push(Node {
-        pos: 0,
-        next_start: first_start,
-        start_w: prefix.w.get(first_start).copied().unwrap_or(0.0),
-        start_y: prefix.y.get(first_start).copied().unwrap_or(0.0),
-        start_z: prefix.z.get(first_start).copied().unwrap_or(0.0),
-        start_exp: prefix.exp.get(first_start).copied().unwrap_or(0.0),
-        next_left_prot: line_left_protrusion(items, first_start, config),
-        fitness: 1,
-        flagged: false,
-        demerits: 0.0,
-        prev: None,
-        line_no: 0,
-    });
-    let mut active: Vec<usize> = vec![0];
-    let mut next_active: Vec<usize> = Vec::new();
-    let max_right_prot_slack = if config.protrusion {
-        config.base_size.min(config.max_right_protrusion.max(0.0))
-    } else {
-        0.0
-    };
-    let allow_exp_stretch = !has_cjk_items && config.expansion && config.align == Align::Justify;
-    let allow_exp_shrink = allow_exp_stretch;
-    let ragged_slack_body = (3.0 * config.base_size).max(config.width * 0.25) + emergency_stretch;
-
-    for b in 0..items.len() {
-        let Some((pen_w, penalty, flagged)) = legal_break(items, b, allow_auto) else {
-            continue;
-        };
-
-        let is_final = penalty <= NEG_INF_PENALTY;
-        let b_w = prefix.w.get(b).copied().unwrap_or(0.0) + pen_w;
-        let b_y = prefix.y.get(b).copied().unwrap_or(0.0);
-        let b_z = prefix.z.get(b).copied().unwrap_or(0.0);
-        let b_exp = prefix.exp.get(b).copied().unwrap_or(0.0);
-        let all_active_started = active
-            .last()
-            .and_then(|&idx| nodes.get(idx))
-            .is_some_and(|n| n.next_start <= b && n.next_start < items.len());
-        // Best candidate predecessor for each of the 4 fitness classes.
-        let mut best: [Option<(usize, f64)>; 4] = [None; 4];
-        next_active.clear();
-
-        for (pos_in_active, &a_idx) in active.iter().enumerate() {
-            if *work_budget == 0 {
-                return None;
-            }
-            *work_budget -= 1;
-
-            let Some(&a) = nodes.get(a_idx) else {
-                continue;
-            };
-            let start = a.next_start;
-            if start >= items.len() || b < start {
-                continue;
-            }
-
-            let actual_w = b_w - a.start_w;
-            let y = b_y - a.start_y;
-            let exp_w = b_exp - a.start_exp;
-            let exp_budget_stretch = if allow_exp_stretch {
-                MAX_EXPANSION * exp_w
-            } else {
-                0.0
-            };
-
-            // Monotonicity early-break: `active` is ordered by ascending
-            // `next_start`, so `actual_w`, `y`, and `exp_w` are monotonically
-            // non-increasing along `active`. Once a body line (`line_no > 0`)
-            // cannot reach `config.width` even at `max_r`, every later active
-            // node is also strictly too short and cannot be feasible or overfull.
-            if !is_final && a.line_no > 0 && all_active_started {
-                let max_stretch = if config.align == Align::Justify {
-                    (y + exp_budget_stretch + emergency_stretch) * max_r
-                } else {
-                    ragged_slack_body * max_r
-                };
-                if actual_w + max_stretch < config.width - 0.01 {
-                    next_active.extend_from_slice(active.at(pos_in_active..));
-                    break;
-                }
-            }
-
-            let z = b_z - a.start_z;
-            let right_prot = line_right_protrusion(items, prefix, start, b, is_final, config);
-            let line_w = if a.line_no == 0 && config.text_indent != 0.0 {
-                (config.width - config.text_indent).max(1.0)
-            } else {
-                config.width
-            };
-            let left_prot = if a.line_no == 0 && config.text_indent > 0.0 {
-                0.0
-            } else {
-                a.next_left_prot
-            };
-            let target_w = line_w + left_prot + right_prot;
-
-            let exp_budget_shrink = if allow_exp_shrink {
-                MAX_EXPANSION * exp_w
-            } else {
-                0.0
-            };
-
-            let fit = LineFit {
-                actual_w,
-                target_w,
-                line_w,
-                y,
-                z,
-                exp_budget_stretch,
-                exp_budget_shrink,
-            };
-            let r = adjustment_ratio(fit, is_final, config, emergency_stretch);
-
-            // Keep active node alive unless it is irreversibly overfull (even
-            // allowing for right-margin protrusion at a future break) or we
-            // hit a forced break.
-            let shrink_allowance = if config.align == Align::Justify {
-                z + exp_budget_shrink
-            } else {
-                0.0
-            };
-            let overfull_beyond_slack =
-                actual_w - shrink_allowance > line_w + left_prot + max_right_prot_slack + 0.01;
-            if !is_final && !overfull_beyond_slack {
-                next_active.push(a_idx);
-            }
-
-            if r >= -1.0 && r <= max_r {
-                let class = fitness_class(r);
-                let cjk_widow = has_cjk_items
-                    && is_final
-                    && a.line_no > 0
-                    && is_cjk_widow_last_line(items, start, b, config.base_size);
-                let total = a.demerits + line_demerits(r, class, penalty, flagged, &a, cjk_widow);
-                let slot = &mut best[usize::from(class)];
-                if slot.is_none_or(|(_, prev_best)| total < prev_best) {
-                    *slot = Some((a_idx, total));
-                }
-            }
-        }
-
-        // Insert up to 4 best nodes (one per fitness class) at break `b`.
-        let line_start = line_start_after(items, prefix, config, b);
-        push_best_nodes(&mut nodes, &mut next_active, best, b, flagged, line_start);
-
-        std::mem::swap(&mut active, &mut next_active);
-        if active.is_empty() {
+impl Solver {
+    /// Returns the ordered list of break indices in `items` (ending with the
+    /// finishing forced break `items.len() - 1`), or `None` if no feasible break
+    /// sequence exists under `(allow_auto, max_r, emergency_stretch)` or if
+    /// `work_budget` is exhausted.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Knuth-Plass DP pass needs items, prefix sums, config, mode, tolerances, and work budget"
+    )]
+    pub(super) fn solve(
+        &mut self,
+        items: &[KpItem],
+        prefix: &Prefix,
+        config: BreakConfig,
+        has_cjk_items: bool,
+        allow_auto: bool,
+        max_r: f64,
+        emergency_stretch: f64,
+        work_budget: &mut usize,
+    ) -> Option<Vec<usize>> {
+        let Self {
+            nodes,
+            active,
+            next_active,
+        } = self;
+        nodes.clear();
+        active.clear();
+        let first_start = prefix.at(0).next_box;
+        if first_start >= items.len() {
             return None;
         }
-    }
+        nodes.push(Node {
+            pos: 0,
+            start: prefix.at(first_start),
+            next_left_prot: line_left_protrusion(items, first_start, config),
+            fitness: 1,
+            flagged: false,
+            demerits: 0.0,
+            prev: None,
+            line_no: 0,
+        });
+        active.push(0);
+        let max_right_prot_slack = if config.protrusion {
+            config.base_size.min(config.max_right_protrusion.max(0.0))
+        } else {
+            0.0
+        };
+        let expansion = if !has_cjk_items && config.expansion && config.align == Align::Justify {
+            MAX_EXPANSION
+        } else {
+            0.0
+        };
+        let ragged_slack_body =
+            (3.0 * config.base_size).max(config.width * 0.25) + emergency_stretch;
 
-    best_path(&nodes, &active, items.len().saturating_sub(1))
+        for b in 0..items.len() {
+            let Some((pen_w, penalty, flagged)) = legal_break(items, b, allow_auto) else {
+                continue;
+            };
+
+            let is_final = penalty <= NEG_INF_PENALTY;
+            let sums = prefix.at(b);
+            let b_w = sums.w + pen_w;
+            let right_prot = line_right_protrusion(items, prefix, first_start, b, is_final, config);
+            let all_active_started = active
+                .last()
+                .and_then(|&idx| nodes.get(idx))
+                .is_some_and(|n| n.start.next_box <= b && n.start.next_box < items.len());
+            // Best candidate predecessor for each of the 4 fitness classes.
+            let mut best: [Option<(usize, f64)>; 4] = [None; 4];
+            next_active.clear();
+
+            for (pos_in_active, &a_idx) in active.iter().enumerate() {
+                if *work_budget == 0 {
+                    return None;
+                }
+                *work_budget -= 1;
+
+                let Some(a) = nodes.get(a_idx) else {
+                    continue;
+                };
+                let start = a.start.next_box;
+                if start >= items.len() || b < start {
+                    continue;
+                }
+
+                let actual_w = b_w - a.start.w;
+                let y = sums.y - a.start.y;
+                let exp_budget = expansion * (sums.exp - a.start.exp);
+
+                // Monotonicity early-break: `active` is ordered by ascending
+                // `start`, so `actual_w`, `y`, and `exp_budget` are
+                // monotonically non-increasing along `active`. Once a body line
+                // (`line_no > 0`) cannot reach `config.width` even at `max_r`,
+                // every later active node is also strictly too short and cannot
+                // be feasible or overfull.
+                if !is_final && a.line_no > 0 && all_active_started {
+                    let max_stretch = if config.align == Align::Justify {
+                        (y + exp_budget + emergency_stretch) * max_r
+                    } else {
+                        ragged_slack_body * max_r
+                    };
+                    if actual_w + max_stretch < config.width - 0.01 {
+                        next_active.extend_from_slice(active.at(pos_in_active..));
+                        break;
+                    }
+                }
+
+                let z = sums.z - a.start.z;
+                let line_w = if a.line_no == 0 && config.text_indent != 0.0 {
+                    (config.width - config.text_indent).max(1.0)
+                } else {
+                    config.width
+                };
+                let left_prot = if a.line_no == 0 && config.text_indent > 0.0 {
+                    0.0
+                } else {
+                    a.next_left_prot
+                };
+                let fit = LineFit {
+                    actual_w,
+                    target_w: line_w + left_prot + right_prot,
+                    line_w,
+                    y,
+                    z,
+                    exp_budget,
+                };
+                let r = adjustment_ratio(fit, is_final, config, emergency_stretch);
+
+                // Keep active node alive unless it is irreversibly overfull (even
+                // allowing for right-margin protrusion at a future break) or we
+                // hit a forced break.
+                let shrink_allowance = if config.align == Align::Justify {
+                    z + exp_budget
+                } else {
+                    0.0
+                };
+                let overfull_beyond_slack =
+                    actual_w - shrink_allowance > line_w + left_prot + max_right_prot_slack + 0.01;
+                if !is_final && !overfull_beyond_slack {
+                    next_active.push(a_idx);
+                }
+
+                if r >= -1.0 && r <= max_r {
+                    let class = fitness_class(r);
+                    let cjk_widow = has_cjk_items
+                        && is_final
+                        && a.line_no > 0
+                        && is_cjk_widow_last_line(items, start, b, config.base_size);
+                    let total =
+                        a.demerits + line_demerits(r, class, penalty, flagged, a, cjk_widow);
+                    let slot = &mut best[usize::from(class)];
+                    if slot.is_none_or(|(_, prev_best)| total < prev_best) {
+                        *slot = Some((a_idx, total));
+                    }
+                }
+            }
+
+            // Insert up to 4 best nodes (one per fitness class) at break `b`.
+            push_best_nodes(nodes, next_active, best, b, flagged, || {
+                let start = prefix.at(b + 1).next_box;
+                let left_prot = line_left_protrusion(items, start, config);
+                (prefix.at(start), left_prot)
+            });
+
+            std::mem::swap(active, next_active);
+            if active.is_empty() {
+                return None;
+            }
+        }
+
+        best_path(nodes, active, items.len().saturating_sub(1))
+    }
 }
 
 fn legal_break(items: &[KpItem], b: usize, allow_auto: bool) -> Option<(f64, i32, bool)> {
@@ -343,8 +339,7 @@ struct LineFit {
     line_w: f64,
     y: f64,
     z: f64,
-    exp_budget_stretch: f64,
-    exp_budget_shrink: f64,
+    exp_budget: f64,
 }
 
 fn adjustment_ratio(
@@ -359,8 +354,7 @@ fn adjustment_ratio(
         line_w,
         y,
         z,
-        exp_budget_stretch,
-        exp_budget_shrink,
+        exp_budget,
     } = fit;
     if is_final {
         // Final un-justified line is always rendered unshrunk/flush-left;
@@ -372,14 +366,14 @@ fn adjustment_ratio(
         }
     } else if config.align == Align::Justify {
         if actual_w < target_w {
-            let avail_stretch = y + exp_budget_stretch + emergency_stretch;
+            let avail_stretch = y + exp_budget + emergency_stretch;
             if avail_stretch > 1e-6 {
                 (target_w - actual_w) / avail_stretch
             } else {
                 INF_RATIO
             }
         } else if actual_w > target_w {
-            let avail_shrink = z + exp_budget_shrink;
+            let avail_shrink = z + exp_budget;
             if avail_shrink > 1e-6 {
                 (target_w - actual_w) / avail_shrink
             } else {
@@ -425,59 +419,32 @@ fn line_demerits(r: f64, class: u8, penalty: i32, flagged: bool, a: &Node, cjk_w
     demerits
 }
 
-#[derive(Clone, Copy)]
-struct LineStart {
-    next_start: usize,
-    w: f64,
-    y: f64,
-    z: f64,
-    exp: f64,
-    left_prot: f64,
-}
-
-fn line_start_after(items: &[KpItem], prefix: &Prefix, config: BreakConfig, b: usize) -> LineStart {
-    let next_start = prefix
-        .next_box
-        .get((b + 1).min(items.len()))
-        .copied()
-        .unwrap_or(items.len());
-    LineStart {
-        next_start,
-        w: prefix.w.get(next_start).copied().unwrap_or(0.0),
-        y: prefix.y.get(next_start).copied().unwrap_or(0.0),
-        z: prefix.z.get(next_start).copied().unwrap_or(0.0),
-        exp: prefix.exp.get(next_start).copied().unwrap_or(0.0),
-        left_prot: line_left_protrusion(items, next_start, config),
-    }
-}
-
 fn push_best_nodes(
     nodes: &mut Vec<Node>,
     next_active: &mut Vec<usize>,
     best: [Option<(usize, f64)>; 4],
     b: usize,
     flagged: bool,
-    line_start: LineStart,
+    line_start: impl FnOnce() -> (Sums, f64),
 ) {
-    for (class, candidate) in best.into_iter().enumerate() {
-        if let Some((prev_idx, total_demerits)) = candidate {
-            let new_idx = nodes.len();
-            let prev_line_no = nodes.get(prev_idx).map_or(0, |n| n.line_no);
+    if best.iter().all(Option::is_none) {
+        return;
+    }
+    let (start, next_left_prot) = line_start();
+    for (fitness, candidate) in (0..).zip(best) {
+        if let Some((prev, demerits)) = candidate {
+            let line_no = nodes.get(prev).map_or(0, |n| n.line_no) + 1;
+            next_active.push(nodes.len());
             nodes.push(Node {
                 pos: b,
-                next_start: line_start.next_start,
-                start_w: line_start.w,
-                start_y: line_start.y,
-                start_z: line_start.z,
-                start_exp: line_start.exp,
-                next_left_prot: line_start.left_prot,
-                fitness: class as u8,
+                start,
+                next_left_prot,
+                fitness,
                 flagged,
-                demerits: total_demerits,
-                prev: Some(prev_idx),
-                line_no: prev_line_no + 1,
+                demerits,
+                prev: Some(prev),
+                line_no,
             });
-            next_active.push(new_idx);
         }
     }
 }

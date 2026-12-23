@@ -23,7 +23,7 @@ use weavon_ast::callout::{Callout, CalloutKind};
 use weavon_ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon_ast::{
     Alignment, Attr, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle,
-    MathType, MetaValue, QuoteType, Row, Table, Target,
+    MathType, MetaValue, QuoteType, Row, Table, Target, Text,
 };
 use weavon_core::shared::{
     str_from, str_range, str_to, stringify, stringify_blocks, stringify_meta, text_owned,
@@ -62,6 +62,7 @@ use super::page_size::{PageSize, parse_points};
 use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
+use super::workers::serve;
 use weavon_data::push_u64;
 
 mod bidi;
@@ -80,6 +81,7 @@ mod inline_tex;
 mod inlines;
 mod line;
 mod line_draw;
+mod line_run;
 mod links;
 mod lists;
 mod measure;
@@ -89,6 +91,7 @@ mod page_setup;
 mod pages;
 mod paint;
 mod paragraph;
+mod prose;
 mod ruby;
 mod settings;
 mod story;
@@ -98,8 +101,11 @@ mod text_show;
 mod toc;
 mod word_wrap;
 
+pub(crate) use bidi::has_rtl;
 pub use bidi::is_rtl;
-use bidi::{attr_direction, list_blocks_direction, paragraph_base_direction, visual_order};
+use bidi::{
+    attr_direction, list_blocks_direction, paragraph_base_direction, pieces_have_rtl, visual_order,
+};
 use blocks::has_visible_piece;
 #[cfg(test)]
 use checkbox::checkbox_stroke_width;
@@ -135,6 +141,7 @@ use paint::{
 };
 pub(crate) use paragraph::push_words;
 use paragraph::push_words_with;
+use prose::{KnownProse, ProseJob, ProseQueue, quote_marks, restyled};
 pub use settings::{DEFAULT_MAX_PAGES, DocInfo, HeadingStyle, MAX_PAGE_LIMIT, Settings};
 use table_widths::{
     BuiltTableFlows, MAX_TABLE_COLUMNS, collect_table_sections, column_widths,
@@ -522,6 +529,13 @@ impl PageBuf {
         }
     }
 
+    fn empty_like(&self) -> Self {
+        Self {
+            fg: self.fg.empty_like(),
+            ..Self::new(*self.fg.canvas())
+        }
+    }
+
     fn byte_len(&self) -> usize {
         let last = (self.bg.last()).map_or(0, |(_, _, ops)| ops.byte_len());
         self.fg.byte_len() + self.bg_done + last
@@ -626,10 +640,31 @@ pub fn render(
     doc: &weavon_ast::Pandoc,
     info: &DocInfo,
     settings: &Settings,
-    mut fonts: Fonts,
+    fonts: Fonts,
     canvas: Canvas,
     graphics: &mut dyn Graphics,
     context: &mut Context,
+) -> Result<Rendered> {
+    let workers = settings.threads.saturating_sub(1);
+    let work = |ts: &mut Option<Typeset>, job: ProseJob<'_>| job.run(ts);
+    serve(workers, work, |queue| {
+        render_passes(doc, info, settings, fonts, canvas, graphics, context, queue)
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the passes of one layout share each resource"
+)]
+fn render_passes<'d>(
+    doc: &'d weavon_ast::Pandoc,
+    info: &DocInfo,
+    settings: &Settings,
+    fonts: Fonts,
+    canvas: Canvas,
+    graphics: &mut dyn Graphics,
+    context: &mut Context,
+    queue: &ProseQueue<'_, 'd>,
 ) -> Result<Rendered> {
     let mut upright = UprightGraphics(graphics);
     let graphics = if settings.vertical {
@@ -639,6 +674,10 @@ pub fn render(
     };
     let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
     let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let mut ts = Typeset {
+        vertical: settings.vertical,
+        ..Typeset::new(fonts)
+    };
 
     let needs_multi_pass = settings.sheet.has_target_counters()
         || settings.table_of_contents
@@ -648,7 +687,9 @@ pub fn render(
         let mut layout = Layout::new(
             settings,
             context,
-            fonts,
+            ts,
+            KnownProse::default(),
+            queue,
             graphics,
             max_depth,
             output_limit,
@@ -667,6 +708,7 @@ pub fn render(
     let mut known_pages: usize = 0;
     let mut known_page_names = PageNames::default();
     let mut pass = 0usize;
+    let mut known = KnownProse::default();
 
     loop {
         let is_final_allowed = pass + 1 >= MAX_TARGET_COUNTER_PASSES;
@@ -674,7 +716,9 @@ pub fn render(
         let mut layout = Layout::new(
             settings,
             context,
-            fonts,
+            ts,
+            known,
+            queue,
             graphics,
             max_depth,
             output_limit,
@@ -718,8 +762,9 @@ pub fn render(
         anchor_pages = new_anchor_pages;
         known_pages = new_pages;
         known_page_names = new_page_names;
-        fonts = layout.ts.fonts;
-        fonts.clear_pass_usage();
+        ts = layout.ts;
+        ts.fonts.clear_pass_usage();
+        known = layout.known;
     }
 }
 
@@ -760,6 +805,9 @@ struct Layout<'d, 'c> {
     graphics: &'c mut dyn Graphics,
     tags: Tagger,
     ts: Typeset,
+    known: KnownProse,
+    queue: &'c ProseQueue<'c, 'd>,
+    following: &'d [Block],
     formulas: Vec<Formula>,
     math_alphabet_fallback: Option<(char, char)>,
     /// The current column and its horizontal offset.
@@ -786,7 +834,8 @@ struct Layout<'d, 'c> {
     /// Anchor IDs queried by `target-counter(attr(href), page)` during this pass.
     used_target_anchors: HashSet<String>,
     line_has_upright_text: bool,
-    /// True on the initial discovery pass of multi-pass `target-counter` layout.
+    /// `true` in the first pass of a layout with more than one. The pass finds
+    /// the page of each anchor, and its lines draw nothing.
     dry_run: bool,
     /// Only the final pass reports these diagnostics and their source nodes.
     pending_diagnostics: Vec<(Diagnostic, Option<NodePath>)>,

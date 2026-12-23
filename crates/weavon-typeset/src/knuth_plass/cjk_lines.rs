@@ -28,11 +28,7 @@ pub(super) fn build_lines_cjk(
 
     for (line_idx, &brk) in breaks.iter().enumerate() {
         let is_final = line_idx + 1 == breaks.len();
-        let start = prefix
-            .next_box
-            .get(line_start_search.min(items.len()))
-            .copied()
-            .unwrap_or(items.len());
+        let start = prefix.at(line_start_search).next_box;
         line_start_search = brk + 1;
 
         let mut line = Line::default();
@@ -121,7 +117,7 @@ fn collect_cjk_line_entries(
     for item in line_items {
         match item {
             KpItem::Box { payload, width, .. } => {
-                entries.push((payload_to_seg_take(payload, *width, ts), None));
+                entries.push((payload_to_seg_take(payload, *width), None));
             }
             KpItem::Glue {
                 width,
@@ -133,7 +129,7 @@ fn collect_cjk_line_entries(
                     let sw = ts.measure(" ", style);
                     entries.push((
                         Seg {
-                            text: " ".to_owned(),
+                            text: " ".into(),
                             style,
                             width: sw,
                             raw_width: sw,

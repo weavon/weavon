@@ -1,6 +1,9 @@
 //! Typed drawing operations on logical axes. The layout makes them, and an
 //! output writes them. This module knows no output.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use super::font::{FontId, Rgb};
 
 /// How the inline axis and the block axis of a page lie on the paper.
@@ -242,6 +245,9 @@ pub struct TextRun {
     pub glyphs: Vec<u16>,
     /// The gaps, in the order of the glyphs.
     pub gaps: Vec<Gap>,
+    /// The output form of the glyphs and the gaps, when a worker made it. The
+    /// lists of glyphs and gaps are then empty.
+    pub written: Option<Arc<Drawn>>,
 }
 
 /// The object has an origin, or each run has its own origin.
@@ -350,9 +356,38 @@ pub enum DrawOp {
     },
     /// Draws a text object.
     Text(TextObject),
-    /// Draws a list on its own axes, for example the horizontal header of a
-    /// page with vertical lines.
-    List(DisplayList),
+}
+
+/// The output of drawing operations.
+#[derive(Clone, Debug, Default)]
+pub struct Drawn {
+    /// The output form of each operation, in drawing order, without glyph
+    /// codes. A subset font gives each glyph its code after the layout.
+    pub text: String,
+    /// The places of the glyphs in the text, in the order of the text.
+    pub runs: Vec<GlyphRun>,
+    /// The glyph indexes of all runs, in the order of the text.
+    pub glyphs: Vec<u16>,
+    /// The size of the glyph codes, in bytes.
+    pub codes_len: usize,
+}
+
+impl Drawn {
+    /// Appends an output that has no [`Drawn::runs`].
+    pub fn append_glyphs(&mut self, other: &Self) {
+        self.text.push_str(&other.text);
+        self.glyphs.extend_from_slice(&other.glyphs);
+        self.codes_len += other.codes_len;
+    }
+}
+
+/// The place of the glyphs of one [`TextRun`].
+#[derive(Clone, Debug)]
+pub struct GlyphRun {
+    /// The font variant of the glyphs.
+    pub font: FontId,
+    /// The bytes of the text that show the glyphs.
+    pub range: Range<usize>,
 }
 
 /// The output of a layout.
@@ -360,27 +395,108 @@ pub enum DrawOp {
 pub struct Canvas {
     /// The axes of each page.
     pub mode: WritingMode,
-    /// Appends the output form of one operation. The layout counts the bytes,
-    /// so that it can stop at the output limit.
-    pub write: fn(&mut String, &DrawOp, WritingMode),
+    /// Appends the output form of one operation.
+    pub write: fn(&mut Drawn, &DrawOp, WritingMode),
+    /// Appends the output form of the glyphs and the gaps of a run, without
+    /// [`Drawn::runs`]. A worker can call it before the layout knows the page.
+    pub write_glyphs: fn(&mut Drawn, &TextRun),
 }
 
 #[cfg(test)]
 pub(crate) const TEST_CANVAS: Canvas = Canvas {
     mode: WritingMode::HorizontalTb,
     write: |out, op, _| {
-        let _ = std::fmt::Write::write_fmt(out, format_args!("{op:?}\n"));
+        let _ = std::fmt::Write::write_fmt(&mut out.text, format_args!("{op:?}\n"));
     },
+    write_glyphs: |out, run| out.glyphs.extend(&run.glyphs),
 };
 
-/// The drawing operations of one page or of one layer of a page.
+/// How the content of a list lies in marked-content sequences.
+#[derive(Clone, Debug, Default)]
+pub struct Marking {
+    depth: i32,
+    lowest_spare_depth: i32,
+    sequence: Option<Sequence>,
+    images: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Sequence {
+    Tagged(usize),
+    Artifact,
+}
+
+impl Marking {
+    fn push(&mut self, op: &DrawOp) {
+        match op {
+            DrawOp::BeginTagged { mcid, .. } => {
+                self.depth += 1;
+                self.sequence = Some(Sequence::Tagged(*mcid));
+            }
+            DrawOp::BeginArtifact(_) => {
+                self.depth += 1;
+                self.sequence = Some(Sequence::Artifact);
+            }
+            DrawOp::BeginActual(_) => self.depth += 1,
+            DrawOp::End => {
+                self.depth -= 1;
+                self.lowest_spare_depth = self.lowest_spare_depth.min(self.depth);
+                if self.depth == 0 {
+                    self.sequence = None;
+                }
+            }
+            DrawOp::Path(_) | DrawOp::Symbol(_) | DrawOp::Text(_) => {
+                self.lowest_spare_depth = self.lowest_spare_depth.min(self.depth - 1);
+            }
+            DrawOp::Image { .. } => {
+                self.lowest_spare_depth = self.lowest_spare_depth.min(self.depth - 1);
+                match self.sequence {
+                    Some(Sequence::Artifact) => {}
+                    Some(Sequence::Tagged(mcid)) => self.images.push(Some(mcid)),
+                    None => self.images.push(None),
+                }
+            }
+            DrawOp::Save(_)
+            | DrawOp::Restore
+            | DrawOp::PaperTransform(_)
+            | DrawOp::Fade
+            | DrawOp::ScaleText(_) => {}
+        }
+    }
+
+    fn append(&mut self, other: Self) {
+        self.lowest_spare_depth = self
+            .lowest_spare_depth
+            .min(self.depth + other.lowest_spare_depth);
+        self.depth += other.depth;
+        self.images.extend(other.images);
+        if other.depth != 0 {
+            self.sequence = other.sequence;
+        }
+    }
+
+    /// Returns `true` when each sequence has one end and all content is in a
+    /// sequence.
+    pub fn is_complete(&self) -> bool {
+        self.depth == 0 && self.lowest_spare_depth >= 0
+    }
+
+    /// The identifier of the marked-content sequence of each image that is
+    /// document content, or `None` when the list does not know the sequence.
+    pub fn images(&self) -> &[Option<usize>] {
+        &self.images
+    }
+}
+
+/// The drawing operations of one page or of one layer of a page, in the form
+/// that the canvas gives to each one.
 #[derive(Clone, Debug)]
 pub struct DisplayList {
     canvas: Canvas,
+    drawn: Drawn,
+    marking: Marking,
+    #[cfg(test)]
     ops: Vec<DrawOp>,
-    /// The size of the output, so that the layout can stop at the output limit.
-    bytes: usize,
-    scratch: String,
     /// The scale of text along the inline axis. 1 is the full width.
     text_scale: f64,
 }
@@ -390,11 +506,21 @@ impl DisplayList {
     pub fn new(canvas: Canvas) -> Self {
         Self {
             canvas,
+            drawn: Drawn::default(),
+            marking: Marking::default(),
+            #[cfg(test)]
             ops: Vec::new(),
-            bytes: 0,
-            scratch: String::new(),
             text_scale: 1.0,
         }
+    }
+
+    pub(crate) fn empty_like(&self) -> Self {
+        let mut list = Self::new(self.canvas);
+        let more = |len: usize| len + len / 8;
+        list.drawn.text.reserve(more(self.drawn.text.len()));
+        list.drawn.runs.reserve(more(self.drawn.runs.len()));
+        list.drawn.glyphs.reserve(more(self.drawn.glyphs.len()));
+        list
     }
 
     pub(crate) fn canvas(&self) -> &Canvas {
@@ -406,25 +532,24 @@ impl DisplayList {
         &self.ops
     }
 
-    /// Returns the output of the operations, in the form that the canvas gives
-    /// to each one.
-    pub fn output(&self) -> String {
-        let mut out = String::with_capacity(self.bytes);
-        for op in &self.ops {
-            (self.canvas.write)(&mut out, op, self.canvas.mode);
-        }
-        debug_assert_eq!(out.len(), self.bytes);
-        out
+    /// Returns the output of the operations.
+    pub fn drawn(&self) -> &Drawn {
+        &self.drawn
     }
 
-    /// The size of [`DisplayList::output`], in bytes.
+    /// Returns how the operations use marked-content sequences.
+    pub fn marking(&self) -> &Marking {
+        &self.marking
+    }
+
+    /// The size of the output, in bytes. The layout stops at the output limit.
     pub fn byte_len(&self) -> usize {
-        self.bytes
+        self.drawn.text.len() + self.drawn.codes_len
     }
 
     /// Returns `true` when the list has no operation.
     pub fn is_empty(&self) -> bool {
-        self.ops.is_empty()
+        self.drawn.text.is_empty()
     }
 
     pub(crate) fn text_scale(&self) -> f64 {
@@ -437,19 +562,31 @@ impl DisplayList {
         if let DrawOp::ScaleText(percent) = op {
             self.text_scale = percent / 100.0;
         }
-        self.scratch.clear();
-        (self.canvas.write)(&mut self.scratch, &op, self.canvas.mode);
-        self.bytes += self.scratch.len();
+        self.marking.push(&op);
+        (self.canvas.write)(&mut self.drawn, &op, self.canvas.mode);
+        #[cfg(test)]
         self.ops.push(op);
     }
 
-    pub(crate) fn append(&mut self, mut other: Self) {
-        if self.canvas.mode != other.canvas.mode {
-            self.push(DrawOp::List(other));
+    /// Adds the operations of a list, which can have its own axes, for example
+    /// the horizontal header of a page with vertical lines.
+    pub(crate) fn append(&mut self, other: Self) {
+        #[cfg(test)]
+        self.ops.extend(other.ops);
+        self.marking.append(other.marking);
+        if self.is_empty() {
+            self.drawn = other.drawn;
             return;
         }
-        self.bytes += other.bytes;
-        self.ops.append(&mut other.ops);
+        let start = self.drawn.text.len();
+        self.drawn.text.push_str(&other.drawn.text);
+        let moved = other.drawn.runs.into_iter().map(|run| GlyphRun {
+            range: run.range.start + start..run.range.end + start,
+            ..run
+        });
+        self.drawn.runs.extend(moved);
+        self.drawn.glyphs.extend(other.drawn.glyphs);
+        self.drawn.codes_len += other.drawn.codes_len;
     }
 }
 
@@ -462,201 +599,140 @@ mod tests {
     use weavon_ast::{Block, Inline, Pandoc};
     use weavon_core::Context;
 
-    const MODES: [WritingMode; 2] = [
-        WritingMode::HorizontalTb,
-        WritingMode::VerticalRl {
-            inline_size: 841.89,
-        },
-    ];
-
-    fn kind(op: &DrawOp) -> usize {
-        match op {
-            DrawOp::BeginTagged { .. } => 0,
-            DrawOp::BeginArtifact(_) => 1,
-            DrawOp::BeginActual(_) => 2,
-            DrawOp::End => 3,
-            DrawOp::Save(_) => 4,
-            DrawOp::Restore => 5,
-            DrawOp::PaperTransform(_) => 6,
-            DrawOp::Fade => 7,
-            DrawOp::ScaleText(_) => 8,
-            DrawOp::Path(_) => 9,
-            DrawOp::Symbol(_) => 10,
-            DrawOp::Image { .. } => 11,
-            DrawOp::Text(_) => 12,
-            DrawOp::List(_) => 13,
-        }
-    }
-
-    fn operations(next: &mut dyn FnMut() -> f64) -> Vec<DrawOp> {
-        let color = [next(), next(), next()];
-        let at = Point::from((next(), next()));
-        let rect = Rect::from([next(), next(), next(), next()]);
-        let path = Path {
-            pen: Pen::stroke(color, next()).with_ends(Cap::Round, Join::Miter),
-            shape: Shape::Segments(vec![
-                Segment::Move(at),
-                Segment::Line(at),
-                Segment::Curve(at, at, at),
-                Segment::Close,
-            ]),
-            paint: PaintOp::CloseStroke,
-        };
-        let origin = Origin {
-            at,
-            turn: Turn::Upright { width: next() },
-            skew: next(),
-            block_scale: next(),
-        };
-        let run = TextRun {
-            font: FontId::Program(17),
-            size: next(),
-            bold: true,
-            origin: Some(origin),
-            letter_spacing: Some(next()),
-            rise: next(),
-            text: RunText::Actual("\u{1F600}a".to_owned()),
-            glyphs: vec![0, 9, 65_535],
-            gaps: vec![
-                Gap {
-                    glyphs_before: 1,
-                    adjust: next() as i32,
-                },
-                Gap {
-                    glyphs_before: 2,
-                    adjust: 0,
-                },
-                Gap {
-                    glyphs_before: 3,
-                    adjust: 7,
-                },
-            ],
-        };
-        vec![
-            DrawOp::BeginTagged {
-                tag: "P",
-                mcid: 1234,
-            },
-            DrawOp::BeginArtifact(Artifact::Footer),
-            DrawOp::BeginActual("\u{2207}".to_owned()),
-            DrawOp::End,
-            DrawOp::Save(Saved::Unchanged),
-            DrawOp::Save(Saved::Shift(next())),
-            DrawOp::Save(Saved::Cap(Cap::Square)),
-            DrawOp::Save(Saved::Clip(rect)),
-            DrawOp::Restore,
-            DrawOp::PaperTransform([next(), next(), next(), next(), next(), next()]),
-            DrawOp::Fade,
-            DrawOp::ScaleText(next()),
-            DrawOp::Path(path.clone()),
-            DrawOp::Path(Path {
-                pen: Pen::fill(color),
-                shape: Shape::Rect(rect),
-                paint: PaintOp::Fill,
-            }),
-            DrawOp::Symbol(Symbol {
-                actual: Some("\u{2611}"),
-                paths: vec![path],
-                glyph: Some(HiddenGlyph {
-                    font: FontId::Program(1),
-                    size: next(),
-                    inline_scale: next(),
-                    at,
-                    glyph: 0xBEEF,
-                }),
-            }),
-            DrawOp::Image { index: 9, rect },
-            DrawOp::List(list_of(TEST_CANVAS, vec![DrawOp::Image { index: 1, rect }])),
-            DrawOp::Text(TextObject {
-                color,
-                bold_width: Some(next()),
-                origin: Some(origin),
-                actual: Some("-".to_owned()),
-                runs: vec![
-                    TextRun {
-                        bold: false,
-                        origin: None,
-                        gaps: Vec::new(),
-                        ..run.clone()
-                    },
-                    run,
-                ],
-            }),
-        ]
-    }
-
-    fn numbers() -> impl FnMut() -> f64 {
-        const EDGES: [f64; 9] = [
-            0.0,
-            -0.0,
-            0.004,
-            -0.005,
-            1e9,
-            -1e300,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        let mut state = 0x9E37_79B9_7F4A_7C15u64;
-        move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let scale = 10f64.powi((state >> 8 & 7) as i32 - 3);
-            match EDGES.get((state >> 16 & 31) as usize) {
-                Some(edge) => *edge,
-                None => (state >> 32) as f64 / f64::from(u32::MAX) * scale - scale / 2.0,
+    const GLYPHS: Canvas = Canvas {
+        mode: WritingMode::HorizontalTb,
+        write: |out, op, mode| {
+            (TEST_CANVAS.write)(out, op, mode);
+            let DrawOp::Text(object) = op else { return };
+            for run in &object.runs {
+                let start = out.text.len();
+                out.text.extend(run.glyphs.iter().map(|_| '#'));
+                out.runs.push(GlyphRun {
+                    font: run.font,
+                    range: start..out.text.len(),
+                });
+                out.glyphs.extend(&run.glyphs);
+                out.codes_len += run.glyphs.len();
             }
+        },
+        write_glyphs: TEST_CANVAS.write_glyphs,
+    };
+
+    fn text(font: usize, glyphs: usize) -> DrawOp {
+        let run = TextRun {
+            font: FontId::Program(font),
+            size: 10.0,
+            bold: false,
+            origin: None,
+            letter_spacing: None,
+            rise: 0.0,
+            text: RunText::Glyphs,
+            glyphs: (0..glyphs as u16).collect(),
+            gaps: Vec::new(),
+            written: None,
+        };
+        DrawOp::Text(TextObject {
+            color: [0.0; 3],
+            bold_width: None,
+            origin: None,
+            actual: None,
+            runs: vec![run.clone(), run],
+        })
+    }
+
+    fn tagged(mcid: usize) -> DrawOp {
+        DrawOp::BeginTagged { tag: "P", mcid }
+    }
+
+    fn image() -> DrawOp {
+        DrawOp::Image {
+            index: 0,
+            rect: Rect::from([0.0; 4]),
         }
     }
 
-    fn list_of(canvas: Canvas, ops: Vec<DrawOp>) -> DisplayList {
-        let mut list = DisplayList::new(canvas);
-        ops.into_iter().for_each(|op| list.push(op));
+    const ARTIFACT: DrawOp = DrawOp::BeginArtifact(Artifact::Layout);
+
+    fn list_of(ops: &[DrawOp]) -> DisplayList {
+        let mut list = DisplayList::new(GLYPHS);
+        ops.iter().for_each(|op| list.push(op.clone()));
         list
     }
 
-    fn written(list: &DisplayList) -> String {
-        let mut out = String::new();
-        for op in &list.ops {
-            (list.canvas.write)(&mut out, op, list.canvas.mode);
-        }
-        out
-    }
-
-    fn is_exact(list: &DisplayList) -> bool {
-        written(list).len() == list.byte_len()
+    fn runs(list: &DisplayList) -> Vec<(FontId, &str)> {
+        (list.drawn().runs.iter())
+            .map(|run| (run.font, &list.drawn().text[run.range.clone()]))
+            .collect()
     }
 
     #[test]
-    fn the_count_of_a_list_is_the_size_of_its_output() {
-        let mut next = numbers();
-        for mode in MODES {
-            let canvas = Canvas {
-                mode,
-                ..TEST_CANVAS
-            };
-            let mut all = DisplayList::new(canvas);
-            for round in 0..200 {
-                let ops = operations(&mut next);
-                let kinds: std::collections::BTreeSet<usize> = ops.iter().map(kind).collect();
-                assert!(kinds.into_iter().eq(0..14), "an operation has no sample");
-                let list = list_of(canvas, ops);
-                assert!(is_exact(&list), "{mode:?} round {round}");
-                all.append(list);
-            }
-            assert!(is_exact(&all), "{mode:?}");
+    fn joined_lists_are_the_same_as_one_list() {
+        let ops = [
+            tagged(3),
+            text(1, 2),
+            image(),
+            DrawOp::End,
+            ARTIFACT,
+            image(),
+            text(2, 5),
+            DrawOp::End,
+            tagged(4),
+            image(),
+            text(1, 1),
+            DrawOp::End,
+        ];
+        let whole = list_of(&ops);
+        assert_eq!(whole.marking().images(), [Some(3), Some(4)]);
+        for split in 0..=ops.len() {
+            let mut joined = list_of(&ops[..split]);
+            joined.append(list_of(&ops[split..]));
+            assert_eq!(joined.drawn().text, whole.drawn().text, "{split}");
+            assert_eq!(runs(&joined), runs(&whole), "{split}");
+            assert_eq!(joined.drawn().glyphs, whole.drawn().glyphs, "{split}");
+            assert_eq!(joined.byte_len(), whole.byte_len(), "{split}");
+            assert!(joined.marking().is_complete(), "{split}");
         }
+        let (one, two) = (FontId::Program(1), FontId::Program(2));
+        let expected = [(one, 2), (one, 2), (two, 5), (two, 5), (one, 1), (one, 1)];
+        assert_eq!(whole.byte_len(), whole.drawn().text.len() + 16);
+        let lengths = runs(&whole).into_iter();
+        assert!(lengths.eq(expected.map(|(font, count)| (font, &"#####"[..count]))));
     }
 
     #[test]
-    fn a_lost_operation_makes_the_count_wrong() {
-        let list = list_of(TEST_CANVAS, operations(&mut numbers()));
-        assert!(is_exact(&list));
-        for index in 0..list.ops.len() {
-            let mut faulty = list.clone();
-            let lost = faulty.ops.remove(index);
-            assert!(!is_exact(&faulty), "{lost:?}");
+    fn a_list_knows_the_sequence_of_an_image_only_from_its_own_operations() {
+        let mut open = list_of(&[tagged(3)]);
+        open.append(list_of(&[image(), DrawOp::End]));
+        assert_eq!(open.marking().images(), [None]);
+    }
+
+    #[test]
+    fn content_out_of_a_sequence_and_a_sequence_without_an_end_are_not_complete() {
+        let complete: [&[DrawOp]; 4] = [
+            &[],
+            &[DrawOp::Fade],
+            &[tagged(0), text(1, 1), DrawOp::End, ARTIFACT, DrawOp::End],
+            &[
+                tagged(0),
+                DrawOp::BeginActual("a".to_owned()),
+                text(1, 1),
+                DrawOp::End,
+                DrawOp::End,
+            ],
+        ];
+        for ops in complete {
+            assert!(list_of(ops).marking().is_complete(), "{ops:?}");
+        }
+        let faulty: [&[DrawOp]; 6] = [
+            &[text(1, 1)],
+            &[image()],
+            &[tagged(0), text(1, 1)],
+            &[DrawOp::End],
+            &[tagged(0), DrawOp::End, text(1, 1)],
+            &[DrawOp::End, tagged(0)],
+        ];
+        for ops in faulty {
+            assert!(!list_of(ops).marking().is_complete(), "{ops:?}");
         }
     }
 
@@ -700,8 +776,7 @@ mod tests {
     fn the_layout_stops_one_byte_under_the_size_of_its_pages() {
         let pages = layout(1 << 20).unwrap();
         assert!(pages.len() > 1);
-        assert!(pages.iter().all(is_exact));
-        let total = pages.iter().map(|page| written(page).len()).sum();
+        let total = pages.iter().map(DisplayList::byte_len).sum();
         assert!(layout(total).is_ok());
         assert_eq!(
             layout(total - 1).err(),

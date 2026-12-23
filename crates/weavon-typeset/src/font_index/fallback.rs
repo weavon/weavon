@@ -1,6 +1,8 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+const FIRST_CJK: char = '\u{1100}';
+
 /// Returns the distinct Chinese and Japanese characters of each run of CJK
 /// text in `text`, for runs with more than one such character. A letter of a
 /// script other than CJK, such as a Latin word, ends a run.
@@ -18,6 +20,9 @@ pub(super) fn cjk_runs(text: &str) -> Vec<String> {
         run.clear();
     };
     for c in text.chars() {
+        if run.is_empty() && c < FIRST_CJK {
+            continue;
+        }
         if super::super::font::is_han_run_char(c) {
             if is_cluster_visible(c) && !c.is_whitespace() {
                 run.push(c);
@@ -28,6 +33,38 @@ pub(super) fn cjk_runs(text: &str) -> Vec<String> {
     }
     flush(&mut run);
     runs
+}
+
+pub(super) fn distinct_clusters(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut single = [false; 256];
+    let mut longer: HashSet<&str> = HashSet::new();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(first) = bytes.get(start) {
+        let rest = bytes.get(start + 1..).unwrap_or_default();
+        if first.is_ascii() && rest.first().is_none_or(u8::is_ascii) {
+            if !std::mem::replace(&mut single[usize::from(*first)], true) {
+                out.push(text.at(start..start + 1));
+            }
+            start += 1;
+            continue;
+        }
+        let len = 1 + rest.iter().position(u8::is_ascii).unwrap_or(rest.len());
+        let part = text.at(start..start + len);
+        for range in grapheme_clusters(part) {
+            let cluster = part.at(range);
+            let is_new = match cluster.as_bytes() {
+                [byte] => !std::mem::replace(&mut single[usize::from(*byte)], true),
+                _ => longer.insert(cluster),
+            };
+            if is_new {
+                out.push(cluster);
+            }
+        }
+        start += len;
+    }
+    out
 }
 
 /// Maximum number of additional system fallback faces loaded per document for
@@ -190,10 +227,8 @@ pub(crate) fn discover_for_uncovered_clusters(
     }
     let norm = normalize_nfc(doc_text);
     let mut uncovered: Vec<String> = Vec::new();
-    let mut seen_clusters: HashSet<&str> = HashSet::new();
-    for range in grapheme_clusters(&norm) {
-        let cluster = norm.at(range);
-        if cluster.trim().is_empty() || !seen_clusters.insert(cluster) {
+    for cluster in distinct_clusters(&norm) {
+        if cluster.trim().is_empty() {
             continue;
         }
         let has_visible = cluster.chars().any(is_cluster_visible);

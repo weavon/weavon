@@ -1,3 +1,4 @@
+use super::line_run::WrittenRun;
 use super::*;
 use crate::cjk::tategaki::{Orientation, orientation};
 use weavon_ast::slicing::EditExt as _;
@@ -128,16 +129,21 @@ pub(crate) struct Typeset {
     pub(super) fonts: Fonts,
     pub(super) styles: Vec<RunStyle>,
     pub(super) index: Vec<([u64; 23], StyleId)>,
+    pub(super) word_breaks: hyphen::WordBreaks,
+    pub(crate) scratch: knuth_plass::Scratch,
+    pub(super) space: Option<(StyleId, f64)>,
     pub(crate) vertical: bool,
 }
 
 impl Typeset {
-    #[cfg(test)]
     pub(crate) fn new(fonts: Fonts) -> Self {
         Self {
             fonts,
             styles: Vec::new(),
             index: Vec::new(),
+            word_breaks: hyphen::WordBreaks::default(),
+            scratch: knuth_plass::Scratch::default(),
+            space: None,
             vertical: false,
         }
     }
@@ -171,6 +177,17 @@ impl Typeset {
         self.fonts.measure(text, style.font()) * style.font_size()
     }
 
+    pub(crate) fn space_width(&mut self, id: StyleId) -> f64 {
+        if let Some((style, width)) = self.space
+            && style == id
+        {
+            return width;
+        }
+        let width = self.measure(" ", id);
+        self.space = Some((id, width));
+        width
+    }
+
     #[inline(never)]
     pub(crate) fn measure_prefer_cjk(&mut self, text: &str, id: StyleId) -> f64 {
         let Some(style) = self.styles.get(usize::from(id.0)) else {
@@ -186,6 +203,55 @@ impl Typeset {
         };
         let (font, size) = (style.font(), style.font_size());
         self.fonts.extent(text, font).width * size
+    }
+
+    pub(super) fn wrap(
+        &mut self,
+        pieces: &[Piece],
+        config: BreakConfig,
+        base_dir: Direction,
+    ) -> Vec<Line> {
+        let align = config.align.resolve(base_dir);
+        let config = BreakConfig {
+            align,
+            hyphens: if align == Align::Center {
+                Hyphens::None
+            } else {
+                config.hyphens
+            },
+            protrusion: config.protrusion && base_dir != Direction::Rtl,
+            ..config
+        };
+        let mut lines = knuth_plass::break_paragraph(pieces, config, self);
+        for line in &mut lines {
+            line.base_dir = base_dir;
+        }
+        lines
+    }
+
+    pub(super) fn forget_styles(&mut self, known: usize) -> Vec<RunStyle> {
+        if self.styles.len() <= known {
+            return Vec::new();
+        }
+        self.index.retain(|(_, id)| usize::from(id.0) < known);
+        self.space = None;
+        self.styles.split_off(known)
+    }
+
+    pub(super) fn fork_for_measuring(&self) -> Self {
+        Self {
+            fonts: self.fonts.fork_for_measuring(),
+            styles: self.styles.clone(),
+            index: self.index.clone(),
+            word_breaks: self.word_breaks.clone(),
+            scratch: knuth_plass::Scratch::default(),
+            space: None,
+            vertical: self.vertical,
+        }
+    }
+
+    pub(crate) fn word_breaks(&mut self, word: &str, lang: HyphenLang, breaks: &mut Vec<usize>) {
+        self.word_breaks.find(word, lang, breaks);
     }
 
     pub(crate) fn fonts_mut(&mut self) -> &mut Fonts {
@@ -260,10 +326,10 @@ pub(crate) enum Piece {
     Soft,
     Break,
     Anchor(String),
-    Image(ImagePiece),
+    Image(Box<ImagePiece>),
     Math(MathPiece),
     Checkbox(Checkbox, StyleId),
-    Ruby(RubyPiece),
+    Ruby(Box<RubyPiece>),
     /// The page number at the end of a table of contents entry. A `leader()`
     /// fills the gap from the label to this piece, and the piece sits at the
     /// right edge of its line.
@@ -296,9 +362,16 @@ pub(crate) struct ImagePiece {
 }
 
 impl ImagePiece {
-    pub(crate) fn baseline_at(&self, height: f64) -> Option<f64> {
-        self.baseline
-            .map(|baseline| baseline * height / self.height.max(0.01))
+    pub(crate) fn at_height(&self, height: f64) -> SegImage {
+        SegImage {
+            image: self.image,
+            height,
+            alt: self.alt.clone(),
+            align: self.align,
+            baseline: self
+                .baseline
+                .map(|baseline| baseline * height / self.height.max(0.01)),
+        }
     }
 
     pub(crate) fn inline_cap(&self) -> f64 {
@@ -375,15 +448,15 @@ pub(crate) struct SegImage {
 /// A box in a line instead of text.
 #[derive(Clone)]
 pub(crate) enum SegBox {
-    Image(SegImage),
+    Image(Box<SegImage>),
     Math(MathPiece),
     Checkbox(Checkbox),
-    Ruby(RubyPiece),
+    Ruby(Box<RubyPiece>),
 }
 
 #[derive(Clone)]
 pub(crate) struct Seg {
-    pub(crate) text: String,
+    pub(crate) text: Text,
     pub(crate) style: StyleId,
     pub(crate) width: f64,
     /// Natural font advance width in points (equals `width` unless leading or
@@ -407,7 +480,7 @@ pub(crate) struct Seg {
 }
 
 impl Seg {
-    pub(crate) fn text(text: String, style: StyleId, ts: &mut Typeset) -> Self {
+    pub(crate) fn text(text: Text, style: StyleId, ts: &mut Typeset) -> Self {
         let expandable = !ts.style(style).mono;
         let width = ts.measure(&text, style);
         Seg {
@@ -431,7 +504,7 @@ impl Seg {
             width,
             raw_width: width,
             lead_shift: 0.0,
-            text: "-".to_owned(),
+            text: "-".into(),
             style,
             extra_advance: 0.0,
             expandable,
@@ -452,9 +525,9 @@ impl Seg {
                 } else {
                     1
                 };
-                ".".repeat(count)
+                ".".repeat(count).into()
             }
-            LeaderKind::Space => " ".to_owned(),
+            LeaderKind::Space => " ".into(),
         };
         let mut seg = Seg::text(text, style, ts);
         seg.expandable = false;
@@ -463,19 +536,26 @@ impl Seg {
 
     pub(crate) fn checkbox(kind: Checkbox, style: StyleId, ts: &Typeset) -> Self {
         let size = ts.style(style).font_size();
-        Self::checkbox_with_width(kind, style, Checkbox::advance(size))
+        Self::boxed(SegBox::Checkbox(kind), style, Checkbox::advance(size))
     }
 
-    pub(crate) fn checkbox_with_width(kind: Checkbox, style: StyleId, width: f64) -> Self {
+    pub(crate) fn ruby(ruby: &RubyPiece, width: f64) -> Self {
         Seg {
-            text: String::new(),
+            text: ruby.base.as_str().into(),
+            ..Self::boxed(SegBox::Ruby(Box::new(ruby.clone())), ruby.style, width)
+        }
+    }
+
+    pub(crate) fn boxed(boxed: SegBox, style: StyleId, width: f64) -> Self {
+        Seg {
+            text: Text::default(),
             style,
             width,
             raw_width: width,
             lead_shift: 0.0,
             extra_advance: 0.0,
             expandable: false,
-            boxed: Some(SegBox::Checkbox(kind)),
+            boxed: Some(boxed),
             discretionary_hyphen: false,
             prefer_cjk_font: false,
         }
@@ -505,6 +585,8 @@ pub(crate) struct Line {
     pub(crate) join_without_space: bool,
     /// Paragraph-level base direction (UAX #9 P2/P3 or explicit `dir`).
     pub(crate) base_dir: Direction,
+    pub(super) known_ltr: bool,
+    pub(super) written: Vec<WrittenRun>,
 }
 
 impl Default for Line {
@@ -521,6 +603,8 @@ impl Default for Line {
             hard_break_after: false,
             join_without_space: false,
             base_dir: Direction::Ltr,
+            known_ltr: false,
+            written: Vec::new(),
         }
     }
 }
@@ -549,6 +633,11 @@ impl Line {
             return;
         }
         self.segs.push(seg);
+    }
+
+    pub(super) fn needs_bidi(&self) -> bool {
+        self.base_dir == Direction::Rtl
+            || !self.known_ltr && self.segs.iter().any(|seg| has_rtl(&seg.text))
     }
 
     pub(super) fn has_upright_text(&self) -> bool {

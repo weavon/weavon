@@ -15,6 +15,7 @@ pub(super) struct TreeObjects {
     /// The object number of the structure tree root.
     pub(super) root: u32,
     pub(super) objects: Vec<(u32, String)>,
+    pub(super) kept: Vec<bool>,
 }
 
 pub(super) fn tree_objects(
@@ -175,7 +176,11 @@ pub(super) fn tree_objects(
                 id_at(&ids, DOCUMENT)
             ),
         ));
-    TreeObjects { root, objects }
+    TreeObjects {
+        root,
+        objects,
+        kept,
+    }
 }
 
 fn push_attributes(out: &mut String, attributes: &Attributes) {

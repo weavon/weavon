@@ -63,6 +63,9 @@ impl Fonts {
 
     /// Returns the width of a text at size 1, from a cache.
     pub fn measure(&mut self, text: &str, font: Font) -> f64 {
+        if let Some(width) = self.plain_width(text, font) {
+            return width;
+        }
         let mut chars = text.chars();
         if let (Some(c), None) = (chars.next(), chars.next())
             && let Some((_, _, adv)) = self.resolve_char_fast(c, font, false)
@@ -240,6 +243,7 @@ impl Fonts {
                 text: RunText::Glyphs,
                 glyphs: glyphs.iter().map(|(glyph, _)| glyph.0).collect(),
                 gaps: Vec::new(),
+                written: None,
             }],
         })
     }
@@ -340,6 +344,12 @@ impl Fonts {
         stretch: f64,
         prefer_cjk: bool,
     ) -> Option<TextObject> {
+        if dir == Direction::Ltr
+            && !(prefer_cjk && self.has_cjk_fallback())
+            && let Some(object) = self.plain_object(text, font, size, color, at, stretch)
+        {
+            return Some(object);
+        }
         let runs = self.runs_with_cjk_pref(text, font, dir, prefer_cjk);
         if runs.is_empty() {
             return None;
@@ -402,6 +412,7 @@ impl Fonts {
                 text: run.text,
                 glyphs,
                 gaps,
+                written: None,
             });
         }
         Some(TextObject {

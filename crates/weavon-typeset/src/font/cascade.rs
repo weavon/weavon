@@ -41,6 +41,7 @@ pub(super) enum Choice {
 pub(super) struct FamilyList(Box<[Choice]>);
 
 /// The chains of one font with a `font-family` list.
+#[derive(Clone)]
 pub(super) struct StackPair {
     pub(super) normal: Chain,
     /// The chain for shared CJK punctuation, when the set has CJK faces.
@@ -252,6 +253,37 @@ impl Fonts {
         self.css_stacks.get(&font.with_cjk(0))
     }
 
+    pub(crate) fn fork_for_measuring(&self) -> Self {
+        Self {
+            faces: self.faces.iter().map(Face::without_usage).collect(),
+            stacks: self.stacks.clone(),
+            cjk_stacks: self.cjk_stacks.clone(),
+            cjk_chains: self.cjk_chains.clone(),
+            cjk_runs: self.cjk_runs,
+            family_lists: self.family_lists.clone(),
+            list_ids: self.list_ids.clone(),
+            family_ids: self.family_ids.clone(),
+            css_stacks: self.css_stacks.clone(),
+            chain_entries: self.chain_entries,
+            variants: Vec::new(),
+            by_variant: Vec::new(),
+            widths: HashMap::new(),
+            cached_widths: 0,
+            plain: self.plain.clone(),
+            last_plain: self.last_plain,
+            box_metrics: HashMap::new(),
+            char_fast: HashMap::new(),
+            missing: Vec::new(),
+            complex: Vec::new(),
+            extra_ids: 0,
+            extras: self.extras.clone(),
+            sources: self.sources.clone(),
+            families: self.families.clone(),
+            math: self.math,
+            outlined: self.outlined,
+        }
+    }
+
     /// Forgets the glyph use, the font resources and the missing characters
     /// of a layout pass that the writer discards. The faces, the chains and
     /// the measurement caches stay.
@@ -259,6 +291,9 @@ impl Fonts {
         for face in &mut self.faces {
             face.used = GlyphSet::new();
             face.pictures.clear();
+        }
+        for font in &mut self.plain {
+            font.clear_usage();
         }
         self.variants.clear();
         self.by_variant.clear();

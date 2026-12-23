@@ -1,8 +1,17 @@
+use super::line_run::LinePart;
 use super::*;
 
 /// Returns `true` for a character of a script that goes from right to left.
 pub fn is_rtl(c: char) -> bool {
     matches!(u32::from(c), 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
+}
+
+pub(crate) fn has_rtl(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(is_rtl)
+}
+
+pub(super) fn pieces_have_rtl(pieces: &[Piece]) -> bool {
+    (pieces.iter()).any(|piece| matches!(piece, Piece::Text(text, _) if has_rtl(text)))
 }
 
 /// Computes the base direction of a paragraph once from `explicit` (document,
@@ -12,10 +21,7 @@ pub(super) fn paragraph_base_direction(pieces: &[Piece], explicit: Option<Direct
     if let Some(dir) = explicit {
         return dir;
     }
-    let has_rtl = pieces
-        .iter()
-        .any(|piece| matches!(piece, Piece::Text(t, _) if t.chars().any(is_rtl)));
-    if !has_rtl {
+    if !pieces_have_rtl(pieces) {
         return Direction::Ltr;
     }
     let mut full = String::new();
@@ -61,18 +67,19 @@ pub(super) fn list_blocks_direction(items: &[Vec<Block>]) -> Direction {
     paragraph_direction(&text)
 }
 
-/// Returns the segments of a line in visual order: the segment index, the
-/// byte range of its text and the direction. A line without right-to-left
-/// text and with an LTR paragraph base keeps its order.
-pub(super) fn visual_order(line: &Line) -> Vec<(usize, Range<usize>, Direction)> {
-    let rtl =
-        line.base_dir == Direction::Rtl || line.segs.iter().any(|seg| seg.text.chars().any(is_rtl));
+/// Returns the parts of a line in visual order. A line for which
+/// [`Line::needs_bidi`] is `false` keeps its order.
+pub(super) fn visual_order(line: &Line, rtl: bool) -> Vec<LinePart> {
     if !rtl {
         return line
             .segs
             .iter()
             .enumerate()
-            .map(|(index, seg)| (index, 0..seg.text.len(), Direction::Ltr))
+            .map(|(index, seg)| LinePart {
+                seg: index,
+                text: 0..seg.text.len(),
+                dir: Direction::Ltr,
+            })
             .collect();
     }
     let mut text = String::new();
@@ -100,7 +107,11 @@ pub(super) fn visual_order(line: &Line) -> Vec<(usize, Range<usize>, Direction)>
             } else {
                 from - span.start..to - span.start
             };
-            parts.push((index, range, run.direction));
+            parts.push(LinePart {
+                seg: index,
+                text: range,
+                dir: run.direction,
+            });
         }
         if run.direction == Direction::Rtl {
             parts.reverse();

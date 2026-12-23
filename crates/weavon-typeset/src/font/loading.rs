@@ -407,10 +407,7 @@ impl Fonts {
             ];
             Some(cjk_orders.map(&build_stack))
         };
-        let math = faces.iter().position(|face| {
-            let table = face.data.face().math();
-            table.is_ok_and(|table| table.is_some_and(|table| table.constants().is_some()))
-        });
+        let math = math_face(&faces);
         Ok(Fonts {
             outlined: faces.iter().any(|face| face.outlined),
             faces,
@@ -427,6 +424,8 @@ impl Fonts {
             by_variant: Vec::new(),
             widths: HashMap::new(),
             cached_widths: 0,
+            plain: Vec::new(),
+            last_plain: 0,
             box_metrics: HashMap::new(),
             char_fast: HashMap::new(),
             missing: Vec::new(),
@@ -454,4 +453,12 @@ impl Fonts {
         fonts.cjk_runs = self.cjk_runs;
         Ok(fonts)
     }
+}
+
+/// Returns the first face with the constants of a math table.
+fn math_face(faces: &[Face]) -> Option<usize> {
+    faces.iter().position(|face| {
+        let table = face.data.face().math();
+        table.is_ok_and(|table| table.is_some_and(|table| table.constants().is_some()))
+    })
 }

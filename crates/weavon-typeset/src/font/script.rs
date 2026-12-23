@@ -320,6 +320,9 @@ pub fn document_cjk_lang(doc: &Pandoc, tag: &str) -> Option<CjkLang> {
     }
     impl Counts {
         fn add(&mut self, text: &str) {
+            if text.is_ascii() {
+                return;
+            }
             for c in text.chars() {
                 match u32::from(c) {
                     0x3040..=0x309F => self.hiragana += 1,

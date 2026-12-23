@@ -5,6 +5,8 @@
 //! all-permissive notice).
 //! The layout builds each language trie on first use.
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 const PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patterns.bin"));
@@ -155,9 +157,9 @@ pub(crate) fn table(lang: HyphenLang) -> Option<&'static HyphenTable> {
 
 /// Strips soft hyphens (`U+00AD`) from `text` and returns the clean string
 /// along with the byte offsets in the clean string where soft hyphens occurred.
-pub(crate) fn strip_soft_hyphens(text: &str) -> (String, Vec<usize>) {
-    if !text.contains('\u{00AD}') {
-        return (text.to_owned(), Vec::new());
+pub(crate) fn strip_soft_hyphens(text: &str) -> (Cow<'_, str>, Vec<usize>) {
+    if text.is_ascii() || !text.contains('\u{00AD}') {
+        return (Cow::Borrowed(text), Vec::new());
     }
     let mut clean = String::with_capacity(text.len());
     let mut offsets = Vec::new();
@@ -174,7 +176,99 @@ pub(crate) fn strip_soft_hyphens(text: &str) -> (String, Vec<usize>) {
     while offsets.last().copied() == Some(clean.len()) {
         offsets.pop();
     }
-    (clean, offsets)
+    (Cow::Owned(clean), offsets)
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct WordBreaks {
+    words: Vec<KnownWord>,
+}
+
+#[derive(Clone, Default)]
+struct KnownWord {
+    word: WordKey,
+    lang: Option<HyphenLang>,
+    breaks: u32,
+}
+
+type WordKey = [u64; 3];
+
+impl WordBreaks {
+    const BITS: u32 = 11;
+    const WAYS: usize = 4;
+
+    pub(crate) fn find(&mut self, token: &str, lang: HyphenLang, breaks: &mut Vec<usize>) {
+        breaks.clear();
+        let Some(core) = hyphenated_part(token) else {
+            return;
+        };
+        let word = token.get(core.clone()).unwrap_or_default();
+        if word.len() < MIN_WORD_CHARS {
+            return;
+        }
+        let compute = || table(lang).map_or_else(Vec::new, |table| table.hyphenate_word(word));
+        let Some(word) = word_key(word) else {
+            breaks.extend(compute().iter().map(|offset| core.start + offset));
+            return;
+        };
+        let set = self.set(word);
+        let known = |known: &KnownWord| known.lang == Some(lang) && known.word == word;
+        let place = set.iter().position(known).unwrap_or_else(|| {
+            let last = set.len() - 1;
+            set[last] = KnownWord {
+                word,
+                lang: Some(lang),
+                breaks: compute().iter().fold(0, |bits, offset| bits | 1 << offset),
+            };
+            last
+        });
+        set[..=place].rotate_right(1);
+        let mut bits = set[0].breaks;
+        while bits != 0 {
+            breaks.push(core.start + bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+    }
+
+    fn set(&mut self, word: WordKey) -> &mut [KnownWord] {
+        if self.words.is_empty() {
+            self.words = vec![KnownWord::default(); Self::WAYS << Self::BITS];
+        }
+        let hash = word.iter().fold(0u64, |hash, part| {
+            (hash.rotate_left(29) ^ part).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        }) >> (u64::BITS - Self::BITS);
+        let start = hash as usize * Self::WAYS;
+        &mut self.words[start..start + Self::WAYS]
+    }
+}
+
+fn word_key(word: &str) -> Option<WordKey> {
+    let mut key = [0; 24];
+    key.get_mut(..word.len())?.copy_from_slice(word.as_bytes());
+    let (parts, _) = key.as_chunks();
+    let mut out = WordKey::default();
+    for (out, part) in out.iter_mut().zip(parts) {
+        *out = u64::from_le_bytes(*part);
+    }
+    Some(out)
+}
+
+/// Returns the part of `token` between its first and its last letter. Returns
+/// `None` for a URL, an email address, a path, an identifier or a token with a
+/// digit.
+fn hyphenated_part(token: &str) -> Option<Range<usize>> {
+    if token.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return Some(0..token.len());
+    }
+    let mut part: Option<Range<usize>> = None;
+    for (at, c) in token.char_indices() {
+        if c.is_alphabetic() {
+            part = Some(part.map_or(at, |part| part.start)..at + c.len_utf8());
+        } else if matches!(c, '@' | '/' | '\\' | '_' | ':') || c.is_numeric() {
+            return None;
+        }
+    }
+    part.filter(|_| !token.contains("www."))
 }
 
 /// Computes discretionary hyphenation byte offsets for a single clean word
@@ -219,29 +313,19 @@ impl HyphenTable {
     /// Returns byte offsets inside `token` (which may have leading or trailing
     /// punctuation) where automatic hyphenation is permitted.
     fn hyphenate_token(&self, token: &str) -> Vec<usize> {
-        // Quick rejection of URLs, emails, paths, identifiers, and digits.
-        if token.contains(['@', '/', '\\', '_', ':'])
-            || token.contains("www.")
-            || token.chars().any(char::is_numeric)
-        {
+        let Some(part) = hyphenated_part(token) else {
             return Vec::new();
+        };
+        let mut breaks = self.hyphenate_word(token.get(part.clone()).unwrap_or_default());
+        for offset in &mut breaks {
+            *offset += part.start;
         }
-        // Trim leading/trailing non-alphabetic punctuation (quotes, parens, commas).
-        let Some(core_start) = token.find(char::is_alphabetic) else {
-            return Vec::new();
-        };
-        let Some(last_alpha_offset) = token.rfind(char::is_alphabetic) else {
-            return Vec::new();
-        };
-        let last_ch_len = token
-            .get(last_alpha_offset..)
-            .and_then(|s| s.chars().next())
-            .map_or(0, char::len_utf8);
-        let core_end = last_alpha_offset + last_ch_len;
-        let Some(core) = token.get(core_start..core_end) else {
-            return Vec::new();
-        };
+        breaks
+    }
 
+    /// Returns the byte offsets inside `core` where automatic hyphenation is
+    /// permitted.
+    fn hyphenate_word(&self, core: &str) -> Vec<usize> {
         // Core must be strictly alphabetic (no internal hyphens, apostrophes,
         // dots, or symbols; compound hyphenated words already break at `-`).
         let mut char_starts: Vec<usize> = Vec::with_capacity(core.len() + 1);
@@ -263,7 +347,7 @@ impl HyphenTable {
             if lc.next().is_some() {
                 return Vec::new();
             }
-            char_starts.push(core_start + offset);
+            char_starts.push(offset);
             lowered.push(first);
         }
         let word_len = char_starts.len();
@@ -662,6 +746,49 @@ mod tests {
         ] {
             let tbl = table(lang);
             assert!(tbl.is_some(), "failed to load {lang:?}");
+        }
+    }
+
+    #[test]
+    fn known_words_have_the_breaks_of_a_new_search() {
+        let mut words = WordBreaks::default();
+        let mut breaks = Vec::new();
+        let long = "Donaudampfschifffahrtsgesellschaft";
+        let mut tokens: Vec<String> = [
+            "",
+            "it",
+            "typesetting",
+            "(typesetting),",
+            "\u{201C}algorithm\u{201D}",
+            "don't",
+            "Caf\u{E9}kultur",
+            "\u{FC}bersetzungen",
+            "person@example.com",
+            "www.example.org",
+            "version2",
+            long,
+        ]
+        .map(str::to_owned)
+        .into();
+        let parts = ["con", "ter", "mina", "tion", "rep", "able", "ing", "den"];
+        for a in parts {
+            for b in parts {
+                for c in parts {
+                    for d in parts {
+                        for e in ["", "s", "er"] {
+                            tokens.push(format!("{a}{b}{c}{d}{e}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tokens.len() > WordBreaks::WAYS << WordBreaks::BITS);
+        for lang in [HyphenLang::EnUs, HyphenLang::De, HyphenLang::EnUs] {
+            for token in &tokens {
+                words.find(token, lang, &mut breaks);
+                let expected = opportunities(token, &[], Some(lang), Hyphens::Auto);
+                assert_eq!(breaks, expected, "{token} {lang:?}");
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::text_show::LinePiece;
+use super::line_run::LinePart;
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 
@@ -112,11 +112,12 @@ impl<'d> Layout<'d, '_> {
             Align::Right | Align::End => (w - line.width).max(0.0),
         };
         let page = self.page_index();
-        if !self.tags.is_artifact()
-            && !self.s.vertical
-            && (line.base_dir == Direction::Rtl
-                || line.segs.iter().any(|seg| seg.text.chars().any(is_rtl)))
-        {
+        if self.dry_run {
+            self.place_anchors(line, x, top);
+            return;
+        }
+        let rtl = line.needs_bidi();
+        if rtl && !self.tags.is_artifact() && !self.s.vertical {
             self.tags
                 .set_default_direction(self.tags.top(), line.base_dir);
         }
@@ -129,22 +130,23 @@ impl<'d> Layout<'d, '_> {
             active_tz: 100.0f64,
             areas: Vec::new(),
         };
-        let ordered = visual_order(line);
+        let ordered = visual_order(line, rtl);
         let mut pos = 0usize;
-        while let Some((index, range, dir)) = ordered.get(pos) {
+        while let Some(LinePart {
+            seg,
+            text: range,
+            dir,
+        }) = ordered.get(pos)
+        {
             let dir = *dir;
-            let Some(seg) = line.segs.get(*index) else {
+            let Some(seg) = line.segs.get(*seg) else {
                 pos += 1;
                 continue;
             };
             let style = self.ts.style(seg.style).clone();
             let size = style.font_size();
             let y = baseline + style.rise * style.size;
-            let want_tz = if seg.boxed.is_none() && seg.expandable {
-                line.tz
-            } else {
-                100.0
-            };
+            let want_tz = line.scale_percent(seg);
             let link_elem = style.link.and_then(|link| self.link_elem(link));
             let mark = link_elem.map_or(Mark::Content, Mark::Elem);
             let sd = SegDraw {
@@ -162,10 +164,6 @@ impl<'d> Layout<'d, '_> {
             // justified or CJK-spaced line into one PDF `TJ` array so the line
             // emits a single text object (compact streams and seamless text extraction).
             if (line.justified || line.has_cjk_spacing)
-                && seg.boxed.is_none()
-                && !seg.discretionary_hyphen
-                && dir == Direction::Ltr
-                && pos + 1 < ordered.len()
                 && let Some(end_pos) = self.draw_run_group(line, &ordered, pos, &sd, &mut ld)
             {
                 pos = end_pos;
@@ -230,14 +228,19 @@ impl<'d> Layout<'d, '_> {
                     self.link_areas.push((page, rect, link, Some(elem)));
                 }
             }
-            for anchor in &line.anchors {
-                if let Err(i) = self
-                    .anchors
-                    .binary_search_by(|(k, _)| k.as_str().cmp(anchor.as_str()))
-                {
-                    self.anchors
-                        .insert_at(i, (anchor.clone(), (page, x + self.col_dx, top)));
-                }
+        }
+        self.place_anchors(line, x, top);
+    }
+
+    fn place_anchors(&mut self, line: &Line, x: f64, top: f64) {
+        if self.tags.is_artifact() {
+            return;
+        }
+        let place = (self.page_index(), x + self.col_dx, top);
+        for anchor in &line.anchors {
+            let known = |(k, _): &(String, _)| k.as_str().cmp(anchor.as_str());
+            if let Err(i) = self.anchors.binary_search_by(known) {
+                self.anchors.insert_at(i, (anchor.clone(), place));
             }
         }
     }
@@ -245,7 +248,7 @@ impl<'d> Layout<'d, '_> {
     fn draw_run_group(
         &mut self,
         line: &Line,
-        ordered: &[(usize, Range<usize>, Direction)],
+        ordered: &[LinePart],
         pos: usize,
         sd: &SegDraw<'_>,
         ld: &mut LineDraw,
@@ -260,91 +263,39 @@ impl<'d> Layout<'d, '_> {
             ..
         } = *sd;
         let (baseline, pill_z) = (ld.baseline, ld.pill_z);
-        let mut end_pos = pos + 1;
-        while let Some(&(n_idx, _, n_dir)) = ordered.get(end_pos) {
-            let Some(n_seg) = line.segs.get(n_idx) else {
-                break;
-            };
-            if n_seg.boxed.is_some()
-                || n_seg.discretionary_hyphen
-                || n_dir != Direction::Ltr
-                || n_seg.style != seg.style
-                || n_seg.expandable != seg.expandable
-                || n_seg.prefer_cjk_font != seg.prefer_cjk_font
-            {
-                break;
-            }
-            end_pos += 1;
-        }
-        if end_pos <= pos + 1 {
-            return None;
-        }
+        let end_pos = line.run_end(ordered, pos)?;
+        let parts = ordered.get(pos..end_pos)?;
         if (want_tz - ld.active_tz).abs() >= 0.005 {
             self.fg(mark).push(DrawOp::ScaleText(want_tz));
             ld.active_tz = want_tz;
         }
         let start_cursor = ld.cursor;
-        let mut group_total = 0.0;
-        let mut pieces_to_show = Vec::with_capacity(end_pos - pos);
-        let tz_scale = want_tz / 100.0;
-        for &(g_idx, ref g_range, _) in ordered.get(pos..end_pos).unwrap_or(&[]) {
-            let Some(g_seg) = line.segs.get(g_idx) else {
-                continue;
+        let segs = parts.first()?.seg..parts.last()?.seg + 1;
+        let (object, run) =
+            match line.written_run(&mut self.ts.fonts, segs, style, &mut ld.cursor, y) {
+                Some((object, run)) => (Some(object), run),
+                None => (None, line.run_pieces(&mut self.ts, parts, &mut ld.cursor)),
             };
-            let g_part = str_range(&g_seg.text, g_range.start, g_range.end);
-            let full_range = g_range.len() == g_seg.text.len();
-            let g_width = if full_range {
-                g_seg.width
-            } else if g_seg.prefer_cjk_font {
-                self.ts.measure_prefer_cjk(g_part, g_seg.style)
-            } else {
-                self.ts.measure(g_part, g_seg.style)
-            };
-            let g_raw_width = if full_range { g_seg.raw_width } else { g_width };
-            let g_lead = if g_range.start == 0 {
-                g_seg.lead_shift
-            } else {
-                0.0
-            };
-            let g_scaled = if g_seg.expandable {
-                g_width * tz_scale
-            } else {
-                g_width
-            };
-            let g_raw_scaled = if g_seg.expandable {
-                g_raw_width * tz_scale
-            } else {
-                g_raw_width
-            };
-            let g_extra = if g_range.end == g_seg.text.len() {
-                g_seg.extra_advance
-            } else {
-                0.0
-            };
-            pieces_to_show.push(LinePiece {
-                text: g_part,
-                start: ld.cursor + g_lead,
-                width: g_raw_scaled,
-                space_after: g_extra,
-            });
-            ld.cursor += g_scaled + g_extra;
-            group_total += g_scaled + g_extra;
-        }
+        let group_total = run.width;
         self.draw_pill(style, start_cursor, group_total, baseline, size, pill_z);
-        self.show_justified_text(
-            mark,
-            &pieces_to_show,
-            style.font(),
-            size,
-            style.color,
-            y,
-            want_tz,
-            line.has_cjk_spacing,
-            seg.prefer_cjk_font,
-        );
+        if object.is_some() {
+            self.show_object(mark, object);
+        } else {
+            self.show_justified_text(
+                mark,
+                &run.pieces,
+                style.font(),
+                size,
+                style.color,
+                y,
+                want_tz,
+                line.has_cjk_spacing,
+                seg.prefer_cjk_font,
+            );
+        }
         if let Some(emphasis) = style.emphasis {
             let mut marks = DisplayList::new(self.canvas);
-            for piece in &pieces_to_show {
+            for piece in &run.pieces {
                 cjk::draw_emphasis_marks(
                     &mut marks,
                     piece.text,

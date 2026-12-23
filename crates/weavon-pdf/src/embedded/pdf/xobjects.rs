@@ -70,7 +70,7 @@ pub(super) fn write_form(
                     Real(1.0 / w),
                     Real(1.0 / h)
                 ),
-                remap_glyphs(ops, maps).as_bytes(),
+                &remap_glyphs(ops, maps),
             )
         }
         Form::Page(page) => write_page_form(file, page, id),
@@ -124,7 +124,7 @@ fn write_vector_resources(
         file.flate_stream_fmt(
             pattern_id,
             format_args!("{} /Resources {id} 0 R", pattern.entries),
-            remap_glyphs(&pattern.content, maps).as_bytes(),
+            &remap_glyphs(&pattern.content, maps),
         )?;
     }
     dict.push_str(" >> /XObject <<");
@@ -135,7 +135,7 @@ fn write_vector_resources(
             PdfXObjectData::Form(content) => {
                 let _ = write!(entries, " /Resources {id} 0 R");
                 let content = remap_glyphs(content, maps);
-                file.flate_stream(xobject_id, &entries, content.as_bytes())?;
+                file.flate_stream(xobject_id, &entries, &content)?;
             }
             PdfXObjectData::Image(samples) => {
                 entries.push_str(" /Filter /FlateDecode");
@@ -221,10 +221,8 @@ pub(super) fn write_imported_documents(
                 )?;
 
                 let remapped = subset_content(overlay, maps);
-                let mut content = String::with_capacity(remapped.len() + 32);
-                content.push_str("q\n/WvnImpPage Do\nQ\n");
-                content.push_str(&remapped);
-                file.flate_stream(content_id, "", content.as_bytes())?;
+                let content = [&b"q\n/WvnImpPage Do\nQ\n"[..], &remapped].concat();
+                file.flate_stream(content_id, "", &content)?;
 
                 let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
                     weavon_ast::join_text!(

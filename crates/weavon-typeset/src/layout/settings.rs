@@ -168,6 +168,9 @@ pub struct Settings {
     pub source: SourceLayout,
     /// The side tables of the raw HTML that the engine made native nodes of.
     pub html: HtmlTables,
+    /// The largest number of threads that break paragraphs. The number does not
+    /// change the pages.
+    pub threads: usize,
 }
 
 impl Default for Settings {
@@ -221,6 +224,7 @@ impl Default for Settings {
             highlight_registry: None,
             source: SourceLayout::default(),
             html: HtmlTables::default(),
+            threads: 1,
         }
     }
 }

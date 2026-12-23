@@ -1,20 +1,67 @@
 use super::*;
 use weavon_typeset::display::{
-    Artifact, Canvas, Cap, DisplayList, DrawOp, Gap, Join, Origin, PaintOp, Path, Point, Rect,
-    RunText, Saved, Segment, Shape, Symbol, TextObject, TextRun, Turn, WritingMode,
+    Artifact, Canvas, Cap, DisplayList, DrawOp, Drawn, Gap, GlyphRun, Join, Origin, PaintOp, Path,
+    Point, Rect, RunText, Saved, Segment, Shape, Symbol, TextObject, TextRun, Turn, WritingMode,
 };
 use weavon_typeset::font::FontId;
 
 pub(in super::super) const PAGE_CANVAS: Canvas = Canvas {
     mode: WritingMode::HorizontalTb,
     write: write_op,
+    write_glyphs,
 };
 
-pub(super) fn subset_content(list: &DisplayList, maps: &GlyphMaps) -> String {
-    remap_glyphs(&list.output(), maps)
+pub(super) fn subset_content(list: &DisplayList, maps: &GlyphMaps) -> Vec<u8> {
+    content_with(list, |out, font, glyphs| {
+        maps.push_literal(out, font, glyphs)
+    })
 }
 
-fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
+pub(in super::super) fn hex_content(list: &DisplayList) -> String {
+    let content = content_with(list, |out, font, glyphs| {
+        out.push(b'<');
+        for glyph in glyphs {
+            for place in (0..code_digits(font)).rev() {
+                out.push(b"0123456789ABCDEF"[usize::from(glyph >> (4 * place) & 0xF)]);
+            }
+        }
+        out.push(b'>');
+    });
+    String::from_utf8(content).unwrap_or_default()
+}
+
+fn content_with(list: &DisplayList, push_string: impl Fn(&mut Vec<u8>, FontId, &[u16])) -> Vec<u8> {
+    let drawn = list.drawn();
+    let text = drawn.text.as_bytes();
+    let mut glyphs = drawn.glyphs.as_slice();
+    let mut content = Vec::with_capacity(list.byte_len());
+    let mut copied = 0;
+    for GlyphRun { font, range } in &drawn.runs {
+        content.extend_from_slice(text.get(copied..range.start).unwrap_or_default());
+        let mut rest = text.get(range.clone()).unwrap_or_default();
+        while let Some((&byte, after)) = rest.split_first() {
+            rest = after;
+            if byte != b'<' {
+                content.push(byte);
+                continue;
+            }
+            let mut count = 0;
+            while let Some((&digit @ b'0'..=b'9', after)) = rest.split_first() {
+                count = count * 10 + usize::from(digit - b'0');
+                rest = after;
+            }
+            let (string, after) = glyphs.split_at_checked(count).unwrap_or_default();
+            glyphs = after;
+            push_string(&mut content, *font, string);
+        }
+        copied = range.end;
+    }
+    content.extend_from_slice(text.get(copied..).unwrap_or_default());
+    content
+}
+
+fn write_op(drawn: &mut Drawn, op: &DrawOp, mode: WritingMode) {
+    let out = &mut drawn.text;
     match op {
         DrawOp::BeginTagged { tag, mcid } => {
             push_parts(out, &["/", tag, " <</MCID "]);
@@ -64,7 +111,7 @@ fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
             write_path(out, path, mode);
             out.push('\n');
         }
-        DrawOp::Symbol(symbol) => write_symbol(out, symbol, mode),
+        DrawOp::Symbol(symbol) => write_symbol(drawn, symbol, mode),
         DrawOp::Image { index, rect } => {
             let [x, y, w, h] = paper_rect(mode, rect);
             out.push_str("q ");
@@ -72,8 +119,7 @@ fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
             push_image_name(out, *index);
             out.push_str(" Do Q\n");
         }
-        DrawOp::Text(text) => write_text(out, text, mode),
-        DrawOp::List(list) => out.push_str(&list.output()),
+        DrawOp::Text(text) => write_text(drawn, text, mode),
     }
 }
 
@@ -175,7 +221,8 @@ fn join_style(join: Join) -> f64 {
     }
 }
 
-fn write_symbol(out: &mut String, symbol: &Symbol, mode: WritingMode) {
+fn write_symbol(drawn: &mut Drawn, symbol: &Symbol, mode: WritingMode) {
+    let out = &mut drawn.text;
     out.push_str("q ");
     if let Some(actual) = symbol.actual {
         begin_actual(out, actual);
@@ -193,9 +240,11 @@ fn write_symbol(out: &mut String, symbol: &Symbol, mode: WritingMode) {
         push_font(out, glyph.font, glyph.size);
         let scales = [glyph.inline_scale, 0.0, 1.0];
         write_text_matrix(out, mode, Turn::Inline, scales, &glyph.at);
-        out.push('<');
-        push_glyph(out, glyph.font, glyph.glyph, b"0123456789abcdef");
-        out.push_str("> Tj ");
+        push_run(drawn, glyph.font, |drawn| {
+            push_glyphs(drawn, glyph.font, &[glyph.glyph]);
+        });
+        let out = &mut drawn.text;
+        out.push_str(" Tj ");
         // Poppler reads the place of an `/ActualText` span at its end, so the
         // text state must stay until the caller ends the span.
         out.push_str(if symbol.actual.is_none() {
@@ -204,13 +253,15 @@ fn write_symbol(out: &mut String, symbol: &Symbol, mode: WritingMode) {
             "ET "
         });
     }
+    let out = &mut drawn.text;
     if symbol.actual.is_some() {
         out.push_str("EMC Q");
     }
     out.push('\n');
 }
 
-fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
+fn write_text(drawn: &mut Drawn, text: &TextObject, mode: WritingMode) {
+    let out = &mut drawn.text;
     if text.bold_width.is_some() {
         out.push_str("q ");
     }
@@ -241,6 +292,7 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
     let (mut bold, mut rise, mut spanned) = (false, 0.0, false);
     let mut font = None;
     for run in &text.runs {
+        let out = &mut drawn.text;
         if spanned && run.text != RunText::Joined {
             out.push_str("EMC ");
             spanned = false;
@@ -267,11 +319,15 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
             push_letter_spacing(out, spacing * forward(run.font));
             out.push_str(" Tc ");
         }
-        write_glyphs(out, run);
+        push_run(drawn, run.font, |drawn| match &run.written {
+            Some(written) => drawn.append_glyphs(written),
+            None => write_glyphs(drawn, run),
+        });
         if run.letter_spacing.is_some() {
-            out.push_str("0 Tc ");
+            drawn.text.push_str("0 Tc ");
         }
     }
+    let out = &mut drawn.text;
     if spanned {
         out.push_str("EMC ");
     }
@@ -307,27 +363,34 @@ fn forward(font: FontId) -> f64 {
     }
 }
 
-fn write_glyphs(out: &mut String, run: &TextRun) {
-    let adjust = |gap: &Gap| (f64::from(gap.adjust) * forward(run.font)) as i64;
-    let mut gaps = run.gaps.iter().peekable();
-    out.push_str(if run.gaps.is_empty() { "<" } else { "[<" });
-    for (index, &glyph) in run.glyphs.iter().enumerate() {
-        if let Some(gap) = gaps.next_if(|gap| gap.glyphs_before == index) {
-            out.push_str("> ");
-            if gap.adjust != 0 {
-                push_i64(out, adjust(gap));
-                out.push(' ');
-            }
-            out.push('<');
+fn write_glyphs(drawn: &mut Drawn, run: &TextRun) {
+    if run.gaps.is_empty() {
+        push_glyphs(drawn, run.font, &run.glyphs);
+        drawn.text.push_str(" Tj ");
+        return;
+    }
+    let push_adjust = |out: &mut String, gap: &Gap| {
+        if gap.adjust != 0 {
+            out.push(' ');
+            push_i64(out, (f64::from(gap.adjust) * forward(run.font)) as i64);
         }
-        push_glyph(out, run.font, glyph, b"0123456789ABCDEF");
+    };
+    let mut gaps = run.gaps.iter().peekable();
+    let mut written = 0;
+    drawn.text.push('[');
+    while let Some(gap) = gaps.next_if(|gap| gap.glyphs_before < run.glyphs.len()) {
+        let glyphs = run.glyphs.get(written..gap.glyphs_before);
+        push_glyphs(drawn, run.font, glyphs.unwrap_or_default());
+        push_adjust(&mut drawn.text, gap);
+        drawn.text.push(' ');
+        written = gap.glyphs_before;
     }
-    out.push('>');
-    if let Some(gap) = gaps.next().filter(|gap| gap.adjust != 0) {
-        out.push(' ');
-        push_i64(out, adjust(gap));
+    let glyphs = run.glyphs.get(written..);
+    push_glyphs(drawn, run.font, glyphs.unwrap_or_default());
+    if let Some(gap) = gaps.next() {
+        push_adjust(&mut drawn.text, gap);
     }
-    out.push_str(if run.gaps.is_empty() { " Tj " } else { "] TJ " });
+    drawn.text.push_str("] TJ ");
 }
 
 fn begin_actual(out: &mut String, text: &str) {
@@ -354,14 +417,29 @@ fn push_font(out: &mut String, font: FontId, size: f64) {
     push_op(out, &[size], "Tf ");
 }
 
-fn push_glyph(out: &mut String, font: FontId, glyph: u16, digits: &[u8; 16]) {
-    let hex = [12, 8, 4, 0].map(|shift| digits[usize::from(glyph >> shift & 0xF)]);
-    let [_, _, low @ ..] = &hex;
-    let code = match font {
-        FontId::Program(_) | FontId::Upright(_) => &hex[..],
-        FontId::Pictures(_) => &low[..],
-    };
-    out.push_str(std::str::from_utf8(code).unwrap_or_default());
+fn push_run(drawn: &mut Drawn, font: FontId, write: impl FnOnce(&mut Drawn)) {
+    let start = drawn.text.len();
+    write(drawn);
+    let range = start..drawn.text.len();
+    drawn.runs.push(GlyphRun { font, range });
+}
+
+/// Writes the mark of a string of glyphs, which is `<` and the number of
+/// glyphs. The size of the list counts the hex string.
+fn push_glyphs(drawn: &mut Drawn, font: FontId, glyphs: &[u16]) {
+    let start = drawn.text.len();
+    drawn.text.push('<');
+    push_u64(&mut drawn.text, glyphs.len() as u64);
+    drawn.glyphs.extend_from_slice(glyphs);
+    let hex_len = glyphs.len() * code_digits(font) + 2;
+    drawn.codes_len += hex_len.saturating_sub(drawn.text.len() - start);
+}
+
+fn code_digits(font: FontId) -> usize {
+    match font {
+        FontId::Program(_) | FontId::Upright(_) => 4,
+        FontId::Pictures(_) => 2,
+    }
 }
 
 #[inline(never)]
@@ -411,7 +489,7 @@ mod tests {
             ..PAGE_CANVAS
         });
         list.push(op);
-        list.output()
+        hex_content(&list)
     }
 
     fn text(origin: Origin, gaps: Vec<Gap>) -> DrawOp {
@@ -430,6 +508,7 @@ mod tests {
                 text: RunText::Glyphs,
                 glyphs: vec![1, 0xAB],
                 gaps,
+                written: None,
             }],
         })
     }
@@ -530,5 +609,69 @@ mod tests {
             push_letter_spacing(&mut out, value);
             assert_eq!(out, expected, "{value}");
         }
+    }
+
+    #[test]
+    fn a_page_has_the_subset_codes_as_literal_strings() {
+        let mut maps = GlyphMaps::default();
+        let codes = [(GlyphId(1), 0x0028), (GlyphId(0xAB), 0x5C0D)];
+        maps.insert(FontId::Program(7), &GidMap::from(codes));
+        let DrawOp::Text(mut object) = text(
+            upright(),
+            vec![Gap {
+                glyphs_before: 1,
+                adjust: -80,
+            }],
+        ) else {
+            panic!("a text is an object");
+        };
+        object.actual = Some("ab".to_owned());
+        let mut list = DisplayList::new(PAGE_CANVAS);
+        list.push(DrawOp::Text(object));
+        let page = subset_content(&list, &maps);
+        let page = String::from_utf8_lossy(&page);
+        assert!(page.contains("/ActualText <FEFF00610062>"), "{page}");
+        let shown = "/F7 11 Tf [(\0\\() -80 (\\\\\\r)] TJ";
+        assert!(page.contains(shown), "{page:?}");
+    }
+
+    /// The bytes of a literal string (ISO 32000-1 section 7.3.4.2).
+    fn literal(string: &[u8]) -> Vec<u8> {
+        let mut bytes = string.iter().copied();
+        assert_eq!(bytes.next(), Some(b'('));
+        let mut out = Vec::new();
+        loop {
+            match bytes.next() {
+                Some(b')') => break,
+                Some(b'(') | Some(b'\r') | None => panic!("the string is not balanced"),
+                Some(b'\\') => out.push(match bytes.next() {
+                    Some(b'r') => b'\r',
+                    Some(byte @ (b'(' | b')' | b'\\')) => byte,
+                    byte => panic!("{byte:?} after a reverse solidus"),
+                }),
+                Some(byte) => out.push(byte),
+            }
+        }
+        assert_eq!(bytes.next(), None);
+        out
+    }
+
+    #[test]
+    fn each_glyph_code_comes_back_from_its_literal_string() {
+        let glyphs: Vec<u16> = (0..=u16::MAX).collect();
+        let mut out = Vec::new();
+        GlyphMaps::default().push_literal(&mut out, FontId::Program(1), &glyphs);
+        let codes = literal(&out);
+        assert!(
+            (codes
+                .chunks(2)
+                .map(|code| u16::from_be_bytes([code[0], code[1]])))
+            .eq(glyphs)
+        );
+
+        let pictures: Vec<u16> = (0..=0xFF).collect();
+        let mut out = Vec::new();
+        GlyphMaps::default().push_literal(&mut out, FontId::Pictures(1), &pictures);
+        assert!((literal(&out).into_iter().map(u16::from)).eq(pictures));
     }
 }

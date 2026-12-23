@@ -11,7 +11,7 @@ pub fn measure_text_with_checkboxes_dir(
     size: f64,
     base_dir: Direction,
 ) -> f64 {
-    let has_rtl = base_dir == Direction::Rtl || text.chars().any(is_rtl);
+    let has_rtl = base_dir == Direction::Rtl || has_rtl(text);
     if !has_rtl {
         return measure_text_with_checkboxes(fonts, text, font, size);
     }
@@ -87,7 +87,7 @@ pub fn draw_text_with_checkboxes(
     artifact: bool,
     base_dir: Direction,
 ) {
-    let has_rtl = base_dir == Direction::Rtl || text.chars().any(is_rtl);
+    let has_rtl = base_dir == Direction::Rtl || has_rtl(text);
     if !text.chars().any(|c| Checkbox::from_char(c).is_some()) {
         if !has_rtl {
             fonts.show(out, text, font, size, color, (x, y), Direction::Ltr, 1.0);

@@ -244,7 +244,7 @@ pub(super) fn inflated(pdf: &[u8]) -> String {
         let raw = &pdf[start..start + end_rel];
         let mut decoded = Vec::new();
         if ZlibDecoder::new(raw).read_to_end(&mut decoded).is_ok() {
-            out.push_str(&String::from_utf8_lossy(&decoded));
+            out.push_str(&String::from_utf8_lossy(&with_hex_codes(decoded)));
         } else {
             out.push_str(&String::from_utf8_lossy(raw));
         }
