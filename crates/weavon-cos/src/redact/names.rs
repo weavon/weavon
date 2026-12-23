@@ -169,6 +169,11 @@ impl<'p> Names<'p> {
         self.holds_text(name) && !self.is_syntax(name)
     }
 
+    /// The text of a name that the redaction can change.
+    pub(crate) fn text(&self, name: &Name) -> Option<String> {
+        (!self.is_syntax(name)).then(|| pattern::name_text(name))
+    }
+
     fn is_syntax(&self, name: &Name) -> bool {
         let bytes = name.as_bytes();
         bytes.len() < 3 || self.fixed.contains(name) || is_one_of(bytes, SYNTAX)
@@ -242,7 +247,15 @@ impl<'p> Names<'p> {
             Object::Name(name) => self.escaped(name)?.map(Object::Name),
             Object::String(string) => {
                 let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes));
-                clean.map(|clean| Object::String(text::text_string(&clean)))
+                let clean = clean.map(|clean| text::text_string(&clean));
+                let bytes = &clean.as_ref().unwrap_or(string).bytes;
+                let mut patterns = self.patterns.iter();
+                // Other encodings of the text have no safe cut.
+                if patterns.any(|pattern| pattern::in_bytes(pattern, bytes)) {
+                    Some(Object::String(text::text_string("")))
+                } else {
+                    clean.map(Object::String)
+                }
             }
             Object::Array(items) => {
                 let mut new = None;

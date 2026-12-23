@@ -341,12 +341,12 @@ fn a_redaction_keeps_the_markup_of_the_xmp_metadata() {
         (
             format!("{date}<dc:source>b<!-- Ann --></dc:source>"),
             "Ann",
-            format!("{date}<dc:source>b<!--  --></dc:source>"),
+            format!("{date}<dc:source>b</dc:source>"),
         ),
         (
             format!("{date}<xmp:Rating><!-- Ann -->3</xmp:Rating>"),
             "Ann",
-            date.to_owned(),
+            format!("{date}<xmp:Rating>3</xmp:Rating>"),
         ),
         (
             format!("{date}<ex:Ann xmlns:ex=\"http://example.org/\">x</ex:Ann>"),
@@ -365,7 +365,7 @@ fn a_redaction_keeps_the_markup_of_the_xmp_metadata() {
     let outside = "</rdf:Description><!-- Ann --><rdf:Description rdf:about=\"Ann\">";
     let outside = metadata_after_redaction("", outside, "Ann");
     assert!(
-        outside.contains("<!--  --><rdf:Description rdf:about=\"\">"),
+        outside.contains("</rdf:Description><rdf:Description rdf:about=\"\">"),
         "{outside}"
     );
     let namespace = metadata_after_redaction(" xmlns:ex=\"http://ann.example/\"", date, "ann");

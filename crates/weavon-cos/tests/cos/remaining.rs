@@ -69,6 +69,7 @@ fn the_remaining_text_is_each_text_of_the_file() {
     assert_eq!(
         texts,
         [
+            "Seal",
             "at a point",
             "in a form\non the page\nin a line",
             "in an appearance",

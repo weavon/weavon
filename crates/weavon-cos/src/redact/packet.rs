@@ -1,34 +1,70 @@
 use std::ops::Range;
 
+use super::markup::{self, Bare};
 use super::pattern::{self, Encoding, Pattern};
+use super::plain;
 use crate::error::{Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::pdfx::{Property, Xmp, replaced};
 use crate::sort::sorted_by;
+
+/// The bytes that show if data is a packet.
+const START: usize = 256;
 
 fn holds(patterns: &[Pattern], text: &str) -> bool {
     let mut patterns = patterns.iter();
     patterns.any(|pattern| pattern::contains(pattern, text))
 }
 
+fn source_holds(patterns: &[Pattern], source: &str) -> bool {
+    let mut patterns = patterns.iter();
+    patterns.any(|pattern| pattern::in_text(pattern, source))
+}
+
+/// Returns the packet without the matches, or `None` when it has none. A
+/// changed packet has no comment, because a comment can split a text.
 pub(super) fn scrub(
     patterns: &[Pattern],
     data: &[u8],
     limits: &CosLimits,
 ) -> Result<Option<Vec<u8>>> {
     let encoding = Encoding::of_xml(data);
-    let text = encoding.decode(data);
+    let packet = encoding.decode(data);
+    let Bare { text, removed } = markup::bare(&packet, &|markup| !source_holds(patterns, markup));
+    let is_marked = removed.iter().any(|markup| source_holds(patterns, markup));
+    let in_texts = |xmp: &Xmp| xmp.texts.iter().any(|text| holds(patterns, &text.value));
     let clean = match skip_damage(Xmp::parse(&text, limits))? {
+        Some(xmp) if !is_marked && !in_texts(&xmp) => return Ok(None),
         Some(xmp) => match scrub_properties(patterns, &text, &xmp) {
-            Some(clean) if clean.len() == text.len() => return Ok(None),
             Some(clean) => skip_damage(Xmp::parse(&clean, limits))?
-                .filter(|xmp| !xmp.texts.iter().any(|text| holds(patterns, &text.value)))
+                .filter(|xmp| !in_texts(xmp))
                 .map(|_| clean),
             None => None,
         },
-        None => pattern::scrub_xml(patterns, &text).filter(|clean| !holds(patterns, clean)),
+        None if !is_marked && !source_holds(patterns, &text) => return Ok(None),
+        None => {
+            let clean = pattern::scrub_xml(patterns, &text).unwrap_or(text);
+            Some(clean).filter(|clean| !source_holds(patterns, clean))
+        }
     };
     Ok(Some(encoding.encode(&clean.unwrap_or_default())))
+}
+
+/// Returns each text of the packet, also of its comments and instructions.
+pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
+    let packet = Encoding::of_xml(data).decode(data);
+    let Bare { text, removed } = markup::bare(&packet, &|_| true);
+    let mut texts: Vec<String> = removed.into_iter().map(str::to_owned).collect();
+    match skip_damage(Xmp::parse(&text, limits))? {
+        Some(xmp) => texts.extend(xmp.texts.into_iter().map(|text| text.value)),
+        None => texts.extend(plain::with_markup(&text)),
+    }
+    Ok(texts)
+}
+
+pub(super) fn is_packet(data: &[u8]) -> bool {
+    let start = &data[..data.len().min(START)];
+    markup::is_packet(&Encoding::of_xml(start).decode(start))
 }
 
 fn scrub_properties(patterns: &[Pattern], packet: &str, xmp: &Xmp) -> Option<String> {

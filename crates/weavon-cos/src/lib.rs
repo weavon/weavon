@@ -116,8 +116,8 @@ pub use {
         check_pdfx, check_pdfx_source, remove_claims, unshared_claims,
     },
     redact::{
-        LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
-        RemainingText, redact_pdf, remaining_text, verify_redaction,
+        LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
+        RedactionReport, RemainingText, audit_text, redact_pdf, remaining_text, verify_redaction,
     },
     revision::{Anomaly, AnomalyKind},
     serialize::write_object,

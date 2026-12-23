@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, RedactOptions, RemainingText, redact_pdf, remaining_text, verify_redaction,
+    CosDoc, CosLimits, ObjRef, RedactOptions, RemainingText, audit_text, redact_pdf,
+    remaining_text, verify_redaction,
 };
 
 use crate::common::{Pdf, contains, no_repair, zlib};
@@ -236,6 +237,154 @@ fn a_redaction_leaves_no_term_in_a_hidden_place() {
             "{place}: {:?}",
             after.texts
         );
+    }
+}
+
+fn without_image_metadata(bytes: &[u8]) -> (Vec<u8>, u64) {
+    let mut options = RedactOptions::default();
+    options.image_metadata = true;
+    let (out, stats) = redacted(bytes, &[], &options);
+    (out, stats.unchecked)
+}
+
+fn jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let found = audit_text(&doc).unwrap().jpegs;
+    found.into_iter().map(|(_, data)| data).collect()
+}
+
+#[test]
+fn an_image_loses_its_metadata_and_keeps_its_scan() {
+    let clean = jpeg(0xDD, b"\0\0");
+    let mut thumbnail = clean.clone();
+    thumbnail.splice(18..20, [1, 1]);
+    let mut spoiled = jpeg(0xE1, b"Exif\0\0x");
+    spoiled.splice(20..20, *b"\0between\xFF");
+    let mut open = jpeg(0xDD, b"\0\0");
+    open.truncate(open.len() - 2);
+    for (data, after) in [
+        (jpeg(0xE1, b"Exif\0\0x"), None),
+        (jpeg(0xED, b"Photoshop 3.0\0"), None),
+        (jpeg(0xFE, b"made by Ann"), None),
+        ([clean.as_slice(), b"after the end"].concat(), Some(&clean)),
+        (thumbnail, Some(&clean)),
+        (open, Some(&clean)),
+        (clean.clone(), Some(&clean)),
+        (spoiled, None),
+        (jpeg(0xEE, b"Adobe\0\x65\x80\0\0\0\x02"), None),
+    ] {
+        let (out, unchecked) = without_image_metadata(&with_image(&data));
+        assert_eq!(unchecked, 0);
+        let found = jpegs(&out).remove(0);
+        if let Some(after) = after {
+            assert_eq!(&found, after);
+        }
+        assert!(found.starts_with(b"\xFF\xD8\xFF\xE0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xFF"));
+        assert!(found.ends_with(&clean[clean.len() - 20..]), "{found:?}");
+        for word in [&b"Exif"[..], b"Photoshop", b"Ann", b"between", b"after"] {
+            assert!(!contains(&out, word), "{found:?}");
+        }
+    }
+    let color = jpeg(0xEE, b"Adobe\0\x65\x80\x01\0\0\x02");
+    let (out, _) = without_image_metadata(&with_image(&color));
+    assert!(contains(&out, b"Adobe\0\x64\0\0\0\0\x02"));
+
+    let inline = [
+        &b"/Span <</Alt (kept)>> BDC BI /W 1 /H 1 /CS /G /BPC 8 /F /DCT ID "[..],
+        &jpeg(0xFE, b"made by Ann"),
+        b"\nEI EMC",
+    ]
+    .concat();
+    let (out, _) = without_image_metadata(&finish(page("", &inline, "")));
+    assert_eq!(jpegs(&out).len(), 1);
+    assert!(remaining(&out, &[]).texts.iter().any(|text| text == "kept"));
+    assert!(!remaining(&out, &["Ann"]).holds_target);
+
+    let (_, unchecked) = without_image_metadata(&with_image(b"\xFF\xD8 no scan"));
+    assert_eq!(unchecked, 1);
+}
+
+#[test]
+fn a_jpeg_2000_image_hides_no_term() {
+    let boxed = |kind: &[u8], body: &[u8]| {
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+    };
+    let comment = [&b"\xFF\x64\x00\x12\x00\x01"[..], TERM.as_bytes()].concat();
+    let code = |comment: &[u8]| {
+        [
+            &b"\xFF\x4F\xFF\x51\x00\x04ab"[..],
+            comment,
+            b"\xFF\x90\x00\x0A00000000",
+        ]
+        .concat()
+    };
+    let file = |xml: &[u8], comment: &[u8]| {
+        [
+            boxed(b"jP  ", b"\r\n\x87\n"),
+            xml.to_vec(),
+            boxed(b"jp2c", &code(comment)),
+        ]
+        .concat()
+    };
+    let xml = boxed(b"xml ", format!("<a>{TERM}</a>").as_bytes());
+    for (data, after) in [
+        (file(&xml, b""), file(b"", b"")),
+        (code(&comment), code(b"")),
+    ] {
+        let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
+        pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), &data);
+        let base = finish(pdf);
+        let found = remaining(&base, &[]);
+        assert!(found.texts.iter().any(|text| text.contains(TERM)));
+        let (out, stats) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+        assert_eq!(stats.unchecked, 0);
+        assert!(report(&out, &[TERM]).clean);
+        assert!(contains(&out, &after));
+    }
+}
+
+#[test]
+fn a_redaction_changes_only_the_comment_of_a_calculator_function() {
+    let program = format!("{{ % {TERM}\n1 exch sub }}");
+    let base = with_stream(
+        "/Other 9 0 R",
+        "/FunctionType 4 /Domain [0 1] /Range [0 1]",
+        program.as_bytes(),
+    );
+    let (out, _) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+    assert!(contains(&out, b"{ \n1 exch sub }"));
+}
+
+#[test]
+fn an_attached_file_that_is_no_text_is_in_the_result() {
+    let attached = |data: &[u8]| {
+        with_stream(
+            "/AF [<</Type /Filespec /F (a) /EF <</F 9 0 R>>>>]",
+            "",
+            data,
+        )
+    };
+    let found = remaining(&attached(b"PK\x03\x04\0\0"), &[]);
+    assert_eq!(found.binary_files, [ObjRef::new(9, 0)]);
+    let found = remaining(&attached(b"a,b\r\n1,2\r\n"), &[]);
+    assert_eq!(found.binary_files, Vec::<ObjRef>::new());
+}
+
+#[test]
+fn an_escape_or_another_encoding_of_a_string_hides_no_term() {
+    for (content, info) in [
+        ("(PAT\\137SECRET_101) MP", ""),
+        ("0 0 m (PAT\\137SECRET_101)", ""),
+        ("", "/PieceInfo <</A <5041545F5345435245545F313031>>>"),
+        ("", "/PieceInfo <</A (PAT&#95;SECRET_101)>>"),
+    ] {
+        let base = finish(page(info, content.as_bytes(), ""));
+        assert!(remaining(&base, &[TERM]).holds_target, "{content}{info}");
+        assert!(!report(&base, &[TERM]).clean, "{content}{info}");
+        let (out, _) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+        assert!(report(&out, &[TERM]).clean, "{content}{info}");
+        assert!(!remaining(&out, &[TERM]).holds_target, "{content}{info}");
     }
 }
 

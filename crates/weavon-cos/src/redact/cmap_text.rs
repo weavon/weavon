@@ -16,6 +16,9 @@ const SYNTAX: &str = "\
 /// A longer number can be an account number and not a count or a version.
 const MAX_NUMBER_LEN: usize = 4;
 
+/// This byte stands for a word of the syntax, so that no match goes over it.
+const SYNTAX_MARK: u8 = 1;
+
 enum Part<'d> {
     Syntax,
     Space(&'d [u8]),
@@ -27,14 +30,29 @@ enum Part<'d> {
 }
 
 pub(crate) fn holds(pattern: &Pattern, data: &[u8]) -> bool {
+    pattern::in_bytes(pattern, &text(data))
+}
+
+/// Returns the text that is no word or number of the syntax.
+pub(crate) fn texts(data: &[u8]) -> Vec<String> {
+    let text = text(data);
+    let parts = text.split(|&byte| byte == SYNTAX_MARK);
+    let parts = parts.map(<[u8]>::trim_ascii);
+    let parts = parts.filter(|part| !part.is_empty());
+    parts
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
+}
+
+fn text(data: &[u8]) -> Vec<u8> {
     let mut text = Vec::with_capacity(data.len());
     for (part, _) in parts(data) {
         text.extend_from_slice(part.text());
         if let Part::Mapping(_) = part {
-            text.push(1);
+            text.push(SYNTAX_MARK);
         }
     }
-    pattern::in_bytes(pattern, &text)
+    text
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
@@ -64,7 +82,7 @@ pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
 impl Part<'_> {
     fn text(&self) -> &[u8] {
         match self {
-            Part::Syntax => b"\x01",
+            Part::Syntax => &[SYNTAX_MARK],
             Part::Mapping(text) => text.as_bytes(),
             Part::Space(raw)
             | Part::Comment(raw)

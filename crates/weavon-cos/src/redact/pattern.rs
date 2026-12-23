@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use super::markup;
 use crate::object::Name;
 use crate::syntax::hex_digit;
 use crate::text;
@@ -96,13 +97,27 @@ fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
     false
 }
 
-/// Matches `chars` as they are and with their XML references read.
+/// Matches `chars` as they are, with their XML references read, and as a
+/// reader of XML shows them.
 fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> bool {
-    holds_chars(pattern, chars.clone())
-        || (chars.clone().any(|c| c == '&') && {
-            let text: String = chars.collect();
-            holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
-        })
+    if holds_chars(pattern, chars.clone()) {
+        return true;
+    }
+    let mut before = ' ';
+    let is_xml = chars.clone().any(|c| {
+        let is_markup = c == '&' || (before == '<' && matches!(c, '!' | '?'));
+        before = c;
+        is_markup
+    });
+    is_xml && {
+        let text: String = chars.collect();
+        holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
+            || holds_chars(pattern, markup::shown(&text).0.chars())
+    }
+}
+
+pub(crate) fn in_text(pattern: &Pattern, text: &str) -> bool {
+    holds_text(pattern, text.chars())
 }
 
 pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
@@ -272,7 +287,7 @@ fn scrub_units<'t>(
 
 /// Splits XML text into characters. A character reference or a reference
 /// to a predefined entity is one character (XML 1.0, 4.1 and 4.6).
-fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
+pub(super) fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
     let mut rest = text;
     std::iter::from_fn(move || {
         let c = rest.chars().next()?;
