@@ -18,6 +18,7 @@ pub(crate) fn write(
     context: &mut Context,
     latex: bool,
 ) -> Result<Text> {
+    crate::check_deadline(context)?;
     let body = entries(doc, options, context, latex)?;
     let Some(template) = &options.template else {
         return Ok(weavon_core::shared::text_owned(body));
@@ -59,6 +60,7 @@ fn entries(
     // Each field renders the whole template, so its text has a total budget.
     let mut template_budget = context.limits.max_input_size;
     for entry in entries {
+        crate::check_deadline(context)?;
         let MetaValue::MetaMap(map) = entry else {
             continue;
         };
@@ -68,7 +70,6 @@ fn entries(
         else {
             continue;
         };
-        crate::check_deadline(context)?;
         let limit = context.limits.max_nesting_depth.min(128);
         if inspect_tree(&[], map.values(), limit, |_| {}).is_err() {
             return Err(depth_error());
