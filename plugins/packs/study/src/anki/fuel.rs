@@ -8,6 +8,8 @@
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
+use crate::entity;
+
 use super::field::Units;
 use super::{UNITS, collection};
 
@@ -40,6 +42,7 @@ pub(super) struct NoteFuel<'w> {
     waiting: u64,
     unusual: u64,
     is_usual: bool,
+    has_table: bool,
 }
 
 impl<'w> NoteFuel<'w> {
@@ -65,7 +68,13 @@ impl<'w> NoteFuel<'w> {
             waiting,
             unusual,
             is_usual,
+            has_table: false,
         }
+    }
+
+    /// The most steps of a note. A note with more steps passes the limit.
+    pub(super) fn max_steps(&self) -> u64 {
+        self.work.left() + USUAL_STEPS + MAX_UNUSUAL
     }
 
     /// Takes the fuel to write the texts of a note.
@@ -75,6 +84,10 @@ impl<'w> NoteFuel<'w> {
         let read = texts.len(USUAL_BYTES) as u64 * UNITS_PER_READ_BYTE;
         self.work.give_back(read);
         self.waiting += read;
+        if texts.needs_table && !self.has_table {
+            self.has_table = true;
+            self.waiting += entity::UNITS_PER_TABLE;
+        }
         self.spend(usual, steps + texts.of_bytes(usize::MAX) - usual)
     }
 

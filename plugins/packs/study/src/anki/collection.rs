@@ -141,9 +141,9 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
         let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
         let tags = row.text(tags)?.unwrap_or_default();
         let mut units = Units::default();
-        units.add(&fields);
+        units.add(&fields, fuel.max_steps());
         if !tags.is_empty() {
-            units.add(&tags);
+            units.add(&tags, fuel.max_steps());
         }
         fuel.note(&units)?;
         let note = Note {

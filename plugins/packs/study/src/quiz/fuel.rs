@@ -5,7 +5,11 @@
 //! of a host, and it fits the default limit. A different quiz must fit the
 //! restricted limit.
 
+use std::cell::Cell;
+
 use weavon_plugin_sdk::Failure;
+
+use crate::entity;
 
 use super::markdown::is_plain;
 use super::{Question, Quiz};
@@ -125,20 +129,20 @@ fn units_of_long_text(len: usize) -> u64 {
     len.saturating_sub(USUAL_TEXT_BYTES) as u64 * UNITS_PER_LONG_TEXT_BYTE
 }
 
-fn units_of_text(text: &str) -> u64 {
+fn units_of_text(text: &str, needs_table: &Cell<bool>) -> u64 {
     if !is_plain(text) {
-        return units_of_markdown(text);
+        return units_of_markdown(text, needs_table);
     }
     let words = 1 + text.bytes().filter(u8::is_ascii_whitespace).count();
     text.len() as u64 * UNITS_PER_BYTE + words as u64 * UNITS_PER_WORD
 }
 
-fn units_of_markdown(text: &str) -> u64 {
+fn units_of_markdown(text: &str, needs_table: &Cell<bool>) -> u64 {
     let len = text.len() as u64;
     let mut units = UNITS_PER_MARKDOWN + len * UNITS_PER_MARKDOWN_BYTE;
     let (mut lines, mut bars, mut most_bars, mut links) = (0, 0, 0, 0);
     let mut is_line_start = true;
-    for byte in text.bytes() {
+    for (at, byte) in text.bytes().enumerate() {
         units += match byte {
             b'*' | b'_' | b'~' | b'^' => 1_900,
             b'`' | b'$' => 950,
@@ -161,6 +165,7 @@ fn units_of_markdown(text: &str) -> u64 {
                 most_bars = bars.max(most_bars);
             }
             b'[' => links += 1,
+            b'&' if entity::needs_table(&text.as_bytes()[at + 1..]) => needs_table.set(true),
             _ => {}
         }
         if is_line_start && !byte.is_ascii_alphabetic() && byte < 0x80 {
@@ -175,9 +180,12 @@ fn units_of_markdown(text: &str) -> u64 {
     units
 }
 
+#[derive(Default)]
 struct Units {
     usual: u64,
     unusual: u64,
+    /// A name needs the table of [`entity::needs_table`].
+    needs_table: Cell<bool>,
 }
 
 impl Units {
@@ -187,10 +195,14 @@ impl Units {
         self.unusual += units.saturating_sub(usual);
     }
 
+    fn text(&self, text: &str) -> u64 {
+        units_of_text(text, &self.needs_table)
+    }
+
     fn question(&mut self, question: &Question, shows_key: bool) {
         let texts = question.text.iter().chain(&question.explanation);
         let texts = texts.chain(question.choices.iter().filter(|choice| !choice.is_empty()));
-        let texts: u64 = texts.map(|text| UNITS_PER_ITEM + units_of_text(text)).sum();
+        let texts: u64 = texts.map(|text| UNITS_PER_ITEM + self.text(text)).sum();
         let bubbles = |count: usize| count as u64 * UNITS_PER_BUBBLE;
         let count = question.choices.len();
         let key = u64::from(shows_key) * UNITS_PER_KEY_ROW;
@@ -211,23 +223,25 @@ impl Units {
 pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
     let mut units = Units {
         usual: read,
-        unusual: 0,
+        ..Units::default()
     };
     let titles = quiz
         .sections
         .iter()
         .filter_map(|section| section.title.as_ref());
-    let titles = titles.map(|title| UNITS_PER_SECTION + units_of_text(title));
+    let titles = titles.map(|title| UNITS_PER_SECTION + units.text(title));
     let fields = quiz.student.iter();
-    let fields = fields.map(|field| UNITS_PER_FIELD + units_of_text(field));
+    let fields = fields.map(|field| UNITS_PER_FIELD + units.text(field));
     let texts = quiz.title.iter().chain(&quiz.instructions);
-    let start = titles.sum::<u64>()
-        + fields.sum::<u64>()
-        + texts.map(|text| units_of_text(text)).sum::<u64>();
+    let start =
+        titles.sum::<u64>() + fields.sum::<u64>() + texts.map(|text| units.text(text)).sum::<u64>();
     units.add(start, USUAL_START);
     let shows_key = quiz.shows_key && quiz.questions().any(|question| question.answer.is_some());
     for question in quiz.questions() {
         units.question(question, shows_key);
+    }
+    if units.needs_table.get() {
+        units.usual += entity::UNITS_PER_TABLE;
     }
     let cap = if units.unusual <= MAX_UNUSUAL {
         MAX_UNITS_OF_USUAL_QUIZ

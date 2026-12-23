@@ -18,12 +18,12 @@ use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
+use crate::entity;
+
 /// The mark between the fields of a note.
 pub(super) const FIELD_MARK: char = '\u{1F}';
 
 const MAX_DEPTH: usize = 32;
-const MAX_ENTITY_LEN: usize = 32;
-
 const CLOZE: &str = "cloze";
 const SOUND: &str = "sound";
 const FORMULA: &str = "formula";
@@ -74,24 +74,30 @@ pub(super) struct Units {
     pub(super) steps: u64,
     pub(super) fields: usize,
     pub(super) has_marks: bool,
+    /// A name needs the table of [`entity::needs_table`].
+    pub(super) needs_table: bool,
     bytes: usize,
     tree_bytes: usize,
 }
 
 impl Units {
-    /// Adds a text with one field or more.
-    pub(super) fn add(&mut self, mut text: &str) {
-        while let Some(rest) = self.add_field(text.as_bytes()) {
+    /// Adds a text with one field or more. The count stops when it has more than
+    /// `max` steps, because the note then passes the limit.
+    pub(super) fn add(&mut self, mut text: &str, max: u64) {
+        while self.steps <= max
+            && let Some(rest) = self.add_field(text.as_bytes(), max)
+        {
             text = text.get(text.len() - rest..).unwrap_or_default();
         }
     }
 
     /// Adds the first field, and gives the length of the text after its end.
-    fn add_field(&mut self, text: &[u8]) -> Option<usize> {
+    fn add_field(&mut self, text: &[u8], max: u64) -> Option<usize> {
         let (mut words, mut marks) = (1, 0);
         let (mut is_tree, mut is_in_tag, mut has_end) = (false, false, false);
         let mut rest = text;
-        while let Some(at) = rest.iter().position(|&byte| HAS_UNITS[usize::from(byte)])
+        while marks + words * UNITS_PER_WORD <= max
+            && let Some(at) = rest.iter().position(|&byte| HAS_UNITS[usize::from(byte)])
             && let Some((&byte, next)) = rest.get(at..).and_then(<[u8]>::split_first)
         {
             rest = next;
@@ -100,6 +106,7 @@ impl Units {
                 break;
             }
             is_tree |= is_mark(byte);
+            self.needs_table |= byte == b'&' && entity::needs_table(next);
             marks += match byte {
                 b' ' | b'\t' | b'\n' | b'\r' => {
                     words += 1;
@@ -490,7 +497,7 @@ fn reference(text: &str) -> Option<(String, &str)> {
     let body = text.strip_prefix('&')?;
     let end = body
         .bytes()
-        .take(MAX_ENTITY_LEN)
+        .take(entity::MAX_LEN)
         .position(|byte| byte == b';')?;
     let (name, after) = body.split_at(end + 1);
     let character = match name.strip_prefix('#') {
@@ -502,7 +509,10 @@ fn reference(text: &str) -> Option<(String, &str)> {
             };
             character?.to_string()
         }
-        None => named_entity(name)?.to_owned(),
+        None if name[..end].bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
+            named_entity(name)?.to_owned()
+        }
+        None => return None,
     };
     Some((character, after))
 }

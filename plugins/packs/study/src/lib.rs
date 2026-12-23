@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod anki;
+mod entity;
 pub mod package;
 pub mod quiz;
 mod sqlite;
