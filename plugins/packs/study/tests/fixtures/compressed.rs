@@ -1,6 +1,6 @@
 //! Packages whose compressed data uses much fuel.
 
-use weavon_plugin_kit::testing::{RawFile, raw_zip, short_matches};
+use weavon_plugin_kit::testing::{RawFile, long_codes, raw_zip, short_matches};
 
 use super::damage::{
     Case, LIMIT, MALFORMED, Numbers, new_package, old_collection, old_package, one_card, one_note,
@@ -145,6 +145,10 @@ fn mixed(len: usize) -> Vec<u8> {
 fn deflate_cases() -> Vec<Case> {
     let (data, content) = short_matches(350_000);
     let short_matches = RawFile::deflated("collection.anki2", &content, data);
+    let long_codes = |count: usize, has_literals: bool| {
+        let (data, content) = long_codes(count, has_literals);
+        raw_zip(&[RawFile::deflated("collection.anki2", &content, data)])
+    };
     vec![
         (
             "a collection of four megabytes with a usual ratio",
@@ -154,6 +158,21 @@ fn deflate_cases() -> Vec<Case> {
         (
             "a collection with only short matches",
             raw_zip(&[short_matches]),
+            LIMIT,
+        ),
+        (
+            "a collection with a small number of long codes",
+            long_codes(1_000, true),
+            MALFORMED,
+        ),
+        (
+            "a collection with matches of long codes",
+            long_codes(65_000, false),
+            LIMIT,
+        ),
+        (
+            "a collection with literals and matches of long codes",
+            long_codes(50_000, true),
             LIMIT,
         ),
     ]

@@ -617,6 +617,21 @@ mod tests {
         assert_eq!(inflate(DISTANCE_2), Err(Failure::Malformed));
     }
 
+    #[cfg(feature = "testing")]
+    #[test]
+    fn codes_of_fifteen_bits_give_the_content_of_a_different_decoder() {
+        use std::io::Read;
+
+        for has_literals in [false, true] {
+            let (data, expected) = crate::testing::long_codes(1_000, has_literals);
+            let mut other = Vec::new();
+            let mut decoder = flate2::read::DeflateDecoder::new(data.as_slice());
+            decoder.read_to_end(&mut other).unwrap();
+            assert!(other == expected);
+            assert!(content(&data, CAP) == Ok(expected));
+        }
+    }
+
     #[test]
     fn a_reserved_type_of_block_is_malformed() {
         assert_eq!(content(&[7, 0, 0, 0, 0], CAP), Err(Failure::Malformed));

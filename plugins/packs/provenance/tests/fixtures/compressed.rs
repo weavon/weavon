@@ -1,5 +1,5 @@
 use flate2::Crc;
-use weavon_plugin_kit::testing::{EmptyBlock, short_matches};
+use weavon_plugin_kit::testing::{EmptyBlock, long_codes, short_matches};
 use weavon_plugin_sdk::Failure;
 
 use super::BAG_TAR;
@@ -49,6 +49,10 @@ fn empty_blocks(block: EmptyBlock, count: usize) -> Vec<u8> {
 pub(crate) fn cases() -> Vec<Case> {
     let before_bag = |member: Vec<u8>| [&member, BAG_TAR].concat();
     let (matches, content) = short_matches(1_300_000);
+    let long_codes = |count: usize, has_literals: bool| {
+        let (data, content) = long_codes(count, has_literals);
+        member(0, b"", &data, &content)
+    };
     let all_fields = HAS_CHECKSUM | HAS_EXTRA | HAS_NAME | HAS_COMMENT;
     let no_content = EmptyBlock::Stored.repeat(0);
     let fields = |flags| before_bag(member(flags, b"\x03\0abcname\0text\0", &no_content, b""));
@@ -102,6 +106,26 @@ pub(crate) fn cases() -> Vec<Case> {
         (
             "a compressed archive with only short matches",
             member(0, b"", &matches, &content),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with long codes before a bag",
+            before_bag(long_codes(1_000, true)),
+            MALFORMED,
+        ),
+        (
+            "a compressed archive with matches of long codes",
+            before_bag(long_codes(64_000, false)),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with more matches of long codes",
+            before_bag(long_codes(66_000, false)),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with literals and matches of long codes",
+            long_codes(56_000, true),
             LIMIT,
         ),
         (

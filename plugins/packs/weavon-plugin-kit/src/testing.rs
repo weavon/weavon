@@ -66,11 +66,57 @@ pub fn short_matches(count: usize) -> (Vec<u8>, Vec<u8>) {
     bits.push_str("10101000");
     bits.push_str(&"000000100000".repeat(count));
     bits.push_str("0000000");
+    (bytes_of(&bits), vec![b'x'; 1 + 3 * count])
+}
+
+/// The bytes of the digits `bits`. The first digit is the lowest bit.
+fn bytes_of(bits: &str) -> Vec<u8> {
     let bytes = bits.as_bytes().chunks(8).map(|bits| {
         let bits = bits.iter().rev();
         bits.fold(0, |byte, bit| byte << 1 | (bit & 1))
     });
-    (bytes.collect(), vec![b'x'; 1 + 3 * count])
+    bytes.collect()
+}
+
+/// Deflate data that has `count` matches of the smallest length in one block,
+/// and the content of the data. The length and the distance of a match have
+/// the longest codes. Each match can have two literals before it, whose codes
+/// have ten bits.
+pub fn long_codes(count: usize, has_literals: bool) -> (Vec<u8>, Vec<u8>) {
+    const FIRST: u8 = b'a';
+    const TENTH: u8 = b'j';
+    const LAST: u8 = b'n';
+    // One code for each length from 1 to 14, and two codes of 15 bits. Each code
+    // is a number of ones and a zero, and the last code has only ones.
+    let code = |len: usize| "1".repeat(len - 1) + "0";
+    let longest = "1".repeat(15);
+    let literals = (0..=257_u16).map(|symbol| match u8::try_from(symbol) {
+        Ok(byte @ FIRST..=LAST) => byte - FIRST + 1,
+        Ok(_) => 0,
+        Err(_) => 15,
+    });
+    let distances = (0..16).map(|symbol| if symbol == 0 { 15 } else { symbol });
+    let mut bits = String::from("101");
+    // The codes of the lengths from 0 to 15 have four bits each.
+    bits.push_str("10000 11110 1111 000 000 000");
+    bits.push_str(&" 001".repeat(16));
+    for len in literals.chain(distances) {
+        bits.push_str(&format!(" {len:04b}"));
+    }
+    bits.push_str(&code(1));
+    let mut matched = longest + &code(15);
+    let mut content = vec![TENTH; 2];
+    if has_literals {
+        matched.insert_str(0, &code(10).repeat(2));
+        content.extend([TENTH; 3]);
+    } else {
+        content = vec![FIRST; 3];
+    }
+    bits.push_str(&matched.repeat(count));
+    bits.push_str(&code(15));
+    bits.retain(|bit| bit != ' ');
+    let content = [vec![FIRST], content.repeat(count)].concat();
+    (bytes_of(&bits), content)
 }
 
 /// An entry of [`raw_zip`]. A usual ZIP writer refuses a wrong name or a wrong
