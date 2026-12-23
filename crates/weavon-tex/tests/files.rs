@@ -77,6 +77,23 @@ fn a_file_name_cannot_leave_the_folders_of_the_job() {
 }
 
 #[test]
+fn a_name_without_a_file_does_not_go_to_the_host() {
+    let mut asked = Vec::new();
+    for name in ["", ".", "..", "a/", "a/.", "a/..", "./", "a/./."] {
+        for (command, reported) in [
+            (format!(r#"|input "{name}" "#), 1),
+            (format!(r#"|openin1="{name}" "#), 0),
+            (format!(r#"|font|x="{name}" "#), 1),
+        ] {
+            let files = files_of(&command).expect("the program is short");
+            assert_eq!(files.not_found, vec![name; reported], "{command}");
+            asked.extend(files.asked);
+        }
+    }
+    assert_eq!(asked, Vec::<String>::new());
+}
+
+#[test]
 fn a_file_name_goes_to_the_folder_of_the_job_and_then_to_the_search_path() {
     let files = files_of("|font|x=a/..b |relax|input ./c.tex ").expect("the program is short");
     assert_eq!(files.not_found, ["a/..b", "./c.tex"]);

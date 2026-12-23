@@ -1,9 +1,9 @@
 //! Runs programs with sizes at the limits of 32 bits.
 
 use weavon_core::PureHost;
-use weavon_tex::{Config, Engine, Halt, Item, Point, Problem, Scaled};
+use weavon_tex::{BoxFault, Config, Engine, Halt, Item, Point, Problem, Scaled};
 
-const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
+const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4 ";
 
 type Shipped = (Vec<Vec<Item>>, Vec<Problem>);
 
@@ -17,6 +17,14 @@ fn shipped(program: &str) -> Result<Shipped, Halt> {
     }
     let problems = engine.diagnostics().iter();
     Ok((pages, problems.map(|found| found.problem).collect()))
+}
+
+fn rules(items: &[Item]) -> Vec<(i32, i32)> {
+    let places = items.iter().filter_map(|item| match item {
+        Item::Rule { at, .. } => Some((at.x.0, at.y.0)),
+        _ => None,
+    });
+    places.collect()
 }
 
 /// The space of the leaders starts at -1,000,000,000 sp and has room for one
@@ -53,14 +61,145 @@ fn leaders_fill_the_largest_space() {
     }
 }
 
+/// The space of the leaders is from 1,500,000,000 sp to 2,500,000,000 sp, and
+/// the largest position is 2,147,483,647 sp. The space has room for three
+/// copies, but not each copy ends before the largest position.
 #[test]
-fn a_box_with_an_excess_that_does_not_fit_is_infinitely_bad() {
-    let mut host = PureHost::default();
-    let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
-    let program = r"\catcode`\{=1 \catcode`\}=2 \setbox0\hbox to -1073741823sp{\kern 1073741823sp \kern 2sp \hskip 0pt minus 1sp}\message{badness=\the\badness}\end";
-    engine.push_text("test", program).expect("one level");
-    engine.run_text().expect("the program is short");
-    assert_eq!(engine.messages(), ["badness=10000"]);
+fn leaders_stop_at_the_largest_position() {
+    const START: &str = r"\kern1000000000sp\kern500000000sp";
+    for (command, starts) in [
+        ("leaders", &[1_500_000_000, 1_800_000_000][..]),
+        ("cleaders", &[1_550_000_005]),
+        ("xleaders", &[1_525_000_003]),
+    ] {
+        let horizontal = starts.iter().map(|start| (*start, 1));
+        let vertical = starts.iter().map(|start| (0, start + 300_000_000));
+        for (program, expected) in [
+            (
+                format!(
+                    r"\setbox0\hbox{{\vrule height 1sp width 300000000sp}}\shipout\hbox to 0sp{{{START}\{command}\box0\hskip 1000000000sp}}"
+                ),
+                horizontal.collect::<Vec<_>>(),
+            ),
+            (
+                format!(
+                    r"\setbox0\vbox{{\hrule height 300000000sp width 1sp}}\shipout\vbox to 0sp{{{START}\{command}\box0\vskip 1000000000sp}}"
+                ),
+                vertical.collect(),
+            ),
+        ] {
+            let (pages, problems) = shipped(&program).expect("the program is short");
+            assert_eq!(problems, []);
+            assert_eq!(rules(&pages[0]), expected, "{program}");
+        }
+    }
+    for command in ["leaders", "cleaders", "xleaders"] {
+        let program = format!(
+            r"\setbox0\hbox{{\vrule height 1sp width 1000000000sp}}\shipout\hbox to 1073741823sp{{\kern1073741823sp\kern1073741823sp\{command}\box0\hskip 1073741823sp}}"
+        );
+        let (pages, problems) = shipped(&program).expect("the program is short");
+        assert_eq!(problems, []);
+        assert_eq!(rules(&pages[0]), [], "{command}");
+    }
+}
+
+/// The contents of each box are larger than the box by approximately
+/// 2,147,483,648 sp, which is the first size that does not fit in 32 bits.
+#[test]
+fn a_box_with_an_excess_that_does_not_fit_is_overfull() {
+    const FAR: i32 = 1_073_741_823;
+    for (kind, skip) in [("hbox", "hskip"), ("vbox", "vskip")] {
+        for (more, glue, amount) in [
+            (0, "minus 1000sp", 2_147_482_646),
+            (1, "minus 1000sp", 2_147_482_647),
+            (2, "minus 1000sp", 2_147_482_648),
+            (1001, "minus 1000sp", i32::MAX),
+            (1_000_000_000, "minus 1000sp", i32::MAX),
+            (1, "", 2_147_483_647),
+            (2, "", i32::MAX),
+        ] {
+            let mut host = PureHost::default();
+            let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+            let program = format!(
+                r"{CATEGORIES}\setbox0\{kind} to -{FAR}sp{{\kern{FAR}sp\kern{more}sp\{skip}0pt {glue}}}\message{{\the\badness}}\end"
+            );
+            engine.push_text("test", program).expect("one level");
+            engine.run_text().expect("the program is short");
+            assert_eq!(engine.messages(), ["1000000"], "{kind} {more} {glue}");
+            let faults: Vec<_> = engine.bad_boxes().iter().map(|found| found.fault).collect();
+            assert_eq!(
+                faults,
+                [BoxFault::Overfull(Scaled(amount))],
+                "{kind} {more} {glue}"
+            );
+        }
+    }
+}
+
+#[test]
+fn glue_does_not_change_its_direction_at_the_largest_excess() {
+    const RULE: &str = r"\vrule height 1sp width 1sp";
+    for (program, expected) in [
+        (
+            format!(
+                r"\setbox0\hbox to -1073741823sp{{\kern1073741823sp\hskip0pt minus 1000sp{RULE}}}\wd0=0sp \shipout\box0"
+            ),
+            1_073_740_823,
+        ),
+        (
+            format!(
+                r"\setbox0\hbox to -1073741823sp{{\kern1073741823sp\kern1sp\hskip0pt minus 1000sp{RULE}}}\wd0=0sp \shipout\box0"
+            ),
+            1_073_740_824,
+        ),
+        (
+            format!(
+                r"\setbox0\hbox to 1073741823sp{{\kern-1073741823sp\kern-3sp\hskip0pt plus 1sp{RULE}}}\wd0=0sp \shipout\box0"
+            ),
+            -1_073_741_826 + 1_000_000_000,
+        ),
+        (
+            format!(
+                r"\shipout\vbox{{\halign to -1073741823sp{{#\tabskip=0pt minus 1000000000sp&#&#\tabskip=0pt minus 147483648sp&#\tabskip=0pt\cr &&&\cr
+                  \omit\hskip0pt minus 1000sp{RULE}\span\omit\span\omit\span\omit\cr}}}}"
+            ),
+            -1000,
+        ),
+    ] {
+        let (pages, problems) = shipped(&program).expect("the program is short");
+        assert_eq!(problems, []);
+        let places = rules(&pages[0]).into_iter().map(|(x, _)| x);
+        assert_eq!(places.collect::<Vec<_>>(), [expected], "{program}");
+    }
+}
+
+/// The first break gives a part that is 2,147,483,648 sp too large, and the
+/// last break gives a part with the correct size. TeX does not look for a break
+/// after a part that is too large.
+#[test]
+fn a_break_with_the_largest_excess_is_too_late() {
+    for (program, expected) in [
+        (
+            r"\setbox1\vbox{\hrule height 1073741823sp \kern2sp\penalty0
+              \hrule height 1sp \kern-1073741823sp\kern-1073741823sp\kern-3sp}
+              \setbox2\vsplit1 to -1073741823sp \message{\ifvoid1 0\else 1\fi}",
+            "1",
+        ),
+        (
+            r"\hsize=-1073741823sp \pretolerance=-1 \tolerance=10000
+              \setbox1\vbox{\noindent\vrule width 1073741823sp \kern2sp\penalty0
+              \vrule width 1sp \kern-1073741823sp\kern-1073741823sp\kern-3sp\par
+              \message{\the\prevgraf}}",
+            "2",
+        ),
+    ] {
+        let mut host = PureHost::default();
+        let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+        let program = format!(r"{CATEGORIES}{program}\end");
+        engine.push_text("test", program).expect("one level");
+        engine.run_text().expect("the program is short");
+        assert_eq!(engine.messages(), [expected]);
+    }
 }
 
 #[test]
@@ -93,6 +232,16 @@ fn a_page_with_a_size_that_is_not_in_the_range_is_a_problem() {
           \shipout\hbox{\kern-1073741823sp\kern-1sp}",
         r"\voffset=1073741823sp \advance\voffset by 1073741823sp
           \setbox1\hbox{}\ht1=1073741823sp \dp1=1073741823sp \shipout\box1",
+        r"\voffset=-1073741823sp \setbox1\hbox{\vrule width 1sp}
+          \ht1=1073741823sp \dp1=1073741823sp \shipout\box1",
+        r"\voffset=1073741823sp \setbox1\hbox{}
+          \ht1=-1073741823sp \dp1=-1073741823sp \shipout\box1",
+        r"\voffset=-1073741823sp \setbox1\hbox{}
+          \ht1=-1073741823sp \dp1=1073741823sp \shipout\box1",
+        r"\voffset=1073741823sp \advance\voffset by 1073741823sp
+          \setbox1\hbox{}\ht1=-1073741823sp \shipout\box1",
+        r"\hoffset=1073741823sp \advance\hoffset by 1073741823sp
+          \setbox1\hbox{}\wd1=-1073741823sp \shipout\box1",
     ] {
         assert!(huge(program), "{program}");
     }

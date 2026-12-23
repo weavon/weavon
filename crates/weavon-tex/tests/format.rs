@@ -391,6 +391,28 @@ fn a_font_has_its_own_name_in_a_format() {
     }
 }
 
+/// The changed value is the number of the name that ends a paragraph. It is
+/// before the first name, `\relax`.
+#[test]
+fn the_name_of_a_font_cannot_end_a_paragraph() {
+    const PAR: &[u8] = b"\x02\0\0\0\0\x05\0\0\0relax";
+    let format = saved(r"\font\f=wvtext \dump").expect("the run is complete");
+    let par = places_of(&format, PAR)[0];
+    let font = places_of(&format, b"\x06\0\0\0wvtext")[0] + 10;
+    let font: [u8; 4] = [format[font], format[font + 1], format[font + 2], 0];
+    let load = |name: [u8; 4]| text_after_change(format.clone(), par, &name);
+    assert_eq!(load([0; 4]), Ok(String::new()));
+    assert_eq!(load(font), Err(FormatError::Damaged));
+
+    let program = r"\font\f=wvtext \f \expandafter\partokenname\the\font \dump";
+    let format = saved(program).expect("the run is complete");
+    assert_eq!(places_of(&format, PAR).len(), 1);
+    assert_eq!(
+        text_after(&format, Limits::default(), ""),
+        Ok(String::new())
+    );
+}
+
 #[test]
 fn a_word_of_a_format_has_as_many_letters_as_a_word_of_a_run() {
     let format = saved(r"\catcode`\{=1 \catcode`\}=2 \hyphenation{abc}\dump");
@@ -436,13 +458,29 @@ fn pages_after(format: &[u8], program: &str) -> Result<Shipped, FormatError> {
 }
 
 #[test]
-fn a_box_of_a_format_with_the_smallest_sizes_is_not_a_page() {
+fn a_box_of_a_format_with_a_size_that_is_not_in_the_range_is_not_a_page() {
+    const FAR: i32 = 1_073_741_823;
     let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox{}
-        \wd1=123456789sp \ht1=123456789sp \dp1=123456789sp \dump";
-    let change = (123_456_789_i32.to_le_bytes(), i32::MIN.to_le_bytes());
-    let format = saved_with(program, &[change]).expect("the run is complete");
-    let shipped = pages_after(&format, r"\shipout\box1");
-    assert_eq!(shipped, Ok((vec![], vec![Problem::HugePage])));
+        \ht1=123456789sp \dp1=234567891sp \voffset=345678912sp \dump";
+    let shipped = |sizes: [i32; 3]| {
+        let from = [123_456_789_i32, 234_567_891, 345_678_912].map(i32::to_le_bytes);
+        let to = sizes.map(i32::to_le_bytes);
+        let changes = [0, 1, 2].map(|index| (from[index], to[index]));
+        let format = saved_with(program, &changes).expect("the run is complete");
+        pages_after(&format, r"\shipout\box1")
+    };
+    let page = shipped([FAR, -FAR, 0]).expect("the program is short");
+    assert_eq!((page.0.len(), page.1), (1, vec![]));
+    for sizes in [
+        [i32::MIN, i32::MIN, 0],
+        [FAR, FAR, -FAR],
+        [-FAR, -FAR, FAR],
+        [-FAR, FAR, -FAR],
+        [i32::MIN, 0, i32::MIN],
+    ] {
+        let huge = Ok((vec![], vec![Problem::HugePage]));
+        assert_eq!(shipped(sizes), huge, "{sizes:?}");
+    }
 }
 
 #[test]
@@ -464,7 +502,7 @@ fn leaders_of_a_format_fill_the_largest_space() {
 
 #[test]
 fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
-    const LARGEST: f64 = 2_147_483_648.0;
+    const LARGEST: f64 = 4_294_967_295.0;
     let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox to 3sp{\hskip 0pt plus 1sp}\dump";
     let load = |ratio: f64| {
         let change = (3_f64.to_le_bytes(), ratio.to_le_bytes());
@@ -477,6 +515,23 @@ fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
     for ratio in [-1e308, 1e308, LARGEST.next_up(), f64::NAN, f64::INFINITY] {
         assert_eq!(load(ratio), Err(FormatError::Damaged), "{ratio:e}");
     }
+}
+
+/// The line of the paragraph has the width 2,147,483,647 sp, and its contents
+/// have the width -2,147,483,648 sp.
+#[test]
+fn a_format_can_have_the_largest_ratio_of_glue() {
+    let program = r"\catcode`\{=1 \catcode`\}=2 \hsize=1073741823sp
+        \advance\hsize by 1073741823sp \advance\hsize by 1sp
+        \setbox1\vbox{\noindent\hskip0pt plus 1sp
+        \kern-1073741823sp\kern-1073741823sp\kern-2sp}\dump";
+    let format = saved(program).expect("the run is complete");
+    let ratio = 4_294_967_295_f64;
+    assert_eq!(places_of(&format, &ratio.to_le_bytes()).len(), 1);
+    assert_eq!(
+        text_after(&format, Limits::default(), ""),
+        Ok(String::new())
+    );
 }
 
 #[test]
