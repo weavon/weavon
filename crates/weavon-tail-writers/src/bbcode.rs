@@ -198,6 +198,24 @@ impl Renderer {
         if self.over_limit { empty() } else { doc }
     }
 
+    fn fits(&mut self, bytes: usize) -> bool {
+        self.over_limit |= bytes as u64 > self.limit;
+        !self.over_limit
+    }
+
+    fn min_layout_size_fits(&mut self, parts: &[Doc]) -> bool {
+        self.fits(std::mem::size_of_val(parts))
+    }
+
+    fn unsmart(&mut self, text: &str) -> String {
+        let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
+        if PLAIN.applied_len_within(text, limit).is_none() {
+            self.over_limit = true;
+            return String::new();
+        }
+        PLAIN.apply(text)
+    }
+
     fn take_notes(&mut self) -> Vec<Doc> {
         let notes = std::mem::take(&mut self.notes);
         let mut docs = Vec::new();
@@ -214,6 +232,9 @@ impl Renderer {
         let mut doc = Doc::default();
         for block in blocks {
             doc.push_below_blank(self.block(block));
+            if self.over_limit {
+                return empty();
+            }
         }
         self.bound(doc)
     }
@@ -229,25 +250,43 @@ impl Renderer {
                 let mut parts = Vec::with_capacity(lines.len());
                 for line in lines {
                     parts.push(self.inlines(line));
+                    if self.over_limit {
+                        return empty();
+                    }
                 }
                 vcat(parts)
             }
             Block::Header(b) => {
                 let content = self.inlines(&b.2);
+                if self.over_limit {
+                    return empty();
+                }
                 self.dialect.heading(b.0, content)
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                let open = match attr.classes.first() {
-                    Some(language) if self.dialect != Dialect::Fluxbb => {
-                        weavon_data::concat2("code=", language)
-                    }
-                    _ => "code".into(),
-                };
                 let code = code.strip_suffix('\n').unwrap_or(code);
+                let language = match attr.classes.first() {
+                    Some(language) if self.dialect != Dialect::Fluxbb => Some(language),
+                    _ => None,
+                };
+                let bytes = language.map_or(0, |language| language.len());
+                if !self.fits(bytes.saturating_add(code.len())) {
+                    return empty();
+                }
+                let open = language.map_or_else(
+                    || "code".into(),
+                    |language| weavon_data::concat2("code=", language),
+                );
                 pair(&open, "code", literal(weavon_data::concat2(code, "\n")))
             }
-            Block::BlockQuote(blocks) => pattern("[quote]\n{}\n[/quote]", [self.blocks(blocks)]),
+            Block::BlockQuote(blocks) => {
+                let content = self.blocks(blocks);
+                if self.over_limit {
+                    return empty();
+                }
+                pattern("[quote]\n{}\n[/quote]", [content])
+            }
             Block::BulletList(items) => self.list(None, items),
             Block::OrderedList(b) => self.list(Some(b.0.style), &b.1),
             Block::DefinitionList(items) => self.definitions(items),
@@ -257,7 +296,9 @@ impl Renderer {
                 vcat([self.blocks(blocks), self.blocks(&caption.long)])
             }
             Block::Table(table) => self.table(table),
-            Block::RawBlock(b) if b.0 == FormatId::Bbcode => literal(b.1.as_str()),
+            Block::RawBlock(b) if b.0 == FormatId::Bbcode && self.fits(b.1.len()) => {
+                literal(b.1.as_str())
+            }
             Block::RawBlock(..) => return empty(),
         };
         self.bound(doc)
@@ -267,10 +308,16 @@ impl Renderer {
         let mut entries = Vec::new();
         for (term, definitions) in items {
             let term = self.inlines(term);
+            if !self.min_layout_size_fits(&entries) {
+                return empty();
+            }
             if self.dialect == Dialect::Hubzilla {
                 entries.push(pattern("[*= {}]\n", [term]));
                 for definition in definitions {
                     entries.push(pattern("{}\n", [self.blocks(definition)]));
+                    if !self.min_layout_size_fits(&entries) {
+                        return empty();
+                    }
                 }
             } else {
                 entries.push(pattern("{}\n{}", [term, self.list(None, definitions)]));
@@ -287,13 +334,20 @@ impl Renderer {
         let (open, close) = self.dialect.list(ordered);
         let mut parts = vec![cr()];
         for item in items {
-            parts.push(pattern("[*]{}\n", [self.blocks(item)]));
+            let item = self.blocks(item);
+            if !self.min_layout_size_fits(&parts) {
+                return empty();
+            }
+            parts.push(pattern("[*]{}\n", [item]));
         }
         pair(open, close, hcat(parts))
     }
 
     fn table(&mut self, table: &Table) -> Doc {
         let caption = self.blocks(&table.caption.long);
+        if self.over_limit {
+            return empty();
+        }
         if matches!(self.dialect, Dialect::Fluxbb | Dialect::Phpbb) {
             return vcat([caption, literal_static("(TABLE)")]);
         }
@@ -304,11 +358,17 @@ impl Renderer {
         {
             return caption;
         }
-        let mut lines = Vec::with_capacity(rows.len());
+        let mut lines = Vec::new();
         for (head, row) in rows {
-            let mut cells = Vec::with_capacity(row.cells.len());
+            if !self.min_layout_size_fits(&lines) {
+                return empty();
+            }
+            let mut cells = Vec::new();
             for cell in &row.cells {
                 let text = chomp(self.blocks(&cell.content));
+                if self.over_limit {
+                    return empty();
+                }
                 cells.push(tag(if head { "th" } else { "td" }, text));
             }
             lines.push(pattern("[tr]{}[/tr]\n", [hcat(cells)]));
@@ -328,8 +388,17 @@ impl Renderer {
     }
 
     fn inline(&mut self, item: &Inline) -> Doc {
+        let own_text = match item {
+            Inline::Code(b) => &b.1,
+            Inline::Math(_, text) => text,
+            Inline::RawInline(b) if b.0 == FormatId::Bbcode => &b.1,
+            _ => "",
+        };
+        if !self.fits(own_text.len()) {
+            return empty();
+        }
         let (name, items) = match item {
-            Inline::Str(text) => return literal(unsmart(text)),
+            Inline::Str(text) => return literal(self.unsmart(text)),
             Inline::Space | Inline::SoftBreak => return space(),
             Inline::LineBreak => return cr(),
             Inline::Strong(items) => ("b", items),
@@ -348,7 +417,12 @@ impl Renderer {
                 } else {
                     "\"{}\""
                 };
-                return pattern(marks, [self.inlines(items)]);
+                let content = self.inlines(items);
+                return if self.over_limit {
+                    empty()
+                } else {
+                    pattern(marks, [content])
+                };
             }
             Inline::Code(b) => return self.dialect.inline_code(&b.1),
             Inline::Math(MathType::DisplayMath, text) => {
@@ -379,11 +453,18 @@ impl Renderer {
             Inline::RawInline(b) if b.0 == FormatId::Bbcode => return literal(b.1.as_str()),
             Inline::RawInline(..) => return empty(),
         };
-        tag(name, self.inlines(items))
+        let content = self.inlines(items);
+        if self.over_limit {
+            return empty();
+        }
+        tag(name, content)
     }
 
     fn link(&mut self, items: &[Inline], target: &Target) -> Doc {
         let content = self.inlines(items);
+        if !self.fits(target.url.len()) {
+            return empty();
+        }
         let label = content.render(None);
         let (name, address) = match target.url.strip_prefix("mailto:") {
             Some(address) if !matches!(self.dialect, Dialect::Hubzilla | Dialect::Steam) => {
@@ -402,7 +483,10 @@ impl Renderer {
         if self.dialect == Dialect::Steam {
             return empty();
         }
-        let alt = unsmart(&stringify(items));
+        if !self.fits(target.url.len()) {
+            return empty();
+        }
+        let alt = self.unsmart(&stringify(items));
         let mut open = String::from("img");
         match self.dialect {
             Dialect::Phpbb => {}
@@ -412,16 +496,20 @@ impl Renderer {
             }
             _ => {
                 for (key, value) in [("alt", alt.as_str()), ("title", target.title.as_str())] {
-                    if !value.is_empty() {
+                    if !value.is_empty() && self.fits(open.len().saturating_add(value.len())) {
                         open.push_str(&fill(" {}=\"{}\"", &[key, value]));
                     }
                 }
                 if self.dialect == Dialect::Xenforo
                     && let Some(width) = percent_width(attr)
+                    && self.fits(open.len().saturating_add(width.len()))
                 {
                     weavon_data::push2(&mut open, " width=", width);
                 }
             }
+        }
+        if !self.fits(open.len().saturating_add(target.url.len())) {
+            return empty();
         }
         pair(&open, "img", literal(target.url.as_str()))
     }
@@ -444,7 +532,3 @@ fn percent_width(attr: &Attr) -> Option<&str> {
 }
 
 static PLAIN: Escapes = Escapes::new("‘'\n’'\n“\"\n”\"\n…...\n–--\n—---");
-
-fn unsmart(text: &str) -> String {
-    PLAIN.apply(text)
-}
