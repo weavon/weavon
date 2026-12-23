@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 
 const FORM_LABEL: &str = "epub-a11y-form-label";
@@ -128,4 +130,29 @@ fn epub_a11y_finds_audio_without_a_transcript() {
             "The audio \"\" has no link to a transcript.",
         ]
     );
+}
+
+#[test]
+fn epub_a11y_control_check_has_bounds() {
+    let nested =
+        |open: &str, content: String, close: &str| open.repeat(40) + &content + &close.repeat(40);
+    for html in [
+        nested(
+            "<div><label for=\"i\">",
+            "<input/>".repeat(100_000),
+            "</label></div>",
+        ),
+        nested("<figure>", "<p><audio/></p>".repeat(50_000), "</figure>"),
+        nested("<div>", "<video/><a href=\"#x\"/>".repeat(50_000), "</div>"),
+        format!(
+            "<p id=\"i\">x</p><p>{}</p>",
+            format!("<input aria-labelledby=\"{}\"/>", "i ".repeat(50_000)).repeat(4)
+        ),
+    ] {
+        let book = epub3().page(&html).zip();
+        let mut context = Context::pure();
+        context.set_deadline(Some(Instant::now() + Duration::from_secs(20)));
+        let findings = check(&book, &mut context).unwrap();
+        assert!(findings.len() <= 1000, "{:.40}", html);
+    }
 }
