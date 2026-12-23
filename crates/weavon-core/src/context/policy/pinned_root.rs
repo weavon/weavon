@@ -45,6 +45,10 @@ impl PinnedRoot {
         #[cfg(unix)]
         let is_folder = folder.path == path;
         #[cfg(not(unix))]
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the access policy checks the root folder of the native host"
+        )]
         let is_folder = path.is_dir();
         if !is_folder {
             return Err(io::Error::from(io::ErrorKind::NotADirectory));
