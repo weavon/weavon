@@ -327,25 +327,23 @@ impl ConditionalMarks {
 
     pub fn branches_in(&self, range: Range<usize>, open: usize) -> (Option<CondMark>, BranchEnd) {
         let word_from = |index: usize| self.words.partition_point(|mark| mark.index < index);
-        let (mut from, mut to) = (word_from(range.start), word_from(range.end));
-        let ended = self.tree.between(from..to).outer_ends();
-        let end_of = |from: usize, count: usize| {
-            let end = self.tree.first(from, -(count as i32), |range| range.least);
-            end.and_then(|end| Some((end, *self.words.get(end)?)))
+        let (from, to) = (word_from(range.start), word_from(range.end));
+        let all_end = -(open as i32);
+        let end = self.tree.first(from, all_end, |range| range.least);
+        let end = end.filter(|&word| word < to);
+        let only_outermost = all_end + 1;
+        let divides = self
+            .tree
+            .first(from, only_outermost, |range| range.least_at_else);
+        let divides = divides.filter(|&word| word < end.unwrap_or(to));
+        let mark = |word: usize| self.words.get(word).copied();
+        let still_open = || {
+            let change = self.tree.between(from..to).sum;
+            BranchEnd::StillOpen(open.saturating_add_signed(change as isize))
         };
-        let end = end_of(from, open).filter(|_| ended >= open);
-        if ended + 1 < open {
-            return (None, BranchEnd::StillOpen(open - ended));
-        }
-        if open > 1 {
-            from = end_of(from, open - 1).map_or(to, |(end, _)| end + 1);
-        }
-        to = end.map_or(to, |(end, _)| end);
-        let divides = self.tree.first(from, 0, |range| range.least_at_else);
-        let divides = divides.filter(|&word| word < to);
         (
-            divides.and_then(|word| self.words.get(word).copied()),
-            end.map_or(BranchEnd::StillOpen(1), |(_, mark)| BranchEnd::Found(mark)),
+            divides.and_then(mark),
+            end.and_then(mark).map_or_else(still_open, BranchEnd::Found),
         )
     }
 
