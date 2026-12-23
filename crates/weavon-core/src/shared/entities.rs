@@ -6,7 +6,69 @@
 
 use std::sync::OnceLock;
 
+use super::packed;
+
+#[rustfmt::skip]
+#[path = "../../data/entity_tables.rs"]
+mod entity_tables;
+
 type Span = (u32, u32);
+
+static NAMES: BloomFilter<2048> =
+    BloomFilter::new(entity_tables::ENTITIES_TEXT, &entity_tables::ENTITIES);
+
+pub(super) fn has_bit(bits: &[u8], position: usize) -> bool {
+    bits.get(position / 8)
+        .is_some_and(|byte| byte & (1 << (position % 8)) != 0)
+}
+
+pub(super) struct BloomFilter<const BYTES: usize>([u8; BYTES]);
+
+impl<const BYTES: usize> BloomFilter<BYTES> {
+    pub(super) const fn new(text: &str, rows: &[(packed::Span, packed::Span)]) -> Self {
+        let mut bits = [0; BYTES];
+        let mut row = 0;
+        while row < rows.len() {
+            let ((start, end), _) = rows[row];
+            let (head, _) = text.as_bytes().split_at(end as usize);
+            let (_, name) = head.split_at(start as usize);
+            let positions = Self::positions(name);
+            let mut i = 0;
+            while i < positions.len() {
+                bits[positions[i] / 8] |= 1 << (positions[i] % 8);
+                i += 1;
+            }
+            row += 1;
+        }
+        Self(bits)
+    }
+
+    pub(super) fn may_have(&self, name: &str) -> bool {
+        Self::positions(name.as_bytes())
+            .iter()
+            .all(|&position| has_bit(&self.0, position))
+    }
+
+    const fn positions(name: &[u8]) -> [usize; 4] {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut i = 0;
+        while i < name.len() {
+            hash = (hash ^ name[i] as u64).wrapping_mul(0x0100_0000_01b3);
+            i += 1;
+        }
+        // The high parts of the hash of a short name differ too little.
+        hash = (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash ^= hash >> 29;
+        let mut positions = [0; 4];
+        let mut part = 0;
+        while part < positions.len() {
+            let value = (hash >> (16 * part)) as u16 as usize;
+            positions[part] = (value * BYTES * 8) >> 16;
+            part += 1;
+        }
+        positions
+    }
+}
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.bwt"));
 
@@ -77,7 +139,42 @@ pub fn named_entity(name: &str) -> Option<&'static str> {
         "quot;" | "quot" | "QUOT;" | "QUOT" => return Some("\""),
         "apos;" => return Some("'"),
         "nbsp;" | "nbsp" => return Some("\u{A0}"),
+        "cent;" | "cent" => return Some("\u{A2}"),
+        "pound;" | "pound" => return Some("\u{A3}"),
+        "yen;" | "yen" => return Some("\u{A5}"),
+        "sect;" | "sect" => return Some("\u{A7}"),
+        "copy;" | "copy" => return Some("\u{A9}"),
+        "laquo;" | "laquo" => return Some("\u{AB}"),
+        "shy;" | "shy" => return Some("\u{AD}"),
+        "reg;" | "reg" => return Some("\u{AE}"),
+        "deg;" | "deg" => return Some("\u{B0}"),
+        "plusmn;" | "plusmn" => return Some("\u{B1}"),
+        "para;" | "para" => return Some("\u{B6}"),
+        "middot;" | "middot" => return Some("\u{B7}"),
+        "raquo;" | "raquo" => return Some("\u{BB}"),
+        "times;" | "times" => return Some("\u{D7}"),
+        "eacute;" | "eacute" => return Some("\u{E9}"),
+        "divide;" | "divide" => return Some("\u{F7}"),
+        "ndash;" => return Some("\u{2013}"),
+        "mdash;" => return Some("\u{2014}"),
+        "lsquo;" => return Some("\u{2018}"),
+        "rsquo;" => return Some("\u{2019}"),
+        "ldquo;" => return Some("\u{201C}"),
+        "rdquo;" => return Some("\u{201D}"),
+        "bull;" => return Some("\u{2022}"),
+        "hellip;" => return Some("\u{2026}"),
+        "euro;" => return Some("\u{20AC}"),
+        "trade;" => return Some("\u{2122}"),
+        "larr;" => return Some("\u{2190}"),
+        "uarr;" => return Some("\u{2191}"),
+        "rarr;" => return Some("\u{2192}"),
+        "darr;" => return Some("\u{2193}"),
+        "harr;" => return Some("\u{2194}"),
+        "minus;" => return Some("\u{2212}"),
         _ => {}
+    }
+    if !NAMES.may_have(name) {
+        return None;
     }
     let table = table();
     let index = table
