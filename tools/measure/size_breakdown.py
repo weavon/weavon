@@ -647,6 +647,26 @@ def crate_bytes(linker_map: LinkerMap, crates: list[str], section: str) -> dict[
     return dict(sorted(totals.items(), key=lambda item: (-item[1], item[0])))
 
 
+class AttributedMap(NamedTuple):
+    linker_map: LinkerMap
+    crates: list[str]
+    via: list[int | None]
+
+
+def attribute_map(executable: Executable, data: bytes, map_text: str) -> AttributedMap:
+    """The pieces of the map with the crate of each one, for a map that fits the executable."""
+    linker_map = parse_map(map_text)
+    name = CODE_SECTION[executable.format]
+    code = sum(s.size for s in executable.sections if s.name == name)
+    if linker_map.code_bytes != code:
+        raise BreakdownError(
+            f"the map gives {name} {linker_map.code_bytes:,} B and the executable has {code:,} B. "
+            "The map is of a different build"
+        )
+    linker_map = split_tables(linker_map, executable, data)
+    return AttributedMap(linker_map, *piece_crates(linker_map, executable, data))
+
+
 def build_report(label: str, data: bytes, map_text: str | None = None) -> dict:
     executable = parse_executable(data)
     report = {
@@ -659,22 +679,13 @@ def build_report(label: str, data: bytes, map_text: str | None = None) -> dict:
         "sections": [{"name": s.name, "category": s.category, "bytes": s.size} for s in executable.sections],
     }
     if map_text is not None:
-        linker_map = parse_map(map_text)
-        code_name = CODE_SECTION[executable.format]
-        code = sum(s.size for s in executable.sections if s.name == code_name)
-        if linker_map.code_bytes != code:
-            raise BreakdownError(
-                f"the map gives {code_name} {linker_map.code_bytes:,} B and the executable has {code:,} B. "
-                "The map is of a different build"
-            )
-        linker_map = split_tables(linker_map, executable, data)
-        crates, via = piece_crates(linker_map, executable, data)
-        code_crates = crate_bytes(linker_map, crates, code_name)
+        linker_map, crates, via = attribute_map(executable, data, map_text)
+        code_crates = crate_bytes(linker_map, crates, CODE_SECTION[executable.format])
         report["map"] = {
             "format": linker_map.format,
-            "code_bytes": code,
+            "code_bytes": linker_map.code_bytes,
             "crates": code_crates,
-            "unattributed": code - sum(code_crates.values()),
+            "unattributed": linker_map.code_bytes - sum(code_crates.values()),
         }
         if linker_map.sections:
             report["map"] |= section_report(linker_map, executable, crates, via)
