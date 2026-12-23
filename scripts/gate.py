@@ -1714,7 +1714,7 @@ def release_binary(ctx: GateContext) -> Path:
     return repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
 
 
-def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path, list[str]] | Result:
+def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | None) -> tuple[Path, int | None] | Result:
     saved = folder / "head"
     shutil.copy2(head, saved)
     tree = folder / "base-tree"
@@ -1722,14 +1722,14 @@ def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path,
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
     try:
-        default_features = size_ledger.default_features(tree)
+        budget = size_ledger.recorded_budget(tree, target, ctx.features)
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
         base = folder / "base"
         shutil.copy2(head, base)
-        return base, default_features
+        return base, budget
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
         shutil.copy2(saved, head)
@@ -1747,15 +1747,13 @@ def check_binary_size(ctx: GateContext) -> Result:
         argv += ["--target", target]
     with tempfile.TemporaryDirectory(prefix="weavon-size-base-") as tmp:
         if ctx.base:
-            built = build_base_binary(ctx, binary, Path(tmp))
+            built = build_base_binary(ctx, binary, Path(tmp), target)
             if isinstance(built, Result):
                 return built
-            base, base_defaults = built
-            argv += [
-                "--base-binary", str(base),
-                "--base-default-features", ",".join(base_defaults),
-                "--head-default-features", ",".join(size_ledger.default_features(ctx.root)),
-            ]
+            base, base_budget = built
+            argv += ["--base-binary", str(base)]
+            if base_budget is not None:
+                argv += ["--base-budget", str(base_budget)]
         code, _ = run_cmd(argv, ctx)
     return PASSED if code == 0 else failed(f"binary size gate failed for {binary} ({target}, {ctx.features})")
 

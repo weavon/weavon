@@ -2168,7 +2168,7 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_binary_size(gate.GateContext(binary=Path(tmp) / "absent")))
             self.assertIn("binary not found", reason)
 
-    def _size_repo(self, root: Path, size: int, next_feature: bool, default: tuple[str, ...] = ("lua", "server"),
+    def _size_repo(self, root: Path, size: int, next_feature: bool, budget: int = 10_000_000,
                    exception: dict | None = None, recipe: str = "") -> None:
         for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
                     "tools/paths.py", "spec/size-budgets.json"):
@@ -2178,19 +2178,20 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             script.write(recipe)
         raw = json.loads((root / "spec/size-budgets.json").read_text(encoding="utf-8"))
         raw.pop("growth_exception", None)
+        raw["targets"]["aarch64-apple-darwin"]["budget"] = {"default": budget, "next": budget}
         if exception is not None:
             raw["growth_exception"] = exception
         (root / "spec/size-budgets.json").write_text(gate.size_ledger.dump_budgets(raw), encoding="utf-8")
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.3.0"\n', encoding="utf-8")
         (root / "crates/weavon-cli").mkdir(parents=True, exist_ok=True)
-        features = f"[features]\ndefault = {json.dumps(list(default))}\n"
+        features = '[features]\ndefault = ["lua", "server"]\n'
         if next_feature:
             features += 'next = ["weavon/next"]\n'
         (root / "crates/weavon-cli/Cargo.toml").write_text(features, encoding="utf-8")
         (root / "size.txt").write_text(str(size), encoding="utf-8")
 
     def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True,
-                    base_default: tuple[str, ...] = ("lua", "server"), head_default: tuple[str, ...] = ("lua", "server"),
+                    base_budget: int = 10_000_000, head_budget: int = 10_000_000,
                     exception: dict | None = None, base_recipe: str = "", flags: list[str] | None = None):
         real_run = gate.run_cmd
         builds: list[tuple[Path, list[str]]] = []
@@ -2217,10 +2218,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             root.mkdir()
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run([*git, "init", "-q"], cwd=root, check=True)
-            self._size_repo(root, base_size, base_next, base_default, exception, base_recipe)
+            self._size_repo(root, base_size, base_next, base_budget, exception, base_recipe)
             subprocess.run([*git, "add", "-A"], cwd=root, check=True)
             subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
-            self._size_repo(root, head_size, True, head_default, exception)
+            self._size_repo(root, head_size, True, head_budget, exception)
             subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
             ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", features=features)
             with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
@@ -2300,17 +2301,12 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertEqual([argv[argv.index("--target") + 1] for _, argv in builds if "--target" in argv],
                          ["aarch64-apple-darwin"] * 2)
 
-    def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
-        full = ("index", "lua", "office-edit", "pdf-edit", "server")
-        exception = {"from": ["lua", "server"], "to": list(full), "reason": "Edit and index by default"}
-        result, _, _, _ = self._size_check(1_000_000, 1_400_000, head_default=full, exception=exception)
+    def test_the_growth_exception_passes_only_the_change_that_raises_the_budget(self) -> None:
+        exception = {"from": {"aarch64-apple-darwin": 1_010_000}, "reason": "One layout engine"}
+        result, _, _, _ = self._size_check(1_000_000, 1_400_000, base_budget=1_010_000, head_budget=1_410_000, exception=exception)
         self.assertPasses(result)
-        for base_default, head_default in ((full, full), (("lua", "server"), ("lua", "server", "index"))):
-            with self.subTest(base=base_default, head=head_default):
-                result, _, _, _ = self._size_check(
-                    1_000_000, 1_017_000, base_default=base_default, head_default=head_default, exception=exception
-                )
-                self.assertIn("binary size gate failed", self.assertFails(result))
+        result, _, _, _ = self._size_check(1_390_000, 1_407_000, base_budget=1_410_000, head_budget=1_410_000, exception=exception)
+        self.assertIn("binary size gate failed", self.assertFails(result))
 
     def test_a_growth_check_of_a_cross_target_binary_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-size-gate-") as tmp:

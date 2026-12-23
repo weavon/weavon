@@ -8,7 +8,7 @@ it gives the bytes of each crate (see size_breakdown.py).
 
     size_ledger.py BINARY                                  measure only
     size_ledger.py BINARY --target T [--features next] [--base-binary BASE]
-                   [--base-default-features LIST --head-default-features LIST]
+                   [--base-budget BYTES]
                                                            check the limits of T, and the growth over BASE
     size_ledger.py --attribute DIR [--target T] [--features next]
                                                            build the program and its linker map into DIR, and measure it
@@ -18,9 +18,9 @@ it gives the bytes of each crate (see size_breakdown.py).
     size_ledger.py --check [--probes FILE]                 probes with no number, and the path to each goal
                                                            from the release sizes of measured_record
 
-growth_exception in spec/size-budgets.json lets one change of the default
-features of weavon-cli grow the binary past growth_limit. It applies only when
---base-default-features and --head-default-features are its from and to lists.
+growth_exception in spec/size-budgets.json lets one change grow the binary past
+growth_limit. It applies only to the change that raises the budget of a target
+from the number in its from list, which --base-budget gives.
 
 tools/measure/size_compare.py writes DIR/TARGET.json, one record for each target.
 --probes FILE reads more probes from a file outside the repository. It has the
@@ -49,7 +49,6 @@ import size_breakdown  # noqa: E402
 
 BUDGETS = Path("spec/size-budgets.json")
 FEATURE_SETS = ("default", "next")
-FEATURE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_+.-]*")
 PROBE_KINDS = ("step", "core", "outside")
 
 
@@ -76,8 +75,7 @@ class Probe:
 
 @dataclass(frozen=True)
 class GrowthException:
-    base: tuple[str, ...]
-    head: tuple[str, ...]
+    base_budgets: dict[str, int]
     reason: str
 
 
@@ -129,26 +127,16 @@ def _int(value: object, where: str) -> int:
     return value
 
 
-def feature_list(names: object, where: str) -> tuple[str, ...]:
-    if not isinstance(names, list) or not all(isinstance(name, str) and FEATURE_NAME.fullmatch(name) for name in names):
-        raise BudgetError(f"{where} must be a list of feature names")
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        raise BudgetError(f"{where} names the feature {repeated[0]!r} twice")
-    return tuple(sorted(names))
-
-
-def parse_growth_exception(raw: object) -> GrowthException | None:
+def parse_growth_exception(raw: object, targets: Collection[str]) -> GrowthException | None:
     if raw is None:
         return None
-    if not isinstance(raw, dict) or sorted(raw) != ["from", "reason", "to"]:
-        raise BudgetError("growth_exception must have the keys from, to and reason")
-    lists = [feature_list(raw[key], f"growth_exception.{key}") for key in ("from", "to")]
-    if lists[0] == lists[1]:
-        raise BudgetError("growth_exception.from and growth_exception.to must be different")
+    if not isinstance(raw, dict) or sorted(raw) != ["from", "reason"]:
+        raise BudgetError("growth_exception must have the keys from and reason")
+    if not isinstance(raw["from"], dict) or not raw["from"] or not set(raw["from"]) <= set(targets):
+        raise BudgetError("growth_exception.from must give the base budget of one or more targets")
     if not isinstance(raw["reason"], str) or not raw["reason"]:
         raise BudgetError("growth_exception.reason must be a text")
-    return GrowthException(lists[0], lists[1], raw["reason"])
+    return GrowthException({t: _int(size, f"growth_exception.from.{t}") for t, size in raw["from"].items()}, raw["reason"])
 
 
 def parse_budgets(raw: dict) -> Budgets:
@@ -167,7 +155,7 @@ def parse_budgets(raw: dict) -> Budgets:
             )
         return Budgets(
             growth_limit=_int(raw["growth_limit"], "growth_limit"),
-            growth_exception=parse_growth_exception(raw.get("growth_exception")),
+            growth_exception=parse_growth_exception(raw.get("growth_exception"), targets),
             goal_from=parse_version(raw["goal_from"]),
             reference_from=parse_version(raw["reference_from"]),
             measured_record=Path(raw["measured_record"]),
@@ -247,9 +235,10 @@ def declares_feature(source: Path, features: str) -> bool:
     return features in manifest.get("features", {})
 
 
-def default_features(source: Path) -> list[str]:
-    manifest = tomllib.loads((source / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))
-    return sorted(manifest.get("features", {}).get("default", []))
+def recorded_budget(source: Path, target: str | None, features: str) -> int | None:
+    """The budget in another checkout, whose file can have an older form."""
+    limits = json.loads((source / BUDGETS).read_text(encoding="utf-8"))["targets"].get(target)
+    return limits and limits["budget"].get(features)
 
 
 def dump_budgets(raw: dict) -> str:
@@ -284,7 +273,7 @@ def size_verdicts(
     version: Version,
     size: int,
     base_size: int | None = None,
-    default_change: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
+    base_budget: int | None = None,
 ) -> list[Verdict]:
     limits = budgets.targets[target]
     budget = limits.budget[features]
@@ -298,7 +287,10 @@ def size_verdicts(
         growth = size - base_size
         text = f"growth {growth:+,} B over the base ({base_size:,} B), limit +{budgets.growth_limit:,} B"
         exception = budgets.growth_exception
-        excepted = exception is not None and default_change == (exception.base, exception.head)
+        excepted = (
+            exception is not None and base_budget is not None
+            and exception.base_budgets.get(target) == base_budget < budget
+        )
         if excepted:
             text += f", passed by growth_exception: {exception.reason}"
         verdicts.append(Verdict(excepted or growth <= budgets.growth_limit, text))
@@ -444,8 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", help="Check the limits of TARGET in spec/size-budgets.json")
     parser.add_argument("--features", choices=FEATURE_SETS, default="default", help="Feature set of the binary")
     parser.add_argument("--base-binary", type=Path, help="Binary of the base revision. Fail when the growth is above the limit.")
-    parser.add_argument("--base-default-features", metavar="LIST", help="Comma-separated default features of weavon-cli in the base")
-    parser.add_argument("--head-default-features", metavar="LIST", help="Comma-separated default features of weavon-cli in the head")
+    parser.add_argument("--base-budget", type=int, metavar="BYTES", help="Budget of TARGET in the base revision, for growth_exception")
     parser.add_argument("--probe", metavar="NAME", help="Measure a build step or read probe NAME from --measurements")
     parser.add_argument("--measurements", type=Path, metavar="DIR", help="Folder of the TARGET.json records of size_compare.py")
     parser.add_argument("--probes", type=Path, metavar="FILE", help="More probes, from a file outside the repository")
@@ -468,18 +459,8 @@ def main(argv: list[str] | None = None) -> int:
         return probe(args.probe, args.target, args.json)
     if args.base_binary is not None and args.target is None:
         parser.error("--base-binary needs --target")
-    default_lists = (args.base_default_features, args.head_default_features)
-    if default_lists.count(None) == 1 or (args.base_default_features is not None and args.base_binary is None):
-        parser.error("give --base-default-features and --head-default-features together, with --base-binary")
-    default_change = None
-    if args.base_default_features is not None:
-        try:
-            default_change = tuple(
-                feature_list(names.split(",") if names else [], option)
-                for names, option in zip(default_lists, ("--base-default-features", "--head-default-features"))
-            )
-        except BudgetError as error:
-            parser.error(str(error))
+    if args.base_budget is not None and args.base_binary is None:
+        parser.error("--base-budget needs --base-binary")
 
     try:
         raw = json.loads((args.root / BUDGETS).read_text(encoding="utf-8"))
@@ -536,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.target is not None:
         base_bytes = args.base_binary.stat().st_size if args.base_binary else None
         verdicts = size_verdicts(
-            budgets, args.target, args.features, workspace_version(args.root), stripped_bytes, base_bytes, default_change
+            budgets, args.target, args.features, workspace_version(args.root), stripped_bytes, base_bytes, args.base_budget
         )
 
     report = {
