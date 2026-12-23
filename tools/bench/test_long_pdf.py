@@ -52,7 +52,7 @@ class TimeReportTest(unittest.TestCase):
             long_pdf.time_report("0.31 real 0.22 user 0.03 sys")
 
 
-@unittest.skipUnless(sys.platform == "darwin", "the instruction count needs macOS")
+@unittest.skipUnless(sys.platform == "darwin", "the instruction count needs macOS, I-SETUP-04")
 class MeasureTest(unittest.TestCase):
     def program(self, folder: str, *, changes: bool = False, end: str = "%%EOF") -> str:
         path = pathlib.Path(folder) / "program"

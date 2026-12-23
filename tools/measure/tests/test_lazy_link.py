@@ -125,7 +125,7 @@ STRICT = """
 """.split()
 
 
-@unittest.skipUnless(sys.platform == "darwin" and platform.machine() == "arm64", "needs macOS on Apple silicon")
+@unittest.skipUnless(sys.platform == "darwin" and platform.machine() == "arm64", "needs macOS on Apple silicon, I-SETUP-04")
 class LazyLink(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

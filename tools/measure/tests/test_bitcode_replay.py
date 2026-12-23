@@ -60,7 +60,7 @@ class RustcSettings(unittest.TestCase):
         self.assertEqual(bitcode_replay.rustc_settings(command), expected)
 
 
-@unittest.skipIf(missing_tools(), missing_tools())
+@unittest.skipIf(missing_tools(), f"{missing_tools()}, I-SETUP-04")
 class Replay(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

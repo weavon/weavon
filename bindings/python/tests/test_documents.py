@@ -258,8 +258,8 @@ class CancelTest(unittest.TestCase):
             with self.subTest(name):
                 cancel_latency(call, CANCEL_DELAY_S)
 
-    @unittest.skipUnless(weavon.backend() == "native", "the C library stops a call at its next check")
-    @unittest.skipUnless(os.environ.get("WEAVON_TIMING"), "set WEAVON_TIMING to measure the time")
+    @unittest.skipUnless(weavon.backend() == "native", "the C library stops a call at its next check, I-SETUP-04")
+    @unittest.skipUnless(os.environ.get("WEAVON_TIMING"), "set WEAVON_TIMING to measure the time, I-SETUP-04")
     def test_each_call_returns_soon_after_a_cancel(self) -> None:
         calls = {**self.CALLS, **conversions()}
         calls["edit"] = lambda token: weavon.edit(

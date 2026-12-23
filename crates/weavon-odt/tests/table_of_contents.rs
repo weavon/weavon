@@ -119,7 +119,7 @@ fn a_template_of_the_user_stays_as_it_is() {
 }
 
 #[test]
-#[ignore = "needs xmllint, and the path of OpenDocument-v1.3-schema.rng from docs.oasis-open.org in WEAVON_ODF_SCHEMA"]
+#[ignore = "needs xmllint, and the path of OpenDocument-v1.3-schema.rng from docs.oasis-open.org in WEAVON_ODF_SCHEMA, I-SETUP-04"]
 fn a_native_table_of_contents_is_valid_for_the_odf_schema() {
     let schema = std::env::var_os("WEAVON_ODF_SCHEMA").unwrap();
     let is_valid = |xml: &str| {

@@ -204,7 +204,7 @@ class ConvertTextTest(CompatTestCase):
             with self.subTest(call=call), self.assertRaisesRegex(CompatError, "filter program 'pandoc-crossref'"):
                 pypandoc.convert_text("# A", "html", **call)
 
-    @unittest.skipIf(weavon.backend() == "native", "the native extension has these options")
+    @unittest.skipIf(weavon.backend() == "native", "the native extension has these options, I-SETUP-04")
     def test_an_option_that_needs_the_native_extension_says_so(self) -> None:
         for args in (["-M", "title=x"], ["--wrap=none"], ["--citeproc"]):
             with self.subTest(args=args), self.assertRaisesRegex(CompatError, "requires the native"):
@@ -219,7 +219,7 @@ class ConvertTextTest(CompatTestCase):
             pypandoc.convert_text("x", "html", format="nosuch")
 
 
-@unittest.skipUnless(weavon.backend() == "native", "requires native extension")
+@unittest.skipUnless(weavon.backend() == "native", "requires native extension, I-SETUP-04")
 class NativeOptionsTest(CompatTestCase):
     def convert(self, source: str, *args: str, to: str = "html") -> str:
         return pypandoc.convert_text(source, to, format="markdown", extra_args=list(args))

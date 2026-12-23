@@ -644,7 +644,7 @@ class NativeRequestTest(unittest.TestCase):
         with self.assertRaisesRegex(WeavonInvalidArgError, "filters"):
             weavon.convert("a", "html", "markdown", filters=5)
 
-    @unittest.skipIf(sys.platform == "win32", "the resource module needs Unix")
+    @unittest.skipIf(sys.platform == "win32", "the resource module needs Unix, I-SETUP-04")
     def test_a_request_above_the_size_limit_is_an_error_before_a_copy_of_its_files(self) -> None:
         script = """
 import resource, sys, weavon

@@ -485,7 +485,7 @@ impl Host for TreeHost {
 }
 
 #[test]
-#[ignore = "needs WEAVON_TEXLIVE, the root folder of a TeX Live installation"]
+#[ignore = "needs WEAVON_TEXLIVE, the root folder of a TeX Live installation, I-SETUP-04"]
 fn each_document_runs_with_latex() -> Tested<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let installation = std::env::var("WEAVON_TEXLIVE")?;

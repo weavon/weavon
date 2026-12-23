@@ -44,7 +44,7 @@ class StoredTables(unittest.TestCase):
         )
 
 
-@unittest.skipIf(os.name == "nt", "the fake oracle is a shell script")
+@unittest.skipIf(os.name == "nt", "the fake oracle is a shell script, I-SETUP-04")
 class FakeOracle(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="weavon-inventory-")

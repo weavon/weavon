@@ -346,7 +346,7 @@ class PublishedBuild(unittest.TestCase):
                 self.assertTrue(all(Path(linker).is_absolute() and os.access(linker, os.X_OK) for linker in linkers))
                 self.assertFalse(set(dist_build.LAZY_IMPORTS) & set(dist_build.rustflags(target, without="lazy-imports")))
 
-    @unittest.skipIf(os.name == "nt", "Windows does not start a shell script")
+    @unittest.skipIf(os.name == "nt", "Windows does not start a shell script, I-SETUP-04")
     def test_the_build_fails_when_the_selftest_of_the_program_fails(self) -> None:
         run, _ = build_step(".github/workflows/release.yml")
         target = "aarch64-apple-darwin"
