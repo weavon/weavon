@@ -218,3 +218,35 @@ impl McpServer {
         Some(names.join("/"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use weavon::{CapabilityPolicy, NativeHost, PolicyHost};
+
+    use super::*;
+    use crate::mcp::{McpConfig, temp_root};
+
+    #[test]
+    fn a_link_and_its_read_keep_a_name_that_windows_does_not_permit() {
+        let root = temp_root("resource-links");
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let host = PolicyHost::new(NativeHost, CapabilityPolicy::deny_all());
+        let found = Out::Members(r#""matches":[{"path":"sub/100%23 #1?.md"}]"#.to_owned());
+        let links = server.resource_links(&found, &mut Context::new(Box::new(host)));
+        let uri = "weavon://doc/sub/100%2523%20%231%3F.md";
+        assert_eq!(
+            links,
+            [format!(
+                r#"{{"type":"resource_link","uri":"{uri}","name":"sub/100%23 #1?.md"}}"#
+            )]
+        );
+        let read = DocumentUri::parse(uri).unwrap_or_else(|(_, message)| panic!("{message}"));
+        assert_eq!(read.path, "sub/100%23 #1?.md");
+        assert_eq!(read.part, None);
+    }
+}

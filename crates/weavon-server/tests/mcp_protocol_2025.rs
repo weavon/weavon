@@ -403,8 +403,16 @@ fn an_older_client_gets_the_results_without_the_new_members() {
 #[test]
 fn find_and_edit_link_each_document_and_a_client_can_read_each_link() {
     let work = Workspace::new("links");
-    let names = ["100%23 #1?.md", "a.md", "sub/b c.md", "日本.md"];
-    for name in names {
+    let files = [
+        ("100%23 #1.md", "weavon://doc/100%2523%20%231.md"),
+        // Windows permits no `?` in a file name.
+        #[cfg(unix)]
+        ("100%23 #1?.md", "weavon://doc/100%2523%20%231%3F.md"),
+        ("a.md", "weavon://doc/a.md"),
+        ("sub/b c.md", "weavon://doc/sub/b%20c.md"),
+        ("日本.md", "weavon://doc/%E6%97%A5%E6%9C%AC.md"),
+    ];
+    for (name, _) in files {
         work.write(name, format!("Needle in {name}.\n\nNeedle again.\n"));
     }
     let found = work.one(
@@ -412,15 +420,7 @@ fn find_and_edit_link_each_document_and_a_client_can_read_each_link() {
         call("find", json!({"path": ".", "query": "needle"})),
     );
     let found = links(&found["result"]);
-    assert_eq!(
-        found,
-        [
-            (names[0], "weavon://doc/100%2523%20%231%3F.md"),
-            (names[1], "weavon://doc/a.md"),
-            (names[2], "weavon://doc/sub/b%20c.md"),
-            (names[3], "weavon://doc/%E6%97%A5%E6%9C%AC.md"),
-        ]
-    );
+    assert_eq!(found, files);
     for (name, uri) in found {
         let read = work.read_uri(uri);
         assert_eq!(
