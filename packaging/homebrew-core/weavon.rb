@@ -11,7 +11,7 @@ class Weavon < Formula
   depends_on "rust" => :build
 
   def install
-    system "cargo", "install", *std_cargo_args(path: "crates/weavon-cli")
+    system "cargo", "install", "--profile", "dist", *std_cargo_args(path: "crates/weavon-cli")
     generate_completions_from_executable(bin/"weavon", "completions")
   end
 

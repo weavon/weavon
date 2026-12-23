@@ -1,0 +1,19 @@
+h1: Tables
+h2#table-stock: stock
+para: The things in a shop
+th: Column | Type | Required | Key | Default | Description
+td: `id` | `int unsigned` | yes | primary |  | Auto increment.
+td: `sku` | `varchar(20)` | yes |  |  | The code of the 'thing'. Option `CHARACTER SET ascii`. Option `COLLATE ascii_bin`.
+td: `count` | `int` | yes |  | `'0'` |
+td: `kind` | `enum('a','b')` |  |  | `NULL` |
+td: `changed` | `timestamp` |  |  | `CURRENT_TIMESTAMP` | Option `ON UPDATE CURRENT_TIMESTAMP`.
+td: `shop_id` | `int` | yes |  |  |
+th: Constraint | Name | Columns | Details
+td: Primary key |  | `id` |
+td: Unique | `sku` | `sku` |
+td: Foreign key | `stock_shop` | `shop_id` | References `shop` (`id`), on delete cascade.
+th: Index | Columns
+td: `by_kind` | `kind`, `count`
+h1: Views
+h2#view-low_stock: low_stock
+code: select `id` from `stock` where `count` < 5

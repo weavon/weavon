@@ -1,5 +1,5 @@
 //! Compresses the cold lookup tables and the MIME table of `weavon-archive` into
-//! one LZMA stream.
+//! one zlib stream.
 
 #![forbid(unsafe_code)]
 
@@ -42,7 +42,10 @@ fn main() -> io::Result<()> {
     for name in &names {
         let stem = name.strip_suffix(".txt").unwrap_or(name);
         let const_name = stem.to_ascii_uppercase();
-        let text = fs::read_to_string(dir.join(name))?.replace("\r\n", "\n");
+        let mut text = fs::read_to_string(dir.join(name))?.replace("\r\n", "\n");
+        if stem == "omml_tex" {
+            text = omit_next_keys(&text);
+        }
         let start = raw.len();
         raw.extend_from_slice(text.as_bytes());
         let end = raw.len();
@@ -77,8 +80,23 @@ fn main() -> io::Result<()> {
     let _ = writeln!(index, "const UNCOMPRESSED_LEN: usize = {};", raw.len());
     let _ = writeln!(index, "static SLOTS: &[(u32, u32)] = &[\n{slots}];");
 
-    let compressed = weavon_buildutil::lzma_compress(&raw)?;
-    fs::write(out.join("cold-tables.lzma"), &compressed)?;
+    let compressed = weavon_buildutil::zlib(&raw)?;
+    fs::write(out.join("cold-tables.zlib"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
     Ok(())
+}
+
+/// Empties each key that is the character after the key of the row before. The
+/// reader can derive such a key, and a series of different characters compresses badly.
+fn omit_next_keys(text: &str) -> String {
+    let mut next = None;
+    let mut fields: Vec<&str> = text.split('\0').collect();
+    for key in fields.iter_mut().step_by(4) {
+        let code = key.chars().next().map(u32::from);
+        if code.is_some() && code == next {
+            *key = "";
+        }
+        next = code.map(|code| code + 1);
+    }
+    fields.join("\0")
 }

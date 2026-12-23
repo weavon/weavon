@@ -1,0 +1,15 @@
+h1: `guide.md`
+term: Source language
+: plain: en-US
+term: Target language
+: plain: fr-FR
+term: Segments
+: plain: 3
+term: Segments with a target
+: plain: 1
+term: Notes
+: plain: A short guide.
+th: ID | Group | Source | Target | State | Notes
+td: `u1/s1` | Start | Press [b:Start].`<br/>` | Appuyez sur [b:Démarrer].`<br/>` | translated, my:checked | Name `first`<br>[b:location] line 4<br>The first step.
+td: `u1/2` | Start | Read `[`the [i:long] guide`](https://weavon.example)` `U+0007`now. |  |  | [b:now] Not later.
+td: `u2` |  | `start`1.0`{1}` |  | do not translate |

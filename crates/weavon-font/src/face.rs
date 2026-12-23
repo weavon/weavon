@@ -187,6 +187,12 @@ pub(crate) mod tag {
     pub(crate) const EBLC: [u8; 4] = *b"EBLC";
     pub(crate) const SFNT: [u8; 4] = *b"sfnt";
     pub(crate) const DSIG: [u8; 4] = *b"DSIG";
+    pub(crate) const MATH: [u8; 4] = *b"MATH";
+    pub(crate) const COLR: [u8; 4] = *b"COLR";
+    pub(crate) const CPAL: [u8; 4] = *b"CPAL";
+    pub(crate) const FVAR: [u8; 4] = *b"fvar";
+    pub(crate) const AVAR: [u8; 4] = *b"avar";
+    pub(crate) const GVAR: [u8; 4] = *b"gvar";
 }
 
 /// The location of a table in the font file.
@@ -481,6 +487,17 @@ impl<'a> Face<'a> {
     /// Returns the bytes of an optional table, or an empty slice.
     pub(crate) fn opt_table(&self, span: Option<Span>) -> &'a [u8] {
         span.map_or(&[], |s| self.table(s))
+    }
+
+    pub(crate) fn find_table(&self, tag: [u8; 4]) -> Option<&'a [u8]> {
+        let dir = self.idx.dir;
+        let count = usize::from(u16_at(self.data, dir + 4)?);
+        let record = (0..count)
+            .map(|i| dir + 12 + 16 * i)
+            .find(|&record| tag_at(self.data, record) == Some(tag))?;
+        let off = usize::try_from(u32_at(self.data, record + 8)?).ok()?;
+        let len = usize::try_from(u32_at(self.data, record + 12)?).ok()?;
+        slice(self.data, off, len)
     }
 
     /// Returns the index of the face in its font collection, or 0 for a

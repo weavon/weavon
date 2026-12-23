@@ -684,6 +684,10 @@ class PackagingTest(unittest.TestCase):
         self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])
 
+    def test_homebrew_core_installs_the_dist_profile(self):
+        core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()
+        self.assertIn('system "cargo", "install", "--profile", "dist", *std_cargo_args(path: "crates/weavon-cli")', core)
+
     def test_homebrew_core_keeps_the_old_release_without_the_source_hash(self):
         before = (self.packaging / "homebrew-core" / "weavon.rb").read_bytes()
         paths = self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2027-01-02")
@@ -830,7 +834,7 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertEqual(sorted(gnu), ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"])
         self.assertEqual(self.package_step["if"], "endsWith(matrix.target, '-unknown-linux-gnu')")
         build = next(step["run"] for step in self.build_steps if step.get("name") == "Build the stripped binary")
-        self.assertIn('--profile dist --target "$TARGET" -p weavon-cli --bin weavon', build)
+        self.assertIn('dist_build.py build --target "$TARGET"', build)
         names = [step.get("name") for step in self.build_steps]
         self.assertLess(names.index("Generate dependency notices"), self.package_index)
         upload = self.build_steps[self.package_index + 1]

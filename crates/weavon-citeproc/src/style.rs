@@ -404,14 +404,8 @@ impl<'a> YearSuffixSearch<'a> {
 /// `T.words`: words separated by Haskell `isSpace` characters (the ASCII
 /// spaces and the general category Zs), not by each Unicode white space.
 pub(crate) fn haskell_words(text: &str) -> impl Iterator<Item = &str> {
-    let is_space = |c: char| {
-        matches!(
-            c,
-            ' ' | '\t' | '\n' | '\r' | '\u{B}' | '\u{C}' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-        )
-    };
-    text.split(is_space).filter(|word| !word.is_empty())
+    text.split(crate::haskell::is_space)
+        .filter(|word| !word.is_empty())
 }
 
 /// `splitVars`: variable names, which compare without regard to case.

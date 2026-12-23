@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn a_missing_value_sorts_last_in_both_directions() {
-        let collator = Collator::for_lang(None);
+        let collator = Collator::root();
         let value =
             |dir, w: Option<&str>| SortKeyValue::new(&collator, dir, w.map(|w| vec![w.to_owned()]));
         for dir in [SortDirection::Ascending, SortDirection::Descending] {

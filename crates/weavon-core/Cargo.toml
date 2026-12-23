@@ -16,6 +16,7 @@ weavon-ast = { workspace = true }
 weavon-layout = { workspace = true }
 weavon-scene = { workspace = true }
 weavon-templates = { workspace = true }
+memchr = { workspace = true }
 
 # The random bytes of `NativeHost` (ADR 45). `getrandom` needs a JavaScript host on `wasm32-unknown-unknown`.
 [target.'cfg(any(unix, windows))'.dependencies]

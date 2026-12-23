@@ -135,7 +135,7 @@ K
            "[@p]", ["protected.json"], {})
 
 
-def record(folder):
+def record(folder, cases, refs, external):
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     version = checked_oracle(pandoc)
 
@@ -147,9 +147,8 @@ def record(folder):
     def compact(value):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    external = {"recs.ris": ("ris", RIS), "protected.bib": ("biblatex", BIBLATEX)}
     files = {
-        "refs.json": compact(REFS),
+        "refs.json": compact(refs),
         "other.json": compact([{"id": "unused", "title": "Unused JSON record"}]),
         "protected.json": compact([{"id": "p", "title": 'm<span class="nocase">ACM</span> maps'}]),
         **{name: contents for name, (_, contents) in external.items()},
@@ -176,7 +175,12 @@ def record(folder):
     return "\n".join(rows) + "\n"
 
 
-if __name__ == "__main__":
+def write(name, cases, refs, external):
     with tempfile.TemporaryDirectory() as tmp:
-        replay = record(Path(tmp))
-    (CRATE / "tests/replay/wave10-engine.txt").write_text(replay, encoding="utf-8")
+        replay = record(Path(tmp), cases, refs, external)
+    (CRATE / "tests/replay" / name).write_text(replay, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    write("wave10-engine.txt", cases, REFS,
+          {"recs.ris": ("ris", RIS), "protected.bib": ("biblatex", BIBLATEX)})

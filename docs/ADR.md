@@ -712,12 +712,11 @@ replaced `quick-xml` (matching ADR 10).
   of `Collation.hs`, `Collator.hs`, `Normalize.hs` and `Trie.hs`.
   `crates/weavon-citeproc/tools/collation_tables.py` writes `src/collate/ducet.bin` from
   `allkeys.txt` and `UnicodeData.txt` 13.0.0 of unicode.org (SHA-256 pinned
-  in the tool). Spanish (`es`), Swedish (`sv`), Danish (`da`), Norwegian Bokmål
-  (`nb`), and Norwegian Nynorsk (`nn`) tailorings are implemented (verified by
-  `spanish_sorts_enye_after_n` and `nordic_sorts_match_pandoc_bibliographies`
-  in `crates/weavon-citeproc/src/collate/mod.rs`). Weavon uses root order for
-  the remaining language-specific tailorings and excludes CJK tailoring data.
-  See I-CITE-17 in `docs/ISSUES.md`.
+  in the tool). `crates/weavon-citeproc/tools/collation_tailorings.py` writes
+  the tailorings of 70 languages from `common/collation` of CLDR 38.1 and from
+  the differences in `crates/weavon-citeproc/tools/collation_rules.txt`, which
+  black-box probes gave. The Chinese orders are large, so they need the Cargo
+  feature `cjk-collations`. See I-CITE-17 in `docs/ISSUES.md`.
   The program takes the decompositions and the combining classes from the NFC
   tables of `weavon-core`, without the characters that Unicode added after
   13.0.0. A test compares each code point with `ducet.bin`.
@@ -728,10 +727,10 @@ replaced `quick-xml` (matching ADR 10).
 - **Licence.** BSD-2-Clause for the code (`third_party/licences/unicode-collation.txt`)
   and the Unicode License for the data (`third_party/licences/Unicode.txt`),
   both in `THIRD_PARTY_NOTICES.md` and `crates/weavon-citeproc/NOTICE.md`.
-- **Consequences.** The sort order equals the oracle for each language
-  without a tailoring. A later unit can build tailorings from CLDR
-  `common/collation/*.xml` (Unicode License) and test each against the
-  oracle.
+- **Consequences.** `crates/weavon-citeproc/tests/fixtures/collation-orders.tsv`
+  records the order of the oracle for each tailoring.
+  `crates/weavon-citeproc/tools/collation_orders.py` writes it again after a
+  change of the oracle version.
 
 ## ADR 22: Use W3C entity mappings for DocBook
 
@@ -819,7 +818,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Decision.** Embed the
   [Weavon Author-Date style and locale tables](../crates/weavon-data/data/csl/)
   in `weavon-data`. The tables cover 60 tags, with full citation data
-  for seven locales and page labels for all 60. Use the CSL 1.0.2
+  for seven locales and page labels for all 60. The Cargo feature
+  `full-csl-locales` adds the citation data of the other 53 locales, which
+  needs 59 kB of compressed data. Use the CSL 1.0.2
   specification for term names and syntax. Use linguistic knowledge and
   bibliographic conventions for locale data. Record observed values and
   style behaviour from synthetic Pandoc runs in the
@@ -830,7 +831,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   and locale files.
 - **Licence.** `MIT OR Apache-2.0` for the embedded data. Unicode Common
   Locale Data Repository (CLDR) data is an eligible reference under
-  Unicode-3.0. The current tables record linguistic and observed sources.
+  Unicode-3.0. The tables record linguistic, observed and CLDR sources.
   Keep upstream CC BY-SA styles and locales outside the repository.
 - **Consequences.** Keep the source field on each locale table row and
   record the probes for observed values. Maintain the precedence and
@@ -1728,3 +1729,68 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   copied.
 - **Consequences.** `NativeHost::random_bytes` gives random bytes only on
   Unix and Windows.
+
+## ADR 46: Byte scans of a whole input use `memchr` (2026-12-22)
+
+- **Context.** A conversion looks for a tab, a carriage return or a NUL byte
+  in its whole input before it parses the input. The search of the standard
+  library reads two machine words in each step.
+- **Decision.** `has_byte` of `weavon_core::shared` calls `memchr::memchr` of
+  `memchr` 2.8.3, without the default features. The scans of a whole input
+  use `has_byte`. A scan of a short text stays with the standard library.
+- **Why.** `memchr` uses the vector instructions of the processor. It retired
+  0.27 million instructions for each megabyte on Apple silicon, and the
+  search of the standard library retired 0.90 million. `Cargo.lock` already
+  has `memchr` 2.8.3 through `serde_json`, `bstr` and `zip`.
+- **Licence.** Unlicense OR MIT, used under MIT. No code is copied.
+  `cargo-about` puts the licence text in `THIRD_PARTY_LICENSES.html` of
+  each release archive.
+- **Consequences.** `weavon-core` has one more direct dependency. It has no
+  dependencies of its own and builds for each target of Weavon.
+
+## ADR 47: `weavon-font` shapes complex scripts with `harfrust` behind a feature (2026-12-22)
+
+- **Context.** `shape` of `weavon-font` maps characters to glyphs, joins
+  Arabic letters and applies kerning. It does not reorder Indic vowels,
+  build conjuncts, place marks on their bases, or apply features such as
+  `smcp`. These scripts need all lookups of `GSUB` and `GPOS`.
+- **Candidates.** Each crate is on crates.io. The dependencies are the
+  crates of `cargo tree -e normal`.
+
+  | Option | Minimum Rust | Licences that are not MIT or Apache-2.0 |
+  | --- | --- | --- |
+  | `harfrust` 0.13.3 | 1.85 | none |
+  | `harfrust` 0.14.0 to 0.16.2 | 1.85 | Unicode-3.0 (`yoke`, `zerofrom`), Zlib (`foldhash`) |
+
+  `unicode-ident`, a build dependency of all versions, has the licence
+  (MIT OR Apache-2.0) AND Unicode-3.0. Weavon already builds with it.
+- **Decision.** `weavon-font` has the optional feature `shaper-harfrust`.
+  It is off by default, and no Weavon program uses it. The feature adds
+  `shape_harfrust`, which selects a font for each grapheme cluster, splits
+  the run at each change of font or script, and shapes each part with
+  `harfrust` 0.13.3. No type of `harfrust` is in the public interface.
+- **Why.** `harfrust` is a Rust port of HarfBuzz, so a test can compare it
+  with `hb-shape`. Weavon needs no `unsafe` code to call it. `harfrust`
+  0.13.3 is the last release whose dependencies all have the licence MIT or
+  Apache-2.0.
+- **Licence.** MIT. No code is copied. The licence text is in
+  `third_party/licences/harfrust.txt`.
+- **Consequences.** `tests/harfbuzz_parity.rs` compares the glyphs, the
+  clusters and the distances with `hb-shape` on the fonts of the system.
+  `harfrust` 0.13.3 has these differences from HarfBuzz, and `harfrust`
+  0.16.2 has only the third and the last one:
+  - The current Noto Sans Bengali and Noto Sans Oriya do not build some
+    conjuncts.
+  - A variable font does not use the glyphs that its `GSUB` table selects
+    for the default instance.
+  - A font with the Apple tables `morx` or `kerx` can place glyphs at other
+    positions.
+  - A font with CFF outlines and no `GPOS` table does not move marks to
+    their bases.
+  - A distance of a variable font can differ by one unit.
+
+  `harfrust` 0.13.3 also stores data for each subtable of a font, so
+  `shape_harfrust` returns an error for a font with too many subtables.
+
+  A program must not use the feature by default before these differences
+  are gone or accepted.

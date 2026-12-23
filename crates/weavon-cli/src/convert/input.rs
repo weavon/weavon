@@ -14,7 +14,7 @@ use super::join::JoinReader;
 use crate::lua::ScriptKind;
 use crate::pack_loader::Plugin;
 use crate::settings::Settings;
-use weavon::shared::percent_decode;
+use weavon::shared::{has_byte, percent_decode};
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -144,7 +144,7 @@ pub(crate) fn native_format_spec(spec: &str) -> Option<FormatSpec> {
 /// Returns `None` when the result would be longer than `max_len` bytes. Pandoc
 /// runs out of memory for such a tab stop.
 pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !text.contains('\t') {
+    if tab_stop == 0 || !has_byte(text, b'\t') {
         return Some(text.to_owned());
     }
     expand_tab_stops(text, tab_stop, max_len)
@@ -152,7 +152,7 @@ pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String
 
 /// Expands the tabs as [`expand_tabs`] does. Text without a tab needs no copy.
 fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !text.contains('\t') {
+    if tab_stop == 0 || !has_byte(&text, b'\t') {
         return Some(text);
     }
     expand_tab_stops(&text, tab_stop, max_len)
@@ -228,7 +228,7 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
             }
         }
     };
-    if text.contains('\r') {
+    if has_byte(&text, b'\r') {
         text.retain(|c| c != '\r');
     }
     Ok(text)
@@ -330,7 +330,7 @@ pub(crate) fn decode_input(
             weavon::ast::join_text!("'", charset.to_ascii_uppercase(), "'").into_text(),
         ));
     };
-    if text.contains('\r') {
+    if has_byte(&text, b'\r') {
         text.retain(|c| c != '\r');
     }
     Ok(text)

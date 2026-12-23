@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,8 @@ from paths import cargo_binary  # noqa: E402
 DATA = CRATE / "data/csl"
 NS = "{http://purl.org/net/xbiblio/csl}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
-FULL = {"de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "it-IT", "zh-CN"}
+# Locales with month names, marks and page terms only.
+PARTIAL = {"bal-PK", "brh-PK"}
 FORMS = ("long", "short")
 TERM_TYPES = frozenset("""
 accessed act ad advance-online-publication album and anonymous appendix article
@@ -57,34 +59,18 @@ def rows(path):
 
 
 def generated_data(folder):
-    """Export the Rust API output to a temporary data directory."""
-    source = folder / "export.rs"
-    source.write_text(
-        f'#[path = {json.dumps(str(CRATE / "src/csl.rs"))}] mod csl;\n'
-        """use std::{fs, io, path::Path};
-fn main() -> io::Result<()> {
-    let folder = Path::new("data/csl/locales");
-    fs::create_dir_all(folder)?;
-    fs::write("data/default.csl", csl::default_style())?;
-    for tag in csl::locale_tags() {
-        let xml = csl::locale_xml(tag).ok_or_else(|| io::Error::other(*tag))?;
-        let labels = csl::page_labels(tag).ok_or_else(|| io::Error::other(*tag))?;
-        assert_eq!(labels.len(), 4);
-        fs::write(folder.join(format!("locales-{tag}.xml")), xml)?;
-    }
-    Ok(())
-}
-""", encoding="utf-8",
-    )
-    subprocess.run(["rustc", "--edition=2024", str(source), "-o", str(folder / "export")],
-                   check=True, cwd=folder)
-    subprocess.run([folder / "export"], check=True, cwd=folder)
-    return folder / "data"
+    """Write the style and the 60 locales as a temporary data directory."""
+    data = folder / "data"
+    subprocess.run(["cargo", "run", "-q", "-p", "weavon-data", "--features", "full-csl-locales",
+                    "--example", "csl_locales", "--", data / "csl/locales"],
+                   check=True, cwd=ROOT)
+    shutil.copyfile(DATA / "weavon-author-date.csl", data / "default.csl")
+    return data
 
 
 def check_data(data):
-    terms = rows(DATA / "terms.tsv")
-    locale_rows = rows(DATA / "locales.tsv")
+    terms = rows(DATA / "terms.tsv") + rows(DATA / "terms-extended.tsv")
+    locale_rows = rows(DATA / "locales.tsv") + rows(DATA / "locales-extended.tsv")
     inventory = TERM_TYPES | {f"month-{n:02}" for n in range(1, 13)} | {
         f"season-{n:02}" for n in range(1, 5)
     } | {f"long-ordinal-{n:02}" for n in range(1, 11)} | {"ordinal"}
@@ -102,13 +88,9 @@ def check_data(data):
         assert tag == path.stem.removeprefix("locales-"), path
         assert locale.tag == NS + "locale" and locale.attrib["version"] == "1.0"
         available = {term.attrib["name"] for term in locale.findall(f"{NS}terms/{NS}term")}
-        assert inventory <= available if tag in FULL else available == {"page"}, (
-            tag, sorted(inventory - available)
-        )
+        assert inventory <= available or tag in PARTIAL, (tag, sorted(inventory - available))
         dates = locale.findall(f"{NS}date")
-        assert {date.attrib["form"] for date in dates} == (
-            {"text", "numeric"} if tag in FULL else {"numeric"}
-        ), tag
+        assert {date.attrib["form"] for date in dates} == {"text", "numeric"}, tag
         for date in dates:
             assert {p.attrib["name"] for p in date} == {"day", "month", "year"}, tag
     path = data / "default.csl"
@@ -117,9 +99,7 @@ def check_data(data):
     info = style.find(NS + "info")
     assert info.findtext(NS + "title") == "Weavon Author–Date"
     assert info.findtext(NS + "id") == "urn:weavon:style:author-date"
-    rights = info.find(NS + "rights")
-    assert rights.attrib == {"license": "https://spdx.org/licenses/MIT.html"}
-    assert rights.text == "MIT OR Apache-2.0"
+    assert info.findtext(NS + "rights") == "MIT OR Apache-2.0"
     assert "by-sa" not in path.read_text(encoding="utf-8").lower()
     print(f"Validated XML and Unicode NFC for {len(files)} locales and {len(terms)} terms.")
 

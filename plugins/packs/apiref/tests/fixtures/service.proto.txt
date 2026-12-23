@@ -1,0 +1,40 @@
+meta title: shop.v1
+term: Syntax
+: plain: proto3
+term: Imports
+: plain: `google/protobuf/timestamp.proto`, `shop/money.proto`
+h1: Services
+h2#service-OrderService: OrderService
+para: Reads and writes orders.
+th: Method | Request | Response | Description
+td: `GetOrder` | [`GetOrderRequest`](#type-GetOrderRequest) | [`Order`](#type-Order) | Reads one order. HTTP `GET /v1/orders/{id}`.
+td: `WatchOrders` | stream of [`WatchRequest`](#type-WatchRequest) | stream of [`.shop.v1.Order`](#type-Order) | Sends each change of an order.
+td: `OldOrder` | [`GetOrderRequest`](#type-GetOrderRequest) | [`Order`](#type-Order) | Deprecated.
+h1: Messages
+h2#type-GetOrderRequest: GetOrderRequest
+th: Field | Number | Type | Description
+td: `id` | 1 | `string` | The identifier of the order.
+h2#type-WatchRequest: WatchRequest
+h2#type-Order: Order
+para: An order of a customer.
+para: Reserved `9, 20 to 30`. Reserved `"price"`.
+th: Field | Number | Type | Label | Description
+td: `id` | 1 | `string` |  |
+td: `state` | 2 | [`State`](#type-Order.State) |  |
+td: `lines` | 3 | [`Line`](#type-Order.Line) | repeated |
+td: `by_sku` | 4 | map of `string` to [`Line`](#type-Order.Line) |  |
+td: `note` | 5 | `string` | optional |
+td: `created` | 6 | `google.protobuf.Timestamp` |  |
+td: `card` | 7 | `string` | oneof payment | The number of the card.
+td: `invoice` | 8 | `string` | oneof payment |
+h2#type-Order.Line: Order.Line
+para: A line of an order.
+th: Field | Number | Type | Description
+td: `sku` | 1 | `string` |
+td: `count` | 2 | `uint32` | Option `json_name = "n"`.
+h1: Enums
+h2#type-Order.State: Order.State
+th: Value | Number | Description
+td: `STATE_UNSPECIFIED` | 0 |
+td: `STATE_OPEN` | 1 | The customer can change the order.
+td: `STATE_SENT` | 2 | Deprecated.
