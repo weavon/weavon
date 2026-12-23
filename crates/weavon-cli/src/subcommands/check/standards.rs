@@ -67,7 +67,7 @@ pub(super) fn pdfx(
         if is_named || is_encrypted {
             report = Some((is_named.then(|| profile.name()), found));
         }
-        if is_of_file {
+        if is_of_file || is_encrypted && !is_named {
             break;
         }
     }
