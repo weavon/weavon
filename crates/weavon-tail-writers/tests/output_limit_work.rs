@@ -96,6 +96,11 @@ mod time {
                 Block::Para(vec![string("\\".repeat(1 << 20))]),
             ),
             (
+                "texinfo",
+                "string",
+                Block::Para(vec![string("@".repeat(1 << 20))]),
+            ),
+            (
                 "bbcode",
                 "string",
                 Block::Para(vec![string("—".repeat(1 << 20))]),

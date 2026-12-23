@@ -1,101 +1,132 @@
-/// The number of slots in the index of a table, a power of two.
 const SLOTS: usize = 64;
+
+#[derive(Clone, Copy)]
+struct Line {
+    start: u8,
+    form: u8,
+    end: u8,
+}
+
+const EMPTY: Line = Line {
+    start: 0,
+    form: 0,
+    end: 0,
+};
 
 pub(crate) struct Escapes {
     char_and_form_lines: &'static str,
     first_bytes: [u64; 4],
-    /// The end of the search for a character is a slot with 0. Each other slot
-    /// holds 1 more than the offset of a line.
-    lines: [u8; SLOTS],
+    lines_by_last_byte: [Line; SLOTS],
 }
 
 impl Escapes {
     pub(crate) const fn new(char_and_form_lines: &'static str) -> Self {
         let bytes = char_and_form_lines.as_bytes();
-        assert!(bytes.len() < 255);
-        let (mut first_bytes, mut lines) = ([0; 4], [0; SLOTS]);
-        let (mut at, mut count) = (0, 0);
-        while at < bytes.len() {
-            if at == 0 || bytes[at - 1] == b'\n' {
-                let first = bytes[at];
-                first_bytes[(first >> 6) as usize] |= bit(first);
-                let size = match first {
-                    0..=0x7f => 1,
-                    0x80..=0xdf => 2,
-                    0xe0..=0xef => 3,
-                    _ => 4,
-                };
-                let mut slot = bytes[at + size - 1] as usize % SLOTS;
-                while lines[slot] != 0 {
-                    slot = (slot + 1) % SLOTS;
-                }
-                lines[slot] = at as u8 + 1;
-                count += 1;
-                assert!(count < SLOTS);
+        assert!(bytes.len() < 256);
+        let (mut first_bytes, mut lines) = ([0; 4], [EMPTY; SLOTS]);
+        let (mut start, mut count) = (0, 0);
+        while start < bytes.len() {
+            let first = bytes[start];
+            first_bytes[(first >> 6) as usize] |= bit(first);
+            let form = start + char_len(first);
+            let mut end = form;
+            while end < bytes.len() && bytes[end] != b'\n' {
+                end += 1;
             }
-            at += 1;
+            let mut slot = bytes[form - 1] as usize % SLOTS;
+            while lines[slot].form != 0 {
+                slot = (slot + 1) % SLOTS;
+            }
+            lines[slot] = Line {
+                start: start as u8,
+                form: form as u8,
+                end: end as u8,
+            };
+            count += 1;
+            assert!(count < SLOTS);
+            start = end + 1;
         }
         Self {
             char_and_form_lines,
             first_bytes,
-            lines,
+            lines_by_last_byte: lines,
         }
     }
 
-    fn form(&self, character: &str) -> Option<&'static str> {
-        let mut slot = usize::from(character.bytes().next_back()?) % SLOTS;
+    fn form(&self, character: &[u8]) -> Option<&'static str> {
+        let mut slot = usize::from(*character.last()?) % SLOTS;
         loop {
-            let start = usize::from(self.lines[slot]).checked_sub(1)?;
-            let line = self.char_and_form_lines.get(start..)?;
-            if let Some(form) = line.strip_prefix(character) {
-                return form.split('\n').next();
+            let line = self.lines_by_last_byte[slot];
+            let form = usize::from(line.form);
+            if form == 0 {
+                return None;
+            }
+            let listed = self.char_and_form_lines.as_bytes();
+            let listed = listed.get(usize::from(line.start)..form)?;
+            if listed.iter().eq(character) {
+                return self.char_and_form_lines.get(form..usize::from(line.end));
             }
             slot = (slot + 1) % SLOTS;
         }
     }
 
-    /// Splits `text` around the first listed character that starts before `end`.
-    fn split<'a>(&self, text: &'a str, end: usize) -> Option<(&'a str, &'static str, &'a str)> {
+    #[inline]
+    fn find(
+        &self,
+        text: &str,
+        from: usize,
+        start_limit: usize,
+    ) -> Option<(usize, usize, &'static str)> {
         let bytes = text.as_bytes();
-        let bytes = bytes.get(..end).unwrap_or(bytes);
-        let mut from = 0;
-        loop {
-            from += bytes
-                .get(from..)?
-                .iter()
-                .position(|&byte| self.first_bytes[usize::from(byte >> 6)] & bit(byte) != 0)?;
-            let (plain, marked) = text.split_at_checked(from)?;
-            let size = marked.chars().next()?.len_utf8();
-            let (character, rest) = marked.split_at_checked(size)?;
-            if let Some(form) = self.form(character) {
-                return Some((plain, form, rest));
+        let mut at = from;
+        while at < start_limit
+            && let Some(&first) = bytes.get(at)
+        {
+            if self.first_bytes[usize::from(first >> 6)] & bit(first) == 0 {
+                at += 1;
+                continue;
             }
-            from += size;
+            let next = at + char_len(first);
+            if let Some(form) = self.form(bytes.get(at..next)?) {
+                return Some((at, next, form));
+            }
+            at = next;
         }
+        None
     }
 
     pub(crate) fn apply(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some((plain, form, next)) = self.split(rest, usize::MAX) {
-            out.push_str(plain);
+        let mut from = 0;
+        while let Some((at, next, form)) = self.find(text, from, usize::MAX) {
+            if from < at {
+                out.push_str(text.get(from..at).unwrap_or_default());
+            }
             out.push_str(form);
-            rest = next;
+            from = next;
         }
-        out.push_str(rest);
+        out.push_str(text.get(from..).unwrap_or_default());
         out
     }
 
-    /// Returns the length of [`apply`](Self::apply) when it is at most `limit`.
-    /// The scan stops where the length passes `limit`.
     pub(crate) fn applied_len_within(&self, text: &str, limit: usize) -> Option<usize> {
-        let mut left = limit;
-        let mut rest = text;
-        while let Some((plain, form, next)) = self.split(rest, left.saturating_add(1)) {
-            left = left.checked_sub(plain.len() + form.len())?;
-            rest = next;
+        let (mut left, mut from) = (limit, 0);
+        while let Some((at, next, form)) =
+            self.find(text, from, from.saturating_add(left).saturating_add(1))
+        {
+            left = left.checked_sub(at - from + form.len())?;
+            from = next;
         }
-        Some(limit - left.checked_sub(rest.len())?)
+        Some(limit - left.checked_sub(text.len() - from)?)
+    }
+}
+
+const fn char_len(first: u8) -> usize {
+    match first {
+        0..=0x7f => 1,
+        0x80..=0xdf => 2,
+        0xe0..=0xef => 3,
+        _ => 4,
     }
 }
 

@@ -23,6 +23,7 @@ pub(super) fn write(
         strikeout: false,
         link_label: false,
         output_left: Some(usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)),
+        text_limit: usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX),
     };
 
     let mut nodes = Vec::new();
@@ -309,6 +310,9 @@ fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
 
 static TEXT: Escapes = Escapes::new("\u{a0}@ \n’'\n—---\n–--\n…@dots{}\n@@@\n{@{\n}@}");
 
+/// The escape of `’` has one byte, and `’` has three.
+const MAX_SHRINK: usize = 3;
+
 fn escape(text: &str) -> String {
     TEXT.apply(text)
 }
@@ -323,6 +327,7 @@ struct Renderer<'a> {
     strikeout: bool,
     link_label: bool,
     output_left: Option<usize>,
+    text_limit: usize,
 }
 
 impl Renderer<'_> {
@@ -595,6 +600,10 @@ impl Renderer<'_> {
     fn inline(&mut self, inline: &Inline) -> Doc {
         match inline {
             Inline::Str(value) => {
+                if value.len() / MAX_SHRINK > self.text_limit {
+                    self.output_left = None;
+                    return Doc::default();
+                }
                 let value = escape(value);
                 text(if self.link_label {
                     argument(&value)
