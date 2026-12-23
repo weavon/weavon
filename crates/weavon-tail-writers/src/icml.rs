@@ -218,6 +218,9 @@ impl Renderer<'_> {
         names.dedup();
         let mut output = String::new();
         for name in names {
+            if self.over_limit {
+                break;
+            }
             if !output.is_empty() {
                 self.append(&mut output, &["\n"]);
             }
@@ -244,6 +247,9 @@ impl Renderer<'_> {
 
     fn blocks(&mut self, blocks: &[Block], prefix: &str) {
         for block in blocks {
+            if self.over_limit {
+                return;
+            }
             self.block(block, prefix);
         }
     }
@@ -260,6 +266,9 @@ impl Renderer<'_> {
                 self.heading(prefix, *level, attr, items);
             }
             Block::CodeBlock(b) => {
+                if !self.fits(b.1.len()) {
+                    return;
+                }
                 let end = if b.1.ends_with('\n') { "    " } else { "" };
                 let code = weavon_data::concat2(&b.1, end);
                 self.paragraph(&combine(prefix, "CodeBlock"), "", &[], &code, None);
@@ -293,6 +302,9 @@ impl Renderer<'_> {
             Block::DefinitionList(items) => {
                 let definition = combine(prefix, "DefListDef");
                 for (term, defs) in items {
+                    if self.over_limit {
+                        return;
+                    }
                     self.styled(prefix, "DefListTerm", term);
                     for def in defs {
                         self.blocks(def, &definition);
@@ -312,6 +324,9 @@ impl Renderer<'_> {
 
     fn blocks_as(&mut self, blocks: &[Block], style: &str) {
         for block in blocks {
+            if self.over_limit {
+                return;
+            }
             match block {
                 Block::Plain(items) | Block::Para(items) => self.styled(style, "", items),
                 _ => self.block(block, style),
@@ -330,6 +345,9 @@ impl Renderer<'_> {
         };
         let sub = combine(base, "subParagraph");
         for (index, blocks) in items.iter().enumerate() {
+            if self.over_limit {
+                return;
+            }
             let mut label = combine(base, if index == 0 { "first" } else { "" });
             if start != 1 {
                 label = combine(&label, &weavon_data::prefix_i64("beginsWith-", start));
@@ -337,6 +355,9 @@ impl Renderer<'_> {
             label = combine(&label, number_style);
             let mut first = true;
             for block in blocks {
+                if self.over_limit {
+                    return;
+                }
                 match block {
                     Block::Plain(items) | Block::Para(items) if first => {
                         first = false;
@@ -372,6 +393,9 @@ impl Renderer<'_> {
         literal_text: &str,
         start: Option<i64>,
     ) {
+        if self.over_limit || !self.fits(style.len().saturating_add(id.len())) {
+            return;
+        }
         if !self.paragraphs.iter().any(|p| p == style) {
             self.paragraphs.push(style.into());
         }
@@ -382,11 +406,14 @@ impl Renderer<'_> {
         {
             runs.push(Run::Text(Style::default(), "\t".into()));
         }
-        if !literal_text.is_empty() {
+        if !literal_text.is_empty() && self.fits(literal_text.len()) {
             runs.push(Run::Text(Style::default(), xml(literal_text)));
         }
         self.collect(items, Style::default(), &mut runs);
         let body = self.runs(runs);
+        if self.over_limit {
+            return;
+        }
         let number = start
             .filter(|&start| start != 1)
             .map_or_else(String::new, |start| {
@@ -420,7 +447,9 @@ impl Renderer<'_> {
             }
             let (items, style) = match item {
                 Inline::Str(text) => {
-                    runs.text(style, &xml(text));
+                    if runs.budget.fits(text.len()) {
+                        runs.text(style, &xml(text));
+                    }
                     continue;
                 }
                 Inline::Space | Inline::SoftBreak => {
@@ -432,7 +461,9 @@ impl Renderer<'_> {
                     continue;
                 }
                 Inline::Code(b) => {
-                    runs.text(style.with(1), &xml(&b.1));
+                    if runs.budget.fits(b.1.len()) {
+                        runs.text(style.with(1), &xml(&b.1));
+                    }
                     continue;
                 }
                 Inline::Strong(items) => (items, style.with(0)),
@@ -446,6 +477,9 @@ impl Renderer<'_> {
                 Inline::Span(b) if b.0.id.is_empty() => (&b.1, style),
                 Inline::Span(b) => {
                     let (attr, items) = &**b;
+                    if !runs.budget.fits(attr.id.len()) {
+                        return;
+                    }
                     runs.push(Run::Destination(attr.id.to_string()));
                     if let Some(image) = span_image(items) {
                         runs.push(Run::Text(style, " ".into()));
@@ -481,6 +515,9 @@ impl Renderer<'_> {
                 }
                 Inline::Note(blocks) => {
                     let note = self.separate(|state| state.blocks(blocks, "Footnote"));
+                    if self.over_limit {
+                        return;
+                    }
                     let note = self.indent(&note, 3);
                     runs.push(Run::Markup(fill("  <CharacterStyleRange AppliedCharacterStyle=\"{}\" Position=\"Superscript\">\n    <Footnote>\n      <ParagraphStyleRange>\n        <CharacterStyleRange>\n          <Content><?ACE 4?></Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n{}\n    </Footnote>\n  </CharacterStyleRange>", &[NORMAL, &note])));
                     continue;
@@ -497,7 +534,7 @@ impl Renderer<'_> {
                     continue;
                 }
                 Inline::RawInline(b) => {
-                    if b.0 == FormatId::Icml {
+                    if b.0 == FormatId::Icml && runs.budget.fits(b.1.len()) {
                         runs.push(Run::Markup(b.1.to_string()));
                     }
                     continue;
@@ -559,9 +596,15 @@ impl Renderer<'_> {
         style: Style,
         runs: &mut Runs,
     ) {
+        if !self.fits(target.url.len().saturating_add(target.title.len())) {
+            return;
+        }
         let mut url = String::new();
         if self.options.template.is_some() {
-            self.over_limit |= !self.link_budget.charge(target.url.len().saturating_add(1));
+            if !self.link_budget.charge(target.url.len().saturating_add(1)) {
+                self.over_limit = true;
+                return;
+            }
             url.push_str(&target.url);
         }
         self.links.push(url);
@@ -570,6 +613,9 @@ impl Renderer<'_> {
         self.collect(label, style.with(3), &mut linked);
         let linked = self.runs(linked);
         let linked = self.indent(&linked, 1);
+        if self.over_limit {
+            return;
+        }
         runs.push(Run::Markup(fill(
             "  <HyperlinkTextSource Self=\"htss-{}\" Name=\"{}\" Hidden=\"false\">\n{}\n  </HyperlinkTextSource>",
             &[&index, &xml(&target.title), &linked],
@@ -594,6 +640,9 @@ impl Renderer<'_> {
         let mut separator = "";
         let mut waiting = String::new();
         for run in runs.items {
+            if self.over_limit {
+                return String::new();
+            }
             match run {
                 Run::Boundary => continue,
                 Run::Destination(id) => {
@@ -649,6 +698,9 @@ impl Renderer<'_> {
         let mut separator = "";
         let links = std::mem::take(&mut self.links);
         for (index, url) in links.iter().enumerate().rev() {
+            if self.over_limit {
+                break;
+            }
             let index = weavon_data::usize_str(index + 1);
             let name = xml(url);
             let (declaration, target) = if url.starts_with('#') {
@@ -691,6 +743,9 @@ impl Renderer<'_> {
             ],
         );
         for (i, column) in table.col_specs.iter().enumerate() {
+            if self.over_limit {
+                return;
+            }
             let (open, width, close) = match column.width {
                 weavon_ast::ColWidth::ColWidth(fraction) => (
                     " SingleColumnWidth=\"",
@@ -706,10 +761,16 @@ impl Renderer<'_> {
             );
         }
         for (index, (head, row)) in rows.into_iter().enumerate() {
+            if self.over_limit {
+                return;
+            }
             let style = combine(prefix, "TablePar");
             let style = combine(&style, if head { "TableHeader" } else { "" });
             let mut column = 0i64;
             for cell in &row.cells {
+                if self.over_limit {
+                    return;
+                }
                 let align = if cell.align == Alignment::AlignDefault {
                     usize::try_from(column)
                         .ok()
