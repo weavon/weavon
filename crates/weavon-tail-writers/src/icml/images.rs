@@ -78,97 +78,57 @@ impl Renderer<'_> {
         let sy = dims("height").map(|dim| dim / h);
         let scale_x = sx.or(sy).unwrap_or(1.0);
         let scale_y = sy.or(sx).unwrap_or(1.0);
-        let decimals = short_number;
-        let xs = x.to_string();
-        let ys = y.to_string();
-        let mut out = weavon_data::concat_slices(&[
-            "  <CharacterStyleRange AppliedCharacterStyle=\"",
-            NORMAL,
-            "\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"",
-            &decimals(scale_x),
-            " 0 0 ",
-            &decimals(scale_y),
-            " ",
-            &xs,
-            " -",
-            &ys,
-            "\"",
-            &object,
-            ">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>",
-        ]);
-        for (px, py) in [(-x, -y), (-x, y), (x, y), (x, -y)] {
-            let pxs = px.to_string();
-            let pys = py.to_string();
-            weavon_data::push_slices(
-                &mut out,
-                &[
-                    "\n              <PathPointType Anchor=\"",
-                    &pxs,
-                    " ",
-                    &pys,
-                    "\" LeftDirection=\"",
-                    &pxs,
-                    " ",
-                    &pys,
-                    "\" RightDirection=\"",
-                    &pxs,
-                    " ",
-                    &pys,
-                    "\" />",
-                ],
-            );
-        }
+        let points = [(-x, -y), (-x, y), (x, y), (x, -y)].map(|(x, y)| {
+            let point = weavon_data::concat3(&x.to_string(), " ", &y.to_string());
+            fill(
+                "\n              <PathPointType Anchor=\"{}\" LeftDirection=\"{}\" RightDirection=\"{}\" />",
+                &[&point, &point, &point],
+            )
+        });
         let (contents, link) = if let Some((_, encoded)) = url
             .strip_prefix("data:")
             .and_then(|data| data.split_once(";base64,"))
         {
             let encoded = encoded.replace("]]>", "]]]]><![CDATA[>");
             (
-                weavon_data::concat3(
-                    "\n          <Contents>\n            <![CDATA[",
-                    &encoded,
-                    "]]>\n          </Contents>",
+                fill(
+                    "\n          <Contents>\n            <![CDATA[{}]]>\n          </Contents>",
+                    &[&encoded],
                 ),
                 String::new(),
             )
         } else {
-            let uri = if url.contains("://") {
-                xml(url)
-            } else {
-                weavon_data::concat2("file:", &xml(url))
-            };
+            let scheme = if url.contains("://") { "" } else { "file:" };
             (
                 String::new(),
-                weavon_data::concat3(
-                    "\n        <Link Self=\"ueb\" LinkResourceURI=\"",
-                    &uri,
-                    "\" />",
+                fill(
+                    "\n        <Link Self=\"ueb\" LinkResourceURI=\"{}{}\" />",
+                    &[scheme, &xml(url)],
                 ),
             )
         };
-        weavon_data::push_slices(
-            &mut out,
+        let (x, y) = (x.to_string(), y.to_string());
+        let (across, down) = (short_number(scale_x), short_number(scale_y));
+        fill(
+            "  <CharacterStyleRange AppliedCharacterStyle=\"{}\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"{} 0 0 {} {} -{}\"{}>\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>{}\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"{} 0 0 {} -{} -{}\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"{}\" Bottom=\"{}\" />{}\n        </Properties>{}\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>",
             &[
-                "\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"",
-                &decimals(scale_x),
-                " 0 0 ",
-                &decimals(scale_y),
-                " -",
-                &xs,
-                " -",
-                &ys,
-                "\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"",
-                &decimals(w / scale_x),
-                "\" Bottom=\"",
-                &decimals(h / scale_y),
-                "\" />",
+                NORMAL,
+                &across,
+                &down,
+                &x,
+                &y,
+                &object,
+                &points.concat(),
+                &across,
+                &down,
+                &x,
+                &y,
+                &short_number(w / scale_x),
+                &short_number(h / scale_y),
                 &contents,
-                "\n        </Properties>",
                 &link,
-                "\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>",
             ],
-        );
-        out
+        )
     }
 }
 

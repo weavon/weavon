@@ -2,7 +2,6 @@
 //! rules for consumed input, backtracking and error merging, so that an
 //! error has the same text as in Pandoc.
 
-use std::rc::Rc;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -14,10 +13,6 @@ use crate::render::Node;
 use weavon_ast::json::{show_char, show_string};
 
 mod grammar;
-
-/// A Parsec reply: `Ok((value, consumed, error))` or
-/// `Err((consumed, error))`.
-type R<T> = Result<(T, bool, PErr), (bool, PErr)>;
 
 /// The largest block width of a pipe. A larger width gives this width.
 pub(crate) const MAX_BLOCK_WIDTH: usize = 100_000;
@@ -41,9 +36,10 @@ enum Fatal {
     TooDeep,
 }
 
-#[derive(Clone)]
-struct UserState {
-    template_path: Rc<str>,
+#[derive(Clone, Copy)]
+struct State {
+    idx: usize,
+    pos: Pos,
     partial_nesting: usize,
     breaking_spaces: bool,
     first_nonspace: Pos,
@@ -51,61 +47,17 @@ struct UserState {
     inside_directive: bool,
 }
 
-#[derive(Clone)]
-struct Snapshot {
-    input: Rc<[char]>,
-    idx: usize,
-    pos: Pos,
-    st: UserState,
-}
-
-#[derive(Clone, Copy)]
-enum Closer {
-    Dollar,
-    Brace,
-}
-
-/// Accumulates the consumed flag and the error of a sequence, as Parsec's
-/// bind does.
-struct Acc {
+struct Reply {
     consumed: bool,
     err: PErr,
 }
 
-impl Acc {
-    fn new(pos: &Pos) -> Acc {
-        Acc {
+impl Reply {
+    fn empty(pos: Pos) -> Self {
+        Reply {
             consumed: false,
-            err: PErr::unknown(*pos),
+            err: PErr::unknown(pos),
         }
-    }
-
-    #[inline(never)]
-    fn absorb(&mut self, consumed: bool, err: PErr) {
-        let old = std::mem::replace(&mut self.err, PErr::unknown(err.pos));
-        self.err = if consumed { err } else { old.merge_bind(err) };
-        self.consumed |= consumed;
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn fail(&mut self, consumed: bool, err: PErr) -> (bool, PErr) {
-        self.absorb(consumed, err);
-        (self.consumed, self.err.clone())
-    }
-
-    fn step<T>(&mut self, reply: R<T>) -> Result<T, (bool, PErr)> {
-        match reply {
-            Ok((value, consumed, err)) => {
-                self.absorb(consumed, err);
-                Ok(value)
-            }
-            Err((consumed, err)) => Err(self.fail(consumed, err)),
-        }
-    }
-
-    fn ok<T>(self, value: T) -> R<T> {
-        Ok((value, self.consumed, self.err))
     }
 }
 
@@ -185,18 +137,13 @@ pub(crate) fn partial_path(template_path: &str, name: &str) -> String {
     }
 }
 
-fn merge_option(first: Option<PErr>, second: PErr) -> PErr {
-    match first {
-        Some(e) => e.merge(second),
-        None => second,
-    }
-}
-
+/// A parser adds to the reply of the parsers before it, as Parsec's bind does,
+/// so a sequence of parsers needs no other work.
 struct Parser<'a> {
-    input: Rc<[char]>,
-    idx: usize,
-    pos: Pos,
-    st: UserState,
+    template_path: &'a str,
+    input: Vec<char>,
+    state: State,
+    reply: Reply,
     load: &'a mut dyn FnMut(&str) -> Option<String>,
     fatal: Option<Fatal>,
     depth: usize,
@@ -234,20 +181,20 @@ pub(crate) fn compile(
     max_depth: usize,
     load: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Result<Node, Error> {
-    let name: Rc<str> = Rc::from(path);
     let pos = Pos::initial(0);
     let mut parser = Parser {
+        template_path: path,
         input: source.chars().collect(),
-        idx: 0,
-        pos,
-        st: UserState {
-            template_path: name,
+        state: State {
+            idx: 0,
+            pos,
             partial_nesting: 1,
             breaking_spaces: false,
             first_nonspace: pos,
             nested_col: None,
             inside_directive: false,
         },
+        reply: Reply::empty(pos),
         load,
         fatal: None,
         depth: 0,
@@ -257,12 +204,12 @@ pub(crate) fn compile(
         partial_loads: 0,
         names: vec![path.to_owned()],
     };
-    let reply = parser.template_then_eof();
-    match (reply, parser.fatal.take()) {
+    let node = parser.template_then_eof();
+    match (node, parser.fatal) {
         (_, Some(Fatal::Load)) => Err(Error::Load),
         (_, Some(Fatal::TooDeep)) => Err(Error::TooDeep),
-        (Ok((node, _, _)), None) => Ok(node),
-        (Err((_, err)), None) => Err(Error::Syntax(err.format(&parser.names))),
+        (Some(node), None) => Ok(node),
+        (None, None) => Err(Error::Syntax(parser.reply.err.format(&parser.names))),
     }
 }
 
@@ -279,247 +226,259 @@ impl Parser<'_> {
         idx
     }
 
-    #[inline(never)]
-    fn save(&self) -> Snapshot {
+    fn save(&self) -> State {
         #[cfg(test)]
         crate::steps::step();
-        Snapshot {
-            input: self.input.clone(),
-            idx: self.idx,
-            pos: self.pos,
-            st: self.st.clone(),
-        }
-    }
-
-    #[inline(never)]
-    fn restore(&mut self, snap: Snapshot) {
-        self.input = snap.input;
-        self.idx = snap.idx;
-        self.pos = snap.pos;
-        self.st = snap.st;
+        self.state
     }
 
     fn peek(&self) -> Option<char> {
-        self.input.get(self.idx).copied()
+        self.input.get(self.state.idx).copied()
     }
 
-    fn ret<T>(&self, value: T) -> R<T> {
-        Ok((value, false, PErr::unknown(self.pos)))
+    fn since(&self, start: usize) -> &[char] {
+        self.input.get(start..self.state.idx).unwrap_or_default()
     }
 
-    fn guard(&self, ok: bool) -> R<()> {
-        if ok {
-            self.ret(())
-        } else {
-            Err((false, PErr::unknown(self.pos)))
+    fn text_since(&self, start: usize) -> String {
+        self.since(start).iter().collect()
+    }
+
+    fn take_err(&mut self) -> PErr {
+        let unknown = PErr::unknown(self.state.pos);
+        std::mem::replace(&mut self.reply.err, unknown)
+    }
+
+    #[inline(never)]
+    fn take_reply(&mut self) -> Reply {
+        std::mem::replace(&mut self.reply, Reply::empty(self.state.pos))
+    }
+
+    #[inline(never)]
+    fn merge_after(&mut self, before: Reply) {
+        if !self.reply.consumed {
+            let err = self.take_err();
+            self.reply = Reply {
+                consumed: before.consumed,
+                err: before.err.merge_bind(err),
+            };
         }
     }
 
-    fn fail<T>(&self, msg: String) -> R<T> {
-        Err((false, PErr::new(self.pos, Msg::Message(msg))))
+    #[inline(never)]
+    fn add(&mut self, consumed: bool, err: PErr) {
+        let before = self.take_reply();
+        self.reply = Reply { consumed, err };
+        self.merge_after(before);
     }
 
-    fn fatal_error<T>(&mut self, fatal: Fatal) -> R<T> {
+    #[cold]
+    #[inline(never)]
+    fn fail(&mut self, msg: Msg, expected: &str) {
+        let mut err = PErr::new(self.state.pos, msg);
+        if !expected.is_empty() {
+            err = err.set_expect(expected);
+        }
+        self.add(false, err);
+    }
+
+    fn guard(&mut self, ok: bool) -> Option<()> {
+        self.add(false, PErr::unknown(self.state.pos));
+        ok.then_some(())
+    }
+
+    fn stop<T>(&mut self, fatal: Fatal) -> Option<T> {
         self.fatal = Some(fatal);
-        Err((true, PErr::unknown(self.pos)))
+        None
     }
 
-    fn catchable(&self, reply: &(bool, PErr)) -> bool {
-        !reply.0 && self.fatal.is_none()
+    fn catchable(&self) -> bool {
+        !self.reply.consumed && self.fatal.is_none()
     }
 
-    fn satisfy(&mut self, f: impl Fn(char) -> bool) -> R<char> {
+    /// Takes back a failure that used no input, as `<|> return` does.
+    fn recover(&mut self, start: State) -> bool {
+        let caught = self.catchable();
+        if caught {
+            self.state = start;
+            self.reply.err = self.take_err().merge(PErr::unknown(start.pos));
+        }
+        caught
+    }
+
+    fn accept(&mut self, c: char) {
+        self.state.idx += 1;
+        self.state.pos.advance(c);
+        self.reply = Reply {
+            consumed: true,
+            err: PErr::unknown(self.state.pos),
+        };
+    }
+
+    fn satisfy(&mut self, label: &str, matches: fn(char) -> bool) -> Option<()> {
         #[cfg(test)]
         crate::steps::step();
-        match self.peek() {
-            Some(c) if f(c) => {
-                self.idx += 1;
-                self.pos.advance(c);
-                Ok((c, true, PErr::unknown(self.pos)))
-            }
-            Some(c) => Err((
-                false,
-                PErr::new(self.pos, Msg::SysUnExpect(show_string(&c.to_string()))),
-            )),
-            None => Err((false, PErr::new(self.pos, Msg::SysUnExpect(String::new())))),
+        let next = self.peek();
+        if let Some(c) = next
+            && matches(c)
+        {
+            self.accept(c);
+            return Some(());
         }
+        self.unexpected(next, label);
+        None
     }
 
-    fn label<T>(reply: R<T>, label: &str) -> R<T> {
-        match reply {
-            Ok((v, false, e)) if !e.is_unknown() => Ok((v, false, e.set_expect(label))),
-            Err((false, e)) => Err((false, e.set_expect(label))),
-            other => other,
-        }
+    #[cold]
+    #[inline(never)]
+    fn unexpected(&mut self, next: Option<char>, label: &str) {
+        let shown = next.map_or(String::new(), |c| show_string(&c.to_string()));
+        self.fail(Msg::SysUnExpect(shown), label);
     }
 
-    fn char_(&mut self, c: char) -> R<char> {
-        let reply = self.satisfy(|x| x == c);
-        Self::label(reply, &show_string(&c.to_string()))
+    fn char_(&mut self, c: char) -> Option<()> {
+        self.string(c.encode_utf8(&mut [0; 4]))
     }
 
-    fn letter(&mut self) -> R<char> {
-        let reply = self.satisfy(is_letter);
-        Self::label(reply, "letter")
+    fn letter(&mut self) -> Option<()> {
+        self.satisfy("letter", is_letter)
     }
 
     /// Parsec `string`: the error is at the start, and a mismatch after the
     /// first character is a consumed error.
-    fn string(&mut self, s: &str) -> R<String> {
+    fn string(&mut self, s: &str) -> Option<()> {
         #[cfg(test)]
         crate::steps::step();
-        let start = self.pos;
-        let error = |found: Option<char>| {
-            let unexpected = found.map_or(String::new(), |c| show_string(&c.to_string()));
-            PErr::new(start, Msg::SysUnExpect(unexpected)).set_expect(&show_string(s))
-        };
-        for (i, expected) in s.chars().enumerate() {
-            match self.peek() {
-                Some(c) if c == expected => {
-                    self.idx += 1;
-                    self.pos.advance(c);
-                }
-                found => return Err((i > 0, error(found))),
+        let start = self.state;
+        for expected in s.chars() {
+            let next = self.peek();
+            if next != Some(expected) {
+                self.state = start;
+                self.unexpected(next, &show_string(s));
+                return None;
             }
+            self.accept(expected);
         }
-        Ok((s.to_owned(), true, PErr::unknown(self.pos)))
+        Some(())
     }
 
-    fn attempt<T>(&mut self, p: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        match p(self) {
-            Err((true, e)) if self.fatal.is_none() => Err((false, e)),
-            other => other,
-        }
+    /// Parsec `try`: a failure uses no input.
+    fn attempt<T>(&mut self, parse: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let before = self.take_reply();
+        let found = parse(self);
+        self.reply.consumed &= found.is_some() || self.fatal.is_some();
+        self.merge_after(before);
+        found
     }
 
-    fn option<T>(&mut self, default: T, parse: fn(&mut Self) -> R<T>) -> R<T> {
+    fn optional(&mut self, parse: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<bool> {
+        let before = self.take_reply();
         let start = self.save();
-        match parse(self) {
-            Err(fail) if self.catchable(&fail) => {
-                self.restore(start);
-                Ok((default, false, fail.1.merge(PErr::unknown(self.pos))))
-            }
-            other => other,
-        }
+        let found = parse(self).is_some();
+        let done = found || self.recover(start);
+        self.merge_after(before);
+        done.then_some(found)
     }
 
-    fn skip_chars(&mut self, parse: fn(&mut Self) -> R<char>) -> R<()> {
+    /// Repeats `item`. The error is only the error of the last try.
+    fn many(&mut self, item: fn(&mut Self) -> Option<()>) -> Option<()> {
+        let before = self.take_reply();
         let mut consumed = false;
-        loop {
+        let done = loop {
             let start = self.save();
-            match parse(self) {
-                Ok((_, true, _)) => consumed = true,
-                Ok((_, false, err)) => return Ok(((), consumed, err)),
-                Err(fail) if self.catchable(&fail) => {
-                    self.restore(start);
-                    return Ok(((), consumed, fail.1));
-                }
-                Err((c, err)) => return Err((c || consumed, err)),
+            self.take_reply();
+            let found = item(self).is_some();
+            if found && self.reply.consumed {
+                consumed = true;
+                continue;
             }
-        }
+            let caught = !found && self.catchable();
+            if caught {
+                self.state = start;
+            }
+            break found || caught;
+        };
+        self.reply.consumed |= consumed;
+        self.merge_after(before);
+        done.then_some(())
     }
 
-    fn read_chars(&mut self, parse: fn(&mut Self) -> R<char>, required: bool) -> R<Vec<char>> {
-        let mut chars = Vec::new();
-        loop {
-            let start = self.save();
-            match parse(self) {
-                Ok((c, true, _)) => chars.push(c),
-                Ok((_, false, err)) => {
-                    let consumed = !chars.is_empty();
-                    return Ok((chars, consumed, err));
-                }
-                Err(fail) if self.catchable(&fail) => {
-                    self.restore(start);
-                    if required && chars.is_empty() {
-                        return Err(fail);
-                    }
-                    let consumed = !chars.is_empty();
-                    return Ok((chars, consumed, fail.1));
-                }
-                Err((c, err)) => return Err((c || !chars.is_empty(), err)),
-            }
-        }
+    fn many1(&mut self, item: fn(&mut Self) -> Option<()>) -> Option<()> {
+        let start = self.state.idx;
+        self.many(item)?;
+        (self.state.idx > start).then_some(())
     }
 
     /// `<|>` over a list of parsers, in one stack frame.
-    fn choice<T>(&mut self, alternatives: &[fn(&mut Self) -> R<T>]) -> R<T> {
-        let mut err: Option<PErr> = None;
+    fn choice<T>(&mut self, alternatives: &[fn(&mut Self) -> Option<T>]) -> Option<T> {
+        let before = self.take_reply();
+        let start = self.save();
+        let mut found = None;
         for alternative in alternatives {
-            let snap = self.save();
-            match alternative(self) {
-                Err(fail) if self.catchable(&fail) => {
-                    self.restore(snap);
-                    err = Some(match err {
-                        Some(e) => e.merge(fail.1),
-                        None => fail.1,
-                    });
-                }
-                Ok((v, false, e2)) => return Ok((v, false, merge_option(err, e2))),
-                Err((false, e2)) => return Err((false, merge_option(err, e2))),
-                other => return other,
+            let failed = self.take_reply();
+            found = alternative(self);
+            if !self.reply.consumed {
+                self.reply.err = failed.err.merge(self.take_err());
             }
-        }
-        Err((false, err.unwrap_or_else(|| PErr::unknown(self.pos))))
-    }
-
-    fn look_ahead<T>(&mut self, p: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let snap = self.save();
-        let value = p(self)?.0;
-        let pos = snap.pos;
-        self.restore(snap);
-        Ok((value, false, PErr::unknown(pos)))
-    }
-
-    fn not_followed_by<T>(
-        &mut self,
-        p: impl FnOnce(&mut Self) -> R<T>,
-        show: impl Fn(&T) -> String,
-    ) -> R<()> {
-        let snap = self.save();
-        match p(self) {
-            Ok((v, _, _)) => {
-                let err = PErr::new(self.pos, Msg::UnExpect(show(&v)));
-                self.restore(snap);
-                Err((false, err))
+            if found.is_some() || !self.catchable() {
+                break;
             }
-            Err(fail) if self.fatal.is_none() => {
-                let pos = snap.pos;
-                self.restore(snap);
-                Ok(((), false, fail.1.merge(PErr::unknown(pos))))
-            }
-            Err(fail) => Err(fail),
+            self.state = start;
         }
+        self.merge_after(before);
+        found
     }
 
-    fn eof(&mut self) -> R<()> {
-        let pos = self.pos;
-        match self.peek() {
-            Some(c) => Err((
-                false,
-                PErr::new(pos, Msg::UnExpect(show_char(c))).set_expect("end of input"),
-            )),
-            None => Ok((
-                (),
-                false,
-                PErr::new(pos, Msg::SysUnExpect(String::new())).set_expect("end of input"),
-            )),
+    fn look_ahead(&mut self, parse: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<()> {
+        let before = self.take_reply();
+        let start = self.save();
+        let found = parse(self);
+        if found.is_some() {
+            self.state = start;
+            self.take_reply();
         }
+        self.merge_after(before);
+        found
     }
 
-    fn space_or_tab(&mut self) -> R<char> {
-        self.satisfy(|c| c == ' ' || c == '\t')
+    fn not_followed_by(&mut self, parse: fn(&mut Self) -> Option<()>) -> Option<()> {
+        let before = self.take_reply();
+        let start = self.save();
+        let next = self.peek();
+        let followed = parse(self).is_some();
+        self.reply.consumed &= self.fatal.is_some();
+        if followed {
+            self.take_reply();
+            self.fail(Msg::UnExpect(next.map_or_else(String::new, show_char)), "");
+            self.state = start;
+        }
+        let done = !followed && self.recover(start);
+        self.merge_after(before);
+        done.then_some(())
     }
 
-    fn space_or_tab_char(&mut self) -> R<char> {
+    fn eof(&mut self) -> Option<()> {
+        let next = self.peek();
+        let msg = next.map_or_else(
+            || Msg::SysUnExpect(String::new()),
+            |c| Msg::UnExpect(show_char(c)),
+        );
+        self.fail(msg, "end of input");
+        next.is_none().then_some(())
+    }
+
+    fn space_or_tab(&mut self) -> Option<()> {
+        self.satisfy("", |c| c == ' ' || c == '\t')
+    }
+
+    fn space_or_tab_char(&mut self) -> Option<()> {
         self.choice(&[|s| s.char_(' '), |s| s.char_('\t')])
     }
 
-    fn template_then_eof(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let node = a.step(self.p_template())?;
-        a.step(self.eof())?;
-        a.ok(node)
+    fn template_then_eof(&mut self) -> Option<Node> {
+        let node = self.p_template()?;
+        self.eof()?;
+        Some(node)
     }
 }
 

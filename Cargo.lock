@@ -1428,7 +1428,9 @@ dependencies = [
 name = "weavon-tail-writers"
 version = "0.3.2"
 dependencies = [
+ "nix",
  "serde_json",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",

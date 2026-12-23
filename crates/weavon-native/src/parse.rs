@@ -56,6 +56,12 @@ struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
+    fn split(&mut self, end: usize) -> &'a str {
+        let (taken, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        taken
+    }
+
     fn take_while(&mut self, keep: impl Fn(char) -> bool) -> &'a str {
         self.take_while_dyn(&keep)
     }
@@ -67,9 +73,7 @@ impl<'a> Lexer<'a> {
             .char_indices()
             .find(|&(_, c)| !keep(c))
             .map_or(self.rest.len(), |(index, _)| index);
-        let (taken, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        taken
+        self.split(end)
     }
 
     fn next_char(&mut self) -> Option<char> {
@@ -79,55 +83,51 @@ impl<'a> Lexer<'a> {
         Some(c)
     }
 
-    fn tokens(mut self) -> Parsed<Vec<Token>> {
-        let mut tokens = Vec::new();
-        loop {
-            self.take_while(is_haskell_space);
-            let Some(c) = self.rest.chars().next() else {
-                return Ok(tokens);
-            };
-            let token = match c {
-                '(' | ')' | '[' | ']' | '{' | '}' | ',' => {
-                    self.next_char();
-                    match c {
-                        '(' => Token::Open,
-                        ')' => Token::Close,
-                        '[' => Token::OpenBracket,
-                        ']' => Token::CloseBracket,
-                        '{' => Token::OpenBrace,
-                        '}' => Token::CloseBrace,
-                        _ => Token::Comma,
-                    }
+    fn token(&mut self) -> Parsed<Option<Token>> {
+        self.take_while(is_haskell_space);
+        let Some(c) = self.rest.chars().next() else {
+            return Ok(None);
+        };
+        Ok(Some(match c {
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' => {
+                self.next_char();
+                match c {
+                    '(' => Token::Open,
+                    ')' => Token::Close,
+                    '[' => Token::OpenBracket,
+                    ']' => Token::CloseBracket,
+                    '{' => Token::OpenBrace,
+                    '}' => Token::CloseBrace,
+                    _ => Token::Comma,
                 }
-                '\'' => {
-                    self.next_char();
-                    let c = match self.next_char().ok_or(ParseError)? {
-                        '\\' => self.escape()?.ok_or(ParseError)?,
-                        '\'' => return Err(ParseError),
-                        c => c,
-                    };
-                    if self.next_char() != Some('\'') {
-                        return Err(ParseError);
-                    }
-                    Token::Char(c)
+            }
+            '\'' => {
+                self.next_char();
+                let c = match self.next_char().ok_or(ParseError)? {
+                    '\\' => self.escape()?.ok_or(ParseError)?,
+                    '\'' => return Err(ParseError),
+                    c => c,
+                };
+                if self.next_char() != Some('\'') {
+                    return Err(ParseError);
                 }
-                '"' => {
-                    self.next_char();
-                    Token::Str(self.string()?)
-                }
-                '0'..='9' => Token::Num(self.number()),
-                _ if is_symbol(c) => match self.take_while(is_symbol) {
-                    "-" => Token::Minus,
-                    "=" => Token::Equals,
-                    _ => return Err(ParseError),
-                },
-                _ if c.is_alphabetic() || c == '_' => {
-                    Token::Ident(text_from(self.take_while(is_ident_char)))
-                }
+                Token::Char(c)
+            }
+            '"' => {
+                self.next_char();
+                Token::Str(self.string()?)
+            }
+            '0'..='9' => Token::Num(self.number()),
+            _ if is_symbol(c) => match self.take_while(is_symbol) {
+                "-" => Token::Minus,
+                "=" => Token::Equals,
                 _ => return Err(ParseError),
-            };
-            tokens.push(token);
-        }
+            },
+            _ if c.is_alphabetic() || c == '_' => {
+                Token::Ident(text_from(self.take_while(is_ident_char)))
+            }
+            _ => return Err(ParseError),
+        }))
     }
 
     fn number(&mut self) -> Text {
@@ -162,23 +162,20 @@ impl<'a> Lexer<'a> {
                 }
                 end
             });
-        let (taken, rest) = rest.split_at(end);
-        self.rest = rest;
-        text_from(taken)
+        text_from(self.split(end))
     }
 
     /// Reads a string literal after its opening quote.
     fn string(&mut self) -> Parsed<Text> {
         let mut out = Text::default();
         loop {
-            match self.next_char().ok_or(ParseError)? {
-                '"' => return Ok(out),
-                '\\' => {
-                    if let Some(c) = self.escape()? {
-                        out.push(c);
-                    }
-                }
-                c => out.push(c),
+            let end = self.rest.bytes().position(|b| matches!(b, b'"' | b'\\'));
+            out.push_str(self.split(end.ok_or(ParseError)?));
+            if self.next_char() == Some('"') {
+                return Ok(out);
+            }
+            if let Some(c) = self.escape()? {
+                out.push(c);
             }
         }
     }
@@ -257,29 +254,39 @@ fn code_point(digits: &str, radix: u32) -> Parsed<u32> {
     Ok(value)
 }
 
-struct Parser {
-    tokens: Vec<Token>,
-    position: usize,
+struct Parser<'a> {
+    lexer: Lexer<'a>,
+    token: Option<Token>,
     depth: usize,
     max_depth: usize,
 }
 
-impl Parser {
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.position)
+impl Parser<'_> {
+    fn next(&mut self) -> Parsed<Token> {
+        let next = self.lexer.token()?;
+        std::mem::replace(&mut self.token, next).ok_or(ParseError)
     }
 
-    fn next(&mut self) -> Parsed<Token> {
-        let token = self.tokens.get(self.position).cloned().ok_or(ParseError)?;
-        self.position += 1;
-        Ok(token)
+    fn accept(&mut self, expected: &Token) -> Parsed<bool> {
+        let found = self.token.as_ref() == Some(expected);
+        if found {
+            self.next()?;
+        }
+        Ok(found)
     }
 
     fn expect(&mut self, expected: &Token) -> Parsed<()> {
-        if self.next()? == *expected {
+        if self.accept(expected)? {
             Ok(())
         } else {
             Err(ParseError)
+        }
+    }
+
+    fn ident(&mut self) -> Parsed<Text> {
+        match self.next()? {
+            Token::Ident(name) => Ok(name),
+            _ => Err(ParseError),
         }
     }
 
@@ -295,20 +302,22 @@ impl Parser {
     /// A value at precedence 0: a constructor with its arguments, or an atom.
     fn expression(&mut self) -> Parsed<Value> {
         self.enter()?;
-        let value = match self.peek() {
-            Some(Token::Ident(_))
-                if !matches!(self.tokens.get(self.position + 1), Some(Token::OpenBrace)) =>
-            {
-                let Token::Ident(name) = self.next()? else {
-                    return Err(ParseError);
-                };
+        let value = if matches!(self.token, Some(Token::Ident(_))) {
+            let name = self.ident()?;
+            if matches!(self.token, Some(Token::OpenBrace)) {
+                self.enter()?;
+                let record = self.record(name)?;
+                self.depth -= 1;
+                record
+            } else {
                 let mut args = Vec::new();
                 while self.starts_atom() {
                     args.push(self.atom()?);
                 }
                 Value::Con(name, args)
             }
-            _ => self.atom()?,
+        } else {
+            self.atom()?
         };
         self.depth -= 1;
         Ok(value)
@@ -316,7 +325,7 @@ impl Parser {
 
     fn starts_atom(&self) -> bool {
         matches!(
-            self.peek(),
+            self.token,
             Some(
                 Token::Open
                     | Token::OpenBracket
@@ -333,31 +342,19 @@ impl Parser {
         self.enter()?;
         let value = match self.next()? {
             Token::Open => {
-                let mut items = vec![self.expression()?];
-                while self.peek() == Some(&Token::Comma) {
-                    self.position += 1;
-                    items.push(self.expression()?);
-                }
-                self.expect(&Token::Close)?;
+                let mut items = self.items(&Token::Close)?;
                 match items.len() {
                     1 => items.pop().ok_or(ParseError)?,
                     _ => Value::Tuple(items),
                 }
             }
             Token::OpenBracket => {
-                let mut items = Vec::new();
-                if self.peek() == Some(&Token::CloseBracket) {
-                    self.position += 1;
+                let empty = self.accept(&Token::CloseBracket)?;
+                Value::List(if empty {
+                    Vec::new()
                 } else {
-                    items.push(self.expression()?);
-                    while self.next()? == Token::Comma {
-                        items.push(self.expression()?);
-                    }
-                    if self.tokens.get(self.position - 1) != Some(&Token::CloseBracket) {
-                        return Err(ParseError);
-                    }
-                }
-                Value::List(items)
+                    self.items(&Token::CloseBracket)?
+                })
             }
             Token::Str(text) => Value::Str(text),
             Token::Char(c) => Value::Char(c),
@@ -372,52 +369,54 @@ impl Parser {
                 },
                 _ => return Err(ParseError),
             },
-            Token::Ident(name) => {
-                if self.peek() == Some(&Token::OpenBrace) {
-                    self.position += 1;
-                    Value::Rec(name, self.fields()?)
-                } else {
-                    Value::Con(name, Vec::new())
-                }
+            Token::Ident(name) if matches!(self.token, Some(Token::OpenBrace)) => {
+                self.record(name)?
             }
+            Token::Ident(name) => Value::Con(name, Vec::new()),
             _ => return Err(ParseError),
         };
         self.depth -= 1;
         Ok(value)
     }
 
-    fn fields(&mut self) -> Parsed<Vec<(Text, Value)>> {
-        let mut fields = Vec::new();
-        if self.peek() == Some(&Token::CloseBrace) {
-            self.position += 1;
-            return Ok(fields);
+    fn items(&mut self, close: &Token) -> Parsed<Vec<Value>> {
+        let mut items = vec![self.expression()?];
+        while self.accept(&Token::Comma)? {
+            items.push(self.expression()?);
         }
-        loop {
-            let Token::Ident(name) = self.next()? else {
-                return Err(ParseError);
-            };
+        self.expect(close)?;
+        Ok(items)
+    }
+
+    fn record(&mut self, name: Text) -> Parsed<Value> {
+        self.expect(&Token::OpenBrace)?;
+        let mut fields = Vec::new();
+        let mut more = !self.accept(&Token::CloseBrace)?;
+        while more {
+            let field = self.ident()?;
             self.expect(&Token::Equals)?;
-            fields.push((name, self.expression()?));
-            match self.next()? {
-                Token::Comma => {}
-                Token::CloseBrace => return Ok(fields),
-                _ => return Err(ParseError),
+            fields.push(Value::Con(field, vec![self.expression()?]));
+            more = self.accept(&Token::Comma)?;
+            if !more {
+                self.expect(&Token::CloseBrace)?;
             }
         }
+        Ok(Value::Rec(name, fields))
     }
 }
 
 /// Parses one value that fills the whole text. `max_depth` limits the nesting.
 pub(crate) fn parse(text: &str, max_depth: usize) -> Parsed<Value> {
-    let tokens = Lexer { rest: text }.tokens()?;
+    let mut lexer = Lexer { rest: text };
+    let token = lexer.token()?;
     let mut parser = Parser {
-        tokens,
-        position: 0,
+        lexer,
+        token,
         depth: 0,
         max_depth,
     };
     let value = parser.expression()?;
-    if parser.position == parser.tokens.len() {
+    if parser.token.is_none() {
         Ok(value)
     } else {
         Err(ParseError)

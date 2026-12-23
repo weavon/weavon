@@ -1,27 +1,26 @@
 use std::sync::Arc;
 
-use weavon_ast::json::show_char;
 use weavon_layout::{literal, space};
 
 use super::{
-    Acc, Closer, Fatal, MAX_BLOCK_WIDTH, MAX_OPEN_NESTS, MAX_PARTIAL_LOADS, MAX_PARTIAL_NESTING,
-    Parser, PartialKey, R, RESERVED, Snapshot, is_space, partial_path, to_breakable,
+    Fatal, MAX_BLOCK_WIDTH, MAX_OPEN_NESTS, MAX_PARTIAL_LOADS, MAX_PARTIAL_NESTING, Parser,
+    PartialKey, RESERVED, Reply, State, is_space, partial_path, to_breakable,
 };
 use crate::categories::is_alphanumeric;
-use crate::parsec::{PErr, Pos};
+use crate::parsec::{Msg, PErr, Pos};
 use crate::render::{Align, Node, Pipe, Variable};
 
 struct Body {
-    acc: Acc,
+    before: Reply,
     items: Vec<Node>,
-    last: Option<PErr>,
+    last_err: Option<PErr>,
 }
 
+/// An open `$^$`. It takes the rest of the template.
 struct Nest {
     outer: Body,
-    start: Snapshot,
-    piece: Acc,
-    acc: Acc,
+    start: State,
+    reply: Reply,
     old_col: Option<u32>,
     first: Option<Node>,
     rest: Vec<Node>,
@@ -29,225 +28,207 @@ struct Nest {
 }
 
 struct Tail {
-    start: Snapshot,
-    acc: Acc,
+    start: State,
+    before: Reply,
     blanks: Vec<Node>,
 }
 
 enum Step {
     Body(Body),
     Nest(Box<Nest>),
-    Done(R<Node>),
+    Done(Option<Node>),
 }
 
 impl Parser<'_> {
     /// Runs a parser one nesting level deeper.
     /// The depth check comes before the recursive call, so that excess
     /// nesting gives `TooDeep` before it uses more stack.
-    pub(super) fn p_template(&mut self) -> R<Node> {
+    fn deeper(&mut self, parse: fn(&mut Self) -> Option<Node>) -> Option<Node> {
         if self.depth >= self.max_depth {
-            return self.fatal_error(Fatal::TooDeep);
+            return self.stop(Fatal::TooDeep);
         }
         self.depth += 1;
-        let reply = self.p_template_body();
+        let node = parse(self);
         self.depth -= 1;
-        reply
+        node
     }
 
-    fn p_template_body(&mut self) -> R<Node> {
+    pub(super) fn p_template(&mut self) -> Option<Node> {
+        self.deeper(Self::p_template_body)
+    }
+
+    fn p_template_body(&mut self) -> Option<Node> {
+        let before = self.take_reply();
         let mut stack: Vec<Box<Nest>> = Vec::new();
         let mut step = self.start_template();
-        loop {
+        let node = loop {
             step = match step {
                 Step::Body(body) => self.piece(body),
                 Step::Nest(nest) => {
                     stack.push(nest);
-                    self.start_nested_template()
+                    self.open_nests += 1;
+                    if self.open_nests > MAX_OPEN_NESTS {
+                        Step::Done(self.stop(Fatal::TooDeep))
+                    } else {
+                        self.start_template()
+                    }
                 }
-                Step::Done(reply) => match stack.pop() {
-                    None => return reply,
+                Step::Done(node) => match stack.pop() {
+                    None => break node,
                     Some(nest) => {
                         self.open_nests -= 1;
-                        self.resume(nest, reply)
+                        self.resume(nest, node)
                     }
                 },
             };
-        }
+        };
+        self.merge_after(before);
+        node
     }
 
     fn start_template(&mut self) -> Step {
-        let mut acc = Acc::new(&self.pos);
-        match acc.step(self.p_comments()) {
-            Ok(()) => Step::Body(Body {
-                acc,
-                items: Vec::new(),
-                last: None,
-            }),
-            Err(fail) => Step::Done(Err(fail)),
+        if self.p_comments().is_none() {
+            return Step::Done(None);
         }
-    }
-
-    fn start_nested_template(&mut self) -> Step {
-        self.open_nests += 1;
-        if self.open_nests > MAX_OPEN_NESTS {
-            return Step::Done(self.fatal_error(Fatal::TooDeep));
-        }
-        self.start_template()
+        Step::Body(Body {
+            before: self.take_reply(),
+            items: Vec::new(),
+            last_err: None,
+        })
     }
 
     fn piece(&mut self, body: Body) -> Step {
         let start = self.save();
+        self.take_reply();
         if self.peek() == Some('$') {
-            let col = self.pos.column();
-            let piece = Acc::new(&self.pos);
-            let mut acc = Acc::new(&self.pos);
-            match self.p_enclosed(|s| s.char_('^')) {
-                Ok((_, consumed, err)) => {
-                    acc.absorb(consumed, err);
-                    return Step::Nest(Box::new(Nest {
-                        outer: body,
-                        start,
-                        piece,
-                        acc,
-                        old_col: self.st.nested_col.replace(col),
-                        first: None,
-                        rest: Vec::new(),
-                        tail: None,
-                    }));
-                }
-                Err(_) => self.restore(start.clone()),
+            if self.p_enclosed(&mut |s| s.char_('^')).is_some() {
+                return Step::Nest(Box::new(Nest {
+                    outer: body,
+                    start,
+                    reply: self.take_reply(),
+                    old_col: self.state.nested_col.replace(start.pos.column()),
+                    first: None,
+                    rest: Vec::new(),
+                    tail: None,
+                }));
             }
+            self.state = start;
+            self.take_reply();
         }
-        let reply = self.p_piece();
-        self.take_piece(body, start, reply)
+        let node = self.p_piece();
+        self.take_piece(body, start, node)
     }
 
-    fn take_piece(&mut self, mut body: Body, start: Snapshot, reply: R<Node>) -> Step {
-        match reply {
-            Ok((node, true, err)) => {
+    fn take_piece(&mut self, mut body: Body, start: State, node: Option<Node>) -> Step {
+        let done = match node {
+            Some(node) if self.reply.consumed => {
                 body.items.push(node);
-                body.last = Some(err);
+                body.last_err = Some(self.take_reply().err);
                 return Step::Body(body);
             }
-            Ok((_, false, err)) => body.acc.absorb(!body.items.is_empty(), err),
-            Err(fail) if self.catchable(&fail) => {
-                let pos = start.pos;
-                self.restore(start);
-                let err = match body.last {
-                    Some(last) => last.merge_bind(fail.1.merge(PErr::unknown(pos))),
-                    None => fail.1,
-                };
-                body.acc.absorb(!body.items.is_empty(), err);
-            }
-            Err((consumed, err)) => {
-                body.acc.absorb(consumed || !body.items.is_empty(), err);
-                return Step::Done(Err((body.acc.consumed, body.acc.err)));
-            }
-        }
-        Step::Done(body.acc.ok(Node::concat(body.items)))
+            Some(_) => true,
+            None => self.end_repeat(start, body.last_err),
+        };
+        self.reply.consumed |= !body.items.is_empty();
+        self.merge_after(body.before);
+        Step::Done(done.then(|| Node::concat(body.items)))
     }
 
-    fn resume(&mut self, mut nest: Box<Nest>, done: R<Node>) -> Step {
-        match nest.tail.take() {
-            None => match nest.acc.step(done) {
-                Ok(first) => {
-                    nest.first = Some(first);
-                    self.next_tail(nest)
-                }
-                Err(fail) => self.end_nest(nest, Err(fail)),
-            },
-            Some(Tail {
-                start,
-                mut acc,
-                blanks,
-            }) => {
-                let reply = match acc.step(done) {
-                    Ok(next) => acc.ok(Node::concat(blanks).append(next)),
-                    Err(fail) => Err(fail),
-                };
-                self.end_tail(nest, start, reply)
+    fn end_repeat(&mut self, start: State, last_err: Option<PErr>) -> bool {
+        let caught = self.catchable();
+        if caught {
+            self.state = start;
+            if let Some(last) = last_err {
+                let err = self.take_err().merge(PErr::unknown(start.pos));
+                self.reply.err = last.merge_bind(err);
             }
         }
+        caught
+    }
+
+    fn add_to(&mut self, sum: &mut Reply) {
+        let before = std::mem::replace(sum, Reply::empty(self.state.pos));
+        self.merge_after(before);
+        *sum = self.take_reply();
+    }
+
+    fn resume(&mut self, mut nest: Box<Nest>, node: Option<Node>) -> Step {
+        if let Some(tail) = nest.tail.take() {
+            self.merge_after(tail.before);
+            let node = node.map(|next| Node::concat(tail.blanks).append(next));
+            return self.end_tail(nest, tail.start, node);
+        }
+        if node.is_none() {
+            return self.end_nest(nest, None);
+        }
+        nest.first = node;
+        self.add_to(&mut nest.reply);
+        self.next_tail(nest)
     }
 
     fn next_tail(&mut self, mut nest: Box<Nest>) -> Step {
         let start = self.save();
-        let mut acc = Acc::new(&self.pos);
-        match self.p_blank_lines(&mut acc) {
-            Ok(blanks) => {
-                nest.tail = Some(Tail { start, acc, blanks });
-                Step::Nest(nest)
-            }
-            Err(fail) => self.end_tail(nest, start, Err(fail)),
-        }
-    }
-
-    fn p_blank_lines(&mut self, a: &mut Acc) -> Result<Vec<Node>, (bool, PErr)> {
-        let first = a.step(self.p_blank_line())?;
-        let mut blanks = vec![first];
-        loop {
-            let start = self.save();
-            match self.p_blank_line() {
-                Ok((node, consumed, err)) => {
-                    blanks.push(node);
-                    a.absorb(consumed, err);
-                }
-                Err(fail) if self.catchable(&fail) => {
-                    self.restore(start);
-                    a.absorb(blanks.len() > 1, fail.1);
-                    return Ok(blanks);
-                }
-                Err(fail) => return Err(fail),
-            }
-        }
-    }
-
-    fn end_tail(&mut self, mut nest: Box<Nest>, start: Snapshot, reply: R<Node>) -> Step {
-        match self.attempt(|_| reply) {
-            Ok((node, _, err)) => {
-                nest.rest.push(node);
-                nest.acc.absorb(true, err);
-                self.next_tail(nest)
-            }
-            Err(fail) if self.catchable(&fail) => {
-                self.restore(start);
-                nest.acc.absorb(!nest.rest.is_empty(), fail.1);
-                self.st.nested_col = nest.old_col;
-                let first = nest.first.take().unwrap_or_default();
-                let node = first.append(Node::concat(std::mem::take(&mut nest.rest)));
-                let reply = std::mem::replace(&mut nest.acc, Acc::new(&self.pos))
-                    .ok(Node::Nested(Box::new(node)));
-                self.end_nest(nest, reply)
-            }
-            Err((consumed, err)) => {
-                nest.acc.absorb(consumed || !nest.rest.is_empty(), err);
-                let reply = Err((nest.acc.consumed, nest.acc.err.clone()));
-                self.end_nest(nest, reply)
-            }
-        }
-    }
-
-    fn end_nest(&mut self, nest: Box<Nest>, reply: R<Node>) -> Step {
-        let Nest {
-            outer,
-            start,
-            mut piece,
-            ..
-        } = *nest;
-        let reply = match piece.step(reply) {
-            Ok(node) => match piece.step(self.p_comments()) {
-                Ok(()) => piece.ok(node),
-                Err(fail) => Err(fail),
-            },
-            Err(fail) => Err(fail),
+        self.take_reply();
+        let Some(blanks) = self.p_blank_lines() else {
+            return self.end_tail(nest, start, None);
         };
-        self.take_piece(outer, start, reply)
+        nest.tail = Some(Tail {
+            start,
+            before: self.take_reply(),
+            blanks,
+        });
+        Step::Nest(nest)
+    }
+
+    fn p_blank_lines(&mut self) -> Option<Vec<Node>> {
+        let mut blanks = vec![self.p_blank_line()?];
+        loop {
+            let before = self.take_reply();
+            let start = self.save();
+            let blank = self.p_blank_line();
+            let done = blank.is_none();
+            if done && !self.end_repeat(start, None) {
+                return None;
+            }
+            self.reply.consumed |= blanks.len() > 1;
+            self.merge_after(before);
+            blanks.extend(blank);
+            if done {
+                return Some(blanks);
+            }
+        }
+    }
+
+    fn end_tail(&mut self, mut nest: Box<Nest>, start: State, node: Option<Node>) -> Step {
+        if let Some(node) = node {
+            nest.rest.push(node);
+            self.reply.consumed = true;
+            self.add_to(&mut nest.reply);
+            return self.next_tail(nest);
+        }
+        self.reply.consumed &= self.fatal.is_some();
+        let done = self.end_repeat(start, None);
+        self.reply.consumed |= !nest.rest.is_empty();
+        let node = done.then(|| {
+            self.state.nested_col = nest.old_col;
+            let first = nest.first.take().unwrap_or_default();
+            Node::Nested(Box::new(
+                first.append(Node::concat(std::mem::take(&mut nest.rest))),
+            ))
+        });
+        self.end_nest(nest, node)
+    }
+
+    fn end_nest(&mut self, nest: Box<Nest>, node: Option<Node>) -> Step {
+        let nest = *nest;
+        self.merge_after(nest.reply);
+        let node = node.filter(|_| self.p_comments().is_some());
+        self.take_piece(nest.outer, nest.start, node)
     }
 
     /// `pLit <|> pNewline <|> pDirective <|> pEscape`, then comments.
-    fn p_piece(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let node = a.step(self.choice(&[
+    fn p_piece(&mut self) -> Option<Node> {
+        let node = self.choice(&[
             Self::p_lit,
             Self::p_newline,
             Self::p_conditional,
@@ -257,607 +238,516 @@ impl Parser<'_> {
             Self::p_interpolate,
             Self::p_bare_partial,
             Self::p_escape,
-        ]))?;
-        a.step(self.p_comments())?;
-        a.ok(node)
+        ])?;
+        self.p_comments()?;
+        Some(node)
     }
 
-    fn p_comments(&mut self) -> R<()> {
-        let mut consumed = false;
-        loop {
-            let start = self.save();
-            match self.p_comment() {
-                Ok(((), true, _)) => consumed = true,
-                Ok(((), false, err)) => return Ok(((), consumed, err)),
-                Err(fail) if self.catchable(&fail) => {
-                    self.restore(start);
-                    return Ok(((), consumed, fail.1));
-                }
-                Err((c, err)) => return Err((c || consumed, err)),
-            }
-        }
+    fn p_comments(&mut self) -> Option<()> {
+        self.many(Self::p_comment)
     }
 
-    fn p_comment(&mut self) -> R<()> {
-        let column = self.pos.column();
-        let mut a = Acc::new(&self.pos);
-        a.step(self.attempt(|s| s.string("$--")))?;
-        a.step(self.skip_chars(|s| s.satisfy(|c| c != '\n')))?;
+    fn p_comment(&mut self) -> Option<()> {
+        let column = self.state.pos.column();
+        self.attempt(|s| s.string("$--"))?;
+        self.many(|s| s.satisfy("", |c| c != '\n'))?;
         if column == 1 {
-            a.step(self.p_newline_or_eof())?;
+            self.p_newline_or_eof()?;
         }
-        a.ok(())
+        Some(())
     }
 
-    fn p_line_ending(&mut self) -> R<String> {
+    fn p_line_ending(&mut self) -> Option<()> {
         self.choice(&[
             |s| s.string("\n"),
-            |s| s.choice(&[|s| s.attempt(|s| s.string("\r\n")), |s| s.string("\r")]),
+            |s| s.attempt(|s| s.string("\r\n")),
+            |s| s.string("\r"),
         ])
     }
 
-    fn p_newline_or_eof(&mut self) -> R<()> {
-        self.choice(&[|s| s.p_line_ending().map(|(_, c, e)| ((), c, e)), Self::eof])
+    fn p_newline_or_eof(&mut self) -> Option<()> {
+        self.choice(&[Self::p_line_ending, Self::eof])
     }
 
-    fn p_endline(&mut self) -> R<String> {
+    fn p_endline(&mut self) -> Option<usize> {
         self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let nls = a.step(s.p_line_ending())?;
-            if let Some(col) = s.st.nested_col {
-                a.step(s.skip_chars(Self::p_indent_char))?;
-                let ok = s.st.inside_directive || s.pos.column() >= col;
-                a.step(s.guard(ok))?;
+            s.p_line_ending()?;
+            let end = s.state.idx;
+            if let Some(col) = s.state.nested_col {
+                s.many(Self::p_indent_char)?;
+                s.guard(s.state.inside_directive || s.state.pos.column() >= col)?;
             }
-            a.ok(nls)
+            Some(end)
         })
     }
 
-    fn p_indent_char(&mut self) -> R<char> {
-        let mut a = Acc::new(&self.pos);
-        a.step(
-            self.guard(
-                self.st
-                    .nested_col
-                    .is_some_and(|col| self.pos.column() < col),
-            ),
-        )?;
-        let ch = a.step(self.space_or_tab_char())?;
-        a.ok(ch)
+    fn p_indent_char(&mut self) -> Option<()> {
+        let column = self.state.pos.column();
+        self.guard(self.state.nested_col.is_some_and(|col| column < col))?;
+        self.space_or_tab_char()
     }
 
-    fn p_blank_line(&mut self) -> R<Node> {
+    fn p_blank_line(&mut self) -> Option<Node> {
         self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let nls = a.step(s.p_line_ending())?;
-            a.step(s.look_ahead(Self::p_newline_or_eof))?;
-            a.ok(Node::Literal(literal(nls)))
+            let start = s.state.idx;
+            s.p_line_ending()?;
+            s.look_ahead(&mut Self::p_newline_or_eof)?;
+            Some(Node::Literal(literal(s.text_since(start))))
         })
     }
 
-    fn p_newline(&mut self) -> R<Node> {
+    fn p_newline(&mut self) -> Option<Node> {
         self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let nls = a.step(s.p_endline())?;
-            let sps = a.step(s.read_chars(Self::space_or_tab_char, false))?;
-            s.st.first_nonspace = s.pos;
-            let doc = if s.st.breaking_spaces {
+            let start = s.state.idx;
+            let end = s.p_endline()?;
+            let indent = s.state.idx;
+            s.many(Self::space_or_tab_char)?;
+            s.state.first_nonspace = s.state.pos;
+            Some(Node::Literal(if s.state.breaking_spaces {
                 space()
             } else {
-                literal(nls + &sps.into_iter().collect::<String>())
-            };
-            a.ok(Node::Literal(doc))
+                let mut text: String = s.since(start).iter().take(end - start).collect();
+                text.extend(s.since(indent));
+                literal(text)
+            }))
         })
     }
 
-    fn p_lit(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let cs =
-            a.step(self.read_chars(|s| s.satisfy(|c| c != '$' && c != '\n' && c != '\r'), true))?;
-        if cs.iter().all(|&c| c == ' ' || c == '\t') && self.pos.line() == 1 {
-            self.st.first_nonspace = self.pos;
-        }
-        let node = if self.st.breaking_spaces {
-            to_breakable(&cs)
+    fn p_lit(&mut self) -> Option<Node> {
+        let start = self.state.idx;
+        self.many1(|s| s.satisfy("", |c| !matches!(c, '$' | '\n' | '\r')))?;
+        let text = self.since(start);
+        let blank = text.iter().all(|&c| c == ' ' || c == '\t');
+        let node = if self.state.breaking_spaces {
+            to_breakable(text)
         } else {
-            Node::Literal(literal(cs.into_iter().collect::<String>()))
+            Node::Literal(literal(text.iter().collect::<String>()))
         };
-        a.ok(node)
+        if blank && self.state.pos.line() == 1 {
+            self.state.first_nonspace = self.state.pos;
+        }
+        Some(node)
     }
 
-    fn p_escape(&mut self) -> R<Node> {
-        self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            a.step(s.string("$$"))?;
-            s.pos.retreat_column();
-            a.ok(Node::Literal(literal("$")))
-        })
+    fn p_escape(&mut self) -> Option<Node> {
+        self.attempt(|s| s.string("$$"))?;
+        self.state.pos.retreat_column();
+        Some(Node::Literal(literal("$")))
     }
 
-    fn p_open(&mut self) -> R<Closer> {
+    fn p_open(&mut self) -> Option<char> {
         self.choice(&[
             |s| {
                 s.attempt(|s| {
-                    let mut a = Acc::new(&s.pos);
-                    a.step(s.char_('$'))?;
-                    a.step(s.not_followed_by(
-                        |s| s.choice(&[|s| s.char_('$'), |s| s.char_('{')]),
-                        |c| show_char(*c),
-                    ))?;
-                    a.ok(Closer::Dollar)
+                    s.char_('$')?;
+                    s.not_followed_by(|s| s.choice(&[|s| s.char_('$'), |s| s.char_('{')]))?;
+                    Some('$')
                 })
             },
             |s| {
                 s.attempt(|s| {
-                    let mut a = Acc::new(&s.pos);
-                    a.step(s.string("${"))?;
-                    a.step(s.not_followed_by(|s| s.char_('}'), |c| show_char(*c)))?;
-                    a.ok(Closer::Brace)
+                    s.string("${")?;
+                    s.not_followed_by(|s| s.char_('}'))?;
+                    Some('}')
                 })
             },
         ])
     }
 
-    fn p_close(&mut self, closer: Closer) -> R<()> {
-        let reply = match closer {
-            Closer::Dollar => self.char_('$'),
-            Closer::Brace => self.attempt(|s| s.char_('}')),
-        };
-        reply.map(|(_, c, e)| ((), c, e))
+    fn skip_spaces(&mut self) -> Option<()> {
+        self.many(Self::space_or_tab)
     }
 
-    fn p_enclosed<T>(&mut self, p: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    fn p_close(&mut self, closer: char) -> Option<()> {
+        self.skip_spaces()?;
+        self.char_(closer)
+    }
+
+    fn p_enclosed(&mut self, parse: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<()> {
         self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let closer = a.step(s.p_open())?;
-            a.step(s.skip_chars(Self::space_or_tab))?;
-            let result = a.step(p(s))?;
-            a.step(s.skip_chars(Self::space_or_tab))?;
-            a.step(s.p_close(closer))?;
-            a.ok(result)
+            let closer = s.p_open()?;
+            s.skip_spaces()?;
+            parse(s)?;
+            s.p_close(closer)
         })
     }
 
-    fn p_keyword_var(&mut self, keyword: &str) -> R<Variable> {
-        self.p_enclosed(|s| {
+    fn p_keyword_var(&mut self, keyword: &str) -> Option<Variable> {
+        let mut var = None;
+        self.p_enclosed(&mut |s| {
             s.attempt(|s| {
-                let mut a = Acc::new(&s.pos);
-                a.step(s.string(keyword))?;
-                a.step(s.char_('('))?;
-                let var = a.step(s.p_var())?;
-                a.step(s.char_(')'))?;
-                a.ok(var)
+                s.string(keyword)?;
+                s.char_('(')?;
+                var = Some(s.p_var()?);
+                s.char_(')')
             })
-        })
+        })?;
+        var
     }
 
-    fn p_keyword(&mut self, keyword: &str) -> R<String> {
-        self.p_enclosed(|s| s.string(keyword))
+    fn p_keyword(&mut self, keyword: &str) -> Option<()> {
+        self.p_enclosed(&mut |s| s.string(keyword))
     }
 
-    fn p_multiline(&mut self) -> R<bool> {
-        self.option(false, |s| s.skip_endline().map(|(_, c, e)| (true, c, e)))
+    fn p_multiline(&mut self) -> Option<bool> {
+        self.optional(&mut Self::skip_endline)
     }
 
-    fn p_optional_endline(&mut self, multiline: bool) -> R<()> {
+    fn p_optional_endline(&mut self, multiline: bool) -> Option<()> {
         if multiline {
-            self.option((), Self::skip_endline)
-        } else {
-            self.ret(())
+            self.p_multiline()?;
         }
+        Some(())
     }
 
-    fn p_conditional(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let var = a.step(self.p_keyword_var("if"))?;
-        let old = std::mem::replace(&mut self.st.inside_directive, true);
-        let node = self.p_conditional_rest(var);
-        self.st.inside_directive = old;
-        let node = a.step(node)?;
-        a.ok(node)
+    fn inside_directive(
+        &mut self,
+        parse: fn(&mut Self, Variable) -> Option<Node>,
+        var: Variable,
+    ) -> Option<Node> {
+        let old = std::mem::replace(&mut self.state.inside_directive, true);
+        let node = parse(self, var);
+        self.state.inside_directive = old;
+        node
     }
 
-    fn p_conditional_rest(&mut self, var: Variable) -> R<Node> {
-        let mut b = Acc::new(&self.pos);
-        let multiline = b.step(self.p_multiline())?;
-        let then = b.step(self.p_template())?;
-        let other = b.step(self.p_else_part(multiline))?;
-        b.step(self.p_keyword("endif"))?;
-        b.step(self.p_optional_endline(multiline))?;
-        b.ok(Node::conditional(var, then, other))
+    fn p_conditional(&mut self) -> Option<Node> {
+        let var = self.p_keyword_var("if")?;
+        self.inside_directive(Self::p_conditional_rest, var)
+    }
+
+    fn p_conditional_rest(&mut self, var: Variable) -> Option<Node> {
+        let multiline = self.p_multiline()?;
+        let then = self.p_template()?;
+        let other = self.p_else_part(multiline)?;
+        self.p_keyword("endif")?;
+        self.p_optional_endline(multiline)?;
+        Some(Node::conditional(var, then, other))
     }
 
     /// `option mempty (pElse multiline <|> pElseIf)`, written out so that
     /// the recursion through it needs no closure frames.
-    fn p_else_part(&mut self, multiline: bool) -> R<Node> {
+    fn p_else_part(&mut self, multiline: bool) -> Option<Node> {
+        let before = self.take_reply();
         let start = self.save();
-        let reply = match self.p_else(multiline) {
-            Err(fail) if self.catchable(&fail) => {
-                self.restore(start);
-                let again = self.save();
-                match self.p_else_if() {
-                    Ok((v, false, e2)) => Ok((v, false, fail.1.merge(e2))),
-                    Err(fail2) if self.catchable(&fail2) => {
-                        self.restore(again);
-                        Err((false, fail.1.merge(fail2.1)))
-                    }
-                    other => other,
-                }
+        let mut node = self.p_last_part("else", multiline);
+        if node.is_none() && self.catchable() {
+            self.state = start;
+            let failed = self.take_reply();
+            node = self.deeper(Self::p_else_if);
+            if !self.reply.consumed {
+                self.reply.err = failed.err.merge(self.take_err());
             }
-            other => other,
-        };
-        self.or_empty(reply)
+            if node.is_none() && self.recover(start) {
+                node = Some(Node::Empty);
+            }
+        }
+        self.merge_after(before);
+        node
     }
 
     /// `option mempty (pEnclosed (string "sep") *> ... *> pTemplate)`.
-    fn p_sep_part(&mut self, multiline: bool) -> R<Node> {
+    fn p_sep_part(&mut self, multiline: bool) -> Option<Node> {
+        let before = self.take_reply();
         let start = self.save();
-        let reply = self.p_sep_body(multiline);
-        match reply {
-            Err(fail) if self.catchable(&fail) => {
-                self.restore(start);
-                self.or_empty(Err(fail))
-            }
-            other => other,
+        let mut node = self.p_last_part("sep", multiline);
+        if node.is_none() && self.recover(start) {
+            node = Some(Node::Empty);
         }
+        self.merge_after(before);
+        node
     }
 
-    fn p_sep_body(&mut self, multiline: bool) -> R<Node> {
-        let mut c = Acc::new(&self.pos);
-        c.step(self.p_keyword("sep"))?;
-        c.step(self.p_optional_endline(multiline))?;
-        let sep = c.step(self.p_template())?;
-        c.ok(sep)
+    fn p_last_part(&mut self, keyword: &str, multiline: bool) -> Option<Node> {
+        self.p_keyword(keyword)?;
+        self.p_optional_endline(multiline)?;
+        self.p_template()
     }
 
-    /// `p <|> return mempty`, after `p` failed and the state is restored.
-    fn or_empty(&self, reply: R<Node>) -> R<Node> {
-        match reply {
-            Err(fail) if self.catchable(&fail) => {
-                Ok((Node::Empty, false, fail.1.merge(PErr::unknown(self.pos))))
-            }
-            other => other,
-        }
+    fn p_else_if(&mut self) -> Option<Node> {
+        let var = self.p_keyword_var("elseif")?;
+        let multiline = self.p_multiline()?;
+        let then = self.p_template()?;
+        let other = self.p_else_part(multiline)?;
+        Some(Node::conditional(var, then, other))
     }
 
-    fn p_else(&mut self, multiline: bool) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.p_keyword("else"))?;
-        a.step(self.p_optional_endline(multiline))?;
-        let node = a.step(self.p_template())?;
-        a.ok(node)
+    fn skip_endline(&mut self) -> Option<()> {
+        self.p_endline()?;
+        let mut pos = self.state.pos;
+        self.look_ahead(&mut |s| {
+            s.many(Self::space_or_tab_char)?;
+            pos = s.state.pos;
+            Some(())
+        })?;
+        self.state.first_nonspace = pos;
+        Some(())
     }
 
-    fn p_else_if(&mut self) -> R<Node> {
-        if self.depth >= self.max_depth {
-            return self.fatal_error(Fatal::TooDeep);
-        }
-        self.depth += 1;
-        let reply = self.p_else_if_body();
-        self.depth -= 1;
-        reply
+    fn p_reflow_toggle(&mut self) -> Option<Node> {
+        self.p_enclosed(&mut |s| s.char_('~'))?;
+        self.state.breaking_spaces = !self.state.breaking_spaces;
+        Some(Node::Empty)
     }
 
-    fn p_else_if_body(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let var = a.step(self.p_keyword_var("elseif"))?;
-        let multiline = a.step(self.p_multiline())?;
-        let then = a.step(self.p_template())?;
-        let other = a.step(self.p_else_part(multiline))?;
-        a.ok(Node::conditional(var, then, other))
+    fn p_nested_opening(&mut self) -> Option<Node> {
+        self.p_enclosed(&mut |s| s.char_('^'))?;
+        Some(Node::Empty)
     }
 
-    fn skip_endline(&mut self) -> R<()> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.p_endline())?;
-        let pos = a.step(self.look_ahead(|s| {
-            let mut b = Acc::new(&s.pos);
-            b.step(s.skip_chars(Self::space_or_tab_char))?;
-            b.ok(s.pos)
-        }))?;
-        self.st.first_nonspace = pos;
-        a.ok(())
+    fn p_for_loop(&mut self) -> Option<Node> {
+        let var = self.p_keyword_var("for")?;
+        self.inside_directive(Self::p_for_loop_rest, var)
     }
 
-    fn p_reflow_toggle(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.p_enclosed(|s| s.char_('~')))?;
-        self.st.breaking_spaces = !self.st.breaking_spaces;
-        a.ok(Node::Empty)
+    fn p_for_loop_rest(&mut self, var: Variable) -> Option<Node> {
+        let multiline = self.p_multiline()?;
+        let body = self.p_template()?;
+        let sep = self.p_sep_part(multiline)?;
+        self.p_keyword("endfor")?;
+        self.p_optional_endline(multiline)?;
+        Some(Node::iterate(var, body, sep))
     }
 
-    fn p_nested_opening(&mut self) -> R<Node> {
-        let (_, consumed, err) = self.p_enclosed(|s| s.char_('^'))?;
-        Ok((Node::Empty, consumed, err))
+    fn p_interpolate(&mut self) -> Option<Node> {
+        let pos = self.state.pos;
+        let (closer, var) = self.attempt(|s| {
+            let closer = s.p_open()?;
+            s.skip_spaces()?;
+            let var = s.p_var()?;
+            s.not_followed_by(|s| s.char_('('))?;
+            Some((closer, var))
+        })?;
+        let node = self.p_interpolated(var)?;
+        self.p_close(closer)?;
+        self.handle_nesting(false, pos, node)
     }
 
-    fn p_for_loop(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let var = a.step(self.p_keyword_var("for"))?;
-        let old = std::mem::replace(&mut self.st.inside_directive, true);
-        let node = self.p_for_loop_rest(var);
-        self.st.inside_directive = old;
-        let node = a.step(node)?;
-        a.ok(node)
-    }
-
-    fn p_for_loop_rest(&mut self, var: Variable) -> R<Node> {
-        let mut b = Acc::new(&self.pos);
-        let multiline = b.step(self.p_multiline())?;
-        let body = b.step(self.p_template())?;
-        let sep = b.step(self.p_sep_part(multiline))?;
-        b.step(self.p_keyword("endfor"))?;
-        b.step(self.p_optional_endline(multiline))?;
-        b.ok(Node::iterate(var, body, sep))
-    }
-
-    fn p_interpolate(&mut self) -> R<Node> {
-        let pos = self.pos;
-        let mut a = Acc::new(&self.pos);
-        let (closer, var) = a.step(self.attempt(|s| {
-            let mut b = Acc::new(&s.pos);
-            let closer = b.step(s.p_open())?;
-            b.step(s.skip_chars(Self::space_or_tab))?;
-            let var = b.step(s.p_var())?;
-            b.step(s.not_followed_by(|s| s.char_('('), |c| show_char(*c)))?;
-            b.ok((closer, var))
-        }))?;
+    fn p_interpolated(&mut self, var: Variable) -> Option<Node> {
+        let before = self.take_reply();
         let start = self.save();
-        let partial = self.p_interpolated_partial(&var);
-        let node = match partial {
-            Err(fail) if self.catchable(&fail) => {
-                self.restore(start);
-                let sep = self.option(None, |s| s.p_sep().map(|(node, c, e)| (Some(node), c, e)));
-                match sep {
-                    Ok((Some(sep), c, err)) => {
-                        let it = Node::interpolate(Variable {
-                            parts: vec!["it".to_owned()],
-                            pipes: Vec::new(),
-                        });
-                        a.step(Ok((Node::iterate(var, it, sep), c, err)))?
-                    }
-                    Ok((None, c, err)) => {
-                        a.step(Ok((Node::interpolate(var), c, fail.1.merge(err))))?
-                    }
-                    Err(err) => a.step(Err(err))?,
+        let mut node = self.p_applied_partial(&var);
+        if node.is_none() && self.catchable() {
+            self.state = start;
+            let failed = self.take_reply();
+            let sep = self.p_optional_sep();
+            node = match sep {
+                None => None,
+                Some(None) => {
+                    self.reply.err = failed.err.merge(self.take_err());
+                    Some(Node::interpolate(var))
                 }
-            }
-            other => a.step(other)?,
-        };
-        a.step(self.skip_chars(Self::space_or_tab))?;
-        a.step(self.p_close(closer))?;
-        let node = a.step(self.handle_nesting(false, &pos, node))?;
-        a.ok(node)
-    }
-
-    fn p_interpolated_partial(&mut self, var: &Variable) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.char_(':'))?;
-        let name = a.step(self.p_partial_name())?;
-        let node = a.step(self.p_partial(Some(var.clone()), &name))?;
-        a.ok(node)
-    }
-
-    fn handle_nesting(&mut self, eat_endline: bool, pos: &Pos, node: Node) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        let begin_line = self.st.first_nonspace == *pos;
-        let end_of_line = a.step(self.option(false, |s| {
-            s.look_ahead(Self::p_newline_or_eof)
-                .map(|(_, c, e)| (true, c, e))
-        }))?;
-        if eat_endline && begin_line {
-            a.step(self.option((), Self::skip_endline))?;
+                Some(Some(sep)) => {
+                    let it = Node::interpolate(Variable {
+                        parts: vec!["it".to_owned()],
+                        pipes: Vec::new(),
+                    });
+                    Some(Node::iterate(var, it, sep))
+                }
+            };
         }
-        let nested_col = self.st.nested_col;
-        let node = if begin_line && end_of_line {
-            match node {
-                Node::Nested(_) => node,
-                _ if pos.column() == 1 || Some(pos.column()) == nested_col => node,
-                _ => Node::Nested(Box::new(node)),
-            }
-        } else {
+        self.merge_after(before);
+        node
+    }
+
+    fn p_applied_partial(&mut self, var: &Variable) -> Option<Node> {
+        self.char_(':')?;
+        let name = self.p_partial_name()?;
+        self.p_partial(Some(var.clone()), &name)
+    }
+
+    fn handle_nesting(&mut self, eat_endline: bool, pos: Pos, node: Node) -> Option<Node> {
+        let begin_line = self.state.first_nonspace == pos;
+        let end_of_line = self.optional(&mut |s| s.look_ahead(&mut Self::p_newline_or_eof))?;
+        if eat_endline && begin_line {
+            self.p_multiline()?;
+        }
+        let nested_col = self.state.nested_col;
+        let keep = !begin_line
+            || !end_of_line
+            || matches!(node, Node::Nested(_))
+            || pos.column() == 1
+            || Some(pos.column()) == nested_col;
+        Some(if keep {
             node
-        };
-        a.ok(node)
-    }
-
-    fn p_bare_partial(&mut self) -> R<Node> {
-        let pos = self.pos;
-        let mut a = Acc::new(&self.pos);
-        let (closer, name) = a.step(self.attempt(|s| {
-            let mut b = Acc::new(&s.pos);
-            let closer = b.step(s.p_open())?;
-            b.step(s.skip_chars(Self::space_or_tab))?;
-            let name = b.step(s.p_partial_name())?;
-            b.ok((closer, name))
-        }))?;
-        let node = a.step(self.p_partial(None, &name))?;
-        a.step(self.skip_chars(Self::space_or_tab))?;
-        a.step(self.p_close(closer))?;
-        let node = a.step(self.handle_nesting(true, &pos, node))?;
-        a.ok(node)
-    }
-
-    fn p_partial_name(&mut self) -> R<String> {
-        self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let name = a.step(s.read_chars(
-                |s| {
-                    s.choice(&[
-                        |s| {
-                            let reply = s.satisfy(is_alphanumeric);
-                            Self::label(reply, "letter or digit")
-                        },
-                        |s| s.satisfy(|c| matches!(c, '_' | '-' | '.' | '/' | '\\')),
-                    ])
-                },
-                true,
-            ))?;
-            a.step(s.string("()"))?;
-            a.ok(name.into_iter().collect())
+        } else {
+            Node::Nested(Box::new(node))
         })
     }
 
-    fn p_partial(&mut self, var: Option<Variable>, name: &str) -> R<Node> {
-        let old_state = self.st.clone();
-        let mut a = Acc::new(&self.pos);
-        let sep = a.step(self.option(Node::Empty, Self::p_sep))?;
-        let path = partial_path(&self.st.template_path, name);
+    fn p_bare_partial(&mut self) -> Option<Node> {
+        let pos = self.state.pos;
+        let (closer, name) = self.attempt(|s| {
+            let closer = s.p_open()?;
+            s.skip_spaces()?;
+            Some((closer, s.p_partial_name()?))
+        })?;
+        let node = self.p_partial(None, &name)?;
+        self.p_close(closer)?;
+        self.handle_nesting(true, pos, node)
+    }
+
+    fn p_partial_name(&mut self) -> Option<String> {
+        self.attempt(|s| {
+            let start = s.state.idx;
+            s.many1(|s| {
+                s.choice(&[
+                    |s| s.satisfy("letter or digit", is_alphanumeric),
+                    |s| s.satisfy("", |c| matches!(c, '_' | '-' | '.' | '/' | '\\')),
+                ])
+            })?;
+            let name = s.text_since(start);
+            s.string("()")?;
+            Some(name)
+        })
+    }
+
+    fn p_partial(&mut self, var: Option<Variable>, name: &str) -> Option<Node> {
+        let old = self.state;
+        let sep = self.p_optional_sep()?.unwrap_or_default();
+        let path = partial_path(self.template_path, name);
         self.partial_loads += 1;
-        if self.st.partial_nesting > 0 && self.partial_loads > MAX_PARTIAL_LOADS {
-            return self.fatal_error(Fatal::TooDeep);
+        if self.state.partial_nesting > 0 && self.partial_loads > MAX_PARTIAL_LOADS {
+            return self.stop(Fatal::TooDeep);
         }
         let Some(text) = (self.load)(&path) else {
-            return self.fatal_error(Fatal::Load);
+            return self.stop(Fatal::Load);
         };
         let key = PartialKey {
             path,
             text,
-            nesting: self.st.partial_nesting,
+            nesting: self.state.partial_nesting,
             depth: self.depth,
             open_nests: self.open_nests,
-            breaking_spaces: self.st.breaking_spaces,
-            inside_directive: self.st.inside_directive,
+            breaking_spaces: self.state.breaking_spaces,
+            inside_directive: self.state.inside_directive,
         };
-        let body = if let Some((_, parsed)) = self.partials.iter().find(|(k, _)| k == &key) {
-            a.step(Ok(parsed.clone()))?
+        let known = self.partials.iter().find(|(k, _)| k == &key);
+        let body = if let Some((_, (body, consumed, err))) = known {
+            let (body, consumed, err) = (body.clone(), *consumed, err.clone());
+            self.add(consumed, err);
+            body
         } else {
-            a.step(self.p_partial_body(key))?
+            self.p_partial_body(key)?
         };
-        self.st = old_state;
-        let pipes = a.step(self.p_pipes(true))?;
+        self.state = State {
+            idx: self.state.idx,
+            pos: self.state.pos,
+            ..old
+        };
+        let pipes = self.p_pipes(true)?;
         let partial = Node::Partial(pipes, body);
-        a.ok(match var {
+        Some(match var {
             Some(var) => Node::iterate(var, partial, sep),
             None => partial,
         })
     }
 
     /// Parses a partial. A cache hit must not hide a nested load.
-    fn p_partial_body(&mut self, key: PartialKey) -> R<Arc<Node>> {
+    fn p_partial_body(&mut self, key: PartialKey) -> Option<Arc<Node>> {
         let loads = self.partial_loads;
-        let reply = if key.nesting > MAX_PARTIAL_NESTING {
-            self.ret(Node::Literal(literal("(loop)")))
+        let before = self.take_reply();
+        let node = if key.nesting > MAX_PARTIAL_NESTING {
+            Some(Node::Literal(literal("(loop)")))
         } else {
             let text = key.text.strip_suffix('\n').unwrap_or(&key.text);
-            let old_input = std::mem::replace(&mut self.input, text.chars().collect());
-            let old_idx = std::mem::replace(&mut self.idx, 0);
+            let input = std::mem::replace(&mut self.input, text.chars().collect());
             let name_idx = self.intern_name(&key.path);
-            let old_pos = std::mem::replace(&mut self.pos, Pos::initial(name_idx));
-            self.st.partial_nesting = key.nesting + 1;
-            self.st.nested_col = None;
-            let reply = self.template_then_eof();
-            if let Err(fail) = reply {
-                return Err(fail);
-            }
-            self.st.partial_nesting = key.nesting;
-            self.input = old_input;
-            self.idx = old_idx;
-            self.pos = old_pos;
-            reply
+            let old = self.state;
+            self.state = State {
+                idx: 0,
+                pos: Pos::initial(name_idx),
+                partial_nesting: key.nesting + 1,
+                nested_col: None,
+                ..old
+            };
+            self.take_reply();
+            let node = self.template_then_eof();
+            self.input = input;
+            self.state = old;
+            node
         };
-        let reply = reply.map(|(node, consumed, error)| (Arc::new(node), consumed, error));
+        let node = node.map(Arc::new);
         if self.partial_loads == loads
-            && let Ok(parsed) = &reply
+            && let Some(node) = &node
         {
-            if let Some(slot) = self.partials.iter_mut().find(|(k, _)| k == &key) {
-                slot.1 = parsed.clone();
-            } else {
-                self.partials.push((key, parsed.clone()));
-            }
+            let reply = (node.clone(), self.reply.consumed, self.reply.err.clone());
+            self.partials.push((key, reply));
         }
-        reply
+        self.merge_after(before);
+        node
     }
 
-    fn p_sep(&mut self) -> R<Node> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.char_('['))?;
-        let text = a.step(self.read_chars(|s| s.satisfy(|c| c != ']'), false))?;
-        a.step(self.char_(']'))?;
-        a.ok(Node::Literal(literal(text.into_iter().collect::<String>())))
+    fn p_optional_sep(&mut self) -> Option<Option<Node>> {
+        let mut sep = None;
+        self.optional(&mut |s| {
+            s.char_('[')?;
+            let start = s.state.idx;
+            s.many(|s| s.satisfy("", |c| c != ']'))?;
+            sep = Some(Node::Literal(literal(s.text_since(start))));
+            s.char_(']')
+        })?;
+        Some(sep)
     }
 
-    fn p_var(&mut self) -> R<Variable> {
-        let mut a = Acc::new(&self.pos);
-        let first =
-            a.step(self.choice(&[Self::p_ident_part, |s| s.attempt(|s| s.string("it"))]))?;
-        let mut parts = vec![first];
+    fn p_var(&mut self) -> Option<Variable> {
+        let mut start = self.state.idx;
+        self.choice(&[Self::p_ident_part, |s| s.attempt(|s| s.string("it"))])?;
+        let mut parts = vec![self.text_since(start)];
+        let before = self.take_reply();
         loop {
-            let start = self.save();
-            let mut part = Acc::new(&self.pos);
-            match part.step(self.char_('.')) {
-                Ok(_) => {
-                    let reply = self.p_ident_part();
-                    match part.step(reply) {
-                        Ok(name) => parts.push(name),
-                        Err((_, err)) => return Err((true, err)),
-                    }
-                }
-                Err((_, err)) => {
-                    self.restore(start);
-                    a.absorb(parts.len() > 1, err);
-                    break;
-                }
+            let state = self.save();
+            self.take_reply();
+            if self.char_('.').is_none() {
+                self.state = state;
+                self.reply.consumed = parts.len() > 1;
+                self.merge_after(before);
+                break;
             }
+            start = self.state.idx;
+            self.p_ident_part()?;
+            parts.push(self.text_since(start));
         }
-        let pipes = a.step(self.p_pipes(false))?;
-        a.ok(Variable { parts, pipes })
+        let pipes = self.p_pipes(false)?;
+        Some(Variable { parts, pipes })
     }
 
-    fn p_pipes(&mut self, merge_last: bool) -> R<Vec<Pipe>> {
+    fn p_pipes(&mut self, merge_last: bool) -> Option<Vec<Pipe>> {
+        let before = self.take_reply();
         let mut pipes = Vec::new();
-        let mut last: Option<PErr> = None;
+        let mut last = None;
         loop {
             let start = self.save();
-            match self.p_pipe() {
-                Ok((pipe, true, err)) => {
-                    pipes.push(pipe);
-                    last = Some(err);
-                }
-                Ok((_, false, err)) => {
-                    let consumed = !pipes.is_empty();
-                    return Ok((pipes, consumed, err));
-                }
-                Err(fail) if self.catchable(&fail) => {
-                    let pos = start.pos;
-                    self.restore(start);
-                    let err = match last {
-                        Some(last) if merge_last => {
-                            last.merge_bind(fail.1.merge(PErr::unknown(pos)))
-                        }
-                        _ => fail.1,
-                    };
-                    let consumed = !pipes.is_empty();
-                    return Ok((pipes, consumed, err));
-                }
-                Err((consumed, err)) => return Err((consumed || !pipes.is_empty(), err)),
+            self.take_reply();
+            if let Some(pipe) = self.p_pipe() {
+                pipes.push(pipe);
+                last = merge_last.then(|| self.take_err());
+                continue;
             }
+            let done = self.end_repeat(start, last);
+            self.reply.consumed |= !pipes.is_empty();
+            self.merge_after(before);
+            return done.then_some(pipes);
         }
     }
 
-    fn p_ident_part(&mut self) -> R<String> {
+    fn p_ident_part(&mut self) -> Option<()> {
         self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            let first = a.step(s.letter())?;
-            let rest = a.step(s.read_chars(
-                |s| s.satisfy(|c| is_alphanumeric(c) || c == '_' || c == '-'),
-                false,
-            ))?;
-            let part: String = std::iter::once(first).chain(rest).collect();
-            a.step(s.guard(!RESERVED.contains(&part.as_str())))?;
-            a.ok(part)
+            let start = s.state.idx;
+            s.letter()?;
+            s.many(|s| s.satisfy("", |c| is_alphanumeric(c) || c == '_' || c == '-'))?;
+            let part = s.text_since(start);
+            s.guard(!RESERVED.contains(&part.as_str()))
         })
     }
 
-    fn p_pipe(&mut self) -> R<Pipe> {
-        let mut a = Acc::new(&self.pos);
-        a.step(self.char_('/'))?;
-        let name: String = a
-            .step(self.read_chars(Self::letter, true))?
-            .into_iter()
-            .collect();
-        a.step(self.not_followed_by(Self::letter, |c| show_char(*c)))?;
-        let pipe = weavon_ast::match_name! { name.as_str(),
+    fn p_pipe(&mut self) -> Option<Pipe> {
+        self.char_('/')?;
+        let start = self.state.idx;
+        self.many1(Self::letter)?;
+        let name = self.text_since(start);
+        self.not_followed_by(Self::letter)?;
+        Some(weavon_ast::match_name! { name.as_str(),
             "uppercase" => Pipe::Uppercase,
             "lowercase" => Pipe::Lowercase,
             "pairs" => Pipe::Pairs,
@@ -877,68 +767,65 @@ impl Parser<'_> {
                     "right" => Align::Right,
                     _ => Align::Center,
                 };
-                let width = a.step(self.p_block_width())?;
-                a.step(self.skip_chars(Self::p_space))?;
-                let left = a.step(self.p_border())?;
-                let right = a.step(self.p_border())?;
+                let width = self.p_block_width()?;
+                self.many(Self::p_space)?;
+                let left = self.p_border()?;
+                let right = self.p_border()?;
                 Pipe::Block(align, width, left, right)
             },
             _ => {
-                a.step(self.fail::<()>(format!("Unknown pipe {name}")))?;
-                Pipe::Chomp
+                self.fail(Msg::Message(format!("Unknown pipe {name}")), "");
+                return None;
             }
-        };
-        a.ok(pipe)
+        })
     }
 
-    fn p_space(&mut self) -> R<char> {
-        let reply = self.satisfy(is_space);
-        Self::label(reply, "space")
+    fn p_space(&mut self) -> Option<()> {
+        self.satisfy("space", is_space)
     }
 
-    fn p_block_width(&mut self) -> R<usize> {
-        let reply = self.attempt(|s| {
-            let mut a = Acc::new(&s.pos);
-            a.step(s.read_chars(Self::p_space, true))?;
-            let digits = a.step(s.read_chars(
-                |s| {
-                    let reply = s.satisfy(|c| c.is_ascii_digit());
-                    Self::label(reply, "digit")
-                },
-                true,
-            ))?;
-            let value = digits.iter().fold(0i64, |acc, d| {
-                acc.wrapping_mul(10)
-                    .wrapping_add(i64::from(d.to_digit(10).unwrap_or(0)))
+    fn p_block_width(&mut self) -> Option<usize> {
+        let before = self.take_reply();
+        let width = self.attempt(|s| {
+            s.many1(Self::p_space)?;
+            let start = s.state.idx;
+            s.many1(|s| s.satisfy("digit", |c| c.is_ascii_digit()))?;
+            let value = s.since(start).iter().fold(0i64, |value, digit| {
+                value
+                    .wrapping_mul(10)
+                    .wrapping_add(i64::from(digit.to_digit(10).unwrap_or(0)))
             });
-            let width = usize::try_from(value).unwrap_or(0).min(MAX_BLOCK_WIDTH);
-            a.ok(width)
+            Some(usize::try_from(value).unwrap_or(0).min(MAX_BLOCK_WIDTH))
         });
-        Self::label(reply, "integer parameter for pipe")
+        if width.is_none() {
+            self.reply.err = self.take_err().set_expect("integer parameter for pipe");
+        }
+        self.merge_after(before);
+        width
     }
 
     /// One optional border of a block pipe, with the spaces after it.
-    fn p_border(&mut self) -> R<String> {
-        self.option(String::new(), |s| {
-            let mut b = Acc::new(&s.pos);
-            b.step(s.char_('"'))?;
-            let chars = b.step(s.read_chars(
-                |s| {
-                    s.choice(&[
-                        |s| s.satisfy(|c| c != '"' && c != '\\'),
-                        |s| {
-                            let mut c = Acc::new(&s.pos);
-                            c.step(s.char_('\\'))?;
-                            let ch = c.step(s.satisfy(|_| true))?;
-                            c.ok(ch)
-                        },
-                    ])
-                },
-                false,
-            ))?;
-            b.step(s.char_('"'))?;
-            b.step(s.skip_chars(Self::p_space))?;
-            b.ok(chars.into_iter().collect::<String>())
-        })
+    fn p_border(&mut self) -> Option<String> {
+        let mut border = String::new();
+        self.optional(&mut |s| {
+            s.char_('"')?;
+            let start = s.state.idx;
+            s.many(|s| {
+                s.choice(&[
+                    |s| s.satisfy("", |c| c != '"' && c != '\\'),
+                    |s| {
+                        s.char_('\\')?;
+                        s.satisfy("", |_| true)
+                    },
+                ])
+            })?;
+            let mut chars = s.since(start).iter();
+            while let Some(&c) = chars.next() {
+                border.extend(if c == '\\' { chars.next() } else { Some(&c) });
+            }
+            s.char_('"')?;
+            s.many(Self::p_space)
+        })?;
+        Some(border)
     }
 }

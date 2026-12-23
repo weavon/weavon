@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use weavon_ast::slicing::CellExt as _;
-use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::escapes::Escapes;
 use weavon_ast::{
     Alignment, Attr, Block, Inline, ListAttributes, ListNumberStyle, Pandoc, QuoteType,
     SortCold as _, Table,
@@ -12,16 +12,15 @@ use weavon_core::{Context, FormatId, LogMessage, WriterOptions};
 use weavon_layout::literal;
 use weavon_templates::Val;
 
-use super::{append_output, charge_output, check_output, join_two, push_joined};
+use super::{Budget, fill, fill_into, filled_len, output_limit_error};
 
 mod images;
 mod styles;
 
-use styles::{character_style, paragraph_style};
+use styles::{character_style, object_style, paragraph_style};
 
 const NORMAL: &str = "$ID/NormalCharacterStyle";
 const BASE: &str = "$ID/NormalParagraphStyle";
-const PARAGRAPH_BREAK: &str = "\n<Br />\n";
 const STYLE_NAMES: [&str; 9] = [
     "Bold",
     "Code",
@@ -63,83 +62,56 @@ pub(super) fn write(
     let mut state = Renderer {
         context,
         options,
+        out: String::new(),
+        over_limit: false,
         paragraphs: Vec::new(),
         characters: Vec::new(),
         links: Vec::new(),
-        link_budget: limits.max_input_size,
+        link_budget: Budget::new(limits.max_input_size),
         objects: Vec::new(),
     };
-    let body = state.blocks(&sections, "")?;
+    state.blocks(&sections, "");
+    let body = std::mem::take(&mut state.out);
+    let body = state.checked(body)?;
     let Some(template) = options.template.as_ref() else {
         return Ok(body);
     };
-    let limit = limits.max_input_size;
-    let mut par_list: Vec<&str> = state.paragraphs.iter().map(String::as_str).collect();
-    par_list.sort_cold();
-    par_list.dedup();
-    let mut paragraph_styles = String::new();
-    let mut first = true;
-    for style in par_list {
-        push_joined(
-            &mut paragraph_styles,
-            &mut first,
-            &paragraph_style(style),
-            "\n",
-            limit,
-            false,
-        )?;
-    }
-    let mut char_list: Vec<&str> = state.characters.iter().map(String::as_str).collect();
-    char_list.sort_cold();
-    char_list.dedup();
-    let mut character_styles = String::new();
-    let mut first = true;
-    for style in char_list {
-        push_joined(
-            &mut character_styles,
-            &mut first,
-            &character_style(style),
-            "\n",
-            limit,
-            false,
-        )?;
-    }
-    let hyperlinks = state.hyperlinks()?;
-    let mut obj_list: Vec<&str> = state.objects.iter().map(String::as_str).collect();
-    obj_list.sort_cold();
-    obj_list.dedup();
-    let mut objects = String::new();
-    let mut first = true;
-    for style in obj_list {
-        let name = xml(style);
-        let entry = weavon_data::concat5(
-            "<ObjectStyle Self=\"ObjectStyle/",
-            &name,
-            "\" Name=\"",
-            &name,
-            "\">\n  <Properties>\n    <BasedOn type=\"string\">$ID/None</BasedOn>\n  </Properties>\n</ObjectStyle>",
-        );
-        push_joined(&mut objects, &mut first, &entry, "\n", limit, false)?;
-    }
+    let paragraphs = std::mem::take(&mut state.paragraphs);
+    let characters = std::mem::take(&mut state.characters);
+    let objects = std::mem::take(&mut state.objects);
+    let fields = [
+        (
+            "parStyles",
+            Val::text(state.declare(&paragraphs, paragraph_style)),
+        ),
+        (
+            "charStyles",
+            Val::text(state.declare(&characters, character_style)),
+        ),
+        ("hyperlinks", Val::text(state.hyperlinks())),
+        (
+            "objectStyles",
+            Val::text(state.declare(&objects, object_style)),
+        ),
+    ];
+    state.checked(String::new())?;
     let state = RefCell::new(state);
     let mut scope = meta_to_context(
         &doc.meta,
         &options.variables,
         depth,
-        &mut |blocks| (state.write_ref().blocks(blocks, "").map(literal)).map_err(Into::into),
+        &mut |blocks| {
+            let mut state = state.write_ref();
+            let text = state.separate(|state| state.blocks(blocks, ""));
+            state.checked(text).map(literal).map_err(Into::into)
+        },
         &mut |inlines| {
-            (state.write_ref().inline_fragment(inlines).map(literal)).map_err(Into::into)
+            let mut state = state.write_ref();
+            let text = state.inline_fragment(inlines);
+            state.checked(text).map(literal).map_err(Into::into)
         },
     )?;
-    super::set_template_defaults(
-        &mut scope,
-        [
-            ("parStyles", Val::text(paragraph_styles)),
-            ("charStyles", Val::text(character_styles)),
-            ("hyperlinks", Val::text(hyperlinks)),
-            ("objectStyles", Val::text(objects)),
-        ],
-    );
+    super::set_template_defaults(&mut scope, fields);
     scope.insert("body", Val::Simple(literal(body)));
     let state = state.into_inner();
     (state
@@ -157,56 +129,36 @@ fn heading_style(level: i64, attr: &Attr) -> String {
     weavon_data::wrap_i64("Header", level, suffix)
 }
 
-fn xml(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
-            _ => out.push(ch),
-        }
-    }
-    out
-}
+/// XML 1.0 does not permit the characters with no form here, so the text loses them.
+static XML: Escapes = Escapes::new(concat!(
+    "&&amp;\n<&lt;\n>&gt;\n\"&quot;",
+    "\n\u{0}\n\u{1}\n\u{2}\n\u{3}\n\u{4}\n\u{5}\n\u{6}\n\u{7}\n\u{8}\n\u{b}\n\u{c}",
+    "\n\u{e}\n\u{f}\n\u{10}\n\u{11}\n\u{12}\n\u{13}\n\u{14}\n\u{15}\n\u{16}\n\u{17}\n\u{18}",
+    "\n\u{19}\n\u{1a}\n\u{1b}\n\u{1c}\n\u{1d}\n\u{1e}\n\u{1f}\n\u{fffe}\n\u{ffff}",
+));
 
-fn indent(text: &str, level: usize, limit: u64) -> Result<String> {
-    let lines = text.bytes().filter(|&b| b == b'\n').count() + 1;
-    check_output(
-        text.len().saturating_add(lines.saturating_mul(level * 2)),
-        limit,
-    )?;
-    let prefix = "  ".repeat(level);
-    let mut output = String::new();
-    for (index, line) in text.split('\n').enumerate() {
-        if index != 0 {
-            output.push('\n');
-        }
-        output.push_str(&prefix);
-        output.push_str(line);
-    }
-    Ok(output)
+fn xml(text: &str) -> String {
+    XML.apply(text)
 }
 
 fn combine(prefix: &str, style: &str) -> String {
-    if prefix.is_empty() {
-        style.into()
-    } else if style.is_empty() {
-        prefix.into()
+    let separator = if prefix.is_empty() || style.is_empty() {
+        ""
     } else {
-        weavon_data::concat3(prefix, " > ", style)
-    }
+        " > "
+    };
+    weavon_data::concat3(prefix, separator, style)
 }
 
 struct Renderer<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
+    out: String,
+    over_limit: bool,
     paragraphs: Vec<String>,
     characters: Vec<String>,
     links: Vec<String>,
-    link_budget: u64,
+    link_budget: Budget,
     objects: Vec<String>,
 }
 
@@ -215,40 +167,111 @@ impl Renderer<'_> {
         self.context.limits.max_input_size
     }
 
-    fn blocks(&mut self, blocks: &[Block], prefix: &str) -> Result<String> {
-        let limit = self.limit();
-        let mut out = String::new();
-        for block in blocks {
-            let part = self.block(block, prefix)?;
-            append_paragraph(&mut out, &part, limit)?;
+    fn checked(&self, text: String) -> Result<String> {
+        if self.over_limit {
+            return Err(output_limit_error().into());
         }
-        Ok(out)
+        Ok(text)
     }
 
-    fn block(&mut self, block: &Block, prefix: &str) -> Result<String> {
-        match block {
-            Block::Plain(items) => self.paragraph(prefix, "", items, "", None),
-            Block::Para(items) => {
-                self.paragraph(&combine(prefix, "Paragraph"), "", items, "", None)
+    fn fits(&mut self, bytes: usize) -> bool {
+        self.over_limit |= bytes as u64 > self.limit();
+        !self.over_limit
+    }
+
+    fn append(&mut self, output: &mut String, parts: &[&str]) {
+        let bytes = parts
+            .iter()
+            .fold(output.len(), |bytes, part| bytes.saturating_add(part.len()));
+        if self.fits(bytes) {
+            weavon_data::push_slices(output, parts);
+        }
+    }
+
+    fn append_filled(&mut self, output: &mut String, pattern: &str, args: &[&str]) {
+        if self.fits(output.len().saturating_add(filled_len(pattern, args))) {
+            fill_into(output, pattern, args);
+        }
+    }
+
+    fn emit(&mut self, pattern: &str, args: &[&str]) {
+        if filled_len(pattern, args) == 0 {
+            return;
+        }
+        let mut out = std::mem::take(&mut self.out);
+        if !out.is_empty() {
+            self.append(&mut out, &["\n<Br />\n"]);
+        }
+        self.append_filled(&mut out, pattern, args);
+        self.out = out;
+    }
+
+    fn separate(&mut self, write: impl FnOnce(&mut Self)) -> String {
+        let out = std::mem::take(&mut self.out);
+        write(self);
+        std::mem::replace(&mut self.out, out)
+    }
+
+    fn declare(&mut self, names: &[String], declaration: fn(&str) -> String) -> String {
+        let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+        names.sort_cold();
+        names.dedup();
+        let mut output = String::new();
+        for name in names {
+            if self.over_limit {
+                break;
             }
+            if !output.is_empty() {
+                self.append(&mut output, &["\n"]);
+            }
+            self.append(&mut output, &[&declaration(name)]);
+        }
+        output
+    }
+
+    fn indent(&mut self, text: &str, level: usize) -> String {
+        let lines = text.bytes().filter(|&b| b == b'\n').count() + 1;
+        let mut output = String::new();
+        if self.fits(text.len().saturating_add(lines.saturating_mul(level * 2))) {
+            let prefix = "  ".repeat(level);
+            for (index, line) in text.split('\n').enumerate() {
+                if index != 0 {
+                    output.push('\n');
+                }
+                output.push_str(&prefix);
+                output.push_str(line);
+            }
+        }
+        output
+    }
+
+    fn blocks(&mut self, blocks: &[Block], prefix: &str) {
+        for block in blocks {
+            if self.over_limit {
+                return;
+            }
+            self.block(block, prefix);
+        }
+    }
+
+    fn block(&mut self, block: &Block, prefix: &str) {
+        if self.over_limit {
+            return;
+        }
+        match block {
+            Block::Plain(items) => self.styled(prefix, "", items),
+            Block::Para(items) => self.styled(prefix, "Paragraph", items),
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
-                self.paragraph(
-                    &combine(prefix, &heading_style(*level, attr)),
-                    &attr.id,
-                    items,
-                    "",
-                    None,
-                )
+                self.heading(prefix, *level, attr, items);
             }
             Block::CodeBlock(b) => {
-                let (_, code) = &**b;
-                let payload = if code.ends_with('\n') {
-                    weavon_data::concat2(code, "    ")
-                } else {
-                    code.to_string()
-                };
-                self.paragraph(&combine(prefix, "CodeBlock"), "", &[], &payload, None)
+                if !self.fits(b.1.len()) {
+                    return;
+                }
+                let end = if b.1.ends_with('\n') { "    " } else { "" };
+                let code = weavon_data::concat2(&b.1, end);
+                self.paragraph(&combine(prefix, "CodeBlock"), "", &[], &code, None);
             }
             Block::LineBlock(lines) => {
                 let mut items = Vec::new();
@@ -258,96 +281,60 @@ impl Renderer<'_> {
                     }
                     items.extend_from_slice(line);
                 }
-                self.paragraph(&combine(prefix, "Paragraph"), "", &items, "", None)
+                self.styled(prefix, "Paragraph", &items);
             }
             Block::BlockQuote(blocks) => self.blocks(blocks, &combine(prefix, "Blockquote")),
-            Block::Div(b) if b.0.classes.first().is_some_and(|class| class == "section") => {
-                let (attr, blocks) = &**b;
-                if let Some((Block::Header(b), rest)) = blocks.split_first() {
-                    let (level, _, items) = &**b;
-                    let heading = self.paragraph(
-                        &combine(prefix, &heading_style(*level, attr)),
-                        &attr.id,
-                        items,
-                        "",
-                        None,
-                    )?;
-                    let rest = self.blocks(rest, prefix)?;
-                    return (join_two(&heading, &rest, PARAGRAPH_BREAK, self.limit(), true))
-                        .map_err(Into::into);
-                }
-                self.blocks(blocks, prefix)
-            }
             Block::Div(b) => {
-                let (_, blocks) = &**b;
-                self.blocks(blocks, prefix)
+                let (attr, blocks) = &**b;
+                let mut blocks = blocks.as_slice();
+                if attr.classes.first().is_some_and(|class| class == "section")
+                    && let Some((Block::Header(b), rest)) = blocks.split_first()
+                {
+                    self.heading(prefix, b.0, attr, &b.2);
+                    blocks = rest;
+                }
+                self.blocks(blocks, prefix);
             }
-            Block::BulletList(items) => self.list(prefix, None, items),
+            Block::BulletList(items) => self.list(&combine(prefix, "BulList"), None, items),
             Block::OrderedList(b) => {
-                let (attr, items) = &**b;
-                self.list(prefix, Some(attr), items)
+                self.list(&combine(prefix, "NumList"), Some(&b.0), &b.1);
             }
             Block::DefinitionList(items) => {
-                let limit = self.limit();
-                let mut out = String::new();
+                let definition = combine(prefix, "DefListDef");
                 for (term, defs) in items {
-                    let title =
-                        self.paragraph(&combine(prefix, "DefListTerm"), "", term, "", None)?;
-                    let mut defs_out = String::new();
-                    for def in defs {
-                        let part = self.blocks(def, &combine(prefix, "DefListDef"))?;
-                        append_paragraph(&mut defs_out, &part, limit)?;
+                    if self.over_limit {
+                        return;
                     }
-                    let entry = join_two(&title, &defs_out, PARAGRAPH_BREAK, limit, true)?;
-                    append_paragraph(&mut out, &entry, limit)?;
+                    self.styled(prefix, "DefListTerm", term);
+                    for def in defs {
+                        self.blocks(def, &definition);
+                    }
                 }
-                Ok(out)
             }
             Block::Figure(b) => {
                 let (_, caption, blocks) = &**b;
-                let body = self.blocks_as(blocks, &combine(prefix, "Figure"))?;
-                let caption = self.blocks_as(&caption.long, &combine(prefix, "Caption"))?;
-                (join_two(&body, &caption, PARAGRAPH_BREAK, self.limit(), true)).map_err(Into::into)
+                self.blocks_as(blocks, &combine(prefix, "Figure"));
+                self.blocks_as(&caption.long, &combine(prefix, "Caption"));
             }
             Block::Table(table) => self.table(table, prefix),
-            Block::RawBlock(b) if b.0 == FormatId::Icml => {
-                let (_, raw) = &**b;
-                check_output(raw.len(), self.limit())?;
-                Ok(raw.to_string())
-            }
-            Block::RawBlock(..) | Block::HorizontalRule => Ok(String::new()),
+            Block::RawBlock(b) if b.0 == FormatId::Icml => self.emit("{}", &[&b.1]),
+            Block::RawBlock(..) | Block::HorizontalRule => {}
         }
     }
 
-    fn blocks_as(&mut self, blocks: &[Block], style: &str) -> Result<String> {
-        let limit = self.limit();
-        let mut out = String::new();
+    fn blocks_as(&mut self, blocks: &[Block], style: &str) {
         for block in blocks {
-            let part = match block {
-                Block::Plain(items) | Block::Para(items) => {
-                    self.paragraph(style, "", items, "", None)?
-                }
-                _ => self.block(block, style)?,
-            };
-            append_paragraph(&mut out, &part, limit)?;
+            if self.over_limit {
+                return;
+            }
+            match block {
+                Block::Plain(items) | Block::Para(items) => self.styled(style, "", items),
+                _ => self.block(block, style),
+            }
         }
-        Ok(out)
     }
 
-    fn list(
-        &mut self,
-        prefix: &str,
-        attrs: Option<&ListAttributes>,
-        items: &[Vec<Block>],
-    ) -> Result<String> {
-        let base = combine(
-            prefix,
-            if attrs.is_some() {
-                "NumList"
-            } else {
-                "BulList"
-            },
-        );
+    fn list(&mut self, base: &str, attrs: Option<&ListAttributes>, items: &[Vec<Block>]) {
         let start = attrs.map_or(1, |attr| attr.start);
         let number_style = match attrs.map(|attr| attr.style) {
             Some(ListNumberStyle::LowerRoman) => "lowerRoman",
@@ -356,43 +343,46 @@ impl Renderer<'_> {
             Some(ListNumberStyle::UpperAlpha) => "upperAlpha",
             _ => "",
         };
-        let limit = self.limit();
-        let mut out = String::new();
+        let sub = combine(base, "subParagraph");
         for (index, blocks) in items.iter().enumerate() {
-            let mut label = if index == 0 {
-                combine(&base, "first")
-            } else {
-                base.clone()
-            };
+            if self.over_limit {
+                return;
+            }
+            let mut label = combine(base, if index == 0 { "first" } else { "" });
             if start != 1 {
                 label = combine(&label, &weavon_data::prefix_i64("beginsWith-", start));
             }
             label = combine(&label, number_style);
-            let mut rendered = String::new();
             let mut first = true;
             for block in blocks {
-                let text = match block {
+                if self.over_limit {
+                    return;
+                }
+                match block {
                     Block::Plain(items) | Block::Para(items) if first => {
-                        let style = if matches!(block, Block::Para(_)) {
-                            combine(&label, "Paragraph")
-                        } else {
-                            label.clone()
-                        };
-                        let text =
-                            self.paragraph(&style, "", items, "", (index == 0).then_some(start))?;
                         first = false;
-                        text
+                        let name = if matches!(block, Block::Para(_)) {
+                            "Paragraph"
+                        } else {
+                            ""
+                        };
+                        let start = (index == 0).then_some(start);
+                        self.paragraph(&combine(&label, name), "", items, "", start);
                     }
-                    Block::Plain(_) | Block::Para(_) => {
-                        self.block(block, &combine(&base, "subParagraph"))?
-                    }
-                    _ => self.block(block, &base)?,
-                };
-                append_paragraph(&mut rendered, &text, limit)?;
+                    Block::Plain(_) | Block::Para(_) => self.block(block, &sub),
+                    _ => self.block(block, base),
+                }
             }
-            append_paragraph(&mut out, &rendered, limit)?;
         }
-        Ok(out)
+    }
+
+    fn heading(&mut self, prefix: &str, level: i64, attr: &Attr, items: &[Inline]) {
+        let style = combine(prefix, &heading_style(level, attr));
+        self.paragraph(&style, &attr.id, items, "", None);
+    }
+
+    fn styled(&mut self, prefix: &str, name: &str, items: &[Inline]) {
+        self.paragraph(&combine(prefix, name), "", items, "", None);
     }
 
     fn paragraph(
@@ -402,112 +392,105 @@ impl Renderer<'_> {
         items: &[Inline],
         literal_text: &str,
         start: Option<i64>,
-    ) -> Result<String> {
-        let limit = self.limit();
-        check_output(style.len().saturating_add(id.len()), limit)?;
+    ) {
+        if self.over_limit || !self.fits(style.len().saturating_add(id.len())) {
+            return;
+        }
         if !self.paragraphs.iter().any(|p| p == style) {
             self.paragraphs.push(style.into());
         }
-        let mut runs = Runs::new(limit);
+        let mut runs = Runs::new(self.limit(), id);
         if (style.contains("subParagraph")
             || style.contains("Footnote") && style.ends_with("Paragraph"))
             && !items.is_empty()
         {
-            runs.push(Run::Text(Style::default(), "\t".into()))?;
+            runs.push(Run::Text(Style::default(), "\t".into()));
         }
-        if !literal_text.is_empty() {
-            check_output(literal_text.len(), limit)?;
-            runs.push(Run::Text(Style::default(), xml(literal_text)))?;
+        if !literal_text.is_empty() && self.fits(literal_text.len()) {
+            runs.push(Run::Text(Style::default(), xml(literal_text)));
         }
-        self.collect(items, Style::default(), &mut runs, id)?;
-        let style = xml(style);
-        let mut attrs = if style.is_empty() {
-            String::from("AppliedParagraphStyle=\"\"")
-        } else {
-            weavon_data::concat3("AppliedParagraphStyle=\"ParagraphStyle/", &style, "\"")
-        };
-        if let Some(start) = start {
-            attrs.push_str(" NumberingContinue=\"false\"");
-            if start != 1 {
-                attrs = weavon_data::concat4(
-                    "NumberingStartAt=\"",
-                    &weavon_data::i64_str(start),
-                    "\" ",
-                    &attrs,
-                );
-            }
+        self.collect(items, Style::default(), &mut runs);
+        let body = self.runs(runs);
+        if self.over_limit {
+            return;
         }
-        let body = self.runs(runs, id)?;
-        let output = if body.is_empty() {
-            weavon_data::concat3("<ParagraphStyleRange ", &attrs, ">\n</ParagraphStyleRange>")
-        } else {
-            weavon_data::concat5(
-                "<ParagraphStyleRange ",
-                &attrs,
-                ">\n",
+        let number = start
+            .filter(|&start| start != 1)
+            .map_or_else(String::new, |start| {
+                weavon_data::wrap_i64("NumberingStartAt=\"", start, "\" ")
+            });
+        self.emit(
+            "<ParagraphStyleRange {}AppliedParagraphStyle=\"{}{}\"{}>\n{}{}</ParagraphStyleRange>",
+            &[
+                &number,
+                if style.is_empty() {
+                    ""
+                } else {
+                    "ParagraphStyle/"
+                },
+                &xml(style),
+                if start.is_some() {
+                    " NumberingContinue=\"false\""
+                } else {
+                    ""
+                },
                 &body,
-                "\n</ParagraphStyleRange>",
-            )
-        };
-        check_output(output.len(), limit)?;
-        Ok(output)
+                if body.is_empty() { "" } else { "\n" },
+            ],
+        );
     }
 
-    fn collect(
-        &mut self,
-        items: &[Inline],
-        style: Style,
-        runs: &mut Runs,
-        anchor: &str,
-    ) -> Result<()> {
+    fn collect(&mut self, items: &[Inline], style: Style, runs: &mut Runs) {
         for item in items {
-            match item {
+            if self.over_limit || runs.budget.over_limit {
+                return;
+            }
+            let (items, style) = match item {
                 Inline::Str(text) => {
-                    check_output(text.len(), runs.remaining)?;
-                    runs.text(style, &xml(text))?;
+                    if runs.budget.fits(text.len()) {
+                        runs.text(style, &xml(text));
+                    }
+                    continue;
                 }
-                Inline::Space | Inline::SoftBreak => runs.text(style, " ")?,
-                Inline::LineBreak => runs.push(Run::Text(style, "&#x2028;".into()))?,
-                Inline::Strong(items) => self.collect(items, style.with(0), runs, anchor)?,
-                Inline::Emph(items) => self.collect(items, style.with(2), runs, anchor)?,
-                Inline::SmallCaps(items) => self.collect(items, style.with(4), runs, anchor)?,
-                Inline::Strikeout(items) => self.collect(items, style.with(5), runs, anchor)?,
-                Inline::Subscript(items) => self.collect(items, style.with(6), runs, anchor)?,
-                Inline::Superscript(items) => self.collect(items, style.with(7), runs, anchor)?,
-                Inline::Underline(items) => self.collect(items, style.with(8), runs, anchor)?,
+                Inline::Space | Inline::SoftBreak => {
+                    runs.text(style, " ");
+                    continue;
+                }
+                Inline::LineBreak => {
+                    runs.push(Run::Text(style, "&#x2028;".into()));
+                    continue;
+                }
                 Inline::Code(b) => {
-                    let (_, text) = &**b;
-                    check_output(text.len(), runs.remaining)?;
-                    runs.text(style.with(1), &xml(text))?;
+                    if runs.budget.fits(b.1.len()) {
+                        runs.text(style.with(1), &xml(&b.1));
+                    }
+                    continue;
                 }
-                Inline::Cite(b) => {
-                    let (_, items) = &**b;
-                    self.collect(items, style, runs, anchor)?
-                }
+                Inline::Strong(items) => (items, style.with(0)),
+                Inline::Emph(items) => (items, style.with(2)),
+                Inline::SmallCaps(items) => (items, style.with(4)),
+                Inline::Strikeout(items) => (items, style.with(5)),
+                Inline::Subscript(items) => (items, style.with(6)),
+                Inline::Superscript(items) => (items, style.with(7)),
+                Inline::Underline(items) => (items, style.with(8)),
+                Inline::Cite(b) => (&b.1, style),
+                Inline::Span(b) if b.0.id.is_empty() => (&b.1, style),
                 Inline::Span(b) => {
                     let (attr, items) = &**b;
-                    if !attr.id.is_empty() {
-                        check_output(attr.id.len(), runs.remaining)?;
-                        runs.push(Run::Destination(attr.id.to_string()))?;
-                        if let Some(image) = span_image(items)
-                            && items.iter().all(|item| {
-                                matches!(
-                                    item,
-                                    Inline::Image(..) | Inline::Space | Inline::SoftBreak
-                                )
-                            })
-                        {
-                            runs.push(Run::Text(style, " ".into()))?;
-                            self.collect(std::slice::from_ref(image), style, runs, anchor)?;
-                            runs.push(Run::Destination(attr.id.to_string()))?;
-                            runs.push(Run::Text(style, " ".into()))?;
-                        } else {
-                            self.collect(items, style, runs, anchor)?;
-                        }
-                        runs.push(Run::Boundary)?;
-                    } else {
-                        self.collect(items, style, runs, anchor)?;
+                    if !runs.budget.fits(attr.id.len()) {
+                        return;
                     }
+                    runs.push(Run::Destination(attr.id.to_string()));
+                    if let Some(image) = span_image(items) {
+                        runs.push(Run::Text(style, " ".into()));
+                        self.collect(std::slice::from_ref(image), style, runs);
+                        runs.push(Run::Destination(attr.id.to_string()));
+                        runs.push(Run::Text(style, " ".into()));
+                    } else {
+                        self.collect(items, style, runs);
+                    }
+                    runs.push(Run::Boundary);
+                    continue;
                 }
                 Inline::Quoted(kind, items) => {
                     let (left, right) = if *kind == QuoteType::SingleQuote {
@@ -515,33 +498,50 @@ impl Renderer<'_> {
                     } else {
                         ("“", "”")
                     };
-                    runs.push(Run::Boundary)?;
-                    runs.text(style, left)?;
-                    self.collect(items, style, runs, anchor)?;
-                    runs.text(style, right)?;
-                    runs.push(Run::Boundary)?;
+                    runs.push(Run::Boundary);
+                    runs.text(style, left);
+                    self.collect(items, style, runs);
+                    runs.text(style, right);
+                    runs.push(Run::Boundary);
+                    continue;
                 }
-                Inline::Math(kind, tex) => self.collect_math(*kind, tex, style, runs, anchor)?,
+                Inline::Math(kind, tex) => {
+                    self.collect_math(*kind, tex, style, runs);
+                    continue;
+                }
                 Inline::Link(b) => {
-                    let (_, label, target) = &**b;
-                    self.collect_link(label, target, style, runs, anchor)?
+                    self.collect_link(&b.1, &b.2, style, runs);
+                    continue;
                 }
-                Inline::Note(blocks) => self.collect_note(blocks, runs)?,
+                Inline::Note(blocks) => {
+                    let note = self.separate(|state| state.blocks(blocks, "Footnote"));
+                    if self.over_limit {
+                        return;
+                    }
+                    let note = self.indent(&note, 3);
+                    runs.push(Run::Markup(fill("  <CharacterStyleRange AppliedCharacterStyle=\"{}\" Position=\"Superscript\">\n    <Footnote>\n      <ParagraphStyleRange>\n        <CharacterStyleRange>\n          <Content><?ACE 4?></Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n{}\n    </Footnote>\n  </CharacterStyleRange>", &[NORMAL, &note])));
+                    continue;
+                }
                 Inline::Image(b) => {
                     let (attr, _, target) = &**b;
-                    check_output(target.url.len(), runs.remaining)?;
-                    check_output(attr.get("object-style").map_or(0, str::len), runs.remaining)?;
-                    runs.push(Run::Markup(self.image(attr, &target.url)))?;
+                    let bytes = target
+                        .url
+                        .len()
+                        .max(attr.get("object-style").map_or(0, str::len));
+                    if runs.budget.fits(bytes) {
+                        runs.push(Run::Markup(self.image(attr, &target.url)));
+                    }
+                    continue;
                 }
-                Inline::RawInline(b) if b.0 == FormatId::Icml => {
-                    let (_, raw) = &**b;
-                    check_output(raw.len(), runs.remaining)?;
-                    runs.push(Run::Markup(raw.to_string()))?;
+                Inline::RawInline(b) => {
+                    if b.0 == FormatId::Icml && runs.budget.fits(b.1.len()) {
+                        runs.push(Run::Markup(b.1.to_string()));
+                    }
+                    continue;
                 }
-                Inline::RawInline(..) => {}
-            }
+            };
+            self.collect(items, style, runs);
         }
-        Ok(())
     }
 
     fn collect_math(
@@ -550,24 +550,25 @@ impl Renderer<'_> {
         tex: &str,
         style: Style,
         runs: &mut Runs,
-        anchor: &str,
-    ) -> Result<()> {
-        check_output(tex.len(), self.limit())?;
+    ) {
+        if !self.fits(tex.len()) {
+            return;
+        }
         match weavon_math::to_inlines(kind, tex, self.context.limits.max_nesting_depth) {
             Ok(items) => {
-                let mut math = Runs::new(runs.remaining);
+                let mut math = Runs::new(runs.budget.left, runs.anchor);
                 for item in &items {
                     if let Inline::Str(text) = item {
-                        math.push(Run::Text(style, xml(text)))?;
+                        math.push(Run::Text(style, xml(text)));
                     } else {
-                        self.collect(std::slice::from_ref(item), style, &mut math, anchor)?;
+                        self.collect(std::slice::from_ref(item), style, &mut math);
                     }
-                    math.push(Run::Boundary)?;
+                    math.push(Run::Boundary);
                 }
                 let combined = self
-                    .runs(math, anchor)?
+                    .runs(math)
                     .replace("\n  <CharacterStyleRange", "<CharacterStyleRange");
-                runs.push(Run::Markup(combined))?;
+                runs.push(Run::Markup(combined));
             }
             Err(error) => {
                 self.context.report(LogMessage::CouldNotConvertTexMath(
@@ -582,11 +583,10 @@ impl Renderer<'_> {
                 runs.push(Run::Text(
                     style,
                     xml(&weavon_data::concat3(delimiter, tex, delimiter)),
-                ))?;
-                runs.push(Run::Boundary)?;
+                ));
+                runs.push(Run::Boundary);
             }
         }
-        Ok(())
     }
 
     fn collect_link(
@@ -595,126 +595,113 @@ impl Renderer<'_> {
         target: &weavon_ast::Target,
         style: Style,
         runs: &mut Runs,
-        anchor: &str,
-    ) -> Result<()> {
-        check_output(
-            target.url.len().saturating_add(target.title.len()),
-            self.limit(),
-        )?;
-        if self.options.template.is_some() {
-            charge_output(&mut self.link_budget, target.url.len().saturating_add(1))?;
+    ) {
+        if !self.fits(target.url.len().saturating_add(target.title.len())) {
+            return;
         }
-        self.links.push(if self.options.template.is_some() {
-            target.url.to_string()
-        } else {
-            String::new()
-        });
-        let index = self.links.len();
-        let mut linked = Runs::new(runs.remaining);
-        self.collect(label, style.with(3), &mut linked, anchor)?;
-        let linked = self.runs(linked, anchor)?;
-        let title = xml(&target.title);
-        runs.push(Run::Markup(weavon_data::concat_slices(&[
-            "  <HyperlinkTextSource Self=\"htss-",
-            &weavon_data::usize_str(index),
-            "\" Name=\"",
-            &title,
-            "\" Hidden=\"false\">\n",
-            &(indent(&linked, 1, runs.remaining)?),
-            "\n  </HyperlinkTextSource>",
-        ])))?;
-        Ok(())
+        let mut url = String::new();
+        if self.options.template.is_some() {
+            if !self.link_budget.charge(target.url.len().saturating_add(1)) {
+                self.over_limit = true;
+                return;
+            }
+            url.push_str(&target.url);
+        }
+        self.links.push(url);
+        let index = weavon_data::usize_str(self.links.len());
+        let mut linked = Runs::new(runs.budget.left, runs.anchor);
+        self.collect(label, style.with(3), &mut linked);
+        let linked = self.runs(linked);
+        let linked = self.indent(&linked, 1);
+        if self.over_limit {
+            return;
+        }
+        runs.push(Run::Markup(fill(
+            "  <HyperlinkTextSource Self=\"htss-{}\" Name=\"{}\" Hidden=\"false\">\n{}\n  </HyperlinkTextSource>",
+            &[&index, &xml(&target.title), &linked],
+        )));
     }
 
-    fn collect_note(&mut self, blocks: &[Block], runs: &mut Runs) -> Result<()> {
-        let note = self.blocks(blocks, "Footnote")?;
-        runs.push(Run::Markup(weavon_data::concat5("  <CharacterStyleRange AppliedCharacterStyle=\"", NORMAL, "\" Position=\"Superscript\">\n    <Footnote>\n      <ParagraphStyleRange>\n        <CharacterStyleRange>\n          <Content><?ACE 4?></Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n", &(indent(&note, 3, runs.remaining)?), "\n    </Footnote>\n  </CharacterStyleRange>")))?;
-        Ok(())
-    }
-
-    fn inline_fragment(&mut self, items: &[Inline]) -> Result<String> {
-        let mut runs = Runs::new(self.limit());
-        self.collect(items, Style::default(), &mut runs, "")?;
-        let fragment = self.runs(runs, "")?;
-        Ok(fragment
+    fn inline_fragment(&mut self, items: &[Inline]) -> String {
+        let mut runs = Runs::new(self.limit(), "");
+        self.collect(items, Style::default(), &mut runs);
+        let fragment = self.runs(runs);
+        fragment
             .lines()
             .map(|line| line.strip_prefix("  ").unwrap_or(line))
             .collect::<Vec<_>>()
-            .join("\n"))
+            .join("\n")
     }
 
-    fn runs(&mut self, runs: Runs, anchor: &str) -> Result<String> {
-        let anchor = if anchor.is_empty() {
-            String::new()
-        } else {
-            destination(anchor)
-        };
+    fn runs(&mut self, runs: Runs) -> String {
+        self.over_limit |= runs.budget.over_limit;
+        let anchor = destination(runs.anchor);
         let mut output = String::new();
-        let mut first = true;
-        let mut destination = String::new();
+        let mut separator = "";
+        let mut waiting = String::new();
         for run in runs.items {
-            let text = match run {
-                Run::Text(style, text) => {
-                    let name = if style == Style::default() {
-                        NORMAL.into()
-                    } else {
-                        let name = style.name();
-                        if !self.characters.contains(&name) {
-                            self.characters.push(name.clone());
-                        }
-                        weavon_data::concat2("CharacterStyle/", &name)
-                    };
-                    let rendered = weavon_data::concat_slices(&[
-                        "  <CharacterStyleRange AppliedCharacterStyle=\"",
-                        &name,
-                        "\">\n",
-                        &anchor,
-                        &destination,
-                        "    <Content>",
-                        &text,
-                        "</Content>\n  </CharacterStyleRange>",
-                    ]);
-                    destination.clear();
-                    rendered
-                }
-                Run::Markup(text) => text,
+            if self.over_limit {
+                return String::new();
+            }
+            match run {
                 Run::Boundary => continue,
                 Run::Destination(id) => {
-                    append_output(&mut destination, &self::destination(&id), self.limit())?;
+                    self.append(&mut waiting, &[&destination(&id)]);
                     continue;
                 }
-            };
-            if !first {
-                append_output(&mut output, "\n", self.limit())?;
+                Run::Markup(text) => {
+                    self.append(&mut output, &[separator, &text]);
+                }
+                Run::Text(style, text) => {
+                    let plain = style == Style::default();
+                    let name = if plain { String::new() } else { style.name() };
+                    let (folder, applied) = if plain {
+                        ("", NORMAL)
+                    } else {
+                        ("CharacterStyle/", name.as_str())
+                    };
+                    self.append(
+                        &mut output,
+                        &[
+                            separator,
+                            "  <CharacterStyleRange AppliedCharacterStyle=\"",
+                            folder,
+                            applied,
+                            "\">\n",
+                            &anchor,
+                            &waiting,
+                            "    <Content>",
+                            &text,
+                            "</Content>\n  </CharacterStyleRange>",
+                        ],
+                    );
+                    if !plain && !self.characters.contains(&name) {
+                        self.characters.push(name);
+                    }
+                    waiting.clear();
+                }
             }
-            append_output(&mut output, &text, self.limit())?;
-            first = false;
+            separator = "\n";
         }
-        if !destination.is_empty() {
-            if !first {
-                append_output(&mut output, "\n", self.limit())?;
-            }
-            append_output(
+        if !waiting.is_empty() {
+            self.append_filled(
                 &mut output,
-                &weavon_data::concat5(
-                    "  <CharacterStyleRange AppliedCharacterStyle=\"",
-                    NORMAL,
-                    "\">\n",
-                    &destination,
-                    "  </CharacterStyleRange>",
-                ),
-                self.limit(),
-            )?;
+                "{}  <CharacterStyleRange AppliedCharacterStyle=\"{}\">\n{}  </CharacterStyleRange>",
+                &[separator, NORMAL, &waiting],
+            );
         }
-        Ok(output)
+        output
     }
 
-    fn hyperlinks(&self) -> Result<String> {
-        let mut out = String::new();
-        let mut first = true;
-        let limit = self.limit();
-        for (index, url) in self.links.iter().enumerate().rev() {
-            let i = index + 1;
+    fn hyperlinks(&mut self) -> String {
+        let mut output = String::new();
+        let mut separator = "";
+        let links = std::mem::take(&mut self.links);
+        for (index, url) in links.iter().enumerate().rev() {
+            if self.over_limit {
+                break;
+            }
+            let index = weavon_data::usize_str(index + 1);
             let name = xml(url);
             let (declaration, target) = if url.starts_with('#') {
                 (
@@ -723,80 +710,66 @@ impl Renderer<'_> {
                 )
             } else {
                 let target =
-                    weavon_data::concat2("HyperlinkURLDestination/", &(name.replace(':', "%3a")));
+                    weavon_data::concat2("HyperlinkURLDestination/", &name.replace(':', "%3a"));
                 (
-                    weavon_data::concat5(
-                        "<HyperlinkURLDestination Self=\"",
-                        &target,
-                        "\" Name=\"link\" DestinationURL=\"",
-                        &name,
-                        "\" DestinationUniqueKey=\"1\" />\n",
+                    fill(
+                        "<HyperlinkURLDestination Self=\"{}\" Name=\"link\" DestinationURL=\"{}\" DestinationUniqueKey=\"1\" />\n",
+                        &[&target, &name],
                     ),
                     target,
                 )
             };
-            let entry = weavon_data::concat_slices(&[
-                &declaration,
-                "<Hyperlink Self=\"uf-",
-                &weavon_data::usize_str(i),
-                "\" Name=\"",
-                &name,
-                "\" Source=\"htss-",
-                &weavon_data::usize_str(i),
-                "\" Visible=\"false\" DestinationUniqueKey=\"1\">\n  <Properties>\n    <BorderColor type=\"enumeration\">Black</BorderColor>\n    <Destination type=\"object\">",
-                &target,
-                "</Destination>\n  </Properties>\n</Hyperlink>",
-            ]);
-            push_joined(&mut out, &mut first, &entry, "\n", limit, false)?;
+            self.append_filled(
+                &mut output,
+                "{}{}<Hyperlink Self=\"uf-{}\" Name=\"{}\" Source=\"htss-{}\" Visible=\"false\" DestinationUniqueKey=\"1\">\n  <Properties>\n    <BorderColor type=\"enumeration\">Black</BorderColor>\n    <Destination type=\"object\">{}</Destination>\n  </Properties>\n</Hyperlink>",
+                &[separator, &declaration, &index, &name, &index, &target],
+            );
+            separator = "\n";
         }
-        Ok(out)
+        self.links = links;
+        output
     }
 
-    fn table(&mut self, table: &Table, prefix: &str) -> Result<String> {
+    fn table(&mut self, table: &Table, prefix: &str) {
         let head = table.head.rows.len();
         let rows = super::rows(table);
-        let columns = table.col_specs.len();
-        let table_style = xml(table.attr.get("custom-style").unwrap_or("Table"));
-        let mut output = weavon_data::concat_slices(&[
-            "<Table AppliedTableStyle=\"TableStyle/",
-            &table_style,
-            "\" HeaderRowCount=\"",
-            &weavon_data::usize_str(head),
-            "\" BodyRowCount=\"",
-            &weavon_data::usize_str(rows.len().saturating_sub(head)),
-            "\" ColumnCount=\"",
-            &weavon_data::usize_str(columns),
-            "\">",
-        ]);
-        let limit = self.limit();
-        check_output(output.len(), limit)?;
-        for i in 0..columns {
-            let column_width = match table.col_specs.at(i).width {
-                weavon_ast::ColWidth::ColWidth(fraction) => weavon_data::concat3(
+        let mut output = fill(
+            "<Table AppliedTableStyle=\"TableStyle/{}\" HeaderRowCount=\"{}\" BodyRowCount=\"{}\" ColumnCount=\"{}\">",
+            &[
+                &xml(table.attr.get("custom-style").unwrap_or("Table")),
+                &weavon_data::usize_str(head),
+                &weavon_data::usize_str(rows.len().saturating_sub(head)),
+                &weavon_data::usize_str(table.col_specs.len()),
+            ],
+        );
+        for (i, column) in table.col_specs.iter().enumerate() {
+            if self.over_limit {
+                return;
+            }
+            let (open, width, close) = match column.width {
+                weavon_ast::ColWidth::ColWidth(fraction) => (
                     " SingleColumnWidth=\"",
-                    &(weavon_ast::json::show_double(fraction * 500.0)),
+                    weavon_ast::json::show_double(fraction * 500.0),
                     "\"",
                 ),
-                weavon_ast::ColWidth::ColWidthDefault => String::new(),
+                weavon_ast::ColWidth::ColWidthDefault => ("", String::new(), ""),
             };
-            append_output(
+            self.append_filled(
                 &mut output,
-                &weavon_data::concat5(
-                    "\n  <Column Name=\"",
-                    &weavon_data::usize_str(i),
-                    "\"",
-                    &column_width,
-                    " />",
-                ),
-                limit,
-            )?;
+                "\n  <Column Name=\"{}\"{}{}{} />",
+                &[&weavon_data::usize_str(i), open, &width, close],
+            );
         }
         for (index, (head, row)) in rows.into_iter().enumerate() {
+            if self.over_limit {
+                return;
+            }
+            let style = combine(prefix, "TablePar");
+            let style = combine(&style, if head { "TableHeader" } else { "" });
             let mut column = 0i64;
             for cell in &row.cells {
-                let mut style = combine(prefix, "TablePar");
-                if head {
-                    style = combine(&style, "TableHeader");
+                if self.over_limit {
+                    return;
                 }
                 let align = if cell.align == Alignment::AlignDefault {
                     usize::try_from(column)
@@ -806,43 +779,38 @@ impl Renderer<'_> {
                 } else {
                     cell.align
                 };
-                style = combine(
+                let style = combine(
                     &style,
                     match align {
                         Alignment::AlignRight => "RightAlign",
                         Alignment::AlignLeft => "LeftAlign",
                         Alignment::AlignCenter => "CenterAlign",
-                        _ => "",
+                        Alignment::AlignDefault => "",
                     },
                 );
-                let text = self.blocks(&cell.content, &style)?;
-                let text = indent(&text, 2, limit.saturating_sub(output.len() as u64))?;
-                append_output(
+                let text = self.separate(|state| state.blocks(&cell.content, &style));
+                let text = self.indent(&text, 2);
+                self.append_filled(
                     &mut output,
-                    &weavon_data::concat_slices(&[
-                        "\n  <Cell Name=\"",
+                    "\n  <Cell Name=\"{}:{}\" AppliedCellStyle=\"CellStyle/Cell\">\n{}\n  </Cell>",
+                    &[
                         &weavon_data::i64_str(column),
-                        ":",
                         &weavon_data::usize_str(index),
-                        "\" AppliedCellStyle=\"CellStyle/Cell\">\n",
                         &text,
-                        "\n  </Cell>",
-                    ]),
-                    limit,
-                )?;
+                    ],
+                );
                 column = column.saturating_add(cell.col_span.max(1));
             }
         }
-        append_output(&mut output, "\n</Table>", limit)?;
-        let caption = self.blocks_as(&table.caption.long, &combine(prefix, "TableCaption"))?;
-        let caption = if caption.is_empty() {
-            self.paragraph(&combine(prefix, "TableCaption"), "", &[], "", None)?
-        } else {
-            caption
-        };
-        append_output(&mut output, "\n", limit)?;
-        append_output(&mut output, &caption, limit)?;
-        Ok(output)
+        let caption = self.separate(|state| {
+            let style = combine(prefix, "TableCaption");
+            state.blocks_as(&table.caption.long, &style);
+            if state.out.is_empty() {
+                state.styled(&style, "", &[]);
+            }
+        });
+        self.append_filled(&mut output, "\n</Table>\n{}", &[&caption]);
+        self.emit("{}", &[&output]);
     }
 }
 
@@ -854,11 +822,12 @@ enum Run {
 }
 
 fn destination(id: &str) -> String {
-    let id = xml(id);
-    weavon_data::concat3(
-        "    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#",
-        &id,
-        "\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n",
+    if id.is_empty() {
+        return String::new();
+    }
+    fill(
+        "    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#{}\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n",
+        &[&xml(id)],
     )
 }
 
@@ -872,57 +841,46 @@ fn span_image(items: &[Inline]) -> Option<&Inline> {
     }
 }
 
-struct Runs {
+struct Runs<'a> {
     items: Vec<Run>,
-    remaining: u64,
+    budget: Budget,
+    anchor: &'a str,
 }
 
-impl Runs {
-    fn new(limit: u64) -> Self {
+impl<'a> Runs<'a> {
+    fn new(limit: u64, anchor: &'a str) -> Self {
         Self {
             items: Vec::new(),
-            remaining: limit,
+            budget: Budget::new(limit),
+            anchor,
         }
     }
 
-    fn push(&mut self, run: Run) -> Result<()> {
+    fn push(&mut self, run: Run) {
         let bytes = match &run {
             Run::Text(_, text) => {
                 let tags = "  <CharacterStyleRange AppliedCharacterStyle=\"\">\n    <Content></Content>\n  </CharacterStyleRange>";
                 tags.len().saturating_add(text.len())
             }
             Run::Destination(id) | Run::Markup(id) => id.len(),
-            Run::Boundary if matches!(self.items.last(), None | Some(Run::Boundary)) => {
-                return Ok(());
-            }
+            Run::Boundary if matches!(self.items.last(), None | Some(Run::Boundary)) => return,
             Run::Boundary => 0,
         };
-        charge_output(&mut self.remaining, bytes)?;
-        self.items.push(run);
-        Ok(())
+        if self.budget.charge(bytes) {
+            self.items.push(run);
+        }
     }
 
-    fn text(&mut self, style: Style, text: &str) -> Result<()> {
+    fn text(&mut self, style: Style, text: &str) {
         if let Some(Run::Text(previous, value)) = self.items.last_mut()
             && *previous == style
             && value != "&#x2028;"
         {
-            charge_output(&mut self.remaining, text.len())?;
-            value.push_str(text);
+            if self.budget.charge(text.len()) {
+                value.push_str(text);
+            }
         } else if !text.is_empty() {
-            self.push(Run::Text(style, text.into()))?;
+            self.push(Run::Text(style, text.into()));
         }
-        Ok(())
     }
-}
-
-#[inline(never)]
-fn append_paragraph(output: &mut String, text: &str, limit: u64) -> Result<()> {
-    if !text.is_empty() {
-        if !output.is_empty() {
-            append_output(output, PARAGRAPH_BREAK, limit)?;
-        }
-        append_output(output, text, limit)?;
-    }
-    Ok(())
 }
