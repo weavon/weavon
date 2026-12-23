@@ -8,7 +8,7 @@ mod read;
 mod schema;
 mod write;
 
-pub(crate) use read::Database;
+pub(crate) use read::{Database, Table};
 pub(crate) use write::{Put, Writer};
 
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";

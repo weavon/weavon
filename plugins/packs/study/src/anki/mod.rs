@@ -3,6 +3,7 @@
 
 mod collection;
 pub(crate) mod field;
+mod fuel;
 mod page;
 
 use weavon_plugin_kit::work::Work;

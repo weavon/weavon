@@ -4,7 +4,10 @@ use weavon_ast::json::{JsonValue, parse_value};
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
-use crate::sqlite::Database;
+use crate::sqlite::{Database, Table};
+
+use super::field::{FIELD_MARK, Units};
+use super::fuel::NoteFuel;
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -13,26 +16,21 @@ const MAX_JSON_DEPTH: usize = 32;
 /// The mark between the names of a deck and the deck in it. An old
 /// collection has two colons.
 const DECK_MARK: char = '\u{1F}';
-const FIELD_MARK: char = '\u{1F}';
 
 /// The measured fuel to keep a card, and to put it in the order of the notes.
 const UNITS_PER_CARD: u64 = 800;
 const UNITS_PER_SORTED_CARD: u64 = 1_100;
-/// The fuel of the rows of a usual note and of its card. A note with a card and
-/// a text gives this fuel back, because it writes output. The number of these
-/// notes has a cap, because an error can come after them.
-const UNITS_PER_USUAL_NOTE: u64 = 3_500;
-const MAX_USUAL_NOTES: usize = 2_000;
+/// The measured fuel of a field that a note does not have, in a table where a
+/// different note has it.
+const UNITS_PER_MISSING_FIELD: u64 = 300;
 /// The measured fuel to keep a note type, a field name, or a deck.
 const UNITS_PER_NAME: u64 = 2_200;
 /// The measured fuel of a deck in a different deck, with its heading.
 const UNITS_PER_DECK_PART: u64 = 2_600;
-/// The measured fuel to read JSON, for each byte of a text, each value or
-/// escaped character, and each note type or deck.
-const UNITS_PER_JSON_BYTE: u64 = 10;
-const UNITS_PER_JSON_VALUE: u64 = 320;
+/// The measured fuel to read JSON, for each byte of a text, and each note type
+/// or deck.
+const UNITS_PER_JSON_BYTE: u64 = 45;
 const UNITS_PER_JSON_ENTRY: u64 = 2_500;
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NoteType {
     pub(crate) name: String,
@@ -45,11 +43,17 @@ pub(crate) struct Note {
     fields: String,
     /// The tags with white space between them.
     pub(crate) tags: String,
+    /// The note has a text with a mark, which is not only words.
+    pub(crate) has_marks: bool,
 }
 
 impl Note {
     pub(crate) fn fields(&self) -> impl Iterator<Item = &str> {
         self.fields.split(FIELD_MARK)
+    }
+
+    pub(crate) fn has_tags(&self) -> bool {
+        !self.tags.trim().is_empty()
     }
 }
 
@@ -74,31 +78,21 @@ impl Collection {
         };
         let parts = names.values().map(Vec::len).sum();
         work.spend(parts, UNITS_PER_DECK_PART)?;
-        let mut cards = first_cards(db, work)?.into_iter().peekable();
         let table = db.table("notes")?.ok_or(Failure::Malformed)?;
-        let [id, note_type, tags, fields] =
-            ["id", "mid", "tags", "flds"].map(|name| table.column(name));
-        let (id, note_type, tags, fields) = (id?, note_type?, tags?, fields?);
+        let cards = db.table("cards")?.ok_or(Failure::Malformed)?;
+        let mut fuel = NoteFuel::new(work, db.count(&table)?, db.count(&cards)?);
+        let all = notes(db, &table, &mut fuel)?;
+        let mut cards = first_cards(db, &cards, work)?.into_iter().peekable();
+        fuel.end()?;
         let mut notes: BTreeMap<Option<i64>, Vec<Note>> = BTreeMap::new();
-        let mut usual_notes = 0;
-        db.rows(&table, &mut |row| {
-            let id = row.int(id).ok_or(Failure::Malformed)?;
+        for (id, note) in all {
             while cards.next_if(|card| card.note < id).is_some() {}
             let deck = cards.peek().filter(|card| card.note == id);
-            let deck = deck.map(|card| card.deck);
-            let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
-            let has_text = !fields.starts_with(FIELD_MARK) && !fields.is_empty();
-            if deck.is_some() && has_text && usual_notes < MAX_USUAL_NOTES {
-                usual_notes += 1;
-                work.give_back(UNITS_PER_USUAL_NOTE);
-            }
-            notes.entry(deck).or_default().push(Note {
-                note_type: row.int(note_type).ok_or(Failure::Malformed)?,
-                fields: fields.into_owned(),
-                tags: row.text(tags)?.unwrap_or_default().into_owned(),
-            });
-            Ok(())
-        })?;
+            notes
+                .entry(deck.map(|card| card.deck))
+                .or_default()
+                .push(note);
+        }
         let mut decks: BTreeMap<DeckPath, Vec<Note>> = BTreeMap::new();
         for (deck, notes) in notes {
             let path = deck.and_then(|deck| names.get(&deck)).cloned();
@@ -111,6 +105,58 @@ impl Collection {
     }
 }
 
+/// The size of the table with the notes of one note type.
+#[derive(Default)]
+struct Size {
+    notes: usize,
+    fields: usize,
+    most_fields: usize,
+}
+
+impl Size {
+    fn missing_fields(&self) -> usize {
+        self.notes * self.most_fields - self.fields
+    }
+
+    /// Adds a note with `fields`. Gives the missing fields that the note adds.
+    fn add(&mut self, fields: usize) -> usize {
+        let missing = self.missing_fields();
+        self.notes += 1;
+        self.fields += fields;
+        self.most_fields = self.most_fields.max(fields);
+        self.missing_fields() - missing
+    }
+}
+
+/// Reads the notes with their numbers, in the order of the table.
+fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Vec<(i64, Note)>> {
+    let [id, note_type, tags, fields] =
+        ["id", "mid", "tags", "flds"].map(|name| table.column(name));
+    let (id, note_type, tags, fields) = (id?, note_type?, tags?, fields?);
+    let mut notes = Vec::new();
+    let mut types: BTreeMap<i64, Size> = BTreeMap::new();
+    db.rows(table, &mut |row| {
+        let mut note = Note {
+            note_type: row.int(note_type).ok_or(Failure::Malformed)?,
+            fields: row.text(fields)?.ok_or(Failure::Malformed)?.into_owned(),
+            tags: row.text(tags)?.unwrap_or_default().into_owned(),
+            has_marks: false,
+        };
+        let mut units = Units::default();
+        units.add(&note.fields);
+        if note.has_tags() {
+            units.add(&note.tags);
+        }
+        note.has_marks = units.has_marks;
+        fuel.note(&units)?;
+        let missing = types.entry(note.note_type).or_default().add(units.fields);
+        fuel.unusual(missing, UNITS_PER_MISSING_FIELD)?;
+        notes.push((row.int(id).ok_or(Failure::Malformed)?, note));
+        Ok(())
+    })?;
+    Ok(notes)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Card {
     note: i64,
@@ -118,12 +164,11 @@ struct Card {
     deck: i64,
 }
 
-fn first_cards(db: &Database<'_>, work: &Work) -> Result<Vec<Card>> {
-    let table = db.table("cards")?.ok_or(Failure::Malformed)?;
+fn first_cards(db: &Database<'_>, table: &Table, work: &Work) -> Result<Vec<Card>> {
     let [note, deck, order, home] = ["nid", "did", "ord", "odid"].map(|name| table.column(name));
     let (note, deck, order, home) = (note?, deck?, order?, home?);
     let mut cards = Vec::new();
-    db.rows(&table, &mut |row| {
+    db.rows(table, &mut |row| {
         work.spend(1, UNITS_PER_CARD)?;
         // A card in a filtered deck goes back to its home deck.
         let home = row.int(home).filter(|&home| home != 0);
@@ -163,10 +208,14 @@ fn json_entries<T>(
     work: &Work,
     read: impl Fn(&JsonValue<'_>) -> Option<T>,
 ) -> Result<BTreeMap<i64, T>> {
-    let is_value = |byte: &u8| matches!(byte, b',' | b'\\');
-    let values = text.bytes().filter(is_value).count();
+    let marks = text.bytes().map(|byte| match byte {
+        b'\\' => 400,
+        b',' | b'{' | b'[' => 240,
+        b'"' | b':' => 130,
+        _ => 0,
+    });
+    work.spend(1, marks.sum())?;
     work.spend(text.len(), UNITS_PER_JSON_BYTE)?;
-    work.spend(values, UNITS_PER_JSON_VALUE)?;
     let tape = parse_value(text, MAX_JSON_DEPTH).map_err(|_| Failure::Malformed)?;
     work.spend(tape.root().entries().count(), UNITS_PER_JSON_ENTRY)?;
     let entries = tape.root().entries();

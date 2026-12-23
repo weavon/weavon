@@ -17,6 +17,9 @@ use weavon_plugin_kit::doc::{text_cell, trim_end, words};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
 use weavon_plugin_sdk::Failure;
 
+/// The mark between the fields of a note.
+pub(super) const FIELD_MARK: char = '\u{1F}';
+
 const MAX_DEPTH: usize = 32;
 const MAX_ENTITY_LEN: usize = 32;
 
@@ -35,15 +38,119 @@ const FORMULAS: [(&str, &str, &str); 5] = [
     ("[latex]", "[/latex]", DISPLAY),
 ];
 
-/// The measured fuel to read the marks of `html` when they give no output.
-pub(super) fn units(html: &str) -> u64 {
-    let units = html.bytes().map(|byte| match byte {
-        b'<' => 3_200,
-        b'&' | b'[' | b'{' | b'}' | b'\\' => 1_700,
-        b'=' | b'/' | b' ' | b'\t' | b'\n' | b'\r' => 300,
-        _ => 0,
-    });
-    units.sum()
+/// The measured fuel to write a byte and a word of a text with no mark, and of
+/// a text with marks, which becomes a tree.
+const UNITS_PER_BYTE: u64 = 45;
+const UNITS_PER_WORD: u64 = 200;
+const UNITS_PER_TREE: u64 = 4_000;
+const UNITS_PER_TREE_BYTE: u64 = 120;
+const UNITS_PER_TREE_WORD: u64 = 450;
+
+/// The bytes that need more fuel than a letter, or that end a field.
+const HAS_UNITS: [bool; 256] = {
+    let mut has_units = [false; 256];
+    let mut byte = 0;
+    while byte < 0x80_u8 {
+        has_units[byte as usize] = is_mark(byte)
+            || matches!(
+                byte,
+                b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'=' | b'/' | b'}'
+            );
+        byte += 1;
+    }
+    has_units
+};
+
+/// The measured fuel to write the texts of a note.
+#[derive(Debug, Default)]
+pub(super) struct Units {
+    /// The fuel of the words and the marks.
+    pub(super) steps: u64,
+    pub(super) fields: usize,
+    pub(super) has_marks: bool,
+    bytes: usize,
+    tree_bytes: usize,
+}
+
+impl Units {
+    /// Adds a text with one field or more.
+    pub(super) fn add(&mut self, mut text: &str) {
+        while let Some(rest) = self.add_field(text.as_bytes()) {
+            text = text.get(text.len() - rest..).unwrap_or_default();
+        }
+    }
+
+    /// Adds the first field, and gives the length of the text after its end.
+    fn add_field(&mut self, text: &[u8]) -> Option<usize> {
+        let (mut words, mut marks) = (1, 0);
+        let (mut is_tree, mut is_in_tag, mut has_end) = (false, false, false);
+        let mut rest = text;
+        while let Some(at) = rest.iter().position(|&byte| HAS_UNITS[usize::from(byte)])
+            && let Some((&byte, next)) = rest.get(at..).and_then(<[u8]>::split_first)
+        {
+            rest = next;
+            if byte == FIELD_MARK as u8 {
+                has_end = true;
+                break;
+            }
+            is_tree |= is_mark(byte);
+            marks += match byte {
+                b' ' | b'\t' | b'\n' | b'\r' => {
+                    words += 1;
+                    0
+                }
+                b'<' => {
+                    is_in_tag = next.first().is_some_and(u8::is_ascii_alphabetic);
+                    match next {
+                        [b'b', b'r', ..] => 2_300,
+                        _ if is_in_tag => 5_900,
+                        _ => 1_700,
+                    }
+                }
+                b'>' => {
+                    is_in_tag = false;
+                    40
+                }
+                b'=' if is_in_tag => 2_600,
+                b'/' if is_in_tag => 350,
+                b'=' | b'/' => 40,
+                b'}' if next.first() == Some(&b'}') => 8_000,
+                b'}' => 120,
+                b'&' => 1_850,
+                b'\\' if matches!(next, [b'(' | b')' | b'[' | b']', ..]) => 2_750,
+                b'[' if matches!(next, [b's' | b'l' | b'$', ..]) => 5_700,
+                b'[' | b'\\' => 800,
+                _ => 250,
+            };
+        }
+        let len = if has_end {
+            text.len() - rest.len()
+        } else {
+            text.len()
+        };
+        self.fields += 1;
+        self.has_marks |= is_tree;
+        if is_tree {
+            self.steps += UNITS_PER_TREE + words * UNITS_PER_TREE_WORD + marks;
+            self.tree_bytes += len;
+        } else {
+            self.steps += words * UNITS_PER_WORD + marks;
+            self.bytes += len;
+        }
+        has_end.then_some(rest.len())
+    }
+
+    /// The fuel of the bytes, but of `max` bytes or less.
+    pub(super) fn of_bytes(&self, max: usize) -> u64 {
+        let tree_bytes = self.tree_bytes.min(max);
+        let bytes = self.bytes.min(max - tree_bytes);
+        tree_bytes as u64 * UNITS_PER_TREE_BYTE + bytes as u64 * UNITS_PER_BYTE
+    }
+}
+
+/// A text with one of these bytes is not only words.
+pub(super) const fn is_mark(byte: u8) -> bool {
+    matches!(byte, 0..=0x08 | 0x0B | 0x0C | 0x0E..0x20 | b'"' | b'&' | b'<' | b'[' | b'\\' | b'{')
 }
 
 pub(super) fn blocks(html: &str) -> Result<Vec<Block>, Failure> {
@@ -233,13 +340,16 @@ impl Tree {
     }
 
     fn innermost(&self, names: &[&str], walls: &[&str]) -> Option<usize> {
-        let is_in = |place: usize, names: &[&str]| {
-            let name = self.open.get(place).map(|element| &element.name.local);
-            name.is_some_and(|name| names.contains(&name.as_str()))
-        };
-        let places = (1..self.open.len()).rev();
-        let mut places = places.take_while(|&place| !is_in(place, walls));
-        places.find(|&place| is_in(place, names))
+        for (place, element) in self.open.iter().enumerate().skip(1).rev() {
+            let name = element.name.local.as_str();
+            if walls.contains(&name) {
+                return None;
+            }
+            if names.contains(&name) {
+                return Some(place);
+            }
+        }
+        None
     }
 
     /// Ends a cloze deletion. The text after its first `::` is the hint.

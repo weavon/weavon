@@ -11,20 +11,13 @@ use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::collection::{Collection, DeckPath, Note, NoteType};
-use super::field;
+use super::field::{self, is_mark};
 
 const MAX_LEVEL: usize = 6;
 const FLUSH_BYTES: usize = 64 << 10;
 
 /// The measured fuel to write one byte of a name.
-const UNITS_PER_NAME_BYTE: u64 = 120;
-/// The measured fuel to find a field.
-const UNITS_PER_FOUND_FIELD: u64 = 240;
-/// The measured fuel of a field with no text, and of a byte of white space.
-const UNITS_PER_FIELD: u64 = 250;
-const UNITS_PER_SPACE: u64 = 55;
-/// The measured fuel to write one byte of a row with text.
-const UNITS_PER_OUTPUT_BYTE: u64 = 130;
+const UNITS_PER_NAME_BYTE: u64 = 350;
 
 const ATTR: &str = r#"["",[],[]]"#;
 
@@ -62,6 +55,7 @@ pub(super) fn write(
         for (level, name) in path.iter().enumerate().skip(same) {
             let level = (level + 1).min(MAX_LEVEL) as i64;
             page.separate(&mut is_first);
+            work.spend(name.len(), UNITS_PER_NAME_BYTE)?;
             let heading = Block::header(level, Attr::default(), words(name));
             encode(&heading, &mut page.json);
         }
@@ -100,14 +94,13 @@ impl Page<'_> {
         let mut has_text: Vec<bool> = Vec::new();
         for note in notes {
             for (at, field) in note.fields().enumerate() {
-                self.work.spend(1, UNITS_PER_FOUND_FIELD)?;
                 match has_text.get_mut(at) {
                     Some(has_text) => *has_text |= !field.is_empty(),
                     None => has_text.push(!field.is_empty()),
                 }
             }
         }
-        let has_tags = notes.iter().any(|note| !note.tags.trim().is_empty());
+        let has_tags = notes.iter().any(Note::has_tags);
         let shown = has_text.iter().filter(|has_text| **has_text).count();
         let columns = shown + usize::from(has_tags);
 
@@ -123,16 +116,26 @@ impl Page<'_> {
         self.work.spend(name_bytes, UNITS_PER_NAME_BYTE)?;
         let names = names.iter().map(String::as_str);
         let names = names.chain(std::iter::repeat("")).take(has_text.len());
-        self.row(names, has_tags.then_some("Tags"), &has_text, |name| {
-            Ok(text_cell(name))
-        })?;
+        self.row(
+            names,
+            has_tags.then_some("Tags"),
+            &has_text,
+            false,
+            |name| Ok(text_cell(name)),
+        )?;
         self.push(&format!("]],[[{ATTR},0,[],["));
         for (at, note) in notes.iter().enumerate() {
             if at > 0 {
                 self.push(",");
             }
             let tags = has_tags.then_some(note.tags.as_str());
-            self.row(note.fields(), tags, &has_text, field::blocks)?;
+            self.row(
+                note.fields(),
+                tags,
+                &has_text,
+                !note.has_marks,
+                field::blocks,
+            )?;
         }
         self.push(&format!("]]],[{ATTR},[]]]}}"));
         Ok(())
@@ -143,74 +146,46 @@ impl Page<'_> {
         fields: impl Iterator<Item = &'f str>,
         tags: Option<&str>,
         has_text: &[bool],
+        is_words: bool,
         blocks: impl Fn(&str) -> Result<Vec<Block>, Failure>,
     ) -> Result<(), Failure> {
-        let row_start = self.json.len();
-        let mut units = has_text.len() as u64 * UNITS_PER_FIELD;
-        self.work.spend(1, units)?;
         self.push(r#"[["",[],[]],["#);
         let mut is_first = true;
         let fields = fields.chain(std::iter::repeat("")).zip(has_text);
         let fields = fields.filter(|(_, has_text)| **has_text);
         for text in fields.map(|(field, _)| field).chain(tags) {
             self.separate(&mut is_first);
-            self.push(r#"[["",[],[]],{"t":"AlignDefault"},1,1,["#);
-            let start = self.json.len();
-            self.work.spend(text.len(), UNITS_PER_SPACE)?;
-            units += text.len() as u64 * UNITS_PER_SPACE;
-            if !self.push_words(text) {
-                let marks = field::units(text);
-                self.work.spend(1, marks)?;
-                units += marks;
-                self.json.truncate(start - 1);
+            self.push(r#"[["",[],[]],{"t":"AlignDefault"},1,1,"#);
+            if is_words || !text.bytes().any(is_mark) {
+                self.push("[");
+                self.push_words(text);
+                self.push("]]");
+            } else {
                 encode(&blocks(text)?, &mut self.json);
                 self.push("]");
-            } else {
-                self.push("]]");
             }
         }
         self.push("]]");
-        let output = (self.json.len() - row_start) as u64;
-        self.work
-            .give_back(units.min(output * UNITS_PER_OUTPUT_BYTE));
         if self.json.len() > FLUSH_BYTES {
             self.flush()?;
         }
         Ok(())
     }
 
-    fn push_words(&mut self, text: &str) -> bool {
-        const START: &[u8] = br#"{"t":"Plain","c":["#;
-        let mut words = text
+    fn push_words(&mut self, text: &str) {
+        let words = text
             .as_bytes()
             .split(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
             .filter(|word| !word.is_empty());
-        let Some(first) = words.next() else {
-            return true;
-        };
-        self.json.extend_from_slice(START);
-        if !self.push_word(first) {
-            return false;
-        }
+        let mut start: &[u8] = br#"{"t":"Plain","c":[{"t":"Str","c":""#;
         for word in words {
-            self.json.extend_from_slice(br#",{"t":"Space"},"#);
-            if !self.push_word(word) {
-                return false;
-            }
+            self.json.extend_from_slice(start);
+            self.json.extend_from_slice(word);
+            self.json.extend_from_slice(br#""}"#);
+            start = br#",{"t":"Space"},{"t":"Str","c":""#;
         }
-        self.json.extend_from_slice(b"]}");
-        true
-    }
-
-    fn push_word(&mut self, word: &[u8]) -> bool {
-        let is_mark =
-            |byte: &u8| matches!(byte, 0..0x20 | b'"' | b'&' | b'<' | b'[' | b'\\' | b'{');
-        if word.iter().any(is_mark) {
-            return false;
+        if start.starts_with(b",") {
+            self.json.extend_from_slice(b"]}");
         }
-        self.json.extend_from_slice(br#"{"t":"Str","c":""#);
-        self.json.extend_from_slice(word);
-        self.json.extend_from_slice(br#""}"#);
-        true
     }
 }

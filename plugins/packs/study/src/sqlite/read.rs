@@ -265,20 +265,35 @@ impl<'a> Database<'a> {
         self.walk(table, self.bytes.len(), visit)
     }
 
+    /// The number of rows of `table`, from the heads of its pages.
+    pub(crate) fn count(&self, table: &Table) -> Result<usize> {
+        let mut walk = Walk::new(self, table, 0);
+        let mut rows = 0;
+        let mut pages = vec![table.root];
+        while let Some(number) = pages.pop() {
+            let page = walk.open_page(number)?;
+            let head = walk.head(number, page)?;
+            if head.is_interior {
+                for cell in 0..head.cells {
+                    let cell = u16_at(page, head.pointers + 2 * cell)?;
+                    pages.push(u32_at(page, cell)?);
+                }
+                pages.push(u32_at(page, head.pointers - 4)?);
+            }
+            if head.has_rows {
+                rows += head.cells;
+            }
+        }
+        Ok(rows)
+    }
+
     fn walk(
         &self,
         table: &Table,
         max_payload: usize,
         visit: &mut dyn FnMut(&Row<'_>) -> Result<()>,
     ) -> Result<()> {
-        let mut walk = Walk {
-            db: self,
-            columns: &table.columns,
-            seen: vec![false; self.bytes.len() / self.page_len + 1],
-            payload_left: max_payload,
-            cells: Vec::new(),
-        };
-        walk.page(table.root, 0, visit)
+        Walk::new(self, table, max_payload).page(table.root, 0, visit)
     }
 }
 
@@ -293,7 +308,44 @@ struct Walk<'w, 'a> {
     cells: Vec<Cell>,
 }
 
-impl<'a> Walk<'_, 'a> {
+/// The head of a page of a table.
+struct Head {
+    is_interior: bool,
+    /// The cells of a page hold rows, but not the cells of an interior page of
+    /// a table with a row number.
+    has_rows: bool,
+    cells: usize,
+    /// The place of the pointers to the cells.
+    pointers: usize,
+}
+
+impl<'w, 'a> Walk<'w, 'a> {
+    fn new(db: &'w Database<'a>, table: &'w Table, payload_left: usize) -> Self {
+        Walk {
+            db,
+            columns: &table.columns,
+            seen: vec![false; db.bytes.len() / db.page_len + 1],
+            payload_left,
+            cells: Vec::new(),
+        }
+    }
+
+    fn head(&self, number: u32, page: &[u8]) -> Result<Head> {
+        let head = if number == 1 { FILE_HEADER_LEN } else { 0 };
+        let kind = array::<1>(page, head)?[0];
+        let is_interior = match (kind, self.columns.has_rowid) {
+            (TABLE_INTERIOR, true) | (INDEX_INTERIOR, false) => true,
+            (TABLE_LEAF, true) | (INDEX_LEAF, false) => false,
+            _ => return Err(Failure::Malformed),
+        };
+        Ok(Head {
+            is_interior,
+            has_rows: kind != TABLE_INTERIOR,
+            cells: u16_at(page, head + 3)?,
+            pointers: head + if is_interior { 12 } else { 8 },
+        })
+    }
+
     fn open_page(&mut self, number: u32) -> Result<&'a [u8]> {
         self.db.work.spend(1, UNITS_PER_PAGE)?;
         let page = self.db.page(number)?;
@@ -314,30 +366,22 @@ impl<'a> Walk<'_, 'a> {
             return Err(Failure::Malformed);
         }
         let page = self.open_page(number)?;
-        let head = if number == 1 { FILE_HEADER_LEN } else { 0 };
-        let kind = array::<1>(page, head)?[0];
-        let is_interior = match (kind, self.columns.has_rowid) {
-            (TABLE_INTERIOR, true) | (INDEX_INTERIOR, false) => true,
-            (TABLE_LEAF, true) | (INDEX_LEAF, false) => false,
-            _ => return Err(Failure::Malformed),
-        };
-        let cells = u16_at(page, head + 3)?;
-        let pointers = head + if is_interior { 12 } else { 8 };
+        let head = self.head(number, page)?;
         // Two cells cannot share bytes, so the cells together cannot be larger
         // than the page.
         let mut cell_bytes = page.len();
-        for cell in 0..cells {
-            let mut at = u16_at(page, pointers + 2 * cell)?;
-            if is_interior {
+        for cell in 0..head.cells {
+            let mut at = u16_at(page, head.pointers + 2 * cell)?;
+            if head.is_interior {
                 self.page(u32_at(page, at)?, level + 1, visit)?;
                 at += 4;
             }
-            if kind != TABLE_INTERIOR {
+            if head.has_rows {
                 spend(&mut cell_bytes, self.cell(page, at, visit)?)?;
             }
         }
-        if is_interior {
-            self.page(u32_at(page, head + 8)?, level + 1, visit)?;
+        if head.is_interior {
+            self.page(u32_at(page, head.pointers - 4)?, level + 1, visit)?;
         }
         Ok(())
     }
