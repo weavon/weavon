@@ -372,7 +372,7 @@ struct Content {
     /// its size.
     expected: usize,
     work: Work,
-    /// The steps that the size of the data explains.
+    /// The number of steps that do not spend from `work`.
     steps_left: usize,
 }
 

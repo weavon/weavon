@@ -135,8 +135,6 @@ impl Page<'_> {
         Ok(())
     }
 
-    /// Writes one row. A row can have much text and no output, so the work of
-    /// the text comes from the budget, and the output gives it back.
     fn row<'f>(
         &mut self,
         fields: impl Iterator<Item = &'f str>,

@@ -27,7 +27,6 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, Failure> {
     entries(text).collect()
 }
 
-/// The lines of a manifest, with the failures of [`parse`].
 pub(super) fn entries(text: &str) -> impl Iterator<Item = Result<Entry, Failure>> {
     lines(text).enumerate().map(|(index, line)| {
         if index == MAX_ROWS {
@@ -113,7 +112,6 @@ pub fn parse_fetch(text: &str) -> Result<Vec<Fetch>, Failure> {
     fetches(text).collect()
 }
 
-/// The lines of `fetch.txt`, with the failures of [`parse_fetch`].
 pub(super) fn fetches(text: &str) -> impl Iterator<Item = Result<Fetch, Failure>> {
     lines(text).enumerate().map(|(index, line)| {
         if index == MAX_ROWS {

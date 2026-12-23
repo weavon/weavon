@@ -323,7 +323,7 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
-    /// Gives the number of bytes that the cell has in its page.
+    /// Gives the length of the cell in its page, without its page numbers.
     fn cell(
         &mut self,
         page: &'a [u8],

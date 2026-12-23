@@ -447,7 +447,7 @@ impl<'b> Store<'b> {
     /// # Errors
     ///
     /// [`Failure::Input`] when the host refuses a read, and [`Failure::Limit`]
-    /// for a store with too many findings for `budget`.
+    /// for a store that does not fit in `budget`.
     pub fn check(&self, asset: Option<Asset<'_>>, budget: &mut Budget) -> Result<Report, Failure> {
         let mut report = Report::default();
         let assertions = self.manifests.iter().map(|one| one.assertions.len());

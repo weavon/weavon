@@ -6,8 +6,8 @@ use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
 
 use super::archive::{
-    FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_attributes, with_no_name, with_unix_mode,
-    zip,
+    FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_attributes, with_unix_mode,
+    without_last_name, zip,
 };
 use super::credential::{
     Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
@@ -80,7 +80,6 @@ fn bag_zip(path: &str) -> Vec<u8> {
     archive
 }
 
-/// The files of a bag that is not in a folder.
 fn root_files() -> Vec<(String, Vec<u8>)> {
     let files = bag_files().into_iter();
     files
@@ -230,7 +229,7 @@ fn bag_paths() -> Vec<Tampered> {
         },
         Tampered {
             name: "a file with no name in a ZIP archive",
-            file: with_no_name(zip_with(root_files(), "#", b"more")),
+            file: without_last_name(zip_with(root_files(), "#", b"more")),
             finding: "Error | (no path) | The path of the file is empty.",
         },
         Tampered {
@@ -530,8 +529,7 @@ fn containers() -> Vec<Tampered> {
     ]
 }
 
-/// An image whose signature message has `value` in the place `part`.
-pub(crate) fn signed(part: usize, value: Value) -> Vec<u8> {
+pub(crate) fn signed_with(part: usize, value: Value) -> Vec<u8> {
     let change = |content: &[u8]| {
         let (description, data) = content.split_at(content[3].into());
         let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
@@ -553,7 +551,6 @@ fn hidden_data() -> Vec<Tampered> {
     };
     let with =
         |label: &str, more: Vec<u8>| changed(label, &|content| [content, more.as_slice()].concat());
-    // Changes the flags of the description, and puts `more` after its label.
     let described = |content: &[u8], flags: u8, more: &[u8]| {
         let (description, rest) = content.split_at(content[3].into());
         let (kind, label) = (&description[8..24], &description[25..]);
@@ -646,57 +643,57 @@ fn hidden_data() -> Vec<Tampered> {
         },
         Tampered {
             name: "data in the padding of the signature",
-            file: signed(1, Value::map([("pad", Value::Bytes(b"more".to_vec()))])),
+            file: signed_with(1, Value::map([("pad", Value::Bytes(b"more".to_vec()))])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "data in the place of the claim in the signature",
-            file: signed(2, Value::Bytes(b"more".to_vec())),
+            file: signed_with(2, Value::Bytes(b"more".to_vec())),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "an unknown key in the header of the signature",
-            file: signed(1, Value::map([("pad3", Value::Bytes(FORGED.into()))])),
+            file: signed_with(1, Value::map([("pad3", Value::Bytes(FORGED.into()))])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "an integer key in the header of the signature",
-            file: signed(1, Value::Map(vec![(Value::Int(1), Value::Int(-7))])),
+            file: signed_with(1, Value::Map(vec![(Value::Int(1), Value::Int(-7))])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a header of the signature that is a byte string",
-            file: signed(1, Value::Bytes(FORGED.into())),
+            file: signed_with(1, Value::Bytes(FORGED.into())),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a header of the signature that is a list",
-            file: signed(1, Value::Array(vec![FORGED.into()])),
+            file: signed_with(1, Value::Array(vec![FORGED.into()])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a second list of certificates in the signature",
-            file: signed(1, Value::map([("x5chain", Value::Bytes(FORGED.into()))])),
+            file: signed_with(1, Value::map([("x5chain", Value::Bytes(FORGED.into()))])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a time stamp that is a text",
-            file: signed(1, Value::map([("sigTst2", FORGED.into())])),
+            file: signed_with(1, Value::map([("sigTst2", FORGED.into())])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a time stamp with no time",
-            file: signed(1, stamps(FORGED.into())),
+            file: signed_with(1, stamps(FORGED.into())),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a time of an old program that is a text",
-            file: signed(1, Value::map([("temp_signing_time", FORGED.into())])),
+            file: signed_with(1, Value::map([("temp_signing_time", FORGED.into())])),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "a result of a certificate check that is not in DER",
-            file: signed(
+            file: signed_with(
                 1,
                 Value::map([(
                     "rVals",

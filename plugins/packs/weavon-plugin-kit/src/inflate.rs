@@ -27,9 +27,8 @@ pub struct Step {
     pub is_end: bool,
 }
 
-/// Decompresses one deflate stream or one gzip member. A block with no data
-/// uses much more fuel than its size shows, so each block after the first one
-/// spends from a [`Work`].
+/// Decompresses one deflate stream or one gzip member. Each step after the
+/// first one spends from a [`Work`].
 pub struct Inflater {
     state: Inflate,
     work: Work,
@@ -61,8 +60,8 @@ impl Inflater {
     /// # Errors
     ///
     /// [`Failure::Malformed`] for data that breaks its format or ends too
-    /// early, and [`Failure::Limit`] for an empty `output` or for too many
-    /// blocks.
+    /// early, and [`Failure::Limit`] for an empty `output` or when the budget
+    /// is too small.
     pub fn step(&mut self, input: &[u8], output: &mut [u8]) -> Result<Step, Failure> {
         if output.is_empty() {
             return Err(Failure::Limit);

@@ -150,7 +150,6 @@ fn is_list(value: &Value, is_item: impl Fn(&Value) -> bool) -> bool {
     !value.items().is_empty() && value.items().iter().all(is_item)
 }
 
-/// The value of a map that has only the key `key`.
 fn only<'v>(map: &'v Value, key: &str) -> Option<&'v Value> {
     match map {
         Value::Map(entries) if entries.len() == 1 => map.get(key),
@@ -172,7 +171,7 @@ fn are_time_stamps(value: &Value, work: &Work) -> Result<bool, Failure> {
 }
 
 /// Tells whether `text` has only the characters of a time of RFC 3339, and is
-/// not longer than one.
+/// not longer than a time with nanoseconds.
 fn is_date_time(text: &str) -> bool {
     const MAX_LEN: usize = "2026-12-22T08:30:00.123456789+00:00".len();
     let is_part = |byte: u8| byte.is_ascii_digit() || b"-:.+TZ".contains(&byte);

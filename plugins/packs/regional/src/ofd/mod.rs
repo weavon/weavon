@@ -22,9 +22,9 @@ use page::{Drawing, Page};
 
 const ROOT: &str = "OFD.xml";
 const MAX_WARNINGS: usize = 64;
-/// The measured fuel to decompress and to scan one byte of white space is 41. An
-/// XML file with text uses at least 140. This value refuses the first file, and
-/// not a file with text that fits the default fuel.
+/// The measured fuel to decompress and to scan one byte is 41 for white space,
+/// and at least 140 for an XML file with text. This value is lower, so a file
+/// with text that fits the default fuel also fits the budget.
 const UNITS_PER_BYTE: u64 = 32;
 /// The measured fuel to make a tree of one byte of small elements.
 const UNITS_PER_TREE_BYTE: u64 = 250;

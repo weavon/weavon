@@ -12,7 +12,6 @@ pub(crate) fn with_unix_mode(zip: Vec<u8>, name: &str, mode: u16) -> Vec<u8> {
     with_attributes(zip, name, u32::from(mode) << 16)
 }
 
-/// Changes the external attributes of the entry `name`.
 pub(crate) fn with_attributes(mut zip: Vec<u8>, name: &str, attributes: u32) -> Vec<u8> {
     const HEADER: usize = 46;
     const UNIX: u8 = 3;
@@ -30,8 +29,7 @@ pub(crate) fn with_attributes(mut zip: Vec<u8>, name: &str, attributes: u32) -> 
     zip
 }
 
-/// Removes the name of the last entry, which has the name `#`.
-pub(crate) fn with_no_name(zip: Vec<u8>) -> Vec<u8> {
+pub(crate) fn without_last_name(zip: Vec<u8>) -> Vec<u8> {
     const END: usize = 22;
     const NAME: usize = 46;
     let end = zip.len() - END;

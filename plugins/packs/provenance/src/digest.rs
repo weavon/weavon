@@ -210,7 +210,7 @@ impl Budget {
 
     /// The budget of a run that reads Content Credentials. Each cost of such a
     /// run is at least one tenth above the measured fuel, so this budget can be
-    /// above the limit of the host.
+    /// above the limit of `weavon --sandbox`.
     pub(crate) fn credentials() -> Budget {
         Budget {
             digests: 22_000_000,

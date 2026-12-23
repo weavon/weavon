@@ -140,9 +140,7 @@ impl Files {
         index
     }
 
-    /// Tells that a manifest names the file, and gives `true` for the first
-    /// manifest with `algorithm`.
-    fn is_first(&mut self, index: usize, algorithm: Algorithm) -> bool {
+    fn add_name(&mut self, index: usize, algorithm: Algorithm) -> bool {
         let bit = 1 << algorithm as u8;
         let Some(named) = self.named.get_mut(index) else {
             return false;
@@ -294,7 +292,7 @@ fn manifests(
                 findings.error(&path, text);
             }
             let index = files.index(&entry.path, source);
-            let is_first = files.is_first(index, algorithm);
+            let is_first = files.add_name(index, algorithm);
             let is_file = files.list.get(index).is_some_and(|file| file.len.is_some());
             let units = if is_first && is_file {
                 UNITS_PER_ENTRY

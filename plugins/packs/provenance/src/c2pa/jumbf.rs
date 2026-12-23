@@ -80,7 +80,8 @@ fn next(bytes: &[u8]) -> Result<(RawBox<'_>, &[u8]), Failure> {
     ))
 }
 
-// The flags of a description box. A flag tells that the box has the field.
+// The flags of a description box. Each flag except `REQUESTABLE` tells that the
+// box has the field.
 const REQUESTABLE: u8 = 1;
 const LABEL: u8 = 1 << 1;
 const ID: u8 = 1 << 2;
@@ -92,7 +93,6 @@ struct Description<'b> {
     kind: Kind,
     label: &'b str,
     has_id_or_digest: bool,
-    /// Tells whether the box has data that its flags do not name.
     has_other_data: bool,
 }
 
@@ -145,7 +145,6 @@ pub fn parse(bytes: &[u8]) -> Result<Boxes<'_>, Failure> {
     parse_with(bytes, &Work::default())
 }
 
-/// Reads the boxes as [`parse`] does. It spends from `work`.
 pub(super) fn parse_with<'b>(bytes: &'b [u8], work: &Work) -> Result<Boxes<'b>, Failure> {
     let mut found = Boxes::default();
     let mut rest = bytes;

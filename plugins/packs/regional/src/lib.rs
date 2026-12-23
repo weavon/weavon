@@ -128,8 +128,7 @@ impl Budget {
         spend(&mut self.chars, chars)
     }
 
-    /// The output has one space for many spaces.
-    fn spend_spaces(&self, run: &[u16]) -> Result<(), Failure> {
+    fn spend_repeated_spaces(&self, run: &[u16]) -> Result<(), Failure> {
         const UNITS_PER_SPACE: u64 = 130;
         const SPACE: u16 = 0x20;
         let pairs = run.iter().zip(run.iter().skip(1));

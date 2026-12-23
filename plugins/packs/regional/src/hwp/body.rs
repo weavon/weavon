@@ -171,7 +171,7 @@ impl<'b> Reader<'b> {
                     .position(|&unit| unit < 0x20)
                     .unwrap_or(run.len());
                 let run = run.get(..len).unwrap_or_default();
-                self.budget.spend_spaces(run)?;
+                self.budget.spend_repeated_spaces(run)?;
                 push_utf16(line.text(style), run.iter().copied());
                 at += len.max(1);
                 continue;

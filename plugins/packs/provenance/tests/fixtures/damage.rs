@@ -103,7 +103,6 @@ fn text_cases() -> Vec<Case> {
 
 const DECLARATION: &[u8] = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
 
-/// Bags that need much more work than their size shows.
 fn long_bag_cases() -> Vec<Case> {
     let bag =
         |name: &str, text: String| zip(&[("bagit.txt", DECLARATION), (name, text.as_bytes())]);
@@ -318,7 +317,6 @@ fn bag_cases() -> Vec<Case> {
     ]
 }
 
-/// Credentials that need much more work than their size shows.
 fn long_credential_cases() -> Vec<Case> {
     let store = |claim: &Value, boxes: &[u8]| {
         let claim = superbox(b"c2cl", "c2pa.claim", &sized(b"cbor", &claim.to_bytes()));
@@ -344,16 +342,15 @@ fn long_credential_cases() -> Vec<Case> {
     let long_keys = long_keys.map(|key| (Value::Text(key), Value::Int(0)));
     let claim = |field, items: Vec<Value>| Value::map([(field, Value::Array(items))]);
     let reference = |label: String| {
+        const UNKNOWN_ALGORITHM: &str = "test";
         let url = format!("self#jumbf=c2pa.assertions/{label}");
-        // The plugin does not know this algorithm, so it checks no digest.
-        Value::map([("url", Value::Text(url)), ("alg", "test".into())])
+        Value::map([("url", Value::Text(url)), ("alg", UNKNOWN_ALGORITHM.into())])
     };
     let references = (0..12_000).map(|at| reference(number(at))).collect();
     let ranges = (0..12_000).map(|at| range(at * 2, 1));
     let ranges = claim("exclusions", ranges.collect()).to_bytes();
     let digest = "c2pa.hash.data";
     let named = |label: &str| claim("assertions", vec![reference(label.to_owned())]);
-    // The names of the certificate are empty.
     let element = |tag, content: &[u8]| [&[tag, content.len() as u8], content].concat();
     let empty = element(0x30, b"");
     let dates = element(0x30, &element(0x17, b"260101000000Z").repeat(2));
@@ -455,8 +452,7 @@ fn credential_cases() -> Vec<Case> {
     let segment = [0xFF, 0xE1, 0, 2];
     let chunk = b"\0\0\0\0teXt\0\0\0\0";
     let assertions = superbox(b"c2as", "c2pa.assertions", b"").repeat(2);
-    // The values of the keys are 0. The keys are not in their order.
-    let keys: Vec<u8> = (0..0x7FFF_u16)
+    let unsorted_keys: Vec<u8> = (0..0x7FFF_u16)
         .flat_map(|key| [&[0x19][..], &key.wrapping_mul(0x5A5D).to_be_bytes(), &[0]].concat())
         .collect();
     let pad = |bytes: &[u8]| ("pad".into(), Value::Bytes(bytes.to_vec()));
@@ -504,7 +500,7 @@ fn credential_cases() -> Vec<Case> {
         ),
         (
             "a claim with too many keys",
-            claim(&[&[0xB9, 0x7F, 0xFF][..], &keys].concat()),
+            claim(&[&[0xB9, 0x7F, 0xFF][..], &unsorted_keys].concat()),
             LIMIT,
         ),
         (

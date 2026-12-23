@@ -84,7 +84,6 @@ pub(super) struct Item {
     pub(super) at: u64,
 }
 
-/// The text of a tag file.
 #[derive(Default)]
 pub(super) struct Text {
     pub(super) text: String,
@@ -94,7 +93,6 @@ pub(super) struct Text {
 }
 
 impl Text {
-    /// Takes the fuel of a line that gives output.
     pub(super) fn spend(&self, budget: &mut Budget, units: u64) -> Result<(), Failure> {
         if self.is_repeated {
             budget.work().spend(1, units)
@@ -113,7 +111,6 @@ enum Container<'i> {
 pub(super) struct Source<'i> {
     container: Container<'i>,
     files: Vec<Item>,
-    /// Tells that a tar archive has the property of [`Text::is_repeated`].
     is_repeated: bool,
 }
 
@@ -305,7 +302,6 @@ impl<'i> Source<'i> {
         let work = budget.work().clone();
         let mut is_tar_repeated = false;
         let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
-            // The entries and the names each can use one half of the budget.
             let half = work.left() / 2;
             let limits = zip::Limits {
                 entries: ZIP.entries.min((half / UNITS_PER_ZIP_ENTRY) as usize),

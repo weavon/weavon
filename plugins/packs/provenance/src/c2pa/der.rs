@@ -4,8 +4,8 @@
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
-/// The measured fuel to read a certificate, a byte of its names, a time stamp,
-/// and a byte of a time stamp.
+/// The measured fuel to read a certificate, a byte of a field that is ASCII, a
+/// byte of a different field, a time stamp, and a byte of a time stamp.
 const UNITS_PER_CERTIFICATE: u64 = 9_000;
 const UNITS_PER_ASCII_BYTE: u64 = 100;
 const UNITS_PER_NAME_BYTE: u64 = 450;
@@ -58,7 +58,6 @@ fn sequence(bytes: &[u8]) -> Option<Elements<'_>> {
     (first.tag == SEQUENCE).then_some(Elements(first.content))
 }
 
-/// Tells whether `bytes` is one sequence and nothing more.
 pub(super) fn is_sequence(bytes: &[u8]) -> bool {
     let mut elements = Elements(bytes);
     let first = elements.next();
@@ -131,7 +130,7 @@ pub struct Certificate {
 }
 
 impl Certificate {
-    /// Reads a certificate (RFC 5280). It spends from `work`.
+    /// Reads a certificate (RFC 5280).
     pub(super) fn parse(bytes: &[u8], work: &Work) -> Result<Certificate, Failure> {
         work.spend(1, UNITS_PER_CERTIFICATE)?;
         let [issuer, validity, subject] = names_and_dates(bytes).ok_or(Failure::Malformed)?;
@@ -160,7 +159,6 @@ impl Certificate {
     }
 }
 
-/// The issuer, the validity, and the subject of a certificate.
 fn names_and_dates(bytes: &[u8]) -> Option<[Element<'_>; 3]> {
     let body = sequence(bytes)?.next()?;
     let mut fields = Elements(body.content).peekable();
@@ -170,7 +168,7 @@ fn names_and_dates(bytes: &[u8]) -> Option<[Element<'_>; 3]> {
 }
 
 /// The time in an RFC 3161 time stamp. The content type `id-ct-TSTInfo` comes
-/// before the content. It spends from `work`.
+/// before the content.
 pub(super) fn stamp_time(bytes: &[u8], work: &Work) -> Result<Option<String>, Failure> {
     work.spend(1, UNITS_PER_STAMP)?;
     work.spend(bytes.len(), UNITS_PER_STAMP_BYTE)?;

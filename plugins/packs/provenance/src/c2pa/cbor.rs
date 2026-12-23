@@ -193,7 +193,6 @@ pub fn parse(bytes: &[u8]) -> Result<Value, Failure> {
     parse_with(bytes, &Work::default())
 }
 
-/// Reads one item as [`parse`] does. It spends from `work`.
 pub(super) fn parse_with(bytes: &[u8], work: &Work) -> Result<Value, Failure> {
     let mut reader = Reader { rest: bytes, work };
     let value = reader.value(0)?;

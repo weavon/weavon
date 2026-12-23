@@ -1,7 +1,7 @@
 use weavon_plugin_sdk::Failure;
 
 use super::fixtures::credential::sized;
-use super::fixtures::tampered::{self, removal, signed};
+use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
     JPEG, LABEL, LATER_LABEL, PNG, builder, file_type, images_with_more_data, jpeg, media,
     open_ended, pdf, pdf_with_photo, png, provenance_box, revised_files, riff, sidecar,
@@ -386,7 +386,7 @@ fn header_that_the_signature_does_not_cover_can_have_the_values_of_c2pa() {
             "2022-01-11T21:34:41.899598+00:00".into(),
         ),
     ]);
-    let outline = convert(&signed(1, header));
+    let outline = convert(&signed_with(1, header));
     assert_eq!(
         fact(&outline, "Time stamp"),
         Some("2027-01-01 08:30:00 UTC")

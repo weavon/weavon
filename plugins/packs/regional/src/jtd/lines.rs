@@ -279,7 +279,7 @@ impl Reader<'_, '_> {
                     Token::Unit(_) => {
                         let end = self.run_end(at, part.end);
                         let run = units.get(at..end).unwrap_or_default();
-                        self.budget.spend_spaces(run)?;
+                        self.budget.spend_repeated_spaces(run)?;
                         push_utf16(line.text(self.style(at)), run.iter().copied());
                         tokens.at = end;
                     }

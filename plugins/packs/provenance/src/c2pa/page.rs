@@ -60,7 +60,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     }
 
     let shown = store.manifests.iter().zip(&report.assertions);
-    let shown = shown.flat_map(|(manifest, checks)| known(manifest, checks));
+    let shown = shown.flat_map(|(manifest, checks)| without_failed(manifest, checks));
     let shown = shown.map(|(assertion, _)| match &assertion.content {
         Content::Data(data) => shown_units(data),
         _ => 0,
@@ -101,8 +101,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     page.finish()
 }
 
-/// The assertions that are a part of the claim.
-fn known<'m>(
+fn without_failed<'m>(
     manifest: &'m Manifest<'_>,
     checks: &'m [Check],
 ) -> impl Iterator<Item = (&'m Assertion<'m>, Check)> {
@@ -162,9 +161,11 @@ fn write_manifest(
     page.facts(facts)?;
 
     let data = |name: &'static str| {
-        known(manifest, checks).filter_map(move |(assertion, check)| match &assertion.content {
-            Content::Data(data) if assertion.is(name) => Some((data, check)),
-            _ => None,
+        without_failed(manifest, checks).filter_map(move |(assertion, check)| {
+            match &assertion.content {
+                Content::Data(data) if assertion.is(name) => Some((data, check)),
+                _ => None,
+            }
         })
     };
     let actions: Vec<_> = data("c2pa.actions")
@@ -210,7 +211,7 @@ fn write_manifest(
         ]
     });
     page.table(&["Assertion", "Content", "Check"], rows.collect())?;
-    for (assertion, _) in known(manifest, checks) {
+    for (assertion, _) in without_failed(manifest, checks) {
         write_data(assertion, page)?;
     }
     Ok(())

@@ -11,8 +11,7 @@ use crate::flow::{Item, Marker, Role};
 use crate::inline::{Script, Style};
 
 const LEVELS: usize = 7;
-/// A numbering uses more memory than its record. This value limits the memory
-/// of all numberings.
+/// This value is not measured. It limits the memory of all numberings together.
 const UNITS_PER_NUMBERING: u64 = 4_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

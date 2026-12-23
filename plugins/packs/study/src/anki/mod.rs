@@ -30,8 +30,8 @@ const LIMITS: Limits = Limits {
     ratio: 1_000,
 };
 
-/// A collection of notes is at most this number of times as long as its
-/// compressed data. The other bytes repeat the same content.
+/// A usual collection is at most this number of times as long as its compressed
+/// data. Each byte above this length spends [`UNITS_PER_REPEATED_BYTE`].
 const COMMON_RATIO: u64 = 8;
 /// The measured fuel to decompress and to check one byte is 12. This value
 /// includes a part of the fuel to read the byte.

@@ -227,7 +227,6 @@ fn text(value: &str) -> Value<'_> {
     (13 + 2 * value.len(), value.as_bytes())
 }
 
-/// A cell of a leaf page, with the row number `row`.
 fn cell(row: u8, values: &[Value<'_>]) -> Vec<u8> {
     let kinds: Vec<_> = values.iter().flat_map(|(kind, _)| varint(*kind)).collect();
     let mut record = varint(1 + kinds.len());
@@ -238,15 +237,13 @@ fn cell(row: u8, values: &[Value<'_>]) -> Vec<u8> {
 
 const LARGE_PAGE: usize = 1 << 16;
 
-/// A page with `count` cells for each of `cells`. The cells of one text share
-/// their bytes.
-fn leaf(head: &[u8], count: usize, cells: &[Vec<u8>]) -> Vec<u8> {
+fn leaf(head: &[u8], copies: usize, cells: &[Vec<u8>]) -> Vec<u8> {
     const LEAF: u8 = 13;
     let mut starts = Vec::new();
     let mut start = LARGE_PAGE;
     for cell in cells {
         start -= cell.len();
-        starts.extend(vec![start as u16; count]);
+        starts.extend(vec![start as u16; copies]);
     }
     let mut page = head.to_vec();
     page.extend([LEAF, 0, 0]);
@@ -278,9 +275,9 @@ fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
     old_package(&leaf(&file_head(), count, &[cell(1, &values)]))
 }
 
-/// A collection with these tables. Each table has its name, its columns, and
-/// its leaf pages.
-fn collection(tables: &[(&str, &str, Vec<Vec<u8>>)]) -> Vec<u8> {
+type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
+
+fn collection(tables: &[Table<'_>]) -> Vec<u8> {
     const INTERIOR: u8 = 5;
     let mut pages: Vec<Vec<u8>> = Vec::new();
     let mut objects = Vec::new();
@@ -313,7 +310,6 @@ fn collection(tables: &[(&str, &str, Vec<Vec<u8>>)]) -> Vec<u8> {
     file
 }
 
-/// A collection with one table description, which continues on `pages` pages.
 fn long_description(pages: usize) -> Vec<u8> {
     let (note, _) = one_long_note(&[6, 0, 0, 0, 0, 0], pages, 2);
     let root = &note[(NOTES_ROOT - 1) * PAGE..NOTES_ROOT * PAGE];
@@ -337,9 +333,6 @@ const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queu
 const NAMES: &str = "id integer primary key, name";
 const FIELDS: &str = "ntid, name";
 
-type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
-
-/// The leaf pages of a table with these cells.
 fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
     let mut leaves = Vec::new();
     let (mut page, mut size) = (Vec::new(), 8);
@@ -403,7 +396,6 @@ fn old_collection(notes: Table<'_>, cards: Table<'_>) -> Vec<u8> {
     collection(&[notes, cards, settings("{}", 1)])
 }
 
-/// A new collection with these numbers of note types, fields, and decks.
 fn names(types: usize, fields: usize, decks: usize) -> Vec<u8> {
     let name = cell(1, &[(0, &[]), text("a")]);
     let field = cell(1, &[(1, &[1]), text("a")]);
@@ -417,7 +409,6 @@ fn names(types: usize, fields: usize, decks: usize) -> Vec<u8> {
 }
 
 fn row_cases() -> Vec<Case> {
-    // The largest number of rows of 3 bytes in 2.
     let shared = |pages: usize, count: usize| vec![leaf(&[], count, &[vec![1, 1, 1]]); pages];
     let one = |values: &[Value<'_>]| pages([cell(1, values)]);
     let mixed = |at: u32| at.wrapping_mul(0x9E37_79B1);
@@ -582,7 +573,6 @@ fn text_cases() -> Vec<Case> {
     ]
 }
 
-/// Zstandard blocks that need much more work than their size shows.
 fn block_cases() -> Vec<Case> {
     const RLE_CODES: u8 = 0x54;
     let file = old_collection(one_note(), one_card());
