@@ -1,6 +1,8 @@
 //! The `[...]` options of commands: where an option ends, its tokens and
 //! its inlines.
 
+use std::collections::HashMap;
+
 use super::*;
 
 impl<'a, 'c> Parser<'a, 'c> {
@@ -118,10 +120,15 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// Consumes the text of an option up to the `]` that ends it, and gives
-    /// each token to `keep`.
+    /// each token to `keep`. After the deadline, the rest of the option stays in
+    /// the input, so the caller has a next round.
     fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) {
         let mut inner_brackets = option.inner_brackets;
-        loop {
+        for read in 0usize.. {
+            if read.is_multiple_of(DEADLINE_ROUNDS) && self.context.check_deadline().is_err() {
+                self.stop_at_next_round();
+                return;
+            }
             if option.conditionals == Conditionals::Evaluated
                 && self.peek_raw().is_some_and(|tok| {
                     self.conditional_word(tok).is_some() || self.macro_opens(tok).is_some()
@@ -143,6 +150,16 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return;
             };
             keep(tok);
+        }
+    }
+
+    /// Lets the next round check the deadline. The next tokens do not expand, so
+    /// no expansion fails before that round.
+    fn stop_at_next_round(&mut self) {
+        self.rounds -= self.rounds % DEADLINE_ROUNDS;
+        let input = self.tokens.iter_mut().skip(self.position);
+        for tok in self.pending.iter_mut().chain(input) {
+            tok.frozen = true;
         }
     }
 
@@ -200,6 +217,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             open: Vec::new(),
             without_end: 0,
             is_cut: false,
+            opened_by: HashMap::new(),
         }
     }
 
@@ -342,6 +360,9 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     without_end: usize,
     /// True when `count` stopped the search for the end of a branch.
     is_cut: bool,
+    /// The results of [`Parser::macro_opens`], so that an option with many
+    /// calls of a macro reads its body one time.
+    opened_by: HashMap<&'p str, Option<bool>>,
 }
 
 impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
@@ -383,6 +404,15 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
             *tokens = self.tokens.clone();
         }
         passes
+    }
+
+    fn macro_opens(&mut self, tok: &'p Tok) -> Option<bool> {
+        let parser = self.parser;
+        if !parser.macros_open || tok.frozen {
+            return None;
+        }
+        let opens = self.opened_by.entry(parser.tok_word(tok)?);
+        *opens.or_insert_with(|| parser.macro_opens(tok))
     }
 
     fn read(&mut self) -> Option<&'p Tok> {
@@ -456,7 +486,7 @@ impl<'p> Iterator for ChosenTokens<'p, '_, '_> {
                 while self.tokens.place > next && self.read().is_some() {}
                 continue;
             }
-            let evaluated = if let Some(value) = parser.macro_opens(tok) {
+            let evaluated = if let Some(value) = self.macro_opens(tok) {
                 if value {
                     self.open_branch(place, false);
                 }

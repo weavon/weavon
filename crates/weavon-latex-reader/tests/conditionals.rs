@@ -390,25 +390,25 @@ mod tests {
 
     #[test]
     fn a_stop_ends_the_text_of_a_long_option() {
-        let opens = format!("\\def\\big{{{}\\iftrue}}\n", "a ".repeat(119));
-        let expanded = "\\big ".repeat(120_000);
-        let plain = "a ".repeat(500_000);
-        for text in [
-            format!("{opens}\\foo[{expanded}]\n"),
-            format!("\\foo[{plain}]\n"),
-        ] {
-            assert_eq!(read_until(&text, 1), Err(Error::Timeout));
-            let token = CancelToken::new();
-            let cancelled = std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    std::thread::sleep(Duration::from_millis(1));
-                    token.cancel();
-                });
-                read_with(&text, |context| {
-                    context.set_cancel_token(Some(token.clone()));
-                })
-            });
-            assert_eq!(cancelled, Err(Error::Cancelled));
+        let plain = format!("\\foo[{}]\n", "a ".repeat(500_000));
+        assert_eq!(read_until(&plain, 1), Err(Error::Timeout));
+
+        let body = "a ".repeat(119);
+        let calls = "\\big ".repeat(120_000);
+        let expanded = format!("\\def\\big{{{body}\\iftrue}}\n\\foo[{calls}]\n");
+        for millis in [1, 20, 40] {
+            assert_eq!(read_until(&expanded, millis), Err(Error::Timeout));
         }
+        let token = CancelToken::new();
+        let cancelled = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(1));
+                token.cancel();
+            });
+            read_with(&expanded, |context| {
+                context.set_cancel_token(Some(token.clone()));
+            })
+        });
+        assert_eq!(cancelled, Err(Error::Cancelled));
     }
 }
