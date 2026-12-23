@@ -652,3 +652,36 @@ fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
     doc.stamp = file.stamp.filter(|(time, _)| Some(*time) < settled);
     Some(doc)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_does_not_list_the_folder_that_replaced_a_root() {
+        let base = std::env::temp_dir().join(format!("weavon-lsp-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["work/inside.md", "other/outside.md"] {
+            let path = base.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "# A\n").unwrap();
+        }
+        let root = Root::new(base.join("work")).unwrap();
+        let names = || {
+            let mut found = Vec::new();
+            walk(
+                vec![Rc::clone(&root)],
+                true,
+                &CancelToken::new(),
+                &mut found,
+            );
+            let names = found.iter().map(|file| file.path.file_name().unwrap());
+            names.map(OsStr::to_os_string).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["inside.md"]);
+        std::fs::rename(base.join("work"), base.join("moved")).unwrap();
+        std::fs::rename(base.join("other"), base.join("work")).unwrap();
+        assert!(names().is_empty(), "{:?}", names());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}
