@@ -4,17 +4,19 @@ use weavon_plugin_sdk::Failure;
 use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
 use super::jtd::{self, RECORD};
 use super::ofd::{self, Content, text};
-use super::{Property, cfb, close_longest_chain, le16, property_set, share_stream};
+use super::{cfb, close_longest_chain, le16, share_stream, summary};
 
-const SUCCESS: i32 = 0;
+pub(crate) const SUCCESS: i32 = 0;
 const MALFORMED: i32 = Failure::Malformed.status();
-const LIMIT: i32 = Failure::Limit.status();
+pub(crate) const LIMIT: i32 = Failure::Limit.status();
 const ENCRYPTED: i32 = Failure::Encrypted.status();
 
 pub(crate) type Case = (&'static str, Vec<u8>, i32);
 
 pub(crate) fn cases() -> Vec<Case> {
-    [container_cases(), hwp_cases(), jtd_cases(), ofd_cases()].concat()
+    let mut cases = [container_cases(), hwp_cases(), jtd_cases(), ofd_cases()].concat();
+    cases.extend(summary::cases());
+    cases
 }
 
 pub(crate) fn complete_files() -> [Vec<u8>; 3] {
@@ -619,15 +621,6 @@ fn jtd_cases() -> Vec<Case> {
             "many rules with the longest distances",
             jtd::jtd(&jtd::line_header(&[0xFFFF; 200]).repeat(1_000)),
             SUCCESS,
-        ),
-        (
-            "a summary with only commas",
-            {
-                let commas = property_set(&[(5, Property::Bytes(&[b','; 500_000]))]);
-                let text = jtd::store(&[jtd::text_stream(&[], &[])]);
-                cfb(&[("DocumentText", text), ("\u{5}SummaryInformation", commas)])
-            },
-            LIMIT,
         ),
     ]
 }

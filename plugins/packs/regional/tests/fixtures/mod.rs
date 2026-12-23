@@ -9,6 +9,7 @@ pub(crate) mod damage;
 pub(crate) mod hwp;
 pub(crate) mod jtd;
 pub(crate) mod ofd;
+pub(crate) mod summary;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
