@@ -118,8 +118,9 @@ impl Trace<'_> {
         let (line, column) = place.split_once(':')?;
         let line = self
             .lines
-            .get(line.parse::<usize>().ok()?.checked_sub(1)?)?;
-        line.checked_add(column.parse().ok()?)?.checked_sub(1)
+            .get(weavon_data::parse_usize(line)?.checked_sub(1)?)?;
+        line.checked_add(weavon_data::parse_usize(column)?)?
+            .checked_sub(1)
     }
 }
 

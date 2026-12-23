@@ -4,6 +4,7 @@ use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::csljson::reference_to_meta;
 use weavon_citeproc::reference::{Date, DateParts, Reference, Val, Variable, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
+use weavon_core::shared::PushCold as _;
 use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
@@ -249,7 +250,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
         || record
             .get("options")
             .is_some_and(|options| options.split(',').any(|part| part.trim() == "useprefix"));
-    for (key, field) in [
+    for &(key, field) in &[
         ("author", "author"),
         ("editor", "editor"),
         ("bookauthor", "container-author"),
@@ -271,7 +272,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
 }
 
 fn plain_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
-    for (key, field) in [
+    for &(key, field) in &[
         ("abstract", "abstract"),
         ("edition", "edition"),
         ("chapter", "chapter-number"),
@@ -308,7 +309,7 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
         let parts = if localized != value {
             vec![Inline::Str(weavon_core::shared::text_from(localized))]
         } else if kind == "article-journal"
-            && let Ok(number) = value.parse::<u64>()
+            && let Some(number) = weavon_data::parse_u64(value)
         {
             let suffix = match (number % 100, number % 10) {
                 (11..=13, _) => "th",
@@ -375,7 +376,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
     }
     insert(map, "issue", issue);
     let mut publisher = Vec::new();
-    for field in [
+    for &field in &[
         "school",
         "institution",
         "organization",
@@ -431,10 +432,10 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
             _ => None,
         };
         if let Some(base) = base {
-            string(map, "url", weavon_data::concat2(base, id));
+            string(map, "url", &weavon_data::concat2(base, id));
         }
     }
-    for key in ["doi", "isbn", "issn", "url", "pmid", "pmcid"] {
+    for &key in &["doi", "isbn", "issn", "url", "pmid", "pmcid"] {
         let show = !record.option(key, "false") || key == "url" && kind == "webpage";
         if show && let Some(value) = record.get(key) {
             string(map, key, value);
@@ -448,7 +449,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
         .and_then(date_string)
         .or_else(|| year_month_day(record))
     {
-        string(map, "issued", date);
+        string(map, "issued", &date);
     } else if let Some(year) = record.get("year") {
         string(map, "issued", year);
         if year == "forthcoming" {
@@ -459,19 +460,19 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
             );
         }
     }
-    for (key, target) in [
+    for &(key, target) in &[
         ("origdate", "original-date"),
         ("urldate", "accessed"),
         ("eventdate", "event-date"),
     ] {
         if let Some(date) = record.get(key).and_then(date_string) {
-            string(map, target, date);
+            string(map, target, &date);
         }
     }
     if !map.contains_key("original-date")
         && let Some(date) = record.get("origyear").and_then(date_string)
     {
-        string(map, "original-date", date);
+        string(map, "original-date", &date);
     }
     if let Some(value) = record.get("pubstate") {
         insert(
@@ -601,7 +602,7 @@ fn join(out: &mut Vec<Inline>, next: Vec<Inline>, separator: &str) {
     }
     if !out.is_empty() {
         match out.last_mut() {
-            Some(Inline::Str(text)) => text.push_str(separator),
+            Some(Inline::Str(text)) => text.push_str_cold(separator),
             _ => out.push(Inline::Str(weavon_core::shared::text_from(separator))),
         }
         out.push(Inline::Space);
@@ -632,7 +633,7 @@ pub(crate) const MONTHS: [&str; 12] = [
 
 fn year_month_day(record: &Record<'_>) -> Option<Text> {
     let year = record.get("year")?;
-    if let Ok(number) = year.parse::<i64>() {
+    if let Some(number) = weavon_data::parse_i64(year) {
         let mut parts = vec![number];
         if let Some(month) = record.get("month").and_then(|month| {
             weavon_data::parse_i64(month).or_else(|| {

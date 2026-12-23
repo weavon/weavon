@@ -395,7 +395,7 @@ impl Notebook<'_> {
                         .push(required(output, if legacy { "stream" } else { "name" }, string)?.into_text());
                     required(output, "text", text)?
                 } else {
-                    for key in ["ename", "evalue"] {
+                    for &key in &["ename", "evalue"] {
                         push(&mut attr, key, required(output, key, string)?);
                     }
                     let mut trace = String::new();

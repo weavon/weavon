@@ -350,7 +350,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
     let frame = |index: usize, budget: &mut u64| -> Result<Frame> {
         let fields = &entries[index].fields;
         let mut parents = Vec::new();
-        for key in ["crossref", "xdata"] {
+        for &key in &["crossref", "xdata"] {
             if let Some(ids) = fields.get(key) {
                 for id in ids.split(',') {
                     charge(budget, id.len().saturating_add(1))?;

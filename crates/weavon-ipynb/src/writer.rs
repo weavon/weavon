@@ -498,7 +498,7 @@ impl NotebookWriter<'_> {
                 field(&mut output, "name", string(name));
                 "text"
             } else {
-                for key in ["ename", "evalue"] {
+                for &key in &["ename", "evalue"] {
                     field(&mut output, key, string(attr.get(key).unwrap_or_default()));
                 }
                 "traceback"

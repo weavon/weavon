@@ -148,7 +148,7 @@ impl EntryWriter<'_> {
                 _ => "misc",
             },
         };
-        for (key, target) in [
+        for &(key, target) in &[
             ("author", "author"),
             ("editor", "editor"),
             ("translator", "translator"),
@@ -183,7 +183,7 @@ impl EntryWriter<'_> {
             },
             _ => {}
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("collection-title", "series"),
             ("edition", "edition"),
             ("volume", "volume"),
@@ -191,7 +191,7 @@ impl EntryWriter<'_> {
         ] {
             self.normal(key, target)?;
         }
-        for key in ["issue", "collection-number", "number"] {
+        for &key in &["issue", "collection-number", "number"] {
             if self.map.contains_key(key) {
                 self.normal(key, "number")?;
                 break;
@@ -212,7 +212,7 @@ impl EntryWriter<'_> {
         if !self.latex {
             self.normal("note", "note")?;
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("URL", "url"),
             ("DOI", "doi"),
             ("ISBN", "isbn"),
@@ -302,7 +302,7 @@ impl EntryWriter<'_> {
 
     fn dates(&mut self) -> Result<()> {
         if self.latex {
-            for (key, target) in [
+            for &(key, target) in &[
                 ("issued", "date"),
                 ("event-date", "eventdate"),
                 ("accessed", "urldate"),
@@ -505,7 +505,7 @@ fn date(value: &MetaValue) -> Option<Date> {
                             parts
                                 .iter()
                                 .take(3)
-                                .map(|p| stringify_meta(p).parse().unwrap_or(0))
+                                .map(|p| weavon_data::parse_i64(&stringify_meta(p)).unwrap_or(0))
                                 .collect(),
                         ))
                     })
@@ -544,7 +544,7 @@ fn date(value: &MetaValue) -> Option<Date> {
 fn date_parts(map: &Fields) -> Option<DateParts> {
     let get = |key| {
         map.get(key)
-            .and_then(|value| stringify_meta(value).parse::<i64>().ok())
+            .and_then(|value| weavon_data::parse_i64(&stringify_meta(value)))
     };
     let year = get("year")?;
     let mut parts = vec![year];

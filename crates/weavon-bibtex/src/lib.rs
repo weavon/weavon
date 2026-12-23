@@ -190,15 +190,11 @@ fn parse_field(
     }
 }
 
-fn string(map: &mut Fields, key: &str, value: impl Into<Text>) {
-    string_inner(map, key, value.into());
-}
-
 #[inline(never)]
-fn string_inner(map: &mut Fields, key: &str, value: Text) {
+fn string(map: &mut Fields, key: &str, value: &str) {
     map.insert(
         weavon_core::shared::text_from(key),
-        MetaValue::MetaString(value),
+        MetaValue::MetaString(weavon_core::shared::text_from(value)),
     );
 }
 

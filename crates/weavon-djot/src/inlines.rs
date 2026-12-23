@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
+use weavon_core::shared::PushCold as _;
 use weavon_core::shared::emoji_from_alias;
 
 use crate::{attrs, depth_error, heading_text};
@@ -830,7 +831,7 @@ fn collect(tokens: Vec<Token>, positions: Option<&Positions<'_>>) -> Vec<Inline>
             }
             end = token.end;
             match (plain.last_mut(), token.node) {
-                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
+                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str_cold(&text),
                 (_, node) => plain.push(node),
             }
         } else {

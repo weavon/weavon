@@ -202,15 +202,15 @@ fn reference(record: &XmlElement) -> MetaValue {
     }
     for dates in children(record, "dates") {
         for year in children(dates, "year") {
-            string(&mut fields, "issued", issued(text(year).trim()));
+            string(&mut fields, "issued", &issued(text(year).trim()));
         }
     }
     for titles in children(record, "titles") {
-        for (tag, key) in [("title", "title"), ("secondary-title", "container-title")] {
+        for &(tag, key) in &[("title", "title"), ("secondary-title", "container-title")] {
             inline_fields(&mut fields, titles, tag, key);
         }
     }
-    for (tag, key) in [
+    for &(tag, key) in &[
         ("abstract", "abstract"),
         ("isbn", "isbn"),
         ("number", "number"),

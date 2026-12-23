@@ -148,7 +148,7 @@ fn reference(
             }
         }
     }
-    string(&mut map, "id", id);
+    string(&mut map, "id", &id);
     string(&mut map, "type", first(&["TY"]).map_or("", kind));
     if let Some(date) = date {
         string(&mut map, "issued", date);
@@ -165,8 +165,8 @@ fn reference(
             );
         }
     }
-    for (tags, key) in [
-        (&["TI", "T1"][..], "title"),
+    const FIELDS: &[(&[&str], &str)] = &[
+        (&["TI", "T1"], "title"),
         (&["BT", "T2", "JO", "JF"], "container-title"),
         (&["VL"], "volume"),
         (&["IS"], "issue"),
@@ -178,7 +178,8 @@ fn reference(
         (&["AB"], "abstract"),
         (&["ET"], "edition"),
         (&["LA"], "language"),
-    ] {
+    ];
+    for (tags, key) in FIELDS {
         if let Some(value) = first(tags) {
             map.insert(
                 weavon_core::shared::text_from(key),
@@ -206,7 +207,7 @@ fn reference(
         .map(|(_, value)| *value)
         .collect();
     if !keywords.is_empty() {
-        string(&mut map, "keyword", keywords.join(", "));
+        string(&mut map, "keyword", &keywords.join(", "));
     }
     MetaValue::MetaMap(map)
 }

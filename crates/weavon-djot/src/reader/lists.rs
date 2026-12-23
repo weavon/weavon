@@ -53,7 +53,7 @@ pub(super) fn list_marker(text: &str) -> Option<Marker> {
     } else {
         (token.strip_suffix('.')?, ListNumberDelim::Period)
     };
-    let (start, style) = if let Ok(number) = value.parse::<i64>() {
+    let (start, style) = if let Some(number) = weavon_data::parse_i64(value) {
         (number, ListNumberStyle::Decimal)
     } else {
         let lower = value.bytes().all(|b| b.is_ascii_lowercase());
