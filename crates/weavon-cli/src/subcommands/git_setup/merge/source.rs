@@ -65,15 +65,9 @@ impl Side {
             walk_mut(doc, &mut NameMedia { from, names });
             *comments = comments::take(doc);
         });
-        // The reader drops the text of a comment when it keeps the styles.
-        if side
-            .comments
-            .values()
-            .any(|comment| comment.text.is_empty())
-        {
-            let extensions = default_extensions("docx");
-            let mut doc = read_docx(&side.bytes, extensions, &mut run_context(true))?;
-            side.comments.extend(comments::take(&mut doc));
+        if !side.comments.is_empty() {
+            let comments = comments_with_styled_paragraphs(&side.bytes, names)?;
+            side.comments.extend(comments);
         }
         Ok(side)
     }
@@ -171,6 +165,15 @@ impl Side {
         });
         blocks.collect()
     }
+}
+
+/// The read with `Extension::Styles` drops these paragraphs.
+fn comments_with_styled_paragraphs(bytes: &[u8], names: &mut MediaNames) -> Result<Comments> {
+    let mut context = run_context(true);
+    let mut doc = read_docx(bytes, default_extensions("docx"), &mut context)?;
+    let from = &context.media;
+    walk_mut(&mut doc, &mut NameMedia { from, names });
+    Ok(comments::take(&mut doc))
 }
 
 fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Result<Pandoc> {
@@ -293,8 +296,8 @@ pub(super) fn of_merge(
         source.blocks.remove(&hash_block(block));
     }
     let mut deleted: HashSet<_> = ours.comments.keys().map(Text::to_string).collect();
-    for (id, _) in comments::listed(merged, comments) {
-        deleted.remove(id.as_str());
+    for listed in comments::listed(merged, comments) {
+        deleted.remove(listed.id.as_str());
     }
     if !deleted.is_empty() {
         source.archive = None;

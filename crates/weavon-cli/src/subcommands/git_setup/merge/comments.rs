@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
-use weavon::ast::walk::{VisitorMut, Walkable, query_inlines, walk_inlines_mut, walk_mut};
-use weavon::ast::{Inline, Pandoc, Text};
+use weavon::ast::walk::{Visitor, VisitorMut, Walkable, query_inlines, walk_inlines_mut, walk_mut};
+use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::shared::stringify;
 
 use super::source::Side;
@@ -94,38 +96,155 @@ pub(super) fn put(doc: &mut Pandoc, comments: &Comments) {
     });
 }
 
-pub(super) type Listed<'a> = (Text, &'a Comment);
+/// A block or a metadata value of a document.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Unit {
+    text_hash: u64,
+    equal_units_before: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Place {
+    unit: Unit,
+    offset: usize,
+}
+
+pub(super) struct Listed<'a> {
+    pub(super) id: Text,
+    comment: &'a Comment,
+    start: Place,
+    end: Option<Place>,
+    start_unit_text: Rc<str>,
+    equal_count: usize,
+}
+
+impl Listed<'_> {
+    fn places(&self) -> (Place, Option<Place>) {
+        (self.start, self.end)
+    }
+
+    fn next_text(&self) -> String {
+        let text = self.start_unit_text.get(self.start.offset..);
+        text.unwrap_or_default().chars().take(16).collect()
+    }
+
+    fn before_words_after(&self) -> Option<(&str, &str, &str)> {
+        let end = self.end.filter(|end| end.unit == self.start.unit)?;
+        let (start, end) = (self.start.offset, end.offset);
+        let text = &self.start_unit_text;
+        Some((text.get(..start)?, text.get(start..end)?, text.get(end..)?))
+    }
+
+    fn has_words_and_a_side_of(&self, other: &Self) -> bool {
+        match (self.before_words_after(), other.before_words_after()) {
+            (Some((before, words, after)), Some((other_before, other_words, other_after))) => {
+                words == other_words && (before == other_before || after == other_after)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_same_comment(&self, other: &Self) -> bool {
+        let is_unique = self.equal_count == 1 && other.equal_count == 1;
+        self.places() == other.places() || is_unique && self.has_words_and_a_side_of(other)
+    }
+}
 
 pub(super) fn listed<'a>(doc: &Pandoc, comments: &'a Comments) -> Vec<Listed<'a>> {
-    let mut list = Vec::new();
-    query_inlines(doc, |inline| {
-        if let Some((Marker::Start, id)) = marker(inline)
-            && let Some(comment) = comments.get(&id)
-        {
-            list.push((id, comment));
+    #[derive(Default)]
+    struct Read {
+        text: String,
+        markers: Vec<(Marker, Text, usize)>,
+    }
+    impl Visitor for Read {
+        fn inline(&mut self, inline: &Inline) {
+            match (marker(inline), inline) {
+                (Some((kind, id)), _) => self.markers.push((kind, id, self.text.len())),
+                (None, Inline::Str(text)) => self.text.push_str(text),
+                (None, _) => self.text.push(' '),
+            }
         }
-    });
+
+        fn block(&mut self, _: &Block) {
+            self.text.push('\n');
+        }
+    }
+    let mut list: Vec<Listed<'_>> = Vec::new();
+    let mut open = HashMap::new();
+    let mut counts = HashMap::<_, usize>::new();
+    let values = doc.meta.0.values().map(|value| value as &dyn Walkable);
+    let blocks = doc.blocks.iter().map(|block| block as &dyn Walkable);
+    for part in values.chain(blocks) {
+        let mut read = Read::default();
+        part.query(&mut read);
+        let mut hasher = DefaultHasher::new();
+        read.text.hash(&mut hasher);
+        let text_hash = hasher.finish();
+        let count = counts.entry(text_hash).or_default();
+        let unit = Unit {
+            text_hash,
+            equal_units_before: *count,
+        };
+        *count += 1;
+        let text: Rc<str> = read.text.into();
+        for (kind, id, offset) in read.markers {
+            let place = Place { unit, offset };
+            if kind == Marker::End {
+                if let Some(comment) = open.remove(&id).and_then(|at: usize| list.get_mut(at)) {
+                    comment.end = Some(place);
+                }
+            } else if let Some(comment) = comments.get(&id) {
+                open.insert(id.clone(), list.len());
+                list.push(Listed {
+                    id,
+                    comment,
+                    start: place,
+                    end: None,
+                    start_unit_text: Rc::clone(&text),
+                    equal_count: 1,
+                });
+            }
+        }
+    }
+    let content = |comment: &Comment| (comment.attributes.clone(), stringify(&comment.text));
+    let mut counts = HashMap::<_, usize>::new();
+    for listed in &list {
+        *counts.entry(content(listed.comment)).or_default() += 1;
+    }
+    for listed in &mut list {
+        listed.equal_count = counts.get(&content(listed.comment)).copied().unwrap_or(1);
+    }
     list
 }
 
 #[derive(Clone, Copy)]
 enum MatchBy {
+    Place,
+    NextText,
     Text,
     DateOrId,
 }
 
 fn pairs(old: &[Listed<'_>], new: &[Listed<'_>]) -> Vec<Option<usize>> {
-    let key = |(id, comment): &Listed<'_>, by: MatchBy| {
-        let part = match (by, comment.field("date")) {
-            (MatchBy::Text, _) => stringify(&comment.text),
+    let key = |listed: &Listed<'_>, by: MatchBy| {
+        let comment = listed.comment;
+        let text = match (by, comment.field("date")) {
             (MatchBy::DateOrId, Some(_)) => Text::default(),
-            (MatchBy::DateOrId, None) => id.clone(),
+            (MatchBy::DateOrId, None) => listed.id.clone(),
+            _ => stringify(&comment.text),
         };
-        (comment.attributes.clone(), part)
+        let place = matches!(by, MatchBy::Place).then(|| listed.places());
+        let next_text = matches!(by, MatchBy::NextText).then(|| listed.next_text());
+        (comment.attributes.clone(), text, place, next_text)
     };
     let mut places = vec![None; old.len()];
     let mut used = HashSet::new();
-    for by in [MatchBy::Text, MatchBy::DateOrId] {
+    for by in [
+        MatchBy::Place,
+        MatchBy::NextText,
+        MatchBy::Text,
+        MatchBy::DateOrId,
+    ] {
         let mut free = HashMap::<_, VecDeque<_>>::new();
         for (at, comment) in new.iter().enumerate() {
             if !used.contains(&at) {
@@ -162,13 +281,18 @@ impl FreeIds {
 
 type NewIds = HashMap<Text, Text>;
 
-fn new_ids(new: &[Listed<'_>], known: &[Listed<'_>], ids: &mut FreeIds) -> NewIds {
+fn new_ids(
+    new: &[Listed<'_>],
+    known: &[Listed<'_>],
+    ids: &mut FreeIds,
+    is_same: fn(&Listed<'_>, &Listed<'_>) -> bool,
+) -> NewIds {
     let places = pairs(new, known).into_iter();
-    let new_ids = places.zip(new).map(|(place, (id, comment))| {
+    let new_ids = places.zip(new).map(|(place, new)| {
         let same = place.and_then(|at| known.get(at));
-        let same = same.filter(|(_, known)| known == comment);
-        let name = same.map_or_else(|| ids.take(), |(id, _)| id.clone());
-        (id.clone(), name)
+        let same = same.filter(|known| known.comment == new.comment && is_same(known, new));
+        let name = same.map_or_else(|| ids.take(), |known| known.id.clone());
+        (new.id.clone(), name)
     });
     new_ids.collect()
 }
@@ -203,25 +327,32 @@ pub(super) fn align(base: Option<&mut Side>, ours: &Side, theirs: &mut Side) -> 
         .zip(pairs(&old, &their_list));
     let (mut base_ids, mut their_ids) = (NewIds::new(), NewIds::new());
     let mut both_changed = false;
-    for ((id, comment), (our, their)) in old.iter().zip(places) {
+    for (old, (our, their)) in old.iter().zip(places) {
         let mut our = our.and_then(|at| our_list.get(at));
         let mut their = their.and_then(|at| their_list.get(at));
-        let text = |side: Option<&Listed<'_>>| side.map(|(_, comment)| comment.text.clone());
-        let [old, our_text, their_text] = [Some(comment.text.clone()), text(our), text(their)];
-        if our_text != old && their_text != old && our_text != their_text {
+        let [old_text, our_text, their_text] =
+            [Some(old), our, their].map(|side| side.map(|side| &side.comment.text));
+        if our_text != old_text && their_text != old_text && our_text != their_text {
             both_changed |= our.is_some() && their.is_some();
             (our, their) = (None, None);
         }
-        let name = our.map_or_else(|| ids.take(), |(id, _)| id.clone());
-        if let Some((id, _)) = their {
-            their_ids.insert(id.clone(), name.clone());
+        let is_sure =
+            |side: &Listed<'_>| side.equal_count == old.equal_count || side.is_same_comment(old);
+        if our.is_some_and(|our| !is_sure(our)) && their.is_some_and(|their| !is_sure(their)) {
+            (our, their) = (None, None);
         }
-        base_ids.insert(id.clone(), name);
+        let name = our.map_or_else(|| ids.take(), |our| our.id.clone());
+        if let Some(their) = their {
+            their_ids.insert(their.id.clone(), name.clone());
+        }
+        base_ids.insert(old.id.clone(), name);
     }
     let known: HashSet<_> = base_ids.values().collect();
-    our_list.retain(|(id, _)| !known.contains(id));
-    their_list.retain(|(id, _)| !their_ids.contains_key(id));
-    their_ids.extend(new_ids(&their_list, &our_list, &mut ids));
+    our_list.retain(|our| !known.contains(&our.id));
+    their_list.retain(|their| !their_ids.contains_key(&their.id));
+    their_ids.extend(new_ids(&their_list, &our_list, &mut ids, |our, their| {
+        our.is_same_comment(their)
+    }));
     if let Some(base) = base {
         rename(&mut base.doc, &mut base.comments, &base_ids);
     }
@@ -369,7 +500,7 @@ pub(super) fn separate(doc: &mut Pandoc, comments: &mut Comments) {
 
 pub(super) fn drop_deleted(doc: &Pandoc, comments: &mut Comments) {
     let list = listed(doc, comments).into_iter();
-    let used: HashSet<_> = list.map(|(id, _)| id).collect();
+    let used: HashSet<_> = list.map(|listed| listed.id).collect();
     comments.retain(|id, _| used.contains(id));
 }
 
@@ -384,10 +515,10 @@ pub(super) fn use_ids_of(
     let mut ids = FreeIds::new(&[comments, &file.comments]);
     let [new, known] =
         [listed(doc, comments), listed(&file.doc, &file.comments)].map(|mut list| {
-            list.retain(|(id, _)| !ours.contains(id));
+            list.retain(|listed| !ours.contains(&listed.id));
             list
         });
-    let new_ids = new_ids(&new, &known, &mut ids);
+    let new_ids = new_ids(&new, &known, &mut ids, |_, _| true);
     rename(doc, comments, &new_ids);
 }
 
@@ -411,7 +542,7 @@ pub(super) fn changed_texts<'a>(
     file: &'a Comments,
 ) -> Vec<(&'a [Inline], &'a [Inline])> {
     let list = listed(doc, comments).into_iter();
-    let texts = list.filter_map(|(id, new)| Some((&*file.get(&id)?.text, &*new.text)));
+    let texts = list.filter_map(|new| Some((&*file.get(&new.id)?.text, &*new.comment.text)));
     texts.filter(|(old, new)| old != new).collect()
 }
 
@@ -419,8 +550,8 @@ pub(super) fn are_those_of(doc: &Pandoc, comments: &Comments, file: &Side) -> bo
     let [merged, file] = [listed(doc, comments), listed(&file.doc, &file.comments)];
     let mut places = pairs(&merged, &file).into_iter().zip(&merged);
     merged.len() == file.len()
-        && places.all(|(place, (_, comment))| {
+        && places.all(|(place, merged)| {
             let found = place.and_then(|at| file.get(at));
-            found.is_some_and(|(_, found)| found == comment)
+            found.is_some_and(|found| found.comment == merged.comment)
         })
 }

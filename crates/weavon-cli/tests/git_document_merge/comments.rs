@@ -51,8 +51,7 @@ impl Repository {
         ])
     }
 
-    /// Returns the words of each comment, in the order of the words.
-    fn commented_words(&self) -> Vec<String> {
+    fn sorted_commented_words(&self) -> Vec<String> {
         self.text_with_whole_comments();
         let document = self.document();
         let words = ids(&document, "commentRangeStart").into_iter().map(|id| {
@@ -359,10 +358,11 @@ fn a_change_of_a_comment_with_no_words_asks_for_a_comparison() {
 
 #[test]
 fn equal_new_comments_of_both_branches_stay_on_their_own_words() {
-    let dated = |words: &str, id| commented(words, id, "Alice", "TODO");
-    let undated = |words: &str, id| dateless(words, id, "TODO");
-    let comments: [&dyn Fn(&str, u32) -> String; 2] = [&dated, &undated];
-    for (name, comment) in ["dated", "undated"].into_iter().zip(comments) {
+    for name in ["dated", "undated"] {
+        let comment = |words: &str| match name {
+            "dated" => commented(words, 0, "Alice", "TODO"),
+            _ => dateless(words, 0, "TODO"),
+        };
         for (at, (base, our_words, their_words)) in [
             ("The buyer pays 30 days.", "buyer", "pays"),
             ("alpha beta gamma.", "alpha beta", "beta"),
@@ -381,11 +381,11 @@ fn equal_new_comments_of_both_branches_stay_on_their_own_words() {
             for (ours, theirs) in [(our_words, their_words), (their_words, our_words)] {
                 let repository = Repository::new(&format!("comment-equal-{name}-{at}"));
                 repository.commit(base);
-                let side = |words: &str| base.replace(words, &comment(words, 0));
+                let side = |words: &str| base.replace(words, &comment(words));
                 let (_, stderr) = repository.merge(&side(ours), &side(theirs));
                 let mut expected = [ours, theirs];
                 expected.sort();
-                assert_eq!(repository.commented_words(), expected, "{stderr}");
+                assert_eq!(repository.sorted_commented_words(), expected, "{stderr}");
             }
         }
     }
@@ -422,8 +422,22 @@ fn new_comments_that_are_equal_to_an_old_comment_stay() {
     };
     repository.commit(&with(&["delta"]));
     let (_, stderr) = repository.merge(&with(&["alpha", "delta"]), &with(&["beta", "delta"]));
-    let words = repository.commented_words();
+    let words = repository.sorted_commented_words();
     assert_eq!(words, ["alpha", "beta", "delta"], "{stderr}");
+}
+
+#[test]
+fn equal_old_comments_in_a_paragraph_that_both_branches_change_stay() {
+    let repository = Repository::new("comment-equal-both-edit");
+    let [buyer, days] = [(0, "buyer"), (1, "30 days")].map(|(id, at)| dateless(at, id, "TODO"));
+    let base = CLAUSE.replace("buyer", &buyer).replace("30 days", &days);
+    repository.commit(&base);
+    let (_, stderr) = repository.merge(
+        &base.replace("The ", "Each "),
+        &base.replace("delivery", "order"),
+    );
+    let words = repository.sorted_commented_words();
+    assert_eq!(words, ["30 days", "buyer"], "{stderr}");
 }
 
 #[test]
@@ -442,14 +456,13 @@ fn a_comment_that_both_branches_add_on_the_same_words_occurs_one_time() {
         repository.commit(CLAUSE);
         let (_, stderr) = repository.merge(&ours, &theirs);
         assert_eq!(
-            repository.commented_words(),
+            repository.sorted_commented_words(),
             ["30 days"],
             "{name}: {stderr}"
         );
     }
 }
 
-/// Word gives the style `CommentText` only to some paragraphs of a comment.
 #[test]
 fn a_new_text_in_a_comment_paragraph_with_a_style_is_in_the_file() {
     let repository = Repository::new("comment-styled-paragraph");
