@@ -44,11 +44,13 @@ fn digest_algorithm(fields: &mut Elements<'_>) -> Result<(), Failure> {
     algorithm(fields, |fields| fields.plain(NULL))
 }
 
-/// The parameters are those of RSASSA-PSS (RFC 4055, section 3.1).
+/// The parameter is `NULL`, or that of RSASSA-PSS (RFC 4055, section 3.1).
 fn signature_algorithm(fields: &mut Elements<'_>) -> Result<(), Failure> {
     algorithm(fields, |fields| {
-        fields.optional_plain(NULL)?;
-        fields.optional_inside(SEQUENCE, |fields| {
+        if fields.has(NULL) {
+            return fields.plain(NULL).map(drop);
+        }
+        fields.inside(SEQUENCE, |fields| {
             fields.optional_inside(EXPLICIT_0, digest_algorithm)?;
             fields.optional_inside(EXPLICIT_1, |mask| algorithm(mask, digest_algorithm))?;
             fields.optional_inside(EXPLICIT_2, |salt| salt.plain(INTEGER))?;
@@ -68,12 +70,12 @@ fn digest(fields: &mut Elements<'_>) -> Result<(), Failure> {
     check(fields.take(OCTET_STRING)?.len() <= MAX_DIGEST)
 }
 
-/// Reads extensions (RFC 5280, section 4.1). The bytes of a value are one value
-/// in DER.
+/// Reads extensions (RFC 5280, section 4.1).
 fn extensions(fields: &mut Elements<'_>) -> Result<(), Failure> {
     fields.inside(SEQUENCE, |list| list.each(extension))
 }
 
+/// The bytes of the value are one value in DER.
 fn extension(list: &mut Elements<'_>) -> Result<(), Failure> {
     list.inside(SEQUENCE, |extension| {
         extension.plain(OBJECT_IDENTIFIER)?;
