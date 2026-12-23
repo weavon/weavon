@@ -12,6 +12,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Option<(Vec<Inline>, bool)>> {
         let mut scratch = std::mem::take(&mut self.inline_scratch);
         scratch.clear();
+        let joiner = self.joiner();
         let mut has_non_ws = false;
         let mut prev_is_fmt = false;
         let mut bailed = false;
@@ -20,9 +21,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         for (run_idx, &run) in runs.iter().enumerate() {
             match run {
                 FastRun::Space => {
-                    if !matches!(scratch.last(), Some(Inline::Space | Inline::SoftBreak)) {
-                        scratch.push(Inline::Space);
-                    }
+                    joiner.push(&mut scratch, Inline::Space);
                     prev_is_fmt = false;
                 }
                 FastRun::Text {
@@ -39,7 +38,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                         continue;
                     }
                     if kind == FastTextKind::Plain {
-                        has_non_ws |= push_text_tokens(run_text, &mut scratch, str_merge_floor);
+                        has_non_ws |=
+                            push_run_text(joiner, run_text, &mut scratch, str_merge_floor);
                         prev_is_fmt = false;
                     } else {
                         if prev_is_fmt || has_edge_ws(run_text) {
@@ -86,7 +86,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                             prev_is_fmt = false;
                         }
                         FastRunStyle::Plain => {
-                            has_non_ws |= push_text_tokens(run_text, &mut scratch, str_merge_floor);
+                            has_non_ws |=
+                                push_run_text(joiner, run_text, &mut scratch, str_merge_floor);
                             prev_is_fmt = false;
                         }
                         FastRunStyle::Other => {
@@ -96,6 +97,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 FastRun::Hyperlink(link_idx) => {
+                    if !joiner.native && matches!(scratch.last(), Some(Inline::Link(_))) {
+                        bailed = true;
+                        break;
+                    }
                     let link = text.links.copy_at(link_idx as usize);
                     let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)
                     else {
@@ -107,7 +112,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     prev_is_fmt = false;
                 }
                 FastRun::LineBreak => {
-                    scratch.push(Inline::LineBreak);
+                    joiner.push(&mut scratch, Inline::LineBreak);
                     prev_is_fmt = false;
                 }
                 FastRun::OMath { start, end } => {
@@ -514,7 +519,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             is_bibl_end: false,
             rule: false,
             only_rule: false,
-            needs_normalize: false,
             holds_moved_text: false,
         }));
         Ok(true)

@@ -2,7 +2,7 @@
 //! `tests/data/run-joins.txt` has the cases and explains their text.
 
 use weavon_ast::{Attr, Block, Inline};
-use weavon_core::{CompatMode, Context, ReaderOptions, TrackChanges};
+use weavon_core::{CompatMode, Context, Extension, ReaderOptions, TrackChanges};
 
 use crate::reader_tests::{Parts, docx};
 
@@ -144,6 +144,24 @@ fn compat_mode_joins_runs_and_tracked_changes_as_pandoc() {
         }
     }
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn compat_mode_ignores_a_character_style_that_is_not_defined() {
+    let run = |style: &str, text: &str| {
+        format!(r#"<w:r><w:rPr><w:rStyle w:val="{style}"/></w:rPr><w:t>{text}</w:t></w:r>"#)
+    };
+    let parts = Parts {
+        styles: r#"<w:style w:type="character" w:styleId="Mine"><w:name w:val="Mine"/></w:style>"#,
+        ..Parts::default()
+    };
+    let body = format!("<w:p>{}{}</w:p>", run("Mine", "a"), run("Other", "b"));
+    let mut options = ReaderOptions::default();
+    options.extensions.enable(Extension::Styles);
+    let blocks = crate::reader_tests::read_with(&docx(&body, &parts), &options);
+    let attr = Attr::new("", vec![], vec![("custom-style".into(), "Mine".into())]);
+    let mine = Inline::span(attr, vec![Inline::Str("a".into())]);
+    assert_eq!(blocks, [Block::Para(vec![mine, Inline::Str("b".into())])]);
 }
 
 #[test]

@@ -219,8 +219,8 @@ pub(super) fn drop_unmatched_comment_ends(doc: &mut Pandoc) {
     weavon_ast::walk::walk_mut(doc, &mut Ends(starts.0));
 }
 
-/// Joins the parts of one tracked change, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. Word puts a
-/// change inside a hyperlink, and splits a change into elements with the
+/// Native mode: joins the parts of one tracked change. Word puts a change
+/// inside a hyperlink, and splits a change into elements with the
 /// same author and date. Thus `[{++link++}](url)` becomes `{++[link](url)++}`,
 /// and two adjacent `insertion` or `deletion` spans with the same attributes
 /// become one span.
@@ -257,7 +257,7 @@ pub(super) fn join_change_spans(blocks: &mut Vec<Block>) {
 }
 
 /// Returns `true` for the attributes of an `insertion` or `deletion` span.
-fn is_change(attr: &weavon_ast::Attr) -> bool {
+pub(super) fn is_change(attr: &weavon_ast::Attr) -> bool {
     attr.id.is_empty()
         && matches!(attr.classes.as_slice(), [class] if class == "insertion" || class == "deletion")
 }
@@ -435,18 +435,17 @@ fn strip_unused_anchors(inlines: &mut Vec<Inline>, keep: &HashSet<Text>, out: &m
 }
 
 /// Removes `_GoBack` anchors and each anchor right after another anchor,
-/// and returns `(fragments, remaining_anchors, removed_any)`.
+/// and returns `(fragments, remaining_anchors)`.
 fn collapse_adjacent_anchors(
     blocks: &mut [Block],
     retarget: &mut HashMap<Text, Text>,
     record_retarget: bool,
-) -> (HashSet<Text>, usize, bool) {
+) -> (HashSet<Text>, usize) {
     struct Collapser<'a> {
         retarget: &'a mut HashMap<Text, Text>,
         fragments: HashSet<Text>,
         record_retarget: bool,
         remaining_anchors: usize,
-        removed_any: bool,
     }
     impl weavon_ast::walk::VisitorMut for Collapser<'_> {
         fn inline(&mut self, inline: &mut Inline) {
@@ -463,14 +462,12 @@ fn collapse_adjacent_anchors(
             inlines.retain(|inl| {
                 if let Some(id) = is_anchor_span(inl) {
                     if id.eq_ignore_ascii_case("_GoBack") {
-                        self.removed_any = true;
                         return false;
                     }
                     if let Some(keep) = &prev_anchor {
                         if self.record_retarget && id != keep.as_str() {
                             self.retarget.insert(text_from(id), keep.clone());
                         }
-                        self.removed_any = true;
                         return false;
                     }
                     prev_anchor = Some(text_from(id));
@@ -488,16 +485,11 @@ fn collapse_adjacent_anchors(
         fragments: HashSet::new(),
         record_retarget,
         remaining_anchors: 0,
-        removed_any: false,
     };
     for block in blocks.iter_mut() {
         weavon_ast::walk::walk_mut(block, &mut visitor);
     }
-    (
-        visitor.fragments,
-        visitor.remaining_anchors,
-        visitor.removed_any,
-    )
+    (visitor.fragments, visitor.remaining_anchors)
 }
 
 /// Follows the retarget chain of `frag`, at most 17 steps.
@@ -537,32 +529,14 @@ fn retarget_links(blocks: &mut [Block], retarget: &HashMap<Text, Text>) {
     }
 }
 
-fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) -> bool {
-    struct Pruner<'a> {
-        referenced: &'a HashSet<Text>,
-        pruned_any: bool,
-    }
+fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) {
+    struct Pruner<'a>(&'a HashSet<Text>);
     impl weavon_ast::walk::VisitorMut for Pruner<'_> {
         fn inlines(&mut self, inlines: &mut Vec<Inline>) {
-            inlines.retain(|inl| {
-                if let Some(id) = is_anchor_span(inl) {
-                    let keep = self.referenced.contains(id);
-                    if !keep {
-                        self.pruned_any = true;
-                    }
-                    keep
-                } else {
-                    true
-                }
-            });
+            inlines.retain(|inl| is_anchor_span(inl).is_none_or(|id| self.0.contains(id)));
         }
     }
-    let mut pruner = Pruner {
-        referenced,
-        pruned_any: false,
-    };
     for block in blocks.iter_mut() {
-        weavon_ast::walk::walk_mut(block, &mut pruner);
+        weavon_ast::walk::walk_mut(block, &mut Pruner(referenced));
     }
-    pruner.pruned_any
 }

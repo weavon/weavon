@@ -105,7 +105,7 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
 
     // One walk collapses the anchors and collects the link fragments. A
     // retargeted link refers to the end of its retarget chain.
-    let (fragments, remaining_anchors, collapsed_any) =
+    let (fragments, remaining_anchors) =
         collapse_adjacent_anchors(blocks, &mut retarget, has_hash_links);
     let referenced = if retarget.is_empty() || fragments.is_empty() {
         fragments
@@ -116,14 +116,8 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
             .map(|frag| text_from(retarget_chain_end(&retarget, frag)))
             .collect()
     };
-    let pruned_any = if remaining_anchors > 0 {
-        prune_unreferenced_anchors(blocks, &referenced)
-    } else {
-        false
-    };
-    if collapsed_any || pruned_any {
-        // Only <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode prunes anchors, and Pandoc keeps heading edges.
-        trim_all_block_edges(blocks, true);
+    if remaining_anchors > 0 {
+        prune_unreferenced_anchors(blocks, &referenced);
     }
 }
 

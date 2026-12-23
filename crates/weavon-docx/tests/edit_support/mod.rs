@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Block, Inline, Pandoc, walk::query_inlines};
 use weavon_core::shared::{stringify, stringify_blocks};
-use weavon_core::{Context, Reader, ReaderOptions, TrackChanges};
+use weavon_core::{CompatMode, Context, Reader, ReaderOptions, TrackChanges};
 
 pub(crate) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -325,12 +325,17 @@ pub(crate) fn check_fixtures(fixtures: &[(&str, Vec<u8>)]) {
 }
 
 pub(crate) fn read_docx_with(bytes: &[u8], mode: TrackChanges) -> Pandoc {
+    read_docx_in(bytes, mode, CompatMode::Pandoc3_14)
+}
+
+pub(crate) fn read_docx_in(bytes: &[u8], mode: TrackChanges, compat: CompatMode) -> Pandoc {
     let Some(Reader::Binary(reader)) = weavon_docx::reader("docx") else {
         panic!("the DOCX reader is a binary reader");
     };
     let mut options = ReaderOptions::default();
     options.track_changes = mode;
-    reader.read(bytes, &options, &mut Context::pure()).unwrap()
+    let mut context = Context::pure().with_compat(compat);
+    reader.read(bytes, &options, &mut context).unwrap()
 }
 
 pub(crate) fn block_texts(document: &Pandoc) -> Vec<String> {

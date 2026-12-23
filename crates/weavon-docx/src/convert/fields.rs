@@ -8,7 +8,7 @@ use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
 use weavon_core::Error;
 
 use super::Converter;
-use super::formatting::{normalize_inline_list, tokenize_text_preserving_edges};
+use super::formatting::tokenize_text_preserving_edges;
 use super::runs::{RawInline, strip_hyperlink_underline};
 use crate::csl;
 
@@ -18,9 +18,29 @@ fn has_any_field(items: &[RawInline]) -> bool {
         | RawInline::FldSeparate
         | RawInline::FldEnd
         | RawInline::FldInstr(_) => true,
-        RawInline::Tracked { items, .. } | RawInline::Link { items, .. } => has_any_field(items),
+        RawInline::Tracked { items, .. }
+        | RawInline::Link { items, .. }
+        | RawInline::Group(items) => has_any_field(items),
         _ => false,
     })
+}
+
+/// Returns `true` when each field that starts in `items` also ends in it, and
+/// each part of a field is in such a field.
+pub(super) fn has_whole_fields(items: &[RawInline]) -> bool {
+    let mut open = 0usize;
+    for item in items {
+        match item {
+            RawInline::FldBegin => open += 1,
+            RawInline::FldSeparate | RawInline::FldInstr(_) if open == 0 => return false,
+            RawInline::FldEnd => match open.checked_sub(1) {
+                Some(left) => open = left,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    open == 0
 }
 
 impl<'a, 'b> Converter<'a, 'b> {
@@ -112,6 +132,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                         } else {
                             self.finish_field(field.instr, field.result, seq)
                         };
+                        let produced = if native {
+                            produced
+                        } else {
+                            vec![RawInline::Group(produced)]
+                        };
                         if let Some(parent) = stack.last_mut() {
                             if parent.in_result {
                                 parent.result.extend(produced);
@@ -132,6 +157,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                         items: inner,
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
+                }
+                RawInline::Group(items) => {
+                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    push_field_item(&mut stack, &mut out, RawInline::Group(inner));
                 }
                 RawInline::Link {
                     target,
@@ -335,7 +364,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let prefix = item
                 .prefix
                 .as_deref()
-                .map(|s| normalize_inline_list(tokenize_text_preserving_edges(s)))
+                .map(tokenize_text_preserving_edges)
                 .unwrap_or_default();
             let suffix = match rules {
                 csl::Rules::Pandoc => pandoc_suffix(&item),
@@ -425,21 +454,20 @@ impl<'a, 'b> Converter<'a, 'b> {
 /// label, the locator and a space before the `suffix` text, for example
 /// `, page 42 ` for the locator `42` with the label `page`.
 fn pandoc_suffix(item: &csl::Item) -> Vec<Inline> {
-    let mut inlines = Vec::new();
+    let mut text = String::new();
     if let Some(locator) = &item.locator {
-        inlines.push(Inline::Str(",".into_text()));
-        inlines.push(Inline::Space);
+        text.push_str(", ");
         if let Some(label) = &item.label {
-            inlines.extend(tokenize_text_preserving_edges(label));
-            inlines.push(Inline::Space);
+            text.push_str(label);
+            text.push(' ');
         }
-        inlines.extend(tokenize_text_preserving_edges(locator));
-        inlines.push(Inline::Space);
+        text.push_str(locator);
+        text.push(' ');
     }
     if let Some(suffix) = &item.suffix {
-        inlines.extend(tokenize_text_preserving_edges(suffix));
+        text.push_str(suffix);
     }
-    normalize_inline_list(inlines)
+    tokenize_text_preserving_edges(&text)
 }
 
 /// The suffix of a citation item in native mode: the locator with the short
@@ -464,7 +492,7 @@ fn native_suffix(item: &csl::Item) -> Vec<Inline> {
     if let Some(suffix) = &item.suffix {
         text.push_str(suffix);
     }
-    normalize_inline_list(tokenize_text_preserving_edges(&text))
+    tokenize_text_preserving_edges(&text)
 }
 
 #[derive(Default)]

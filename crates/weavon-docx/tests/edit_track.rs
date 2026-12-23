@@ -12,11 +12,11 @@ mod edit_support;
 use std::num::NonZeroU32;
 
 use edit_support::{
-    Span, Story, assert_copies, block_texts, docx, entry_text, paragraph, read_docx_with, spans,
-    text_box_paragraph,
+    Span, Story, assert_copies, block_texts, docx, entry_text, paragraph, read_docx_in,
+    read_docx_with, spans, text_box_paragraph,
 };
 use weavon_archive::zip::{ArchiveError, ArchiveLimits};
-use weavon_core::TrackChanges;
+use weavon_core::{CompatMode, TrackChanges};
 use weavon_docx::edit::{
     Attribution, DocxEditError, DocxEditOutput, EditScope, EditTarget, TextEdit, edit_docx_text,
 };
@@ -40,9 +40,12 @@ fn edit(bytes: &[u8], edit: &TextEdit) -> DocxEditOutput {
 fn tracked(source: &[u8], plain: TextEdit) -> (String, DocxEditOutput) {
     let untracked = edit(source, &plain);
     let output = edit(source, &plain.with_tracked_changes(ada()));
+    // Compat mode keeps the runs on the two sides of a change apart.
+    let accepted =
+        |bytes: &[u8]| read_docx_in(bytes, TrackChanges::AcceptChanges, CompatMode::Native);
     assert_eq!(
-        read_docx_with(&output.bytes, TrackChanges::AcceptChanges),
-        read_docx_with(&untracked.bytes, TrackChanges::AcceptChanges),
+        accepted(&output.bytes),
+        accepted(&untracked.bytes),
         "the accepted edit is the plain edit"
     );
     assert_eq!(
