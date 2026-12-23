@@ -361,4 +361,20 @@ mod tests {
             "{out:?}"
         );
     }
+
+    #[test]
+    fn a_fork_records_the_glyphs_that_its_source_has() {
+        let mut fonts = Fonts::core().unwrap();
+        let draw = |fonts: &mut Fonts| {
+            let object = fonts.plain_object("AV", Font::REGULAR, 10.0, [0.0; 3], (0.0, 0.0), 1.0);
+            assert!(object.is_some());
+            fonts
+                .faces
+                .iter()
+                .map(|face| face.used.len())
+                .sum::<usize>()
+        };
+        assert_eq!(draw(&mut fonts), 2);
+        assert_eq!(draw(&mut fonts.fork_for_measuring()), 2);
+    }
 }

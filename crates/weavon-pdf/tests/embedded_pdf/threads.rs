@@ -1,5 +1,8 @@
 use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use weavon_ast::QuoteType;
+use weavon_core::CancelToken;
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
 const WORDS: [&str; 24] = [
@@ -141,6 +144,72 @@ fn a_deadline_gives_the_full_file_or_a_timeout() {
         }
     }
     assert!(timeouts > 0);
+}
+
+#[test]
+fn a_very_large_number_of_threads_gives_the_same_bytes() {
+    let document = long_document();
+    let options = EmbeddedPdfOptions {
+        table_of_contents: true,
+        ..EmbeddedPdfOptions::default()
+    };
+    let single = render_on(1, &document, &options);
+    for threads in [10_000, 100_000, usize::MAX] {
+        let shared = render_on(threads, &document, &options);
+        assert!(shared == single, "{threads} threads change the file");
+    }
+}
+
+struct MiddleHost {
+    cancels: Option<CancelToken>,
+    reached: Arc<AtomicBool>,
+}
+
+impl Host for MiddleHost {
+    fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        if path == "middle.png" {
+            self.reached.store(true, Ordering::SeqCst);
+            if let Some(token) = &self.cancels {
+                token.cancel();
+            }
+        }
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+#[test]
+fn a_cancelled_token_stops_a_layout_on_several_threads() {
+    let prose_blocks = || (0..400).map(|n| Block::Para(prose(n, 100)));
+    let mut blocks: Vec<Block> = prose_blocks().collect();
+    blocks.push(Block::Para(vec![image("middle.png", "The middle", &[])]));
+    blocks.extend(prose_blocks());
+    let document = doc(&[("title", meta_text("T"))], blocks);
+    let options = EmbeddedPdfOptions {
+        threads: Some(8),
+        ..EmbeddedPdfOptions::default()
+    };
+    let write = |token: &CancelToken, cancels: Option<CancelToken>| {
+        let reached = Arc::default();
+        let mut context = Context::new(Box::new(MiddleHost {
+            cancels,
+            reached: Arc::clone(&reached),
+        }));
+        context.set_cancel_token(Some(token.clone()));
+        let file = write_embedded_pdf(&document, &options, &mut context);
+        (file, reached.load(Ordering::SeqCst))
+    };
+
+    let token = CancelToken::new();
+    let (file, reached_middle) = write(&token, None);
+    assert!(file.is_ok() && reached_middle);
+
+    let (file, reached_middle) = write(&token, Some(token.clone()));
+    assert_eq!(file, Err(Error::Cancelled));
+    assert!(reached_middle);
+
+    let (file, reached_middle) = write(&token, None);
+    assert_eq!(file, Err(Error::Cancelled));
+    assert!(!reached_middle);
 }
 
 #[test]

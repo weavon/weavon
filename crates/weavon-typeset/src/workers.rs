@@ -226,6 +226,27 @@ mod tests {
     }
 
     #[test]
+    fn a_large_number_of_threads_starts_a_small_number() {
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        struct Counted;
+        impl Default for Counted {
+            fn default() -> Self {
+                STARTED.fetch_add(1, Ordering::SeqCst);
+                Self
+            }
+        }
+
+        let results = share(200, 100, |_: &mut Counted, index| Some(index));
+        assert!(results.into_iter().eq((0..200).map(Some)));
+        let started = STARTED.swap(0, Ordering::SeqCst);
+        assert!(started <= 32, "{started} threads share the work");
+
+        serve(100, |_: &mut Counted, ()| (), |queue| queue.push(()));
+        let started = STARTED.swap(0, Ordering::SeqCst);
+        assert!((1..32).contains(&started), "{started} threads serve");
+    }
+
+    #[test]
     fn a_job_that_panics_has_no_result_and_the_next_job_gets_a_new_state() {
         let begun = AtomicUsize::new(0);
         let count = |jobs: &mut usize, fails: bool| {
