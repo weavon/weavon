@@ -60,6 +60,7 @@ pub(crate) fn without_system_access<T>(
     let mut inner = Context::new(
         PureHost {
             time: context.host().current_time(),
+            sandboxed: context.is_sandboxed(),
             ..PureHost::default()
         }
         .boxed(),
@@ -193,6 +194,7 @@ fn with_read_env<T>(
         PureHost {
             files,
             time: context.host().current_time(),
+            sandboxed: context.is_sandboxed(),
             ..PureHost::default()
         }
         .boxed(),
