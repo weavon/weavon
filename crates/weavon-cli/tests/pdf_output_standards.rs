@@ -17,6 +17,11 @@ use weavon_cos::{
 };
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
 
+#[path = "pdf_output_standards/false_claims.rs"]
+mod false_claims;
+#[path = "pdf_output_standards/hidden_text.rs"]
+mod hidden_text;
+
 const DOCUMENT: &str = "---\ntitle: Contract\nlang: en\n---\n\n\
     # Terms\n\nThe client Ann Lee pays by 1 May. Write to ann@example.org.\n\n\
     - [The price list](https://example.org/prices)\n\n\
