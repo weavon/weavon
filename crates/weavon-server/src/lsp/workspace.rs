@@ -65,8 +65,7 @@ type Place<'d> = (&'d Doc, &'d Mark);
 /// A file for the index that the server did not read yet.
 struct Found {
     path: PathBuf,
-    /// The path that the client uses, or the canonical path of a bibliography
-    /// file.
+    /// The path that the client uses.
     shown: PathBuf,
     stamp: Option<(SystemTime, u64)>,
 }
@@ -227,8 +226,8 @@ impl Lsp<'_> {
         self.partial = (!complete).then(|| "the workspace has too many files".to_owned());
         for doc in &self.docs {
             for name in &doc.parsed.bibliography {
-                if let Some(path) = self.jail(&doc.uri, name) {
-                    found.push(Found::new(path.clone(), path));
+                if let Some((path, shown)) = self.jail(&doc.uri, name) {
+                    found.push(Found::new(path, shown));
                 }
             }
         }
@@ -365,7 +364,7 @@ impl Lsp<'_> {
                 .doc(uri)
                 .map_or(&[][..], |doc| &doc.parsed.bibliography)
             {
-                let path = self.jail(uri, name);
+                let path = self.jail(uri, name).map(|(path, _)| path);
                 let own = |place: &Place<'_>| {
                     path.is_some() && place.0.path() == path.as_deref().map(Path::as_os_str)
                 };
@@ -390,7 +389,7 @@ impl Lsp<'_> {
             let path = self.jail(uri, file);
             return path
                 .iter()
-                .map(|path| location(&path_uri(path), TOP))
+                .map(|(_, shown)| location(&path_uri(shown), TOP))
                 .collect();
         }
         let mut out = Vec::new();

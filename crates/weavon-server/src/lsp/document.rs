@@ -393,6 +393,37 @@ impl Parsed {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_and_uris_name_the_same_file() {
+        for (path, uri, decoded) in [
+            (r"C:\a b\c.md", "file:///C:/a%20b/c.md", "C:/a b/c.md"),
+            (r"C:/a b\c.md", "file:///C:/a%20b/c.md", "C:/a b/c.md"),
+            (r"\\?\C:\a b\c.md", "file:///C:/a%20b/c.md", "C:/a b/c.md"),
+            (
+                r"c:\RUNNER~1\é.md",
+                "file:///c:/RUNNER~1/%C3%A9.md",
+                "c:/RUNNER~1/é.md",
+            ),
+            (
+                r"\\server\share\a.md",
+                "file:////server/share/a.md",
+                "//server/share/a.md",
+            ),
+            (
+                r"\\?\UNC\server\share\a.md",
+                "file:////server/share/a.md",
+                "//server/share/a.md",
+            ),
+        ] {
+            assert_eq!(path_uri(Path::new(path)), uri, "{path}");
+            assert_eq!(uri_path(uri).unwrap().to_str(), Some(decoded), "{uri}");
+            assert_eq!(path_uri(Path::new(decoded)), uri, "{decoded}");
+        }
+        let encoded_colon = uri_path("file:///c%3A/a%20b/c.md").unwrap();
+        assert_eq!(encoded_colon.to_str(), Some("c:/a b/c.md"));
+    }
+
     #[test]
     fn lsp_capabilities_random_edits_keep_the_text_and_its_line_index() {
         const PARTS: [&str; 9] = [

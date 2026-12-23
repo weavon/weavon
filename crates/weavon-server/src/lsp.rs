@@ -294,17 +294,19 @@ impl Lsp<'_> {
 
     /// Returns the canonical path of the regular file `name`, relative to
     /// the folder of the document `uri`, when the file is in a root of
-    /// [`Lsp::roots`]. A symbolic link that points out of the roots, `..`
-    /// and an absolute path out of the roots give `None`.
-    fn jail(&self, uri: &str, name: &str) -> Option<PathBuf> {
+    /// [`Lsp::roots`], and the path of the file below [`Root::shown`]. A
+    /// symbolic link that points out of the roots, `..` and an absolute path
+    /// out of the roots give `None`.
+    fn jail(&self, uri: &str, name: &str) -> Option<(PathBuf, PathBuf)> {
         let dir = uri_path(uri)?.parent()?.to_path_buf();
         let path = std::fs::canonicalize(dir.join(name)).ok()?;
-        (self
-            .roots(uri)
-            .iter()
-            .any(|root| path.starts_with(&root.canonical))
-            && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()))
-        .then_some(path)
+        let shown = self.roots(uri).iter().find_map(|root| {
+            let below = path.strip_prefix(&root.canonical).ok()?;
+            Some(root.shown.join(below))
+        })?;
+        std::fs::metadata(&path)
+            .is_ok_and(|meta| meta.is_file())
+            .then_some((path, shown))
     }
 
     /// Returns a context whose host reads files only in [`Lsp::roots`].
@@ -395,7 +397,7 @@ impl Lsp<'_> {
             if budget == 0 || cancel.is_some_and(CancelToken::is_cancelled) {
                 break;
             }
-            let Some(path) = self.jail(uri, name) else {
+            let Some((path, _)) = self.jail(uri, name) else {
                 continue;
             };
             let mut bytes = Vec::new();
