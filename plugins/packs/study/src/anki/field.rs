@@ -109,6 +109,7 @@ impl Units {
                     is_in_tag = next.first().is_some_and(u8::is_ascii_alphabetic);
                     match next {
                         [b'b', b'r', ..] => 2_300,
+                        [b'b' | b'i' | b'u' | b's', b'>', ..] | [b's', b'p', ..] => 3_000,
                         _ if is_in_tag => 5_900,
                         _ => 1_700,
                     }
@@ -122,7 +123,9 @@ impl Units {
                 b'=' | b'/' => 70,
                 b'}' if next.first() == Some(&b'}') => 8_000,
                 b'}' => 120,
-                b'&' => 1_850,
+                b'&' if next.starts_with(b"nbsp") => 1_100,
+                b'&' if next.first().is_some_and(u8::is_ascii_alphabetic) => 2_200,
+                b'&' => 1_100,
                 b'\\' if matches!(next, [b'(' | b')' | b'[' | b']', ..]) => 2_750,
                 b'[' if matches!(next, [b's' | b'l' | b'$', ..]) => 5_700,
                 b'[' | b'\\' => 800,

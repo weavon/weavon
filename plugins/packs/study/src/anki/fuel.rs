@@ -12,7 +12,7 @@ use super::UNITS;
 use super::field::Units;
 
 /// The fuel of a run that fits the default limit.
-const MAX_UNITS: u64 = 47_000_000;
+const MAX_UNITS: u64 = 49_000_000;
 /// The fuel of a run at the end of its notes, before the first text. A larger
 /// collection must fit the budget, so the restricted limit does not end its run.
 const MAX_UNITS_WITH_NOTES: u64 = 24_000_000;

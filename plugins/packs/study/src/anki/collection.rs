@@ -31,6 +31,7 @@ const UNITS_PER_DECK_PART: u64 = 2_600;
 /// or deck.
 const UNITS_PER_JSON_BYTE: u64 = 45;
 const UNITS_PER_JSON_ENTRY: u64 = 2_500;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NoteType {
     pub(crate) name: String,
@@ -136,19 +137,20 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
     let mut notes = Vec::new();
     let mut types: BTreeMap<i64, Size> = BTreeMap::new();
     db.rows(table, &mut |row| {
-        let mut note = Note {
-            note_type: row.int(note_type).ok_or(Failure::Malformed)?,
-            fields: row.text(fields)?.ok_or(Failure::Malformed)?.into_owned(),
-            tags: row.text(tags)?.unwrap_or_default().into_owned(),
-            has_marks: false,
-        };
+        let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
+        let tags = row.text(tags)?.unwrap_or_default();
         let mut units = Units::default();
-        units.add(&note.fields);
-        if note.has_tags() {
-            units.add(&note.tags);
+        units.add(&fields);
+        if !tags.trim().is_empty() {
+            units.add(&tags);
         }
-        note.has_marks = units.has_marks;
         fuel.note(&units)?;
+        let note = Note {
+            note_type: row.int(note_type).ok_or(Failure::Malformed)?,
+            fields: fields.into_owned(),
+            tags: tags.into_owned(),
+            has_marks: units.has_marks,
+        };
         let missing = types.entry(note.note_type).or_default().add(units.fields);
         fuel.unusual(missing, UNITS_PER_MISSING_FIELD)?;
         notes.push((row.int(id).ok_or(Failure::Malformed)?, note));
