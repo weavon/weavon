@@ -1,6 +1,6 @@
 use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
-use weavon_plugin_kit::testing::EmptyBlock;
+use weavon_plugin_kit::testing::{EmptyBlock, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
@@ -128,7 +128,7 @@ fn long_bag_cases() -> Vec<Case> {
         let name = tar_entry(b'L', "", path.len(), path.as_bytes());
         [name, tar_entry(FILE, "b", 0, b"")].concat()
     };
-    let long_names: Vec<_> = (0..60).map(long_name).collect();
+    let long_paths: Vec<_> = (0..60).map(long_name).collect();
     let line = format!("{digest} data/b\n");
     let spelling = |at| format!("manifest-{}md5.txt", "-".repeat(at));
     let mut manifests = vec![("bagit.txt".to_owned(), DECLARATION.to_vec())];
@@ -137,6 +137,21 @@ fn long_bag_cases() -> Vec<Case> {
         .map(|at| (format!("bag/data/{at}"), vec![b'a'; 100]))
         .collect();
     let payload = [bag_files(), payload].concat();
+    let with_blocks = |count: usize| {
+        let lines = (0..count).map(|at| format!("{digest} data/{at}\n"));
+        let files = (0..count).map(|at| (format!("data/{at}").into(), Vec::new()));
+        let files = files.chain([
+            (b"bagit.txt".into(), DECLARATION.into()),
+            (b"manifest-md5.txt".into(), lines.collect::<String>().into()),
+        ]);
+        zip_with_blocks(&files.collect::<Vec<_>>(), EmptyBlock::Dynamic)
+    };
+    let long_names = |byte: u8| {
+        let names = (0..30).map(|at| [vec![byte; 4_000], vec![b'0' + at]].concat());
+        let files = names.map(|name| (name, Vec::new()));
+        let files = files.chain([(b"bagit.txt".into(), DECLARATION.into())]);
+        zip_with_blocks(&files.collect::<Vec<_>>(), EmptyBlock::Stored)
+    };
     vec![
         (
             "a compressed archive with only zero bytes",
@@ -175,6 +190,16 @@ fn long_bag_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "a ZIP archive with a dynamic block with no data in each file",
+            with_blocks(300),
+            SUCCESS,
+        ),
+        (
+            "a ZIP archive with too many long names of code page 437",
+            long_names(0xE1),
+            LIMIT,
+        ),
+        (
             "a tar archive with too many extended records",
             gzip(&bag_tar(&vec![records; 20])),
             LIMIT,
@@ -186,7 +211,7 @@ fn long_bag_cases() -> Vec<Case> {
         ),
         (
             "a tar archive with too many long paths",
-            gzip(&bag_tar(&long_names)),
+            gzip(&bag_tar(&long_paths)),
             LIMIT,
         ),
         (

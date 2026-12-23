@@ -1,4 +1,5 @@
 use weavon_archive::zip::ArchiveWriter;
+use weavon_plugin_kit::testing::{EmptyBlock, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::{
@@ -54,6 +55,17 @@ fn package_cases() -> Vec<Case> {
     // The first cell of the root page starts with the number of its child.
     let first = usize::from(u16::from_be_bytes([old[root + 12], old[root + 13]]));
     let child = root + first;
+    let with_media = |count: usize| {
+        let names: Vec<String> = (0..count).map(|at| at.to_string()).collect();
+        let mut files: Vec<(&str, &[u8])> = vec![("collection.anki2", &old)];
+        files.extend(names.iter().map(|name| (name.as_str(), &b""[..])));
+        zip(&files)
+    };
+    let long_names = |byte: u8| {
+        let names = (0..60).map(|at| [vec![byte; 60_000], vec![b'0' + at]].concat());
+        let files = names.map(|name| (name, Vec::new()));
+        zip_with_blocks(&files.collect::<Vec<_>>(), EmptyBlock::Stored)
+    };
     let mut other_magic = new.clone();
     other_magic[0] = 0;
     let mut long_block = zstd(&old);
@@ -64,6 +76,17 @@ fn package_cases() -> Vec<Case> {
         (
             "an archive with no collection",
             zip(&[("word/document.xml", b"")]),
+            UNKNOWN,
+        ),
+        (
+            "a package with 10,000 media files",
+            with_media(10_000),
+            SUCCESS,
+        ),
+        ("an archive with long names", long_names(b'a'), UNKNOWN),
+        (
+            "an archive with long names of code page 437",
+            long_names(0xE1),
             UNKNOWN,
         ),
         ("a collection with no byte", old_package(b""), MALFORMED),

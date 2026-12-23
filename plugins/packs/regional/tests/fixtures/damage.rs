@@ -1,4 +1,4 @@
-use weavon_plugin_kit::testing::EmptyBlock;
+use weavon_plugin_kit::testing::{EmptyBlock, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
@@ -632,6 +632,28 @@ fn ofd_cases() -> Vec<Case> {
         files.extend(names.iter().map(|name| (name.as_str(), String::new())));
         ofd::zip(&files)
     };
+    let with_files = |folder: &str, pages: usize, files: usize, block: EmptyBlock| {
+        let page = |at| format!(r#"<Page ID="{at}" BaseLoc="{at}"/>"#);
+        let list: String = (0..pages).map(page).collect();
+        let root = format!("<OFD><DocBody><DocRoot>{folder}D</DocRoot></DocBody></OFD>");
+        let document = format!("<Document><Pages>{list}</Pages></Document>");
+        let mut parts = vec![
+            (ofd::ROOT.into(), root.into()),
+            (format!("{folder}D").into(), document.into()),
+        ];
+        parts.extend((0..files).map(|at| (format!("{folder}{at}").into(), Vec::new())));
+        zip_with_blocks(&parts, block)
+    };
+    let long_folder = "a/".repeat(15_000);
+    let long_names = |byte: u8| {
+        let root = (ofd::ROOT.into(), ofd::root(ofd::DOC_ID).into());
+        let names = (0..60).map(|at| [vec![byte; 60_000], vec![b'0' + at]].concat());
+        let files: Vec<_> = [root]
+            .into_iter()
+            .chain(names.map(|name| (name, Vec::new())))
+            .collect();
+        zip_with_blocks(&files, EmptyBlock::Stored)
+    };
     let grid: Vec<[f32; 4]> = (0..200)
         .flat_map(|line| {
             let at = 5.0 + line as f32;
@@ -741,6 +763,27 @@ fn ofd_cases() -> Vec<Case> {
         (
             "missing pages in an archive with many files",
             with_entries(2_000, 2_000),
+            LIMIT,
+        ),
+        (
+            "300 empty pages in 300 files",
+            with_files("Doc_0/Pages/", 300, 300, EmptyBlock::Stored),
+            SUCCESS,
+        ),
+        (
+            "400 pages with a dynamic block with no data",
+            with_files("Doc_0/Pages/", 400, 400, EmptyBlock::Dynamic),
+            LIMIT,
+        ),
+        (
+            "200 pages in a folder with a long path",
+            with_files(&long_folder, 200, 0, EmptyBlock::Stored),
+            LIMIT,
+        ),
+        ("an archive with long names", long_names(b'a'), LIMIT),
+        (
+            "an archive with long names of code page 437",
+            long_names(0xE1),
             LIMIT,
         ),
     ]

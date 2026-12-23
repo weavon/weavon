@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use flate2::Crc;
 use weavon_ast::json::{from_json, parse_value, write_json};
 use weavon_ast::{Attr, Block, Inline, MetaValue};
 use weavon_core::byte_source::SliceSource;
@@ -21,6 +22,8 @@ use weavon_core::pack::{
 };
 use weavon_core::{Context, PureHost};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
+
+use crate::zip::LOCAL;
 
 /// Raw deflate data with no content. Each type of block has a string that ends
 /// at the end of a byte.
@@ -54,6 +57,60 @@ impl EmptyBlock {
         data.extend([1, 0, 0, 0xFF, 0xFF]);
         data
     }
+}
+
+/// A ZIP archive of `files`, which are names and contents. The compressed data
+/// of a file has `block`, and then the content with no compression.
+pub fn zip_with_blocks(files: &[(Vec<u8>, Vec<u8>)], block: EmptyBlock) -> Vec<u8> {
+    const DEFLATED: [u8; 8] = [20, 0, 0, 0, 8, 0, 0, 0];
+    let le16 = |number: usize| (number as u16).to_le_bytes();
+    let le32 = |number: usize| (number as u32).to_le_bytes();
+    let (mut archive, mut directory) = (Vec::new(), Vec::new());
+    for (name, content) in files {
+        let len = le16(content.len());
+        let data = [block.bytes(), &[1], &len, &len.map(|byte| !byte), content].concat();
+        let mut crc = Crc::new();
+        crc.update(content);
+        let header = [
+            &DEFLATED[..],
+            &[0; 2],
+            &crc.sum().to_le_bytes(),
+            &le32(data.len()),
+            &le32(content.len()),
+            &le16(name.len()),
+            &[0; 2],
+        ];
+        let header = header.concat();
+        let offset = le32(archive.len());
+        directory.extend(
+            [
+                b"PK\x01\x02",
+                &[20, 0][..],
+                &header,
+                &[0; 10],
+                &offset,
+                name,
+            ]
+            .concat(),
+        );
+        archive.extend([LOCAL, &header[..], name, &data].concat());
+    }
+    let count = le16(files.len());
+    let (start, len) = (le32(archive.len()), le32(directory.len()));
+    archive.extend(directory);
+    archive.extend(
+        [
+            b"PK\x05\x06",
+            &[0; 4][..],
+            &count,
+            &count,
+            &len,
+            &start,
+            &[0; 2],
+        ]
+        .concat(),
+    );
+    archive
 }
 
 fn attr_text(attr: &Attr) -> String {
