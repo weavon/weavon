@@ -1471,8 +1471,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   1. The crate `weavon-alloc` (`crates/weavon-alloc/src/lib.rs`) is the
      global allocator of the `weavon` program
      (`crates/weavon-cli/src/memory.rs`). It gives each request to the
-     system allocator. Before the first limit it does one relaxed atomic
-     load for each request and counts nothing. After the first limit it
+     system allocator or to the arena of decision 6. Before the first limit
+     it counts nothing. After the first limit it
      counts the bytes that were allocated and not released since that
      limit, with a compare-and-swap loop, and it refuses a request that
      takes the count above the ceiling. A child of a command-line
@@ -1496,13 +1496,25 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      allocation that is faster than the watcher, and the child aborts. The
      parent gives the same error for the mark and for the abort.
   5. The limit is 32 times the input limit, or the value of `--max-memory`.
+  6. When the command line can only be one conversion that ends the process,
+     `crates/weavon-cli/src/main.rs` opens the arena of
+     `crates/weavon-alloc/src/arena.rs`. Without a limit, a small request
+     (`LARGEST`) then gets a block from one region of a fixed size
+     (`REGION`), and each thread keeps its free blocks. When the region is
+     full, the system allocator serves the next requests. The region stays
+     until the process ends. So a server, a watcher, a worker, a batch and a
+     Lua script on the command line never open it, and a limit stops its
+     use. A batch or a Lua filter that only a settings file names can run
+     with an open arena, and the fixed size of the region bounds its memory.
 - **Why.** A limit in the server process stops the whole process, because
   an allocation failure aborts a Rust program. The memory limits of the
   operating system do not work on macOS (`RLIMIT_AS`, `RLIMIT_DATA` and
   `RLIMIT_RSS` give `EINVAL`). A counting allocator needs
   `unsafe impl GlobalAlloc`. `weavon-alloc` keeps that code in one small
-  file with a `SAFETY` comment on each `unsafe` block, and each method only
-  gives its layout and pointer to the system allocator without a change.
+  crate with a `SAFETY` comment on each `unsafe` block. A request that the
+  arena does not serve goes to the system allocator without a change. A pair
+  of a request and a release takes about 400 instructions in the system
+  allocator of macOS, and most requests of a conversion are small.
 - **Rejected option.** The crate `cap` 0.1.2 is a counting allocator, and
   the first version of this record used it. It counts each allocation with
   two atomic writes also when no limit is set, and when it refuses a

@@ -14,7 +14,7 @@ The <!-- fact:crates -->70<!-- /fact --> workspace members are in [`Cargo.toml`]
 
 | Crate | Role |
 | --- | --- |
-| [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Counting global allocator of the `weavon` program, for the memory limit, and the check of the macOS functions that the program finds at their first call. |
+| [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Global allocator of the `weavon` program, with the count for the memory limit and the arena for one conversion, and the check of the macOS functions that the program finds at their first call. |
 | [`weavon-ast`](../crates/weavon-ast/Cargo.toml) | Document tree, JSON codec, and tree traversal. |
 | [`weavon-buildutil`](../crates/weavon-buildutil/Cargo.toml) | Build-time compression helper for embedded data tables. |
 | [`weavon-core`](../crates/weavon-core/Cargo.toml) | Reader and writer interfaces, conversion context, host access, hosts, and limits. |
@@ -258,8 +258,8 @@ maintainer can review its effect on all crates.
   (ADR 29). `weavon-wasm` permits audited `unsafe` code only at the
   linear-memory ABI boundary in `crates/weavon-wasm/src/abi.rs` (ADR 29).
   `weavon-alloc` permits it only in its `GlobalAlloc` implementation over
-  the system allocator (ADR 40) and in `lazy_imports.rs`, which calls the C
-  code of ADR 48. Each exception has a `SAFETY` comment.
+  the system allocator and in its arena (ADR 40), and in `lazy_imports.rs`,
+  which calls the C code of ADR 48. Each exception has a `SAFETY` comment.
 - **Strings.** Use `weavon_ast::Text` for strings in the tree.
 - **General logic.** Implement the rule of the format. Do not add a special
   case for one test.

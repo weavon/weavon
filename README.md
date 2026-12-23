@@ -709,8 +709,9 @@ boundary.
   5.4.8 and LPeg 1.1.0 are compiled into the program.
 - `weavon-c` reads and writes C pointers at the C ABI.
 - `weavon-wasm` reads and writes linear memory at its WebAssembly ABI.
-- `weavon-alloc` gives each allocation request of the `weavon` program to
-  the system allocator, and counts the live heap for the memory limit.
+- `weavon-alloc` serves each allocation request of the `weavon` program from
+  the system allocator or from an arena, and counts the live heap for the
+  memory limit.
   `crates/weavon-alloc/src/lazy_imports.rs` calls the C code of the program for
   Apple silicon that finds macOS functions at their first call.
 
