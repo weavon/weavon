@@ -3,17 +3,17 @@ use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect, ObjRef, Object, parse_object};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
-const IMAGE: &str =
+pub(super) const IMAGE: &str =
     "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray";
-const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 9 9]";
+pub(super) const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 9 9]";
 const TILING: &str = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9";
 
-fn parse(source: &str) -> Object {
+pub(super) fn parse(source: &str) -> Object {
     parse_object(source.as_bytes(), &CosLimits::default()).unwrap()
 }
 
 /// `@0` is the reference of the first stream.
-fn with_graphics(
+pub(super) fn with_graphics(
     pdf: &[u8],
     streams: &[(String, &str)],
     resources: &str,
@@ -64,7 +64,7 @@ fn with_graphics(
     out
 }
 
-fn assert_verdict(pdf: &[u8], is_permitted: bool, case: &str) {
+pub(super) fn assert_verdict(pdf: &[u8], is_permitted: bool, case: &str) {
     let report = check_pdf_compliance(pdf, ComplianceStandard::PdfA2u);
     assert_eq!(
         report.passed,
@@ -74,7 +74,7 @@ fn assert_verdict(pdf: &[u8], is_permitted: bool, case: &str) {
     );
 }
 
-fn sample() -> Vec<u8> {
+pub(super) fn sample() -> Vec<u8> {
     render(&doc(
         &[("title", meta_text("Contract"))],
         vec![para("Text")],
@@ -491,26 +491,6 @@ fn the_pdfa_check_reads_the_metadata_of_each_object() {
     let mut out = Vec::new();
     writer.write_to(&mut out).unwrap();
     assert_verdict(&out, false, "an object that no object names");
-}
-
-#[test]
-fn the_pdfa_check_reports_too_many_large_objects_as_a_limit() {
-    let pdf = sample();
-    let source = SliceSource(pdf.as_slice());
-    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
-    let large = Object::Array(vec![Object::Null; 1 << 18]);
-    for (count, is_permitted) in [(1, true), (10, false)] {
-        let mut writer = IncrementalWriter::new(&doc).unwrap();
-        for _ in 0..count {
-            writer.add_object(large.clone());
-        }
-        let mut out = Vec::new();
-        writer.write_to(&mut out).unwrap();
-        let report = check_pdf_compliance(&out, ComplianceStandard::PdfA2u);
-        let mut failed = report.checks.iter().filter(|check| !check.passed);
-        assert_eq!(report.passed, is_permitted);
-        assert!(failed.all(|check| check.id == "pdf.limits"));
-    }
 }
 
 /// Each result is the result of veraPDF 1.30.4 for the same stream, except for a second
