@@ -114,6 +114,68 @@ fn a_file_outside_the_current_folder_stays_unread() {
 }
 
 #[test]
+fn check_reads_no_input_outside_the_current_folder() {
+    let work = Work::new("check-outside");
+    let absolute = work.0.join("secret.md");
+    let mut paths = vec!["../secret.md", absolute.to_str().unwrap()];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../secret.md", work.0.join("project/link.md")).unwrap();
+        symlink("../private", work.0.join("project/linked")).unwrap();
+        paths.extend(["link.md", "linked/secret.md", "notes/../../secret.md"]);
+    }
+    let options: [&[&str]; 9] = [
+        &[],
+        &["--checks", "lint"],
+        &["--checks", "audit", "--to", "plain"],
+        &["--checks", "fonts"],
+        &["--checks", "injection"],
+        &["--citations", "--source", "k1=other.md"],
+        &["--citations", "--evidence", "bundle.zip"],
+        &["--pdfx"],
+        &["--preflight"],
+    ];
+    for path in paths {
+        for options in options {
+            let check = ["check", path, "--sandbox", "--json"];
+            let (code, text) = work.run(&[&check, options].concat());
+            assert_eq!(code, 1, "{options:?} {path}: {text}");
+            for part in ["E_PERMISSION", "outside the current folder"] {
+                assert!(text.contains(part), "{options:?} {path}: {text}");
+            }
+            assert!(!text.contains("KESTREL"), "{options:?} {path}: {text}");
+            assert!(!work.0.join("project/bundle.zip").exists(), "{path}");
+        }
+    }
+}
+
+#[test]
+fn check_gives_the_same_result_for_an_input_in_the_current_folder() {
+    let work = Work::new("check-inside");
+    let absolute = work.0.join("project/note.md");
+    let options: [&[&str]; 4] = [
+        &["--checks", "lint,injection"],
+        &["--checks", "audit", "--to", "plain"],
+        &["--citations", "--source", "k1=other.md"],
+        &["--preflight"],
+    ];
+    for path in ["note.md", absolute.to_str().unwrap()] {
+        for options in options {
+            let check = [&["check", path, "--json"], options].concat();
+            let plain = work.run(&check);
+            assert!(!plain.1.contains("\"E_PERMISSION"), "{}", plain.1);
+            let sandbox = work.run(&[&check[..], &["--sandbox"]].concat());
+            assert_eq!(sandbox, plain, "{options:?} {path}");
+        }
+    }
+    let evidence = ["check", "note.md", "--sandbox", "--evidence", "bundle.zip"];
+    assert_eq!(work.run(&evidence).0, 0);
+    let verify = work.run(&["check", "--evidence", "bundle.zip"]);
+    assert_eq!(verify.0, 0, "{}", verify.1);
+}
+
+#[test]
 fn a_file_in_the_current_folder_stays_readable() {
     let work = Work::new("inside");
     let absolute = work.0.join("project/notes/source.md");
