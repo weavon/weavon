@@ -1,11 +1,9 @@
 //! The documents of the language server: the text, its line index, and what
 //! the reader found in the text.
 
-use std::cell::OnceCell;
 use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::MetaValue;
@@ -18,7 +16,7 @@ use weavon_core::shared::{stringify, stringify_meta};
 use super::folder::Stamp;
 use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
-use super::workspace::Root;
+use super::workspace::Named;
 use super::{json_str, num_at};
 
 /// A document text with its line index, which [`Doc`] builds once for
@@ -195,7 +193,7 @@ pub(super) struct Doc {
     /// The change time and the length of a file of the workspace, when they
     /// are sufficient to find the next change.
     pub(super) stamp: Option<Stamp>,
-    folder: OnceCell<Rc<Root>>,
+    pub(super) folder_at_open: Option<Named>,
 }
 
 impl Doc {
@@ -210,16 +208,16 @@ impl Doc {
             parsed: Parsed::default(),
             marks: Vec::new(),
             stamp: None,
-            folder: OnceCell::new(),
+            folder_at_open: None,
         }
     }
 
-    pub(super) fn pinned_folder(&self) -> Option<Rc<Root>> {
-        if self.folder.get().is_none() {
-            let folder = Root::new(uri_path(&self.uri)?.parent()?.to_path_buf())?;
-            let _ = self.folder.set(folder);
+    pub(super) fn open(uri: &str, text: String, from: Option<&str>) -> Self {
+        let folder = uri_path(uri).and_then(|path| Some(path.parent()?.to_path_buf()));
+        Doc {
+            folder_at_open: folder.map(Named::new),
+            ..Doc::new(uri, text, from)
         }
-        self.folder.get().cloned()
     }
 
     /// Returns the canonical path for a comparison by bytes.
