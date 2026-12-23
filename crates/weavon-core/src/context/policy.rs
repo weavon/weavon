@@ -1591,6 +1591,10 @@ mod tests {
 mod swap_tests;
 
 #[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod entry_access_tests;
+
+#[cfg(test)]
 #[cfg(unix)]
 mod native_parity_tests;
 
