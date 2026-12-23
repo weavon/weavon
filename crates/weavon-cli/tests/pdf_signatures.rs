@@ -63,6 +63,23 @@ fn pem(label: &str, der: &[u8]) -> String {
     format!("-----BEGIN {label}-----\n{body}\n-----END {label}-----\n")
 }
 
+/// The headers of RFC 1421 (4.6) for a block with a password. The case of a
+/// name has no meaning, and a line that starts with a space continues the
+/// line before it.
+const PASSWORD_HEADERS: [&str; 6] = [
+    "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00",
+    "proc-type: 4,encrypted\ndek-info: AES-256-CBC,00",
+    "Proc-Type: 4, ENCRYPTED",
+    "PROC-TYPE:4 ,Encrypted",
+    "Proc-Type: 4,\n ENCRYPTED",
+    "dek-info: AES-256-CBC,00",
+];
+
+fn with_headers(block: &str, headers: &str) -> String {
+    let (begin, body) = block.split_once('\n').unwrap();
+    format!("{begin}\n{headers}\n\n{body}")
+}
+
 fn certificate(name: &str) -> String {
     format!(
         "{}/tests/data/pdf_sign/{name}.der",
@@ -271,14 +288,12 @@ fn a_trust_file_gives_each_certificate_or_an_error() {
         assert_eq!(report["signatures"][0]["certificate"]["trusted"], true);
     }
 
-    let header =
-        "-----BEGIN CERTIFICATE-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n";
-    let locked = other.replace("-----BEGIN CERTIFICATE-----\n", header);
     let cut = other.replace("\n-----END", "*\n-----END");
-    for (bad, problem) in [
-        (locked, "has a certificate with a password"),
-        (cut, "has a damaged PEM block"),
-    ] {
+    let locked = PASSWORD_HEADERS.map(|headers| {
+        let block = with_headers(&other, headers);
+        (block, "has a certificate with a password")
+    });
+    for (bad, problem) in locked.into_iter().chain([(cut, "has a damaged PEM block")]) {
         work.write("bad.pem", format!("{own}{bad}"));
         let (code, _, stderr) = work.run(&[
             "check",
@@ -289,6 +304,64 @@ fn a_trust_file_gives_each_certificate_or_an_error() {
         ]);
         assert_eq!(code, 6, "{stderr}");
         assert!(stderr.contains(problem), "{problem}: {stderr}");
+    }
+}
+
+#[test]
+fn a_key_with_a_password_header_gives_the_password_error() {
+    let work = Work::new("password-headers");
+    let key = pem("EC PRIVATE KEY", &sec1(P384));
+    let own = certificate("p384");
+    let sign = |key: String| {
+        work.write("key.pem", key);
+        let sign = ["pdf", "sign", "contract.pdf", "--key", "key.pem"];
+        work.run(&[&sign[..], &["--cert", &own]].concat())
+    };
+    for headers in PASSWORD_HEADERS {
+        let locked = with_headers(&key, headers);
+        for key in [locked.replace('\n', "\r\n"), locked] {
+            let (code, _, stderr) = sign(key);
+            assert_eq!(code, 4, "{headers}: {stderr}");
+            let problem = "The key in key.pem has a password";
+            assert!(stderr.contains(problem), "{headers}: {stderr}");
+            assert!(!work.exists("contract.signed.pdf"), "{headers}");
+        }
+    }
+    for headers in ["Proc-Type: 4,MIC-ONLY", "Comment: 4,ENCRYPTED"] {
+        let (code, _, stderr) = sign(with_headers(&key, headers));
+        assert_eq!(code, 0, "{headers}: {stderr}");
+    }
+}
+
+#[test]
+fn the_sandbox_reads_a_trust_file_only_in_the_current_folder() {
+    let work = Work::new("trust-sandbox");
+    work.sign("contract.pdf", "p384.key", "p384", &[]);
+    fs::create_dir(work.0.join("project")).unwrap();
+    let copy = |from: &str, to: &str| fs::copy(from, work.0.join(to)).unwrap();
+    copy(&certificate("ca"), "ca.der");
+    copy(&certificate("ca"), "project/ca.der");
+    let signed = work.0.join("contract.signed.pdf");
+    copy(signed.to_str().unwrap(), "project/signed.pdf");
+    let project = Work(work.0.join("project"));
+    let check = |trust| {
+        let check = ["check", "signed.pdf", "--signatures", "--sandbox", "--json"];
+        project.run(&[&check[..], &["--trust", trust]].concat())
+    };
+    let (code, stdout, stderr) = check("ca.der");
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("\"trusted\":true"), "{stdout}");
+    let absolute = work.0.join("ca.der");
+    let mut paths = vec!["../ca.der", absolute.to_str().unwrap()];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../ca.der", project.0.join("link.der")).unwrap();
+        paths.push("link.der");
+    }
+    for path in paths {
+        let (code, stdout, stderr) = check(path);
+        assert_eq!((code, stdout.as_str()), (1, ""), "{path}: {stderr}");
+        assert!(stderr.contains("E_PERMISSION"), "{path}: {stderr}");
     }
 }
 
