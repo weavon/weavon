@@ -30,6 +30,10 @@
 //!   changes. A command that only writes a PDF file, for example `\pdfximage`,
 //!   stops the run with [`Halt::PdfMode`], as in pdfTeX when `\pdfoutput` is
 //!   zero.
+//! - [`Engine::display_pages`] gives each page as a [`DisplayPage`] for a
+//!   painter. It has a [`TextRun`] for the glyphs with one font on one baseline.
+//!   It also has a [`Link`] and a [`Destination`] for the specials of hyperref
+//!   and of dvipdfmx.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -70,6 +74,7 @@ mod color;
 mod command;
 mod conditional;
 mod display;
+mod display_list;
 mod drawing;
 mod engine;
 mod error;
@@ -98,6 +103,7 @@ mod scaled;
 mod scan;
 mod ship;
 mod show;
+mod special;
 mod store;
 mod stored;
 #[cfg(test)]
@@ -108,6 +114,9 @@ mod token;
 mod word;
 
 pub use budget::Limits;
+pub use display_list::{
+    Area, Destination, DisplayItem, DisplayPage, DisplayPages, Link, PlacedGlyph, TextRun,
+};
 pub use drawing::{
     Color, Dash, Drawing, Fill, FillRule, Gradient, Graphic, Ink, LineCap, LineJoin, Matrix, Paint,
     Segment, Shading, Stroke, Tiles,
@@ -121,3 +130,4 @@ pub use mouth::Encoding;
 pub use pack::{BadBox, BoxFault};
 pub use scaled::Scaled;
 pub use ship::{Item, Page, Point};
+pub use special::{Border, Paper, Target};

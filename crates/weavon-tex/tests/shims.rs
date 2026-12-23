@@ -99,14 +99,14 @@ fn show_with(script: &'static str, packages: &str, text: &str) -> Tested<Shown> 
                 character,
                 size,
                 at,
-            }) => (*character, at, "", *size),
+            }) => (*character, at, "".into(), *size),
             _ => continue,
         };
         shown.letters.push(Letter {
             character,
             x: points(at.x),
             y: -points(at.y),
-            font: font.to_owned(),
+            font: font.to_string(),
             size: points(size),
         });
     }

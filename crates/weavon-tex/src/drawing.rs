@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::scaled::Scaled;
-use crate::ship::Point;
+use crate::ship::{Point, rounded};
 
 /// A map from the point (x, y) to the point (a x + c y + e, b x + d y + f), in
 /// the coordinates of [`Point`]. The numbers `e` and `f` are scaled points.
@@ -14,6 +14,30 @@ pub struct Matrix {
 }
 
 impl Matrix {
+    pub(crate) const IDENTITY: Matrix = Matrix {
+        values: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    };
+
+    /// Returns the map that applies `inner` first and then `self`.
+    pub(crate) fn after(&self, inner: &Matrix) -> Matrix {
+        let [a, b, c, d, e, f] = self.values;
+        let [a2, b2, c2, d2, e2, f2] = inner.values;
+        let turn = |x: f64, y: f64| (a * x + c * y, b * x + d * y);
+        let ((a2, b2), (c2, d2), (e2, f2)) = (turn(a2, b2), turn(c2, d2), turn(e2, f2));
+        Matrix {
+            values: [a2, b2, c2, d2, e2 + e, f2 + f],
+        }
+    }
+
+    pub(crate) fn apply(&self, at: Point) -> Point {
+        let [a, b, c, d, e, f] = self.values;
+        let (x, y) = (f64::from(at.x.0), f64::from(at.y.0));
+        Point {
+            x: rounded(a * x + c * y + e),
+            y: rounded(b * x + d * y + f),
+        }
+    }
+
     /// Returns the matrix for a map in a system with its origin at `origin`
     /// and with a `y` that is larger further up.
     /// Returns `None` when a number is too large.

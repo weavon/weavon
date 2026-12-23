@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 /// A dimension in scaled points. One point has 65,536 scaled points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Scaled(pub i32);
 
 /// The sums of sizes wrap at 32 bits, as in TeX.

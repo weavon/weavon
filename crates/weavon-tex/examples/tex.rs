@@ -2,17 +2,18 @@
 //!
 //! ```text
 //! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet]
-//!     [--svg OUT] [--written DIR] [--load FORMAT] [--dump FORMAT] FILE...
+//!     [--display OUT] [--svg OUT] [--written DIR] [--load FORMAT] [--dump FORMAT] FILE...
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
-//! positions of each page in the form of `tools/dvi.py`. `--svg` writes the
-//! first page as SVG. `--written` puts the files of `\write` in a directory, so
-//! a second run can read them. `--dump` saves the state after the last file, and
-//! `--load` starts with a saved state. `SOURCE_DATE_EPOCH` gives the time of the
-//! run, in seconds.
+//! positions of each page in the form of `tools/dvi.py`. `--display` writes the
+//! display pages in a similar form, with their links, and then `--pages` and
+//! `--svg` have no pages. `--svg` writes the first page as SVG. `--written` puts
+//! the files of `\write` in a directory, so a second run can read them. `--dump`
+//! saves the state after the last file, and `--load` starts with a saved state.
+//! `SOURCE_DATE_EPOCH` gives the time of the run, in seconds.
 
 use std::collections::HashMap;
 use std::io;
@@ -24,6 +25,8 @@ use weavon_tex::{Config, Encoding, Engine};
 #[allow(dead_code, reason = "this example uses only the text of a page")]
 #[path = "case.rs"]
 mod case;
+#[path = "support/display.rs"]
+mod display;
 #[path = "support/svg.rs"]
 mod svg;
 
@@ -79,13 +82,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut quiet = false;
     let (mut page_file, mut dump_file, mut format_file) = (None, None, None);
-    let (mut svg_file, mut written_folder) = (None, None);
+    let (mut display_file, mut svg_file, mut written_folder) = (None, None, None);
     let mut files = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--texmf" => host.index(Path::new(&arguments.next().unwrap_or_default()))?,
             "--pages" => page_file = arguments.next(),
+            "--display" => display_file = arguments.next(),
             "--svg" => svg_file = arguments.next(),
             "--written" => written_folder = arguments.next(),
             "--dump" => dump_file = arguments.next(),
@@ -115,7 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => Engine::new(&mut host, config)?,
     };
     let (mut messages, mut problems) = (0, 0);
-    let mut pages = String::new();
+    let (mut pages, mut display_pages) = (String::new(), String::new());
     for file in files {
         let text = std::fs::read(&file)?;
         let stem = Path::new(&file)
@@ -126,6 +130,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let steps = engine.steps();
         engine.start_job(&stem, &text)?;
         let result = loop {
+            if display_file.is_some() {
+                let result = engine.display_pages().try_for_each(|page| {
+                    display_pages.push_str(&display::display_text(&page?));
+                    Ok(())
+                });
+                break result.and_then(|()| engine.finish());
+            }
             match engine.next_page() {
                 Ok(Some(page)) => {
                     pages.push_str(&case::page_text(&engine, &page));
@@ -174,6 +185,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::fs::write(Path::new(&folder).join(name), content)?;
             }
         }
+    }
+    if let Some(file) = display_file {
+        std::fs::write(file, display_pages)?;
     }
     if let Some(file) = page_file {
         std::fs::write(file, pages)?;

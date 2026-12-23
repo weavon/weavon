@@ -505,6 +505,34 @@ FAULTS = [
         "if cancel.is_some_and(CancelToken::is_cancelled) {",
         "if false {",
     ),
+    (
+        "T67",
+        "a display page does not pay for its parts",
+        "display_list.rs",
+        "        self.engine.charge(items.len() + text)?;\n",
+        "",
+    ),
+    (
+        "T68",
+        "a display page does not count as live bytes",
+        "display_list.rs",
+        "_lease: self.engine.meter.lease(size)?,",
+        "_lease: self.engine.meter.lease(size.min(1))?,",
+    ),
+    (
+        "T69",
+        "a value of a special can have any number of values in each other",
+        "special.rs",
+        "let depth = depth.checked_sub(1)?;",
+        "let depth = depth.max(2) - 1;",
+    ),
+    (
+        "T70",
+        "a special of any length can have a meaning",
+        "special.rs",
+        "if text.len() > MAX_LENGTH {",
+        "if false {",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.

@@ -56,6 +56,17 @@ pub enum Item {
     Graphic(Graphic),
 }
 
+impl Item {
+    /// Returns `true` for two glyphs with one font on one baseline.
+    pub(crate) fn is_in_run_with(&self, next: &Item) -> bool {
+        let line = |item: &Item| match item {
+            Item::Glyph { font, at, .. } => Some((*font, at.y)),
+            _ => None,
+        };
+        line(self).is_some() && line(self) == line(next)
+    }
+}
+
 /// A page that the program shipped.
 #[derive(Debug)]
 pub struct Page {
