@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::Item;
 use crate::error::Result;
-use crate::object::{Dict, Name, Object};
-use crate::overlay::{Node, Overlay};
+use crate::object::{Dict, Name, ObjRef, Object};
+use crate::overlay::Overlay;
 use crate::redact::pattern::{self, Pattern};
 use crate::sort::insert_all;
 use crate::syntax::is_one_of;
@@ -117,15 +117,8 @@ impl<'p> Names<'p> {
         }
     }
 
-    pub(crate) fn read(&mut self, overlay: &Overlay<'_, '_>) -> Result<()> {
-        for r in overlay.reachable()? {
-            overlay.limits().check()?;
-            match overlay.get(r)? {
-                Node::Object(object) => self.take(&object, false),
-                Node::Stream(stream) => self.take(&Object::Dict(stream.dict), false),
-            }
-        }
-        Ok(())
+    pub(crate) fn read(&mut self, overlay: &Overlay<'_, '_>) -> Result<BTreeSet<ObjRef>> {
+        overlay.visit_reachable(&mut |object| self.take(object, false))
     }
 
     fn take(&mut self, object: &Object, is_fixed: bool) {

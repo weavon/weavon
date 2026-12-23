@@ -91,7 +91,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
     }
     let overlay = Overlay::new(doc);
     let mut names = Names::new(&patterns);
-    names.read(&overlay)?;
+    let reachable = names.read(&overlay)?;
     let mut check = Check {
         patterns: &patterns,
         texts: (0..patterns.len()).collect(),
@@ -103,7 +103,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
         ..Check::default()
     };
     check.pages(doc)?;
-    for r in overlay.reachable()? {
+    for r in reachable {
         overlay.limits().check()?;
         match overlay.get(r)? {
             Node::Object(object) => check.object(r, &object),
