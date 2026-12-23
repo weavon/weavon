@@ -448,6 +448,13 @@ FAULTS = [
         "[down, down + height, down",
         "[down, down",
     ),
+    (
+        "T59",
+        "a copy in leaders can have a position that does not fit in 32 bits",
+        "ship.rs",
+        "(start + space).min(i64::from(i32::MAX)) - size",
+        "start + space - size",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.

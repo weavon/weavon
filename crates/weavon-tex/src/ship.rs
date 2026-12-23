@@ -178,6 +178,7 @@ impl Copies {
         end: 0,
     };
 
+    /// Each copy ends in the space, and at a position that fits in 32 bits.
     fn new(kind: LeaderKind, start: Scaled, space: Scaled, size: Scaled, edge: Scaled) -> Self {
         if size <= Scaled::ZERO || space <= Scaled::ZERO {
             return Copies::NONE;
@@ -196,7 +197,7 @@ impl Copies {
         Copies {
             next: start + offset,
             step: size + gap,
-            end: start + space - size,
+            end: (start + space).min(i64::from(i32::MAX)) - size,
         }
     }
 }
@@ -499,11 +500,17 @@ mod proofs {
             assert!(copies.next().is_none());
             return;
         }
-        let (first, end) = (copies.next, copies.end);
-        assert!(first >= i64::from(start));
-        assert!(end + i64::from(size) == i64::from(start) + i64::from(space) + LEADER_SLACK);
-        assert!(copies.next().is_some() == (first <= end));
-        assert!(first > end || copies.next >= first + i64::from(size));
+        let [start, space, size] = [start, space, size].map(i64::from);
+        assert!(copies.next >= start);
+        let last = (start + space + LEADER_SLACK).min(i64::from(i32::MAX)) - size;
+        let at: i64 = kani::any();
+        if at < copies.next {
+            return;
+        }
+        copies.next = at;
+        let copy = copies.next().map(|at| i64::from(at.0));
+        assert!(copy == (at <= last).then_some(at));
+        assert!(copy.is_none() || copies.next >= at + size);
     }
 
     #[kani::proof]

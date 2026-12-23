@@ -39,7 +39,7 @@ problem when the result is out of its range. `etex` ships some pages with a size
 or an edge that is not from -1073741823sp to 1073741823sp, and the engine reports
 a huge page. When a position in
 the space of leaders does not fit in 32 bits, `etex` puts copies after the end of
-the space. The engine puts only the copies that fit in the space.
+the space. The engine puts only the copies that fit in the space and in 32 bits.
 """
 
 import gzip
