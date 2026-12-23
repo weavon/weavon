@@ -15,7 +15,7 @@ pub(super) struct Flow {
     shape: Shape,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Item {
     Inline(Inline),
     Block(Block),
@@ -62,9 +62,40 @@ impl Flow {
         self.items.last()
     }
 
+    /// Adds a space or a line break after the items. After a line break, it makes
+    /// a new paragraph when `line_end` is set and nothing when it is not set.
+    pub(super) fn space(&mut self, inline: Inline, line_end: bool) {
+        match self.last() {
+            Some(Item::Inline(Inline::SoftBreak)) => {
+                if line_end {
+                    self.push(Item::Paragraph);
+                }
+                return;
+            }
+            Some(Item::Inline(Inline::Space)) if matches!(inline, Inline::SoftBreak) => {
+                self.pop();
+            }
+            _ => {}
+        }
+        self.push(Item::Inline(inline));
+    }
+
     pub(super) fn pop(&mut self) -> Option<Item> {
         // The recorded weight and depth remain upper bounds.
         self.items.pop()
+    }
+
+    /// Adds content that an expression gives after other content.
+    pub(super) fn follow(&mut self, mut flow: Self, line_end: bool) {
+        if matches!(
+            self.last(),
+            Some(Item::Inline(Inline::SoftBreak | Inline::Space))
+        ) && let Some(Item::Inline(Inline::Space | Inline::SoftBreak)) = flow.items.first()
+            && let Item::Inline(inline) = flow.items.remove(0)
+        {
+            self.space(inline, line_end);
+        }
+        self.append(flow);
     }
 
     pub(super) fn attach_label(&mut self, id: &str) -> bool {
@@ -593,7 +624,8 @@ impl<'a> Evaluator<'a, '_> {
             ));
         }
         Ok(match value {
-            Value::None | Value::Bool(_) | Value::Function(_) => Flow::new(),
+            Value::None | Value::Function(_) => Flow::new(),
+            Value::Number(_, unit) if !unit.is_empty() => inline_text(&self.shown(&value, pos)?),
             Value::Content(content) => match Rc::try_unwrap(content) {
                 Ok(content) => content,
                 Err(content) => {
@@ -606,7 +638,11 @@ impl<'a> Evaluator<'a, '_> {
                 self.spend(text.len(), pos)?;
                 inline_text(&text)
             }
-            Value::Number(_, _) | Value::Float(_) => inline_text(&self.text(&value, pos)?),
+            Value::Bool(_)
+            | Value::Number(_, _)
+            | Value::Float(_)
+            | Value::Array(_)
+            | Value::Dict(_) => inline_text(&self.text(&value, pos)?),
             Value::Label(id) => Flow::from([Item::Inline(Inline::span(
                 Attr::new(id.as_ref(), vec![], vec![]),
                 vec![],

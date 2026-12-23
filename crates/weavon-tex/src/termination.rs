@@ -1,0 +1,292 @@
+use std::io;
+
+use weavon_core::{Host, Timestamp};
+
+use crate::primitives::Primitive;
+use crate::{Config, Engine, Halt, Limit, Limits};
+
+const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3 ";
+
+struct OneFile<'a>(&'a str);
+
+impl Host for OneFile<'_> {
+    fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
+        match path {
+            "self.tex" => Ok(self.0.into()),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    fn current_time(&mut self) -> Timestamp {
+        Timestamp::default()
+    }
+}
+
+fn run(program: &str, limits: Limits) -> (u64, Option<Limit>) {
+    let text = format!("{CATEGORIES}{program}");
+    let mut host = OneFile(&text);
+    let config = Config {
+        limits,
+        ..Config::default()
+    };
+    let mut engine = Engine::new(&mut host, config).expect("the primitives fit in the limits");
+    let mut events = 0;
+    let result = engine.push_text("self", &text).and_then(|()| {
+        while engine.next_event()?.is_some() {
+            events += 1;
+        }
+        engine.finish()
+    });
+    let steps = engine.steps();
+    assert!(steps <= limits.steps, "{program}: too many steps");
+    assert!(events <= 3 * steps, "{program}: events that cost no step");
+    let limit = result.err().map(|Halt::Limit(limit)| limit);
+    if limit == Some(Limit::Steps) {
+        assert_eq!(steps, limits.steps, "{program}: an early stop");
+    }
+    (steps, limit)
+}
+
+fn with_steps(steps: u64) -> Limits {
+    Limits {
+        steps,
+        ..Limits::default()
+    }
+}
+
+fn small() -> Limits {
+    Limits {
+        steps: 1_000_000,
+        input_depth: 1_000,
+        pending_tokens: 40_000,
+        saved_values: 1_000,
+        open_blocks: 1_000,
+        names: 2_000,
+        live_bytes: 1 << 20,
+        output_bytes: 100_000,
+        problems: 100,
+        ..Limits::default()
+    }
+}
+
+fn programs(words: &[&str], length: u32) -> impl Iterator<Item = String> {
+    let base = words.len();
+    (0..=length).flat_map(move |length| {
+        (0..base.pow(length)).map(move |mut number| {
+            (0..length)
+                .map(|_| {
+                    let word = words[number % base];
+                    number /= base;
+                    word
+                })
+                .collect()
+        })
+    })
+}
+
+#[test]
+fn each_short_program_ends_at_its_last_step() {
+    const CORE: usize = 8;
+    const WORDS: [&str; 15] = [
+        r"\a ",
+        r"\def\a{",
+        r"\edef\a{",
+        "}",
+        r"\expandafter ",
+        r"\iftrue ",
+        r"\fi ",
+        r"\csname ",
+        "{",
+        r"\input self ",
+        r"\ifx\a",
+        r"\else ",
+        r"\scantokens{",
+        r"\aftergroup ",
+        r"\toks0=",
+    ];
+    const STEPS: u64 = 300;
+    let (mut complete, mut stopped) = (0, 0);
+    for program in programs(&WORDS[..CORE], 4).chain(programs(&WORDS, 3)) {
+        let (steps, limit) = run(&program, with_steps(STEPS));
+        match limit {
+            None => {
+                complete += 1;
+                assert_eq!(run(&program, with_steps(steps)), (steps, None), "{program}");
+                let (_, limit) = run(&program, with_steps(steps - 1));
+                assert_eq!(limit, Some(Limit::Steps), "{program}");
+            }
+            Some(limit) => {
+                stopped += 1;
+                assert_eq!(limit, Limit::Steps, "{program}");
+            }
+        }
+    }
+    assert!(complete > 500 && stopped > 500, "{complete} {stopped}");
+}
+
+#[test]
+fn an_endless_loop_of_each_primitive_ends() {
+    const STARTS: [&str; 7] = [
+        "",
+        r"\count0=",
+        r"\skip0=",
+        r"\toks0=",
+        r"\the",
+        r"\font\x=",
+        r"\edef\x{",
+    ];
+    const OPERANDS: [&str; 4] = ["", "0", "{", "=1pt "];
+    let mut runs = 0;
+    Primitive::try_each(|name, _| {
+        for (start, operand) in STARTS
+            .iter()
+            .flat_map(|start| OPERANDS.iter().map(move |operand| (start, operand)))
+        {
+            let program = format!(r"\def\q{{\{name}{operand}\q}}{start}\q");
+            run(&program, with_steps(5_000));
+            runs += 1;
+        }
+        Ok::<(), Halt>(())
+    })
+    .expect("each run ends");
+    assert!(runs > 10_000, "{runs}");
+}
+
+#[test]
+fn each_endless_program_stops_at_its_limit() {
+    const PROGRAMS: [(&str, Limit); 22] = [
+        (r"\def\a{\a}\a", Limit::Steps),
+        (r"\def\a{\expandafter\a}\a", Limit::Steps),
+        (r"\def\a{\afterassignment\a\count0=1 }\a", Limit::Steps),
+        (r"\def\a{\uppercase{\a}}\a", Limit::Steps),
+        (r"\def\a#1{\a{#1}}\a x", Limit::Steps),
+        (r"\def\a{\iftrue\expandafter\a\fi}\a", Limit::Steps),
+        (r"\def\a{\a\a}\a", Limit::InputDepth),
+        (r"\input self ", Limit::InputDepth),
+        (r"\def\a{\scantokens{\a x}}\a", Limit::InputDepth),
+        (r"\def\a{x\a}\edef\b{\a}", Limit::PendingTokens),
+        (r"\def\a{x\a}\csname\a", Limit::PendingTokens),
+        (r"\def\a{x\a}\input \a", Limit::PendingTokens),
+        (r"\def\a{\aftergroup x\a}{\a", Limit::PendingTokens),
+        (
+            r"\def\a{1pt \a}\parshape 2000000000 \a",
+            Limit::PendingTokens,
+        ),
+        (r"\def\a{\iftrue\a}\a", Limit::OpenBlocks),
+        (r"\def\a{\begingroup\a}\a", Limit::OpenBlocks),
+        (r"\def\a{\csname\a}\a", Limit::Nesting),
+        (r"\def\a{\count\a}\a", Limit::Nesting),
+        (r"\def\a{(\a}\count0=\numexpr\a", Limit::Nesting),
+        (r"\def\a{\ifnum\a}\a", Limit::Nesting),
+        (r"\def\a{\undefined\a}\a", Limit::Problems),
+        (r"\def\a{\message{x}\a}\a", Limit::OutputBytes),
+    ];
+    for (program, limit) in PROGRAMS {
+        assert_eq!(run(program, small()).1, Some(limit), "{program}");
+    }
+    let next_name = r"\advance\count1 1 \expandafter\edef\csname\the\count1\endcsname";
+    let doubled = r"\def\b{xxxxxxxx}\edef\b{\b\b\b\b}\edef\b{\b\b\b\b}\edef\b{\b\b\b\b}";
+    let long = "x".repeat(20_000);
+    for (program, limit) in [
+        (format!(r"\def\a{{{next_name}{{}}\a}}\a"), Limit::Names),
+        (
+            format!(r"{{\def\a{{{next_name}{{}}\a}}\a"),
+            Limit::SavedValues,
+        ),
+        (
+            format!(r"{doubled}\def\a{{{next_name}{{\b}}\a}}\a"),
+            Limit::LiveBytes,
+        ),
+        (
+            format!("\\input self\n%{}", "x".repeat(100_000)),
+            Limit::LiveBytes,
+        ),
+        (
+            format!(r"\let\{long}\relax\message{{\{long}\{long}}}"),
+            Limit::PendingTokens,
+        ),
+        (
+            format!(r"\def\a{{\{long}\{long}}}\show\a"),
+            Limit::PendingTokens,
+        ),
+    ] {
+        assert_eq!(run(&program, small()).1, Some(limit), "{program:.80}");
+    }
+    let limits = Limits {
+        deadline: Some(std::time::Instant::now()),
+        ..small()
+    };
+    assert_eq!(run(r"\def\a{\a}\a", limits).1, Some(Limit::Deadline));
+}
+
+#[test]
+fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
+    for program in [
+        r"\def\a{\csname\a}\a",
+        r"\def\a{\count\a}\a",
+        r"\def\a{(\a}\count0=\numexpr\a",
+        r"\def\a{1pt plus\glueexpr\a}\skip0=\a",
+        r"\def\a{\ifnum\a}\a",
+        r"\def\a{\expanded{\a}}\edef\b{\a}",
+        r"\def\a{\pdfstrcmp{\a}}\a",
+        r"\def\a{\fontdimen\a}\dimen0=\a",
+    ] {
+        let (_, limit) = run(program, Limits::default());
+        assert_eq!(limit, Some(Limit::Nesting), "{program}");
+    }
+}
+
+#[test]
+fn a_long_expandafter_chain_runs_with_no_nesting() {
+    let chain = r"\expandafter".repeat(100_000);
+    let program = format!(r"\def\a{{\b}}\def\b{{x}}{chain}\a\a");
+    let limits = Limits {
+        nesting: 1,
+        ..Limits::default()
+    };
+    assert_eq!(run(&program, limits).1, None);
+}
+
+#[test]
+fn a_program_that_does_not_close_its_blocks_ends() {
+    for program in [
+        r"\iftrue x",
+        r"\iffalse x",
+        "{x",
+        r"\def\a{x",
+        r"\edef\a{x",
+        "$x",
+    ] {
+        assert_eq!(run(program, small()).1, None, "{program}");
+    }
+}
+
+#[test]
+fn a_walk_over_the_input_pays_for_each_level() {
+    let steps_at = |depth: u32| {
+        let walks = r"\endinput".repeat(100);
+        let program = format!(
+            r"\def\b{{{walks}\end}}\def\a{{\advance\count1 1
+              \ifnum\count1<{depth} \else\expandafter\b\fi\a\relax}}\a"
+        );
+        let (steps, limit) = run(&program, small());
+        assert_eq!(limit, None);
+        steps
+    };
+    assert!(steps_at(900) - steps_at(1) > 100 * 890);
+}
+
+#[test]
+fn the_text_of_a_token_pays_for_each_character() {
+    let steps_with = |length: usize| {
+        let name = "x".repeat(length);
+        let texts = r"\setbox0\hbox{\pdfstrcmp{\a}{\a}}".repeat(100);
+        let (steps, limit) = run(
+            &format!(r"\let\{name}\relax\def\a{{\{name}}}{texts}"),
+            Limits::default(),
+        );
+        assert_eq!(limit, None);
+        steps
+    };
+    assert!(steps_with(1_000) - steps_with(1) > 200 * 990);
+}

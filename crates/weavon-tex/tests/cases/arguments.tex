@@ -1,0 +1,77 @@
+\input setup.inc
+% Undelimited arguments: one token, one group, and spaces before them.
+\def\pair#1#2{(#1|#2)}
+\say{\pair ab}
+\say{\pair {ab}{cd}}
+\say{\pair   a   {c d}}
+\say{\pair{{a}}b}
+\say{\pair{}{}}
+% Delimited arguments end at the first delimiter outside braces.
+\def\until#1.{[#1]}
+\say{\until abc.d}
+\say{\until {a.b}.c}
+\say{\until {a.b}c.d}
+\say{\until {a}{b}.}
+\say{\until {}.}
+\say{\until .x}
+\say{\until {{a}}.}
+\say{\until { a }.}
+\say{\until  a .}
+\def\key#1=#2;{<#1:#2>}
+\say{\key a=b;}
+\say{\key {a=b}=c;d}
+\say{\key ={;};}
+\say{\key a==b;}
+% A delimiter with more than one token can start again in the middle.
+\def\aab#1aab{(#1)}
+\say{\aab xaaab}
+\say{\aab aaaab}
+\say{\aab xabaab}
+\say{\aab {aab}aab}
+\say{\aab a{a}baab}
+\def\mix#1#2.#3{(#1/#2/#3)}
+\say{\mix abc.d}
+\say{\mix a.b}
+\say{\mix {ab}{cd}.{ef}}
+\say{\mix  a b. c}
+% The first tokens of the parameter text must come first in the call.
+\def\head(#1){<#1>}
+\say{\head(x)}
+\say{\head(()x)}
+% A control sequence and a space can be delimiters.
+\def\stop{STOP}
+\def\cs#1\stop{(#1)}
+\say{\cs a b\stop c}
+\def\sp#1 {(#1)}
+\say{\sp abc def}
+\say{\sp {a b} c}
+\say{\sp  c}
+% A final # in the parameter text matches a left brace and keeps it.
+\def\brace#1#{<#1>\braceb}
+\def\braceb#1{(#1)}
+\say{\brace ab{cd}}
+\say{\brace{x}y}
+\mean\brace
+% Nine parameters.
+\def\nine#1#2#3#4#5#6#7#8#9{#9#8#7#6#5#4#3#2#1}
+\say{\nine abcdefghij}
+% Two # characters give one # in a macro of the inner level.
+\def\outerm#1{\def\innerm##1{#1-##1}}
+\outerm A\say{\innerm B}\mean\innerm
+\def\deep{\def\deepb{\def\deepc####1{<####1>}}}
+\deep\mean\deepb
+% Braces of one argument go away one time only.
+\def\id#1{#1}
+\show@{\id}
+\edef\x{\id{{a}}}\mean\x
+\edef\x{\until{{a}}.}\mean\x
+\edef\x{\until{a}{b}.}\mean\x
+\edef\x{\until {a} .}\mean\x
+\edef\x{\until a{b}.}\mean\x
+% The category of a character is a part of the match.
+\catcode`\!=11 \def\bang#1!{(#1)}
+\catcode`\!=12 \def\test#1{\bang a#1b}
+\catcode`\!=11
+\say{\test!!bc}
+\mean\test
+\end

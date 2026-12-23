@@ -17,15 +17,19 @@ use mlua::{
 
 use crate::runtime::VmControl;
 
-const MSGH_KEY: &str = "weavon.msgh";
-
-#[allow(unsafe_code, reason = "declares the C functions of `src/bridge.c`")]
+#[allow(
+    unsafe_code,
+    reason = "declares the C functions of `src/bridge.c` and `src/list.c`"
+)]
 mod ffi {
     use mlua_sys::lua_State;
 
     unsafe extern "C-unwind" {
         pub(super) fn weavon_c_wrap(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_c_slot_wrap(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_set_list_functions(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_make_object_access(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getmetatable(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getenv(state: *mut lua_State) -> std::ffi::c_int;
@@ -366,7 +370,7 @@ pub(crate) fn user_home_dir() -> Option<String> {
     reason = "makes a Lua function from a C function with `create_c_function`"
 )]
 fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> mlua::Result<Function> {
-    // SAFETY: `func` is one of the functions defined in `src/bridge.c`,
+    // SAFETY: `func` is one of the functions of `src/bridge.c` or `src/list.c`,
     // compiled by `build.rs` against the exact Lua 5.4.8 headers linked into
     // this crate. Each function uses only public Lua C API calls, checks stack
     // space and argument types, and raises errors only with `lua_error` /
@@ -377,26 +381,17 @@ fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> mlua::Result<Function
 
 /// Installs the C bridge helpers onto `native`.
 pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
-    crate::push::set_value(
-        native,
-        "c_wrap",
-        Value::Function(bridge_fn(lua, ffi::weavon_c_wrap)?),
-    )?;
-    crate::push::set_value(
-        native,
-        "c_slot_wrap",
-        Value::Function(bridge_fn(lua, ffi::weavon_c_slot_wrap)?),
-    )?;
-    crate::push::set_value(
-        native,
-        "make_getmetatable",
-        Value::Function(bridge_fn(lua, ffi::weavon_make_getmetatable)?),
-    )?;
-    crate::push::set_value(
-        native,
-        "make_getenv",
-        Value::Function(bridge_fn(lua, ffi::weavon_make_getenv)?),
-    )?;
+    let functions: [(&str, mlua::ffi::lua_CFunction); 6] = [
+        ("c_wrap", ffi::weavon_c_wrap),
+        ("c_slot_wrap", ffi::weavon_c_slot_wrap),
+        ("set_list_functions", ffi::weavon_set_list_functions),
+        ("make_object_access", ffi::weavon_make_object_access),
+        ("make_getmetatable", ffi::weavon_make_getmetatable),
+        ("make_getenv", ffi::weavon_make_getenv),
+    ];
+    for (name, function) in functions {
+        crate::push::set_value(native, name, Value::Function(bridge_fn(lua, function)?))?;
+    }
     let unwrap_error = lua.create_function(|lua, value: Value| {
         let text = match value {
             Value::String(s) => return Ok(Value::String(s)),
@@ -413,8 +408,67 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
     let msgh: Function = make_msgh.call(unwrap_error)?;
-    lua.set_named_registry_value(MSGH_KEY, msgh)?;
+    let make_changed_objects = bridge_fn(lua, ffi::weavon_make_changed_objects)?;
+    lua.set_app_data(Handles {
+        msgh,
+        changed_objects: make_changed_objects.call(("__toinline", "__toblock"))?,
+        metatables: Vec::new(),
+    });
     Ok(())
+}
+
+struct Handles {
+    msgh: Function,
+    changed_objects: Function,
+    metatables: Vec<(String, Table)>,
+}
+
+fn missing(name: &str) -> mlua::Error {
+    mlua::Error::runtime(weavon_ast::join_text!("internal error: no ", name))
+}
+
+pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> mlua::Result<()> {
+    lua.app_data_mut::<Handles>()
+        .ok_or_else(|| missing("handles"))?
+        .metatables
+        .push((name, metatable));
+    Ok(())
+}
+
+pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
+    lua.app_data_ref::<Handles>()
+        .and_then(|handles| {
+            let mut metatables = handles.metatables.iter();
+            metatables
+                .find(|(key, _)| key == name)
+                .map(|(_, metatable)| metatable.clone())
+        })
+        .ok_or_else(|| missing(name))
+}
+
+pub(crate) enum ChangedObjects {
+    NoneOrConverter,
+    UniqueAndShallow,
+    InnermostFirst(Table),
+    TooDeep,
+}
+
+pub(crate) fn changed_objects(
+    lua: &Lua,
+    cache: &Table,
+    max_depth: usize,
+) -> mlua::Result<ChangedObjects> {
+    let function = lua
+        .app_data_ref::<Handles>()
+        .map(|handles| handles.changed_objects.clone())
+        .ok_or_else(|| missing("handles"))?;
+    let limit = i64::try_from(max_depth).unwrap_or(i64::MAX);
+    Ok(match function.call((cache, limit))? {
+        Value::Table(objects) => ChangedObjects::InnermostFirst(objects),
+        Value::Boolean(false) => ChangedObjects::UniqueAndShallow,
+        Value::Boolean(true) => ChangedObjects::TooDeep,
+        _ => ChangedObjects::NoneOrConverter,
+    })
 }
 
 /// Calls `func` with `args` through a direct host `lua_pcall` using
@@ -433,7 +487,10 @@ pub(crate) fn pcall_traced(
     if let Some(msg) = control.as_deref().and_then(VmControl::stopped_message) {
         return Ok(Err(msg));
     }
-    let msgh: Function = lua.named_registry_value(MSGH_KEY)?;
+    let msgh = lua
+        .app_data_ref::<Handles>()
+        .map(|handles| handles.msgh.clone())
+        .ok_or_else(|| missing("handles"))?;
     lua.exec_raw_lua(|rawlua| {
         // SAFETY: `rawlua` holds the exclusive lock on `lua`'s C state for this
         // closure. `TopGuard` restores the stack top on every exit path, stack

@@ -2,15 +2,13 @@
 
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::IntoText as _;
 
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Result;
 use weavon_core::shared::sections::slide_level;
-use weavon_layout::Tape;
 
 use crate::LatexWriter;
-use crate::shared::{Dimension, parse_dimension};
+use crate::shared::{Dimension, blocks_any, inlines_any, parse_dimension};
 
 /// The frame options that a class or an attribute of a slide heading can set.
 const FRAME_OPTIONS: &[&str] = &[
@@ -36,10 +34,10 @@ enum Node<'b> {
     Rule,
     Section {
         level: i64,
+        /// The attributes of the heading and of its section div.
         attr: Cow<'b, Attr>,
-        /// The identifier of the heading of a section div when the div has
-        /// an identifier too.
-        heading_id: Option<&'b str>,
+        /// The attributes of the heading.
+        heading: &'b Attr,
         /// A rule before a section div opens an empty frame also at the slide level.
         from_div: bool,
         title: &'b [Inline],
@@ -57,7 +55,7 @@ enum Node<'b> {
 }
 
 /// An open section: its level, its heading and its children so far.
-type Frame<'b> = (i64, Option<(Cow<'b, Attr>, &'b [Inline])>, Vec<Node<'b>>);
+type Frame<'b> = (i64, Option<(&'b Attr, &'b [Inline])>, Vec<Node<'b>>);
 
 /// Groups the blocks into sections by heading level.
 ///
@@ -82,7 +80,7 @@ fn sections<'b>(
                 if stack.len() > max_depth {
                     return Err(crate::too_deep());
                 }
-                stack.push((*level, Some((Cow::Borrowed(attr), title)), Vec::new()));
+                stack.push((*level, Some((attr, title)), Vec::new()));
                 continue;
             }
             Block::Div(b) => {
@@ -98,11 +96,10 @@ fn sections<'b>(
                 if !holds_heading {
                     Node::Block(block)
                 } else if let Some(Block::Header(b)) = inner.first()
-                    && is_section_div(attr, b.0, inner.at(1..))
+                    && is_section_div(attr, b.0, inner.at(1..), max_depth)
                     && let [
                         Node::Section {
                             attr: section,
-                            heading_id,
                             from_div,
                             ..
                         },
@@ -110,11 +107,6 @@ fn sections<'b>(
                 {
                     *from_div = true;
                     let (level, heading, _) = &**b;
-                    // Above the slide level, a heading with its own identifier
-                    // keeps it, and the div keeps an anchor.
-                    if !attr.id.is_empty() && !heading.id.is_empty() {
-                        *heading_id = Some(&heading.id);
-                    }
                     *section = Cow::Owned(combine(heading, attr));
                     close_sections(&mut stack, *level);
                     if let (Some(top), Some(node)) = (stack.last_mut(), children.pop()) {
@@ -165,8 +157,8 @@ fn close_sections(stack: &mut Vec<Frame<'_>>, level: i64) {
         if let Some(parent) = stack.last_mut() {
             parent.2.push(Node::Section {
                 level,
-                attr,
-                heading_id: None,
+                attr: Cow::Borrowed(attr),
+                heading: attr,
                 from_div: false,
                 title,
                 children,
@@ -175,14 +167,24 @@ fn close_sections(stack: &mut Vec<Frame<'_>>, level: i64) {
     }
 }
 
-/// `true` for a div that is the section of its first heading: each later
-/// heading is deeper, and the div is not a `columns` or `column` div.
-pub(crate) fn is_section_div(attr: &Attr, level: i64, rest: &[Block]) -> bool {
+/// The level of the heading that starts a block, also in divs.
+pub(crate) fn leading_heading(block: &Block, depth: usize) -> Option<i64> {
+    match block {
+        Block::Header(b) => Some(b.0),
+        Block::Div(b) => leading_heading(b.1.first()?, depth.checked_sub(1)?),
+        _ => None,
+    }
+}
+
+/// `true` for a div that is the section of its first heading. No later block
+/// starts with a heading of the same level or above, and the div is not a
+/// `columns` or `column` div.
+pub(crate) fn is_section_div(attr: &Attr, level: i64, rest: &[Block], depth: usize) -> bool {
     !attr.has_class("column")
         && !attr.has_class("columns")
         && rest
             .iter()
-            .all(|block| !matches!(block, Block::Header(b) if b.0 <= level))
+            .all(|block| leading_heading(block, depth).is_none_or(|next| next > level))
 }
 
 /// The attributes of a heading with those of its section div: the identifier
@@ -270,12 +272,12 @@ impl LatexWriter<'_> {
                     opened_by_rule = true;
                 }
                 // In the blocks of a section above the slide level, the div
-                // stays in the frame of the section.
+                // stays in the frame of the section. It ends the frame of a rule.
                 Node::Div {
                     attr,
                     heading_level: Some(div_level),
                     children,
-                } if *div_level <= level && outer_title.is_none() => {
+                } if *div_level <= level && (outer_title.is_none() || opened_by_rule) => {
                     self.write_end_run(&mut run, wrote, outer_title, opened_by_rule, false, bare)?;
                     opened_by_rule = false;
                     self.write_vsep_item(wrote, |w| w.write_div_node(attr, children))?;
@@ -284,7 +286,7 @@ impl LatexWriter<'_> {
                 Node::Section {
                     level: section_level,
                     attr,
-                    heading_id,
+                    heading,
                     from_div,
                     title,
                     children,
@@ -302,20 +304,21 @@ impl LatexWriter<'_> {
                         // An incremental class holds the title and the slides of the section.
                         let was_incremental = self.incremental;
                         self.apply_incremental_class(attr);
+                        // A heading with its own identifier keeps it, and the
+                        // div keeps an anchor.
+                        let own_id = !heading.id.is_empty() && heading.id != attr.id;
+                        let mut heading = Cow::Borrowed(*heading);
+                        if heading.id.is_empty() && !attr.id.is_empty() {
+                            heading.to_mut().id.clone_from(&attr.id);
+                        }
                         let result = self.write_vsep_item(wrote, |w| {
-                            w.write_anchored_div(attr, heading_id.is_some(), |w| {
+                            w.write_anchored_div(attr, own_id, |w| {
                                 let mut inner_wrote = false;
                                 w.write_vsep_item(&mut inner_wrote, |w| {
                                     w.empty_line = true;
                                     w.enter()?;
-                                    let header = match heading_id {
-                                        Some(id) => {
-                                            let mut heading = attr.as_ref().clone();
-                                            heading.id = (*id).into_text();
-                                            w.write_header_command(*section_level, &heading, title)
-                                        }
-                                        None => w.write_header_command(*section_level, attr, title),
-                                    };
+                                    let header =
+                                        w.write_header_command(*section_level, &heading, title);
                                     w.leave();
                                     header?;
                                     w.flush_pending_notes();
@@ -386,10 +389,12 @@ impl LatexWriter<'_> {
             return Ok(());
         }
         let nodes = std::mem::take(run);
-        if bare
-            || (title.is_some()
-                && matches!(nodes.as_slice(), [Node::Block(Block::Div(b))] if b.0.has_class("notes")))
-        {
+        let only_notes = match nodes.as_slice() {
+            [Node::Block(Block::Div(b))] => b.0.has_class("notes"),
+            [Node::Div { attr, .. }] => attr.has_class("notes"),
+            _ => false,
+        };
+        if bare || (title.is_some() && only_notes) {
             return self.write_vsep_item(wrote, |w| w.write_nodes(&nodes));
         }
         if *wrote {
@@ -410,11 +415,9 @@ impl LatexWriter<'_> {
         anchor: bool,
     ) -> Result<()> {
         self.empty_line = true;
-        let title = self.record(|w| w.write_inlines(title))?;
-        let (contents, has_code) = self.record_frame_contents(nodes)?;
-        let options = frame_options(attr, has_code);
+        let options = frame_options(attr, nodes_hold_code(nodes, self.max_depth));
         self.out.text_parts(&["\\begin{frame}", &options, "{"]);
-        self.emit(title);
+        self.write_inlines(title)?;
         self.out.text("}");
         if anchor && !attr.id.is_empty() {
             self.out.cr();
@@ -422,10 +425,7 @@ impl LatexWriter<'_> {
         }
         self.out.cr();
         self.write_columns(attr, |w| {
-            w.write_language_and_direction(attr, |w| {
-                w.emit(contents);
-                Ok(())
-            })
+            w.write_language_and_direction(attr, |w| w.write_nodes(nodes))
         })?;
         self.out.cr();
         self.out.text("\\end{frame}");
@@ -433,21 +433,12 @@ impl LatexWriter<'_> {
         Ok(())
     }
 
-    /// Renders the contents of a frame into a tape and tells whether they hold code.
-    fn record_frame_contents(&mut self, nodes: &[&Node<'_>]) -> Result<(Tape, bool)> {
-        let outer = std::mem::replace(&mut self.saw_code, false);
-        let contents = self.record(|w| w.write_nodes(nodes));
-        let has_code = self.saw_code;
-        self.saw_code |= outer;
-        Ok((contents?, has_code))
-    }
-
     fn write_untitled_frame(&mut self, nodes: &[&Node<'_>]) -> Result<()> {
-        let (contents, fragile) = self.record_frame_contents(nodes)?;
+        let fragile = nodes_hold_code(nodes, self.max_depth);
         let options = if fragile { "[fragile]" } else { "" };
         self.out.text_parts(&["\\begin{frame}", options]);
         self.out.cr();
-        self.emit(contents);
+        self.write_nodes(nodes)?;
         self.out.cr();
         self.out.text("\\end{frame}");
         self.flush_pending_notes();
@@ -512,10 +503,10 @@ impl LatexWriter<'_> {
                 ..
             } => {
                 self.enter()?;
-                let environment = if attr.has_class("alert") {
-                    "alertblock"
-                } else if attr.has_class("example") {
+                let environment = if attr.has_class("example") {
                     "exampleblock"
+                } else if attr.has_class("alert") {
+                    "alertblock"
                 } else {
                     "block"
                 };
@@ -538,7 +529,9 @@ impl LatexWriter<'_> {
                     })
                 });
                 self.leave();
-                result
+                result?;
+                self.flush_block_notes();
+                Ok(())
             }
         }
     }
@@ -554,13 +547,17 @@ impl LatexWriter<'_> {
     /// Renders a div that holds headings: its anchor, then its sections in
     /// the environments of its language, its direction and its Beamer class.
     fn write_div_node(&mut self, attr: &Attr, children: &[Node<'_>]) -> Result<()> {
-        self.write_anchored_div(attr, true, |w| {
+        let was_incremental = self.incremental;
+        self.apply_incremental_class(attr);
+        let result = self.write_anchored_div(attr, true, |w| {
             w.enter()?;
             let mut wrote = false;
             let res = w.write_top_level(children, w.slide_level, None, false, true, &mut wrote);
             w.leave();
             res
-        })
+        });
+        self.incremental = was_incremental;
+        result
     }
 
     fn write_anchored_div(
@@ -648,6 +645,32 @@ impl LatexWriter<'_> {
             }
         }
     }
+}
+
+/// `true` when the nodes of a frame hold code, also code that the writer
+/// does not render.
+fn nodes_hold_code(nodes: &[&Node<'_>], depth: usize) -> bool {
+    let inline = |inline: &Inline| matches!(inline, Inline::Code(_));
+    let block = |block: &Block| matches!(block, Block::CodeBlock(_));
+    let mut nodes = nodes.to_vec();
+    while let Some(node) = nodes.pop() {
+        let (holds, children): (_, &[Node<'_>]) = match node {
+            Node::Block(one) => (
+                blocks_any(std::slice::from_ref(*one), depth, &inline, &block),
+                &[],
+            ),
+            Node::Rule => (false, &[]),
+            Node::Section {
+                title, children, ..
+            } => (inlines_any(title, depth, &inline, &block), children),
+            Node::Div { children, .. } => (false, children),
+        };
+        if holds {
+            return true;
+        }
+        nodes.extend(children);
+    }
+    false
 }
 
 /// The Beamer alignment option of a column or of columns. An unknown value

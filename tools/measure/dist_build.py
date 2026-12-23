@@ -75,6 +75,17 @@ def apple_icf(target: str) -> tuple[str, ...]:
 
 MERGE_FUNCTIONS = ("-Cllvm-args=-enable-global-merge-func",)
 BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
+# On Apple silicon, LLVM gives a larger alignment to a function that has a `cmp`
+# and `csel` pair and no size attribute. The linker fills the space before the
+# function. This value leaves out that alignment.
+FUNCTION_ALIGNMENT = ("-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel",)
+# Loop strength reduction stays on for x86-64 Linux, where most conversions need
+# more instructions without it.
+LOOP_SETUP = (
+    "-Cllvm-args=-disable-machine-licm",
+    "-Cllvm-args=-enable-load-pre=false",
+    "-Cllvm-args=-split-spill-mode=size",
+)
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
@@ -86,10 +97,13 @@ SIZE_STEPS = (
     SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
     SizeStep("aarch64-outliner", "aarch64-", ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
+    SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
+    SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
+    SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
-        ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12"),
+        ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10"),
     ),
     SizeStep("x86-64-linux-outliner", "x86_64-unknown-linux-", ("-Cllvm-args=-enable-machine-outliner",)),
 )

@@ -1,0 +1,24 @@
+\input setup.inc
+\catcode`\$=3 \catcode`\^=7 \catcode`\_=8 \catcode`\&=4
+\count1=5\iffalse\fi6 \say{\the\count1}
+\parshape-1 \say{\the\parshape}
+\spacefactor=5
+\hrule width 1mu height x
+\kern1pt plus 2pt
+\vsplit1 5pt
+\hskip x
+$\hbox{}\par$
+x\mkern5mu$
+\the\prevdepth$
+$\right.$
+\par\the\spacefactor\par
+\aftergroup x
+\font\f=
+\font\f=cmr10 at -5pt \say{\fontname\f}
+\hyphenchar x=5
+\fontdimen0\f=5pt
+\skewchar\f=x
+\textfont16=\f
+\textfont1=x
+\setbox1\hbox{\iftrue
+\end

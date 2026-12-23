@@ -30,6 +30,8 @@
 //!
 //! The gzipped core bundle must stay below 4 MB.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 pub mod abi;
 pub mod api;
 mod base64;

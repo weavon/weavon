@@ -165,7 +165,7 @@ pub(super) fn read_document(
             for item in &raw {
                 office_events.extend(weavon::audit::scan_office_package(
                     &item.bytes,
-                    &from_spec.name,
+                    &reader.format_of(item, &from_spec.name)?,
                     reader_options,
                     context,
                 )?);
@@ -286,7 +286,8 @@ pub(super) fn resolve_document(
             native_steps::apply_native_metadata(doc, &settings.native);
         }
     }
-    if native && !cached.expanded_include {
+    let join_expanded_includes = settings.native.join.is_some();
+    if native && !cached.expanded_include && !join_expanded_includes {
         scan_reads(facts, context, &mut |context| {
             native_steps::include(doc, inputs, reader_options, settings, context)
         })?;

@@ -1230,6 +1230,78 @@ fn json_decode_streams_within_max_memory() {
     assert!(err.contains("not enough memory"), "{err}");
 }
 
+/// Lua code that returns the length of the JSON text of a value whose
+/// `__tojson` metamethod gives an array of `count` times `item`.
+fn encode_custom_array(item: &str, count: usize) -> String {
+    format!(
+        "local value = setmetatable({{}}, {{ __tojson = function()\n\
+           return '[' .. string.rep('{item}', {count}, ',') .. ']'\n\
+         end }})\n\
+         return #pandoc.json.encode(value)"
+    )
+}
+
+#[test]
+fn json_encode_of_a_custom_value_stays_within_max_memory() {
+    let runtime = module_state(RuntimeLimits {
+        max_instructions: Some(50_000_000),
+        max_memory: Some(16 << 20),
+    });
+    for (item, count) in [("1", 400_000), ("1e1024", 150_000)] {
+        let result = eval_or_error(&runtime, &encode_custom_array(item, count));
+        assert!(
+            result.contains("not enough memory"),
+            "{count} of {item}: {result}"
+        );
+    }
+    for (item, count, length) in [("1e1024", 1_000, 1_000 * 1_026 + 1), ("1", 50_000, 100_001)] {
+        assert_eq!(
+            eval_or_error(&runtime, &encode_custom_array(item, count)),
+            length.to_string(),
+            "{count} of {item}"
+        );
+    }
+}
+
+#[test]
+fn json_encode_of_escaped_text_stays_within_max_memory() {
+    let runtime = module_state(RuntimeLimits {
+        max_instructions: Some(50_000_000),
+        max_memory: Some(16 << 20),
+    });
+    for value in ["text", "{ [text] = 1 }"] {
+        let code = |count| {
+            format!("local text = string.rep('\\1', {count}) return #pandoc.json.encode({value})")
+        };
+        let result = eval_or_error(&runtime, &code(2_200_000));
+        assert!(result.contains("not enough memory"), "{value}: {result}");
+        let length: usize = eval_or_error(&runtime, &code(100_000)).parse().unwrap();
+        assert!(length >= 600_002, "{value}: {length}");
+    }
+}
+
+#[test]
+fn json_encode_charges_the_digits_of_a_number_as_work() {
+    let source = encode_custom_array("1e1024", 30_000).replace("return #", "local _ = #");
+    let mut environment = environment();
+    environment.limits = RuntimeLimits {
+        max_instructions: Some(10_000_000),
+        max_memory: Some(256 << 20),
+    };
+    let filter = LuaFilter {
+        path: "digits.lua",
+        source: source.as_bytes(),
+    };
+    let result = apply_filter(
+        &mut Pandoc::default(),
+        &filter,
+        &environment,
+        &mut Context::pure(),
+    );
+    let text = format!("{result:?}");
+    assert!(text.contains(crate::INSTRUCTION_LIMIT_MESSAGE), "{text}");
+}
+
 #[test]
 fn layout_doubling_stops_within_max_memory() {
     let limits = RuntimeLimits {

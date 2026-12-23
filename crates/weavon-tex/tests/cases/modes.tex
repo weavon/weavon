@@ -1,0 +1,60 @@
+\input setup.inc
+\catcode`\$=3 \hsize=100pt
+\setbox1\hbox{\vskip 1pt}
+\setbox1\hbox{\hrule}
+\setbox1\hbox{{\vfil}}
+\setbox1\hbox{\begingroup\vfil}
+\setbox1\hbox{$\vfil$}
+\setbox1\vbox{x\hbox{\vskip 1pt}\par y}
+$\vskip 1pt x$
+$\hrule x$
+x\vskip 1pt
+\setlanguage 1
+x\setlanguage 1 $\setlanguage 1 $
+\raise 1pt\hbox{}
+x\raise 1pt\hbox{}\moveleft 1pt\hbox{}$\raise 1pt\hbox{}\moveleft 1pt\hbox{}$
+\vadjust{x}
+x\vadjust{x}$\vadjust{x}$
+\eqno
+x\eqno $\eqno$
+$\halign{x}$
+$\accent 1 x$
+$x\par y
+$$x\par y
+\noalign{x}
+\omit
+\cr
+\crcr
+\span
+\beginL x\endL
+$\beginL x$
+\TeXXeTstate=1 \beginL x\endL \beginR x\endR $\endL x$\mean\TeXXeTstate
+\afterassignment\say\setbox 1 {z}
+\afterassignment\say\setbox 1 \relax x{z}
+\afterassignment\say\setbox 1 \hbox{{z}}
+\afterassignment\say\setbox 1 \box 2{z}
+\raise1pt x
+x\raise1pt\relax \hbox{}\raise1pt\hrule
+x\leaders\hrule\hfill \leaders\relax x\hfil
+\par\leaders\hrule\vfill
+\leaders\hbox{x}\vfill
+x\sfcode`.=3000 .\leaders\hbox{x}\hskip1pt \say{\the\spacefactor}
+x.\raise1pt\hbox{x}\say{\the\spacefactor}
+\shipout x
+\setbox1\hbox{\splitdiscards}\/
+\setbox1\hbox{x}{\box1}\say{\ifvoid1 v\else n\fi}
+\setbox1\hbox{x}{\setbox1\vbox{}\box1 }\say{\ifhbox1 h\else n\fi}
+\setbox1\hbox{x}{\unhbox1}\say{\ifvoid1 v\else n\fi}
+\setbox1\hbox{x}{\setbox2\box1}\say{\ifvoid1 v\else n\fi\ifvoid2 v\else n\fi}
+\setbox1\hbox{}\wd1=5pt \setbox2\copy1 \dp2=2pt \say{\the\wd2,\the\wd1,\the\dp1}
+\setbox1\box2 \say{\the\wd2,\the\wd1,\the\dp1}
+\par\dp1=3pt {\global\setbox2\box1}\say{\the\dp2,\the\dp1}\box2 \say{\the\prevdepth}
+\afterassignment\say\setbox1\raise1pt\hbox{}{x}
+\everymath{\say{m}}\everydisplay{\say{d}}
+$$\eqno \say{\the\currentgrouplevel,\the\currentgrouptype}x$$ y
+$$\begingroup\eqno x\endgroup$$ y
+$$x\eqno y$ z
+$$x\leqno (1)$$ \par y
+$$\hbox{$x$}$$ \par y
+$$\leqno x\eqno y$$
+\end

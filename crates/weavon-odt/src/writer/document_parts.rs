@@ -182,8 +182,14 @@ pub(super) fn document_language(meta: &Meta, context: &mut Context) -> Option<La
     }
 }
 
-fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
+fn localize_styles(element: &mut xml::XmlElement, lang: &Lang, native: bool) {
     if is_el(element, STYLE, "text-properties") {
+        // Compatibility mode keeps the empty country that Pandoc writes.
+        if native && lang.region.is_none() {
+            element.attrs.retain(|(name, _)| {
+                name.ns.as_deref() != Some(ns::FO) || name.local.as_str() != "country"
+            });
+        }
         for (name, value) in &mut element.attrs {
             if name.ns.as_deref() == Some(ns::FO) {
                 match name.local.as_str() {
@@ -196,7 +202,7 @@ fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
     }
     for child in &mut element.children {
         if let XmlNode::Element(child) = child {
-            localize_styles(child, lang);
+            localize_styles(child, lang, native);
         }
     }
 }
@@ -218,7 +224,7 @@ pub(super) fn styles_xml(
     if let Some(reference) = reference {
         let mut root = parse_reference_xml(&reference, "styles.xml", context)?.root;
         if let Some(lang) = lang {
-            localize_styles(&mut root, lang);
+            localize_styles(&mut root, lang, context.compat_mode().is_native());
         }
         let index =
             match root.children.iter().position(
@@ -262,50 +268,63 @@ pub(super) fn styles_xml(
         return Ok(out);
     }
 
-    let mut out = default_styles(lang, context.compat_mode().is_native());
-    for style in additions {
-        out.push_str(&style);
-    }
-    out.push_str(weavon_data::cold::get(weavon_data::cold::ODT_STYLES_TAIL));
-    Ok(out)
+    Ok(default_styles(
+        lang,
+        context.compat_mode().is_native(),
+        &additions.concat(),
+    ))
 }
 
-fn default_styles(lang: Option<&Lang>, native: bool) -> String {
-    let language = lang.map_or_else(String::new, |lang| attribute("fo:language", &lang.language));
+const COMPAT_LOOK: [(&str, &str); 8] = [
+    ("{{FONT}}", "Liberation Sans"),
+    ("{{INK}}", "#202020"),
+    ("{{HEAD}}", "#344b5c"),
+    ("{{MUTED}}", "#5c6b76"),
+    ("{{RULE}}", "#b4c0c8"),
+    ("{{PANEL}}", "#f5f5f5"),
+    ("{{LINK}}", "#165b92"),
+    ("{{HEAD_BORDER}}", "0.75pt solid #b4c0c8"),
+];
+
+const NATIVE_LOOK: [(&str, &str); 8] = [
+    ("{{FONT}}", "Carlito"),
+    ("{{INK}}", "#233546"),
+    ("{{HEAD}}", "#17344a"),
+    ("{{MUTED}}", "#465d6e"),
+    ("{{RULE}}", "#7497a6"),
+    ("{{PANEL}}", "#f0f4f7"),
+    ("{{LINK}}", "#185d94"),
+    ("{{HEAD_BORDER}}", "none"),
+];
+
+fn default_styles(lang: Option<&Lang>, native: bool, highlight: &str) -> String {
+    let mut language = String::new();
     let mut default_block = String::new();
-    if native || lang.is_some() {
-        let country = lang.map_or_else(String::new, |lang| {
-            attribute("fo:country", lang.region.as_deref().unwrap_or(""))
-        });
-        let (paragraph, typography) = if native {
-            (
-                r#"<style:paragraph-properties fo:line-height="128%" fo:margin-bottom="0.16in" />"#,
-                r##" fo:font-family="Carlito" fo:font-size="11pt" fo:color="#233546""##,
-            )
-        } else {
-            ("", "")
+    if let Some(lang) = lang {
+        language = attribute("fo:language", &lang.language);
+        let country = match lang.region.as_deref() {
+            // Pandoc writes an empty country, which ODF does not permit.
+            None if native => String::new(),
+            region => attribute("fo:country", region.unwrap_or("")),
         };
         weavon_data::push_slices(
             &mut default_block,
             &[
-                "<style:default-style style:family=\"paragraph\">",
-                paragraph,
-                "<style:text-properties",
+                "<style:default-style style:family=\"paragraph\"><style:text-properties",
                 &language,
                 &country,
-                typography,
                 " /></style:default-style>",
             ],
         );
     }
-    let template = weavon_data::cold::get(if native {
-        weavon_data::cold::ODT_STYLES_NATIVE
-    } else {
-        weavon_data::cold::ODT_STYLES_COMPAT
-    });
-    template
+    let mut styles = weavon_data::cold::get(weavon_data::cold::ODT_STYLES)
         .replace("{{DEFAULT}}", &default_block)
         .replace("{{LANG}}", &language)
+        .replace("{{HIGHLIGHT}}", highlight);
+    for (token, value) in if native { NATIVE_LOOK } else { COMPAT_LOOK } {
+        styles = styles.replace(token, value);
+    }
+    styles
 }
 
 /// Returns the styles that Pandoc adds to `styles.xml`: one text style for

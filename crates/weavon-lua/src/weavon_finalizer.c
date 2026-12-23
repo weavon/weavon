@@ -18,6 +18,13 @@ int weavon_refuse_finalizers (lua_State *L) {
 }
 
 
+int weavon_is_full_mode (lua_State *L) {
+  int type = lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_finalizer_key);
+  lua_pop(L, 1);
+  return type != LUA_TTABLE;
+}
+
+
 static int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt) {
   TValue key;
   const TValue *rule;
@@ -35,7 +42,7 @@ static int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt) {
 }
 
 
-static int weavon_finalizer_message (lua_State *L, int mt) {
+int weavon_finalizer_message (lua_State *L, int mt) {
   int refused;
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_finalizer_key) != LUA_TTABLE) {
     lua_pop(L, 1);

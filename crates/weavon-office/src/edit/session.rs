@@ -148,7 +148,7 @@ impl<'a> Session<'a> {
         self,
         read: ReadDocument,
         input: &[u8],
-        check: impl FnOnce(&[u8], &Limits) -> EditResult<()>,
+        check: &dyn Fn(&[u8], &Limits) -> EditResult<()>,
     ) -> EditResult<EditOutcome> {
         let Session {
             parts,

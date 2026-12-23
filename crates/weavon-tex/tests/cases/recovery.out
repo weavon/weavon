@@ -1,0 +1,23 @@
+>>56
+>>0
+>>cmr10
+! 5: The command is not allowed here
+! 6: Illegal unit of measure
+! 8: Missing `to`
+! 9: Missing number, treated as zero
+! 9: Illegal unit of measure
+! 10: Missing math shift character
+! 12: The command is not allowed here
+! 13: Missing math shift character
+! 13: The end of a group does not match its start
+! 14: The command is not allowed here
+! 17: File not found
+! 17: Invalid code
+! 18: Missing font identifier
+! 18: Missing number, treated as zero
+! 19: Invalid code
+! 20: Missing number, treated as zero
+! 21: Invalid code
+! 22: Missing font identifier
+! 24: The end of a group does not match its start
+! end: The input ended in a conditional

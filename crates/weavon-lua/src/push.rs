@@ -16,15 +16,11 @@ use crate::tree::{
     STableBody, STableFoot, STableHead,
 };
 
-/// The prefix of the registry names of the list metatables.
-pub(crate) const METATABLE_PREFIX: &str = "weavon.metatable.";
-
 /// Returns the metatable with the given `__name` that the prelude made.
 /// A script can add a `__gc` field to that table, so restricted and
 /// sandboxed mode refuse it then (see `runtime::check_finalizer`).
 pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
-    let metatable: Table =
-        lua.named_registry_value(&weavon_ast::join_text!(METATABLE_PREFIX, name))?;
+    let metatable = crate::bridge::metatable(lua, name)?;
     crate::runtime::check_finalizer(lua, &metatable)?;
     Ok(metatable)
 }

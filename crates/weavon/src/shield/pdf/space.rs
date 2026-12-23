@@ -6,7 +6,7 @@ use crate::shield::color::Rgb;
 use crate::shield::{Sink, Site};
 
 use super::Document;
-use super::lex::Object;
+use super::object::Object;
 
 /// The most bytes in the color table of an `/Indexed` space. A table has 256
 /// colors at most.
@@ -73,7 +73,7 @@ impl Space {
                 Rgb::new(level, level, level)
             }),
             Space::Indexed(base, table) => {
-                let index = super::lex::whole(f64::from(first()?.round()))?;
+                let index = super::object::whole(f64::from(first()?.round()))?;
                 let start = index.checked_mul(base.count())?;
                 let bytes = table.get(start..start.checked_add(base.count())?)?;
                 let mut components = [0.0; 4];

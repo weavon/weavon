@@ -6,7 +6,7 @@ use weavon_ast::slicing::SliceExt as _;
 use super::model::{Kind, Node, Scalar, Shape, label_words};
 use super::value::{self, Value};
 use crate::document::{BlockKind, TextBlock};
-use crate::error::IndexError;
+use crate::error::Result;
 use crate::fold::fold;
 use crate::limits::Interrupt;
 
@@ -177,7 +177,7 @@ pub(super) fn scan(
     blocks: &[TextBlock],
     decimal_comma: bool,
     interrupt: &Interrupt,
-) -> Result<Scan, IndexError> {
+) -> Result<Scan> {
     let mut reader = Reader {
         fields,
         decimal_comma,
@@ -188,7 +188,7 @@ pub(super) fn scan(
     };
     let mut section = vec![0];
     for (index, block) in blocks.iter().enumerate() {
-        interrupt.check()?;
+        interrupt.poll()?;
         reader.block(index, &block.text, &section);
         if block.kind == BlockKind::Heading {
             let words = label_words(&block.text);
@@ -597,7 +597,7 @@ impl Reader<'_, '_> {
         slot: usize,
         blocks: &[TextBlock],
         interrupt: &Interrupt,
-    ) -> Result<(), IndexError> {
+    ) -> Result<()> {
         let Shape::Scalar(scalar) = &self.fields.slots.at(slot).node.shape else {
             return Ok(());
         };
@@ -606,7 +606,7 @@ impl Reader<'_, '_> {
         }
         let mut hits: Vec<Hit> = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
-            interrupt.check()?;
+            interrupt.poll()?;
             let text = &block.text;
             let spans: Vec<Range<usize>> = match &scalar.pattern {
                 Some(pattern) => pattern.find_words(text),

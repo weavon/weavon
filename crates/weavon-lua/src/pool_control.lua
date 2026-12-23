@@ -70,7 +70,6 @@ for _, key in raw_next, { "metatables", "typed" } do
     end
   end
 end
-snapshot_table(native.metamethods, nil)
 snapshot_table(native.sources_mt, nil)
 
 local orig_reg_keys = {}

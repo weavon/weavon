@@ -19,39 +19,69 @@ h1, h2, h3, h4, h5, h6 {
 h1 { font-size: 2em; }
 h2 { font-size: 1.5em; }
 h3 { font-size: 1.2em; }
+h4 { font-size: 1.05em; }
+h5, h6 { font-size: .95em; color: #4d6171; }
 p { margin: 0 0 .9em; }
 a { color: #075b72; }
-img, svg { max-width: 100%; height: auto; }
-figure { margin: 1.4em 0; }
-figcaption, caption { font-size: .9em; color: #4d6171; }
 blockquote {
   margin: 1.3em 0;
   padding: .25em 1em;
   border-left: .2em solid #7497a6;
 }
-code, pre { font-family: monospace; }
+figcaption, .figcaption, caption { margin: .5em 0; font-size: .9em; color: #4d6171; }
 pre {
+  margin: 1.2em 0;
   padding: .8em 1em;
   background: #edf2f6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-table { width: 100%; border-collapse: collapse; }
 th, td {
   padding: .4em .55em;
   border-bottom: 1px solid #bcc7cf;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-th { background: #e8f0f4; }
-.titlepage, #cover-image { text-align: center; }
+thead th { background: #e8f0f4; }
+figure, .float { margin: 1.4em 0; text-align: center; break-inside: avoid; }
+img, svg { max-width: 100%; height: auto; }
+code, pre { font-family: monospace; font-size: .92em; }
+pre code { font-size: 1em; }
+table { width: 100%; margin: 1.2em 0; border-collapse: collapse; }
+ul, ol { margin: 0 0 .9em; padding-left: 1.6em; }
+li ul, li ol { margin-bottom: 0; }
+dt { font-weight: bold; }
+dd { margin: 0 0 .6em 1.6em; }
+hr { margin: 1.8em 25%; border: 0; border-top: 1px solid #bcc7cf; }
+.titlepage { margin-top: 18%; text-align: center; }
+.titlepage h1 { margin: 0 0 .4em; }
+/* The EPUB 2 title page has no .titlepage element. Its titles are h1 elements
+   with a class, directly in the body. Chapter headings are in a div. */
+body > h1[class] { margin: 18% 0 .4em; }
+body > h1[class] ~ h1 { margin-top: 0; }
+body > h1[class], body > h1[class] ~ * { text-align: center; }
+.titlepage .subtitle, body > h1[class] ~ .subtitle { font-size: 1.25em; }
+.titlepage .abstract, body > h1[class] ~ .abstract { margin: 2em 8% 0; text-align: left; }
+.abstract-title { font-weight: bold; text-align: center; }
+#cover-image { text-align: center; }
 ol.toc { list-style-type: none; padding-left: 1.25em; }
+.toc a { text-decoration: none; }
+.footnote-ref { font-size: .75em; line-height: 0; vertical-align: super; text-decoration: none; }
+.footnotes { font-size: .9em; }
+.footnotes hr { margin: 2em 70% 1em 0; }
+.smallcaps { font-variant: small-caps; }
+.line-block { margin-bottom: .9em; }
+.task-list { list-style-type: none; padding-left: .4em; }
+.task-list input { margin-right: .5em; }
+.columns { display: flex; }
+.column { flex: 1 1 auto; padding-right: 1em; }
+.hanging-indent .csl-entry { margin: 0 0 .5em 1.6em; text-indent: -1.6em; }
 
 @media (prefers-color-scheme: dark) {
   body { color: #e5edf3; background: #17212b; }
   h1, h2, h3, h4, h5, h6 { color: #edf7fc; }
-  figcaption, caption { color: #bcccd8; }
+  figcaption, .figcaption, caption { color: #bcccd8; }
   a { color: #8ad6e6; }
-  pre, th { background: #243442; }
+  pre, thead th { background: #243442; }
   th, td { border-color: #526674; }
 }

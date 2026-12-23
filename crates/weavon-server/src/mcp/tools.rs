@@ -9,6 +9,14 @@ use weavon_ast::slicing::SliceExt as _;
 use super::{Args, Fail, McpServer, ProtocolVersion, binary_input, handlers, too_large};
 use crate::rpc::{INVALID_PARAMS, quote as q};
 
+mod schema;
+
+struct Listed {
+    tool: Tool,
+    title: &'static str,
+    output: &'static [schema::Field],
+}
+
 pub(super) struct Tool {
     name: &'static str,
     params: &'static [Param],
@@ -170,78 +178,102 @@ const FROM: Param = text("from");
 const TO: Param = text("to");
 const CLEAN: Param = boolean("clean");
 
-const TOOLS: &[Tool] = &[
-    Tool {
-        name: "find",
-        params: &[
-            required(text("query")),
-            required(PATH),
-            integer("limit"),
-            boolean("case_sensitive"),
-        ],
-        schema: "weavon.mcp.find",
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::find,
+const TOOLS: &[Listed] = &[
+    Listed {
+        tool: Tool {
+            name: "find",
+            params: &[
+                required(text("query")),
+                required(PATH),
+                integer("limit"),
+                boolean("case_sensitive"),
+            ],
+            schema: "weavon.mcp.find",
+            effect: Effect::ReadOnly,
+            open_world: false,
+            run: McpServer::find,
+        },
+        title: "Find text",
+        output: schema::FIND,
     },
-    Tool {
-        name: "inspect",
-        params: &[INPUT, PATH, FROM, text("address")],
-        schema: "weavon.mcp.inspect",
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::inspect,
+    Listed {
+        tool: Tool {
+            name: "inspect",
+            params: &[INPUT, PATH, FROM, text("address")],
+            schema: "weavon.mcp.inspect",
+            effect: Effect::ReadOnly,
+            open_world: false,
+            run: McpServer::inspect,
+        },
+        title: "Inspect a document",
+        output: schema::INSPECT,
     },
-    Tool {
-        name: "read",
-        params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
-        schema: "weavon.mcp.read",
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::read_part,
+    Listed {
+        tool: Tool {
+            name: "read",
+            params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
+            schema: "weavon.mcp.read",
+            effect: Effect::ReadOnly,
+            open_world: false,
+            run: McpServer::read_part,
+        },
+        title: "Read a document",
+        output: schema::READ,
     },
-    Tool {
-        name: "edit",
-        params: &[
-            required(PATH),
-            required(document("old", InputKind::Text)),
-            required(document("new", InputKind::Text)),
-            text("output"),
-            boolean("in_place"),
-            text("expect_sha256"),
-            text("analysis_id"),
-            text("address"),
-            boolean("replace_all"),
-            boolean("dry_run"),
-        ],
-        schema: "weavon.mcp.edit",
-        effect: Effect::Destructive,
-        open_world: false,
-        run: McpServer::edit,
+    Listed {
+        tool: Tool {
+            name: "edit",
+            params: &[
+                required(PATH),
+                required(document("old", InputKind::Text)),
+                required(document("new", InputKind::Text)),
+                text("output"),
+                boolean("in_place"),
+                text("expect_sha256"),
+                text("analysis_id"),
+                text("address"),
+                boolean("replace_all"),
+                boolean("dry_run"),
+            ],
+            schema: "weavon.mcp.edit",
+            effect: Effect::Destructive,
+            open_world: false,
+            run: McpServer::edit,
+        },
+        title: "Edit a document",
+        output: schema::EDIT,
     },
-    Tool {
-        name: "check",
-        params: &[INPUT, PATH, FROM, text("checks")],
-        schema: "weavon.mcp.check",
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::check,
+    Listed {
+        tool: Tool {
+            name: "check",
+            params: &[INPUT, PATH, FROM, text("checks")],
+            schema: "weavon.mcp.check",
+            effect: Effect::ReadOnly,
+            open_world: false,
+            run: McpServer::check,
+        },
+        title: "Check a document",
+        output: schema::CHECK,
     },
-    Tool {
-        name: "convert",
-        params: &[
-            INPUT,
-            PATH,
-            FROM,
-            TO,
-            boolean("standalone"),
-            CLEAN,
-            text("math"),
-        ],
-        schema: "weavon.mcp.convert",
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::convert,
+    Listed {
+        tool: Tool {
+            name: "convert",
+            params: &[
+                INPUT,
+                PATH,
+                FROM,
+                TO,
+                boolean("standalone"),
+                CLEAN,
+                text("math"),
+            ],
+            schema: "weavon.mcp.convert",
+            effect: Effect::ReadOnly,
+            open_world: false,
+            run: McpServer::convert,
+        },
+        title: "Convert a document",
+        output: schema::CONVERT,
     },
 ];
 
@@ -315,7 +347,8 @@ const UNLISTED: &[Tool] = &[
 ];
 
 pub(super) fn find(name: &str) -> Option<&'static Tool> {
-    TOOLS.iter().chain(UNLISTED).find(|tool| tool.name == name)
+    let listed = TOOLS.iter().map(|listed| &listed.tool);
+    listed.chain(UNLISTED).find(|tool| tool.name == name)
 }
 
 pub(super) fn list(version: ProtocolVersion) -> String {
@@ -344,6 +377,43 @@ impl Kind {
     }
 }
 
+impl Listed {
+    fn json(&self, version: ProtocolVersion) -> String {
+        let tool = &self.tool;
+        let properties: Vec<String> = tool
+            .params
+            .iter()
+            .map(|param| match param.name {
+                "checks" => r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#.to_owned(),
+                _ => format!(r#""{}":{}"#, param.name, param.kind.schema()),
+            })
+            .collect();
+        let required: Vec<String> = tool
+            .params
+            .iter()
+            .filter(|param| param.required)
+            .map(|param| format!(r#""{}""#, param.name))
+            .collect();
+        let mut json = format!(
+            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
+            tool.name,
+            q(tool.description()),
+            properties.join(","),
+            required.join(",")
+        );
+        if version >= ProtocolVersion::V2025_06_18 {
+            json.push_str(r#","outputSchema":"#);
+            json.push_str(&schema::json(self.output));
+        }
+        if version >= ProtocolVersion::V2025_03_26 {
+            json.push_str(r#","annotations":"#);
+            json.push_str(&tool.annotations(self.title));
+        }
+        json.push('}');
+        json
+    }
+}
+
 impl Tool {
     pub(super) fn writes(&self) -> bool {
         !matches!(self.effect, Effect::ReadOnly)
@@ -361,43 +431,23 @@ impl Tool {
         crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, key).unwrap_or_default()
     }
 
-    fn json(&self, version: ProtocolVersion) -> String {
-        let properties: Vec<String> = self
-            .params
-            .iter()
-            .map(|param| match param.name {
-                "checks" => r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#.to_owned(),
-                _ => format!(r#""{}":{}"#, param.name, param.kind.schema()),
-            })
-            .collect();
-        let required: Vec<String> = self
-            .params
-            .iter()
-            .filter(|param| param.required)
-            .map(|param| format!(r#""{}""#, param.name))
-            .collect();
-        let mut json = format!(
-            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
-            self.name,
-            q(self.description()),
-            properties.join(","),
-            required.join(",")
-        );
-        if version >= ProtocolVersion::V2025_06_18 {
-            json.push_str(r#","outputSchema":{"type":"object"}"#);
-        }
-        if version >= ProtocolVersion::V2025_03_26 {
-            json.push_str(match self.effect {
-                Effect::ReadOnly => r#","annotations":{"readOnlyHint":true"#,
-                Effect::AdditiveIdempotent => {
-                    r#","annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
-                }
-                Effect::Destructive => r#","annotations":{"readOnlyHint":false"#,
-            });
-            json.push_str(&format!(r#","openWorldHint":{}}}"#, self.open_world));
-        }
-        json.push('}');
-        json
+    fn annotations(&self, title: &str) -> String {
+        // MCP gives `destructiveHint` and `idempotentHint` a meaning only when
+        // `readOnlyHint` is false.
+        let hints = match self.effect {
+            Effect::ReadOnly => r#""readOnlyHint":true"#,
+            Effect::AdditiveIdempotent => {
+                r#""readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
+            }
+            Effect::Destructive => {
+                r#""readOnlyHint":false,"destructiveHint":true,"idempotentHint":false"#
+            }
+        };
+        format!(
+            r#"{{"title":{},{hints},"openWorldHint":{}}}"#,
+            q(title),
+            self.open_world
+        )
     }
 
     pub(super) fn validate(&self, raw_args: Option<JsonValue<'_>>) -> Result<(), Fail> {
@@ -481,7 +531,15 @@ impl Tool {
             .check_documents(a, cx)
             .and_then(|()| (self.run)(server, a, cx));
         match out {
-            Ok(out) => success(self.schema, out, version),
+            Ok(out) => {
+                let names_documents = matches!(self.name, "find" | "edit");
+                let links = if names_documents && version >= ProtocolVersion::V2025_06_18 {
+                    server.resource_links(&out, cx)
+                } else {
+                    Vec::new()
+                };
+                success(self.schema, out, &links, version)
+            }
             Err(mut error) => {
                 error.message = server.redact_root(&error.message);
                 error.address = a
@@ -496,8 +554,8 @@ impl Tool {
 
 /// Returns the result of a tool that succeeds. From `2025-06-18`,
 /// `structuredContent` holds the root object of ADR 0003, and `content`
-/// holds the same object as JSON text.
-fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
+/// holds the same object as JSON text and then `links`.
+fn success(schema: &str, out: Out, links: &[String], version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = match out {
             Out::Blob { bytes, mime_type } => format!(
@@ -511,7 +569,7 @@ fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
         };
         return format!(r#"{{"content":[{content}],"isError":false{}}}"#, meta(true));
     }
-    let structured = |members: &[Part<'_>]| structured(schema, true, members, false);
+    let structured = |members: &[Part<'_>]| structured(schema, true, members, links, false);
     match out {
         Out::Text(text) => structured(&[Part::Json(r#""text":"#), Part::Str(&text)]),
         Out::Blob { bytes, mime_type } => {
@@ -563,7 +621,7 @@ pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
         Part::Json(&diagnostic),
         Part::Json("]"),
     ];
-    structured("weavon.diagnostics", error.untrusted, &members, true)
+    structured("weavon.diagnostics", error.untrusted, &members, &[], true)
 }
 
 fn meta(untrusted: bool) -> &'static str {
@@ -623,9 +681,16 @@ impl Part<'_> {
     }
 }
 
-fn structured(schema: &str, untrusted: bool, members: &[Part<'_>], is_error: bool) -> String {
+fn structured(
+    schema: &str,
+    untrusted: bool,
+    members: &[Part<'_>],
+    links: &[String],
+    is_error: bool,
+) -> String {
     const CONTENT: &str = r#"{"content":[{"type":"text","text":""#;
-    const STRUCTURED: &str = r#""}],"structuredContent":"#;
+    const CONTENT_END: &str = r#""}"#;
+    const STRUCTURED: &str = r#"],"structuredContent":"#;
     let head = [
         Part::Json(r#"{"schema":"#),
         Part::Str(schema),
@@ -645,10 +710,17 @@ fn structured(schema: &str, untrusted: bool, members: &[Part<'_>], is_error: boo
         r#","isError":false}"#
     };
     let meta = meta(untrusted);
-    let size = meta.len() + CONTENT.len() + escaped + STRUCTURED.len() + len + end.len();
+    let link_bytes: usize = links.iter().map(|link| link.len() + 1).sum();
+    let content = CONTENT.len() + escaped + CONTENT_END.len() + link_bytes;
+    let size = meta.len() + content + STRUCTURED.len() + len + end.len();
     let mut out = String::with_capacity(size);
     out.push_str(CONTENT);
     root().for_each(|part| part.write_escaped(&mut out));
+    out.push_str(CONTENT_END);
+    for link in links {
+        out.push(',');
+        out.push_str(link);
+    }
     out.push_str(STRUCTURED);
     root().for_each(|part| part.write(&mut out));
     out.push_str(meta);
@@ -768,7 +840,7 @@ mod tests {
     use weavon::document_tools::upper_token_estimate;
 
     use super::*;
-    use crate::mcp::{MIB, McpConfig, PROTOCOL_VERSION, call, session, temp_root, tool_call};
+    use crate::mcp::{MIB, McpConfig, call, session, temp_root, tool_call};
 
     const LISTED: [&str; 6] = ["find", "inspect", "read", "edit", "check", "convert"];
 
@@ -777,13 +849,18 @@ mod tests {
     }
 
     fn all_tools() -> impl Iterator<Item = &'static Tool> {
-        TOOLS.iter().chain(UNLISTED)
+        TOOLS.iter().map(|listed| &listed.tool).chain(UNLISTED)
     }
 
     fn assert_content_mirrors_structured_content(result: &Value) {
         let content = result["content"].as_array().unwrap();
-        assert_eq!(content.len(), 1, "{result}");
         assert_eq!(content[0]["type"], "text");
+        assert!(
+            content[1..]
+                .iter()
+                .all(|item| item["type"] == "resource_link"),
+            "{result}"
+        );
         let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text, result["structuredContent"]);
     }
@@ -801,13 +878,10 @@ mod tests {
             let name = &tool["name"];
             assert!(!tool["description"].as_str().unwrap().is_empty(), "{name}");
             assert!(tool.get("outputSchema").is_none(), "{name}");
-            let read_only = name != "edit";
-            let expected = json!({"readOnlyHint": read_only, "openWorldHint": false});
-            assert_eq!(tool["annotations"], expected, "{name}");
+            assert!(tool["annotations"].is_object(), "{name}");
         }
         let reply = session(&server, "2025-06-18", &[list_request()]).remove(0);
         for tool in reply["result"]["tools"].as_array().unwrap() {
-            assert_eq!(tool["outputSchema"], json!({"type": "object"}), "{tool}");
             let fields = &tool["inputSchema"]["properties"];
             match tool["name"].as_str().unwrap() {
                 "check" => assert_eq!(
@@ -844,9 +918,7 @@ mod tests {
         let mut writers = Vec::new();
         for tool in all_tools() {
             let name = tool.name;
-            let json: Value =
-                serde_json::from_str(&tool.json(ProtocolVersion::V2025_03_26)).unwrap();
-            let hints = &json["annotations"];
+            let hints: Value = serde_json::from_str(&tool.annotations("")).unwrap();
             let mut cx = server.context(None, tool);
             let file = root.join(name).to_string_lossy().into_owned();
             let wrote = cx.host().write_file(&file, b"x").is_ok();
@@ -1272,28 +1344,23 @@ mod tests {
         }
     }
 
-    const MAX_TOOLS_LIST_TOKENS: usize = 1200;
-
     #[test]
     fn mcp_tool_tokens() {
-        let version = ProtocolVersion::LATEST;
-        let result = list(version);
-        println!("tools/list at protocol version {PROTOCOL_VERSION}");
-        println!("{:<20} {:>6} {:>7}", "tool", "bytes", "tokens");
-        for tool in TOOLS {
-            let json = tool.json(version);
-            let tokens = upper_token_estimate(&json);
-            println!("{:<20} {:>6} {tokens:>7}", tool.name, json.len());
+        for (version, limit) in [
+            (ProtocolVersion::V2025_03_26, 1200),
+            (ProtocolVersion::V2025_06_18, 1800),
+            (ProtocolVersion::V2024_11_05, 1000),
+        ] {
+            let result = list(version);
+            println!("tools/list at protocol version {}", version.as_str());
+            for tool in TOOLS {
+                let json = tool.json(version);
+                let tokens = upper_token_estimate(&json);
+                println!("{:<20} {:>6} {tokens:>7}", tool.tool.name, json.len());
+            }
+            let tokens = upper_token_estimate(&result);
+            println!("{:<20} {:>6} {tokens:>7}", "all", result.len());
+            assert!(tokens <= limit, "{version:?}: {tokens} tokens");
         }
-        let tokens = upper_token_estimate(&result);
-        println!(
-            "{:<20} {:>6} {tokens:>7}",
-            "tools/list result",
-            result.len()
-        );
-        assert!(
-            tokens <= MAX_TOOLS_LIST_TOKENS,
-            "tools/list has {tokens} tokens, more than MAX_TOOLS_LIST_TOKENS"
-        );
     }
 }

@@ -107,23 +107,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 "\" /><p:cNvGraphicFramePr />",
             )
         };
-        let table_properties = if imported {
-            let mut style = String::new();
-            escape_content(&self.reference.table_style, &mut style);
-            weavon_data::concat5(
-                "<a:tblPr firstRow=\"",
-                &weavon_data::usize_str(first),
-                "\" bandRow=\"1\"><a:tableStyleId>",
-                &style,
-                "</a:tableStyleId></a:tblPr>",
-            )
-        } else {
-            weavon_data::wrap_u64(
-                "<a:tblPr firstRow=\"",
-                (first) as u64,
-                "\" bandRow=\"1\" />",
-            )
-        };
+        let mut table_style = String::new();
+        escape_content(&self.reference.table_style, &mut table_style);
         let mut xml = weavon_data::concat_slices(&[
             "<p:graphicFrame><p:nvGraphicFramePr>",
             &frame_properties,
@@ -134,8 +119,11 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             "<a:graphic><a:graphicData uri=\"",
             TABLE_URI,
             "\"><a:tbl>",
-            &table_properties,
-            "<a:tblGrid>",
+            "<a:tblPr firstRow=\"",
+            &weavon_data::usize_str(first),
+            "\" bandRow=\"1\"><a:tableStyleId>",
+            &table_style,
+            "</a:tableStyleId></a:tblPr><a:tblGrid>",
         ]);
         let equal = (area.w / width as i64).max(1);
         let custom = table.col_specs.len() == width && table.col_specs.iter().all(|spec| matches!(spec.width, ColWidth::ColWidth(frac) if frac.is_finite() && frac > 0.0 && frac <= 1.0));

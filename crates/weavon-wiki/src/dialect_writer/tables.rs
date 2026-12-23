@@ -3,7 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Row, Table};
 use weavon_layout::literal;
 
-use super::{Dialect, Piece, Renderer};
+use super::{Dialect, Renderer};
 use crate::cell_error;
 
 impl Renderer<'_> {
@@ -11,25 +11,24 @@ impl Renderer<'_> {
         &mut self,
         table: &Table,
         source: Vec<(&Row, usize)>,
-        values: Vec<Piece>,
+        values: &mut dyn Iterator<Item = (String, usize)>,
         caption: String,
-    ) -> Result<Piece> {
+    ) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
         let width = table.col_specs.len();
         if width == 0 {
-            return Ok(Piece::block(caption, 2));
+            return Ok(caption);
         }
         let caption = if x { String::new() } else { caption };
-        let mut values = values.into_iter();
         let mut rows = Vec::new();
         let mut widths = vec![1; width];
         let mut occupied_until = vec![0; width];
         for (r, (source_row, group_end)) in source.into_iter().enumerate() {
             let mut row = Vec::new();
-            for (cell, piece) in source_row
+            for (cell, (mut text, after)) in source_row
                 .cells
                 .iter()
-                .zip(values.by_ref().take(source_row.cells.len()))
+                .zip((&mut *values).take(source_row.cells.len()))
             {
                 while row.len() < width && occupied_until.copy_at(row.len()) > r {
                     self.pad_row(&mut row, 1)?;
@@ -49,27 +48,20 @@ impl Renderer<'_> {
                     .get_mut(column..column + span)
                     .unwrap_or_default()
                     .fill(r + span_length(cell.row_span, group_end - r));
-                let text = if x
-                    && (cell.content.len() > 1 || piece.text.contains('\n') || piece.after > 1)
-                {
-                    weavon_data::concat3("(((", &piece.text, "\n)))")
-                } else if x {
-                    piece.text
+                if x {
+                    if cell.content.len() > 1 || text.contains('\n') || after > 1 {
+                        text = weavon_data::concat3("(((", &text, "\n)))");
+                    }
                 } else if r < table.head.rows.len() {
-                    piece.text.replace('\n', " ")
-                } else if cell.content.len() > 1 {
-                    let mut text = piece.text;
-                    if piece.after > 1 {
-                        text.push('\n');
-                    }
-                    text
+                    text = text.replace('\n', " ");
                 } else {
-                    let mut text = piece.text.replace('\n', "\\n");
-                    if piece.after > 1 {
+                    if cell.content.len() <= 1 {
+                        text = text.replace('\n', "\\n");
+                    }
+                    if after > 1 {
                         text.push('\n');
                     }
-                    text
-                };
+                }
                 let length = literal(text.replace('\n', " ")).offset();
                 let padding = if r >= table.head.rows.len() {
                     match table.col_specs.at(column).align {
@@ -155,7 +147,7 @@ impl Renderer<'_> {
             }
         }
         self.output_size(out.len())?;
-        Ok(Piece::block(out, 2))
+        Ok(out)
     }
 
     fn pad_row(&mut self, row: &mut Vec<(String, usize)>, missing: usize) -> Result<()> {

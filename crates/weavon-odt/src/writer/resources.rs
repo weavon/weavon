@@ -326,7 +326,7 @@ impl Length {
 
 /// The text width in inches of the default reference document: a letter
 /// page of 8.5 inches with margins of 1 inch.
-const DEFAULT_TEXT_WIDTH: f64 = 6.5;
+pub(super) const DEFAULT_TEXT_WIDTH: f64 = 6.5;
 
 /// The text width of a reference `styles.xml` without a valid page width:
 /// 420 points, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.

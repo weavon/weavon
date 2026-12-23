@@ -140,8 +140,8 @@ fn embed(
         .ok_or_else(|| parse_error("The data table has no cells"))?;
     let written = set_cells(&mut session, &book, &sheet, area, &xml::table(spec))?;
     let (drawing, chart) = add_chart(&mut session.parts, &sheet, spec, &placed)?;
-    session.finish(read_without_tables, bytes, |output, limits| {
-        check_cells(output, limits, &[written])?;
+    session.finish(read_without_tables, bytes, &|output, limits| {
+        check_cells(output, limits, std::slice::from_ref(&written))?;
         check_chart(output, limits, &sheet.path, &drawing, &chart)
     })
 }
@@ -171,7 +171,7 @@ fn embed_range(
     spec.validate(limits)?;
     let placed = xml::place_columns(&spec, &sheet.name, area.from(), area.to());
     let (drawing, chart) = add_chart(&mut session.parts, &sheet, &spec, &placed)?;
-    session.finish(read_without_tables, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, &|output, limits| {
         let mut parts = Parts::open(output, limits)?;
         let book = Book::open(&mut parts)?;
         if read_range(&mut parts, &book, &sheet, area, template, limits)? != spec {

@@ -11,7 +11,7 @@ mod route;
 use block::collapse;
 use coordinate::{assign_coordinates, node_centers};
 use cycle::mark_back_edges;
-use group::{Nesting, group_boxes, merge, separate_groups};
+use group::{Bounds, Tree, fill_spans, merge};
 use order::order_layers;
 use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
@@ -33,8 +33,9 @@ const GROUP_PAD: f64 = 14.0;
 const GROUP_GAP: f64 = 12.0;
 /// The horizontal padding before and after a group title.
 pub(crate) const GROUP_TITLE_PAD: f64 = 8.0;
-/// The number of down and up sweeps of the ordering.
-const SWEEPS: usize = 4;
+
+/// The box `(x0, y0, x1, y1)` of a node or a group.
+pub(crate) type Rect = (f64, f64, f64, f64);
 
 /// Returns the width of a group title with its horizontal padding, or 0
 /// when the group has no title.
@@ -47,16 +48,24 @@ pub(super) fn group_title_extent(title: &str) -> f64 {
     }
 }
 
-/// One item of a rank: a node or a virtual point of an edge.
+/// One item of a rank: a node, a virtual point of an edge, or an empty item
+/// that holds a rank open for a group.
 #[derive(Debug, Clone, Copy)]
 struct Item {
-    /// The node, or `None` for a virtual point.
+    /// The node, or `None` for another item.
     node: Option<usize>,
     /// The size along the rank and across the rank.
     along: f64,
     across: f64,
     /// The group key that keeps group members together.
     group: Option<usize>,
+}
+
+impl Item {
+    /// Whether the item only holds a rank open for its group.
+    fn is_empty(&self) -> bool {
+        self.along == 0.0
+    }
 }
 
 /// A size of a node: width and height.
@@ -88,21 +97,21 @@ pub(crate) struct BoxLayout {
     /// Intermediate bend points for each edge (in edge direction from -> to).
     pub(crate) edge_middle: Vec<Vec<(f64, f64)>>,
     /// Bounding box `(x0, y0, x1, y1)` of each group, if non-empty.
-    pub(crate) group_boxes: Vec<Option<(f64, f64, f64, f64)>>,
+    pub(crate) group_boxes: Vec<Option<Rect>>,
     /// Group indices sorted from outer (depth 0) to inner.
     pub(crate) group_order: Vec<usize>,
     /// Overall bounding box `(min_x, min_y, max_x, max_y)` of nodes and groups.
-    pub(crate) bounds: (f64, f64, f64, f64),
+    pub(crate) bounds: Rect,
 }
 
-/// Runs the 5-step layered layout over pre-measured node boxes, edges, and
+/// Runs the layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
 pub(crate) fn compute_layout(
     direction: Direction,
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
     budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
@@ -116,7 +125,7 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
-    let collapsed = collapse(direction, sizes, edges, groups, has_labels, limits, budget)?;
+    let collapsed = collapse(direction, sizes, edges, groups, label_room, limits, budget)?;
     let outer_sizes = &collapsed.sizes;
     let count = outer_sizes.len();
     let edges = &collapsed.edges;
@@ -131,50 +140,42 @@ pub(crate) fn compute_layout(
     let rank = tighten_ranks(count, &oriented, &rank, budget);
     budget.check()?;
     let outer_groups = collapsed.outer_groups(groups, budget)?;
-    let nesting = Nesting::new(&outer_groups, count, budget)?;
+    let tree = Tree::new(&outer_groups, count, budget)?;
     let ranks = insert_virtual_points(
         direction,
         outer_sizes,
         &oriented,
-        &nesting.node_parent,
+        &tree,
         &rank,
         limits,
         budget,
     )?;
     budget.check()?;
-    let place = order_layers(&ranks.layers, &ranks.chains, budget);
+    let place = order_layers(&ranks.layers, &ranks.chains, &tree.paths, budget);
     budget.check()?;
-    let mut grid = assign_coordinates(
+    let mut bounds = Bounds::new(direction, &ranks.layers, &outer_groups, &tree.paths);
+    let grid = assign_coordinates(
         direction,
-        has_labels,
+        label_room,
         &ranks.layers,
         &place,
         &ranks.chains,
+        &mut bounds,
         budget,
     );
     budget.check()?;
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
-    group_order.sort_cold_by_key(|&index| groups.get(index).map_or(0, |g| g.depth));
-    separate_groups(
-        outer_sizes,
-        &ranks,
-        &outer_groups,
-        &group_order,
-        &nesting,
-        &mut grid,
-        budget,
-    );
-    budget.check()?;
+    group_order.sort_cold_by_key(|&index| groups[index].depth);
     let item_centers = node_centers(&grid, &ranks.position);
     let node_center = collapsed.place_members(&item_centers, budget)?;
-    let nesting = Nesting::new(groups, sizes.len(), budget)?;
-    let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes);
+    let mut group_boxes = bounds.boxes(&grid);
+    collapsed.place_groups(&item_centers, &mut group_boxes);
 
     let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
     collapsed.place_edges(&item_centers, &mut edge_middle, budget)?;
     budget.check()?;
 
-    let mut overall: Option<(f64, f64, f64, f64)> = None;
+    let mut overall: Option<Rect> = None;
     for (&(x, y), &(w, h)) in node_center.iter().zip(sizes) {
         overall = Some(merge(
             overall,
@@ -204,7 +205,7 @@ fn insert_virtual_points(
     direction: Direction,
     sizes: &[(f64, f64)],
     oriented: &[(usize, usize)],
-    group_of: &[Option<usize>],
+    tree: &Tree,
     rank: &[usize],
     limits: Limits,
     budget: &Budget,
@@ -229,7 +230,7 @@ fn insert_virtual_points(
     let mut layers: Vec<Vec<Item>> = vec![Vec::new(); rank_count];
     let mut position = vec![(0, 0); count];
     for (node, ((&(width, height), &rank), &group)) in
-        sizes.iter().zip(rank).zip(group_of).enumerate()
+        sizes.iter().zip(rank).zip(&tree.node_group).enumerate()
     {
         budget.step()?;
         let (along, across) = if horizontal {
@@ -251,13 +252,7 @@ fn insert_virtual_points(
     for &(from, to) in oriented {
         budget.step()?;
         let mut chain = vec![position.get(from).copied().unwrap_or((0, 0))];
-        let shared = match (
-            group_of.get(from).copied().flatten(),
-            group_of.get(to).copied().flatten(),
-        ) {
-            (Some(a), Some(b)) if a == b => Some(a),
-            _ => None,
-        };
+        let shared = tree.shared(tree.node_group[from], tree.node_group[to]);
         for (layer_index, layer) in layers
             .iter_mut()
             .enumerate()
@@ -276,6 +271,7 @@ fn insert_virtual_points(
         chain.push(position.get(to).copied().unwrap_or((0, 0)));
         chains.push(chain);
     }
+    fill_spans(&mut layers, &tree.paths);
     Ok(Ranks {
         layers,
         position,

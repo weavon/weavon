@@ -1,6 +1,7 @@
 mod code;
 mod date;
 mod emphasis;
+mod limits;
 mod links;
 mod roles;
 mod separators;
@@ -1231,7 +1232,7 @@ fn rst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() {
             ])],
             &WriterOptions::default(),
         ),
-        "x\n"
+        "x"
     );
     assert_eq!(
         write(

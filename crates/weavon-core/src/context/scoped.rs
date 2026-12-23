@@ -270,6 +270,10 @@ impl Host for ScopedNativeHost {
     /// Changes the working directory of the host. The working directory of
     /// the process stays unchanged. A Windows path with a drive and no
     /// root, such as `C:foo`, fails with [`io::ErrorKind::InvalidInput`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`ScopedNativeHost` looks for the folder on the real disk"
+    )]
     fn set_working_directory(&mut self, path: &str) -> io::Result<()> {
         let given = Path::new(path);
         if matches!(given.components().next(), Some(Component::Prefix(_))) && !given.has_root() {

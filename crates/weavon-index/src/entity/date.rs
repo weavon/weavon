@@ -1,7 +1,7 @@
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
-use crate::error::IndexError;
+use crate::error::Result;
 
 const MONTHS: [(&str, u32); 24] = [
     ("january", 1),
@@ -30,7 +30,7 @@ const MONTHS: [(&str, u32); 24] = [
     ("dec", 12),
 ];
 
-pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     iso_dates(scan, found)?;
     for (name, month) in MONTHS {
         for start in scan.words(name) {
@@ -48,7 +48,7 @@ pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexE
     Ok(())
 }
 
-fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     let bytes = scan.text.as_bytes();
     for (dash, _) in scan.text.match_indices('-') {
         let Some(start) = dash.checked_sub(4) else {
@@ -86,7 +86,7 @@ fn written_date(
     end: usize,
     month: u32,
     found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let text = scan.text;
     let end = if text.at(end..).starts_with('.') {
         end + 1

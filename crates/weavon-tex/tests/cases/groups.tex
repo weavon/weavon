@@ -1,0 +1,33 @@
+\input setup.inc
+\def\a{0}\count1=0 \catcode`\!=12
+{\def\a{1}\count1=1 {\def\a{2}\global\count1=2 \say{\a,\the\count1}}\say{\a,\the\count1}}
+\say{\a,\the\count1}
+{\def\a{1}{\gdef\a{2}\def\a{3}\say\a}\say\a}\say\a
+\begingroup\def\a{4}{\say\a}\endgroup\say\a
+{\count1=5 \global\count1=6 \count1=7 }\say{\the\count1}
+{\global\count1=5 \count1=6 \count1=7 }\say{\the\count1}
+{\dimen1=5pt \skip1=5pt plus 1fil \toks1={abc}\say{\the\dimen1,\the\skip1,\the\toks1}}
+\say{\the\dimen1,\the\skip1,\the\toks1.}
+{\let\relax=\a \say{\relax}}\mean\relax
+{\newlinechar=`! \escapechar=`!}\say{a!b\string\a}
+{\aftergroup\say\aftergroup{\aftergroup1{\aftergroup2}\aftergroup}}
+\def\bgroupx{\begingroup}\def\egroupx{\endgroup}
+\let\bgroup={\let\egroup=}
+\bgroup\def\a{5}\egroup\say\a
+\bgroup\def\a{5}}\say\a
+\say{\the\currentgrouplevel,\the\currentgrouptype}
+{\say{\the\currentgrouplevel,\the\currentgrouptype}\begingroup\say{\the\currentgrouplevel,\the\currentgrouptype}\endgroup}
+\setbox1\hbox{\say{\the\currentgrouplevel,\the\currentgrouptype}$\say{\the\currentgrouptype}{\say{\the\currentgrouptype}}$}
+\setbox1\hbox to 5pt{\def\a{6}\say\a}\say\a
+\setbox1\vbox{\say{\the\currentgrouptype}}
+\setbox1\vtop{\say{\the\currentgrouptype}}
+\everyhbox{\say{every hbox}}\everyvbox{\say{every vbox}}
+\setbox1\hbox{\say{inside}}\setbox1\vbox{\say{inside}}
+\afterassignment\say\setbox1\hbox{{in box}\say{done}}
+\font\f=cmr10 {\f\say{\the\font}}\say{\the\font}
+{\textfont1=\f\say{\the\textfont1}}\say{\the\textfont1}
+{\parshape 1 1pt 2pt \say{\the\parshape}}\say{\the\parshape}
+{\deadcycles=4 }\say{\the\deadcycles}
+\setbox3\hbox{\say{a}}{\setbox3\box5 \say{\ifvoid3 void\else box\fi}}\say{\ifvoid3 void\else box\fi}
+{\global\setbox3\box5 }\say{\ifvoid3 void\else box\fi}
+\end

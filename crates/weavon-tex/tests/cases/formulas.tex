@@ -1,0 +1,43 @@
+\input setup.inc
+\catcode`\$=3 \catcode`\_=8 \hsize=100pt \delcode`\(="028300 \delcode`\)="029301 \delcode`\.=0
+$^\relax x$ $^{x}_y$ $^_x$
+$x^\say{x}$
+\catcode`\'=13 \def'{^\bgroup\say{p}x\egroup}\catcode`\'=12 \mathcode`\'="8000 $x'$
+\catcode`\'=13 \def'{\say{q}x}\catcode`\'=12 $x^'$
+$x\char`\'$
+\chardef\q=`\' $x\q$ \q'
+\discretionary{\say{\the\currentgrouptype}}{b}{c}
+x\discretionary{\vskip1pt}{\par}{\ifinner\say{i}\fi}
+$\discretionary{a}{b}{c}$
+$\mathchoice{\say{\the\currentgrouptype,\ifinner i\fi}}{b}{c}{d}$
+$\mathchoice{b}{c}d$
+$\mathord{x}\mathbin x\mathrel\relax$
+$\underline$
+$\mathaccent"7013 x\radical"270370{x}$
+$\mathaccent"FFFF {x}$
+$\radical-1 {x}$
+$\mathchar"8000$
+$\delimiter"8000000$
+$\left(x\middle|y\right)$
+$\left x$
+$\left(x\middle(\say{\the\currentgrouptype,\the\currentgrouplevel}\right($
+$\middle($
+$\right($
+$\begingroup\right($
+{\right(}
+$\left({\middle(}\right($
+$\left\delimiter"028300 x\right.$
+$x\overwithdelims()y$
+$x\abovewithdelims..1pt y$
+$x\atopwithdelims.x$
+$\def\a{x}\left.\def\a{y}\middle.\mean\a\right.\mean\a$
+$\vcenter{x}$
+$\pagediscards$
+$\/\lastbox\setbox1\lastbox$
+$\insert1{x}$
+$${\ifinner\say{i}\fi}$$
+$$\left.\ifinner\say{i}\fi\right.$$
+$$x$\ifvmode\say{v}\fi\ifinner\say{i}\fi
+$$x\eqno x$\ifmmode\say{m}\fi\ifinner\say{i}\fi
+\setbox1\vbox{$$x$\ifvmode\say{v}\fi\ifinner\say{i}\fi}
+\end

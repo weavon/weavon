@@ -1,0 +1,20 @@
+\input setup.inc
+\font\f=cmr10 \f \sfcode`.=3000 \sfcode`,=1250 \sfcode`)=0 \hsize=100pt
+\def\sf{\edef\x{\the\spacefactor}\say\x}
+\def\pd{\edef\x{\the\prevdepth}\say\x}
+\pd \setbox0=\vbox{\pd \prevdepth=3pt \pd \vbox{\pd}\hrule \pd}\pd
+\setbox0=\hbox{\sf A\sf.\sf.\sf,\sf ;\sf)\sf a\sf A)\sf \vrule\sf
+  .\hskip1pt\sf \char65 \sf \char46 \sf \char`A\char46 \sf
+  .\setbox1=\hbox{\sf A\sf}\sf \copy1 \sf .\box1 \sf .\box1 \sf .\hbox{A}\sf
+  .\vbox{\hbox{A}}\sf .\hbox{A}.\sf A{.\sf}\sf A\begingroup.\sf\endgroup\sf
+  .\kern1pt\sf .\penalty0 \sf .\discretionary{}{}{}\sf .\lastbox \sf
+  \spacefactor=1500 \sf \spacefactor=0 \sf \spacefactor=32768 \sf
+  \accent65 A\sf \accent65 .\sf \accent65 \relax .\sf \accent65 \sf .\sf
+  \sfcode`a=0 .a\sf \sfcode`a=2500 a\sf Aa\sf}
+\noindent\sf A\sf \vadjust{\pd}\sf .\vadjust{\pd}\sf .\par
+\spacefactor=1000
+\sf
+\hbox{\prevdepth=1pt \pd}
+\sf \interactionmode=1 \say{\the\interactionmode}\interactionmode=9 \prevgraf=-1
+\dimen1=\spacefactor \say{\the\dimen1}\setbox0=\hbox{\dimen1=\prevdepth \say{\the\dimen1}\count1=\prevdepth \skip1=\prevdepth \say{\the\skip1}\sf}
+\end

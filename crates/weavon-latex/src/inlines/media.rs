@@ -27,10 +27,6 @@ fn encode_image_path(path: &str) -> String {
 
 impl LatexWriter<'_> {
     pub(super) fn write_image(&mut self, attr: &Attr, description: &[Inline], target: &Target) {
-        if contains_code(description, self.max_depth.saturating_sub(self.depth)) {
-            // Code in an image description also makes a Beamer frame fragile.
-            self.saw_code = true;
-        }
         let url = &target.url;
         if url.starts_with("data:") {
             return;

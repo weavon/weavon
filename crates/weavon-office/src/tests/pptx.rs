@@ -747,7 +747,7 @@ fn pptx_highlights_code_with_the_selected_style() {
     };
     let pygments = slide(&options);
     assert!(pygments.contains(r#"<a:pPr lvl="0" indent="0"><a:buNone />"#));
-    assert!(pygments.contains(r#"<a:rPr b="1"><a:solidFill><a:srgbClr val="007020" /></a:solidFill><a:latin typeface="Courier" /></a:rPr><a:t>def</a:t>"#));
+    assert!(pygments.contains(r#"<a:rPr b="1"><a:solidFill><a:srgbClr val="007020" /></a:solidFill><a:latin typeface="Courier New" /></a:rPr><a:t>def</a:t>"#));
     assert!(pygments.contains("<a:br />"));
     options.highlight_method = HighlightMethod::Style("monochrome".into());
     assert_ne!(slide(&options), pygments);

@@ -29,8 +29,8 @@ fn x_diagrams_draws_svg_without_external_tools() {
     for text in [">Start<", ">Ready?<", ">yes<", ">Hello<", ">Hi<"] {
         assert!(run.stdout.contains(text), "{text}: {}", run.stdout);
     }
-    // The unsupported mindmap stays a code block.
-    assert!(run.stdout.contains("mindmap"), "{}", run.stdout);
+    // The unsupported journey stays a code block.
+    assert!(run.stdout.contains("journey"), "{}", run.stdout);
     // macOS can add `._` files on some file systems; count the SVG files.
     let cache: Vec<String> = std::fs::read_dir(work.path("cache"))
         .expect("the cache folder is made")

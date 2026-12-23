@@ -1,0 +1,158 @@
+>>10,-10,7,5
+>>31,15,120,123
+>>2147483647,-2147483647
+>>-2147483647,2147483647
+>>5,0,65536
+>>131072,2.0pt
+>>33,-33
+>>97,97,1
+>>10
+>>-7
+>>-3
+>>-2147483648
+>>-2
+>>5.35713pt
+>>-3.33333pt
+>>2.0pt plus 1.0fil minus 3.0fil
+>>2.0pt
+>>-1.5pt plus -2.5fil minus -3.5fill
+>>5.0mu plus 5.0fil
+>>7
+>>9
+>>7
+>>1pt = 1.0pt= 65536
+>>1pc = 12.0pt= 786432
+>>1in = 72.26999pt= 4736286
+>>1bp = 1.00374pt= 65781
+>>1cm = 28.45274pt= 1864679
+>>1mm = 2.84526pt= 186467
+>>1dd = 1.07pt= 70124
+>>1cc = 12.8401pt= 841489
+>>1sp = 0.00002pt= 1
+>>65535sp = 0.99998pt= 65535
+>>0.1pt = 0.1pt= 6554
+>>.33333pt = 0.33333pt= 21845
+>>,5pt = 0.5pt= 32768
+>>1,5pt = 1.5pt= 98304
+>>12.pt = 12.0pt= 786432
+>>-.00001pt = -0.00002pt= -1
+>>0.000007pt = 0.0pt= 0
+>>0.0000077pt = 0.00002pt= 1
+>>3.14159in = 227.04243pt= 14879453
+>>29.7cm = 845.04675pt= 55380984
+>>210mm = 597.50787pt= 39158276
+>>0.99999999999999999999pt = 1.0pt= 65536
+>>16383.99999pt = 16383.99998pt= 1073741823
+>>-16383.99999pt = -16383.99998pt= -1073741823
+>>1.5\dimen 0 = 1.5pt= 98304
+>>2\dimen 0 = 2.0pt= 131072
+>>-\dimen 0 = -1.0pt= -65536
+>>\dimen 0 = 1.0pt= 65536
+>>.5\skip 0 = 1.0pt= 65536
+>>3\count 2 = 0.00444pt= 291
+>>0.7bp = 0.70262pt= 46047
+>>72.27 PT = 72.27pt= 4736287
+>>1 P T = 1.0pt= 65536
+>>1 true in = 72.26999pt= 4736286
+>>1truecm = 28.45274pt= 1864679
+>>7.77dd = 8.31396pt= 544864
+>>99.99cc = 1283.88203pt= 84140493
+>>5.55bp = 5.5708pt= 365088
+>>1nd = 1.06697pt= 69925
+>>1nc = 12.80373pt= 839105
+>>1000.123nd = 1067.10942pt= 69934083
+>>1200.777nc = 15374.43439pt= 1007578932
+>>1 true nd = 1.06697pt= 69925
+>>1px = 1.00375pt= 65782
+>>1.33333 PX = 1.33832pt= 87708
+>>1 true px = 1.0pt= 65536
+>>1.5px = 3.0pt= 196608
+>>-3px = -6.0pt= -393216
+>>\pdfpxdimen: 1.00375pt
+>>1truein = 72.26999pt= 4736286
+>>1pt = 1.0pt
+>>1pt plus 1fil = 1.0pt plus 1.0fil
+>>1pt plus 1filll minus 2fill = 1.0pt plus 1.0filll minus 2.0fill
+>>1pt minus 3pt = 1.0pt minus 3.0pt
+>>-1pt plus -2pt = -1.0pt plus -2.0pt
+>>\skip 0 = 2.0pt plus 1.0fil
+>>-\skip 0 = -2.0pt plus -1.0fil
+>>1pt plus 1 fil l = 1.0pt plus 1.0fill
+>>1pt plus 0fil = 1.0pt
+>>\dimen 0 plus \dimen 0 = 1.0pt plus 1.0pt
+>>2\dimen 0 minus 1.5fil = 2.0pt minus 1.5fil
+>>1.5mu plus 2.0fil minus 3.0mu
+>>0.0pt,0.0pt
+>>7,9,-4,4
+>>3,-3,-3,0
+>>2147483647,-1.
+>>2.40a
+>>4.0pt,24.42332pt,0.3937pt
+>>3.0pt plus 4.0fil minus 1.0pt,3.0pt plus 6.0pt
+>>0.0pt(1pt plus 2pt minus 1fil)\relax ,5.0mu
+>>1.0pt,1,0.0pt,0
+>>2.0mu plus 1.0fil,1.5pt plus 2.0fil minus 3.0pt
+>>ab
+>>8
+>>2,2.0pt,3.0pt,4.0pt,3.0pt
+>>0,0.0pt
+>>3,20,30
+>>2.6
+>>55
+>>10
+>>5
+>>32768,164608,3
+>>100.0pt,100.0pt
+>>0.0pt
+>>5.0pt,5.0pt,0.0pt
+>>3.0pt,0.0pt
+>>20.00003pt,4.30554pt,0,0
+>>45,cmr10,\f 
+>>\f ,\nullfont ,cmr10
+>>cmr10 at 12.0pt,cmr10 at 20.0pt,12.00003pt,6.66667pt
+>>5.0pt
+>>0.5pt
+>>0
+>>y
+>>0
+>>1
+>>\topmark=\topmark:
+>>\topmarks=\topmarks
+>>\splitbotmark=\splitbotmark:
+>>1,2
+>>1,2
+>>0,0
+>>0,0
+>>0,0
+>>1,0
+>>0,0
+>>1,0
+>>0,0
+>>1.0pt plus 2.0fill,1.0pt
+>>3.0pt plus 1.0pt,1.0pt plus 1.0pt
+>>32766.0pt,16383.99998pt
+>>-2147483648,0
+>>0.12346pt
+! 30: Illegal unit of measure
+! 32: Illegal unit of measure
+! 34: \mag has a different value or is not from 1 to 32768
+! 46: Missing number, treated as zero
+! 46: Illegal unit of measure
+! 66: Undefined control sequence
+! 67: Illegal unit of measure
+! 67: Dimension too large
+! 67: Undefined control sequence
+! 68: Missing number, treated as zero
+! 70: Missing number, treated as zero
+! 71: The command is not allowed here
+! 72: The command is not allowed here
+! 72: Missing number, treated as zero
+! 73: Incompatible glue units
+! 73: Incompatible glue units
+! 74: Incompatible glue units
+! 75: Incompatible glue units
+! 75: Incompatible glue units
+! 76: Invalid code
+! 76: Invalid code
+! 86: Dimension too large
+! 87: Arithmetic overflow

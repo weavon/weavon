@@ -158,8 +158,8 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let located = located.or_else(|| session.locator(area.part(&sheet.name).ok()?).ok());
             let written = set_cells(&mut session, &book, &sheet, area, values)
                 .map_err(|error| at(error, &located))?;
-            return session.finish(read_without_tables, bytes, |output, limits| {
-                check_cells(output, limits, &[written])
+            return session.finish(read_without_tables, bytes, &|output, limits| {
+                check_cells(output, limits, std::slice::from_ref(&written))
             });
         }
         XlsxEdit::ReplaceText {
@@ -174,8 +174,8 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
             book::values_changed(&mut session, &book, false)?;
-            return session.finish(read_without_tables, bytes, |output, limits| {
-                check_cells(output, limits, &[written])
+            return session.finish(read_without_tables, bytes, &|output, limits| {
+                check_cells(output, limits, std::slice::from_ref(&written))
             });
         }
         XlsxEdit::InsertRows { sheet, at, count } => (
@@ -195,7 +195,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
     };
     let sheet = book.sheet(&session, sheet, None)?.clone();
     let rows = rows::apply(&mut session, &book, &sheet, row_edit)?;
-    session.finish(read_without_tables, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, &|output, limits| {
         rows::check(output, limits, &rows)
     })
 }
@@ -230,7 +230,7 @@ fn fill(
         let formulas = written.iter().any(|cells| cells.formulas);
         book::values_changed(&mut session, &book, formulas)?;
     }
-    session.finish(read_without_tables, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, &|output, limits| {
         check_cells(output, limits, &written)
     })
 }

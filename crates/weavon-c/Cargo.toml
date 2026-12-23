@@ -30,10 +30,12 @@ weavon-archive = { workspace = true }
 # The same lints as the workspace, but `unsafe_code` is `deny` in place of
 # `forbid`: a C ABI must read raw pointers and export unmangled symbols, and
 # `forbid` cannot have an exception. Each exception has a `SAFETY` comment.
+# `unexpected_cfgs` adds the `kani` configuration of `cargo kani`.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [lints.clippy]
 allow_attributes_without_reason = "deny"
@@ -43,3 +45,4 @@ todo = "warn"
 unimplemented = "warn"
 panic = "warn"
 dbg_macro = "warn"
+disallowed_methods = "allow"

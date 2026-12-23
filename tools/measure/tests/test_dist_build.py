@@ -278,8 +278,30 @@ class PublishedBuild(unittest.TestCase):
         self.assertNotIn(flag, dist_build.rustflags(target, without="apple-silicon-copies"))
         self.assertNotIn(flag, measured_flags("aarch64-unknown-linux-gnu"))
 
+    def test_the_padding_and_loop_steps_apply_only_to_measured_targets(self) -> None:
+        padding = {"-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel"}
+        loops = {
+            "-Cllvm-args=-disable-machine-licm",
+            "-Cllvm-args=-enable-load-pre=false",
+            "-Cllvm-args=-split-spill-mode=size",
+        }
+        reduction = {"-Cllvm-args=-disable-lsr"}
+        measured = {
+            "aarch64-apple-darwin": {"function-alignment": padding, "loop-setup": loops | reduction},
+            "x86_64-unknown-linux-gnu": {"loop-setup": loops},
+        }
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            steps = measured.get(target, {})
+            with self.subTest(target=target):
+                expected = set().union(*steps.values())
+                self.assertEqual((padding | loops | reduction) & set(measured_flags(target)), expected)
+            for step, flags in steps.items():
+                with self.subTest(target=target, step=step):
+                    self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
+
     def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
-        flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12")
+        flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10")
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:
             measured = measured_flags(target)

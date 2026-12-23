@@ -120,7 +120,7 @@ impl Vault {
         let mut files = Vec::new();
         let mut documents = Vec::new();
         for (number, info) in (0u32..).zip(index.documents()) {
-            interrupt.check()?;
+            interrupt.poll()?;
             let text = info.text();
             let parts = std::iter::once(text.title.as_str())
                 .chain(text.blocks.iter().map(|block| block.text.as_str()));
@@ -176,7 +176,7 @@ impl Vault {
             },
         ];
         for (number, terms) in shards.iter().enumerate() {
-            interrupt.check()?;
+            interrupt.poll()?;
             out.push(VaultFile {
                 path: format!("data/s/{number:04}.js"),
                 bytes: shard(number, terms).into_bytes(),

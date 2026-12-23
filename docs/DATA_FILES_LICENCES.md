@@ -32,7 +32,7 @@ approved it.
    These are the emoji table (`emojis`, BSD-3-Clause, with data from `gemoji`,
    MIT), the highlight styles (`skylighting-core`, BSD-3-Clause), and the HTML
    entity table (`commonmark` 0.3.1 from TagSoup, BSD-3-Clause).
-5. **Weavon does not include these files.** They are the reference
+5. **Weavon does not include these Pandoc files.** They are the reference
    documents (`reference.docx`, `reference.odt`, `reference.pptx`), the
    translations, `epub.css`, `creole.lua`, `init.lua`, `abbreviations`,
    `docbook-entities.txt`, the biblatex localization strings, the shell
@@ -261,7 +261,7 @@ option that loads the Pandoc file from a copy that the user has.
 | `reference.docx`, `reference.odt`, `reference.pptx` | The styles, numbering, theme, and slide layouts go into each output file, so the archive bytes differ. | Original reference documents and package parts under `MIT OR Apache-2.0` (ADR 33). Tests compare normalized XML and archive entries. See `I-DATA-02` and `I-DOCX-W01`. | `--reference-doc` |
 | `translations/*.yaml` | Localized labels such as "Figure" and "Contents" can differ. | Original labels in `crates/weavon-data/data/terms.tsv` (ADR 24). See `I-DATA-03` and `I-TERM-02`. | `--data-dir` with `translations/TAG.yaml` |
 | `epub.css` | The default EPUB style sheet differs. | Two original style sheets in `weavon-data`. The compat-mode sheet is under `MIT OR Apache-2.0`, and the native-mode sheet is under MIT. See `I-DATA-01`. | `--css`, or `--data-dir` |
-| `creole.lua`, `init.lua` | `--print-default-data-file` for these names differs. | Neither file. See `I-DATA-04`. | `--data-dir` for `init.lua` |
+| `creole.lua`, `init.lua` | `--print-default-data-file` for these names differs. | Original scripts in `crates/weavon-data/data` under MIT. See `I-DATA-04`. | `--data-dir` for `init.lua` |
 | `abbreviations` | The `smart` extension keeps a non-breaking space after each listed abbreviation. | `weavon_core::shared::default_abbreviations`, a list from black-box tests of the oracle. See `I-DATA-05` and `I-SHARED-03`. | `--abbreviations`, or `--data-dir` |
 | `docbook-entities.txt` | The DocBook reader resolves named entities. | The W3C combined XML entity set (ADR 22, W3C licence). | None needed |
 | `default.csl` | Citations without `--csl` use a different style. | The original Weavon Author-Date style and locale tables (ADR 27). | `--csl`, or `--data-dir` |

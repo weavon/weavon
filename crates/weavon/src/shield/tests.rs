@@ -747,5 +747,6 @@ mod package_cases;
 mod pdf_cases;
 mod pdf_channels;
 mod pdf_limits;
+mod pdf_streams;
 mod routing;
 mod speed;

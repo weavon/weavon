@@ -79,7 +79,7 @@ output difference that a replacement causes.
 | `texmath` | GPL-2 | `weavon-math` |
 | `abbreviations` | GPL-2.0-or-later | A list from black-box tests of the oracle |
 | `docbook-entities.txt` | GPL-2.0-or-later | The W3C combined XML entity set |
-| `init.lua`, `creole.lua` | GPL-2.0-or-later | No replacement |
+| `init.lua`, `creole.lua` | GPL-2.0-or-later | Original scripts under MIT |
 | `biblatex-localization` strings | GPL-2.0-or-later | A built-in table of terms |
 
 A user who needs the Pandoc files can load a copy that the user has at run

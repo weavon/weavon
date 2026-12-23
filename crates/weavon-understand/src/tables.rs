@@ -1,8 +1,9 @@
+use crate::Result;
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, SortCold as _, Table, TableBody,
     TableHead,
 };
-use weavon_core::{Context, Result};
+use weavon_core::Context;
 use weavon_pages::{Color, Page, PageItem, PathOp, Point, ReadingFrame, Rect, VectorPath};
 
 use crate::TableReport;

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{CapabilityPolicy, PolicyHost};
+use super::{CapabilityPolicy, PinnedRoot, PolicyHost};
 use crate::context::{Host, NativeHost};
 
 const DEEPER_THAN_THE_WORKING_DIRECTORY: usize = 24;
@@ -374,5 +374,25 @@ fn a_reserved_device_name_is_not_a_file_to_write() {
     for name in ["NUL", "CON.txt", "aux", "COM1.md"] {
         let path = format!(r"{plain}\out\{name}");
         assert_denied(host.write_file(&path, b"w"), &path);
+    }
+}
+
+#[test]
+fn a_pinned_root_permits_its_files_and_opens_its_folders() {
+    let tree = Tree::new("pinned");
+    let root = PinnedRoot::new(&tree.verbatim.join("in")).unwrap();
+    let mut host = PolicyHost::new(NativeHost, CapabilityPolicy::deny_all())
+        .allow_pinned_read_root(&root)
+        .allow_pinned_write_root(&root);
+    for start in [tree.plain(), tree.verbatim_text()] {
+        let file = format!(r"{start}\in\a.txt");
+        assert_eq!(host.read_file(&file).unwrap(), b"a", "{file}");
+        host.write_file(&format!(r"{start}\in\new.txt"), b"n")
+            .unwrap();
+        assert!(host.read_file(&format!(r"{start}\secret.txt")).is_err());
+        let folder = root.open_folder(Path::new(&format!(r"{start}\in\sub")));
+        root.check_place(&folder.unwrap()).unwrap();
+        let outside = Path::new(start).join("out");
+        assert!(root.open_folder(&outside).is_err());
     }
 }

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_core::Context;
@@ -73,8 +75,7 @@ struct CopiesLeft {
 }
 
 impl CopiesLeft {
-    fn take(&mut self, count: u32, cells: usize, bytes: usize) -> Result<()> {
-        let count = count as usize;
+    fn take(&mut self, count: usize, cells: usize, bytes: usize) -> Result<()> {
         let left = self
             .cells
             .checked_sub(count.saturating_mul(cells))
@@ -89,42 +90,23 @@ impl CopiesLeft {
 
 fn table_cells(table: &XmlElement, copies: &mut CopiesLeft, context: &Context) -> Result<Cells> {
     let mut cells = Cells::new();
-    let mut next_row = 1u32;
-    let mut open = vec![table.elements()];
-    while let Some(children) = open.last_mut() {
-        let Some(element) = children.next() else {
-            open.pop();
-            continue;
-        };
-        if element.name.ns.as_deref() != Some(TABLE) {
+    for (rows, row) in placed(table, &ROWS) {
+        context.check_deadline()?;
+        let texts = row_texts(row, copies)?;
+        if texts.is_empty() {
             continue;
         }
-        match element.name.local.as_str() {
-            "table-header-rows" | "table-rows" | "table-row-group" => open.push(element.elements()),
-            "table-row" => {
-                context.check_deadline()?;
-                let count = repeat(element, "number-rows-repeated")
-                    .min((RowNo::MAX + 1).saturating_sub(next_row));
-                let texts = row_texts(element, copies)?;
-                let rows = next_row..next_row + count;
-                next_row = rows.end;
-                if texts.is_empty() {
-                    continue;
-                }
-                if count > 1 {
-                    let bytes = texts.iter().map(|(_, text)| text.len()).sum();
-                    copies.take(count - 1, texts.len(), bytes)?;
-                }
-                for row in rows.filter_map(RowNo::new) {
-                    context.check_deadline()?;
-                    let place = |(col, text): &(ColNo, String)| {
-                        let cell = Cell { col: *col, row };
-                        (cell, text.clone())
-                    };
-                    cells.extend(texts.iter().map(place));
-                }
-            }
-            _ => {}
+        if rows.len() > 1 {
+            let bytes = texts.iter().map(|(_, text)| text.len()).sum();
+            copies.take(rows.len() - 1, texts.len(), bytes)?;
+        }
+        for row in rows.filter_map(RowNo::new) {
+            context.check_deadline()?;
+            let place = |(col, text): &(ColNo, String)| {
+                let cell = Cell { col: *col, row };
+                (cell, text.clone())
+            };
+            cells.extend(texts.iter().map(place));
         }
     }
     Ok(cells)
@@ -132,40 +114,88 @@ fn table_cells(table: &XmlElement, copies: &mut CopiesLeft, context: &Context) -
 
 fn row_texts(row: &XmlElement, copies: &mut CopiesLeft) -> Result<Vec<(ColNo, String)>> {
     let mut texts = Vec::new();
-    let mut next_col = 1u32;
-    for cell in row.elements().filter(|cell| {
-        cell.name.ns.as_deref() == Some(TABLE)
-            && matches!(
-                cell.name.local.as_str(),
-                "table-cell" | "covered-table-cell"
-            )
-    }) {
-        let count = repeat(cell, "number-columns-repeated")
-            .min((u32::from(ColNo::MAX) + 1).saturating_sub(next_col));
+    for (cols, cell) in placed(row, &CELLS) {
         let text = cell_text(cell);
-        if !text.is_empty() && count > 0 {
-            copies.take(count - 1, 1, text.len())?;
+        if !text.is_empty() && !cols.is_empty() {
+            copies.take(cols.len() - 1, 1, text.len())?;
             texts.extend(
-                (next_col..next_col + count)
-                    .filter_map(|col| ColNo::new(u16::try_from(col).ok()?))
+                cols.filter_map(|col| ColNo::new(u16::try_from(col).ok()?))
                     .map(|col| (col, text.clone())),
             );
         }
-        next_col += count;
     }
     Ok(texts)
 }
 
-fn repeat(element: &XmlElement, name: &str) -> u32 {
-    element
-        .attr(TABLE, name)
-        .and_then(|count| count.trim().parse().ok())
-        .unwrap_or(1)
-        .max(1)
+pub(crate) struct Axis {
+    groups: &'static [&'static str],
+    items: &'static [&'static str],
+    repeat: &'static str,
+    last: u32,
+}
+
+pub(crate) const ROWS: Axis = Axis {
+    groups: &["table-header-rows", "table-rows", "table-row-group"],
+    items: &["table-row"],
+    repeat: "number-rows-repeated",
+    last: RowNo::MAX,
+};
+
+pub(crate) const COLUMNS: Axis = Axis {
+    groups: &[
+        "table-header-columns",
+        "table-columns",
+        "table-column-group",
+    ],
+    items: &["table-column"],
+    repeat: "number-columns-repeated",
+    last: ColNo::MAX as u32,
+};
+
+pub(crate) const CELLS: Axis = Axis {
+    groups: &[],
+    items: &["table-cell", "covered-table-cell"],
+    repeat: "number-columns-repeated",
+    last: ColNo::MAX as u32,
+};
+
+/// Returns the items of `parent` along `axis`, each with the places that it
+/// takes. The first place is 1, and no place is after the last one of the axis.
+pub(crate) fn placed<'a>(
+    parent: &'a XmlElement,
+    axis: &'static Axis,
+) -> impl Iterator<Item = (Range<u32>, &'a XmlElement)> {
+    let mut next = 1u32;
+    let mut open = vec![parent.elements()];
+    std::iter::from_fn(move || {
+        while let Some(children) = open.last_mut() {
+            let Some(element) = children.next() else {
+                open.pop();
+                continue;
+            };
+            if element.name.ns.as_deref() != Some(TABLE) {
+                continue;
+            }
+            let name = element.name.local.as_str();
+            if axis.groups.contains(&name) {
+                open.push(element.elements());
+            } else if axis.items.contains(&name) {
+                let count = element
+                    .attr(TABLE, axis.repeat)
+                    .and_then(|count| count.trim().parse().ok())
+                    .unwrap_or(1)
+                    .clamp(1, axis.last);
+                let places = next..next.saturating_add(count).min(axis.last + 1);
+                next = places.end;
+                return Some((places, element));
+            }
+        }
+        None
+    })
 }
 
 /// A file can store a value with no text.
-fn cell_text(cell: &XmlElement) -> String {
+pub(crate) fn cell_text(cell: &XmlElement) -> String {
     let mut text = String::new();
     let mut open = vec![cell.children.iter()];
     while let Some(nodes) = open.last_mut() {

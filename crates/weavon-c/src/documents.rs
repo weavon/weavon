@@ -3,7 +3,7 @@ use std::ptr;
 
 use weavon::rag::ChunkOptions;
 
-use crate::call::{Failure, check_input, guarded};
+use crate::call::{Failure, guarded};
 use crate::operations::{Control, Document, DocumentRequest, Tool, chunk, diff, run_tool};
 use crate::{
     WeavonCancelToken, WeavonResult, bytes_arg, optional_cancel_token, optional_str,
@@ -91,7 +91,6 @@ unsafe fn document_request<'a>(
             optional_cancel_token(opts.cancel_token),
         )
     };
-    check_input("input", input)?;
     Ok(DocumentRequest {
         document: Document { input, from },
         source,
@@ -272,8 +271,6 @@ pub unsafe extern "C" fn weavon_diff_ex(
                     optional_cancel_token(cancel_token),
                 )
             };
-            check_input("old_input", old_input)?;
-            check_input("new_input", new_input)?;
             let control = Control {
                 deadline: parse_timeout_deadline(timeout_ms)?,
                 cancel_token,

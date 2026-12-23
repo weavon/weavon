@@ -1,28 +1,22 @@
 use weavon_ast::Attr;
 use weavon_core::{HighlightMethod, LogMessage};
 use weavon_highlight::{Color, Registry, Style, TokenType};
+use weavon_layout::{Doc, literal};
 
-use super::{Format, Renderer, line, protect};
+use super::{Format, Renderer, enclosed};
 
-impl Renderer<'_, '_> {
-    pub(super) fn code_block(&mut self, attr: &Attr, code: &str, out: &mut String) {
-        line(out, ".IP");
-        if self.format == Format::Man {
-            line(out, ".EX");
-            let code = self
-                .highlighted(attr, code)
-                .unwrap_or_else(|| self.plain_code(code));
-            line(out, &code);
-            line(out, ".EE");
+impl Renderer<'_> {
+    pub(super) fn code_block(&mut self, attr: &Attr, code: &str) -> Doc {
+        let code = self.highlighted(attr, code).unwrap_or_else(|| {
+            let lines = code.split('\n').map(|line| protect(&self.escape(line)));
+            lines.collect::<Vec<_>>().join("\n")
+        });
+        let (start, end) = if self.format == Format::Man {
+            (".IP\n.EX", ".EE")
         } else {
-            line(out, ".nf\n\\f[C]");
-            if let Some(code) = self.highlighted(attr, code) {
-                line(out, &code);
-            } else {
-                line(out, &self.plain_code(code));
-            }
-            line(out, "\\f[]\n.fi");
-        }
+            (".IP\n.nf\n\\f[C]", "\\f[]\n.fi")
+        };
+        enclosed(literal(start), literal(code), end)
     }
 
     pub(super) fn highlighted(&mut self, attr: &Attr, code: &str) -> Option<String> {
@@ -151,6 +145,11 @@ impl Renderer<'_, '_> {
         out.push_str(macros.trim_end_matches('\n'));
         Some(out)
     }
+}
+
+fn protect(text: &str) -> String {
+    let guard = if text.starts_with('.') { "\\&" } else { "" };
+    weavon_data::concat2(guard, text)
 }
 
 fn hex(color: Color) -> String {

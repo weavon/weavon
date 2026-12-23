@@ -1,0 +1,465 @@
+//! `weavon build INPUT... -o FILE` joins inputs of different formats into one
+//! document.
+
+#![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use weavon_archive::zip::ArchiveWriter;
+
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#;
+
+struct Work(PathBuf);
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("weavon-join-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let work = Self(dir);
+        work.write("notes.md", "# Notes\n\nHello *there*.\n");
+        work.write("data.csv", "City,People\nOslo,700\n");
+        work
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn write_slides(&self, name: &str, image: &str) {
+        let content = r#"<office:document-content
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+            xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+            xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation>
+            <draw:page><draw:frame><draw:image xlink:href="./Pictures/img.svg"/></draw:frame>
+            <draw:frame><draw:text-box><text:p><text:a xlink:href="./Pictures/img.svg">file</text:a></text:p></draw:text-box></draw:frame></draw:page>
+            </office:presentation></office:body></office:document-content>"#;
+        let mut zip = ArchiveWriter::new();
+        zip.write_stored("content.xml", content.as_bytes()).unwrap();
+        zip.write_stored("Pictures/img.svg", image.as_bytes())
+            .unwrap();
+        fs::write(self.0.join(name), zip.finish().unwrap()).unwrap();
+    }
+
+    fn images(&self, html: &str) -> Vec<String> {
+        image_paths(html)
+            .iter()
+            .map(|path| fs::read_to_string(self.0.join(path)).unwrap())
+            .collect()
+    }
+
+    fn output(&self, args: &[&str]) -> (i32, String, String) {
+        let run = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&self.0)
+            .env_remove("WEAVON_COMPAT")
+            .env("XDG_STATE_HOME", self.0.join(".state"))
+            .env("LOCALAPPDATA", self.0.join(".state"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            run.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&run.stdout).into_owned(),
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+        )
+    }
+
+    fn run(&self, args: &[&str]) -> String {
+        let (code, stdout, stderr) = self.output(args);
+        assert_eq!(code, 0, "{args:?} {stderr}");
+        assert!(!stderr.contains("WARNING"), "{args:?} {stderr}");
+        assert!(!stderr.contains("warning"), "{args:?} {stderr}");
+        stdout
+    }
+
+    fn html(&self, args: &[&str]) -> String {
+        let mut all = vec!["build"];
+        all.extend(args);
+        all.extend(["-t", "html", "--wrap=none", "-o", "-"]);
+        self.run(&all).replace("\r\n", "\n")
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn image_paths(html: &str) -> Vec<String> {
+    html.split("src=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_owned())
+        .collect()
+}
+
+fn assert_in_order(text: &str, parts: &[&str]) {
+    let mut rest = text;
+    for part in parts {
+        let at = rest.find(part);
+        assert!(at.is_some(), "{part:?} is not in its place in {text}");
+        rest = &rest[at.unwrap() + part.len()..];
+    }
+}
+
+#[test]
+fn a_build_joins_markdown_and_csv_in_each_output_format() {
+    let work = Work::new("formats");
+    for extension in ["docx", "pptx", "epub", "odt", "pdf"] {
+        let file = format!("report.{extension}");
+        work.run(&["build", "notes.md", "data.csv", "-o", &file]);
+        let text = work.run(&[&file, "-t", "plain"]);
+        assert_in_order(&text, &["Notes", "Hello", "City", "People", "Oslo", "700"]);
+    }
+    work.run(&[
+        "build",
+        "notes.md",
+        "data.csv",
+        "-o",
+        "report.html",
+        "-o",
+        "report.md",
+    ]);
+    for (file, table) in [("report.html", "<th>City</th>"), ("report.md", "City")] {
+        let text = fs::read_to_string(work.0.join(file)).unwrap();
+        assert_in_order(&text, &["Notes", "Hello", table, "Oslo"]);
+    }
+}
+
+#[test]
+fn a_build_reads_the_inputs_one_time_for_two_outputs() {
+    let work = Work::new("one-read");
+    work.write("twice.md", "x\n\n[a]: b\n[a]: c\n");
+    let (code, _, stderr) = work.output(&[
+        "build", "twice.md", "data.csv", "-o", "a.html", "-o", "a.docx",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        stderr.matches("Duplicate link reference").count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_build_reads_html_word_and_images_in_their_own_formats() {
+    let work = Work::new("kinds");
+    work.write("page.html", "<p>Page <b>bold</b></p>");
+    work.write("chart.svg", SVG);
+    work.run(&["notes.md", "-o", "word.docx"]);
+    assert_eq!(
+        work.html(&["page.html", "word.docx", "chart.svg"]),
+        "<p>Page <strong>bold</strong></p>\n\
+         <h1 id=\"notes\">Notes</h1>\n\
+         <p>Hello <em>there</em>.</p>\n\
+         <p><img src=\"chart.svg\" alt=\"chart\" /></p>\n"
+    );
+}
+
+#[test]
+fn a_build_finds_the_images_in_the_folder_of_each_input() {
+    let work = Work::new("folders");
+    work.write("a/a.md", "![one](i.svg)\n");
+    work.write("a/i.svg", SVG);
+    work.write("b/b.md", "![two](i.svg)\n");
+    work.write("b/i.svg", &SVG.replace("red", "blue"));
+    work.write("a/a/i.svg", SVG);
+    let html = work.html(&["a/a.md", "b/b.md", "a/i.svg"]);
+    assert_in_order(
+        &html,
+        &["src=\"a/i.svg\"", "src=\"b/i.svg\"", "src=\"a/i.svg\""],
+    );
+
+    work.run(&["build", "a/a.md", "-o", "one.docx"]);
+    let html = work.run(&["one.docx", "-t", "html", "--extract-media", "one"]);
+    assert!(html.contains("one/media/"), "{html}");
+}
+
+#[test]
+fn a_build_keeps_different_images_that_have_one_path() {
+    let work = Work::new("media");
+    for (name, colour) in [("a", "red"), ("b", "blue")] {
+        work.write("i.svg", &SVG.replace("red", colour));
+        work.write("i.md", "![i](i.svg)\n");
+        work.run(&["i.md", "-o", &format!("{name}.docx")]);
+    }
+    let html = work.html(&["a.docx", "b.docx", "--extract-media", "out"]);
+    assert_eq!(
+        work.images(&html),
+        [SVG.to_owned(), SVG.replace("red", "blue")]
+    );
+}
+
+#[test]
+fn a_build_keeps_the_images_of_presentations_that_have_one_path() {
+    let work = Work::new("slides");
+    let images = ["red", "blue", "lime"].map(|colour| SVG.replace("red", colour));
+    for (name, image) in ["a.odp", "b.odp", "c.odp"].iter().zip(&images) {
+        work.write_slides(name, image);
+    }
+    let html = work.html(&["a.odp", "b.odp", "c.odp", "--extract-media", "out"]);
+    assert_eq!(
+        image_paths(&html),
+        [
+            "out/Pictures/img.svg",
+            "out/Pictures/img-1.svg",
+            "out/Pictures/img-2.svg"
+        ]
+    );
+    assert_eq!(work.images(&html), images);
+    for link in [
+        "./Pictures/img.svg",
+        "Pictures/img-1.svg",
+        "Pictures/img-2.svg",
+    ] {
+        assert!(html.contains(&format!("href=\"{link}\"")), "{html}");
+    }
+
+    work.run(&["build", "a.odp", "b.odp", "c.odp", "-o", "all.docx"]);
+    let html = work.run(&["all.docx", "-t", "html", "--extract-media", "docx"]);
+    assert_eq!(work.images(&html), images);
+}
+
+#[test]
+fn a_build_keeps_an_image_file_whose_path_a_word_file_also_has() {
+    let work = Work::new("local-media");
+    work.write("i.svg", SVG);
+    work.write("i.md", "![i](i.svg)\n");
+    work.run(&["i.md", "-o", "a.docx"]);
+    let url = image_paths(&work.run(&["a.docx", "-t", "html"])).remove(0);
+    let blue = SVG.replace("red", "blue");
+    work.write(&url, &blue);
+    work.write("local.md", &format!("![local]({url})\n"));
+    work.write("dot.md", &format!("![local](./{url})\n"));
+    for local in ["local.md", "dot.md", &url, &format!("./{url}")] {
+        let html = work.html(&["a.docx", local, "--extract-media", "first"]);
+        assert_eq!(work.images(&html), [SVG, &blue], "{local} {html}");
+        let html = work.html(&[local, "a.docx", "--extract-media", "last"]);
+        assert_eq!(work.images(&html), [&blue, SVG], "{local} {html}");
+    }
+}
+
+#[test]
+fn an_image_path_with_escapes_stays_in_the_folder_of_its_input() {
+    let work = Work::new("escapes");
+    work.write("pics/a.md", "![a](my%20pic.svg)\n");
+    work.write("pics/b.md", "![b](my%20other.svg)\n");
+    work.write("pics/my%20pic.svg", SVG);
+    work.write("pics/my other.svg", SVG);
+    work.write("root.svg", SVG);
+    work.write(
+        "pics/c.md",
+        "![c](root.svg)\n![d](https://example.org/i.svg)\n",
+    );
+    assert_eq!(
+        image_paths(&work.html(&["pics/a.md", "pics/b.md", "pics/c.md"])),
+        [
+            "pics/my%20pic.svg",
+            "pics/my%20other.svg",
+            "root.svg",
+            "https://example.org/i.svg"
+        ]
+    );
+}
+
+#[test]
+fn a_build_embeds_an_image_file_that_the_sandbox_does_not_read_again() {
+    let work = Work::new("embed");
+    work.write("chart.svg", SVG);
+    work.write("a/i.svg", SVG);
+    for inputs in [["notes.md", "chart.svg"], ["./chart.svg", "a/i.svg"]] {
+        let options = ["--sandbox", "--embed-resources"];
+        let html = work.html(&[&inputs[..], &options].concat());
+        let images = inputs.iter().filter(|input| input.ends_with("svg")).count();
+        assert_eq!(
+            html.matches("src=\"data:image/svg+xml;").count(),
+            images,
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn a_sandboxed_build_does_not_tell_if_a_file_exists() {
+    let work = Work::new("oracle");
+    work.write("secret_target.txt", "secret");
+    work.write("sub/i.svg", SVG);
+    let run = |target: &str, options: &[&str]| {
+        work.write("sub/a.md", &format!("![x]({target})\n"));
+        let args = [
+            "build",
+            "sub/a.md",
+            "notes.md",
+            "--sandbox",
+            "-o",
+            "-",
+            "-t",
+        ];
+        let (code, stdout, stderr) = work.output(&[&args, options].concat());
+        assert_eq!(code, 0, "{stderr}");
+        (stdout + &stderr).replace(target, "TARGET")
+    };
+    for options in [
+        &["html"][..],
+        &["html", "--embed-resources"],
+        &["markdown"],
+        &["json"],
+    ] {
+        for missing in ["../no_such_file.txt", "no_such_file.txt"] {
+            assert_eq!(run("../secret_target.txt", options), run(missing, options));
+        }
+        assert_eq!(run("i.svg", options), run("no.svg", options));
+    }
+    let html = run("i.svg", &["html"]);
+    assert!(html.contains("src=\"sub/TARGET\""), "{html}");
+    let html = run("https://example.org/i.svg", &["html"]);
+    assert!(html.contains("src=\"TARGET\""), "{html}");
+}
+
+#[test]
+fn a_build_gives_a_repeated_identifier_a_new_name() {
+    let work = Work::new("ids");
+    work.write("a.md", "# Intro\n\n[a](#intro)\n");
+    work.write("b.md", "# Intro\n\n[b](#intro)\n");
+    assert_in_order(
+        &work.html(&["a.md", "b.md"]),
+        &[
+            "id=\"intro\"",
+            "href=\"#intro\"",
+            "id=\"intro-1\"",
+            "href=\"#intro-1\"",
+        ],
+    );
+}
+
+#[test]
+fn a_cross_reference_stays_with_the_figure_of_its_input() {
+    let work = Work::new("crossref");
+    for name in ["a", "b"] {
+        work.write(
+            &format!("{name}.md"),
+            "![P](p.svg){#fig:p}\n\nSee @Fig:p.\n",
+        );
+    }
+    let html = work.html(&["-f", "markdown+x_crossref", "a.md", "b.md"]);
+    assert_in_order(
+        &html,
+        &[
+            "id=\"fig:p\"",
+            "href=\"#fig:p\"",
+            "id=\"fig:p-1\"",
+            "href=\"#fig:p-1\"",
+        ],
+    );
+}
+
+#[test]
+fn file_scope_puts_the_file_name_before_each_identifier() {
+    let work = Work::new("scope");
+    work.write("a.md", "# Intro\n\n[b](b.md#intro)\n");
+    work.write("b.md", "# Intro\n");
+    let html = work.html(&["--file-scope", "a.md", "b.md"]);
+    assert_in_order(
+        &html,
+        &[
+            "id=\"a.md__intro\"",
+            "href=\"#b.md__intro\"",
+            "id=\"b.md__intro\"",
+        ],
+    );
+    work.write("i.svg", SVG);
+    work.write("c.md", "![c](i.svg)\n");
+    let html = work.html(&["--file-scope", "c.md", "i.svg"]);
+    assert_eq!(image_paths(&html), ["i.svg", "i.svg"]);
+}
+
+#[test]
+fn a_build_keeps_the_first_title_and_all_references() {
+    let work = Work::new("meta");
+    for (name, title) in [("a", "Alpha"), ("b", "Beta")] {
+        work.write(
+            &format!("{name}.md"),
+            &format!(
+                "---\ntitle: {title}\nreferences:\n- id: {name}\n  type: book\n  title: Book {title}\n---\n\n[@{name}]\n"
+            ),
+        );
+    }
+    let html = work.html(&["a.md", "b.md", "--citeproc", "-s"]);
+    assert!(html.contains("<title>Alpha</title>"), "{html}");
+    assert_in_order(
+        &html,
+        &["id=\"ref-a\"", "Book Alpha", "id=\"ref-b\"", "Book Beta"],
+    );
+}
+
+#[test]
+fn a_build_takes_an_include_from_the_folder_of_its_input() {
+    let work = Work::new("include");
+    for name in ["a", "b"] {
+        work.write(&format!("{name}/{name}.md"), "!include part.md\n");
+        work.write(&format!("{name}/part.md"), &format!("Part {name}\n"));
+    }
+    let html = work.html(&["-f", "markdown+x_include", "a/a.md", "b/b.md"]);
+    assert_eq!(html, "<p>Part a</p>\n<p>Part b</p>\n");
+}
+
+#[test]
+fn an_include_line_in_an_input_without_includes_stays_text() {
+    let work = Work::new("no-include");
+    work.write("weavon.yaml", "from: markdown+x_include\n");
+    work.write("inc_a/a.md", "!include part.md\n");
+    work.write("inc_a/part.md", "Part a\n");
+    work.write("inc_a/secret.md", "LEAKED_SECRET_FROM_INC_A\n");
+    work.write("inc_b/b.html", "<p>!include secret.md</p>");
+    for options in [&[][..], &["--sandbox"]] {
+        let inputs = ["inc_a/a.md", "inc_b/b.html"];
+        let html = work.html(&[&inputs[..], options].concat());
+        assert!(!html.contains("LEAKED_SECRET_FROM_INC_A"), "{html}");
+        assert!(html.contains("<p>!include secret.md</p>"), "{html}");
+        assert_eq!(html.contains("Part a"), options.is_empty(), "{html}");
+    }
+}
+
+#[test]
+fn a_given_format_reads_each_input_and_a_project_format_reads_markdown() {
+    let work = Work::new("from");
+    work.write("plain.txt", "x,y\n1,2\n");
+    let html = work.html(&["-f", "csv", "data.csv", "plain.txt"]);
+    assert_in_order(&html, &["<th>City</th>", "<table>", "<th>x</th>"]);
+
+    work.write("weavon.yaml", "from: markdown-superscript\n");
+    work.write("notes.md", "a\n");
+    work.write("more.md", "b^c^\n");
+    let html = work.html(&["notes.md", "more.md", "data.csv"]);
+    assert_in_order(&html, &["<p>a</p>", "<p>b^c^</p>", "<th>City</th>"]);
+}
+
+#[test]
+fn a_build_with_a_missing_input_writes_no_output() {
+    let work = Work::new("missing");
+    let (code, _, stderr) = work.output(&["build", "notes.md", "no.csv", "-o", "out.html"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("no.csv"), "{stderr}");
+    assert!(!work.0.join("out.html").exists());
+}
+
+#[test]
+fn a_plain_conversion_still_reads_all_inputs_in_one_format() {
+    let work = Work::new("plain");
+    work.run(&["notes.md", "-o", "word.docx"]);
+    for mode in [&[][..], &["--compat=pandoc"][..]] {
+        for (inputs, expected) in [
+            (["notes.md", "word.docx"], 95),
+            (["word.docx", "notes.md"], 63),
+        ] {
+            let (code, _, stderr) = work.output(&[mode, &inputs, &["-o", "out.html"]].concat());
+            assert_eq!(code, expected, "{mode:?} {inputs:?} {stderr}");
+            assert!(!work.0.join("out.html").exists());
+        }
+    }
+}

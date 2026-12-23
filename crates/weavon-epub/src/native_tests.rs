@@ -7,12 +7,12 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::{CompatMode, Context, FormatSpec, PureHost, ReaderOptions, WriterOptions};
 
-struct Book {
-    zip: Vec<u8>,
+pub(super) struct Book {
+    pub zip: Vec<u8>,
 }
 
 impl Book {
-    fn part(&self, name: &str) -> String {
+    pub(super) fn part(&self, name: &str) -> String {
         let mut zip = Archive::open(&self.zip, ArchiveLimits::default()).unwrap();
         let bytes = zip.read(&format!("EPUB/{name}")).unwrap().unwrap();
         let text = String::from_utf8(bytes).unwrap();
@@ -39,6 +39,17 @@ fn empty_anchors(page: &str) -> usize {
 }
 
 fn write(doc: &Pandoc, mode: CompatMode, lang: Option<&str>, input: Option<&str>) -> Book {
+    write_with("epub3", WriterOptions::default(), doc, mode, lang, input)
+}
+
+pub(super) fn write_with(
+    format: &str,
+    mut options: WriterOptions,
+    doc: &Pandoc,
+    mode: CompatMode,
+    lang: Option<&str>,
+    input: Option<&str>,
+) -> Book {
     let mut host = PureHost::default();
     if let Some(lang) = lang {
         host.environment.insert("LANG".into(), lang.into());
@@ -46,9 +57,8 @@ fn write(doc: &Pandoc, mode: CompatMode, lang: Option<&str>, input: Option<&str>
     let mut context = Context::new(Box::new(host));
     context.set_compat_mode(mode);
     context.state.input_files = input.into_iter().map(Into::into).collect();
-    let mut options = WriterOptions::default();
     options.native_features = mode.is_native();
-    let zip = super::writer("epub3")
+    let zip = super::writer(format)
         .unwrap()
         .write(doc, &options, &mut context)
         .unwrap()
@@ -65,11 +75,11 @@ fn native(doc: &Pandoc) -> Book {
     )
 }
 
-fn para(text: &str) -> Block {
+pub(super) fn para(text: &str) -> Block {
     Block::Para(vec![Inline::Str(text.into())])
 }
 
-fn heading(id: &str, text: &str) -> Block {
+pub(super) fn heading(id: &str, text: &str) -> Block {
     let inlines = if text.is_empty() {
         Vec::new()
     } else {
@@ -78,7 +88,7 @@ fn heading(id: &str, text: &str) -> Block {
     Block::header(1, Attr::new(id, Vec::new(), Vec::new()), inlines)
 }
 
-fn titled(title: &str, blocks: Vec<Block>) -> Pandoc {
+pub(super) fn titled(title: &str, blocks: Vec<Block>) -> Pandoc {
     let mut doc = Pandoc {
         blocks,
         ..Pandoc::default()

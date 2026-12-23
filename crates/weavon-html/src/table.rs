@@ -1,10 +1,11 @@
 //! Tables: the normalization of rows and spans, and the HTML form.
 
+use crate::Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row, Table};
+use weavon_core::Error;
 use weavon_core::shared::IntoText as _;
-use weavon_core::{Error, Result};
 
 use crate::html::{Attrs, Html};
 
@@ -470,9 +471,9 @@ impl Html<'_> {
                 .map(|body| body.head.len() + body.body.len())
                 .sum::<usize>();
         if rows.saturating_mul(table.col_specs.len()) > self.max_table_cells {
-            return Err(Error::App(
-                "The HTML table exceeds the table cell limit.".into_text(),
-            ));
+            return Err(
+                Error::App("The HTML table exceeds the table cell limit.".into_text()).into(),
+            );
         }
         Ok(())
     }
@@ -1010,7 +1011,7 @@ mod tests {
         rows: usize,
         columns: usize,
         context: &mut Context,
-    ) -> Result<weavon_core::Output> {
+    ) -> weavon_core::Result<weavon_core::Output> {
         let table = Table {
             col_specs: vec![weavon_ast::ColSpec::default(); columns],
             bodies: vec![weavon_ast::TableBody {

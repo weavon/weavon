@@ -248,6 +248,7 @@ class GuardedAssert:
 SEMICOLON = re.compile(r";")
 LET = re.compile(r"\blet\s+(?:mut\s+)?(?P<pattern>\([^=]*?\)|[A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)")
 BEST_OF = re.compile(r"\.\s*(?:min|max)\s*\(")
+TYPE_BRACKETS = str.maketrans("<>", "()")
 REASSIGNMENT = re.compile(r"(?<=[;{}])\s*(?P<pattern>[A-Za-z_]\w*)\s*=(?![=>])")
 
 
@@ -260,7 +261,7 @@ def timed_returns(code: str, funcs: list[Function]) -> dict[str, int | None]:
             continue
         kind = returns.split("->", 1)[-1].strip()
         if kind.startswith("("):
-            items = top_level_parts(kind[1:kind.rfind(")")], COMMA)
+            items = top_level_parts(kind[1:kind.rfind(")")].translate(TYPE_BRACKETS), COMMA)
             found[f.name] = next((i for i, item in enumerate(items) if "Duration" in item), None)
         else:
             found[f.name] = None

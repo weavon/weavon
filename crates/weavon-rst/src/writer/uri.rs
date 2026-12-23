@@ -1,36 +1,11 @@
 use weavon_ast::Inline;
 
 pub(super) fn bare_link<'a>(label: &'a [Inline], url: &str) -> Option<&'a str> {
-    let text = sole_text(label)?;
-    let same = match url.strip_prefix("mailto:") {
-        Some(address) => text == address,
-        None => text == url,
+    let [Inline::Str(text)] = label else {
+        return None;
     };
-    (same && is_uri(url)).then_some(text)
-}
-
-fn sole_text(label: &[Inline]) -> Option<&str> {
-    let mut found = None;
-    for inline in label {
-        let text = match inline {
-            Inline::Space | Inline::SoftBreak => continue,
-            Inline::Str(text) if text.is_empty() => continue,
-            Inline::Str(text) => text.as_str(),
-            Inline::Emph(ils)
-            | Inline::Strong(ils)
-            | Inline::Underline(ils)
-            | Inline::SmallCaps(ils)
-            | Inline::Strikeout(ils)
-            | Inline::Subscript(ils)
-            | Inline::Superscript(ils) => sole_text(ils)?,
-            Inline::Cite(b) => sole_text(&b.1)?,
-            _ => return None,
-        };
-        if found.replace(text).is_some() {
-            return None;
-        }
-    }
-    found
+    let address = url.strip_prefix("mailto:").unwrap_or(url);
+    (text == address && is_uri(url)).then_some(text)
 }
 
 /// The host is a name, never an IP literal.

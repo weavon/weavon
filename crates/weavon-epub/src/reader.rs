@@ -1,12 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
-use weavon_ast::slicing::SliceExt as _;
+use std::collections::{HashMap, HashSet};
 use weavon_core::shared::IntoText;
 
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
-use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlError, XmlOptions};
+use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_inlines_mut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
@@ -14,6 +13,7 @@ use weavon_core::{
     BinaryReader, Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources,
 };
 
+use crate::book_xml::BookXml;
 use crate::{path, tree, xhtml};
 
 const CONTAINER: &str = "META-INF/container.xml";
@@ -34,14 +34,14 @@ impl BinaryReader for EpubReader {
 }
 
 #[derive(Default)]
-struct Item<'a> {
-    id: &'a str,
-    href: &'a str,
-    mime: &'a str,
-    properties: &'a str,
+pub(crate) struct Item<'a> {
+    pub id: &'a str,
+    pub href: &'a str,
+    pub mime: &'a str,
+    pub properties: &'a str,
 }
 
-fn archive_error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn archive_error(error: impl std::fmt::Display) -> Error {
     crate::parse_err_fmt(format_args!("Couldn't extract ePub file: {error}"))
 }
 
@@ -70,65 +70,60 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
     .map_err(Into::into)
 }
 
-fn document(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlElement> {
-    (budget
-        .parse(utf8(bytes)?, XmlOptions::default())
-        .map(|doc| doc.root)
-        .map_err(|err| {
-            err.native_refusal("EPUB").unwrap_or_else(|| Error::Xml {
-                file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
-                message: err.format_pandoc(),
-            })
-        }))
-    .map_err(Into::into)
+fn document(bytes: &[u8], name: &str, xml: &mut BookXml) -> Result<XmlElement> {
+    xml.parse(utf8(bytes)?, XmlOptions::default())
+        .map_err(|error| xml_error(&error, name).into())
 }
 
-/// Refuses a chapter that uses an external entity of its internal DTD
-/// subset. The HTML reader keeps such a reference as text, so the chapter
-/// goes through the XML parser, which refuses it as for each other XML part.
-fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
-    let has_subset = text.find("<!DOCTYPE").is_some_and(|start| {
-        weavon_core::shared::xml_scan::doctype_subset(text.as_bytes().at(start..)).is_some()
-    });
-    if !has_subset {
-        return Ok(());
-    }
-    match budget.parse(text, XmlOptions::default()) {
-        Err(err) => err
-            .native_refusal("EPUB")
-            .map_or(Ok(()), |refusal| Err(refusal.into())),
-        Ok(_) => Ok(()),
+pub(crate) fn xml_error(error: &XmlParseError, name: &str) -> Error {
+    error.native_refusal("EPUB").unwrap_or_else(|| Error::Xml {
+        file: weavon_core::shared::text_owned(weavon_data::concat3("'", name, "'")),
+        message: error.format_pandoc(),
+    })
+}
+
+pub(crate) struct Package<'a> {
+    pub archive: Archive<'a>,
+    pub xml: BookXml,
+    pub path: String,
+    pub root: XmlElement,
+}
+
+impl<'a> Package<'a> {
+    pub(crate) fn open(bytes: &'a [u8], context: &Context, max_depth: usize) -> Result<Self> {
+        let mode = context.compat_mode();
+        let mut archive =
+            Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode)
+                .map_err(|err| {
+                    err.native_refusal("EPUB", mode)
+                        .unwrap_or_else(|| archive_error(err))
+                })?;
+        let mut xml = BookXml::new(context, max_depth);
+        let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &mut xml)?;
+        let rootfile = container
+            .child(CONTAINER_NS, "rootfiles")
+            .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
+            .ok_or_else(|| {
+                Error::Parse(weavon_core::shared::text_owned(weavon_data::concat3(
+                    "Unable to find element: QName {qName = \"rootfile\", qURI = Just \"",
+                    CONTAINER_NS,
+                    "\", qPrefix = Nothing}",
+                )))
+            })?;
+        let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
+        let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
+        let root = document(&entry(&mut archive, &opf)?, &opf, &mut xml)?;
+        Ok(Self {
+            archive,
+            xml,
+            path: opf,
+            root,
+        })
     }
 }
 
-fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let mode = context.compat_mode();
-    let mut archive =
-        Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode).map_err(
-            |err| {
-                err.native_refusal("EPUB", mode)
-                    .unwrap_or_else(|| archive_error(err))
-            },
-        )?;
-    let mut xml_budget = XmlBudget::for_document(context);
-    xml_budget.limits.max_depth = xml_budget.limits.max_depth.min(tree::STACK_DEPTH);
-    let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &xml_budget)?;
-    let rootfile = container
-        .child(CONTAINER_NS, "rootfiles")
-        .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
-        .ok_or_else(|| {
-            Error::Parse(weavon_core::shared::text_owned(weavon_data::concat3(
-                "Unable to find element: QName {qName = \"rootfile\", qURI = Just \"",
-                CONTAINER_NS,
-                "\", qPrefix = Nothing}",
-            )))
-        })?;
-    let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
-    let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
-    let package = document(&entry(&mut archive, &opf)?, &opf, &xml_budget)?;
-    let dir = path::parent(&opf);
-    let metadata = package.child_local("metadata");
-    let items: Vec<_> = package
+pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
+    package
         .child_local("manifest")
         .into_iter()
         .flat_map(|manifest| manifest.children_local("item"))
@@ -138,7 +133,19 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
             mime: item.attr_unqualified("media-type").unwrap_or_default(),
             properties: item.attr_unqualified("properties").unwrap_or_default(),
         })
-        .collect();
+        .collect()
+}
+
+fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    let Package {
+        mut archive,
+        mut xml,
+        path: opf,
+        root: package,
+    } = Package::open(bytes, context, tree::STACK_DEPTH)?;
+    let dir = path::parent(&opf);
+    let metadata = package.child_local("metadata");
+    let items = manifest(&package);
     let mut by_id: Vec<(&str, &Item)> = items.iter().map(|item| (item.id, item)).collect();
     by_id.sort_cold_by_key(|&(id, _)| id);
     let spine: Vec<_> = package
@@ -216,7 +223,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
         let text = utf8(&bytes)?;
         if context.compat_mode().is_native() {
-            refuse_external_entities(text, &xml_budget)?;
+            xml.check_entities(text)
+                .map_err(|error| xml_error(&error, &archive_path))?;
         }
         let sources = if options.extensions.contains(Extension::EpubHtmlExts) {
             Sources::from_text(xhtml::select_switches(text, depth)?.into_owned())
@@ -414,9 +422,9 @@ fn is_linear(itemref: &XmlElement) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("no"))
 }
 
-fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> BTreeMap<String, String> {
-    let mut ids = BTreeMap::new();
-    let mut used = BTreeSet::new();
+fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> HashMap<String, String> {
+    let mut ids = HashMap::new();
+    let mut used = HashSet::new();
     let mut suffix = 0;
     for (item, itemref) in spine {
         if item.mime == "application/xhtml+xml"
@@ -435,7 +443,7 @@ fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> BTreeMap
     ids
 }
 
-fn rewrite_native_link(url: &mut Text, file: &str, chapters: &BTreeMap<String, String>) {
+fn rewrite_native_link(url: &mut Text, file: &str, chapters: &HashMap<String, String>) {
     if path::external(url) {
         return;
     }

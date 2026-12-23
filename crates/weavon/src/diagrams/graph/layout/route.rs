@@ -2,7 +2,8 @@
 
 use super::coordinate::Grid;
 
-/// The bend points of each edge, in edge direction.
+/// The bend points of each edge, in edge direction. An edge goes straight
+/// through a rank that it only passes, so it does not touch the nodes there.
 pub(super) fn edge_middle(
     chains: &[Vec<(usize, usize)>],
     reversed: &[bool],
@@ -16,7 +17,11 @@ pub(super) fn edge_middle(
                 .iter()
                 .skip(1)
                 .take(chain.len().saturating_sub(2))
-                .filter_map(|&(layer, slot)| grid.centers.get(layer)?.get(slot).copied())
+                .flat_map(|&(layer, slot)| {
+                    let (along, across) = grid.centers[layer][slot];
+                    let half = grid.thickness[layer] / 2.0;
+                    [(along, across - half), (along, across + half)]
+                })
                 .map(|point| grid.to_xy(point))
                 .collect();
             if backward {

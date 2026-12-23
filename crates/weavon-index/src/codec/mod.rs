@@ -17,7 +17,7 @@
 pub(crate) mod bytes;
 
 use crate::entity::EntityKind;
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::limits::IndexLimits;
 
 const MAGIC: [u8; 8] = *b"WVIDX\0\r\n";
@@ -88,10 +88,7 @@ impl Section {
     }
 }
 
-pub(crate) fn frame(
-    sections: [Vec<u8>; SECTIONS],
-    limits: &IndexLimits,
-) -> Result<Vec<u8>, IndexError> {
+pub(crate) fn frame(sections: [Vec<u8>; SECTIONS], limits: &IndexLimits) -> Result<Vec<u8>> {
     let total = BODY_AT as u64 + sections.iter().map(|part| part.len() as u64).sum::<u64>();
     crate::limits::check_limit("max_index_bytes", total, max_bytes(limits))?;
     let mut file = Vec::with_capacity(total as usize);
@@ -117,20 +114,17 @@ pub(crate) fn frame(
     Ok(file)
 }
 
-pub(crate) fn unframe<'a>(
-    file: &'a [u8],
-    limits: &IndexLimits,
-) -> Result<[&'a [u8]; SECTIONS], IndexError> {
+pub(crate) fn unframe<'a>(file: &'a [u8], limits: &IndexLimits) -> Result<[&'a [u8]; SECTIONS]> {
     if file.len() < HEADER_LEN || file[..8] != MAGIC {
-        return Err(IndexError::NotAnIndex);
+        return Err(IndexError::NotAnIndex.into());
     }
     let version = u16::from_le_bytes([file[8], file[9]]);
     if version != VERSION {
-        return Err(IndexError::UnsupportedVersion(version));
+        return Err(IndexError::UnsupportedVersion(version).into());
     }
     let flags = u16::from_le_bytes([file[10], file[11]]);
     if flags != 0 {
-        return Err(IndexError::UnsupportedFlags(flags));
+        return Err(IndexError::UnsupportedFlags(flags).into());
     }
     crate::limits::check_limit("max_index_bytes", file.len() as u64, max_bytes(limits))?;
     let mut header = bytes::ByteReader::new(&file[12..CHECKSUM_AT], "header");
@@ -143,7 +137,7 @@ pub(crate) fn unframe<'a>(
         return Err(header.corrupt("the bytes after the checksum are not zero"));
     }
     if checksum(file) != file[CHECKSUM_AT..CHECKSUM_END] {
-        return Err(IndexError::ChecksumMismatch);
+        return Err(IndexError::ChecksumMismatch.into());
     }
     let mut table = bytes::ByteReader::new(&file[HEADER_LEN..BODY_AT], "header");
     let mut parts = [&file[..0]; SECTIONS];

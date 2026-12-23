@@ -1,4 +1,4 @@
-use crate::error::IndexError;
+use crate::error::{BoxedError, IndexError, Result};
 
 #[derive(Default)]
 pub(crate) struct ByteWriter {
@@ -50,92 +50,86 @@ impl<'a> ByteReader<'a> {
         ByteReader { bytes, section }
     }
 
-    pub(crate) fn corrupt(&self, reason: &'static str) -> IndexError {
-        IndexError::Corrupt {
-            section: self.section,
-            reason,
-        }
+    #[inline(always)]
+    pub(crate) fn corrupt(&self, reason: &'static str) -> BoxedError {
+        corrupt(self.section, reason)
     }
 
     #[inline(always)]
-    pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8], IndexError> {
-        if count > self.bytes.len() {
-            return Err(self.corrupt("a value runs past the end of the section"));
-        }
-        let (head, tail) = self.bytes.split_at(count);
+    pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8]> {
+        let Some((head, tail)) = self.bytes.split_at_checked(count) else {
+            return Err(self.corrupt(PAST_THE_END));
+        };
         self.bytes = tail;
         Ok(head)
     }
 
     #[inline(always)]
-    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], IndexError> {
-        let mut out = [0u8; N];
-        out.copy_from_slice(self.take(N)?);
-        Ok(out)
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let Some((&head, tail)) = self.bytes.split_first_chunk() else {
+            return Err(self.corrupt(PAST_THE_END));
+        };
+        self.bytes = tail;
+        Ok(head)
     }
 
     #[inline(always)]
-    pub(crate) fn u8(&mut self) -> Result<u8, IndexError> {
+    pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.array::<1>()?[0])
     }
 
     #[inline(always)]
-    pub(crate) fn u32(&mut self) -> Result<u32, IndexError> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.array()?))
     }
 
     #[inline(always)]
-    pub(crate) fn u64(&mut self) -> Result<u64, IndexError> {
+    pub(crate) fn u64(&mut self) -> Result<u64> {
         Ok(u64::from_le_bytes(self.array()?))
     }
 
     #[inline(always)]
-    pub(crate) fn i64(&mut self) -> Result<i64, IndexError> {
+    pub(crate) fn i64(&mut self) -> Result<i64> {
         Ok(i64::from_le_bytes(self.array()?))
     }
 
     #[inline(always)]
-    pub(crate) fn varint(&mut self) -> Result<u64, IndexError> {
+    pub(crate) fn varint(&mut self) -> Result<u64> {
         if let Some((&byte, rest)) = self.bytes.split_first()
             && byte < 0x80
         {
             self.bytes = rest;
             return Ok(u64::from(byte));
         }
-        self.long_varint()
-    }
-
-    fn long_varint(&mut self) -> Result<u64, IndexError> {
-        let mut value = 0u64;
-        let mut shift = 0;
-        while shift < 64 {
-            let byte = self.u8()?;
-            let part = u64::from(byte & 0x7f);
-            if shift == 63 && part > 1 {
-                break;
+        match long_varint(self.bytes) {
+            Ok((value, rest)) => {
+                self.bytes = rest;
+                Ok(value)
             }
-            value |= part << shift;
-            if byte & 0x80 == 0 {
-                return Ok(value);
-            }
-            shift += 7;
+            Err(reason) => Err(self.corrupt(reason)),
         }
-        Err(self.corrupt("a number is larger than 64 bits"))
     }
 
     #[inline(always)]
-    pub(crate) fn varint_u32(&mut self) -> Result<u32, IndexError> {
-        u32::try_from(self.varint()?).map_err(|_| self.corrupt("a number is larger than 32 bits"))
+    pub(crate) fn varint_u32(&mut self) -> Result<u32> {
+        let value = self.varint()?;
+        if value > u64::from(u32::MAX) {
+            return Err(self.corrupt("a number is larger than 32 bits"));
+        }
+        Ok(value as u32)
     }
 
     #[inline(always)]
-    pub(crate) fn str(&mut self) -> Result<&'a str, IndexError> {
+    pub(crate) fn str(&mut self) -> Result<&'a str> {
         let len = usize::try_from(self.varint()?).unwrap_or(usize::MAX);
         let bytes = self.take(len)?;
-        std::str::from_utf8(bytes).map_err(|_| self.corrupt("a text is not UTF-8"))
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Err(self.corrupt("a text is not UTF-8"));
+        };
+        Ok(text)
     }
 
-    pub(crate) fn count(&mut self, min_size: usize) -> Result<usize, IndexError> {
+    pub(crate) fn count(&mut self, min_size: usize) -> Result<usize> {
         let count = self.u32()? as usize;
         if count.saturating_mul(min_size) > self.bytes.len() {
             return Err(self.corrupt("a count is larger than the section can hold"));
@@ -143,13 +137,45 @@ impl<'a> ByteReader<'a> {
         Ok(count)
     }
 
-    pub(crate) fn finish(&self) -> Result<(), IndexError> {
+    pub(crate) fn finish(&self) -> Result<()> {
         if self.bytes.is_empty() {
             Ok(())
         } else {
             Err(self.corrupt("the section has bytes after its last value"))
         }
     }
+}
+
+const PAST_THE_END: &str = "a value runs past the end of the section";
+
+// The functions below take no reference to the reader, so that the loops that
+// decode an index keep the reader in registers.
+
+#[cold]
+#[inline(never)]
+fn corrupt(section: &'static str, reason: &'static str) -> BoxedError {
+    IndexError::Corrupt { section, reason }.into()
+}
+
+fn long_varint(mut bytes: &[u8]) -> Result<(u64, &[u8]), &'static str> {
+    let mut value = 0u64;
+    let mut shift = 0;
+    while shift < 64 {
+        let Some((&byte, rest)) = bytes.split_first() else {
+            return Err(PAST_THE_END);
+        };
+        bytes = rest;
+        let part = u64::from(byte & 0x7f);
+        if shift == 63 && part > 1 {
+            break;
+        }
+        value |= part << shift;
+        if byte & 0x80 == 0 {
+            return Ok((value, bytes));
+        }
+        shift += 7;
+    }
+    Err("a number is larger than 64 bits")
 }
 
 #[cfg(test)]
@@ -177,7 +203,7 @@ mod tests {
         let bytes = [0xff, 0xff, 0xff, 0x7f, 0, 0];
         let mut reader = ByteReader::new(&bytes, "test");
         assert!(matches!(
-            reader.count(1),
+            reader.count(1).map_err(IndexError::from),
             Err(IndexError::Corrupt {
                 section: "test",
                 ..

@@ -55,6 +55,7 @@ TIMING = ".github/workflows/timing.yml"
 IGNORED = ".github/workflows/ignored-tests.yml"
 NIX = ".github/workflows/nix.yml"
 FUZZ = ".github/workflows/fuzz.yml"
+KANI = ".github/workflows/kani.yml"
 VALIDATE = ".github/workflows/validate.yml"
 RECIPES = ".github/workflows/recipes.yml"
 DASHBOARD = ".github/workflows/dashboard.yml"
@@ -78,6 +79,8 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (FUZZ, "fuzz", "Install the pinned nightly toolchain"): "setup: installs the nightly toolchain that cargo-fuzz needs",
     (FUZZ, "fuzz", "Install cargo-fuzz"): "setup: installs the pinned cargo-fuzz",
     (FUZZ, "fuzz", "Fuzz ${{ matrix.target }}"): "build: builds and runs one fuzz target; a crash fails the job and keeps its input",
+    (KANI, "prove", "Install Kani"): "setup: installs the pinned Kani and its toolchain",
+    (KANI, "prove", "Prove ${{ matrix.crate }}"): "build: runs the Kani proofs of one crate; a proof that fails stops the job",
     (TIMING, "timing", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (RECIPES, "recipes", "Install the Rust toolchain from rust-toolchain.toml"): _RUST + " for the weavon program of the recipe tests",
     (DASHBOARD, "dashboard", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,

@@ -139,8 +139,18 @@ fn packaged_formula_and_image_round_trip() -> Result<()> {
     let fodt = write_fodt(&doc, &options, &mut context)?;
     assert!(fodt.contains("office:binary-data"));
     let reader_options = ReaderOptions::default();
-    let odt = crate::reader::read_odt(&odt, &reader_options, &mut context)?;
-    let fodt = crate::reader::read_fodt(&Sources::from_text(fodt), &reader_options, &mut context)?;
+    let odt = crate::reader::read_package(
+        crate::reader::Body::Text,
+        &odt,
+        &reader_options,
+        &mut context,
+    )?;
+    let fodt = crate::reader::read_flat(
+        crate::reader::Body::Text,
+        &Sources::from_text(fodt),
+        &reader_options,
+        &mut context,
+    )?;
     for (doc, path) in [(odt, "Pictures/2.gif"), (fodt, "Pictures/image1.gif")] {
         assert_eq!(
             doc.blocks,
@@ -401,7 +411,8 @@ fn flat_document_sorts_root_attributes_and_merges_font_faces() -> Result<()> {
         "office:version=\"1.3\" xmlns:chart="
     )));
     assert!(fodt.contains("xmlns:grddl="), "{fodt}");
-    assert_eq!(fodt.matches("<style:font-face ").count(), 1, "{fodt}");
+    let face = r#"<style:font-face style:name="Courier New""#;
+    assert_eq!(fodt.matches(face).count(), 1, "{fodt}");
     assert!(
         fodt.contains("</office:meta><office:font-face-decls>"),
         "{fodt}"
@@ -841,11 +852,9 @@ fn svg_frames_use_the_writer_dots_per_inch() -> Result<()> {
     Ok(())
 }
 
-/// A context with a reference document whose page layout has the
-/// attributes `layout`.
-fn context_with_reference(layout: &str) -> Result<Context> {
+fn context_with_reference_styles(styles: &str) -> Result<Context> {
     let styles = format!(
-        r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:fo="{}"><office:automatic-styles><style:page-layout style:name="Mpm1"><style:page-layout-properties {layout} /></style:page-layout></office:automatic-styles></office:document-styles>"#,
+        r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:fo="{}">{styles}</office:document-styles>"#,
         ns::FO
     );
     let mut zip = ArchiveWriter::new();
@@ -855,6 +864,46 @@ fn context_with_reference(layout: &str) -> Result<Context> {
     host.files
         .insert("reference.odt".into(), zip.finish().map_err(zip_error)?);
     Ok(Context::new(Box::new(host)))
+}
+
+fn context_with_page_layout(layout: &str) -> Result<Context> {
+    context_with_reference_styles(&format!(
+        r#"<office:automatic-styles><style:page-layout style:name="Mpm1"><style:page-layout-properties {layout} /></style:page-layout></office:automatic-styles>"#
+    ))
+}
+
+#[test]
+fn a_reference_country_goes_away_for_a_language_without_a_region_in_native_mode() -> Result<()> {
+    use weavon_core::CompatMode;
+
+    let mut options = WriterOptions::default();
+    options.reference_doc = Some("reference.odt".into());
+    for (mode, lang, attributes) in [
+        (CompatMode::Native, "ja", r#"fo:language="ja" />"#),
+        (
+            CompatMode::Native,
+            "de-DE",
+            r#"fo:language="de" fo:country="DE" />"#,
+        ),
+        (
+            CompatMode::Pandoc3_14,
+            "ja",
+            r#"fo:language="ja" fo:country="" />"#,
+        ),
+    ] {
+        let mut context = context_with_reference_styles(
+            r#"<office:styles><style:default-style style:family="paragraph"><style:text-properties fo:language="fr" fo:country="CA" /></style:default-style></office:styles>"#,
+        )?;
+        context.set_compat_mode(mode);
+        let mut doc = Pandoc::default();
+        let value = MetaValue::MetaString(lang.into());
+        doc.meta.0.insert("lang".into(), value);
+        let odt = write_odt(&doc, &options, &mut context)?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let styles = xml_part(&mut zip, "styles.xml")?;
+        assert!(styles.contains(attributes), "{lang}: {styles}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -888,7 +937,7 @@ fn percentages_use_the_text_width_of_the_reference() -> Result<()> {
             r#"svg:width="2.91667in" svg:height="1.45833in""#,
         ),
     ] {
-        let found = frames_in(context_with_reference(layout)?, cases, &options)?;
+        let found = frames_in(context_with_page_layout(layout)?, cases, &options)?;
         assert_eq!(found, [expected], "{layout}");
     }
     // Without a reference document: 6.5in.

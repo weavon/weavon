@@ -2,6 +2,7 @@
 
 use crate::shared::text_from;
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
@@ -12,10 +13,20 @@ use crate::byte_source::ByteSource;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
 
-use super::files::{is_plain_file_name, is_windows_device_name};
+#[cfg(unix)]
+mod pinned_folder;
+mod pinned_root;
+#[cfg(unix)]
+mod real_files;
+
+pub use pinned_root::PinnedRoot;
+use pinned_root::Rule;
+
+use super::files::{is_plain_file_name, is_windows_device_name, not_found, read_open_file};
 use super::{
-    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
-    ProcessRequest, StandardStream, Timestamp,
+    Accounts, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost,
+    Host, NativeHost, PathKind, PathTimes, ProcessOutput, ProcessRequest, ScopedNativeHost,
+    StandardStream, Timestamp,
 };
 
 /// The system access that a [`PolicyHost`] permits.
@@ -130,15 +141,30 @@ impl CapabilityPolicy {
 /// leave a root. A read or a write uses the canonical path of the check,
 /// and a read accepts only a regular file, so that a FIFO or a device
 /// cannot stop a read. After a read, the host checks the canonical path
-/// again and refuses the bytes when it changed. The host cannot prevent
-/// each race in which another process changes a link during the access.
+/// again and refuses the bytes when it changed.
+///
+/// Another process can put a link or a different folder in the place of a
+/// folder during an access. With [`NativeHost`], [`ConfiguredNativeHost`],
+/// [`GuardedNativeHost`] or [`ScopedNativeHost`] as the inner host on Unix,
+/// [`PolicyHost::new`] records the device and the inode number of the folder
+/// of each root and each permitted file. Each access opens that folder again,
+/// checks the numbers, opens each folder below it without a link, and then
+/// uses the open folder and not a path. So no access reads, lists or changes
+/// an entry outside the roots. A method that acts on a link itself, such as
+/// [`Host::remove_file`], needs the link and its target in a root.
+/// [`Host::entry_access`] is the exception. The host reads the access control
+/// list by path, and compares the owner, the group, the kind and the mode with
+/// the entry of the open folder.
+///
+/// On Windows, a read refuses a link that takes the place of the file. The
+/// host cannot prevent this race for another access on Windows, on other
+/// systems, or for a different inner host.
 #[derive(Debug)]
 pub struct PolicyHost<H> {
     inner: H,
     policy: CapabilityPolicy,
-    read_roots: Vec<PathBuf>,
-    read_files: Vec<PathBuf>,
-    write_roots: Vec<PathBuf>,
+    read_rules: Vec<Rule>,
+    write_rules: Vec<Rule>,
 }
 
 /// The kind of access that a path check is for.
@@ -166,16 +192,45 @@ impl<H: Host> PolicyHost<H> {
                 .filter_map(|path| resolve(inner, path))
                 .collect::<Vec<_>>()
         };
-        let read_roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
-        let read_files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
+        let roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
+        let files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
         let write_roots = resolve_all(inner.as_dyn(), &mut policy.write_roots.iter());
+        let rules = |paths: Vec<PathBuf>, is_root| {
+            let rule = move |path| Rule::new(path, is_root, uses_real_files::<H>());
+            paths.into_iter().map(rule)
+        };
         PolicyHost {
+            read_rules: rules(roots, true).chain(rules(files, false)).collect(),
+            write_rules: rules(write_roots, true).collect(),
             inner,
             policy,
-            read_roots,
-            read_files,
-            write_roots,
         }
+    }
+
+    /// Permits reads in `root` and below it. Adds no permission when the root
+    /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
+    #[must_use]
+    pub fn allow_pinned_read_root(mut self, root: &PinnedRoot) -> Self {
+        if let Some(rule) = root.rule() {
+            self.policy
+                .read_roots
+                .push(rule.path.to_string_lossy().into_owned());
+            self.read_rules.push(rule);
+        }
+        self
+    }
+
+    /// Permits writes in `root` and below it. Adds no permission when the root
+    /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
+    #[must_use]
+    pub fn allow_pinned_write_root(mut self, root: &PinnedRoot) -> Self {
+        if let Some(rule) = root.rule() {
+            self.policy
+                .write_roots
+                .push(rule.path.to_string_lossy().into_owned());
+            self.write_rules.push(rule);
+        }
+        self
     }
 
     /// Returns the policy.
@@ -196,11 +251,12 @@ impl<H: Host> PolicyHost<H> {
     /// Returns the canonical form of `path` as text when the policy
     /// permits the access.
     fn permitted(&mut self, path: &str, access: Access) -> io::Result<String> {
-        let (roots, files): (&[PathBuf], &[PathBuf]) = match access {
-            Access::Read => (&self.read_roots, &self.read_files),
-            Access::Write => (&self.write_roots, &[]),
+        let rules = match access {
+            Access::Read => &self.read_rules,
+            Access::Write => &self.write_rules,
         };
-        permitted_dyn(self.inner.as_dyn(), roots, files, path, access)
+        let permits = |path: &Path| rules.iter().any(|rule| rule.permits(path));
+        permitted_dyn(self.inner.as_dyn(), &permits, path, access)
     }
 
     fn check(&mut self, path: &str, access: Access) -> io::Result<()> {
@@ -213,26 +269,49 @@ impl<H: Host> PolicyHost<H> {
         ensure_regular_dyn(self.inner.as_dyn(), canonical)
     }
 
-    /// Reads a permitted regular file through its canonical path. The
-    /// canonical path must be the same after the read.
     fn read_checked<T>(
         &mut self,
         path: &str,
+        read_file: impl FnOnce(File) -> io::Result<T>,
         read: impl FnOnce(&mut H, &str) -> io::Result<T>,
     ) -> io::Result<T> {
         let canonical = self.permitted(path, Access::Read)?;
-        self.ensure_regular(&canonical)?;
-        let bytes = read(&mut self.inner, &canonical)?;
+        let bytes = if uses_real_files::<H>() {
+            read_file(self.open_real_file(&canonical)?)?
+        } else {
+            self.ensure_regular(&canonical)?;
+            read(&mut self.inner, &canonical)?
+        };
         match self.permitted(path, Access::Read) {
             Ok(again) if again == canonical => Ok(bytes),
-            _ => Err(denied(path, "read of a changed path")),
+            _ => Err(changed(path)),
         }
+    }
+
+    #[cfg(unix)]
+    fn real_files(&mut self) -> real_files::RealFiles<'_> {
+        real_files::RealFiles {
+            inner: self.inner.as_dyn(),
+            read_rules: &self.read_rules,
+            write_rules: &self.write_rules,
+        }
+    }
+
+    #[cfg(unix)]
+    fn open_real_file(&mut self, canonical: &str) -> io::Result<File> {
+        self.real_files().open_regular_file(canonical)
+    }
+
+    #[cfg(not(unix))]
+    fn open_real_file(&mut self, canonical: &str) -> io::Result<File> {
+        self.ensure_regular(canonical)?;
+        super::open_regular_nofollow(Path::new(canonical))
     }
 
     /// Checks a write that removes or moves `path`. The path must be below
     /// a write root, so a write root cannot remove or rename itself.
     fn check_below_write_root(&mut self, path: &str) -> io::Result<()> {
-        check_below_write_root_dyn(self.inner.as_dyn(), &self.write_roots, path)
+        check_below_write_root_dyn(self.inner.as_dyn(), &self.write_rules, path)
     }
 
     fn check_process(&self, program: &str) -> io::Result<()> {
@@ -252,18 +331,42 @@ impl<H: Host> PolicyHost<H> {
     }
 }
 
+fn uses_real_files<H>() -> bool {
+    use std::any::type_name;
+    [
+        type_name::<NativeHost>(),
+        type_name::<ConfiguredNativeHost>(),
+        type_name::<GuardedNativeHost>(),
+        type_name::<ScopedNativeHost>(),
+    ]
+    .contains(&type_name::<H>())
+}
+
+#[cfg(any(unix, windows))]
+fn open_file_source(file: File, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+    let source = super::FileByteSource::from_file(file)?;
+    if source.len() > max_bytes {
+        return Err(super::files::too_large(max_bytes));
+    }
+    Ok(Box::new(source))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_file_source(file: File, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    let bytes = read_open_file(file, Some(limit))?;
+    Ok(Box::new(crate::byte_source::SliceSource(bytes)))
+}
+
 #[inline(never)]
 fn permitted_dyn(
     inner: &mut dyn Host,
-    roots: &[PathBuf],
-    files: &[PathBuf],
+    permits: &dyn Fn(&Path) -> bool,
     path: &str,
     access: Access,
 ) -> io::Result<String> {
     resolve(inner, path)
-        .filter(|resolved| {
-            files.contains(resolved) || roots.iter().any(|root| resolved.starts_with(root))
-        })
+        .filter(|resolved| permits(resolved))
         .and_then(|resolved| resolved.to_str().map(str::to_owned))
         .ok_or_else(|| denied(path, access.name()))
 }
@@ -276,15 +379,9 @@ fn ensure_regular_dyn(inner: &mut dyn Host, canonical: &str) -> io::Result<()> {
         Err(error) => Err(error),
     };
     match kind {
-        Ok(PathKind::Missing) => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            weavon_ast::join_text!(canonical, ": does not exist"),
-        )),
+        Ok(PathKind::Missing) => Err(not_found(canonical)),
         Ok(PathKind::Directory) => Err(io::Error::from(io::ErrorKind::IsADirectory)),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(canonical, ": not a regular file"),
-        )),
+        Ok(_) => Err(not_a_regular_file(canonical)),
         Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(()),
         Err(error) => Err(error),
     }
@@ -293,13 +390,13 @@ fn ensure_regular_dyn(inner: &mut dyn Host, canonical: &str) -> io::Result<()> {
 #[inline(never)]
 fn check_below_write_root_dyn(
     inner: &mut dyn Host,
-    write_roots: &[PathBuf],
+    write_rules: &[Rule],
     path: &str,
 ) -> io::Result<()> {
     let below = resolve(inner, path).is_some_and(|resolved| {
-        write_roots
+        write_rules
             .iter()
-            .any(|root| resolved != *root && resolved.starts_with(root))
+            .any(|rule| resolved != rule.path && rule.permits(&resolved))
     });
     if below {
         Ok(())
@@ -369,6 +466,17 @@ fn ensure_writable_regular_dyn(inner: &mut dyn Host, path: &str) -> io::Result<(
         }
         Err(error) => Err(error),
     }
+}
+
+fn not_a_regular_file(path: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        weavon_ast::join_text!(path, ": not a regular file"),
+    )
+}
+
+fn changed(path: &str) -> io::Error {
+    denied(path, "access to a changed path")
 }
 
 fn denied(subject: &str, what: &str) -> io::Error {
@@ -501,49 +609,62 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
+macro_rules! return_from_real_files {
+    ($host:ident.$method:ident($($argument:expr),*)) => {
+        #[cfg(unix)]
+        if uses_real_files::<H>() {
+            return $host.real_files().$method($($argument),*);
+        }
+    };
+}
+
 impl<H: Host> Host for PolicyHost<H> {
     fn is_sandboxed(&self) -> bool {
         self.policy.sandboxed
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, None)
-        })
+        self.read_regular_file(path, None)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, Some(max_bytes))
-        })
+        self.read_regular_file(path, Some(max_bytes))
     }
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_regular_file(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| read_open_file(file, max_bytes),
+            |inner, canonical| inner.read_regular_file(canonical, max_bytes),
+        )
     }
 
     fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.open_regular_file(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| open_file_source(file, max_bytes),
+            |inner, canonical| inner.open_regular_file(canonical, max_bytes),
+        )
     }
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(path, |inner, canonical| {
-            inner.read_font(canonical, max_bytes)
-        })
+        self.read_checked(
+            path,
+            |file| read_open_file(file, Some(max_bytes)),
+            |inner, canonical| inner.read_font(canonical, max_bytes),
+        )
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
+        return_from_real_files!(self.file_exists(path));
         self.permitted(path, Access::Read)
             .is_ok_and(|canonical| self.inner.file_exists(&canonical))
     }
 
-    /// Writes through the canonical path of the check. The parent of the
-    /// path is in a write root, and a symbolic link at the path is refused.
+    /// Refuses a symbolic link to a path outside the write roots, and a path
+    /// that is not a regular file.
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
+        return_from_real_files!(self.write_file(path, contents));
         let canonical = self.permitted(path, Access::Write)?;
         self.ensure_writable_regular(&canonical)?;
         self.inner.write_file(&canonical, contents)
@@ -555,6 +676,7 @@ impl<H: Host> Host for PolicyHost<H> {
         rel_path: &str,
         contents: &[u8],
     ) -> io::Result<()> {
+        return_from_real_files!(self.write_media_file(root_dir, rel_path, contents));
         super::files::validate_relative_media_path(rel_path)?;
         let full = Path::new(root_dir).join(rel_path);
         let full = full.to_str().unwrap_or(root_dir);
@@ -622,32 +744,38 @@ impl<H: Host> Host for PolicyHost<H> {
     }
 
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
+        return_from_real_files!(self.list_directory(path));
         self.check(path, Access::Read)?;
         self.inner.list_directory(path)
     }
 
     fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
+        return_from_real_files!(self.create_directory(path, parents));
         self.check(path, Access::Write)?;
         self.inner.create_directory(path, parents)
     }
 
     fn remove_file(&mut self, path: &str) -> io::Result<()> {
+        return_from_real_files!(self.remove_file(path));
         self.check(path, Access::Write)?;
         self.inner.remove_file(path)
     }
 
     fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
+        return_from_real_files!(self.remove_directory(path, recursive));
         self.check_below_write_root(path)?;
         self.inner.remove_directory(path, recursive)
     }
 
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        return_from_real_files!(self.rename(from, to));
         self.check_below_write_root(from)?;
         self.check(to, Access::Write)?;
         self.inner.rename(from, to)
     }
 
     fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
+        return_from_real_files!(self.copy_file(from, to));
         let from = self.permitted(from, Access::Read)?;
         self.ensure_regular(&from)?;
         let canonical_to = self.permitted(to, Access::Write)?;
@@ -659,31 +787,37 @@ impl<H: Host> Host for PolicyHost<H> {
     }
 
     fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
+        return_from_real_files!(self.path_kind(path, follow_links));
         self.check(path, Access::Read)?;
         self.inner.path_kind(path, follow_links)
     }
 
     fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
+        return_from_real_files!(self.is_regular_file(path));
         self.check(path, Access::Read)?;
         self.inner.is_regular_file(path)
     }
 
     fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
+        return_from_real_files!(self.path_times(path));
         self.check(path, Access::Read)?;
         self.inner.path_times(path)
     }
 
     fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
+        return_from_real_files!(self.canonical_path(path));
         self.check(path, Access::Read)?;
         self.inner.canonical_path(path)
     }
 
     fn read_link(&mut self, path: &str) -> io::Result<Text> {
+        return_from_real_files!(self.read_link(path));
         self.check(path, Access::Read)?;
         self.inner.read_link(path)
     }
 
     fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
+        return_from_real_files!(self.entry_access(paths));
         for path in paths {
             self.check(path, Access::Read)?;
         }
@@ -757,6 +891,7 @@ impl<H: Host> Host for PolicyHost<H> {
                 weavon_ast::join_text!(template, ": the template is not a plain file name"),
             ));
         }
+        return_from_real_files!(self.create_temporary_directory(parent, template));
         let probe = Path::new(parent).join(template);
         self.check(probe.to_str().unwrap_or(parent), Access::Write)?;
         self.inner.create_temporary_directory(parent, template)
@@ -770,10 +905,10 @@ impl<H: Host> Host for PolicyHost<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{NativeHost, PureHost};
+    use crate::context::PureHost;
 
     /// A new empty directory for one test, in canonical form.
-    fn scratch(name: &str) -> PathBuf {
+    pub(super) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "weavon-policy-{name}-{}-{:?}",
             std::process::id(),
@@ -784,7 +919,7 @@ mod tests {
         std::fs::canonicalize(dir).unwrap()
     }
 
-    fn text(path: &Path) -> String {
+    pub(super) fn text(path: &Path) -> String {
         path.to_str().unwrap().to_owned()
     }
 
@@ -945,6 +1080,281 @@ mod tests {
         assert!(host.write_file(&text(&root.join("loop")), b"x").is_err());
         assert!(!dir.join("outside/new.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    const RACE_BYTES: usize = 1 << 20;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[derive(Debug, Default)]
+    struct Reads {
+        inside: usize,
+        outside: usize,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn during_swaps(swap: impl Fn() + Sync, work: impl FnOnce()) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let is_done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let pause = |nanos| {
+                    let start = std::time::Instant::now();
+                    while start.elapsed().as_nanos() < nanos {
+                        std::hint::spin_loop();
+                    }
+                };
+                let mut turn = 0;
+                while !is_done.load(Ordering::Relaxed) {
+                    turn += 1;
+                    swap();
+                    pause(turn * 7_919 % 20_000);
+                    swap();
+                    pause(turn * 15_013 % 50_000);
+                }
+            });
+            let _done = Done(&is_done);
+            work();
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn read_during_swaps<H: Host>(
+        host: &mut PolicyHost<H>,
+        path: &Path,
+        swap: impl Fn() + Sync,
+    ) -> Reads {
+        let path = text(path);
+        let mut reads = Reads::default();
+        during_swaps(swap, || {
+            for round in 0..2500 {
+                let bytes = match round % 4 {
+                    0 => host.read_file(&path),
+                    1 => host.read_file_limited(&path, RACE_BYTES),
+                    2 => host.read_font(&path, RACE_BYTES),
+                    _ => host
+                        .open_regular_file(&path, RACE_BYTES as u64)
+                        .and_then(|source| {
+                            let mut bytes = vec![0; usize::try_from(source.len()).unwrap()];
+                            source.read_exact_at(0, &mut bytes)?;
+                            Ok(bytes)
+                        }),
+                };
+                if let Ok(bytes) = bytes {
+                    assert_eq!(bytes.len(), RACE_BYTES);
+                    match bytes[0] {
+                        b'i' => reads.inside += 1,
+                        _ => reads.outside += 1,
+                    }
+                }
+            }
+        });
+        reads
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_read_during_a_link_swap_gives_no_file_outside_the_root() {
+        let dir = scratch("race");
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("outside/a.md"), "o".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(root.join("sub/a.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(root.join("race.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::os::unix::fs::symlink("../outside/a.md", root.join("file-link")).unwrap();
+        std::os::unix::fs::symlink("../outside", root.join("folder-link")).unwrap();
+        let file = root.join("race.md");
+        let swap_file = || exchange(&file, &root.join("file-link"));
+        let folder = root.join("sub");
+        let swap_folder = || exchange(&folder, &root.join("folder-link"));
+        let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let mut native = PolicyHost::new(NativeHost, policy());
+        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let in_folder = folder.join("a.md");
+        let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&in_folder));
+        let mut one_file = PolicyHost::new(NativeHost, one_file);
+        let results = [
+            read_during_swaps(&mut native, &file, swap_file),
+            read_during_swaps(&mut native, &in_folder, swap_folder),
+            read_during_swaps(&mut scoped, &file, swap_file),
+            read_during_swaps(&mut scoped, &in_folder, swap_folder),
+            read_during_swaps(&mut one_file, &in_folder, swap_folder),
+        ];
+        println!("2500 reads each: {results:?}");
+        assert!(results.iter().all(|reads| reads.inside > 0), "{results:?}");
+        assert!(
+            results.iter().all(|reads| reads.outside == 0),
+            "{results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn exchange(one: &Path, other: &Path) {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn ancestor_of_root_swap_gives_no_file_outside_the_root() {
+        let dir = scratch("ancestor-race");
+        let above = dir.join("above");
+        let root = above.join("parent/root");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(outside.join("parent/root/sub")).unwrap();
+        std::fs::write(root.join("sub/a.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(outside.join("parent/root/sub/a.md"), "o".repeat(RACE_BYTES)).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink("outside", &link).unwrap();
+        let swap_link = || exchange(&above, &link);
+        let swap_folder = || exchange(&above, &outside);
+        let file = root.join("sub/a.md");
+        let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let mut native = PolicyHost::new(NativeHost, policy());
+        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&file));
+        let mut one_file = PolicyHost::new(NativeHost, one_file);
+        let results = [
+            read_during_swaps(&mut native, &file, swap_link),
+            read_during_swaps(&mut native, &file, swap_folder),
+            read_during_swaps(&mut scoped, &file, swap_link),
+            read_during_swaps(&mut scoped, &file, swap_folder),
+            read_during_swaps(&mut one_file, &file, swap_link),
+            read_during_swaps(&mut one_file, &file, swap_folder),
+        ];
+        println!("2500 reads each: {results:?}");
+        assert!(results.iter().all(|reads| reads.inside > 0), "{results:?}");
+        assert!(
+            results.iter().all(|reads| reads.outside == 0),
+            "{results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_read_refuses_a_folder_that_took_the_place_of_a_permitted_folder() {
+        let dir = scratch("replaced");
+        for (folder, bytes) in [("above", "inside"), ("other", "outside")] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), bytes).unwrap();
+        }
+        let root = dir.join("above/root");
+        let file = text(&root.join("a.md"));
+        let policies = [
+            CapabilityPolicy::deny_all().allow_read_root(text(&root)),
+            CapabilityPolicy::deny_all().allow_read_file(file.as_str()),
+        ];
+        for policy in policies {
+            let mut host = PolicyHost::new(NativeHost, policy);
+            for (one, other) in [("above", "other"), ("above/root", "other/root")] {
+                let swap = || exchange(&dir.join(one), &dir.join(other));
+                assert_eq!(host.read_file(&file).unwrap(), b"inside");
+                swap();
+                let read = host.read_file(&file);
+                swap();
+                assert_eq!(
+                    read.map_err(|error| error.kind()),
+                    Err(io::ErrorKind::PermissionDenied)
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_new_host_gives_no_access_to_a_folder_that_replaced_a_pinned_root() {
+        let dir = scratch("pinned");
+        for folder in ["above", "other"] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), folder).unwrap();
+        }
+        let link = dir.join("link");
+        std::os::unix::fs::symlink("other", &link).unwrap();
+        let above = dir.join("above");
+        let root = above.join("root");
+        let pinned = PinnedRoot::new(&root).unwrap();
+        let sent = PinnedRoot::from_parts(pinned.path().to_path_buf(), pinned.identity());
+        let host = |root: &PinnedRoot| {
+            PolicyHost::new(NativeHost, CapabilityPolicy::deny_all())
+                .allow_pinned_read_root(root)
+                .allow_pinned_write_root(root)
+        };
+        let file = text(&root.join("a.md"));
+        let new_file = text(&root.join("new.md"));
+        for root in [&pinned, &sent] {
+            for other in [&link, &dir.join("other")] {
+                exchange(&above, other);
+                let mut replaced = host(root);
+                let list = replaced.list_directory(&text(pinned.path()));
+                let results = [
+                    replaced.read_file(&file).map(drop),
+                    replaced.write_file(&new_file, b"n"),
+                    list.map(drop),
+                ];
+                exchange(&above, other);
+                for result in results {
+                    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+                }
+                assert_eq!(host(root).read_file(&file).unwrap(), b"above");
+            }
+        }
+        assert!(!dir.join("other/root/new.md").exists());
+        host(&pinned).write_file(&new_file, b"n").unwrap();
+        assert_eq!(std::fs::read(&new_file).unwrap(), b"n");
+        assert_eq!(
+            PinnedRoot::new(Path::new(&file)).unwrap_err().kind(),
+            io::ErrorKind::NotADirectory
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_root_can_be_a_file_or_a_folder_that_a_program_makes_later() {
+        let dir = scratch("later");
+        let file = dir.join("a.md");
+        std::fs::write(&file, "a").unwrap();
+        let policy = CapabilityPolicy::deny_all()
+            .allow_read_root(text(&file))
+            .allow_read_root(text(&dir.join("new/root")))
+            .allow_read_file(text(&dir.join("one/b.md")));
+        let mut host = PolicyHost::new(NativeHost, policy);
+        assert_eq!(host.read_file(&text(&file)).unwrap(), b"a");
+        for (folder, name) in [("new/root/sub", "c.md"), ("one", "b.md")] {
+            let folder = dir.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), name).unwrap();
+            let read = host.read_file(&text(&folder.join(name)));
+            assert_eq!(read.unwrap(), name.as_bytes());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_read_passes_a_folder_that_only_permits_a_search() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("search");
+        let folder = root.join("sub");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.md"), "a").unwrap();
+        let mode = |mode| std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode));
+        mode(0o111).unwrap();
+        let policy = CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let read = PolicyHost::new(NativeHost, policy).read_file(&text(&folder.join("a.md")));
+        mode(0o755).unwrap();
+        assert_eq!(read.unwrap(), b"a");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1175,6 +1585,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod swap_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod native_parity_tests;
 
 #[cfg(test)]
 #[path = "policy_windows_tests.rs"]

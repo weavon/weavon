@@ -3,6 +3,7 @@ mod decode;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::analyze::Analyzer;
 use crate::builder::{AnalyzedDoc, FieldTf, IndexBuilder, StoredBlock, StoredEntity, UpdateStats};
@@ -210,7 +211,7 @@ impl CorpusIndex {
         query: &Query<'_>,
         interrupt: &Interrupt,
     ) -> Result<Vec<SearchHit<'_>>, IndexError> {
-        search(self, query, interrupt)
+        Ok(search(self, query, interrupt)?)
     }
 
     /// Finds the entities of `kind` whose key equals, or starts with, the
@@ -289,7 +290,7 @@ impl CorpusIndex {
         Postings {
             reader: ByteReader::new(bytes, "postings"),
             left: term.df,
-            doc: None,
+            doc: 0,
         }
     }
 
@@ -324,9 +325,9 @@ impl CorpusIndex {
             })
             .collect();
         for term in &tables.terms {
-            let text: Box<str> = term.text.get(&tables.term_text).into();
+            let text: Arc<str> = term.text.get(&tables.term_text).into();
             for (doc, tf) in self.postings(term) {
-                docs[doc as usize].terms.push((text.clone(), tf));
+                docs[doc as usize].terms.push((Arc::clone(&text), tf));
             }
         }
         for row in &tables.entities {
@@ -365,7 +366,7 @@ impl std::fmt::Debug for CorpusIndex {
 pub(crate) struct Postings<'a> {
     reader: ByteReader<'a>,
     left: u32,
-    doc: Option<u32>,
+    doc: u32,
 }
 
 impl Iterator for Postings<'_> {
@@ -376,9 +377,7 @@ impl Iterator for Postings<'_> {
             return None;
         }
         self.left -= 1;
-        let delta = self.reader.varint_u32().ok()?;
-        let doc = self.doc.map_or(delta, |previous| previous + delta);
-        self.doc = Some(doc);
+        self.doc += self.reader.varint_u32().ok()?;
         let mask = self.reader.u8().ok()?;
         let mut tf = FieldTf::default();
         for kind in BlockKind::ALL {
@@ -386,7 +385,7 @@ impl Iterator for Postings<'_> {
                 tf[kind] = self.reader.varint_u32().ok()?;
             }
         }
-        Some((doc, tf))
+        Some((self.doc, tf))
     }
 }
 

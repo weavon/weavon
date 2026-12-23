@@ -103,6 +103,267 @@ int weavon_c_slot_wrap(lua_State *L) {
   return 1;
 }
 
+static int weavon_raise(lua_State *L) {
+  return lua_error(L);
+}
+
+/* `mlua` keeps the user values of a userdata in a table in slot 1, and the
+ * caching table is the first of them (see `cache_of`). */
+static int weavon_push_cache(lua_State *L, int object) {
+  int top = lua_gettop(L);
+  if (lua_type(L, object) == LUA_TUSERDATA && lua_getiuservalue(L, object, 1) == LUA_TTABLE &&
+      lua_rawgeti(L, -1, 1) == LUA_TTABLE) {
+    lua_remove(L, -2);
+    return 1;
+  }
+  lua_settop(L, top);
+  return 0;
+}
+
+static void weavon_ensure_cache(lua_State *L) {
+  if (!weavon_push_cache(L, 1)) {
+    luaL_checktype(L, 1, LUA_TUSERDATA);
+    lua_createtable(L, 0, 1);
+    if (lua_getiuservalue(L, 1, 1) != LUA_TTABLE) {
+      lua_pop(L, 1);
+      lua_createtable(L, 1, 0);
+      lua_pushvalue(L, -1);
+      lua_setiuservalue(L, 1, 1);
+    }
+    lua_pushvalue(L, -2);
+    lua_rawseti(L, -2, 1);
+    lua_pop(L, 1);
+  }
+}
+
+static void weavon_follow_path(lua_State *L, int path, lua_Integer count) {
+  lua_Integer i;
+  for (i = 1; i <= count && !lua_isnil(L, -1); i++) {
+    lua_rawgeti(L, path, i);
+    lua_gettable(L, -2);
+    lua_remove(L, -2);
+  }
+}
+
+static int weavon_object_index(lua_State *L) {
+  enum { GETTERS = 1, ALIASES, METHODS, CONVERT };
+  int changed = 0;
+  lua_settop(L, 2);
+  if (weavon_push_cache(L, 1)) {
+    lua_pushvalue(L, 2);
+    if (lua_rawget(L, 3) != LUA_TNIL) {
+      return 1;
+    }
+    changed = lua_next(L, 3) != 0;
+    lua_settop(L, 2);
+  }
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(GETTERS)) != LUA_TNIL) {
+    lua_settop(L, 2);
+    lua_pushvalue(L, lua_upvalueindex(CONVERT));
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    lua_pushboolean(L, changed);
+    lua_call(L, 3, 1);
+    if (!lua_isnil(L, 3)) {
+      weavon_ensure_cache(L);
+      lua_pushvalue(L, 2);
+      lua_pushvalue(L, 3);
+      lua_rawset(L, 4);
+      lua_settop(L, 3);
+    }
+    return 1;
+  }
+  lua_settop(L, 2);
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(ALIASES)) == LUA_TTABLE) {
+    lua_pushvalue(L, 1);
+    weavon_follow_path(L, 3, luaL_len(L, 3));
+    return 1;
+  }
+  lua_pushvalue(L, 2);
+  lua_rawget(L, lua_upvalueindex(METHODS));
+  return 1;
+}
+
+static int weavon_object_newindex(lua_State *L) {
+  enum { SETTERS = 1, ALIASES, READ_ONLY };
+  lua_settop(L, 3);
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(ALIASES)) == LUA_TTABLE) {
+    lua_Integer last = luaL_len(L, 4);
+    lua_pushvalue(L, 1);
+    weavon_follow_path(L, 4, last - 1);
+    lua_rawgeti(L, 4, last);
+    lua_pushvalue(L, 3);
+    lua_settable(L, 5);
+    return 0;
+  }
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(SETTERS)) != LUA_TNIL) {
+    weavon_ensure_cache(L);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 3);
+    lua_rawset(L, -3);
+    return 0;
+  }
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(READ_ONLY)) != LUA_TNIL) {
+    /* The traceback of Pandoc shows the frame of `__newindex` for this error.
+     * A direct `lua_error` here does not show that frame. */
+    lua_pushcfunction(L, weavon_raise);
+    lua_pushfstring(L, "'%s' is a read-only property.", lua_tostring(L, 2));
+    lua_call(L, 1, 0);
+  }
+  lua_pushliteral(L, "Cannot set unknown property.");
+  return lua_error(L);
+}
+
+int weavon_make_object_access(lua_State *L) {
+  int i;
+  for (i = 1; i <= 5; i++) {
+    luaL_checktype(L, i, i <= 4 ? LUA_TTABLE : LUA_TFUNCTION);
+  }
+  lua_settop(L, 6);
+  luaL_checktype(L, 6, LUA_TTABLE);
+  lua_pushvalue(L, 1);
+  lua_pushvalue(L, 3);
+  lua_pushvalue(L, 4);
+  lua_pushvalue(L, 5);
+  lua_pushcclosure(L, weavon_object_index, 4);
+  lua_pushvalue(L, 2);
+  lua_pushvalue(L, 3);
+  lua_pushvalue(L, 6);
+  lua_pushcclosure(L, weavon_object_newindex, 3);
+  return 2;
+}
+
+static int weavon_push_fields(lua_State *L) {
+  if (lua_type(L, -1) == LUA_TTABLE) {
+    lua_pushvalue(L, -1);
+    return 1;
+  }
+  if (weavon_push_cache(L, lua_gettop(L))) {
+    lua_pushnil(L);
+    if (lua_next(L, -2) != 0) {
+      lua_pop(L, 2);
+      return 1;
+    }
+    lua_pop(L, 1);
+  }
+  return 0;
+}
+
+static int weavon_has_converter(lua_State *L) {
+  int upvalue, found = 0;
+  if (lua_getmetatable(L, -1)) {
+    for (upvalue = 1; upvalue <= 2 && !found; upvalue++) {
+      lua_pushvalue(L, lua_upvalueindex(upvalue));
+      found = lua_rawget(L, -2) != LUA_TNIL;
+      lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+  }
+  return found;
+}
+
+#define WEAVON_SHALLOW_DEPTH 8
+
+/* Finds the objects with changed properties inside the caching table at index
+ * 1. Upvalues: the names of the two converter metamethods. Returns
+ * - nil when there is none, or when a table has a converter;
+ * - false when each one occurs one time and at most `WEAVON_SHALLOW_DEPTH` deep;
+ * - true when they are nested deeper than the number at index 2;
+ * - a list of them with the innermost first in each other case.
+ * The search keeps its path on the Lua stack, as the value, its fields and the
+ * current key of each level, so it uses no C stack for each level. */
+static int weavon_changed_objects(lua_State *L) {
+  enum { SEEN = 3, FOUND = 4, BASE = 5 };
+  lua_Integer limit = luaL_checkinteger(L, 2), depth = 0, count = 0;
+  int shallow = 1, listed = 0;
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 4);
+search:
+  lua_pushvalue(L, 1);
+  lua_pushnil(L);
+  for (;;) {
+    WEAVON_POLL(L);
+    if (lua_next(L, -2) != 0) {
+      if (!weavon_push_fields(L)) {
+        lua_pop(L, 1);
+        continue;
+      }
+      if (lua_isnil(L, SEEN)) {
+        lua_createtable(L, 0, 4);
+        lua_replace(L, SEEN);
+      }
+      lua_pushvalue(L, -2);
+      if (lua_rawget(L, SEEN) != LUA_TNIL) {
+        shallow = 0;
+        lua_pop(L, 3);
+        continue;
+      }
+      lua_pushvalue(L, -3);
+      lua_pushboolean(L, 1);
+      lua_rawset(L, SEEN);
+      lua_pop(L, 1);
+      if (lua_type(L, -2) == LUA_TUSERDATA) {
+        if (depth >= limit) {
+          lua_pushboolean(L, 1);
+          return 1;
+        }
+        depth++;
+        if (depth > WEAVON_SHALLOW_DEPTH) {
+          shallow = 0;
+        }
+      } else if (weavon_has_converter(L)) {
+        return 0;
+      }
+      luaL_checkstack(L, 8, "the values are nested too deep");
+      lua_pushnil(L);
+      continue;
+    }
+    if (lua_gettop(L) == BASE) {
+      break;
+    }
+    if (lua_type(L, -2) == LUA_TUSERDATA) {
+      depth--;
+      count++;
+      if (listed) {
+        lua_pushvalue(L, -2);
+        lua_rawseti(L, FOUND, count);
+      }
+    }
+    lua_pop(L, 2);
+  }
+  if (count == 0) {
+    return 0;
+  }
+  if (listed) {
+    lua_pushvalue(L, FOUND);
+    return 1;
+  }
+  if (shallow) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_settop(L, 3);
+  lua_createtable(L, (int)(count < 1024 ? count : 1024), 0);
+  lua_pushnil(L);
+  lua_replace(L, SEEN);
+  listed = 1;
+  count = 0;
+  goto search;
+}
+
+int weavon_make_changed_objects(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TSTRING);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  lua_settop(L, 2);
+  lua_pushcclosure(L, weavon_changed_objects, 2);
+  return 1;
+}
+
 /* Message handler closure (`weavon_msgh`) for direct host `lua_pcall` calls,
  * preserving exact Pandoc/HsLua traceback filtering without adding a bottom
  * `[C]: in ?` frame on the Lua call stack. */

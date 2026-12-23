@@ -1,77 +1,6 @@
+use super::locator::clean_suffix;
 use super::*;
-
-/// One part of a cleaned citation suffix.
-#[derive(Debug, PartialEq)]
-pub(super) enum SuffixPiece<'a> {
-    /// Text of a `Str`, with locator braces removed.
-    Text(String),
-    /// Any other inline.
-    Inline(&'a Inline),
-    /// The contents of emphasis around a locator, which loses each level
-    /// of emphasis.
-    Unwrapped(&'a [Inline]),
-}
-
-pub(super) fn is_space(piece: &SuffixPiece<'_>) -> bool {
-    matches!(
-        piece,
-        SuffixPiece::Inline(Inline::Space | Inline::SoftBreak)
-    )
-}
-
-/// Removes a leading comma and locator braces from a citation suffix. For
-/// biblatex it also removes a page label.
-fn clean_suffix<'a>(
-    suffix: &'a [Inline],
-    biblatex: bool,
-    lang: Option<&str>,
-) -> Vec<SuffixPiece<'a>> {
-    let mut items: Vec<SuffixPiece<'_>> = suffix
-        .iter()
-        .map(|inline| match inline {
-            Inline::Str(text) => SuffixPiece::Text(text.replace(['{', '}'], "")),
-            other => SuffixPiece::Inline(other),
-        })
-        .collect();
-    // The pieces before `start` go away in one drain, so that a long run of
-    // spaces costs linear time.
-    let mut start = 0;
-    if let Some(Inline::Str(text)) = suffix.first()
-        && let Some(rest) = text.strip_prefix(',')
-    {
-        if rest.is_empty() {
-            start = after_spaces(&items, 1);
-        } else if let Some(first) = items.first_mut() {
-            *first = SuffixPiece::Text(rest.replace(['{', '}'], ""));
-        }
-    }
-    if biblatex {
-        if let Some(label) = weavon_citeproc::biblatex_page_label(suffix, lang) {
-            start = label.inline_index;
-            if let Some(Inline::Str(text)) = suffix.get(start) {
-                *items.at_mut(start) =
-                    SuffixPiece::Text(text.at(label.byte_offset..).replace(['{', '}'], ""));
-            }
-        }
-        // Biblatex sets the leading locators itself, so their emphasis goes.
-        for piece in items.iter_mut().skip(start) {
-            match piece {
-                SuffixPiece::Text(text) if text == "," => {}
-                SuffixPiece::Inline(Inline::Emph(inner) | Inline::Strong(inner))
-                    if weavon_core::shared::stringify(inner)
-                        .chars()
-                        .any(|c| c.is_ascii_digit()) =>
-                {
-                    *piece = SuffixPiece::Unwrapped(inner);
-                }
-                other if is_space(other) => {}
-                _ => break,
-            }
-        }
-    }
-    items.drain(..start);
-    items
-}
+use crate::shared::inlines_deeper;
 
 impl LatexWriter<'_> {
     pub(super) fn write_cite(&mut self, citations: &[Citation], inlines: &[Inline]) -> Result<()> {
@@ -96,24 +25,15 @@ impl LatexWriter<'_> {
         biblatex: bool,
     ) -> Result<()> {
         let prefix_tape = self.record(|w| w.write_inlines(prefix))?;
-        let suffix_tape = self.record(|w| {
-            for piece in clean_suffix(suffix, biblatex, w.citation_lang.as_deref()) {
-                match piece {
-                    SuffixPiece::Text(text) => {
-                        let escaped = w.escape(StringContext::Text, &text);
-                        w.out.text(&escaped);
-                    }
-                    SuffixPiece::Inline(inline) => w.write_inline(inline)?,
-                    SuffixPiece::Unwrapped(inlines) => {
-                        let mut flat = Vec::new();
-                        let budget = w.max_depth.saturating_sub(w.depth);
-                        without_emphasis(inlines, &mut flat, budget)?;
-                        w.write_inline_seq(flat.into_iter())?;
-                    }
-                }
-            }
-            Ok(())
-        })?;
+        if inlines_deeper(suffix, self.max_depth.saturating_sub(self.depth)) {
+            return Err(crate::too_deep());
+        }
+        let labels = biblatex.then(|| {
+            self.locator_labels
+                .get_or_init(|| LocatorLabels::new(self.citation_lang.as_deref()))
+        });
+        let suffix = clean_suffix(suffix, labels);
+        let suffix_tape = self.record(|w| w.write_inlines(&suffix))?;
         match (prefix_tape.is_empty(), suffix_tape.is_empty()) {
             (true, true) => {
                 self.out.recycle(prefix_tape);
@@ -245,36 +165,5 @@ impl LatexWriter<'_> {
             self.write_cite_arguments(&citation.prefix, &citation.suffix, &keys, true)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn citation_suffixes_lose_a_leading_comma_and_page_labels() {
-        let text = |t: &str| SuffixPiece::Text(t.into());
-        let suffix = vec![
-            Inline::Str(",".into()),
-            Inline::Space,
-            Inline::Str("p.\u{a0}3".into()),
-        ];
-        assert_eq!(clean_suffix(&suffix, false, None), vec![text("p.\u{a0}3")]);
-        assert_eq!(clean_suffix(&suffix, true, None), vec![text("3")]);
-        let spaced = vec![Inline::Space, Inline::Str("{p.}".into())];
-        assert_eq!(
-            clean_suffix(&spaced, false, None),
-            vec![SuffixPiece::Inline(&Inline::Space), text("p.")]
-        );
-        let labelled = vec![
-            Inline::Space,
-            Inline::Str("page".into()),
-            Inline::Space,
-            Inline::Str("3".into()),
-        ];
-        assert_eq!(clean_suffix(&labelled, true, None), vec![text("3")]);
-        let comma_word = vec![Inline::Str(",x".into())];
-        assert_eq!(clean_suffix(&comma_word, false, None), vec![text("x")]);
     }
 }

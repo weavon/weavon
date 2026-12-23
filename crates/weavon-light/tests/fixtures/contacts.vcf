@@ -1,0 +1,24 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Ana Moreau
+N:Moreau;Ana;;Dr.;
+ORG:Example\, Inc.;Research
+TITLE:Lead engineer
+item1.EMAIL;TYPE=work:ana@example.org
+EMAIL;TYPE=home:ana@home.example
+TEL;VALUE=uri;TYPE="voice,work":tel:+33-1-555-0100
+TEL;TYPE=cell:+33 6 55 50 10 11
+ADR;TYPE=work:;;12 Rue Exemple;Paris;;75001;France
+URL:https://example.org/ana
+BDAY:19850412
+CATEGORIES:Design,Research
+NOTE:Prefers email.\nWorks from Paris on Mondays.
+PHOTO:data:image/png;base64,iVBORw0KGgo=
+END:VCARD
+BEGIN:VCARD
+VERSION:2.1
+N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Garc=C3=ADa;Jos=C3=A9
+TEL;HOME;VOICE:555-0123
+NOTE;ENCODING=QUOTED-PRINTABLE:The first line=0D=0Aand the =
+second line
+END:VCARD

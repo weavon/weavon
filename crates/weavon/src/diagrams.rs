@@ -1,19 +1,20 @@
 //! Diagram code blocks, the native extension `x_diagrams` (ADR 34 item 11).
 //!
 //! [`expand_diagrams`] replaces each code block with the class `mermaid`,
-//! `dot`, `graphviz` or `d2` with an SVG drawing. The renderers are pure
+//! `dot`, `graphviz`, `d2` or `pikchr` with an SVG drawing. The renderers are pure
 //! Rust: no browser, no Node.js and no Graphviz program. The supported
 //! languages are:
 //!
 //! | Class               | Diagram                                                              |
 //! |---------------------|----------------------------------------------------------------------|
-//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt` |
+//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt`, `pie`, `mindmap`, `gitGraph`, `timeline`, `quadrantChart`, `xychart`, `sankey`, and the C4 diagrams |
 //! | `dot`, `graphviz`   | `graph` and `digraph`                                                |
 //! | `d2`                | nodes, connections, labels and containers                            |
+//! | `pikchr`            | all objects and attributes, positions, blocks, variables and macros  |
 //!
-//! Another diagram type (for example a Mermaid `mindmap` chart, or the class
-//! `pikchr`) and text that the parser cannot read give the warning
-//! `W_DIAGRAM_UNSUPPORTED`. The code block then stays as it is.
+//! Another diagram type (for example a Mermaid `journey` chart) and text
+//! that the parser cannot read give the warning `W_DIAGRAM_UNSUPPORTED`. The
+//! code block then stays as it is.
 //!
 //! The same input gives the same bytes on each run: no random value goes
 //! into the output. A cache keys each drawing by the SHA-256 of the
@@ -25,6 +26,8 @@ use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
 mod budget;
+mod c4;
+mod chart;
 mod class;
 mod config;
 mod d2;
@@ -32,8 +35,14 @@ mod dot;
 mod er;
 mod error;
 mod gantt;
+mod git_graph;
 mod graph;
 mod mermaid;
+mod mindmap;
+mod pie;
+mod pikchr;
+mod quadrant;
+mod sankey;
 mod sequence;
 mod source;
 mod state;
@@ -44,6 +53,8 @@ mod tests;
 #[cfg(test)]
 mod tests_group;
 mod theme;
+mod timeline;
+mod xychart;
 
 use std::collections::HashMap;
 
@@ -56,7 +67,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Re
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-34";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-35";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -154,7 +165,8 @@ pub struct DiagramStats {
 
 /// Renders the source of one diagram to SVG text.
 ///
-/// `kind` is the code block class: `mermaid`, `dot`, `graphviz` or `d2`.
+/// `kind` is the code block class: `mermaid`, `dot`, `graphviz`, `d2` or
+/// `pikchr`.
 /// The function is pure: the same arguments give the same bytes.
 ///
 /// # Errors
@@ -206,6 +218,7 @@ fn render_diagram_svg_until(
             .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
         "d2" => d2::parse_d2(source, limits, budget)
             .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+        "pikchr" => pikchr::render_pikchr(source, limits, ids, &theme, budget),
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
         ),
@@ -222,7 +235,7 @@ fn render_diagram_svg_until(
     }
 }
 
-/// Renders a Mermaid diagram: flowchart, sequence, ER, class, state, or Gantt.
+/// Renders a Mermaid diagram. The first word of the source names its type.
 fn render_mermaid(
     source: &str,
     limits: graph::Limits,
@@ -230,16 +243,24 @@ fn render_mermaid(
     default_theme: &theme::Theme,
     budget: &Budget,
 ) -> crate::StrResult<String> {
-    let source = source::MermaidSource::parse(source)?;
+    let text = source;
+    let source = source::MermaidSource::parse(text)?;
     // The `theme` setting of the source wins over the theme of the language.
     let theme = source
         .config
         .text("theme")
         .and_then(theme::Theme::mermaid)
         .unwrap_or(*default_theme);
+    let chart = chart::Chart {
+        source: &source,
+        limits,
+        ids,
+        theme,
+        budget,
+    };
     let keyword = source
         .header
-        .split(|c: char| c.is_whitespace() || c == ';')
+        .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()
         .unwrap_or_default();
     weavon_ast::match_name! { keyword,
@@ -264,6 +285,16 @@ fn render_mermaid(
             state::render_state(&source.body, limits, ids, &theme, budget)
         },
         "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
+            c4::render_c4(&chart)
+        },
+        "gitGraph" => git_graph::render_git_graph(&chart),
+        "mindmap" => mindmap::render_mindmap(&chart, text),
+        "sankey" | "sankey-beta" => sankey::render_sankey(&chart),
+        "pie" => pie::render_pie(&chart),
+        "quadrantChart" => quadrant::render_quadrant(&chart),
+        "timeline" => timeline::render_timeline(&chart),
+        "xychart" | "xychart-beta" => xychart::render_xychart(&chart),
         _ => {
             Err(
                 weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")
@@ -410,7 +441,7 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str = "svg defs marker path rect circle ellipse polygon line text tspan";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which

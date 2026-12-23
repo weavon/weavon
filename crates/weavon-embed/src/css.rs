@@ -1,6 +1,7 @@
+use crate::Result;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::Text;
 use weavon_core::shared::IntoText;
-use weavon_core::{Result, Text};
 
 use crate::data_uri::data_uri;
 use crate::fetch::{Fetched, Fetcher, Resource, http_parts, path_part, scheme_parts};

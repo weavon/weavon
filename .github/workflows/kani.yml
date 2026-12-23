@@ -1,0 +1,48 @@
+name: Kani
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  pull_request:
+    paths:
+      - "crates/weavon-archive/**"
+      - "crates/weavon-c/**"
+      - "crates/weavon-wasm-filter/**"
+      - ".github/workflows/kani.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  KANI: kani-verifier@0.68.0
+
+jobs:
+  prove:
+    if: github.repository == 'weavon/weavon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # To add a crate, add it here and to `paths`.
+        crate: [weavon-archive, weavon-c, weavon-wasm-filter]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+        with:
+          key: ${{ matrix.crate }}-${{ env.KANI }}
+      - name: Install Kani
+        run: |
+          cargo install --locked "$KANI"
+          cargo kani setup
+      - name: Prove ${{ matrix.crate }}
+        # More threads need more memory than the runner has.
+        run: cargo kani -p "${{ matrix.crate }}" -j 2 --output-format=terse

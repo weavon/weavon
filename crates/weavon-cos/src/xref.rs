@@ -13,7 +13,7 @@ use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
 use crate::stream;
-use crate::syntax::{ParsePolicy, Token, is_regular};
+use crate::syntax::{Lexer, ParsePolicy, Token, is_regular};
 
 pub(crate) const STARTXREF: &[u8] = b"startxref";
 const STARTXREF_SEARCH_LEN: usize = 1024;
@@ -318,20 +318,124 @@ pub(crate) fn read_table(
     let limits = cur.limits();
     let mut entries = Vec::new();
     let mut subsections = Vec::new();
+    let mut visit = |row: TableRow<'_>| {
+        let entry = table_entry(row.field, row.generation, row.kind, limits.policy)?;
+        entries.push((row.num, entry));
+        Some(())
+    };
+    let mut rows = 0;
+    let mut permit = |subsection: Subsection| {
+        subsections.push(subsection);
+        rows += u64::from(subsection.count);
+        rows <= u64::from(limits.max_objects)
+    };
+    table_rows(cur, &mut permit, &mut visit)?;
+    check_disjoint(subsections, limits.policy, offset)?;
+    let at = cur.pos();
+    match Parser::new(cur).object(0)? {
+        Object::Dict(trailer) => Ok((trailer, entries)),
+        _ => Err(CosError::malformed(at, "the trailer is not a dictionary")),
+    }
+}
+
+/// One row `field generation kind` of a cross-reference table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableRow<'t> {
+    /// The object number of the row.
+    pub num: u32,
+    /// The offset of the object, or the next free object number.
+    pub field: i64,
+    /// The generation of the object.
+    pub generation: i64,
+    /// `n` for an object in use and `f` for a free number.
+    pub kind: &'t [u8],
+}
+
+trait Tokens<'t> {
+    fn next(&mut self) -> Result<Option<Token<'t>>>;
+    fn offset(&self) -> u64;
+    fn last_token_byte(&self) -> Option<u8>;
+
+    fn int_has_digits(&self) -> bool {
+        self.last_token_byte()
+            .is_some_and(|byte| byte.is_ascii_digit())
+    }
+
+    fn next_int(&mut self) -> Result<Option<i64>> {
+        match self.next()? {
+            Some(Token::Int(value)) if self.int_has_digits() => Ok(Some(value)),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Tokens<'static> for Cursor<'_> {
+    fn next(&mut self) -> Result<Option<Token<'static>>> {
+        self.next_token()
+    }
+
+    fn offset(&self) -> u64 {
+        self.pos()
+    }
+
+    fn last_token_byte(&self) -> Option<u8> {
+        self.last_token_byte()
+    }
+}
+
+impl<'t> Tokens<'t> for Lexer<'t> {
+    fn next(&mut self) -> Result<Option<Token<'t>>> {
+        self.next_token()
+    }
+
+    fn offset(&self) -> u64 {
+        self.pos as u64
+    }
+
+    fn last_token_byte(&self) -> Option<u8> {
+        self.data.get(self.pos.checked_sub(1)?).copied()
+    }
+}
+
+impl<'t> Lexer<'t> {
+    /// Reads a cross-reference table from the byte after `xref` to the end
+    /// of `trailer`, and gives each row to `visit`. `permit` gets the number
+    /// of rows that each subsection declares, before its first row. After an
+    /// error, `visit` has the rows before the damage.
+    ///
+    /// # Errors
+    ///
+    /// [`CosError::Limit`] when `permit` returns `false`, and
+    /// [`CosError::Malformed`] for a line that is not a subsection or a row,
+    /// or when `visit` returns `None`.
+    pub fn table_rows(
+        &mut self,
+        permit: &mut dyn FnMut(u32) -> bool,
+        visit: &mut dyn FnMut(TableRow<'t>) -> Option<()>,
+    ) -> Result<()> {
+        table_rows(self, &mut |subsection| permit(subsection.count), visit)
+    }
+}
+
+fn table_rows<'t>(
+    tokens: &mut dyn Tokens<'t>,
+    permit: &mut dyn FnMut(Subsection) -> bool,
+    visit: &mut dyn FnMut(TableRow<'t>) -> Option<()>,
+) -> Result<()> {
     loop {
-        let start = cur.pos();
+        let start = tokens.offset();
         let not_subsection = || {
             CosError::malformed(
                 start,
                 "a cross-reference table has a line that is not a subsection",
             )
         };
-        let first = match cur.next_token()? {
-            Some(Token::Keyword(b"trailer")) => break,
-            Some(Token::Int(first)) => first,
+        let first = match tokens.next()? {
+            Some(Token::Keyword(b"trailer")) => return Ok(()),
+            Some(Token::Int(first)) if tokens.int_has_digits() => first,
             _ => return Err(not_subsection()),
         };
-        let Some(Token::Int(count)) = cur.next_token()? else {
+        let Some(count) = tokens.next_int()? else {
             return Err(not_subsection());
         };
         let subsection = Subsection::new(first, count).ok_or_else(|| {
@@ -340,34 +444,26 @@ pub(crate) fn read_table(
                 "a cross-reference subsection has a negative count or an object number past 4294967295",
             )
         })?;
-        if entries.len() as u64 + u64::from(subsection.count) > u64::from(limits.max_objects) {
+        if !permit(subsection) {
             return Err(CosError::Limit(Limit::Objects));
         }
         for num in subsection.nums() {
-            let at = cur.pos();
-            let entry = match (cur.next_token()?, cur.next_token()?, cur.next_token()?) {
-                (
-                    Some(Token::Int(field)),
-                    Some(Token::Int(generation)),
-                    Some(Token::Keyword(kind)),
-                ) => table_entry(field, generation, kind, limits.policy),
+            let at = tokens.offset();
+            let row = match (tokens.next_int()?, tokens.next_int()?, tokens.next()?) {
+                (Some(field), Some(generation), Some(Token::Keyword(kind @ (b"n" | b"f")))) => {
+                    Some(TableRow {
+                        num,
+                        field,
+                        generation,
+                        kind,
+                    })
+                }
                 _ => None,
             };
-            let Some(entry) = entry else {
-                return Err(CosError::malformed(
-                    at,
-                    "a cross-reference table entry is not N G n or N G f",
-                ));
-            };
-            entries.push((num, entry));
+            row.and_then(&mut *visit).ok_or_else(|| {
+                CosError::malformed(at, "a cross-reference table entry is not N G n or N G f")
+            })?;
         }
-        subsections.push(subsection);
-    }
-    check_disjoint(subsections, limits.policy, offset)?;
-    let at = cur.pos();
-    match Parser::new(cur).object(0)? {
-        Object::Dict(trailer) => Ok((trailer, entries)),
-        _ => Err(CosError::malformed(at, "the trailer is not a dictionary")),
     }
 }
 
@@ -465,8 +561,56 @@ fn read_stream_section(
     Ok((dict, entries))
 }
 
+/// One row of a cross-reference stream (ISO 32000-1, 7.5.8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamRow {
+    /// The object number of the row.
+    pub num: u32,
+    /// The type of the entry, which is 1 when the first width is 0.
+    pub kind: u64,
+    /// The offset (type 1), the number of the object stream (type 2), or the
+    /// next free object number (type 0).
+    pub second: u64,
+    /// The generation (types 0 and 1), or the index in the object stream
+    /// (type 2).
+    pub third: u64,
+}
+
+/// Reads the rows of a cross-reference stream from its decoded `data`, and
+/// gives each row to `visit`. `subsections` has the first object number and
+/// the number of rows of each subsection. Returns `None` for a width above 8,
+/// for a row without bytes, for data that ends before the last row, or when
+/// `visit` returns `None`. `visit` then has the rows before that place. A
+/// subsection ends at the object number `u32::MAX`, also when it declares more
+/// rows. The next subsection then starts at the next row of `data`.
+pub fn stream_rows(
+    widths: [usize; 3],
+    subsections: &[(u32, u32)],
+    data: &[u8],
+    visit: &mut dyn FnMut(StreamRow) -> Option<()>,
+) -> Option<()> {
+    if widths.iter().any(|&width| width > 8) || widths == [0; 3] {
+        return None;
+    }
+    let [first_len, second_len, _] = widths;
+    let mut rows = data.chunks_exact(widths.iter().sum());
+    for &(first, count) in subsections {
+        for num in (first..=u32::MAX).take(count as usize) {
+            let (kind, rest) = rows.next()?.split_at_checked(first_len)?;
+            let (second, third) = rest.split_at_checked(second_len)?;
+            visit(StreamRow {
+                num,
+                kind: if first_len == 0 { 1 } else { be(kind) },
+                second: be(second),
+                third: be(third),
+            })?;
+        }
+    }
+    Some(())
+}
+
 struct RowLayout {
-    widths: Vec<usize>,
+    widths: [usize; 3],
     subsections: Vec<Subsection>,
 }
 
@@ -478,21 +622,15 @@ impl RowLayout {
                 "the /W, /Index or /Size value of a cross-reference stream is not valid",
             )
         };
-        let widths: Vec<usize> = match dict.get(b"W") {
-            Some(Object::Array(items)) if items.len() == 3 => items
-                .iter()
-                .map(|item| {
-                    item.as_int()
-                        .and_then(|width| usize::try_from(width).ok())
-                        .filter(|&width| width <= 8)
-                })
-                .collect::<Option<_>>()
-                .ok_or_else(malformed)?,
-            _ => return Err(malformed()),
-        };
-        if widths.iter().sum::<usize>() == 0 {
-            return Err(malformed());
+        let widths = match dict.get(b"W") {
+            Some(Object::Array(items)) => <&[Object; 3]>::try_from(items.as_slice())
+                .ok()
+                .map(|items| items.each_ref().map(|item| item.as_int().unwrap_or(-1))),
+            _ => None,
         }
+        .filter(|widths| widths.iter().all(|width| (0..=8).contains(width)) && *widths != [0; 3])
+        .ok_or_else(malformed)?
+        .map(|width| width as usize);
         let size = dict
             .get_int(b"Size")
             .and_then(|size| u64::try_from(size).ok())
@@ -547,24 +685,23 @@ impl RowLayout {
                 "the data of a cross-reference stream ends before its last row",
             ));
         }
-        let nums = self
+        let subsections: Vec<_> = self
             .subsections
             .iter()
-            .flat_map(|subsection| subsection.nums());
-        nums.zip(data.chunks_exact(row_len))
-            .map(|(num, row)| {
-                let (kind, rest) = row.split_at(self.widths[0]);
-                let (second, third) = rest.split_at(self.widths[1]);
-                let kind = if self.widths[0] == 0 { 1 } else { be(kind) };
-                let entry = row_entry(kind, be(second), be(third), policy).ok_or_else(|| {
-                    CosError::malformed(
-                        offset,
-                        "a field of a cross-reference stream row is out of range",
-                    )
-                })?;
-                Ok((num, entry))
-            })
-            .collect()
+            .map(|subsection| (subsection.first, subsection.count))
+            .collect();
+        let mut entries = Vec::new();
+        stream_rows(self.widths, &subsections, data, &mut |row| {
+            entries.push((row.num, row_entry(&row, policy)?));
+            Some(())
+        })
+        .ok_or_else(|| {
+            CosError::malformed(
+                offset,
+                "a field of a cross-reference stream row is out of range",
+            )
+        })?;
+        Ok(entries)
     }
 }
 
@@ -574,8 +711,9 @@ fn be(bytes: &[u8]) -> u64 {
         .fold(0, |value, &byte| value << 8 | u64::from(byte))
 }
 
-fn row_entry(kind: u64, second: u64, third: u64, policy: ParsePolicy) -> Option<XrefEntry> {
-    Some(match kind {
+fn row_entry(row: &StreamRow, policy: ParsePolicy) -> Option<XrefEntry> {
+    let &StreamRow { second, third, .. } = row;
+    Some(match row.kind {
         0 => XrefEntry::Free {
             next: u32::try_from(second).ok()?,
             generation: policy.generation(third)?,

@@ -1,5 +1,5 @@
+use crate::Result;
 use weavon_ast::{Block, Inline};
-use weavon_core::Result;
 
 use crate::BlockKind;
 use crate::flow::Draft;

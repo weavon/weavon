@@ -723,11 +723,11 @@ fn the_output_is_deterministic() {
 
 #[test]
 fn unsupported_diagrams_warn_and_keep_the_code_block() {
-    let mindmap = code_block("mermaid", "mindmap\n  root((Plan))\n    Child");
-    let pikchr = code_block("pikchr", "box \"x\"");
+    let journey = code_block("mermaid", "journey\n  title Plan\n  Make tea: 5: Me");
+    let pikchr = code_block("pikchr", "rocket \"x\"");
     let mut doc = Pandoc {
         meta: Default::default(),
-        blocks: vec![mindmap.clone(), pikchr.clone()],
+        blocks: vec![journey.clone(), pikchr.clone()],
     };
     let mut context = Context::pure();
     let stats = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
@@ -739,14 +739,14 @@ fn unsupported_diagrams_warn_and_keep_the_code_block() {
             unsupported: 2
         }
     );
-    assert_eq!(doc.blocks, vec![mindmap, pikchr]);
+    assert_eq!(doc.blocks, vec![journey, pikchr]);
     let codes: Vec<&str> = context
         .diagnostics()
         .iter()
         .map(|d| d.code.as_str())
         .collect();
     assert_eq!(codes, ["W_DIAGRAM_UNSUPPORTED", "W_DIAGRAM_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("'mindmap'"));
+    assert!(context.diagnostics()[0].message.contains("'journey'"));
 }
 
 #[test]
@@ -964,6 +964,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "d2",
             "c: Cloud {\n  a -> b: x\n}\ndb.shape: cylinder\nc.a -> db",
+        ),
+        (
+            "pikchr",
+            "cylinder \"<b>\" mono; arrow up right \"{a} & b\" aligned above dashed; file fill red",
         ),
     ] {
         let svg = render(kind, source);
@@ -1703,12 +1707,16 @@ pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
-        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
-            .split(['M', 'L', ' '])
+        // A round corner is `L start Q corner end`. All its points are on the
+        // bent line, so each command gives its points.
+        let points: Vec<(f64, f64)> = part[..part.find('"').unwrap_or(0)]
+            .split(['M', 'L', 'Q', ' '])
             .filter(|token| !token.is_empty())
             .map(|token| token.parse().unwrap())
+            .collect::<Vec<f64>>()
+            .chunks(2)
+            .map(|p| (p[0], p[1]))
             .collect();
-        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
         segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
     }
     segments

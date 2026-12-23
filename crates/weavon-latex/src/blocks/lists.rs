@@ -282,10 +282,10 @@ impl LatexWriter<'_> {
                 !self.options.prefer_ascii && self.depth < self.max_depth && is_plain_term(term);
             self.out.cr();
             if plain_term {
-                let was_in_term = std::mem::replace(&mut self.in_term, true);
+                self.in_term = true;
                 self.out.ascii("\\item[");
                 let res = self.write_inlines(term);
-                self.in_term = was_in_term;
+                self.in_term = false;
                 res?;
                 self.out.ascii("]");
             } else {
@@ -294,9 +294,9 @@ impl LatexWriter<'_> {
                     Inline::Link(link) => link.2.url.starts_with('#'),
                     _ => false,
                 });
-                let was_in_term = std::mem::replace(&mut self.in_term, true);
+                self.in_term = true;
                 let term = self.with_note_marks(|writer| writer.record(|w| w.write_inlines(term)));
-                self.in_term = was_in_term;
+                self.in_term = false;
                 let term_tape = term?;
                 if braced {
                     self.out.text("\\item[{");
@@ -314,7 +314,6 @@ impl LatexWriter<'_> {
             }
             let deferred = self.out.defer_cr();
             let mut wrote = false;
-            let was_in_definition = self.in_definition;
             for (index, definition) in definitions.iter().enumerate() {
                 // Each list in the first block of the first definition follows `\\hfill`.
                 let (first, rest) = definition.split_at(usize::from(!definition.is_empty()));
@@ -328,12 +327,10 @@ impl LatexWriter<'_> {
                 self.in_definition = false;
                 let rest_res = first_res.and_then(|()| self.write_blocks_after(&mut wrote, rest));
                 if let Err(err) = rest_res {
-                    self.in_definition = was_in_definition;
                     self.out.end_deferred_cr(deferred);
                     return Err(err);
                 }
             }
-            self.in_definition = was_in_definition;
             self.out.end_deferred_cr(deferred);
         }
         self.out.cr();

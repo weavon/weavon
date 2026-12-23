@@ -306,7 +306,7 @@ fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value>
             }
             Value::Table(table)
         }
-        Field::Math(method, None) => push::text(lua, method)?,
+        Field::Math(method, None | Some("")) => push::text(lua, method)?,
         Field::Math(method, Some(url)) => {
             let table = lua.create_table()?;
             push::set_text(lua, &table, "method", method)?;

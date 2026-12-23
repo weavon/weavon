@@ -3,7 +3,8 @@
 //! HTTP.
 //!
 //! Each tool call gets a new [`Context`] with a deadline. With a root, a
-//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
+//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root,
+//! which is a [`PinnedRoot`] from the start of the server.
 //! Without a root (sandbox mode), the host has no files and no network.
 
 use std::io;
@@ -16,11 +17,11 @@ use weavon::memory::MemoryLimit;
 use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, Reader, formats,
 };
 
 use crate::rpc::{
-    self, Call, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
+    self, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
 };
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
@@ -30,6 +31,7 @@ mod edit;
 mod find;
 mod handlers;
 mod lock;
+mod resources;
 mod tools;
 mod transport;
 
@@ -175,6 +177,7 @@ impl Default for McpConfig {
 pub struct McpServer {
     config: McpConfig,
     root: Option<String>,
+    pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
     scan: InjectionScan,
 }
@@ -268,7 +271,8 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn new(config: McpConfig) -> io::Result<Self> {
         Self::with_scan(config, scan_injection)
     }
@@ -277,18 +281,26 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn with_scan(config: McpConfig, scan: InjectionScan) -> io::Result<Self> {
-        let root = match &config.root {
-            Some(root) => Some(std::fs::canonicalize(root)?.to_string_lossy().into_owned()),
-            None => None,
+        let Some(root) = &config.root else {
+            return Ok(Self::with_root(config, None, scan));
         };
-        Ok(McpServer {
+        let root = PinnedRoot::new(root)?;
+        Ok(Self::with_root(config, Some(root), scan))
+    }
+
+    fn with_root(config: McpConfig, pinned_root: Option<PinnedRoot>, scan: InjectionScan) -> Self {
+        let root = pinned_root.as_ref();
+        let root = root.map(|root| root.path().to_string_lossy().into_owned());
+        McpServer {
             config,
             root,
+            pinned_root,
             children: AtomicUsize::new(0),
             scan,
-        })
+        }
     }
 
     /// Returns the settings.
@@ -346,17 +358,22 @@ impl McpServer {
                     if call.id.is_some() {
                         negotiated = Some(offered);
                     }
-                    Ok(initialize(offered))
+                    Ok(self.initialize(offered))
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "tools/call" => match session {
-                    Some(version) => self.tools_call(call, deadline, message_len, version),
-                    None => Err((
-                        INVALID_REQUEST,
-                        "send initialize before tools/call".to_owned(),
-                    )),
-                },
+                "tools/call" | "resources/list" | "resources/templates/list" | "resources/read" => {
+                    match session {
+                        None => Err((
+                            INVALID_REQUEST,
+                            weavon_data::concat2("send initialize before ", call.method),
+                        )),
+                        Some(version) if call.method == "tools/call" => {
+                            self.tools_call(call.params, deadline, message_len, version)
+                        }
+                        Some(_) => self.resources(call, deadline),
+                    }
+                }
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
@@ -372,14 +389,24 @@ impl McpServer {
         Ok(Response { json, negotiated })
     }
 
+    fn initialize(&self, version: ProtocolVersion) -> String {
+        let resources = match self.root {
+            Some(_) => r#","resources":{"subscribe":false,"listChanged":false}"#,
+            None => "",
+        };
+        format!(
+            r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}{resources}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
+            version.as_str(),
+            weavon::WEAVON_VERSION,
+            q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
+        )
+    }
+
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
-        let mut context = match &self.root {
+        let mut context = match &self.pinned_root {
             None => Context::pure(),
             Some(root) => {
-                let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
-                if self.config.allow_write && tool.writes() {
-                    policy = policy.allow_write_root(root.as_str());
-                }
+                let mut policy = CapabilityPolicy::deny_all();
                 let mut network = NetworkPolicy::Disabled;
                 if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
@@ -387,7 +414,11 @@ impl McpServer {
                         policy = policy.allow_network_host(*host);
                     }
                 }
-                let host = PolicyHost::new(ConfiguredNativeHost::new(network), policy);
+                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network), policy)
+                    .allow_pinned_read_root(root);
+                if self.config.allow_write && tool.writes() {
+                    host = host.allow_pinned_write_root(root);
+                }
                 Context::new(Box::new(host))
             }
         };
@@ -399,15 +430,15 @@ impl McpServer {
 
     fn tools_call(
         &self,
-        call: Call<'_>,
+        params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
         match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(call.params, deadline, version),
+            Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
-                self.call_in_child(program, call.params, deadline, message_len, version)
+                self.call_in_child(program, params, deadline, message_len, version)
             }
         }
     }
@@ -449,15 +480,6 @@ fn repeats_a_key(value: JsonValue<'_>) -> bool {
         || value
             .entries()
             .any(|(key, item)| !keys.insert(key) || repeats_a_key(item))
-}
-
-fn initialize(version: ProtocolVersion) -> String {
-    format!(
-        r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
-        version.as_str(),
-        weavon::WEAVON_VERSION,
-        q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
-    )
 }
 
 #[cfg(test)]

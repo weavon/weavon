@@ -1,9 +1,8 @@
 use crate::CrateResult as Result;
 use std::borrow::Cow;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{CitationMode, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, LogMessage, WrapOption};
-use weavon_layout::{Doc, after_break, cr, hang, literal, space};
+use weavon_layout::{Doc, after_break, cr, literal, space};
 
 use super::Render;
 use crate::shared::{raw_format, scheme};
@@ -52,9 +51,9 @@ impl Render<'_> {
                     literal(text)
                 }
             }
-            Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
-            Inline::SoftBreak => space(),
+            Inline::Space | Inline::SoftBreak if self.fixed_spaces => literal(" "),
+            Inline::Space | Inline::SoftBreak => space(),
             Inline::LineBreak => literal("\\\\") + cr(),
             Inline::Emph(body) => self.delimit("/", body, "/", depth)?,
             Inline::Strong(body) => self.delimit("*", body, "*", depth)?,
@@ -128,16 +127,8 @@ impl Render<'_> {
                 literal(weavon_data::concat3("[[", &url(target), "]]"))
             }
             Inline::Note(blocks) => {
-                let index = self.notes.len();
-                let label = weavon_data::wrap_u64("[fn:", (index + 1) as u64, "]");
-                self.notes.push(Doc::default());
-                let note = self.blocks(blocks, depth + 1)?;
-                *self.notes.at_mut(index) = hang(
-                    label.len() + 1,
-                    literal(weavon_data::concat2(&label, " ")),
-                    note,
-                );
-                literal(label)
+                self.notes.push((blocks.clone(), depth + 1));
+                literal(weavon_data::wrap_u64("[fn:", self.notes.len() as u64, "]"))
             }
             Inline::Cite(b) if self.enabled(Extension::Citations) && !b.0.is_empty() => {
                 let (citations, _) = &**b;
@@ -216,7 +207,9 @@ impl Render<'_> {
 
     fn link(&mut self, body: &[Inline], target: &Target, depth: usize) -> Result<Doc> {
         let destination = url(target);
+        let outer = std::mem::replace(&mut self.fixed_spaces, true);
         let description = self.inlines(body, depth + 1)?;
+        self.fixed_spaces = outer;
         let text = description.render(None);
         if text == target.url && !text.contains(char::is_whitespace) {
             return Ok(literal(weavon_data::concat3("[[", &destination, "]]")));

@@ -5,9 +5,9 @@ use std::ops::Range;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::analyze::{CharClass, char_class};
+use crate::analyze::{CharClass, ascii_words, char_class};
 use crate::document::BlockKind;
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::fold::{FoldedText, fold};
 use crate::index::{CorpusIndex, TermRow, compare_scores};
 use crate::limits::{Interrupt, check_limit};
@@ -55,7 +55,7 @@ impl Default for Bm25Params {
 }
 
 impl Bm25Params {
-    fn check(&self) -> Result<(), IndexError> {
+    fn check(&self) -> Result<()> {
         let ranges = [
             ("k1", self.k1, f32::MAX),
             ("b", self.b, 1.0),
@@ -68,7 +68,7 @@ impl Bm25Params {
             .into_iter()
             .find(|&(_, value, max)| !(0.0..=max).contains(&value))
         {
-            Some((name, value, _)) => Err(IndexError::InvalidParameter { name, value }),
+            Some((name, value, _)) => Err(IndexError::InvalidParameter { name, value }.into()),
             None => Ok(()),
         }
     }
@@ -202,7 +202,7 @@ pub(crate) fn search<'a>(
     index: &'a CorpusIndex,
     query: &Query<'_>,
     interrupt: &Interrupt,
-) -> Result<Vec<SearchHit<'a>>, IndexError> {
+) -> Result<Vec<SearchHit<'a>>> {
     query.params.check()?;
     let folded = fold(query.text);
     let mut spans = Vec::new();
@@ -254,7 +254,7 @@ pub(crate) fn search<'a>(
         if top.len() == limit && top.peek().is_some_and(|worst| best_case < worst.0.ranked) {
             break;
         }
-        interrupt.check()?;
+        interrupt.poll()?;
         let holds = matched[next.doc as usize] == all_terms
             && phrase
                 .as_deref()
@@ -287,7 +287,7 @@ fn bm25f(
     rows: &[Option<&TermRow>],
     query: &Query<'_>,
     interrupt: &Interrupt,
-) -> Result<(Vec<f32>, Vec<u32>), IndexError> {
+) -> Result<(Vec<f32>, Vec<u32>)> {
     let params = &query.params;
     let in_query =
         |&(kind, tf): &(BlockKind, u32)| tf > 0 && query.kind.is_none_or(|only| only == kind);
@@ -298,7 +298,7 @@ fn bm25f(
     let mut scores = vec![0f32; docs.len()];
     let mut matched = vec![0u32; docs.len()];
     for row in rows.iter().flatten() {
-        interrupt.check()?;
+        interrupt.poll()?;
         let df = f64::from(row.df);
         let idf = (1.0 + (count - df + 0.5) / (df + 0.5)).ln();
         for (doc, tf) in index.postings(row) {
@@ -342,27 +342,34 @@ fn text_holds(text: &str, phrase: &str) -> bool {
 }
 
 fn ascii_holds(text: &[u8], phrase: &[u8]) -> bool {
-    let words = |bytes| {
-        <[u8]>::split(bytes, |b: &u8| !b.is_ascii_alphanumeric()).filter(|word| !word.is_empty())
-    };
-    let wanted: Vec<&[u8]> = words(phrase).collect();
-    let Some((first, rest)) = wanted.split_first() else {
+    let Some(first) = phrase.iter().find(|byte| byte.is_ascii_alphanumeric()) else {
         return false;
     };
-    let mut text = words(text);
-    while let Some(word) = text.next() {
-        let mut after = text.clone();
-        if word.eq_ignore_ascii_case(first)
-            && rest.iter().all(|want| {
-                after
-                    .next()
-                    .is_some_and(|word| word.eq_ignore_ascii_case(want))
-            })
-        {
+    let first = first | ASCII_CASE;
+    let mut from = 0;
+    while let Some(found) = text[from..]
+        .iter()
+        .position(|byte| byte | ASCII_CASE == first)
+    {
+        let at = from + found;
+        let starts_a_word = at == 0 || !text[at - 1].is_ascii_alphanumeric();
+        if starts_a_word && starts_with_words(&text[at..], phrase) {
             return true;
         }
+        from = at + 1;
     }
     false
+}
+
+const ASCII_CASE: u8 = b'a' ^ b'A';
+
+fn starts_with_words(text: &[u8], phrase: &[u8]) -> bool {
+    let mut words = ascii_words(text).map(|word| &text[word]);
+    ascii_words(phrase).all(|wanted| {
+        words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case(&phrase[wanted]))
+    })
 }
 
 fn canonical(folded: &str) -> String {

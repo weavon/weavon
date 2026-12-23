@@ -82,8 +82,8 @@ mod tables;
 mod tests;
 
 use weavon_ast::{Attr, Block, Pandoc};
+use weavon_core::Context;
 use weavon_core::revision::{AnalysisId, Sha256Digest};
-use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Page, PageNumber, Rect, SummaryLimits, WritingDirection};
 
 use crate::flow::{Draft, PageFacts};
@@ -95,6 +95,8 @@ use crate::tables::CellBudget;
 
 pub use crate::ndjson::NdjsonWriter;
 pub use crate::sums::{Amount, SumAxis, SumCheck};
+
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
 const SEGMENTATION_VERSION: &str = "understand-3";
@@ -312,9 +314,9 @@ pub fn understand_page(
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
     context: &Context,
-) -> Result<PageUnderstanding> {
+) -> weavon_core::Result<PageUnderstanding> {
     let mut budget = CellBudget::new(context.limits.max_table_cells);
-    analyse_page(page, summary, options, context, &mut budget)
+    Ok(analyse_page(page, summary, options, context, &mut budget)?)
 }
 
 fn analyse_page(
@@ -509,7 +511,7 @@ pub fn understand_pages<'a>(
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
     context: &Context,
-) -> Result<DocumentUnderstanding> {
+) -> weavon_core::Result<DocumentUnderstanding> {
     let mut document = Pandoc::default();
     let mut sources = Vec::new();
     let mut budget = CellBudget::new(context.limits.max_table_cells);

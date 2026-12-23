@@ -35,6 +35,19 @@ pub(crate) fn char_class(c: char) -> CharClass {
     }
 }
 
+pub(crate) fn ascii_words(text: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at + text[at..].iter().position(u8::is_ascii_alphanumeric)?;
+        let is_gap = |byte: &u8| !byte.is_ascii_alphanumeric();
+        at = text[start..]
+            .iter()
+            .position(is_gap)
+            .map_or(text.len(), |len| start + len);
+        Some(start..at)
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct Analyzer {
     segmenter: Arc<dyn CjkSegmenter>,
@@ -59,6 +72,12 @@ impl Analyzer {
         mode: SegmentMode,
         token: &mut dyn FnMut(&str, Range<usize>),
     ) {
+        if folded.is_ascii() {
+            for word in ascii_words(folded.as_bytes()) {
+                self.run(folded, word, false, mode, token);
+            }
+            return;
+        }
         let mut run: Option<(usize, bool)> = None;
         for (offset, c) in folded.char_indices() {
             let class = char_class(c);

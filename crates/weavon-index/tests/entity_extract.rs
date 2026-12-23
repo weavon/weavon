@@ -386,3 +386,26 @@ fn extraction_time_grows_linearly_with_repeated_patterns() {
         }
     }
 }
+
+#[test]
+fn each_currency_sign_gives_an_amount() {
+    for (sign, code) in [
+        ("US$", "usd"),
+        ("HK$", "hkd"),
+        ("C$", "cad"),
+        ("A$", "aud"),
+        ("S$", "sgd"),
+        ("$", "usd"),
+        ("\u{20AC}", "eur"),
+        ("\u{A3}", "gbp"),
+        ("\u{A5}", "jpy"),
+        ("\u{20B9}", "inr"),
+    ] {
+        let found = extract_entities(&format!("The fee is {sign}5."));
+        let keys: Vec<_> = found
+            .iter()
+            .map(|entity| (entity.kind, entity.key.as_str()))
+            .collect();
+        assert_eq!(keys, [(Amount, format!("{code} 5").as_str())], "{sign}");
+    }
+}

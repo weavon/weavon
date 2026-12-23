@@ -12,7 +12,7 @@ use weavon_ast::slicing::SliceExt as _;
 use self::parse::{Entry, Word};
 use crate::document::{BlockKind, DocumentText, address};
 use crate::entity::{EntityKind, extract_entities};
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::index::CorpusIndex;
 use crate::limits::Interrupt;
 
@@ -292,7 +292,7 @@ impl CitationGraph {
         let mut texts = Vec::with_capacity(index.len());
         let mut documents = Vec::with_capacity(index.len());
         for info in index.documents() {
-            interrupt.check()?;
+            interrupt.poll()?;
             let text = info.text();
             let (doi, arxiv) = own_ids(&text);
             documents.push(GraphDocument {
@@ -312,7 +312,7 @@ impl CitationGraph {
         };
         let mut edges: BTreeMap<(usize, usize), Edge> = BTreeMap::new();
         for (from, text) in texts.iter().enumerate() {
-            interrupt.check()?;
+            interrupt.poll()?;
             let reader = Reader {
                 graph: &graph,
                 from,
@@ -594,7 +594,7 @@ impl Reader<'_> {
         &self.graph.documents[self.from].path
     }
 
-    fn read(&self, interrupt: &Interrupt) -> Result<Findings, IndexError> {
+    fn read(&self, interrupt: &Interrupt) -> Result<Findings> {
         let mut out = Findings::default();
         let blocks = &self.text.blocks;
         let mut entries: Vec<Entry> = Vec::new();
@@ -613,7 +613,7 @@ impl Reader<'_> {
         let mut mentions: Vec<Vec<Place>> = entries.iter().map(|_| Vec::new()).collect();
         let mut in_references = false;
         for (index, block) in blocks.iter().enumerate() {
-            interrupt.check()?;
+            interrupt.poll()?;
             if block.kind == BlockKind::Heading {
                 in_references = parse::is_reference_heading(&block.text);
             }

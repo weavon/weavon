@@ -20,21 +20,29 @@
 //! [`Limits::restricted`]: weavon_core::Limits::restricted
 //! [`drop_deep`]: weavon_ast::drop_deep
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
+#[cfg(kani)]
+#[macro_use]
+mod proofs;
+
 mod call;
 mod documents;
 mod operations;
 
 use std::ffi::{CStr, CString, c_char};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
+#[cfg(not(kani))]
+use std::panic::catch_unwind;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use weavon::WEAVON_VERSION;
 use weavon::rag::ChunkOptions;
-use weavon_core::{CancelToken, DiagnosticFormat};
+use weavon_core::{CancelToken, DiagnosticFormat, Limits};
 
-use call::{Failure, check_input, compat_mode, finish, guarded};
+use call::{Failure, compat_mode, finish, guarded};
 pub use documents::{
     WeavonDocumentOptions, weavon_check, weavon_chunk_ex, weavon_diff_ex,
     weavon_document_options_default, weavon_extract, weavon_inspect,
@@ -43,6 +51,8 @@ use operations::{
     Control, ConvertRequest, Document, DocumentRequest, chunk, convert, diff, lint,
     list_input_formats, list_output_formats,
 };
+#[cfg(kani)]
+use proofs::catch_unwind;
 
 /// The call succeeded.
 pub const WEAVON_OK: i32 = 0;
@@ -294,14 +304,11 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
                     optional_cancel_token(opts.cancel_token),
                 )
             };
-            check_input("input", input)?;
             let reference_doc = if reference.is_null() && reference_len == 0 {
                 None
             } else {
                 // SAFETY: The caller keeps the reference buffer readable throughout this call.
-                let bytes = unsafe { bytes_arg("reference_doc", reference, reference_len)? };
-                check_input("reference_doc", bytes)?;
-                Some(bytes)
+                Some(unsafe { bytes_arg("reference_doc", reference, reference_len)? })
             };
             let deadline = parse_timeout_deadline(opts.timeout_ms)?;
             let request = ConvertRequest {
@@ -564,8 +571,6 @@ pub unsafe extern "C" fn weavon_diff(
                     optional_str("author", author)?,
                 )
             };
-            check_input("old_input", old_input)?;
-            check_input("new_input", new_input)?;
             let old = Document {
                 input: old_input,
                 from: old_from,
@@ -611,7 +616,6 @@ pub unsafe extern "C" fn weavon_chunk(
                     optional_str("from", from)?,
                 )
             };
-            check_input("input", input)?;
             Ok(DocumentRequest {
                 document: Document { input, from },
                 source: None,
@@ -661,7 +665,6 @@ pub unsafe extern "C" fn weavon_lint(
                     required_str("format", format)?,
                 )
             };
-            check_input("input", input)?;
             let format = DiagnosticFormat::parse(format).ok_or_else(|| {
                 Failure::InvalidArg(format!(
                     "unknown lint format '{format}'. The formats are human, json and sarif."
@@ -709,17 +712,23 @@ pub unsafe extern "C" fn weavon_result_free(result: *mut WeavonResult) {
         if !result.error.is_null() {
             // SAFETY: `failure` made `error` with `CString::into_raw`, and the
             // caller releases it one time.
+            #[cfg(not(kani))]
             drop(unsafe { CString::from_raw(result.error) });
+            // SAFETY: as above.
+            #[cfg(kani)]
+            drop(unsafe { proofs::c_string_from_raw(result.error) });
         }
     }));
 }
 
 /// Reads a pointer and length pair. A null pointer with length 0 is empty.
+/// A length above the restricted input limit is an error, and the check comes
+/// before the slice, so a wrong length does not make an invalid slice.
 ///
 /// # Safety
 ///
-/// A non-null `data` points to `len` readable bytes that do not change
-/// during the call.
+/// When `len` is in the limit, a non-null `data` points to `len` readable
+/// bytes that do not change during the call.
 #[allow(
     unsafe_code,
     reason = "is an unsafe function over a raw pointer from the C caller"
@@ -733,9 +742,10 @@ unsafe fn bytes_arg<'a>(name: &str, data: *const u8, len: usize) -> Result<&'a [
             ))),
         };
     }
-    if isize::try_from(len).is_err() {
+    let limit = Limits::restricted().max_input_size;
+    if len as u64 > limit || isize::try_from(len).is_err() {
         return Err(Failure::InvalidArg(format!(
-            "the length of {name} is too large."
+            "{name} is larger than the limit of {limit} bytes."
         )));
     }
     // SAFETY: `data` is not null, the caller guarantees `len` readable bytes
@@ -806,7 +816,7 @@ mod tests {
         reason = "the tests call the unsafe C ABI functions and read and write raw memory"
     )]
 
-    use weavon_core::{CompatMode, Error, Limits, PANDOC_VERSION};
+    use weavon_core::{CompatMode, Error, PANDOC_VERSION};
 
     use super::*;
     use crate::call::{failure, sandboxed_context};
@@ -830,6 +840,19 @@ mod tests {
         assert_eq!(result.status, WEAVON_ERR_PANIC);
         // SAFETY: as above.
         unsafe { weavon_result_free(&raw mut result) };
+    }
+
+    #[test]
+    fn a_length_above_the_limit_is_an_error_and_makes_no_slice() {
+        let byte = 0u8;
+        let limit = usize::try_from(Limits::restricted().max_input_size).unwrap();
+        for len in [limit + 1, isize::MAX as usize, usize::MAX] {
+            // SAFETY: `bytes_arg` rejects the length before it reads the buffer.
+            let status = unsafe { bytes_arg("input", &raw const byte, len) }
+                .map(<[u8]>::len)
+                .map_err(|failure| failure.status());
+            assert_eq!(status, Err(WEAVON_ERR_INVALID_ARG));
+        }
     }
 
     #[test]

@@ -267,6 +267,9 @@ weavon init
 # Convert a whole folder in parallel with the web profile.
 weavon build docs/ --output-dir site/ --profile web
 
+# Join files of different formats into one Word document.
+weavon build notes.md data.csv chart.svg -o report.docx
+
 # Compare two versions as Word tracked changes.
 weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 ```
@@ -701,7 +704,7 @@ The table below lists every user-visible difference from Pandoc, and
 ## Safety
 
 Weavon treats each input as untrusted. Its readers stop at limits instead of
-stopping the program with a panic. The workspace has <!-- fact:crates -->69<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->68<!-- /fact --> of
+stopping the program with a panic. The workspace has <!-- fact:crates -->70<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->69<!-- /fact --> of
 them to crates.io. Each pure Rust crate sets
 `#![forbid(unsafe_code)]`. <!-- fact:crates_unsafe_boundary -->4<!-- /fact --> crates permit audited `unsafe` code at a
 boundary.

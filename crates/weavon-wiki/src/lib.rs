@@ -41,15 +41,6 @@ impl Wiki {
             _ => None,
         }
     }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Media => "mediawiki",
-            Self::Doku => "dokuwiki",
-            Self::Jira => "jira",
-            Self::Creole => "creole",
-        }
-    }
 }
 
 /// Returns the text reader for the selected wiki format.

@@ -750,6 +750,10 @@ fn an_rst_body_in_a_template_ends_as_its_last_part_ends() {
             "A[img |i|\n\n.. |i| image:: a.png\n]\n",
         ),
         (
+            "img ![i](a.png){width=10%}\n",
+            "A[img |i|\n\n.. |i| image:: a.png\n   :width: 10.0%]\n",
+        ),
+        (
             "n[^1] and [x](http://a.b)\n\n[^1]: one\n",
             "A[n [1]_ and `x`_\n\n.. [1]\n   one\n\n.. _x: http://a.b]\n",
         ),

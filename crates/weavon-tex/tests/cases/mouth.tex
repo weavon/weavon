@@ -1,0 +1,76 @@
+\input setup.inc
+% Spaces and line ends.
+\show@{a  b	c}
+\show@{\a   b\ c\%  d}
+\show@{a
+b}
+\show@{a%
+  b}
+\show@{\a
+b}
+\def\p{\par}
+\long\def\cmp#1{\def\t{#1}\mean\t}
+\cmp{a
+
+b
+
+
+c}
+\cmp{a%
+
+b}
+\cmp{\par}
+% The notation with two superscript characters.
+\show@{^^41^^5a^^5e^^5e41}
+\show@{^^A^^@}
+\say{\number`^^41,\number`^^@,\number`\^^M}
+\say{\number`^^^^41^^5e^41}
+\show@{a^b^^zz^^a}
+\expandafter\show@\expandafter{\csname a^^41\endcsname}
+\def\^^M{cr}\mean\^^M
+\show@{\^^41b \^^@c}
+% Category codes.
+\catcode`\|=0 |show@{|a||\|}
+\catcode`\[=1 \catcode`\]=2 \show@[a[b]c]
+\catcode`\*=6 \def\a*1{<*1>}\mean\a \say{\a x}
+\def\a*1#2{*2#1}\mean\a
+\catcode`\!=14 \show@{a}! \show@{b}
+\catcode`\?=9 \show@{a?b}
+\catcode`\+=10 \show@{a++ +b+}
+\catcode`\+=12 \show@{a+b}
+\catcode`\-=5 \show@{a}- ignored
+\catcode`\-=12
+\catcode`\:=11 \def\a:b{x}\mean\a:b
+\catcode`\:=12 \def\a#1{y#1}\mean\a \say{\a:b}
+\catcode`\@=12 \catcode`\@=11
+\catcode`\~=13 \def~{T}\show@{~}\say{~}\mean~
+{\catcode`\%=12 \gdef\pct{%}}
+\say{\pct}
+\catcode`\ =12 \show@{a  b}\catcode`\ =10
+\catcode`\ =13 \def {_}\say{a  b}\catcode`\ =10\relax
+{\catcode`\^^M=13 \gdef^^M{<eol>}\say{a
+b}}
+{\catcode`\^^M=12 \show@{a
+b}}
+{\catcode`\^^M=11 \gdef\x
+{y}}
+{\catcode`\^^M=11 \expandafter\mean\csname x^^M\endcsname}
+% \endlinechar.
+{\endlinechar=-1
+\show@{a
+b}
+}
+{\endlinechar=33 \catcode33=12
+\show@{a
+b}%
+}%
+\endlinechar=13
+% \endinput ends a file after its line.
+\immediate\openout3=part.tex
+\immediate\write3{\string\say{first}\string\endinput\string\say{same line}}
+\immediate\write3{\string\say{second}}
+\immediate\closeout3
+\input part \say{after}
+\input part.tex
+\say{after}
+\end
