@@ -10,7 +10,7 @@ mod writer;
 
 use std::sync::Arc;
 
-use weavon_ast::walk::walk_inlines_mut;
+use weavon_ast::walk::{query_inlines, walk_inlines_mut};
 use weavon_ast::{Inline, Text};
 use weavon_core::shared::stringify;
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
@@ -40,6 +40,18 @@ pub fn writer(format: &str) -> Option<Writer> {
 }
 
 fn heading_text(nodes: &[Inline]) -> Text {
+    let mut plain = true;
+    for node in nodes {
+        query_inlines(node, |node| {
+            plain &= !matches!(
+                node,
+                Inline::Math(..) | Inline::RawInline(_) | Inline::Span(_)
+            );
+        });
+    }
+    if plain {
+        return stringify(nodes);
+    }
     let mut nodes = nodes.to_vec();
     walk_inlines_mut(&mut nodes, |node| {
         let text = match node {

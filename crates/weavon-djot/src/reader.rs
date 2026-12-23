@@ -49,6 +49,9 @@ impl<'a> Line<'a> {
     }
 
     fn trim(self) -> Self {
+        if self.text.starts_with(|c: char| c.is_ascii_graphic()) {
+            return self;
+        }
         self.tail(self.text.len() - self.text.trim_start().len())
     }
 }
@@ -102,8 +105,8 @@ pub(crate) fn read(
     if size > context.limits.max_input_size {
         return Err(size_error());
     }
-    let source = sources.concat();
-    let mut expanded = Cow::Borrowed(source.as_str());
+    let source = sources.as_cow();
+    let mut expanded = Cow::Borrowed(&*source);
     if source.contains('\t') {
         let mut text = String::with_capacity(source.len());
         expand_tabs(&source, options.tab_stop, &mut |_, _, c| text.push(c));
@@ -610,19 +613,33 @@ impl<'s> State<'_, 's> {
         self.inline_content(lines, depth, false)
     }
 
-    fn inline_content(&self, lines: &[Line<'_>], depth: usize, table: bool) -> Result<Vec<Inline>> {
-        let source = lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| {
-                if index + 1 == lines.len() && !(table && self.sourcepos) {
-                    line.text.trim_end()
-                } else {
-                    line.text
+    fn inline_content<'l>(
+        &self,
+        lines: &[Line<'l>],
+        depth: usize,
+        table: bool,
+    ) -> Result<Vec<Inline>> {
+        let text = |line: &Line<'l>| {
+            if table && self.sourcepos {
+                line.text
+            } else {
+                line.text.trim_end()
+            }
+        };
+        let source = match lines {
+            [line] => Cow::Borrowed(text(line)),
+            [first @ .., last] => {
+                let size = lines.iter().map(|line| line.text.len() + 1).sum();
+                let mut source = String::with_capacity(size);
+                for line in first {
+                    source.push_str(line.text);
+                    source.push('\n');
                 }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+                source.push_str(text(last));
+                Cow::Owned(source)
+            }
+            [] => Cow::Borrowed(""),
+        };
         let positions = self.sourcepos.then(|| {
             inlines::Positions::new(
                 &source,
