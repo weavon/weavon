@@ -355,6 +355,220 @@ fn epub_a11y_reads_the_rule_after_an_incorrect_rule() {
     }
 }
 
+const LOW: &str = "p { color: #ccc; background: #fff; }";
+const WORDS: &str = "<p>Words</p>";
+
+#[test]
+fn epub_a11y_reads_namespaces_in_selectors() {
+    let xhtml = "@namespace xhtml 'http://www.w3.org/1999/xhtml';";
+    for selector in [
+        "*|p",
+        "xhtml|p",
+        "|p",
+        "*|*",
+        "xhtml|*",
+        "body *|p",
+        "*|body p",
+        "xhtml|body > p",
+    ] {
+        let css = format!("{xhtml} {LOW} {selector} {{ color: #000 !important; }}");
+        assert!(!is_low(&css, WORDS), "{css}");
+    }
+    assert!(is_low("*|p { color: #ccc; background: #fff }", WORDS));
+    for css in [
+        "*|h1 { color: #000 }",
+        "xhtml|h1 { color: #000 }",
+        "p| { color: #000 }",
+    ] {
+        assert!(is_low(&format!("{xhtml} {LOW} {css}"), WORDS), "{css}");
+    }
+    let default = |name: &str| format!("@namespace '{name}'; {LOW}");
+    assert!(is_low(&default("http://www.w3.org/1999/xhtml"), WORDS));
+    assert!(!is_low(&default("http://www.w3.org/2000/svg"), WORDS));
+}
+
+#[test]
+fn epub_a11y_does_not_guess_the_color_of_a_background() {
+    let html = "<div><p>Words</p></div>";
+    for value in [
+        "var(--dark)",
+        "oklch(0.2 0 0)",
+        "light-dark(#000, #fff)",
+        "color-mix(in srgb, #000, #111)",
+        "lab(10 0 0)",
+        "lch(10 0 0)",
+        "color(srgb 0 0 0)",
+        "#fff var(--dark)",
+        "rgb(var(--dark))",
+        "no-repeat oklch(0.2 0 0)",
+        "\\23 000",
+    ] {
+        let css = format!(
+            "div {{ background: #fff; color: #eee; }} p {{ background: {value}; background-image: none; }}"
+        );
+        assert!(!is_low(&css, html), "{css}");
+    }
+    for value in ["var(--dark)", "#eee var(--dark)", "\\23 000", "bl\\61 ck"] {
+        let css = format!("{LOW} p {{ color: {value}; }}");
+        assert!(!is_low(&css, WORDS), "{css}");
+    }
+}
+
+#[test]
+fn epub_a11y_reads_a_background_without_spaces() {
+    let css =
+        |value: &str| format!("p {{ color: #eee; background: #fff; }} p {{ background:{value}; }}");
+    for value in [
+        "rgb(0,0,0)no-repeat",
+        "no-repeat#000",
+        "0 0#000",
+        "0 0/auto#000",
+        "calc(1px + 1px)0 rgb(0,0,0)",
+        "#000 url(night.png)",
+        "url(night.png)#000",
+    ] {
+        assert!(!is_low(&css(value), WORDS), "{value}");
+    }
+    for value in [
+        "rgb(255,255,255)no-repeat",
+        "no-repeat#fff",
+        "calc(1px + 1px)0#fff",
+    ] {
+        assert!(is_low(&css(value), WORDS), "{value}");
+    }
+}
+
+#[test]
+fn epub_a11y_reads_strings_addresses_and_comments_of_css() {
+    for css in [
+        "p { color: #eee; background-color: #fff; background-image: url(\"bg!dark.png\"); }",
+        "p { color: #eee; background-color: #fff; background-image: url(bg!dark.png); }",
+        "p { color: #ccc; background: #fff; } div[title=\"/*\"] p { color: #000; }",
+        "p { color: #ccc; background: #fff; } p { content: \"/*\"; color: #000; }",
+        "p { color: #ccc; background: #fff; } p { cursor: url(a/*b.png), auto; color: #000; }",
+        "p { color: #ccc; background: #fff; } p/**/.a { color: #000; }",
+        "p { color: #ccc; background: #fff; } @media/**/screen { p { color: #000; } }",
+        "p { color: #ccc; background: #fff; } p { color: #000 ! important; }",
+    ] {
+        let html = "<div title=\"/*\"><p class=\"a\">Words</p></div>";
+        assert!(!is_low(css, html), "{css}");
+    }
+    for css in [
+        "p { color: #000 !ie; }",
+        "p { content: \"!important\"; }",
+        "p /* { color: #000; } */ { margin: 0 }",
+        "p/**/.b { color: #000; }",
+        "p { margin/**/: 0; background: /**/#fff/**/no-repeat }",
+        "h1 { background: URL( \"a.png\" ) } h1 { color: #000 }",
+    ] {
+        assert!(
+            is_low(&format!("{LOW} {css}"), "<p class=\"a\">Words</p>"),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn epub_a11y_reads_a_string_with_a_line_end_of_windows() {
+    let css =
+        "p { background: #fff; color: #ccc; }\r\np { content: \"a\\\r\nb\"; color: #000; }\r\n";
+    let link = "</title><link rel=\"stylesheet\" href=\"../styles/a.css\"/>";
+    let mut book = epub3().page(WORDS).edit(PAGE, "</title>", link);
+    book.0.push(("OPS/styles/a.css", css.into()));
+    assert_eq!(book.messages(), [""; 0]);
+}
+
+#[test]
+fn epub_a11y_ranks_a_style_attribute_and_an_id_above_classes() {
+    let low = "color: #eee; background: #fff;";
+    let good = "color: #000; background: #fff;";
+    let first = "p { margin: 0; }";
+    for (css, attributes, expected) in [
+        (
+            format!("{first} p:not(.a):not(.b) {{ color: #000; }}"),
+            format!("style=\"{low}\""),
+            true,
+        ),
+        (
+            format!("{first} {} {{ {low} }}", "#a".repeat(4096)),
+            format!("id=\"a\" style=\"{good}\""),
+            false,
+        ),
+        (
+            format!("#good {{ {good} }} {} {{ {low} }}", ".a".repeat(1024)),
+            "id=\"good\" class=\"a\"".into(),
+            false,
+        ),
+        (
+            format!(".a {{ {good} }} body p {{ {low} }}"),
+            "class=\"a\"".into(),
+            false,
+        ),
+        (
+            format!("{first} #a {{ color: #000 !important; }}"),
+            format!("id=\"a\" style=\"{low}\""),
+            false,
+        ),
+        (
+            format!("{first} #a {{ color: #000 !important; }}"),
+            "id=\"a\" style=\"color: #eee !important; background: #fff;\"".into(),
+            true,
+        ),
+    ] {
+        let html = format!("<p {attributes}>Words</p>");
+        assert_eq!(is_low(&css, &html), expected, "{css:.80} {html}");
+    }
+}
+
+#[test]
+fn epub_a11y_ranks_important_values_of_layers_first() {
+    let late = "p { color: #ccc !important; background: #fff; }";
+    let id = "#a { color: #ccc !important; background: #fff; }";
+    for css in [
+        format!("@layer base {{ p {{ color: #000 !important; }} }} {late}"),
+        format!("@layer base {{ p {{ color: #000 !important; }} }} {id}"),
+        format!("@media screen {{ @layer base {{ p {{ color: #000 !important; }} }} }} {id}"),
+        format!("@layer base {{ @media screen {{ p {{ color: #000 !important; }} }} }} {id}"),
+        format!(
+            "@layer a {{ p {{ color: #000 !important; }} }} @layer b {{ p {{ color: #ccc !important; }} }} \
+             p {{ background: #fff; }}"
+        ),
+        format!("@scope (body) {{ p {{ color: #000; }} }} {LOW}"),
+    ] {
+        assert!(!is_low(&css, "<p id=\"a\">Words</p>"), "{css}");
+    }
+    let layer = "@layer base { p { color: #000 !important; } }";
+    let inline = "<p style=\"color: #ccc !important; background: #fff\">Words</p>";
+    assert!(is_low(layer, inline));
+}
+
+#[test]
+fn epub_a11y_ignores_the_styles_of_a_template() {
+    let page = |name: &str| format!("<{name}><style>{LOW}</style></{name}><p>Words</p>");
+    assert!(is_low("", &page("div")));
+    for name in ["template", "noscript"] {
+        assert!(!is_low("", &page(name)), "{name}");
+    }
+    let good = "<noscript><style>p { color: #000 }</style></noscript><p>Words</p>";
+    assert!(!is_low(LOW, good));
+    assert!(is_low(LOW, &good.replace("noscript", "template")));
+}
+
+#[test]
+fn epub_a11y_does_not_measure_text_without_a_size() {
+    let low = "color: #eee; background: #fff;";
+    for size in ["0", "0px", "0em", "0%"] {
+        assert!(
+            !is_low_inline(&format!("{low} font-size: {size}")),
+            "{size}"
+        );
+    }
+    assert!(is_low_inline(&format!("{low} font-size: 1px")));
+    let html = "<div style=\"font-size: 1e200em\"><div style=\"font-size: 1e200em\">\
+                <p style=\"font-size: 0em\">Words</p></div></div>";
+    assert!(!is_low("p { color: #eee; background: #fff; }", html));
+}
+
 #[test]
 fn epub_a11y_contrast_check_has_bounds() {
     let words = |count: usize| "<p class=\"a b\">x</p>".repeat(count);
