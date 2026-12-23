@@ -13,8 +13,6 @@ use crate::{CrateResult, path};
 
 /// The limit is for one book. The check does not measure the text after it.
 const MAX_STEPS: usize = 100_000_000;
-/// The limit is for the `style` elements and attributes of one page, and also
-/// for all style files of the book. The check skips a page that needs more.
 const MAX_CSS: usize = 4 << 20;
 
 const STEPS_OF_ELEMENT: usize = 16;
@@ -188,7 +186,6 @@ impl<'c> Contrast<'c> {
     }
 }
 
-/// Returns the styles of a page in the order of the page.
 fn style_sources(html: &XmlElement) -> Vec<(&XmlElement, Media)> {
     let mut sources = Vec::new();
     let mut stack = vec![(html, false)];

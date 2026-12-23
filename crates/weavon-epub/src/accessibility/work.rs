@@ -4,8 +4,6 @@ use crate::BoxError;
 
 const STEPS_BETWEEN_DEADLINE_CHECKS: usize = 4096;
 
-/// The work that is left for one book. One step is about the time to read one
-/// byte.
 pub(super) struct Work<'a> {
     context: &'a Context,
     left: usize,
@@ -13,7 +11,6 @@ pub(super) struct Work<'a> {
 }
 
 pub(super) enum Stop {
-    /// The check of the page ends without an error.
     Limit,
     Error(BoxError),
 }
@@ -51,11 +48,30 @@ impl<'a> Work<'a> {
         }
     }
 
-    /// Ends the check of one page. A deadline has priority over a limit.
     pub(super) fn end_page(&self, result: Result<(), Stop>) -> Result<(), BoxError> {
         if let Err(Stop::Error(error)) = result {
             return Err(error);
         }
         Ok(self.context.check_deadline()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn work_stops_at_the_deadline_and_at_its_limit() {
+        let mut context = Context::pure();
+        let mut work = Work::new(&context, 10_000);
+        assert!(work.take(10_000).is_ok());
+        assert!(matches!(work.take(1), Err(Stop::Limit)));
+
+        context.set_deadline(Some(Instant::now()));
+        let mut work = Work::new(&context, usize::MAX);
+        let result = (0..STEPS_BETWEEN_DEADLINE_CHECKS).try_for_each(|_| work.take(1));
+        assert!(matches!(result, Err(Stop::Error(_))));
     }
 }

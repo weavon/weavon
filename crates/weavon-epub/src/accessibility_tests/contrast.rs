@@ -627,11 +627,11 @@ fn epub_a11y_contrast_check_stops_at_the_deadline() {
     assert!(matches!(error, weavon_core::Error::Timeout), "{error}");
 }
 
-/// Checks a book whose deadline is over before the check of the colors ends.
 fn error_after_deadline(book: &Files) -> weavon_core::Error {
+    let book = book.zip();
     let mut context = Context::pure();
     context.set_deadline(Some(Instant::now() + Duration::from_millis(5)));
-    check(&book.zip(), &mut context).unwrap_err()
+    check(&book, &mut context).unwrap_err()
 }
 
 #[test]

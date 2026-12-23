@@ -7,9 +7,6 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 use super::conform::{MAX_DEPTH, find};
 use super::elements::{Rule, base_rule, has_word, is_block, is_void};
 
-/// Empties the description of the only image of a figure when the caption has
-/// the same text. The page shows the description of a missing image, so the
-/// figure would show the text two times.
 pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str) -> bool) {
     let Block::Figure(figure) = block else {
         return;
@@ -31,10 +28,8 @@ pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str)
     }
 }
 
-/// The depths are the numbers of open elements outside an element.
 struct Figure<'a> {
     depth: usize,
-    /// The first element in the figure whose content readers do not show.
     hidden_depth: Option<usize>,
     missing_images: Vec<(usize, &'a str)>,
     caption: Option<Caption>,
@@ -95,7 +90,6 @@ pub(super) fn missing_images_with_equal_caption(
                 if is_block(name) || name == "br" {
                     figure.add_to_caption(" ");
                 }
-                // The page removes the `aria-hidden` of an equal caption.
                 let is_hidden = has_hidden_content(name, attributes, modern)
                     || (modern && !is_caption && find(attributes, "aria-hidden") == Some("true"));
                 if name == "img" {
@@ -171,8 +165,6 @@ impl Figure<'_> {
     }
 }
 
-/// Tells whether readers show no text of an element. The text of a drawing and
-/// the source of a formula are not text of the page.
 fn has_hidden_content(name: &str, attributes: &[BorrowedAttr<'_>], modern: bool) -> bool {
     let has_hiding_style = || {
         find(attributes, "style").is_some_and(|style| {

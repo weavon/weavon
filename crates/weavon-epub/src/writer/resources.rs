@@ -64,7 +64,6 @@ impl Resources {
         })
     }
 
-    /// Tells whether `url` is the result of [`Self::embed`] for a missing file.
     pub(super) fn is_missing(&self, url: &str) -> bool {
         url.strip_prefix("../")
             .and_then(|source| self.mapped.get(source))

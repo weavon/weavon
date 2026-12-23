@@ -1,5 +1,3 @@
-//! Splits CSS text into its parts.
-
 use std::borrow::Cow;
 
 use weavon_core::shared::{str_from, str_range};
@@ -18,9 +16,6 @@ impl<'a> Cursor<'a> {
         self.text.as_bytes().get(at).copied()
     }
 
-    /// Returns the text up to one of the ASCII characters `ends`, and moves
-    /// after that character. A character in a string, a comment, parentheses
-    /// or square brackets is not an end.
     pub(super) fn until_top_level(&mut self, ends: &[u8]) -> (&'a str, Option<u8>) {
         let start = self.at;
         let mut depth = 0usize;
@@ -39,7 +34,6 @@ impl<'a> Cursor<'a> {
         (str_from(self.text, start), None)
     }
 
-    /// Moves after one string, comment, address, escape or other character.
     fn skip_part(&mut self) -> Part {
         let start = self.at;
         self.at += 1;
@@ -52,7 +46,7 @@ impl<'a> Cursor<'a> {
                 self.at = end.map_or(self.text.len(), |end| self.at + end + 3);
                 part = Part::Comment;
             }
-            Some(b'(') if self.is_address(start) => {
+            Some(b'(') if self.is_unquoted_url(start) => {
                 self.skip_to(b")");
                 self.at += 1;
             }
@@ -64,7 +58,6 @@ impl<'a> Cursor<'a> {
         part
     }
 
-    /// Moves after the parentheses that open at the cursor.
     fn skip_parentheses(&mut self) {
         let mut depth = 0usize;
         while self.at < self.text.len() {
@@ -108,7 +101,7 @@ impl<'a> Cursor<'a> {
 
     /// Tells whether the parenthesis at `open` starts an address without
     /// quotes. Quotes and comment marks are plain characters in it.
-    fn is_address(&self, open: usize) -> bool {
+    fn is_unquoted_url(&self, open: usize) -> bool {
         let before = str_range(self.text, 0, open).as_bytes();
         let Some((before, name)) = before.split_last_chunk::<3>() else {
             return false;
@@ -194,8 +187,6 @@ pub(super) fn split_name(text: &str) -> (&str, &str) {
     (str_range(text, 0, end), str_from(text, end))
 }
 
-/// The words of a value. A function with its arguments is one word, and a word
-/// can start directly after a function or before a `#`.
 pub(super) fn words(value: &str) -> impl Iterator<Item = &str> {
     let mut rest = value;
     std::iter::from_fn(move || {

@@ -20,12 +20,10 @@ const PIXELS_OF_ROOT: f64 = 16.0;
 
 const STEPS_OF_ELEMENT: usize = 16;
 const STEPS_OF_DECLARATION: usize = 64;
-// A selector needs much more memory than its text.
 const STEPS_OF_SELECTOR: usize = 256;
 const STEPS_OF_BYTE_OF_SELECTOR: usize = 16;
 const STEPS_OF_TEST: usize = 2;
 
-/// A longer list of media queries gives [`Media::Unknown`].
 const MAX_LENGTH_OF_QUERIES: usize = 4096;
 
 const NAMED_SIZES: [(&str, f64); 9] = [
@@ -86,8 +84,7 @@ struct Rank {
 }
 
 /// The place of a declaration, in the order of CSS Cascade 5 for values with
-/// `!important`. The value of a layer is always unknown, so the order of the
-/// layers has no effect.
+/// `!important`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
     Sheet,
@@ -151,7 +148,6 @@ pub(super) enum Media {
     Never,
 }
 
-/// The parts of an element that a selector can test.
 #[derive(Clone, Copy)]
 pub(super) struct Node<'a> {
     name: &'a str,
@@ -455,7 +451,6 @@ fn size(value: &str) -> Option<Size> {
         "in" => Size::Pixels(count * 96.0),
         "cm" => Size::Pixels(count * 96.0 / 2.54),
         "mm" => Size::Pixels(count * 96.0 / 25.4),
-        // The size of the parent can be unknown.
         "em" | "%" | "rem" if count == 0.0 => Size::Pixels(0.0),
         "em" => Size::OfParent(count),
         "%" => Size::OfParent(count / 100.0),
@@ -490,8 +485,6 @@ impl Media {
 }
 
 impl Sheet {
-    /// Returns `None` for a sheet with a nested rule, an `@import`, a `@scope`
-    /// or names of another namespace, because the check reads none of them.
     pub(super) fn parse(
         css: &str,
         media: Media,
@@ -555,7 +548,8 @@ impl Sheet {
                 }
                 (_, Some((name, _))) if name.eq_ignore_ascii_case("import") => return Ok(None),
                 (_, Some((name, value)))
-                    if name.eq_ignore_ascii_case("namespace") && is_other_namespace(value) =>
+                    if name.eq_ignore_ascii_case("namespace")
+                        && sets_other_default_namespace(value) =>
                 {
                     return Ok(None);
                 }
@@ -727,9 +721,7 @@ struct Parsed {
     never_matches_text: bool,
 }
 
-/// Tells whether the text of a `@namespace` rule sets a namespace other than
-/// XHTML for the names without a prefix.
-fn is_other_namespace(text: &str) -> bool {
+fn sets_other_default_namespace(text: &str) -> bool {
     let text = text.trim_start();
     let has_prefix =
         !text.starts_with(['"', '\'']) && !text.to_ascii_lowercase().starts_with("url(");
@@ -739,8 +731,7 @@ fn is_other_namespace(text: &str) -> bool {
             .all(|part| part.trim() != XHTML)
 }
 
-/// Returns the namespace prefix of a name and the text after the bar.
-fn split_prefix(text: &str) -> Option<(&str, &str)> {
+fn split_namespace_prefix(text: &str) -> Option<(&str, &str)> {
     let (prefix, rest) = if let Some(rest) = text.strip_prefix('*') {
         ("*", rest)
     } else {
@@ -759,9 +750,8 @@ fn parse_selector(text: &str) -> Option<Parsed> {
     let mut is_empty = true;
     let mut rest = text.trim();
     loop {
-        if is_empty && let Some((prefix, name)) = split_prefix(rest) {
-            // The names of the page are in one namespace, but the prefix can
-            // be for another.
+        if is_empty && let Some((prefix, name)) = split_namespace_prefix(rest) {
+            // The prefix can be for another namespace than that of the element.
             tests_are_complete &= prefix == "*";
             rest = name;
         }

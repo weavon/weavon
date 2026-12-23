@@ -15,8 +15,8 @@ pub(super) enum CssColor {
     Unknown,
 }
 
-/// The named colors of CSS Color Module Level 4, in the order of the names. A
-/// system color is not here, because the program of the reader sets it.
+/// The named colors of CSS Color Module Level 4. A system color is not here,
+/// because the program of the reader sets it.
 const NAMES: [(&str, &str); 149] = [
     ("aliceblue", "f0f8ff"),
     ("antiquewhite", "faebd7"),
@@ -343,4 +343,19 @@ pub(super) fn number(text: &str) -> Option<f64> {
     let is_number = |c: u8| c.is_ascii_digit() || b"+-.e".contains(&c);
     let value = weavon_data::parse_f64(text).filter(|value| value.is_finite());
     value.filter(|_| text.bytes().all(is_number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_named_color_has_a_value() {
+        for (name, _) in NAMES {
+            assert!(
+                matches!(CssColor::parse(name), Some(CssColor::Is(_))),
+                "{name}"
+            );
+        }
+    }
 }
