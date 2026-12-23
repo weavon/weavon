@@ -39,7 +39,7 @@ fn passes(pdf: &[u8], change: impl FnOnce(String) -> String) -> (bool, String) {
     (check.passed, check.message.clone())
 }
 
-/// Each result is the result of veraPDF for the same packet.
+/// Each result is the result of veraPDF 1.30.4 for the same packet.
 #[test]
 fn the_pdfa_check_reads_the_schema_of_each_xmp_property() {
     let pdf = sample();
@@ -116,7 +116,7 @@ fn the_pdfa_check_reads_the_schema_of_each_xmp_property() {
     }
 }
 
-/// Each result is the result of veraPDF for the same packet.
+/// Each result is the result of veraPDF 1.30.4 for the same packet.
 #[test]
 fn the_pdfa_check_reads_each_extension_schema_alone() {
     let pdf = sample();
@@ -169,7 +169,7 @@ fn the_pdfa_check_reads_each_extension_schema_alone() {
     }
 }
 
-/// Each result is the result of veraPDF for the same packet. The results are
+/// Each result is the result of veraPDF 1.30.4 for the same packet. The results are
 /// for PDF/A-2u and for PDF/UA-1.
 #[test]
 fn the_checks_read_the_form_of_the_packet() {
@@ -279,7 +279,7 @@ fn the_checks_read_the_form_of_the_packet() {
     }
 }
 
-/// Each result is the result of veraPDF for the same values.
+/// Each result is the result of veraPDF 1.30.4 for the same values.
 #[test]
 fn the_pdfa_check_reads_the_type_of_each_predefined_property() {
     let pdf = sample();
@@ -354,7 +354,7 @@ fn the_pdfa_check_reads_the_type_of_each_predefined_property() {
     }
 }
 
-/// Each result is the result of veraPDF for the same extension schema.
+/// Each result is the result of veraPDF 1.30.4 for the same extension schema.
 #[test]
 fn the_pdfa_check_reads_each_field_of_an_extension_schema() {
     let pdf = sample();

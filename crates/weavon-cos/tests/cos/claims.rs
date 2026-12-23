@@ -124,7 +124,6 @@ fn with_packet(packet: &str) -> Vec<u8> {
     pdf.bytes
 }
 
-/// Returns the claims and the packet of `pdf`.
 fn claims_and_packet(pdf: &[u8]) -> (StandardClaims, String) {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, no_repair()).unwrap();

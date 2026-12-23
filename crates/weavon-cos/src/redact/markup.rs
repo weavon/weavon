@@ -89,7 +89,6 @@ pub(super) fn shown(text: &str) -> (Cow<'_, str>, Vec<&str>) {
     (Cow::Owned(out), markup)
 }
 
-/// An XMP packet without the markup that can split a text.
 pub(super) struct Bare<'t> {
     pub(super) text: String,
     pub(super) removed: Vec<&'t str>,
@@ -129,8 +128,6 @@ pub(super) fn bare<'t>(packet: &'t str, is_kept: &dyn Fn(&str) -> bool) -> Bare<
     Bare { text, removed }
 }
 
-/// Returns `true` for data that starts as an XMP packet, also when no key of
-/// the PDF says so.
 pub(super) fn is_packet(text: &str) -> bool {
     let text = text.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
     let mut starts = ["<?xpacket", "<x:xmpmeta", "<rdf:RDF"].into_iter();

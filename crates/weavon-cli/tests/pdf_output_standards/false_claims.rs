@@ -2,8 +2,6 @@ use super::*;
 
 const CLAIM: &str = "<pdfaid:part>2</pdfaid:part>";
 
-/// Writes a copy of `from` whose first page draws a new image and uses a new
-/// graphics state.
 fn with_graphics(from: &Path, to: &Path, image: &str, state: &str) {
     let source = SliceSource(std::fs::read(from).unwrap());
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -43,9 +41,8 @@ fn with_graphics(from: &Path, to: &Path, image: &str, state: &str) {
     std::fs::write(to, out).unwrap();
 }
 
-/// Checks that `--pdf-check` refuses `in.pdf` and that no command writes a new
-/// file with its PDF/A claim. An assembly drops the metadata of each file that
-/// is not the main file, so the new file can satisfy the claim of the main file.
+/// An assembly drops the metadata of each file that is not the main file, so the
+/// new file can satisfy the claim of the main file.
 fn assert_no_command_keeps_the_claim(work: &Work, case: &str) {
     let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
         .current_dir(&work.0)

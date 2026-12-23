@@ -9,10 +9,8 @@ use crate::overlay::{Node, Overlay, collect_refs};
 /// Table 122) and the map of a CIDFont from CIDs to glyphs (Table 117).
 const GLYPH_DATA_KEYS: &str = "FontFile FontFile2 FontFile3 CIDToGIDMap";
 
-/// The streams whose use comes from the objects that name them.
 #[derive(Default)]
 pub(crate) struct Uses {
-    /// The streams that hold glyph data.
     pub(crate) programs: BTreeSet<ObjRef>,
     /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
     pub(crate) maps: BTreeSet<ObjRef>,
@@ -86,9 +84,6 @@ impl Uses {
     }
 }
 
-/// Returns `true` for the dictionary of a stream that holds content. These
-/// are the form XObjects, the tiling patterns and each stream with
-/// resources.
 pub(crate) fn is_content(dict: &Dict) -> bool {
     dict.get(b"Resources").is_some()
         || dict.has_name(b"Subtype", b"Form")

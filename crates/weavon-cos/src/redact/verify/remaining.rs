@@ -24,7 +24,8 @@ pub struct RemainingText {
     /// The streams that do not decode or parse. A text can be in them.
     pub unchecked: Vec<ObjRef>,
     /// The attached files that are not text, such as a ZIP archive or an
-    /// image. The texts have only the runs of characters in their data.
+    /// image. The texts have only the runs of characters in their data. A run
+    /// in UTF-16 is text of the Latin, Greek or Cyrillic script.
     pub binary_files: Vec<ObjRef>,
 }
 
@@ -77,7 +78,7 @@ impl Reader<'_> {
         match object {
             Object::Name(name) => {
                 self.holds_target |= self.names.remains(name);
-                self.name_texts.extend(self.names.text(name));
+                self.name_texts.extend(self.names.changeable_text(name));
             }
             Object::String(string) => {
                 let mut patterns = self.names.patterns.iter();
@@ -122,8 +123,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
     Ok(read(doc, targets, None)?.text)
 }
 
-/// Reads the text of [`remaining_text`] and the data of each JPEG image. The
-/// images are those of the image streams and of the inline images.
+/// Reads the text of [`remaining_text`] and the data of each JPEG image.
 ///
 /// # Errors
 ///

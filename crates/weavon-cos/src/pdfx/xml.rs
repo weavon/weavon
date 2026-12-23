@@ -27,7 +27,6 @@ impl QName {
         *self.namespace == *namespace && self.local == local
     }
 
-    /// The parts that make two names equal.
     pub(super) fn key(&self) -> (&str, &str) {
         (&self.namespace, &self.local)
     }

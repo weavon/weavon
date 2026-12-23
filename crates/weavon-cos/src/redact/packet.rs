@@ -8,8 +8,7 @@ use crate::limits::CosLimits;
 use crate::pdfx::{Property, Xmp, replaced};
 use crate::sort::sorted_by;
 
-/// The bytes that show if data is a packet.
-const START: usize = 256;
+const SNIFF_LEN: usize = 256;
 
 fn holds(patterns: &[Pattern], text: &str) -> bool {
     let mut patterns = patterns.iter();
@@ -50,7 +49,6 @@ pub(super) fn scrub(
     Ok(Some(encoding.encode(&clean.unwrap_or_default())))
 }
 
-/// Returns each text of the packet, also of its comments and instructions.
 pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     let packet = Encoding::of_xml(data).decode(data);
     let Bare { text, removed } = markup::bare(&packet, &|_| true);
@@ -62,19 +60,17 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     Ok(texts)
 }
 
-/// Returns the packet without comments and character data sections.
 pub(crate) fn plain_packet(data: &[u8]) -> String {
     markup::bare(&Encoding::of_xml(data).decode(data), &|_| true).text
 }
 
-/// Returns `true` when the source or the shown text of the packet has `name`.
 pub(crate) fn names_in_packet(data: &[u8], name: &str) -> bool {
     let packet = Encoding::of_xml(data).decode(data);
     packet.contains(name) || markup::shown(&packet).0.contains(name)
 }
 
 pub(super) fn is_packet(data: &[u8]) -> bool {
-    let start = &data[..data.len().min(START)];
+    let start = &data[..data.len().min(SNIFF_LEN)];
     markup::is_packet(&Encoding::of_xml(start).decode(start))
 }
 

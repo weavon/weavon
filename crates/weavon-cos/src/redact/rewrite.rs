@@ -135,8 +135,7 @@ impl<'p> Redactor<'p> {
             .any(|pattern| pattern::in_bytes(pattern, data))
     }
 
-    /// Returns `true` when the bytes hold a match that the operators do not
-    /// have, so the content needs new bytes.
+    /// Returns `true` when the bytes or an unused operand hold a match.
     pub(crate) fn is_stale(&mut self, data: &[u8], unused: &Unused) -> Result<bool> {
         if self.holds_pattern(data) {
             return Ok(true);

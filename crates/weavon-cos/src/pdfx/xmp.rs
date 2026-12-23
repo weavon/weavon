@@ -54,9 +54,7 @@ pub(crate) struct Text {
 pub struct Xmp {
     pub(crate) properties: Vec<Property>,
     pub(crate) texts: Vec<Text>,
-    /// The first reason why the packet is not RDF.
     rdf_defect: Option<&'static str>,
-    /// The first reason why PDF/A-2 does not permit the form of the packet.
     archive_defect: Option<&'static str>,
     /// The namespace of each standard that the packet names in a place where
     /// a claim cannot be.
@@ -105,8 +103,8 @@ impl Reader {
         }
     }
 
-    /// Only the header of the packet can be in the metadata, with no `bytes`
-    /// and no `encoding` (ISO 19005-2, 6.6.2.1).
+    /// PDF/A-2 permits no `bytes` and no `encoding` in the header of the packet
+    /// (ISO 19005-2, 6.6.2.1).
     fn check_instruction(&mut self, text: &str) {
         if self.values.is_in_rdf() {
             self.values.refuse("RDF has a processing instruction");
@@ -189,8 +187,6 @@ impl Reader {
         }
     }
 
-    /// PDF/A gives some names a fixed prefix (ISO 19005-2, 6.6.2.3.3 and
-    /// 6.6.4).
     fn check_name(&mut self, name: &QName) {
         if types::required_prefix(&name.namespace).is_some_and(|prefix| prefix != name.prefix) {
             let reason = "a name of PDF/A has another prefix";

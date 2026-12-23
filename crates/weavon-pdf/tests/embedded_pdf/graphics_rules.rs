@@ -12,8 +12,7 @@ fn parse(source: &str) -> Object {
     parse_object(source.as_bytes(), &CosLimits::default()).unwrap()
 }
 
-/// Adds `streams`, `resources` and `content` to the first page of `pdf`. `@0`
-/// is the reference of the first stream.
+/// `@0` is the reference of the first stream.
 fn with_graphics(
     pdf: &[u8],
     streams: &[(String, &str)],
@@ -82,7 +81,7 @@ fn sample() -> Vec<u8> {
     ))
 }
 
-/// Each result is the result of veraPDF for the same graphics state, except
+/// Each result is the result of veraPDF 1.30.4 for the same graphics state, except
 /// for an array of blend modes. There each name must be a blend mode.
 #[test]
 fn the_pdfa_check_reads_each_graphics_state() {
@@ -130,7 +129,7 @@ fn the_pdfa_check_reads_each_graphics_state() {
     }
 }
 
-/// Each result is the result of veraPDF for the same object.
+/// Each result is the result of veraPDF 1.30.4 for the same object.
 #[test]
 fn the_pdfa_check_reads_each_image_and_form() {
     let pdf = sample();
@@ -283,7 +282,7 @@ fn the_pdfa_check_reads_the_graphics_of_each_nested_object() {
     }
 }
 
-/// Each result is the result of veraPDF for the same metadata of an image.
+/// Each result is the result of veraPDF 1.30.4 for the same metadata of an image.
 #[test]
 fn the_pdfa_check_reads_the_metadata_of_an_image() {
     let pdf = sample();

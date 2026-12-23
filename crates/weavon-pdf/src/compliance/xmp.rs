@@ -10,8 +10,7 @@ pub(super) type Packet = std::result::Result<Xmp, String>;
 
 const PACKET_KEYS: [(&str, &str); 2] = [("Type", "Metadata"), ("Subtype", "XML")];
 
-/// Reads the packet of the catalog. The keys of the stream must say that it
-/// is a packet (ISO 32000-1, 14.3.2).
+/// The keys of the stream must say that it is a packet (ISO 32000-1, 14.3.2).
 pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
     let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
         return Err("Catalog is missing readable /Metadata XMP stream.".to_owned());

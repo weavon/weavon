@@ -9,7 +9,6 @@ const MIN_RUN: usize = 6;
 
 pub(super) struct Plain {
     pub(super) texts: Vec<String>,
-    /// `true` when all the data is text.
     pub(super) is_whole: bool,
 }
 
@@ -26,7 +25,6 @@ pub(super) fn read(data: &[u8]) -> Plain {
     }
 }
 
-/// Returns the shown text of XML and each comment and instruction of it.
 pub(super) fn with_markup(text: &str) -> Vec<String> {
     let (text, markup) = shown(text);
     let markup = markup.into_iter().map(str::to_owned);
@@ -56,7 +54,6 @@ fn is_control(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\x0C')
 }
 
-/// The runs of characters in binary data, as UTF-8 and as UTF-16.
 fn runs(data: &[u8]) -> Vec<String> {
     let mut found = Vec::new();
     for chunk in data.utf8_chunks() {
@@ -73,8 +70,8 @@ fn runs(data: &[u8]) -> Vec<String> {
             let mut run = String::new();
             // The last unit ends the last run.
             for unit in pairs.iter().map(|&pair| unit(pair)).chain([0]) {
-                // Each two bytes are a character, so only the Latin, Greek
-                // and Cyrillic scripts show that the data is text.
+                // Each two bytes are a character, so the result has only the
+                // runs of the Latin, Greek and Cyrillic scripts.
                 match char::from_u32(unit.into()).filter(|&c| c < '\u{530}' && !is_control(c)) {
                     Some(c) => run.push(c),
                     None if run.chars().nth(MIN_RUN - 1).is_some() => {

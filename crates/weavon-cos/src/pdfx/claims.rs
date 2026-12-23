@@ -30,7 +30,8 @@ pub struct StandardClaims {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PdfAClaim {
-    /// The part of PDF/A, for example `2`.
+    /// The part of PDF/A, for example `2`. It is empty for a claim with no one
+    /// part, as [`StandardClaims`] describes.
     pub part: String,
     /// The conformance level, for example `U`. It is empty when the packet
     /// has none.
@@ -136,8 +137,8 @@ impl StandardClaims {
 }
 
 /// Writes `doc` to `out` with an incremental update that removes each claim
-/// of `broken` from its XMP metadata. The other properties stay when a reader
-/// can find them.
+/// of `broken` from its XMP metadata. The other properties stay, but an empty
+/// packet replaces a packet that a reader cannot read without the claim.
 ///
 /// # Errors
 ///

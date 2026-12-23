@@ -104,8 +104,7 @@ pub(crate) struct Names<'p> {
     fixed: BTreeSet<Name>,
     /// Names of the file that can be equal to a new name.
     taken: BTreeSet<Name>,
-    /// The last number after each clean text.
-    numbers: BTreeMap<String, u64>,
+    last_numbers: BTreeMap<String, u64>,
     pub(crate) cleaned: u64,
 }
 
@@ -118,7 +117,7 @@ impl<'p> Names<'p> {
             destinations: BTreeSet::new(),
             fixed: BTreeSet::new(),
             taken: BTreeSet::new(),
-            numbers: BTreeMap::new(),
+            last_numbers: BTreeMap::new(),
             cleaned: 0,
         }
     }
@@ -169,8 +168,7 @@ impl<'p> Names<'p> {
         self.holds_text(name) && !self.is_syntax(name)
     }
 
-    /// The text of a name that the redaction can change.
-    pub(crate) fn text(&self, name: &Name) -> Option<String> {
+    pub(crate) fn changeable_text(&self, name: &Name) -> Option<String> {
         (!self.is_syntax(name)).then(|| pattern::name_text(name))
     }
 
@@ -206,7 +204,7 @@ impl<'p> Names<'p> {
     }
 
     fn fresh(&mut self, clean: String) -> Result<Name> {
-        let number = self.numbers.entry(clean.clone()).or_default();
+        let number = self.last_numbers.entry(clean.clone()).or_default();
         loop {
             self.limits.check()?;
             *number += 1;
@@ -250,7 +248,7 @@ impl<'p> Names<'p> {
                 let clean = clean.map(|clean| text::text_string(&clean));
                 let bytes = &clean.as_ref().unwrap_or(string).bytes;
                 let mut patterns = self.patterns.iter();
-                // Other encodings of the text have no safe cut.
+                // Other encodings of the text have no safe cut, so the full string goes.
                 if patterns.any(|pattern| pattern::in_bytes(pattern, bytes)) {
                     Some(Object::String(text::text_string("")))
                 } else {

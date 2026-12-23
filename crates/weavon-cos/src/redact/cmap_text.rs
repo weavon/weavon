@@ -33,7 +33,6 @@ pub(crate) fn holds(pattern: &Pattern, data: &[u8]) -> bool {
     pattern::in_bytes(pattern, &text(data))
 }
 
-/// Returns the text that is no word or number of the syntax.
 pub(crate) fn texts(data: &[u8]) -> Vec<String> {
     let text = text(data);
     let parts = text.split(|&byte| byte == SYNTAX_MARK);

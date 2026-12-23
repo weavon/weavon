@@ -12,25 +12,22 @@ const PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
 const TYPE: &str = "http://www.aiim.org/pdfa/ns/type#";
 const FIELD: &str = "http://www.aiim.org/pdfa/ns/field#";
 
-/// The names and the types of a schema.
 pub(super) struct Schema {
     pub(super) properties: BTreeMap<String, String>,
     pub(super) structures: Structures,
 }
 
-/// The last schema of each namespace.
+/// For two schemas of one namespace, the last one applies, as in veraPDF.
 pub(super) type Schemas = BTreeMap<String, Schema>;
 
-/// The fields of one description. Each text is there and is simple text.
 struct Description<'v> {
     texts: Vec<&'v str>,
     list: &'v [Item],
     second_list: &'v [Item],
 }
 
-/// Reads the fields `texts` and the optional ordered arrays `lists` of
-/// `value`. Returns `None` when a field is missing, is unknown, or has a
-/// value of another kind.
+/// Each field of `texts` must have simple text. The arrays `lists` are
+/// optional.
 fn description<'v>(
     value: &'v Value,
     namespace: &str,

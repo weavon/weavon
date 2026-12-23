@@ -42,12 +42,10 @@ struct Frame {
     has_language: bool,
 }
 
-/// Builds the value of each property from the elements of a packet.
 #[derive(Default)]
 pub(super) struct Builder {
     stack: Vec<Frame>,
     has_rdf: bool,
-    /// The first reason why a reader of RDF does not accept the packet.
     pub(super) defect: Option<&'static str>,
 }
 

@@ -1,8 +1,7 @@
 use super::*;
 
 /// The places in a PDF that no page shows.
-const PLACES: usize = 14;
-const PLACE_NAMES: [&str; PLACES] = [
+const PLACES: [&str; 14] = [
     "name",
     "name key",
     "comment of a page",
@@ -40,8 +39,7 @@ fn jpeg(segments: &[(u8, Vec<u8>)]) -> Vec<u8> {
     data
 }
 
-/// Writes a copy of `pdf` with `token` in each of [`PLACES`]. The metadata of
-/// the catalog has each token of `packet`.
+/// The metadata of the catalog also has `packet`.
 fn planted(pdf: &[u8], token: &dyn Fn(usize) -> String, packet: &str) -> Vec<u8> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -164,7 +162,7 @@ fn planted_file(work: &Work, token: &dyn Fn(usize) -> String, packet: &str) {
     let pdf = planted(&std::fs::read(work.0.join("a.pdf")).unwrap(), token, packet);
     std::fs::write(work.0.join("in.pdf"), pdf).unwrap();
     let text = all_text(&work.0.join("in.pdf"));
-    for (place, name) in PLACE_NAMES.iter().enumerate() {
+    for (place, name) in PLACES.iter().enumerate() {
         assert!(text.contains(&token(place)), "{name}");
     }
 }
@@ -187,7 +185,7 @@ fn a_redaction_removes_the_matches_of_each_hidden_place() {
             let command = ["redact", "in.pdf", "-o", out];
             work.ok(".", &[&command[..], rule, verify].concat());
             let text = all_text(&work.0.join(out));
-            for (place, name) in PLACE_NAMES.iter().enumerate() {
+            for (place, name) in PLACES.iter().enumerate() {
                 assert!(!text.contains(&token(place)), "{rule:?} {out} {name}");
             }
         }
@@ -200,7 +198,7 @@ fn the_audit_of_a_redaction_reads_each_hidden_place() {
     planted_file(&work, &pattern_token, "");
     let pdf = std::fs::read(work.0.join("in.pdf")).unwrap();
     let surface = format!("{:?}", extract_pdf_audit_surface(&pdf).unwrap());
-    for (place, name) in PLACE_NAMES.iter().enumerate() {
+    for (place, name) in PLACES.iter().enumerate() {
         assert!(surface.contains(&pattern_token(place)), "{name}");
     }
 }
