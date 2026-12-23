@@ -11,3 +11,6 @@
 - `weavon redact` and `weavon pdf redact` find a term in the XMP metadata when a comment divides it, and they remove each comment that holds a term.
 - `weavon redact` and `weavon pdf redact` find a term in an XFA form or a rich text when a tag for bold, italic or another style divides it.
 - `weavon redact` and `weavon pdf redact` give new names in one pass when many names of a PDF hold a term.
+- `weavon redact` and `weavon pdf redact` read each part of a JPEG and of a JPEG 2000 image, also in an inline image. They write no file when a match remains in a JPEG 2000 image.
+- `weavon redact --scrub-metadata` also empties the metadata of each page, form, image and font of a PDF, and `--verify` reads them.
+- `weavon redact` and `weavon pdf redact` find a term that a comment or an inline element of HTML divides in rich text, metadata and binary data.

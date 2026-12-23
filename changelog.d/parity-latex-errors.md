@@ -19,3 +19,6 @@
 - The LaTeX reader counts a macro such as `\def\t{\iffalse}` as a conditional in a branch that it skips, as Pandoc does.
 - The LaTeX reader reads a `\fi` in the text of a `\verb` in a skipped branch, as Pandoc does.
 - The LaTeX reader reads macros that open conditionals in less time, and stops at the time limit also before the first step.
+- The LaTeX reader uses each `\fi` for one conditional only, and keeps a conditional that starts in a skipped branch, as Pandoc does.
+- The LaTeX reader reads a word with letters outside ASCII in the text of a `\verb`, and an error after it has the position that Pandoc gives.
+- The LaTeX reader stops at the time limit also inside a long option.
