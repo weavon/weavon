@@ -7,7 +7,8 @@ use weavon_ast::{
 use weavon_core::{Context, Error, ReaderOptions, Sources, Uncaught};
 
 use crate::escape::{
-    Arg, Line, args, attr, charge_cells, decode, depth, input_size, push_str, source_lines, words,
+    Arg, Line, args, attr, charge_cells, decode, depth, input_size, push_str, separate,
+    source_lines, words,
 };
 
 pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
@@ -37,7 +38,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> R
 }
 
 struct Parser<'a> {
-    lines: &'a [Line],
+    lines: &'a [Line<'a>],
     i: usize,
     limit: usize,
     cells: usize,
@@ -57,7 +58,7 @@ fn standard_name(key: &str) -> &'static str {
     ""
 }
 
-fn diagnostic(line: &Line, byte: usize, description: &str, expected: &str) -> Error {
+fn diagnostic(line: &Line<'_>, byte: usize, description: &str, expected: &str) -> Error {
     let column = weavon_core::shared::str_to(&line.text, byte)
         .chars()
         .count()
@@ -94,7 +95,7 @@ fn diagnostic(line: &Line, byte: usize, description: &str, expected: &str) -> Er
     )))
 }
 
-fn macro_error(line: &Line, byte: usize, name: &str) -> Error {
+fn macro_error(line: &Line<'_>, byte: usize, name: &str) -> Error {
     diagnostic(
         line,
         byte,
@@ -103,7 +104,7 @@ fn macro_error(line: &Line, byte: usize, name: &str) -> Error {
     )
 }
 
-fn param_offset(line: &Line, text: &str) -> usize {
+fn param_offset(line: &Line<'_>, text: &str) -> usize {
     line.text.len().saturating_sub(text.len())
 }
 
@@ -114,18 +115,18 @@ fn attach(out: &mut Vec<Inline>, incoming: Vec<Inline>, space: bool) {
     if matches!(out.as_slice(), [Inline::Str(text)] if text.is_empty()) {
         out.clear();
     }
-    if space && !out.is_empty() && !matches!(out.last(), Some(Inline::LineBreak | Inline::Space)) {
-        out.push(Inline::Space);
+    if space {
+        separate(out);
     }
     for inline in incoming {
-        match inline {
-            Inline::Str(ref s) if !s.is_empty() => push_str(out, s),
-            other => out.push(other),
+        match (out.last_mut(), &inline) {
+            (Some(Inline::Str(last)), Inline::Str(text)) if !text.is_empty() => last.push_str(text),
+            _ => out.push(inline),
         }
     }
 }
 
-fn request(line: &Line) -> (&str, &str) {
+fn request<'a>(line: &'a Line<'_>) -> (&'a str, &'a str) {
     line.request(false)
 }
 
@@ -161,8 +162,10 @@ fn opening(s: &str) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 fn callable(s: &str) -> bool {
-    opening(s).is_some()
-        || weavon_data::cold::contains_line(weavon_data::cold::ROFF_MDOC_CALLABLE, s)
+    // Most tokens are words that do not have the shape of a macro name.
+    matches!(s.as_bytes(), [b'A'..=b'Z', _] | [b'A'..=b'Z', _, _])
+        && (opening(s).is_some()
+            || weavon_data::cold::contains_line(weavon_data::cold::ROFF_MDOC_CALLABLE, s))
 }
 
 fn delimiter(s: &str) -> bool {
@@ -367,7 +370,7 @@ impl<'a> Parser<'a> {
 
     fn macro_tokens(
         &mut self,
-        line: &'a Line,
+        line: &'a Line<'a>,
         mac: &'a str,
         text: &'a str,
         level: usize,
@@ -993,5 +996,19 @@ fn flush(out: &mut Vec<Block>, para: &mut Vec<Inline>) {
             contents.clear();
         }
         out.push(Block::Para(contents));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_listed_macro_is_callable() {
+        let list = weavon_data::cold::get(weavon_data::cold::ROFF_MDOC_CALLABLE);
+        assert!(list.lines().count() > 50);
+        for name in list.lines() {
+            assert!(callable(name), "{name}");
+        }
     }
 }

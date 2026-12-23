@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::CrateResult as Result;
@@ -5,13 +6,21 @@ use weavon_ast::{Attr, Inline};
 use weavon_core::{Context, Error, SourcePos, Sources};
 
 #[derive(Clone)]
-pub(crate) struct Line {
-    pub text: String,
+pub(crate) struct Line<'a> {
+    pub text: Cow<'a, str>,
     pub source: Arc<str>,
     pub number: u32,
 }
 
-impl Line {
+impl Line<'_> {
+    pub(crate) fn into_owned(self) -> Line<'static> {
+        Line {
+            text: Cow::Owned(self.text.into_owned()),
+            source: self.source,
+            number: self.number,
+        }
+    }
+
     pub(crate) fn pos(&self, column: u32) -> SourcePos {
         SourcePos::new(&*self.source, self.number, column)
     }
@@ -50,13 +59,14 @@ pub(crate) fn input_size(sources: &Sources, ctx: &Context) -> Result<usize> {
     Ok(size)
 }
 
-pub(crate) fn source_lines(sources: &Sources, man: bool) -> Vec<Line> {
-    let mut lines = Vec::new();
+pub(crate) fn source_lines(sources: &Sources, man: bool) -> Vec<Line<'_>> {
+    let mut lines = Vec::<Line<'_>>::new();
     for source in &sources.0 {
-        if let Some(last) = lines.last().cloned() {
+        if let Some(last) = lines.last() {
             lines.push(Line {
-                text: String::new(),
-                ..last
+                text: Cow::Borrowed(""),
+                source: last.source.clone(),
+                number: last.number,
             });
         }
         lines.extend(scan(&source.name, &source.text, man));
@@ -68,9 +78,28 @@ fn line_number(index: usize) -> u32 {
     u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX)
 }
 
-pub(crate) fn scan(source: &str, text: &str, man: bool) -> Vec<Line> {
+/// Returns a physical line without its comment, and if the next line continues it.
+fn content(physical: &str, man: bool) -> (&str, bool) {
+    let mut rest = physical;
+    while let Some((_, tail)) = rest.split_once('\\') {
+        let mut chars = tail.chars();
+        let continues = match chars.next() {
+            Some('"') => false,
+            Some('#') | None if man => true,
+            _ => {
+                rest = chars.as_str();
+                continue;
+            }
+        };
+        let end = physical.len() - tail.len() - 1;
+        return (weavon_core::shared::str_to(physical, end), continues);
+    }
+    (physical, false)
+}
+
+pub(crate) fn scan<'a>(source: &str, text: &'a str, man: bool) -> Vec<Line<'a>> {
     let mut lines = Vec::new();
-    let mut logical = String::new();
+    let mut logical = Cow::Borrowed("");
     let mut start = 1;
     let mut pending = false;
     let source: Arc<str> = Arc::from(source);
@@ -78,34 +107,16 @@ pub(crate) fn scan(source: &str, text: &str, man: bool) -> Vec<Line> {
         if !pending {
             start = line_number(index);
         }
-        let mut chars = physical.char_indices();
-        let mut end = physical.len();
-        let mut continues = false;
-        while let Some((pos, ch)) = chars.next() {
-            if ch == '\\' {
-                match chars.next() {
-                    Some((_, '"')) => {
-                        end = pos;
-                        break;
-                    }
-                    Some((_, '#')) if man => {
-                        end = pos;
-                        continues = true;
-                        break;
-                    }
-                    None if man => {
-                        end = pos;
-                        continues = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
         // Keep comment requests out of the parser.
         if logical.is_empty() && physical.starts_with(".\\\"") {
             continue;
         }
-        logical.push_str(weavon_core::shared::str_to(physical, end));
+        let (content, continues) = content(physical, man);
+        if logical.is_empty() {
+            logical = Cow::Borrowed(content);
+        } else {
+            logical.to_mut().push_str(content);
+        }
         pending = continues;
         if !continues {
             lines.push(Line {
@@ -145,15 +156,15 @@ pub(crate) fn args(mut input: &str) -> Vec<Arg<'_>> {
         if quoted {
             input = weavon_core::shared::str_from(input, 1);
         }
-        let mut chars = input.char_indices();
+        let mut bytes = input.bytes().enumerate();
         let mut end = input.len();
         let mut tail = end;
-        while let Some((i, ch)) = chars.next() {
-            if ch == '\\' {
-                chars.next();
+        while let Some((i, byte)) = bytes.next() {
+            if byte == b'\\' {
+                bytes.next();
                 continue;
             }
-            if (quoted && ch == '"') || (!quoted && matches!(ch, ' ' | '\t')) {
+            if (quoted && byte == b'"') || (!quoted && matches!(byte, b' ' | b'\t')) {
                 end = i;
                 tail = i + 1;
                 break;
@@ -204,16 +215,30 @@ fn glyph(name: &str) -> char {
 
 pub(crate) fn words(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
-    for word in text
-        .split(|ch: char| ch.is_ascii_whitespace())
-        .filter(|word| !word.is_empty())
-    {
-        if !out.is_empty() {
-            out.push(Inline::Space);
-        }
+    append_words(&mut out, text, false);
+    out
+}
+
+pub(crate) fn append_words(out: &mut Vec<Inline>, text: &str, space: bool) {
+    let mut words = text.split_ascii_whitespace();
+    let Some(first) = words.next() else {
+        return;
+    };
+    if space {
+        separate(out);
+    }
+    push_str(out, first);
+    for word in words {
+        out.push(Inline::Space);
         out.push(Inline::Str(weavon_core::shared::text_from(word)));
     }
-    out
+}
+
+/// Adds a space, unless the output is empty or already ends with a space or a line break.
+pub(crate) fn separate(out: &mut Vec<Inline>) {
+    if !matches!(out.last(), None | Some(Inline::Space | Inline::LineBreak)) {
+        out.push(Inline::Space);
+    }
 }
 
 pub(crate) fn push_str(out: &mut Vec<Inline>, text: &str) {
@@ -224,8 +249,13 @@ pub(crate) fn push_str(out: &mut Vec<Inline>, text: &str) {
     }
 }
 
-pub(crate) fn decode(mut text: &str, man: bool) -> String {
+pub(crate) fn decode(text: &str, man: bool) -> String {
     let mut out = String::with_capacity(text.len());
+    decode_into(&mut out, text, man);
+    out
+}
+
+pub(crate) fn decode_into(out: &mut String, mut text: &str, man: bool) {
     while let Some((before, rest)) = text.split_once('\\') {
         out.push_str(before);
         let (tail, action) = escape(rest, man);
@@ -235,7 +265,6 @@ pub(crate) fn decode(mut text: &str, man: bool) -> String {
         text = tail;
     }
     out.push_str(text);
-    out
 }
 
 pub(crate) enum Action<'a> {
