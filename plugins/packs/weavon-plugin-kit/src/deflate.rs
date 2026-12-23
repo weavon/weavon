@@ -21,6 +21,10 @@ const UNITS_PER_MATCH: u64 = 95;
 /// The measured fuel to copy a part of a match. A match that is longer than its
 /// distance has more than one part.
 const UNITS_PER_PART: u64 = 47;
+/// The measured fuel to read an entry of a second table.
+const UNITS_PER_SECOND_TABLE: u64 = 40;
+/// The measured fuel to read more bits of the data in the same step.
+const UNITS_PER_REFILL: u64 = 35;
 /// The decoder takes the fuel after this number of steps.
 const STEPS: usize = 1 << 10;
 
@@ -420,6 +424,8 @@ fn block(bits: &mut Bits<'_>, codes: &Codes, room: &mut Room<'_>, work: &Work) -
         work.spend(literals, UNITS_PER_LITERAL)?;
         work.spend(done.matches, UNITS_PER_MATCH)?;
         work.spend(done.parts, UNITS_PER_PART)?;
+        work.spend(done.second_tables, UNITS_PER_SECOND_TABLE)?;
+        work.spend(done.refills, UNITS_PER_REFILL)?;
         if done.is_end {
             return Ok(());
         }
@@ -433,6 +439,8 @@ struct Done {
     steps: usize,
     matches: usize,
     parts: usize,
+    second_tables: usize,
+    refills: usize,
     /// The number of bytes that matches wrote.
     copied: usize,
     is_end: bool,
@@ -447,6 +455,8 @@ fn steps(bits: &mut Bits<'_>, codes: &Codes, room: &mut Room<'_>) -> Result<Done
         steps: 0,
         matches: 0,
         parts: 0,
+        second_tables: 0,
+        refills: 0,
         copied: 0,
         is_end: false,
     };
@@ -472,6 +482,7 @@ fn steps(bits: &mut Bits<'_>, codes: &Codes, room: &mut Room<'_>) -> Result<Done
         if entry & (LITERAL | VALUE) == 0 {
             if entry & SECOND_TABLE != 0 {
                 entry = codes.literals.second(entry, word);
+                done.second_tables += 1;
             }
             if entry & END != 0 {
                 bits.at += (used + (entry & 63)) as usize;
@@ -493,11 +504,13 @@ fn steps(bits: &mut Bits<'_>, codes: &Codes, room: &mut Room<'_>) -> Result<Done
             bits.at += used as usize;
             used = 0;
             word = bits.peek();
+            done.refills += 1;
         }
         let mut entry = codes.distances.first(word);
         if entry & VALUE == 0 {
             if entry & SECOND_TABLE != 0 {
                 entry = codes.distances.second(entry, word);
+                done.second_tables += 1;
             }
             if entry & VALUE == 0 {
                 return Err(Failure::Malformed);
