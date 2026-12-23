@@ -12,9 +12,11 @@ The record is `tools/bench/rivals.json`. `--file` before the command selects a d
 An alert is one of these.
 
 - A release of Pandoc or Quarto is newer than the last measured one.
-- A Pandoc version is faster than Weavon in a row, or Weavon is less than two times as fast.
-- In a row below five times, a Pandoc version needs 10% less than the version before it.
-- A Quarto format gives no output with Weavon but gives an output with Pandoc.
+- Weavon fails in a job that Pandoc can do, or Quarto gives an output only with Pandoc.
+- The ratio of a job is below 2. A ratio of 1 means that Pandoc is equal to Weavon.
+- The ratio of a job is below 5, and a new Pandoc version made it a tenth smaller.
+
+The ratio of a job is the lowest one of its scales, as `breadth.py` calculates it.
 
 An alert gives exit code 0, or 1 with --strict. Exit code 2 is an error, for
 example a record that is not valid. `update` sends the token in GITHUB_TOKEN when
@@ -27,10 +29,10 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -58,7 +60,8 @@ QUARTO_STATES = ("equal", "different", "failed", "not supported")
 VERSION = re.compile(r"\d+(?:\.\d+)+(?:-[\w.]+)?")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$")
 COMMIT = re.compile(r"[0-9a-f]{40}$")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}$")
+DIGEST = re.compile(r"sha256:([0-9a-f]{64})$")
+MACOS_ARCHIVE = re.compile(r"((arm64|aarch64).*(darwin|macos)|(darwin|macos).*(arm64|aarch64)).*\.(zip|tar\.gz)$", re.I)
 
 QUARTO_TEXT = """\
 ---
@@ -125,18 +128,15 @@ def problems(record: object) -> Iterator[str]:
         for release in record[name]["releases"]:
             if not release.get("version") or not DATE.match(release.get("published", "")):
                 yield f"{name} release {release} has no version or no date"
-            for asset, digest in release.get("assets", {}).items():
-                if not DIGEST.match(digest):
-                    yield f"{name} {release['version']}: {asset} has no SHA-256 digest"
     for nightly in record["pandoc"]["nightlies"]:
         if not COMMIT.match(nightly.get("commit", "")) or not DATE.match(nightly.get("date", "")):
             yield f"pandoc nightly {nightly} has no commit or no date"
     if speed := record["speed"]:
-        if not DATE.match(speed.get("measured_utc", "")) or not speed.get("weavon", {}).get("sha256") or not speed.get("rivals"):
-            yield "speed has no date, no Weavon program or no rivals"
-        for name, row in speed.get("rows", {}).items():
-            if row.keys() - {breadth.WEAVON, *speed["rivals"]} or not all(isinstance(v, (int, float)) and v > 0 for v in row.values()):
-                yield f"speed row {name} has an unknown tool or a value that is not a time"
+        if not DATE.match(speed.get("measured_utc", "")) or not speed.get("weavon", {}).get("sha256") or not speed.get("ratios") or "failures" not in speed:
+            yield "speed has no date, no Weavon program, no ratios or no failures"
+        for job, ratios in speed.get("ratios", {}).items():
+            if not ratios or not all(VERSION.match(rival) and ratio > 0 for rival, ratio in ratios.items()):
+                yield f"speed of {job} has no Pandoc version or a value that is not a ratio"
     if quarto := record["quarto_compatibility"]:
         if not DATE.match(quarto.get("measured_utc", "")) or not quarto.get("quarto") or not quarto.get("weavon"):
             yield "quarto_compatibility has no date, no Quarto version or no Weavon version"
@@ -163,41 +163,44 @@ def store(path: pathlib.Path, record: dict) -> None:
     part.replace(path)
 
 
+def version_of(line: str) -> str:
+    found = VERSION.search(line)
+    if not found:
+        raise RivalsError(f"{line!r} has no version")
+    return found[0]
+
+
 def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", version))
 
 
 def alerts(record: dict) -> Iterator[str]:
-    speed = record["speed"]
-    measured = [name.removeprefix("pandoc-") for name in speed["rivals"]] if speed else []
+    speed, quarto = record["speed"], record["quarto_compatibility"]
+    measured = {rival.partition("+")[0] for ratios in speed["ratios"].values() for rival in ratios} if speed else set()
     newest = max((r["version"] for r in record["pandoc"]["releases"]), key=version_key, default="")
     if newest and newest not in measured:
         yield f"Pandoc {newest} has no speed result. Run breadth.py run --pandoc with it"
-    quarto = record["quarto_compatibility"]
     newest = max((r["version"] for r in record["quarto"]["releases"]), key=version_key, default="")
     if newest and (not quarto or version_key(quarto["quarto"])[:3] < version_key(newest)[:3]):
         yield f"Quarto {newest} has no compatibility result. Run rivals.py quarto with it"
     if speed:
-        yield from speed_alerts(speed)
+        yield from (f"Weavon fails in {text}" for text in speed["failures"])
+        for job, ratios in sorted(speed["ratios"].items()):
+            yield from speed_alerts(job, ratios)
     if quarto:
         yield from (f"Quarto {quarto['quarto']} fails to write {name} with Weavon" for name, state in quarto["formats"].items() if state == "failed")
 
 
-def speed_alerts(speed: dict) -> Iterator[str]:
-    versions = sorted(speed["rivals"], key=version_key)
-    for name, row in sorted(speed["rows"].items()):
-        weavon = row.get(breadth.WEAVON)
-        for index, rival in enumerate(versions):
-            if weavon is None or rival not in row:
-                continue
-            ratio = row[rival] / weavon
-            if ratio < breadth.FASTER_THAN_WEAVON:
-                yield f"{name}: {rival} is faster than Weavon, ratio {ratio:.2f}"
-            elif ratio < breadth.NO_SPEED_CLAIM:
-                yield f"{name}: Weavon is only {ratio:.2f} times as fast as {rival}"
-            before = row.get(versions[index - 1]) if index else None
-            if before and ratio < breadth.FIND_THE_LIMITER and row[rival] < (1 - FASTER_PANDOC) * before:
-                yield f"{name}: {rival} needs {100 - 100 * row[rival] / before:.0f}% less than {versions[index - 1]}, ratio {ratio:.2f}"
+def speed_alerts(job: str, ratios: dict[str, float]) -> Iterator[str]:
+    """The name of a rival is a Pandoc version, and for PDF also an engine, for example `3.9+typst`."""
+    before: dict[str, float] = {}
+    for rival, ratio in sorted(ratios.items(), key=lambda item: version_key(item[0].partition("+")[0])):
+        engine = rival.partition("+")[2]
+        if ratio < breadth.NO_SPEED_CLAIM:
+            yield f"{job}: the ratio to {rival} is {ratio:.2f}"
+        elif ratio < breadth.FIND_THE_LIMITER and ratio < (1 - FASTER_PANDOC) * before.get(engine, 0):
+            yield f"{job}: the ratio went from {before[engine]:.2f} to {ratio:.2f} with {rival}"
+        before[engine] = ratio
 
 
 def fetch(url: str) -> object:
@@ -208,12 +211,20 @@ def fetch(url: str) -> object:
         return json.load(response)
 
 
+def archive_digest(assets: list[dict]) -> str:
+    for asset in assets:
+        found = DIGEST.match(asset.get("digest") or "")
+        if found and MACOS_ARCHIVE.search(asset["name"]):
+            return found[1]
+    return ""
+
+
 def newest_releases(entries: list[dict]) -> list[dict]:
     found = [
         {
             "version": next(iter(VERSION.findall(f"{entry['tag_name']} {entry['name']}")), entry["tag_name"]),
             "published": entry["published_at"],
-            "assets": {a["name"]: a["digest"] for a in entry["assets"] if a.get("digest") and re.search(r"(darwin|macos).*\.(zip|tar\.gz)$", a["name"], re.I)},
+            "macos_arm64_archive_sha256": archive_digest(entry["assets"]),
         }
         for entry in entries if not entry["draft"]
     ]
@@ -233,24 +244,17 @@ def speed_record(results: list[dict]) -> dict:
     programs = {result["tools"][breadth.WEAVON]["sha256"] for result in results}
     if len(programs) != 1:
         raise RivalsError("the results are from different Weavon programs")
-    counted = all(t.get("instructions") for r in results for j in r["jobs"] for t in j["tools"].values() if "error" not in t)
-    rows = {}
+    ratios: dict[str, dict[str, float]] = {}
     for result in results:
-        for job in result["jobs"]:
-            tools = {key: tool for key, tool in job["tools"].items() if key in result["tools"] and "error" not in tool}
-            if len(tools) > 1:
-                rows[f"{job['id']} x{job['scale']}"] = {
-                    key: round(statistics.median(tool["instructions"]) / 1e6, 2) if counted else statistics.median(tool["cpu_ms"])
-                    for key, tool in tools.items()
-                }
-    weavon = results[0]["tools"][breadth.WEAVON]
+        for row in breadth.rows(result):
+            job, rival = ratios.setdefault(row.id, {}), row.rival.removeprefix("pandoc-")
+            job[rival] = min(round(row.ratio, 2), job.get(rival, math.inf))
     return {
         "measured_utc": max(result["measured_utc"] for result in results),
         "machine": results[0]["machine"]["cpu_model"],
-        "unit": "million instructions" if counted else "ms of CPU time",
-        "weavon": {"version": weavon["version"], "sha256": weavon["sha256"]},
-        "rivals": sorted({key for result in results for key in result["tools"] if key != breadth.WEAVON}, key=version_key),
-        "rows": rows,
+        "weavon": {"version": version_of(results[0]["tools"][breadth.WEAVON]["version"]), "sha256": programs.pop()},
+        "ratios": ratios,
+        "failures": sorted({text for result in results for text in breadth.weavon_failures(result)}),
     }
 
 
@@ -327,9 +331,7 @@ def cmd_quarto(args: argparse.Namespace) -> int:
         formats = render_with_quarto(args.q2.resolve(), programs, pathlib.Path(tmp).resolve())
     compatibility = {
         "measured_utc": utc_now(),
-        "quarto": pdf_engines.version_line(args.q2).split()[-1],
-        "weavon": pdf_engines.version_line(args.weavon),
-        "pandoc": pdf_engines.version_line(args.pandoc),
+        **{key: version_of(pdf_engines.version_line(program)) for key, program in (("quarto", args.q2), ("weavon", args.weavon), ("pandoc", args.pandoc))},
         "formats": formats,
     }
     store(args.file, dict(record, quarto_compatibility=compatibility))

@@ -1,48 +1,33 @@
 {
  "kind": "weavon-rivals",
  "schema_version": 1,
- "checked_utc": "2026-12-23T21:29:31Z",
+ "checked_utc": "2026-12-23T22:07:33Z",
  "pandoc": {
   "releases": [
    {
     "version": "3.15",
     "published": "2026-12-17T07:29:50Z",
-    "assets": {
-     "pandoc-3.15-arm64-macOS.zip": "sha256:71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903",
-     "pandoc-3.15-x86_64-macOS.zip": "sha256:90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8"
-    }
+    "macos_arm64_archive_sha256": "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903"
    },
    {
     "version": "3.14",
     "published": "2026-11-12T04:32:26Z",
-    "assets": {
-     "pandoc-3.14-arm64-macOS.zip": "sha256:58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304",
-     "pandoc-3.14-x86_64-macOS.zip": "sha256:891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270"
-    }
+    "macos_arm64_archive_sha256": "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304"
    },
    {
     "version": "3.13",
     "published": "2026-10-26T21:37:45Z",
-    "assets": {
-     "pandoc-3.13-arm64-macOS.zip": "sha256:f436d18bebbfb3ddd326597686dacab9fac5dc23bd060495020f35a28a43a7c3",
-     "pandoc-3.13-x86_64-macOS.zip": "sha256:1823278715aa405aaf21b59cde5dc789346aa8d4fc307467f9a9ee84162bedc5"
-    }
+    "macos_arm64_archive_sha256": "f436d18bebbfb3ddd326597686dacab9fac5dc23bd060495020f35a28a43a7c3"
    },
    {
     "version": "3.12.1",
     "published": "2026-10-08T01:48:41Z",
-    "assets": {
-     "pandoc-3.12.1-arm64-macOS.zip": "sha256:c2146cf33a583f3ac93eccddf1bb662371d5cfcce1aad1c87ad860cca1435d46",
-     "pandoc-3.12.1-x86_64-macOS.zip": "sha256:81ed3e2cfecf096df15d407152f89a684fd65221082b919963f738e977fad3bc"
-    }
+    "macos_arm64_archive_sha256": "c2146cf33a583f3ac93eccddf1bb662371d5cfcce1aad1c87ad860cca1435d46"
    },
    {
     "version": "3.12",
     "published": "2026-09-29T06:30:47Z",
-    "assets": {
-     "pandoc-3.12-arm64-macOS.zip": "sha256:f148ca09c9f36594db527a9fc988ad736290ce428f79594c50208cd1ec58b3c0",
-     "pandoc-3.12-x86_64-macOS.zip": "sha256:18577f9460c3dc5d2651ad3bab37d513bc2034a5a777fbe18fa0a5acf2e936ea"
-    }
+    "macos_arm64_archive_sha256": "f148ca09c9f36594db527a9fc988ad736290ce428f79594c50208cd1ec58b3c0"
    }
   ],
   "nightlies": [
@@ -78,51 +63,36 @@
    {
     "version": "2.0.56-nightly.20261223",
     "published": "2026-12-23T09:15:43Z",
-    "assets": {
-     "q2-2.0.56-nightly.20261223-darwin_amd64.tar.gz": "sha256:51085c32f84e4646eb8a251af8689e654f452716cb73b72cc4abef62c6b49395",
-     "q2-2.0.56-nightly.20261223-darwin_arm64.tar.gz": "sha256:421bbe4b8be5eb5daf691d38fd8e730f4a15a63a76b087f681764dc0ea04a138"
-    }
+    "macos_arm64_archive_sha256": "421bbe4b8be5eb5daf691d38fd8e730f4a15a63a76b087f681764dc0ea04a138"
    },
    {
     "version": "2.0.55",
     "published": "2026-12-22T23:27:27Z",
-    "assets": {
-     "q2-2.0.55-darwin_amd64.tar.gz": "sha256:0b784b7affd7473ed56134582bdf41b1c57e8ef927d8d79f60d62f528b2fab96",
-     "q2-2.0.55-darwin_arm64.tar.gz": "sha256:03486c4b7caf7b890f6d8532315ec32f1423eca760a11c6d25e0ec70668d3d7e"
-    }
+    "macos_arm64_archive_sha256": "03486c4b7caf7b890f6d8532315ec32f1423eca760a11c6d25e0ec70668d3d7e"
    },
    {
     "version": "2.0.54",
     "published": "2026-12-17T00:25:32Z",
-    "assets": {
-     "q2-2.0.54-darwin_amd64.tar.gz": "sha256:e968e3781acef2c1d2bc78e223cdbe35f43a6bd5b1915c9bd74b72b501ed1ab4",
-     "q2-2.0.54-darwin_arm64.tar.gz": "sha256:eab54e20106708a67c962cc295020d4063247410ca608241418b5d3fa5c0a818"
-    }
+    "macos_arm64_archive_sha256": "eab54e20106708a67c962cc295020d4063247410ca608241418b5d3fa5c0a818"
    },
    {
     "version": "2.0.53",
     "published": "2026-12-15T23:50:40Z",
-    "assets": {
-     "q2-2.0.53-darwin_amd64.tar.gz": "sha256:0b3eedf0266d863793a7df5d116c1955035d9f7128febdafcb110094fa13103a",
-     "q2-2.0.53-darwin_arm64.tar.gz": "sha256:c736ab3ffd3ca9a021f4f517eb2bdc4dc463d9665720f478856659ea4c98be55"
-    }
+    "macos_arm64_archive_sha256": "c736ab3ffd3ca9a021f4f517eb2bdc4dc463d9665720f478856659ea4c98be55"
    },
    {
     "version": "2.0.52",
     "published": "2026-12-11T14:17:37Z",
-    "assets": {
-     "q2-2.0.52-darwin_amd64.tar.gz": "sha256:5d261ee7a7c46c4f4d94cd3b7cbb752594af9813c05f041d3061bc49353ec9ba",
-     "q2-2.0.52-darwin_arm64.tar.gz": "sha256:77ceaae1ec26cc4a5a28b0a98b194a3be6b431ff78b578dad2e184722c884192"
-    }
+    "macos_arm64_archive_sha256": "77ceaae1ec26cc4a5a28b0a98b194a3be6b431ff78b578dad2e184722c884192"
    }
   ]
  },
  "speed": null,
  "quarto_compatibility": {
-  "measured_utc": "2026-12-23T21:29:42Z",
+  "measured_utc": "2026-12-23T22:07:48Z",
   "quarto": "2.0.56-nightly.20261223",
-  "weavon": "weavon 0.3.2 (compatible with Pandoc 3.14)",
-  "pandoc": "pandoc 3.14",
+  "weavon": "0.3.2",
+  "pandoc": "3.14",
   "formats": {
    "native": "equal",
    "json": "equal",
@@ -130,11 +100,11 @@
    "gfm": "equal",
    "commonmark": "equal",
    "latex": "equal",
-   "typst": "not supported",
+   "typst": "equal",
    "rst": "equal",
    "org": "equal",
    "plain": "equal",
-   "docx": "different",
+   "docx": "equal",
    "odt": "equal",
    "pptx": "different",
    "epub": "equal"
