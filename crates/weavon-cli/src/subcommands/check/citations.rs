@@ -57,6 +57,10 @@ impl<'a> CitationCheck<'a> {
         Ok(true)
     }
 
+    pub(super) fn source_files(&self) -> impl Iterator<Item = &'a str> {
+        self.sources.iter().map(|(_, path)| *path)
+    }
+
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         match (self.wanted, self.sources.is_empty()) {
             (false, false) => Err(crate::opt_err("--source needs --citations.")),

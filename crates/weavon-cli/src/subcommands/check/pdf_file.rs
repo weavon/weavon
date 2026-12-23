@@ -41,6 +41,10 @@ impl<'a> PdfChecks<'a> {
         Ok(true)
     }
 
+    pub(super) fn trusted_file(&self) -> Option<&'a str> {
+        self.trusted
+    }
+
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         if self.trusted.is_some() && !self.signatures {
             return Err(crate::opt_err("--trust needs --signatures."));

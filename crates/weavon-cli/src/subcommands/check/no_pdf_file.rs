@@ -10,7 +10,7 @@ use crate::subcommands::args::Args;
 #[derive(Default)]
 pub(super) struct PdfChecks<'a>(PhantomData<&'a str>);
 
-impl PdfChecks<'_> {
+impl<'a> PdfChecks<'a> {
     pub(super) fn option(&mut self, _: &mut Args<'_>, name: &str, _: Option<&str>) -> Result<bool> {
         match name {
             "--signatures" | "--trust" | "--pdfx" | "--facturx" => Err(crate::opt_err_fmt(
@@ -18,6 +18,10 @@ impl PdfChecks<'_> {
             )),
             _ => Ok(false),
         }
+    }
+
+    pub(super) fn trusted_file(&self) -> Option<&'a str> {
+        None
     }
 
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {

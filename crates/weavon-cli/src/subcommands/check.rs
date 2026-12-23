@@ -26,12 +26,13 @@ use self::pdf_file::PdfChecks;
 use crate::CliResult;
 use weavon::ast::json::JsonWriter;
 use weavon::audit::{LossReport, LossSeverity};
+use weavon::formats::is_lua_script;
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
 use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{
-    ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, Result, Severity,
-    SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
+    ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, FormatSpec,
+    Result, Severity, SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
 };
 
 use super::args::{Arg, Args};
@@ -443,12 +444,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         settings.native.current_folder_only = true;
         let fonts = crate::convert::caller_font_files(&settings);
         let named = settings.data_dir.iter().chain(&fonts);
-        for path in named.map(String::as_str).chain(signing_key) {
-            refuse_outside_current_folder(path)?;
-            refuse_outside_name(path)?;
-        }
-        for path in [Some(&input), settings.from.as_ref(), settings.to.as_ref()] {
-            path.map_or(Ok(()), |path| refuse_outside_name(path))?;
+        named
+            .map(String::as_str)
+            .chain(Some(&*input).filter(|path| !is_stdin(Some(path))))
+            .chain(signing_key)
+            .chain(pdf_checks.trusted_file())
+            .chain(citations.source_files())
+            .try_for_each(refuse_outside_current_folder)?;
+        for spec in [&settings.from, &settings.to].into_iter().flatten() {
+            let name = FormatSpec::parse(spec).name;
+            if is_lua_script(&name) {
+                refuse_outside_current_folder(&name)?;
+            }
         }
         settings
             .data_dir
@@ -722,29 +729,6 @@ pub(super) fn convert(
             ))
         })
         .map_err(Into::into)
-}
-
-/// A link in an outside folder can lead to the current folder. Its name gets
-/// the error of a missing name.
-fn refuse_outside_name(path: &str) -> weavon::Result<()> {
-    let named = std::path::Path::new(path);
-    let is_inside = std::env::current_dir()
-        .is_ok_and(|folder| crate::convert::real_path(named, false).starts_with(folder));
-    // An absolute path can name the current folder through a system link.
-    if is_inside || named.is_absolute() && !named.is_symlink() {
-        return Ok(());
-    }
-    Err(Error::file(
-        path,
-        weavon::error::FileFailure::Permission,
-        &std::io::ErrorKind::PermissionDenied.into(),
-        weavon::ast::join_text!(
-            "error: cannot read ",
-            path,
-            ": it is outside the current folder. --sandbox reads only files in that folder."
-        )
-        .into_text(),
-    ))
 }
 
 #[cfg(test)]

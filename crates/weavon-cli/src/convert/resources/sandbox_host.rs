@@ -189,8 +189,14 @@ impl SandboxHost {
         }
     }
 
+    fn is_permitted(&self, path: &str) -> bool {
+        self.permitted.contains(path)
+            && (!self.current_folder_only
+                || crate::subcommands::document::is_in_current_folder(path))
+    }
+
     fn check_read(&self, path: &str) -> std::io::Result<()> {
-        if !self.permitted.contains(path) {
+        if !self.is_permitted(path) {
             return Err(std::io::ErrorKind::NotFound.into());
         }
         if cfg!(windows) && Path::new(path).is_dir() {
@@ -271,12 +277,12 @@ impl weavon::Host for SandboxHost {
 
     /// Only a named regular file exists, so a check never blocks on a device.
     fn file_exists(&mut self, path: &str) -> bool {
-        self.permitted.contains(path) && Path::new(path).is_file()
+        self.is_permitted(path) && Path::new(path).is_file()
     }
 
     /// Gives the kind of a named file only.
     fn path_kind(&mut self, path: &str, follow_links: bool) -> std::io::Result<weavon::PathKind> {
-        if !self.permitted.contains(path) {
+        if !self.is_permitted(path) {
             return Err(std::io::ErrorKind::NotFound.into());
         }
         weavon::Host::path_kind(&mut weavon::NativeHost, path, follow_links)

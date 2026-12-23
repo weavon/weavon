@@ -239,9 +239,8 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
     }
 }
 
-/// Each command that reads a file, with `@` for the name of the file.
 #[cfg(unix)]
-const READS: [&str; 13] = [
+const READS: [&str; 11] = [
     "check @",
     "check @ --checks lint",
     "check @ --preflight",
@@ -249,8 +248,6 @@ const READS: [&str; 13] = [
     "check note.md --evidence out.zip --signing-key @",
     "check note.md --citations --source k1=@",
     "check note.md --data-dir @",
-    "check note.md --checks fonts -V mainfont=@",
-    "check note.md --checks fonts -M mainfont=@",
     "lint @",
     "diff @ other.md",
     "diff other.md @",
@@ -265,6 +262,7 @@ fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
     let work = Work::new("outside-names");
     assert_eq!(work.run(&["note.md", "-o", "doc.pdf"]).0, 0);
     work.write("inside.key", &"a1".repeat(32));
+    work.write("font.ttf", SECRET);
     work.write(
         "script.lua",
         "function Writer() io.stderr:write('RAN') return '' end\n",
@@ -275,7 +273,7 @@ fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
     symlink("../way/note.md", work.0.join("project/round.md")).unwrap();
     symlink(work.0.join("way/note.md"), work.0.join("project/far.md")).unwrap();
     let mut names = vec!["round.md".to_owned(), "far.md".to_owned()];
-    for file in ["note.md", "inside.key", "script.lua", "data", "doc.pdf"] {
+    for file in ["note.md", "inside.key", "script.lua", "data", "font.ttf"] {
         symlink(format!("project/{file}"), work.0.join(format!("to-{file}"))).unwrap();
         for file in [format!("to-{file}"), format!("way/{file}")] {
             let absolute = work.0.join(&file).to_str().unwrap().to_owned();
@@ -297,6 +295,10 @@ fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
         let mut commands = READS.to_vec();
         if cfg!(feature = "pdf-edit") {
             commands.push("check doc.pdf --signatures --trust @");
+        }
+        if name.ends_with(".ttf") {
+            commands.push("check note.md --checks fonts -V mainfont=@");
+            commands.push("check note.md --checks fonts -M pdf-font=@");
         }
         if cfg!(feature = "lua") && name.ends_with(".lua") {
             commands.push("check note.md --checks audit -t @");
@@ -331,7 +333,6 @@ fn a_file_name_with_a_slash_at_its_end_is_an_error() {
     }
 }
 
-/// The shell keeps the name of a folder with its links in `PWD`.
 #[cfg(unix)]
 #[test]
 fn the_name_of_the_current_folder_in_the_shell_is_a_name_of_that_folder() {

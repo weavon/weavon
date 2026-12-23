@@ -4,6 +4,8 @@
 //! content sniffing. The native steps of the conversion run after the
 //! reader: `x_include`, `x_crossref`, and the clean tree of `--clean`.
 
+use std::path::{Component, Path, PathBuf};
+
 use weavon::ast::Pandoc;
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::include::{IncludeOptions, expand_includes};
@@ -15,6 +17,8 @@ use weavon::{
 };
 
 use crate::convert::decode;
+
+const MAX_LINKS: u8 = 40;
 
 /// How to read a document.
 #[derive(Debug, Clone, Default)]
@@ -142,13 +146,76 @@ pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
     }
 }
 
-fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<std::path::PathBuf>> {
+pub(crate) fn is_in_current_folder(path: &str) -> bool {
+    matches!(
+        path_beneath_current_folder(path),
+        Ok(CurrentFolder::Inside(_))
+    )
+}
+
+/// A path that leaves the folder and comes back is outside, because the result
+/// would show the names and the links of other folders.
+fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<PathBuf>> {
     let folder = std::env::current_dir()?.canonicalize()?;
-    let real = crate::convert::real_path(&folder.join(path), true);
-    Ok(match real.strip_prefix(&folder) {
-        Ok(below) => CurrentFolder::Inside(below.to_path_buf()),
-        Err(_) => CurrentFolder::Outside,
-    })
+    let mut links = MAX_LINKS;
+    let below = follow_beneath(&folder, PathBuf::new(), Path::new(path), &mut links);
+    let Some(below) = below else {
+        return Ok(CurrentFolder::Outside);
+    };
+    let start = path.strip_suffix('.').unwrap_or(path);
+    let names_folder = start.ends_with(std::path::is_separator);
+    let found = || folder.join(&below).symlink_metadata();
+    if names_folder && found().is_ok_and(|found| !found.is_dir()) {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    Ok(CurrentFolder::Inside(below))
+}
+
+fn follow_beneath(folder: &Path, below: PathBuf, path: &Path, links: &mut u8) -> Option<PathBuf> {
+    let (below, rest) = match path.is_absolute() {
+        true => (PathBuf::new(), strip_current_folder(folder, path)?),
+        false => (below, path),
+    };
+    rest.components()
+        .try_fold(below, |mut below, part| match part {
+            Component::CurDir => Some(below),
+            Component::ParentDir => below.pop().then_some(below),
+            Component::Prefix(_) | Component::RootDir => None,
+            Component::Normal(name) => {
+                below.push(name);
+                let target = folder.join(&below).read_link();
+                let Some(target) = target.ok().filter(|_| *links > 0) else {
+                    return Some(below);
+                };
+                *links -= 1;
+                below.pop();
+                follow_beneath(folder, below, &target, links)
+            }
+        })
+}
+
+/// The shell keeps the name of a folder with its links in `PWD`. A link
+/// directly below the root is a system link, for example `/tmp` on macOS.
+fn strip_current_folder<'a>(folder: &Path, path: &'a Path) -> Option<&'a Path> {
+    let mut parts = path.components();
+    let mut prefix = PathBuf::new();
+    let mut has_link = false;
+    loop {
+        let part = parts.next()?;
+        if part == Component::ParentDir {
+            return None;
+        }
+        let is_below_root = prefix.has_root() && prefix.parent().is_none();
+        prefix.push(part);
+        if !prefix.is_absolute() {
+            continue;
+        }
+        has_link |= !is_below_root && prefix.is_symlink();
+        if prefix.canonicalize().is_ok_and(|real| real == folder) {
+            let is_shell_name = || std::env::var_os("PWD").is_some_and(|name| prefix == *name);
+            return (!has_link || is_shell_name()).then_some(parts.as_path());
+        }
+    }
 }
 
 fn outside_current_folder(path: &str) -> Error {
