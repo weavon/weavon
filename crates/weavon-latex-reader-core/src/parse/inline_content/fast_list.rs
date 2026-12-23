@@ -355,6 +355,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         body: std::sync::Arc::from(self.tokens.at(body_start..end_idx)),
                         delimiters: None,
                         from_package: self.package_end.is_some(),
+                        facts: BodyFacts::default(),
                     },
                     self.group_level,
                     false,

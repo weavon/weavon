@@ -414,6 +414,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: body.into(),
                             delimiters: None,
                             from_package,
+                            facts: BodyFacts::default(),
                         },
                         level,
                         false,
@@ -462,6 +463,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: vec![self.word_token(&target)?].into(),
                             delimiters: None,
                             from_package: self.package_end.is_some(),
+                            facts: BodyFacts::default(),
                         },
                     };
                     if !definitions::is_ignored_macro_def(&name) {

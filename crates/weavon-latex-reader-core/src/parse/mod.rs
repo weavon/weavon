@@ -3,6 +3,7 @@
 pub mod arguments;
 pub mod inline_content;
 pub mod known_words;
+mod macros;
 pub mod options;
 pub mod places;
 pub mod raw_fast;
@@ -16,6 +17,7 @@ pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
+pub use macros::{BodyFacts, Macro};
 pub use places::{Ahead, ByIndex, Closes, ClosesTables, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
@@ -45,6 +47,11 @@ pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 pub const ROUNDS_PER_TOKEN: usize = 64;
 /// Base step budget.
 pub const BASE_ROUNDS: usize = 100_000;
+pub const DEADLINE_ROUNDS: usize = 256;
+/// Budget per input token for the lookaheads that expand macros to find the end
+/// of math.
+pub const SPECULATIVE_ROUNDS_PER_TOKEN: usize = 16;
+pub const BASE_SPECULATIVE_ROUNDS: usize = 1 << 20;
 /// Copy budget per token.
 pub const COPIES_PER_TOKEN: usize = 1;
 /// Base copy budget.
@@ -77,6 +84,8 @@ pub enum Stop {
     /// A parser loop made no progress, or the parser used its step budget.
     /// Both are defects of the reader. The text is the message.
     Stuck(Text),
+    /// The deadline of the context passed, or its token was cancelled.
+    Late,
 }
 
 impl From<SpanLimit> for Stop {
@@ -350,31 +359,6 @@ pub enum Processor {
     Split(TokenPattern, Option<usize>),
 }
 
-/// Macro definition data types.
-#[derive(Debug, Clone)]
-pub struct Macro {
-    pub parameters: usize,
-    pub default: Option<Vec<Tok>>,
-    pub signature: Option<Arc<Signature>>,
-    pub body: Arc<[Tok]>,
-    pub delimiters: Option<Arc<Delimiters>>,
-    /// True when a `\usepackage` file defined the macro.
-    pub from_package: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct Delimiters {
-    pub id: usize,
-    pub chunks: Vec<Delimiter>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Delimiter {
-    pub tokens: Vec<Tok>,
-    keys: Vec<DelimiterKey>,
-    pub prefix: Vec<usize>,
-}
-
 /// A token of a delimiter as it matches the input. A word of letters
 /// matches only the same whole word. Each other token matches by its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,6 +374,19 @@ impl DelimiterKey {
             Self::Kind(want) => *want == kind,
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Delimiters {
+    pub id: usize,
+    pub chunks: Vec<Delimiter>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Delimiter {
+    pub tokens: Vec<Tok>,
+    keys: Vec<DelimiterKey>,
+    pub prefix: Vec<usize>,
 }
 
 impl Delimiter {
@@ -606,6 +603,8 @@ pub struct Parser<'a, 'c> {
     pub bumps: usize,
     pub unread: usize,
     pub rounds: usize,
+    /// The work of the lookaheads that expand macros to find the end of math.
+    pub speculative_rounds: usize,
     pub input_tokens: usize,
     /// No token from this index on is a run of text.
     pub text_runs_end: usize,
@@ -751,6 +750,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             bumps: 0,
             unread: 0,
             rounds: 0,
+            speculative_rounds: 0,
             source_name: Text::default(),
             copies: 0,
             copied: 0,

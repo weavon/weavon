@@ -3,6 +3,7 @@
 //! live in `weavon-latex-reader-core` (`opt-level = "s"`).
 
 mod arguments;
+mod attempts;
 mod conditionals;
 mod definitions;
 mod document_commands;
@@ -22,13 +23,14 @@ pub(crate) mod translations;
 mod xparse;
 
 pub(crate) use weavon_latex_reader_core::parse::{
-    Ahead, Body, Branch, ColdHooks, CondMark, ConditionalMarks, Conditionals, Delimiter,
-    Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, FOOTNOTE_MARK, Float, FloatKey,
-    FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, Origin, Parameter,
-    ParameterKind, Parser, Processor, R, RecordMark, Rounds, SectionCounter, SectionUnit,
-    Sectioning, Signature, Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until,
-    after_document, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
-    letter_symbol, match_environments, match_groups, name_in, parameter_count, plain_scans,
+    Ahead, BASE_SPECULATIVE_ROUNDS, Body, BodyFacts, Branch, ColdHooks, CondMark, ConditionalMarks,
+    Conditionals, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro,
+    FOOTNOTE_MARK, Float, FloatKey, FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro,
+    MacroState, NBSP, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Rounds,
+    SPECULATIVE_ROUNDS_PER_TOKEN, SectionCounter, SectionUnit, Sectioning, Signature, Stop,
+    TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
+    code_inlines_into, is_declaration, is_option_space, is_stream_noop, letter_symbol,
+    match_environments, match_groups, name_in, parameter_count, plain_scans,
     push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
 };
 #[cfg(test)]

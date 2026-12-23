@@ -4,27 +4,6 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-/// The longest pending macro expansion that an environment with a
-/// fallback copies, so that the copies stay linear in the input.
-const MAX_SNAPSHOT_PENDING: usize = 4096;
-
-/// The parser state before a rule with a fallback, such as an environment
-/// or an attempt to read raw blocks.
-#[derive(Clone)]
-pub(super) struct Snapshot {
-    pub(super) position: usize,
-    bumps: usize,
-    pub(super) pending: Vec<Tok>,
-    pub(super) pending_origins: Vec<(usize, Origin)>,
-    pub(super) last_origin: Option<Origin>,
-    pub(super) recorders: RecordMark,
-    pub(super) quote_kinds: usize,
-    pub(super) sections: SectionCounter,
-    /// The source span key of the `\begin`; `None` for a token of a
-    /// macro expansion. Copies of tokens keep the source spans.
-    source_position: Option<(u32, u32)>,
-}
-
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The tokens up to the `\end{NAME}` that closes the environment, which
     /// it consumes, and false when the input ends before that `\end`.
@@ -211,87 +190,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         blocks.push(Block::raw_block(Format::new("latex"), raw));
         Ok(())
-    }
-
-    /// The state that a failed environment must give back, or `None` when
-    /// it is too large to copy (a long macro expansion is pending).
-    pub(super) fn snapshot(&self) -> Option<Snapshot> {
-        if self.pending.len() > MAX_SNAPSHOT_PENDING {
-            return None;
-        }
-        Some(Snapshot {
-            position: self.position,
-            bumps: self.bumps,
-            pending: self.pending.clone(),
-            pending_origins: self.pending_origins.clone(),
-            last_origin: self.last_origin,
-            recorders: self.recorders.mark(),
-            quote_kinds: self.quote_kinds.len(),
-            sections: self.sections,
-            source_position: self
-                .peek_raw()
-                .filter(|tok| tok.depth == 0)
-                .map(|tok| (tok.span.raw_start(), tok.span.len() as u32)),
-        })
-    }
-
-    pub(super) fn restore(&mut self, snapshot: Snapshot) {
-        self.position = snapshot.position;
-        self.pending = snapshot.pending;
-        self.pending_origins = snapshot.pending_origins;
-        self.last_origin = snapshot.last_origin;
-        self.expansion_call = None;
-        self.truncate_pending_tables(0);
-        self.math_failed = false;
-        self.forget_conditionals_since(snapshot.bumps);
-        self.recorders.truncate(snapshot.recorders);
-        self.quote_kinds.truncate(snapshot.quote_kinds);
-        self.sections = snapshot.sections;
-    }
-
-    /// True when a `$` outside each group ends the math that starts at the
-    /// next token, with its macros expanded. Also true when the expansion that
-    /// comes next is too long for a snapshot. Restores the input.
-    pub(super) fn math_ends_in_expansion(&mut self) -> R<bool> {
-        let Some(snapshot) = self.snapshot() else {
-            return Ok(true);
-        };
-        let expanded = self.expanded;
-        let source_end = self.source_end;
-        self.context.hold_messages();
-        let ends = self.scope(|parser| Cold(parser).expanded_math_ends());
-        self.context.release_messages();
-        self.restore(snapshot);
-        self.expanded = expanded;
-        self.source_end = source_end;
-        match ends {
-            Err(Stop::Unexpected(_)) => Ok(false),
-            ends => ends,
-        }
-    }
-
-    fn expanded_math_ends(&mut self) -> R<bool> {
-        let mut groups = 0usize;
-        loop {
-            self.expand()?;
-            let read_groups = self.count_math_scan();
-            match self.peek_raw().map(|tok| tok.literal_kind()) {
-                None => return Ok(false),
-                Some(Kind::Dollar) if groups == 0 => return Ok(true),
-                Some(Kind::Close) if groups == 0 => return Ok(false),
-                Some(Kind::Close) => groups -= 1,
-                Some(Kind::Open) if read_groups => groups += 1,
-                Some(Kind::Open) => {
-                    let Some(close) = self.group_close(self.next_place()) else {
-                        return Ok(false);
-                    };
-                    self.pass_over(close);
-                    continue;
-                }
-                Some(_) => {}
-            }
-            self.bump();
-        }
     }
 
     pub(super) fn classify_environment(&self, name: &str) -> Environment {

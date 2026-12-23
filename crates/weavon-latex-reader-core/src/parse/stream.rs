@@ -344,6 +344,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.rounds > budget {
             return Err(self.stuck("used its step budget"));
         }
+        if self.rounds.is_multiple_of(DEADLINE_ROUNDS) && self.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         Ok(())
     }
 

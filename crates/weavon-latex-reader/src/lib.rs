@@ -51,6 +51,11 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }
+        if stop == Stop::Late
+            && let Err(error) = parser.context.check_deadline()
+        {
+            return error;
+        }
         parse_error(stop)
     })?;
     let spans = parser.spans.take();
@@ -113,6 +118,7 @@ fn parse_error(stop: Stop) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
+        Stop::Late => Error::Timeout,
     }
 }
 

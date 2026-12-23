@@ -117,6 +117,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 body: vec![target].into(),
                 delimiters: None,
                 from_package: self.package_end.is_some(),
+                facts: BodyFacts::default(),
             }
         });
         if !is_ignored_macro_def(&name) {
@@ -215,6 +216,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     body: body.into(),
                     delimiters,
                     from_package,
+                    facts: BodyFacts::default(),
                 },
                 level,
                 global,
@@ -294,6 +296,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     body: body.into(),
                     delimiters: None,
                     from_package,
+                    facts: BodyFacts::default(),
                 },
                 level,
                 global,
