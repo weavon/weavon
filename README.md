@@ -347,9 +347,10 @@ rendering possible.
   pack with `weavon setup --fonts cjk`, `arabic`, `math`, or `all`.
   `weavon setup --fonts office` installs open fonts in place of Calibri,
   Cambria, Arial, Times New Roman, Courier New, Georgia, and Segoe UI. A Word
-  to PDF conversion then uses the open font of the Word body font. The widths
-  of some pairs differ, and [`tools/fonts/README.md`](tools/fonts/README.md)
-  gives the measurements.
+  to PDF conversion gives each paragraph its own font when it is installed, or
+  else the open font. Without both, the core font takes the size that gives the
+  width of the Word font. The widths of some pairs differ, and
+  [`tools/fonts/README.md`](tools/fonts/README.md) gives the measurements.
   You can also give your own font file, for example `-V mainfont=/fonts/Inter.ttf`.
   TrueType, OpenType CFF, CID-keyed CFF and CFF2 variable fonts and font
   collections (`.ttc` and `.otc`) work.
@@ -700,7 +701,7 @@ The table below lists every user-visible difference from Pandoc, and
 ## Safety
 
 Weavon treats each input as untrusted. Its readers stop at limits instead of
-stopping the program with a panic. The workspace has <!-- fact:crates -->70<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->69<!-- /fact --> of
+stopping the program with a panic. The workspace has <!-- fact:crates -->71<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->70<!-- /fact --> of
 them to crates.io. Each pure Rust crate sets
 `#![forbid(unsafe_code)]`. <!-- fact:crates_unsafe_boundary -->4<!-- /fact --> crates permit audited `unsafe` code at a
 boundary.

@@ -5,10 +5,12 @@ use weavon_scene::{
     Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, Length,
     LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel, PageMargins,
     PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat, SectionStart,
-    Shading, SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop, TabStops, Underline,
+    UnderlineStyle, VerticalAlign, WordSection,
 };
 
-use super::table::{self, BOTTOM, END, START, Sides, TOP, TableProps};
+use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
+use super::table_style::TableStyle;
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
 
@@ -32,6 +34,9 @@ pub(super) struct ParaProps {
     outline_level: Option<Option<OutlineLevel>>,
     borders: Sides,
     shading: Option<Option<Shading>>,
+    /// The stops of `w:tabs`. A [`TabAlign::Clear`] stop removes the stop of
+    /// a lower style at its position.
+    tabs: Vec<TabStop>,
     num: Option<u32>,
     level: Option<u8>,
 }
@@ -114,6 +119,7 @@ impl ParaProps {
             level
         );
         table::over_sides(&mut self.borders, &top.borders);
+        self.tabs.extend_from_slice(&top.tabs);
     }
 
     /// The `w:numId` and the `w:ilvl` of a paragraph with these style
@@ -159,10 +165,14 @@ impl ParaProps {
         if self.rtl == Some(true) {
             f.direction = Direction::Rtl;
         }
+        let mut tabs = TabStops::from_source(self.tabs.clone()).get().to_vec();
+        tabs.retain(|stop| stop.align != TabAlign::Clear);
+        f.tabs = TabStops::from_source(tabs);
         let side = |at: usize| self.borders[at].flatten();
         let borders = &mut f.borders;
         (borders.top, borders.start) = (side(TOP), side(START));
         (borders.bottom, borders.end) = (side(BOTTOM), side(END));
+        borders.between = side(INSIDE_H);
         f
     }
 
@@ -186,6 +196,7 @@ impl ParaProps {
                     };
                 },
                 "jc" => p.align = w("val").map(align),
+                "tabs" => p.tabs = ns.w_children(child, "tab").filter_map(|t| tab_stop(ns, t)).collect(),
                 "pBdr" => p.borders = table::sides(ns, child),
                 "numPr" => {
                     let val = |name| decimal(ns.w_attr_val(ns.w_child(child, name)?));
@@ -299,8 +310,8 @@ struct StyleDef {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
-    /// The table properties of a table style. `None` for other styles.
-    table: Option<TableProps>,
+    /// The formats of a table style. `None` for other styles.
+    table: Option<TableStyle>,
 }
 
 #[derive(Debug, Default)]
@@ -345,40 +356,26 @@ impl StyleTable {
                 .and_then(|b| b.attr_w(ns.w_uri, "val"))
                 .map(str::to_owned);
             let default = style.attr_w(ns.w_uri, "default").is_some_and(truthy);
-            let def = weavon_ast::match_name! { kind,
-                "table" => {
-                    if default && table.default_table.is_none() {
-                        table.default_table = Some(id.to_owned());
-                    }
-                    StyleDef {
-                        based_on,
-                        para: ParaProps::default(),
-                        run: RunProps::default(),
-                        table: Some(
-                            ns.w_child(style, "tblPr")
-                                .map(|pr| TableProps::read(&ns, pr))
-                                .unwrap_or_default(),
-                        ),
-                    }
-                },
-                "paragraph" | "character" => {
-                    if kind == "paragraph" && default && table.default_para.is_none() {
-                        table.default_para = Some(id.to_owned());
-                    }
-                    StyleDef {
-                        based_on,
-                        para: ns
-                            .w_child(style, "pPr")
-                            .map(|ppr| ParaProps::read(&ns, ppr))
-                            .unwrap_or_default(),
-                        run: ns
-                            .w_child(style, "rPr")
-                            .map(|rpr| RunProps::read(&ns, rpr))
-                            .unwrap_or_default(),
-                        table: None,
-                    }
-                },
+            let default_id = weavon_ast::match_name! { kind,
+                "table" => Some(&mut table.default_table),
+                "paragraph" => Some(&mut table.default_para),
+                "character" => None,
                 _ => continue,
+            };
+            if let Some(slot @ None) = default_id.filter(|_| default) {
+                *slot = Some(id.to_owned());
+            }
+            let def = StyleDef {
+                based_on,
+                para: ns
+                    .w_child(style, "pPr")
+                    .map(|ppr| ParaProps::read(&ns, ppr))
+                    .unwrap_or_default(),
+                run: ns
+                    .w_child(style, "rPr")
+                    .map(|rpr| RunProps::read(&ns, rpr))
+                    .unwrap_or_default(),
+                table: (kind == "table").then(|| TableStyle::read(&ns, style)),
             };
             table.styles.entry(id.to_owned()).or_insert(def);
         }
@@ -420,9 +417,9 @@ impl StyleTable {
         out
     }
 
-    /// The table properties of the table style `id`, or of the default table
-    /// style, with the styles that it is based on.
-    pub(super) fn table(&self, id: Option<&str>) -> TableProps {
+    /// The formats of the table style `id`, or of the default table style,
+    /// with the styles that it is based on.
+    pub(super) fn table(&self, id: Option<&str>) -> TableStyle {
         let table = |at: &str| {
             let def = self.styles.get(at)?;
             Some((def.based_on.as_deref(), def.table.as_ref()?))
@@ -431,16 +428,16 @@ impl StyleTable {
         let mut next = id
             .filter(|id| table(id).is_some())
             .or(self.default_table.as_deref());
-        while let Some((based_on, props)) = next.and_then(table) {
+        while let Some((based_on, style)) = next.and_then(table) {
             if chain.len() >= MAX_BASED_ON_CHAIN {
                 break;
             }
-            chain.push(props);
+            chain.push(style);
             next = based_on;
         }
-        let mut out = TableProps::default();
-        for props in chain.iter().rev() {
-            out.over(props);
+        let mut out = TableStyle::default();
+        for style in chain.iter().rev() {
+            out.over(style);
         }
         out
     }
@@ -606,7 +603,7 @@ pub(super) fn on(ns: &DocxNs, el: ElemRef<'_>) -> bool {
     el.attr_w(ns.w_uri, "val").is_none_or(truthy)
 }
 
-fn truthy(value: &str) -> bool {
+pub(super) fn truthy(value: &str) -> bool {
     !weavon_ast::is_name!(value.trim(), "0" | "false" | "off" | "none")
 }
 
@@ -634,7 +631,7 @@ pub(super) fn length(twips: i64) -> Length {
     u32::try_from(twips).map_or(Length::ZERO, Length::twips)
 }
 
-fn signed_length(twips: i64) -> SignedLength {
+pub(super) fn signed_length(twips: i64) -> SignedLength {
     i32::try_from(twips).map_or(SignedLength::ZERO, SignedLength::twips)
 }
 
@@ -705,6 +702,32 @@ fn align(value: &str) -> Align {
         },
         "distribute" => Align::Distribute,
         _ => Align::Start,
+    }
+}
+
+fn tab_stop(ns: &DocxNs, tab: ElemRef<'_>) -> Option<TabStop> {
+    let w = |name: &str| tab.attr_w(ns.w_uri, name);
+    let align = weavon_ast::match_name! { w("val")?,
+        "center" => TabAlign::Center,
+        "right" | "end" => TabAlign::End,
+        "decimal" => TabAlign::Decimal,
+        "bar" => TabAlign::Bar,
+        "clear" => TabAlign::Clear,
+        _ => TabAlign::Start,
+    };
+    let mut stop = TabStop::new(signed_length(twips(w("pos")?)?), align);
+    stop.leader = tab_leader(w("leader"));
+    Some(stop)
+}
+
+pub(super) fn tab_leader(value: Option<&str>) -> TabLeader {
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "dot" => TabLeader::Dot,
+        "hyphen" => TabLeader::Hyphen,
+        "underscore" => TabLeader::Underscore,
+        "heavy" => TabLeader::Heavy,
+        "middleDot" => TabLeader::MiddleDot,
+        _ => TabLeader::None,
     }
 }
 

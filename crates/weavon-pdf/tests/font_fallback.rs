@@ -13,6 +13,8 @@ use weavon_pdf::{EmbeddedPdfOptions, read_pdf, write_embedded_pdf};
 
 #[path = "font_fallback/css.rs"]
 mod css;
+#[path = "font_fallback/word.rs"]
+mod word;
 
 // ---------------------------------------------------------------------------
 // Minimal synthetic TrueType font builder (ASCII-only mainfont & vector test fonts)
@@ -295,7 +297,8 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// Checks that no text-showing hex string (`<...> Tj` or `[<...>] TJ`) outside
-/// PDF dictionaries (`<< ... >>`) emits `.notdef` (`0000`).
+/// PDF dictionaries (`<< ... >>`) emits `.notdef` (`0000`). A font of
+/// pictures (`/P<n>`) has one-byte codes and no `.notdef`.
 fn assert_no_notdef_in_streams(pdf: &[u8], label: &str) {
     let streams = page_content_streams(pdf);
     assert!(!streams.is_empty(), "{label}: no text content stream found");
@@ -313,11 +316,16 @@ fn assert_no_notdef_in_streams(pdf: &[u8], label: &str) {
             } else if bytes[i] == b'<' && dict_depth == 0 {
                 if let Some(end_rel) = stream[i + 1..].find('>') {
                     let hex = &stream[i + 1..i + 1 + end_rel];
+                    let font = stream[..i]
+                        .rfind(" Tf ")
+                        .and_then(|end| stream[..end].rsplit('/').next())
+                        .unwrap_or_default();
+                    let digits = if font.starts_with('P') { 2 } else { 4 };
                     assert!(
-                        hex.len() % 4 == 0,
+                        hex.len() % digits == 0,
                         "{label}: unexpected hex glyph string <{hex}>"
                     );
-                    for chunk in hex.as_bytes().chunks(4) {
+                    for chunk in hex.as_bytes().chunks(digits) {
                         assert_ne!(
                             chunk, b"0000",
                             "{label}: found .notdef glyph <0000> in content stream: {stream}"
@@ -381,8 +389,7 @@ fn make_doc(
 /// - When the host has a vector system font (or shipped font) for the script:
 ///   no `?`, no `.notdef` in content streams, `/ToUnicode` map present, and
 ///   extracted text preserves every non-whitespace source character.
-/// - When the host lacks a vector font for that script (for example emoji on
-///   macOS where Apple Color Emoji is bitmap-only): emits `W_PDF_GLYPH_MISSING`
+/// - When the host lacks a font for that script: emits `W_PDF_GLYPH_MISSING`
 ///   naming the character (`U+...`), its script, and `missing font:`.
 #[test]
 fn all_sixteen_scripts_fallback_or_warn_cleanly_with_ascii_mainfont() {

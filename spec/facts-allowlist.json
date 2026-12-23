@@ -302,7 +302,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| Liang/Knuth hyphenation patterns and exceptions for 11 languages (`en-us`, `en-gb`, `de-1996`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `da`, `la`), front-coded and zlib-compressed by `crates/weavon-pdf/tools/build_hyphen_patterns.py` | `hyphenation/tex-hyphen` (`https://github.com/hyphenation/tex-hyphen`, commit `5684c0f51c0b81133db2efbe60a408b4155a3ff5`) | All-permissive Kuiken/Knuth notice (`en-us`), MIT (`en-gb`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `la`), BSD-3-Clause (`pt`); dual-licensed files used under MIT | `crates/weavon-pdf/src/embedded/hyphen_data/patterns.bin` | [`third_party/licences/tex-hyphen.txt`](third_party/licences/tex-hyphen.txt), [`weavon-pdf` notice](crates/weavon-pdf/NOTICE.md) |",
+      "text": "| Liang/Knuth hyphenation patterns and exceptions for 11 languages (`en-us`, `en-gb`, `de-1996`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `da`, `la`), front-coded and zlib-compressed by `crates/weavon-typeset/tools/build_hyphen_patterns.py` | `hyphenation/tex-hyphen` (`https://github.com/hyphenation/tex-hyphen`, commit `5684c0f51c0b81133db2efbe60a408b4155a3ff5`) | All-permissive Kuiken/Knuth notice (`en-us`), MIT (`en-gb`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `la`), BSD-3-Clause (`pt`); dual-licensed files used under MIT | `crates/weavon-typeset/src/hyphen_data/patterns.bin` | [`third_party/licences/tex-hyphen.txt`](third_party/licences/tex-hyphen.txt), [`weavon-typeset` notice](crates/weavon-typeset/NOTICE.md) |",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
     },
@@ -2521,7 +2521,7 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/NOTICE.md",
+      "path": "crates/weavon-typeset/NOTICE.md",
       "text": "and exceptions for 11 languages derived from `hyphenation/tex-hyphen`",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
@@ -2545,19 +2545,19 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/css/inline_style.rs",
+      "path": "crates/weavon-typeset/src/css/inline_style.rs",
       "text": "/// Reads a length or a relative size: `12pt`, `1.5em`, `120%`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font.rs",
+      "path": "crates/weavon-typeset/src/font.rs",
       "text": "/// Helvetica widths for the bytes 32 to 126.",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font.rs",
+      "path": "crates/weavon-typeset/src/font.rs",
       "text": "/// Helvetica-Bold widths for the bytes 32 to 126.",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
@@ -2641,25 +2641,25 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass/tests.rs",
       "text": "// within 2% expansion tolerance, so a solver that allowed shrinking on",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass.rs",
       "text": "//!   (`Tz` strictly clamped to `98.0..=102.0`, ±2% max).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass.rs",
       "text": "/// Maximum horizontal glyph expansion/compression ratio (±2%, i.e. `Tz` in 98..=102).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/layout/columns.rs",
+      "path": "crates/weavon-typeset/src/layout/columns.rs",
       "text": "/// or invalid (`0%`, negative, NaN, infinite, non-numeric).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -2779,13 +2779,13 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/tools/build_hyphen_patterns.py",
+      "path": "crates/weavon-typeset/tools/build_hyphen_patterns.py",
       "text": "# Header: \"WVHY\" (4) + version (1) + count (1) + reserved (2) = 8 bytes",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
-      "path": "crates/weavon-pdf/tools/build_hyphen_patterns.py",
+      "path": "crates/weavon-typeset/tools/build_hyphen_patterns.py",
       "text": "# Table: count * 20 bytes: code[8] + left_min(1) + right_min(1) + pad(2) + offset(4) + len(4)",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
@@ -5623,25 +5623,19 @@
       "reason": "code comment, test fixture, or tool constant (50%)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
-      "text": "/// Largest font file read during system indexing (128 MiB). Skips huge",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (128 MiB)"
-    },
-    {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
+      "path": "crates/weavon-typeset/src/font_index.rs",
       "text": "/// Largest cached index file loaded from disk (16 MiB).",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (16 MiB)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
+      "path": "crates/weavon-typeset/src/font_index.rs",
       "text": "/// Largest fontconfig XML file parsed on Linux (256 KiB).",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (256 KiB)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/layout/table_widths.rs",
+      "path": "crates/weavon-typeset/src/layout/table_widths.rs",
       "text": "// Pull back to the nearest span-safe cut if it keeps at least 45% width.",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (45%)"

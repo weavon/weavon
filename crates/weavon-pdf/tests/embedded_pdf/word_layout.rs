@@ -6,7 +6,8 @@ use weavon_scene::{
     FieldKind, FontFace, Indent, LabelSuffix, Length, LevelDef, LineSpacing, ListDef, ListInstance,
     ListLevel, ListMark, ListRef, NonEmpty, Orientation, PageMargins, PageSetup, PageSize,
     ParaFormat, ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder,
-    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, WordSection,
+    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, TabAlign, TabStop, TabStops,
+    WordSection,
 };
 
 use super::*;
@@ -240,17 +241,8 @@ fn a_word_table_keeps_its_borders_fills_and_grid_widths() {
 
     let plain = render_word(&reader_doc, Some(word_table_scene(&reader_doc, false)));
     let body = text(&plain);
-    assert!(
-        body.contains("0.8 0.82 0.85 RG"),
-        "a table with no lines keeps the grid"
-    );
-    let head = filled_rects(&body, "0.92 0.94 0.97");
-    let widths: Vec<f64> = head.iter().map(|rect| rect[2]).collect();
-    assert_eq!(
-        widths,
-        [90.0, 270.0],
-        "the default head fill, in the widths of the grid"
-    );
+    assert!(!body.contains("0.8 0.82 0.85 RG"), "no default grid lines");
+    assert!(!body.contains("0.92 0.94 0.97 rg"), "no default head fill");
 }
 
 /// A body paragraph of a test scene and the tree block that it is the
@@ -460,6 +452,21 @@ fn a_hanging_word_paragraph_starts_its_first_line_at_the_margin() {
 }
 
 #[test]
+fn a_negative_word_indent_goes_into_the_margin_but_not_over_the_page_edge() {
+    let texts = ["Text", "Hanging", "Edge"];
+    let reader_doc = doc(&[], texts.map(para).to_vec());
+    let source = |index: usize| Source::text(texts[index], TreePath::top(index as u32));
+    let sources = vec![
+        source(0).indent(-360, 0),
+        source(1).indent(0, -360),
+        source(2).indent(-3000, -360),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    let starts: Vec<f64> = text_origins(&pdf).iter().map(|(x, _)| *x).collect();
+    assert_eq!(starts, [54.0, 54.0, 0.0]);
+}
+
+#[test]
 fn a_word_table_keeps_the_body_text_and_the_cell_margins() {
     let table = table_of(
         vec![vec![para("A1")], vec![para("B1")]],
@@ -483,7 +490,8 @@ fn a_word_table_keeps_the_body_text_and_the_cell_margins() {
         .filter_map(|part| part.split_whitespace().next_back())
         .take(6)
         .collect();
-    assert_eq!(sizes, ["11"; 6], "the cells keep the body size");
+    // The core font at 10.07 points has the width of Calibri at 11 points.
+    assert_eq!(sizes, ["10.07"; 6], "the cells keep the body size");
     let origins = text_origins(&pdf);
     let xs: Vec<f64> = origins[1..5].iter().map(|(x, _)| *x).collect();
     assert_eq!(xs, [77.4, 167.4, 77.4, 167.4], "a cell margin of 5.4 pt");
@@ -530,7 +538,11 @@ fn a_word_header_and_footer_keep_their_text_and_page_fields() {
     runs.push(text(" of "));
     runs.extend(field("NUMPAGES", FieldKind::NumPages, "9"));
     let header = b.header().unwrap();
-    let mut para = Paragraph::new(defaults.para, defaults.run);
+    let mut tabs = ParaFormat::default();
+    let stop = |pos, align| TabStop::new(SignedLength::points(pos), align);
+    let stops = vec![stop(234, TabAlign::Center), stop(468, TabAlign::End)];
+    tabs.tabs = TabStops::from_source(stops);
+    let mut para = Paragraph::new(b.para_format(tabs).unwrap(), defaults.run);
     para.runs = runs
         .into_iter()
         .map(|kind| Run::new(kind, defaults.run))
@@ -602,6 +614,53 @@ impl Source {
         self.format.shading = Some(shading(Color::rgb(255, 255, 0)));
         self
     }
+
+    fn ruled(mut self) -> Self {
+        let mut red = border(8, Color::rgb(255, 0, 0));
+        red.space = Length::points(1);
+        self.format.borders.bottom = Some(red);
+        self
+    }
+}
+
+#[test]
+fn a_bottom_border_of_word_paragraphs_is_one_line() {
+    let rule = Block::HorizontalRule;
+    let blocks = vec![
+        para("A"),
+        rule.clone(),
+        para("B"),
+        para("C"),
+        rule.clone(),
+        rule,
+        para("D"),
+    ];
+    let reader_doc = doc(&[], blocks);
+    let empty = Source {
+        runs: Vec::new(),
+        ..Source::text("", TreePath::top(5))
+    };
+    let sources = vec![
+        Source::text("A", TreePath::top(0)).ruled(),
+        Source::text("B", TreePath::top(2)),
+        Source::text("C", TreePath::top(3)).ruled(),
+        empty.ruled(),
+        Source::text("D", TreePath::top(6)),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let body = text(&pdf);
+    let line = 11.0 * 1.15;
+    let (first, second) = (720.0 - line - 1.5, 720.0 - 4.0 * line - 3.5);
+    let red = stroked_lines(&body, "1 0 0");
+    assert_eq!(
+        red.len(),
+        2,
+        "C and the empty paragraph share a line: {red:?}"
+    );
+    assert_near(red[0], [1.0, 72.0, first, 540.0, first]);
+    assert_near(red[1], [1.0, 72.0, second, 540.0, second]);
+    assert_eq!(body.matches(" RG ").count(), 2, "no other line");
 }
 
 #[test]
@@ -633,6 +692,77 @@ fn a_word_paragraph_draws_its_fill_and_borders() {
     let fill_bottom = text_bottom - 1.0;
     assert_near(blue[0], [1.0, 544.5, 719.0, 544.5, fill_bottom]);
     assert_near(blue[1], [1.0, 67.5, fill_bottom, 67.5, 719.0]);
+}
+
+#[test]
+fn empty_word_paragraphs_are_in_the_box_of_their_neighbours() {
+    let empty = || Source::blank(Vec::new()).boxed();
+    let line = 11.0 * 1.15;
+    // The last empty paragraph is not on the page when no text follows.
+    for (after, lines) in [(None, 4.0), (Some("C"), 5.0)] {
+        let texts = ["A", "B"].into_iter().chain(after);
+        let reader_doc = doc(&[], texts.map(para).collect());
+        let mut sources = vec![
+            empty(),
+            Source::text("A", TreePath::top(0)).after(120).boxed(),
+            empty(),
+            Source::text("B", TreePath::top(1)).boxed(),
+            empty(),
+        ];
+        sources.extend(after.map(|text| Source::text(text, TreePath::top(2))));
+        let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+        check_structure(&pdf);
+        let page = &content_streams(&pdf)[0];
+        let red = stroked_lines(page, "1 0 0");
+        assert_eq!(red.len(), 2, "one top and one bottom line: {red:?}");
+        assert!((red[0][2] - 719.5).abs() < 0.01, "{red:?}");
+        let height = red[0][2] - red[1][2];
+        assert!(height > lines * line + 6.0, "{height}");
+        assert!(height < (lines + 1.0) * line, "{height}");
+        let mut left = stroked_lines(page, "0 0 1");
+        left.retain(|side| side[1] < 100.0);
+        let mut end = 719.0;
+        for [_, _, from, _, to] in left {
+            let (top, bottom) = (from.max(to), from.min(to));
+            assert!(top >= end - 0.01, "a gap from {end} to {top}");
+            end = bottom;
+        }
+        assert!((end - red[1][2] - 0.5).abs() < 0.01, "{end}, {red:?}");
+    }
+}
+
+#[test]
+fn html_auto_spacing_of_word_paragraphs_does_not_add_up() {
+    let auto = |text, path, label| {
+        let mut source = Source::text(text, path);
+        source.format.space_before = Space::Auto;
+        source.format.space_after = Space::Auto;
+        source.label = label;
+        source
+    };
+    let item = |item| TreePath::top(2).child(Slot::Item { item }, 0);
+    let dot = Some(("*", 0, LabelSuffix::Tab));
+    let sources = vec![
+        auto("A", TreePath::top(0), None),
+        auto("B", TreePath::top(1), None),
+        auto("One", item(0), dot),
+        auto("Two", item(1), dot),
+        auto("C", TreePath::top(3), None),
+    ];
+    let list = Block::BulletList(vec![vec![para("One")], vec![para("Two")]]);
+    let reader_doc = doc(&[], vec![para("A"), para("B"), list, para("C")]);
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    let page = &content_streams(&pdf)[0];
+    let y = ["A", "B", "One", "Two", "C"]
+        .map(|text| text_xy(page, &format!("({text}) Tj")).expect(text).1);
+    let line = 11.0 * 1.15;
+    let gaps = y.windows(2).map(|pair| pair[0] - pair[1] - line);
+    for (gap, expected) in gaps.zip([14.0, 14.0, 0.0, 14.0]) {
+        assert!(
+            (gap - expected).abs() < 0.02,
+            "{gap} is not {expected}: {y:?}"
+        );
+    }
 }
 
 #[test]

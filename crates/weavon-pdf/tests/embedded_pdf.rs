@@ -836,7 +836,7 @@ const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" heigh
 <rect x=\"5\" y=\"5\" width=\"90\" height=\"40\" fill=\"#3366cc\"/>\
 <defs><clipPath id=\"c\"><rect width=\"5\" height=\"10\"/></clipPath></defs>\
 <g transform=\"translate(10 5)\" clip-path=\"url(#c)\"><text transform=\"translate(2 3)\" x=\"50\" y=\"30\" text-anchor=\"middle\" font-size=\"12\" fill=\"white\">Hi SVG</text></g>\
-<filter id=\"f\"/></svg>";
+<foreignObject width=\"9\" height=\"9\"/></svg>";
 
 /// A host that "compiles" a LaTeX fragment by writing a prepared PDF.
 struct FragmentHost {
@@ -1125,6 +1125,8 @@ fn extracted_text(pdf: &[u8]) -> String {
 
 #[path = "embedded_pdf/assembly.rs"]
 mod assembly;
+#[path = "embedded_pdf/cjk_math_color.rs"]
+mod cjk_math_color;
 #[path = "embedded_pdf/code_and_svg.rs"]
 mod code_and_svg;
 #[path = "embedded_pdf/column_regressions.rs"]
@@ -1139,6 +1141,8 @@ mod css_paged_media;
 mod css_probes;
 #[path = "embedded_pdf/document.rs"]
 mod document;
+#[path = "embedded_pdf/float_placement.rs"]
+mod float_placement;
 #[path = "embedded_pdf/font_collections.rs"]
 mod font_collections;
 #[path = "embedded_pdf/fonts_math_and_svg.rs"]
@@ -1159,6 +1163,8 @@ mod images_and_bates;
 mod line_breaking;
 #[path = "embedded_pdf/named_pages.rs"]
 mod named_pages;
+#[path = "embedded_pdf/office_slides_sheets_svg.rs"]
+mod office_slides_sheets_svg;
 #[path = "embedded_pdf/scripts_and_fonts.rs"]
 mod scripts_and_fonts;
 #[path = "embedded_pdf/tables_and_toc.rs"]
@@ -1167,3 +1173,5 @@ mod tables_and_toc;
 mod tagging;
 #[path = "embedded_pdf/word_layout.rs"]
 mod word_layout;
+#[path = "embedded_pdf/word_verapdf.rs"]
+mod word_verapdf;

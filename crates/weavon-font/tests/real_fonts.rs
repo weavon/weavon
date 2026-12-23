@@ -10,7 +10,7 @@ use std::sync::Arc;
 use weavon_font::{
     Direction, Face, FaceData, FontError, FontLimits, FontStack, GlyphId, GlyphSet, OutlineFormat,
     PathSink, line_break_opportunities, needs_complex_shaper, reorder_bidi, shape, subset,
-    to_unicode_cmap,
+    to_unicode_cmap, to_unicode_cmap_of_bytes,
 };
 
 static ARIMO_REGULAR: &[u8] = include_bytes!("../../weavon-data/data/fonts/arimo-regular.ttf");
@@ -225,6 +225,17 @@ fn to_unicode_uses_surrogate_pairs_and_ligature_text() {
     let text = String::from_utf8(to_unicode_cmap(&many)).expect("ascii");
     assert_eq!(text.matches("beginbfchar").count(), 3);
     assert!(text.contains("100 beginbfchar") && text.contains("50 beginbfchar"));
+}
+
+#[test]
+fn to_unicode_of_a_simple_font_has_codes_of_one_byte() {
+    let texts = ["A", "", "𝐀"].map(str::to_owned);
+    let text = String::from_utf8(to_unicode_cmap_of_bytes(texts)).expect("ascii");
+    assert!(
+        text.contains("1 begincodespacerange\n<00> <FF>\n"),
+        "{text}"
+    );
+    assert!(text.contains("2 beginbfchar\n<00> <0041>\n<02> <D835DC00>\n"));
 }
 
 #[test]

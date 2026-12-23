@@ -9,6 +9,7 @@ mod bitmap;
 mod collection;
 mod color;
 mod embedding;
+mod emoji;
 mod fallback;
 mod math;
 #[cfg(feature = "shaper-harfrust")]

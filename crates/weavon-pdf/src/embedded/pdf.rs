@@ -25,23 +25,29 @@ use weavon_core::{Context, Diagnostic};
 use crate::{PdfResult as Result, pdf_err};
 use weavon_data::fonts::srgb_v2_icc;
 use weavon_font::{
-    CidSystemInfo, FaceData, FontError, GidMap, GlyphId, SubsetFormat, subset, to_unicode_cmap,
+    CidSystemInfo, Direction, FaceData, FontError, GidMap, GlyphId, SubsetFormat, subset,
+    to_unicode_cmap,
 };
 
 use super::DocInfo;
-use super::font::{Face, Fonts};
 use super::image::{Filter, Form, Image, deflate};
-use super::layout::{Action, Outline, Rendered};
 use super::page_import::{ImportedDocument, ImportedPage};
-use super::tags::AnnotRef;
-pub(crate) use weavon_data::push_u64;
-use weavon_vector::PdfResources;
+use weavon_data::push_u64;
+use weavon_typeset::display::DisplayList;
+use weavon_typeset::font::{Face, Fonts};
+use weavon_typeset::layout::{Action, Outline, Rendered};
+use weavon_typeset::text::{push_num, push_parts};
+use weavon_vector::{PdfDirectResource, PdfResources, PdfXObjectData};
 
+mod content;
 mod fonts;
 mod metadata;
+mod struct_tree;
 mod syntax;
 mod xobjects;
 
+pub(super) use content::PAGE_CANVAS;
+use content::{push_font_name, push_image_name, subset_content};
 #[cfg(test)]
 use fonts::cid_system_info;
 use fonts::{GlyphMaps, WrittenFonts, write_fonts};
@@ -49,12 +55,9 @@ pub(super) use fonts::{remap_glyphs, unusable_face};
 #[cfg(test)]
 use metadata::xml_escape;
 use metadata::{Real, language_tag, write_outlines, xmp};
+use struct_tree::{AnnotRef, tree_objects};
 pub(super) use syntax::{Num, pdf_date, push_literal, text_string};
-pub(crate) use syntax::{
-    cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_hex_u16, push_i64, push_num, push_parts,
-    push_pdf_op, push_pdf_op_sp, push_pdf_op_with, push_rect,
-};
-use syntax::{date_parts, uri_string};
+use syntax::{date_parts, push_i64, push_rect, uri_string};
 use xobjects::{rect_text, write_form, write_image, write_imported_documents};
 
 /// External PDF documents to prepend before and append after the body pages.
@@ -64,12 +67,12 @@ pub(super) struct AssemblyDocs {
     pub(super) append: Vec<ImportedDocument>,
 }
 
-/// Per-page watermark and Bates stamp overlay content streams in global page
+/// Per-page watermark and Bates stamp overlays in global page
 /// order (prepended pages, then body pages, then appended pages).
 #[derive(Default)]
 pub(super) struct PageStamps {
-    /// One overlay content stream per global page (empty string if unstamped).
-    pub(super) overlays: Vec<String>,
+    /// One overlay per global page (empty if unstamped).
+    pub(super) overlays: Vec<DisplayList>,
     /// Whether any overlay references the translucent watermark graphics state `/WvnWmGs`.
     pub(super) has_watermark: bool,
 }
@@ -250,8 +253,13 @@ impl PdfFile {
 
 /// Writes the pages, the links, the outline, the images, the structure
 /// tree and the metadata as a PDF file.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pages and the images come from different stages"
+)]
 pub(super) fn assemble(
     rendered: &Rendered,
+    images: &[Image],
     info: &DocInfo,
     stamp: &Stamp,
     profile: Profile,
@@ -263,7 +271,7 @@ pub(super) fn assemble(
     check_attachments(profile, attachments, has_attachments, context)?;
 
     let mut file = PdfFile::new(context.limits.max_output_size);
-    let ids = ObjectIds::allocate(&mut file, rendered, attachments, stamps);
+    let ids = ObjectIds::allocate(&mut file, rendered, images, attachments, stamps);
     let ObjectIds {
         catalog,
         pages,
@@ -298,13 +306,15 @@ pub(super) fn assemble(
     } else {
         resource_dict.push_str(" /XObject <<");
         for (index, (id, _)) in image_ids.iter().enumerate() {
-            let _ = write!(resource_dict, " /Im{} {id} 0 R", index + 1);
+            resource_dict.push(' ');
+            push_image_name(&mut resource_dict, index);
+            let _ = write!(resource_dict, " {id} 0 R");
         }
         resource_dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
     }
     file.object(resources, &resource_dict)?;
 
-    for (image, &(id, alpha_id)) in rendered.images.iter().zip(image_ids) {
+    for (image, &(id, alpha_id)) in images.iter().zip(image_ids) {
         context.check_deadline()?;
         match &image.form {
             Some(form) => write_form(&mut file, form, id, resources, font_entries, maps)?,
@@ -342,11 +352,12 @@ pub(super) fn assemble(
 
     context.check_deadline()?;
     let page_objects: Vec<u32> = page_ids.iter().map(|(id, _)| *id).collect();
-    let tree = rendered.tree.objects(
+    let tree = tree_objects(
+        &rendered.tree,
+        rendered.is_vertical(),
         &mut || file.alloc(),
         &page_objects,
         &annot_refs,
-        &text_string,
     );
     for (id, body) in &tree.objects {
         file.object(*id, body)?;
@@ -417,10 +428,15 @@ pub(super) fn assemble(
     } else {
         " /MarkInfo << /Marked true >>"
     };
+    let direction = if rendered.is_vertical() {
+        " /Direction /R2L"
+    } else {
+        ""
+    };
     file.object_fmt(
         catalog,
         format_args!(
-            "<< /Type /Catalog /Pages {pages} 0 R{outlines}{names} /Lang {lang} /ViewerPreferences << /DisplayDocTitle true >>{mark_info} /StructTreeRoot {} 0 R /Metadata {metadata} 0 R{intents} >>",
+            "<< /Type /Catalog /Pages {pages} 0 R{outlines}{names} /Lang {lang} /ViewerPreferences << /DisplayDocTitle true{direction} >>{mark_info} /StructTreeRoot {} 0 R /Metadata {metadata} 0 R{intents} >>",
             tree.root
         ),
     )?;
@@ -481,6 +497,7 @@ impl ObjectIds {
     fn allocate(
         file: &mut PdfFile,
         rendered: &Rendered,
+        images: &[Image],
         attachments: &AssemblyDocs,
         stamps: &PageStamps,
     ) -> Self {
@@ -495,8 +512,7 @@ impl ObjectIds {
         let annot_ids = file.alloc_many(rendered.annots.len());
         let outline_root = (!rendered.outlines.is_empty()).then(|| file.alloc());
         let outline_ids = file.alloc_many(rendered.outlines.len());
-        let image_ids: Vec<(u32, Option<u32>)> = rendered
-            .images
+        let image_ids: Vec<(u32, Option<u32>)> = images
             .iter()
             .map(|image| (file.alloc(), image.alpha.as_ref().map(|_| file.alloc())))
             .collect();
@@ -621,12 +637,12 @@ fn write_page_tree(
         .enumerate()
     {
         context.check_deadline()?;
-        let mut combined = remap_glyphs(content, maps);
+        let mut combined = subset_content(content, maps);
         if let Some(overlay) = stamps.overlays.get(global_page_idx)
             && !overlay.is_empty()
         {
             combined.push('\n');
-            combined.push_str(&remap_glyphs(overlay, maps));
+            combined.push_str(&subset_content(overlay, maps));
         }
         global_page_idx += 1;
         file.flate_stream(content_id, "", combined.as_bytes())?;
@@ -750,10 +766,7 @@ mod tests {
             (0.5, "0.5"),
         ];
         for (value, expected) in cases {
-            assert_eq!(Num(value).to_string(), expected, "Num({value})");
-            let mut buf = String::new();
-            push_num(&mut buf, value);
-            assert_eq!(buf, expected, "push_num({value})");
+            assert_eq!(Num(value).to_string(), expected, "{value}");
         }
     }
 

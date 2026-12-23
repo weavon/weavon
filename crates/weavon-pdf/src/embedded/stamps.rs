@@ -11,10 +11,9 @@ pub(super) fn measure_stamp_text(fonts: &mut Fonts, text: &str, font: Font) -> f
         .sum()
 }
 
-/// Emits PDF drawing operators for stamp text with direction-aware BiDi shaping.
 pub(super) fn show_stamp_text(
     fonts: &mut Fonts,
-    ops: &mut String,
+    ops: &mut DisplayList,
     text: &str,
     font: Font,
     size: f64,
@@ -101,9 +100,10 @@ pub(super) fn build_page_stamps(
     let wm_unit_width =
         watermark.map(|text| measure_stamp_text(&mut rendered.fonts, text, Font::BOLD));
     for (global_idx, (rect, rotate)) in boxes.into_iter().enumerate() {
-        let mut ops = String::new();
-        let (disp_w, disp_h, [a, b, c, d, e, f]) = display_to_user_transform(rect, rotate);
-        let needs_cm = rotate.rem_euclid(360) != 0 || e != 0.0 || f != 0.0;
+        let mut ops = DisplayList::new(pdf::PAGE_CANVAS);
+        let (disp_w, disp_h, to_user) = display_to_user_transform(rect, rotate);
+        let [.., x, y] = to_user;
+        let moved = (rotate.rem_euclid(360) != 0 || x != 0.0 || y != 0.0).then_some(to_user);
         if let (Some(text), Some(unit_w)) = (watermark, wm_unit_width) {
             let target_w = disp_w.min(disp_h) * 0.72;
             let font_size = if unit_w > 0.01 {
@@ -115,26 +115,15 @@ pub(super) fn build_page_stamps(
             let cx = disp_w * 0.5;
             let cy = disp_h * 0.5;
             let cos45 = std::f64::consts::FRAC_1_SQRT_2;
-            ops.push_str("/Artifact <</Type /Background>> BDC\nq\n");
-            if needs_cm {
-                let _ = writeln!(
-                    ops,
-                    "{} {} {} {} {} {} cm",
-                    pdf::Num(a),
-                    pdf::Num(b),
-                    pdf::Num(c),
-                    pdf::Num(d),
-                    pdf::Num(e),
-                    pdf::Num(f),
-                );
+            ops.push(DrawOp::BeginArtifact(Artifact::Background));
+            ops.push(DrawOp::Save(Saved::Unchanged));
+            if let Some(matrix) = moved {
+                ops.push(DrawOp::PaperTransform(matrix));
             }
-            let _ = writeln!(
-                ops,
-                "/{} gs\n{cos45:.6} {cos45:.6} -{cos45:.6} {cos45:.6} {} {} cm",
-                pdf::WATERMARK_GS_NAME,
-                pdf::Num(cx),
-                pdf::Num(cy),
-            );
+            ops.push(DrawOp::Fade);
+            ops.push(DrawOp::PaperTransform([
+                cos45, cos45, -cos45, cos45, cx, cy,
+            ]));
             show_stamp_text(
                 &mut rendered.fonts,
                 &mut ops,
@@ -144,7 +133,8 @@ pub(super) fn build_page_stamps(
                 [0.45, 0.45, 0.48],
                 (-text_w * 0.5, -font_size * 0.35),
             );
-            ops.push_str("Q\nEMC\n");
+            ops.push(DrawOp::Restore);
+            ops.push(DrawOp::End);
         }
         if let Some(spec) = bates {
             let label = spec
@@ -175,26 +165,13 @@ pub(super) fn build_page_stamps(
             let rendered_w = text_w * scale_x;
             let bx = (disp_w - margin_r - rendered_w).max(margin_l);
             let by = 22.0_f64.min(disp_h * 0.15);
-            ops.push_str("/Artifact <</Type /Pagination /Subtype /Footer>> BDC\nq\n");
-            if needs_cm {
-                let _ = writeln!(
-                    ops,
-                    "{} {} {} {} {} {} cm",
-                    pdf::Num(a),
-                    pdf::Num(b),
-                    pdf::Num(c),
-                    pdf::Num(d),
-                    pdf::Num(e),
-                    pdf::Num(f),
-                );
+            ops.push(DrawOp::BeginArtifact(Artifact::Footer));
+            ops.push(DrawOp::Save(Saved::Unchanged));
+            if let Some(matrix) = moved {
+                ops.push(DrawOp::PaperTransform(matrix));
             }
             if scale_x < 0.9999 {
-                let _ = writeln!(
-                    ops,
-                    "{scale_x:.6} 0 0 1 {} {} cm",
-                    pdf::Num(bx),
-                    pdf::Num(by)
-                );
+                ops.push(DrawOp::PaperTransform([scale_x, 0.0, 0.0, 1.0, bx, by]));
                 show_stamp_text(
                     &mut rendered.fonts,
                     &mut ops,
@@ -215,7 +192,8 @@ pub(super) fn build_page_stamps(
                     (bx, by),
                 );
             }
-            ops.push_str("Q\nEMC\n");
+            ops.push(DrawOp::Restore);
+            ops.push(DrawOp::End);
         }
         overlays.push(ops);
     }

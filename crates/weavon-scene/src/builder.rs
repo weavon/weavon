@@ -1,27 +1,26 @@
 //! The builder of a scene.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::align::{Budget, Edit, SearchLimits, myers};
 use weavon_ast::{Block, Pandoc, Text};
 
-use crate::doc::{
-    Attach, Content, Family, LeafSource, ParaPlace, SceneDoc, SourceNode, Story, StoryKind,
-};
+use crate::doc::{Attach, Content, Family, ParaPlace, SceneDoc, SourceNode, Story, StoryKind};
 use crate::ids::{
     CommentId, DrawingId, FontId, ListDefId, ListId, NodeIx, NoteId, ParaFormatId, ParaId,
     RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId, next_tag,
 };
 use crate::page::{DocDefaults, DocSettings, Section, SectionKind};
-use crate::para::{FontFace, ParaFormat, Paragraph, RunFormat, RunKind};
+use crate::para::{FontFace, FontSet, ParaFormat, Paragraph, RunFormat, RunKind};
 use crate::style::{Comment, ListDef, ListInstance, NamedStyle, Note, Revision, Role, StyleBody};
-use crate::table::{Drawing, DrawingContent, Table};
-use crate::tokens::{RunTokenizer, image_key, node_tokens};
+use crate::table::{Drawing, DrawingContent, DrawingPlacement, FloatAnchor, Table};
 use crate::tree::{self, MetaPath, NodeRef, PandocCell, PathIndex, Slot, TreePath, table_rows};
+
+mod leaves;
+mod section;
 
 /// The result of [`SceneBuilder::finish`].
 #[non_exhaustive]
@@ -85,6 +84,28 @@ pub enum SceneError {
         /// The index of the cell.
         cell: u32,
     },
+    /// A group child whose group is a drawing of a different kind.
+    NotAGroup {
+        /// The drawing that is not a group.
+        drawing: DrawingId,
+    },
+    /// A drawing that cannot be a shape of a slide, a master, a layout or a
+    /// sheet. Such a drawing floats, its owner is the body story, no run holds
+    /// it, and only one list has it, one time.
+    ShapeList {
+        /// The drawing.
+        drawing: DrawingId,
+    },
+    /// A story that is not of the kind that its place needs.
+    StoryKind {
+        /// The story.
+        story: StoryId,
+    },
+    /// An [`Attach::Sheet`] to a section that is not a sheet.
+    NotASheet {
+        /// The section.
+        section: SectionId,
+    },
     /// The scene reached its memory budget.
     Budget {
         /// The budget in bytes.
@@ -106,17 +127,18 @@ impl fmt::Display for SceneError {
                 write!(f, "two pieces of paragraph {} overlap", para.ix)
             }
             Self::CellOutside { cell } => write!(f, "cell {cell} is outside its table"),
+            Self::NotAGroup { drawing } => write!(f, "drawing {} is not a group", drawing.ix),
+            Self::ShapeList { drawing } => {
+                write!(f, "drawing {} cannot be in this list of shapes", drawing.ix)
+            }
+            Self::StoryKind { story } => write!(f, "story {} is of a different kind", story.ix),
+            Self::NotASheet { section } => write!(f, "section {} is not a sheet", section.ix),
             Self::Budget { max_bytes } => write!(f, "the scene is above {max_bytes} bytes"),
         }
     }
 }
 
 impl std::error::Error for SceneError {}
-
-const SOURCE_MAP: SearchLimits = SearchLimits {
-    max_edit_distance: 64,
-    max_work: usize::MAX,
-};
 
 /// Builds a [`SceneDoc`]. Each method that adds an object returns its id.
 /// The builder charges each object to a budget of bytes.
@@ -133,6 +155,7 @@ pub struct SceneBuilder {
     cell_attaches: Vec<(TreePath, PandocCell, u32)>,
     claimed: HashMap<u32, Vec<Range<u32>>>,
     box_prev: Vec<Option<DrawingId>>,
+    listed: HashSet<DrawingId>,
     section_start: u32,
 }
 
@@ -165,6 +188,11 @@ impl SceneBuilder {
             drawing_story: Vec::new(),
             drawing_anchor: Vec::new(),
             next_box: Vec::new(),
+            group_children: Vec::new(),
+            themes: Vec::new(),
+            slide_masters: Vec::new(),
+            slide_layouts: Vec::new(),
+            sheet_styles: Vec::new(),
             notes: Vec::new(),
             note_stories: Vec::new(),
             comments: Vec::new(),
@@ -199,6 +227,7 @@ impl SceneBuilder {
             cell_attaches: Vec::new(),
             claimed: HashMap::new(),
             box_prev: Vec::new(),
+            listed: HashSet::new(),
             section_start: 0,
         };
         builder.run_index.insert(RunFormat::default(), defaults.run);
@@ -293,15 +322,19 @@ impl SceneBuilder {
     }
 
     fn check_fonts(&self, format: &RunFormat) -> Result<(), SceneError> {
-        let fonts = &format.fonts;
+        self.check_font_set(&format.fonts)?;
+        if let Some(style) = format.style {
+            self.check_style(style)?;
+        }
+        Ok(())
+    }
+
+    fn check_font_set(&self, fonts: &FontSet) -> Result<(), SceneError> {
         for font in [fonts.ascii, fonts.h_ansi, fonts.east_asia, fonts.cs]
             .into_iter()
             .flatten()
         {
             self.check(font.tag, font.ix, self.doc.fonts.len())?;
-        }
-        if let Some(style) = format.style {
-            self.check_style(style)?;
         }
         Ok(())
     }
@@ -517,10 +550,23 @@ impl SceneBuilder {
         drawing: Drawing,
     ) -> Result<(DrawingId, Option<StoryId>), SceneError> {
         self.check_story(story)?;
-        if let crate::table::DrawingPlacement::InGroup { group, .. } = drawing.placement {
-            self.check_drawing(group)?;
-        }
-        self.charge(size_of::<Drawing>())?;
+        let group = match &drawing.placement {
+            DrawingPlacement::InGroup { group, .. } => {
+                self.check_drawing(*group)?;
+                if self.doc.drawings.at(group.index()).content != DrawingContent::Group {
+                    return Err(SceneError::NotAGroup { drawing: *group });
+                }
+                Some(*group)
+            }
+            DrawingPlacement::Floating { floating } => {
+                if let FloatAnchor::Section { section } = floating.anchor {
+                    self.check(section.tag, section.ix, self.doc.sections.len())?;
+                }
+                None
+            }
+            DrawingPlacement::Inline => None,
+        };
+        self.charge(size_of::<Drawing>() + drawing.heap_bytes())?;
         let id = DrawingId {
             tag: self.tag(),
             ix: self.doc.drawings.len() as u32,
@@ -536,6 +582,10 @@ impl SceneBuilder {
         self.doc.drawing_story.push(content);
         self.doc.drawing_anchor.push(None);
         self.doc.next_box.push(None);
+        self.doc.group_children.push(Vec::new());
+        if let Some(group) = group {
+            self.doc.group_children.at_mut(group.index()).push(id);
+        }
         self.box_prev.push(None);
         Ok((id, content))
     }
@@ -577,7 +627,12 @@ impl SceneBuilder {
             self.check_revision(run.revision)?;
             match &run.kind {
                 RunKind::NoteRef { note } => self.check(note.tag, note.ix, self.doc.notes.len())?,
-                RunKind::Drawing { drawing } => self.check_drawing(*drawing)?,
+                RunKind::Drawing { drawing } => {
+                    self.check_drawing(*drawing)?;
+                    if self.listed.contains(drawing) {
+                        return Err(SceneError::ShapeList { drawing: *drawing });
+                    }
+                }
                 RunKind::CommentStart { comment }
                 | RunKind::CommentEnd { comment }
                 | RunKind::CommentRef { comment } => {
@@ -669,21 +724,6 @@ impl SceneBuilder {
         Ok((id, cells))
     }
 
-    /// Ends a section. It covers the body items since the end of the section
-    /// before.
-    pub fn end_section(&mut self, section: Section) -> Result<SectionId, SceneError> {
-        self.charge(size_of::<Section>() + size_of::<Range<u32>>())?;
-        let id = SectionId {
-            tag: self.tag(),
-            ix: self.doc.sections.len() as u32,
-        };
-        let end = self.doc.stories.at(0).items.len() as u32;
-        self.doc.section_ranges.push(self.section_start..end);
-        self.doc.sections.push(section);
-        self.section_start = end;
-        Ok(id)
-    }
-
     fn check_attach(&mut self, attach: &Attach) -> Result<(), SceneError> {
         match attach {
             Attach::Paras { pieces } => {
@@ -713,6 +753,13 @@ impl SceneBuilder {
                 self.check_drawing(*drawing)?;
                 self.charge(size_of::<(TreePath, Attach)>())
             }
+            Attach::Sheet { section } => {
+                self.check(section.tag, section.ix, self.doc.sections.len())?;
+                if self.doc.sheet(*section).is_none() {
+                    return Err(SceneError::NotASheet { section: *section });
+                }
+                self.charge(size_of::<(TreePath, Attach)>())
+            }
         }
     }
 
@@ -723,17 +770,19 @@ impl SceneBuilder {
         Ok(())
     }
 
-    /// Joins a cell of the table at `table` to the cell `word_cell` of its
-    /// scene table (an index in [`Table::cells`]). A Pandoc cell with no
-    /// call is a cell that Pandoc made.
+    /// Joins a cell of the table at `table` to its source cell. `source_cell` is
+    /// an index in [`Table::cells`], or in
+    /// [`SheetGrid::cells`](crate::SheetGrid::cells) for an
+    /// [`Attach::Sheet`]. A Pandoc cell with no call is a cell that Pandoc
+    /// made.
     pub fn attach_cell(
         &mut self,
         table: TreePath,
         cell: PandocCell,
-        word_cell: u32,
+        source_cell: u32,
     ) -> Result<(), SceneError> {
         self.charge(size_of::<(TreePath, PandocCell, u32)>())?;
-        self.cell_attaches.push((table, cell, word_cell));
+        self.cell_attaches.push((table, cell, source_cell));
         Ok(())
     }
 
@@ -802,10 +851,10 @@ impl SceneBuilder {
             })
             .collect();
         self.doc.mirror = mirror;
-        for (path, cell, word_cell) in std::mem::take(&mut self.cell_attaches) {
-            match self.resolve_cell(&nodes, &index, &path, cell, word_cell) {
+        for (path, cell, source_cell) in std::mem::take(&mut self.cell_attaches) {
+            match self.resolve_cell(&nodes, &index, &path, cell, source_cell) {
                 Ok(at) => {
-                    self.doc.cells.insert((NodeIx(at), cell), word_cell);
+                    self.doc.cells.insert((NodeIx(at), cell), source_cell);
                 }
                 Err(fault) => faults.push(fault),
             }
@@ -851,7 +900,7 @@ impl SceneBuilder {
         index: &PathIndex,
         path: &TreePath,
         cell: PandocCell,
-        word_cell: u32,
+        source_cell: u32,
     ) -> Result<u32, SceneError> {
         let at = index
             .resolve(path)
@@ -859,145 +908,33 @@ impl SceneBuilder {
         let NodeRef::Block(Block::Table(tree_table)) = nodes.at(at as usize).node else {
             return Err(SceneError::AttachKind { path: path.clone() });
         };
-        let Some(Attach::Table { table }) = &self.doc.mirror[at as usize].attach else {
-            return Err(SceneError::AttachKind { path: path.clone() });
+        let cells = match &self.doc.mirror[at as usize].attach {
+            Some(Attach::Table { table }) => self.doc.tables.at(table.index()).cells().len(),
+            Some(Attach::Sheet { section }) => {
+                let sheet = self.doc.sheet(*section);
+                sheet.map_or(0, |sheet| sheet.grid.cells().len())
+            }
+            _ => return Err(SceneError::AttachKind { path: path.clone() }),
         };
         let exists = table_rows(tree_table)
             .nth(cell.row as usize)
             .is_some_and(|row| (cell.col as usize) < row.cells.len());
-        if !exists || word_cell as usize >= self.doc.tables.at(table.index()).cells().len() {
-            return Err(SceneError::CellOutside { cell: word_cell });
+        if !exists || source_cell as usize >= cells {
+            return Err(SceneError::CellOutside { cell: source_cell });
         }
         Ok(at)
-    }
-
-    fn place_sections(&mut self) {
-        let mut body_section = Vec::with_capacity(self.doc.stories.at(0).items.len());
-        for (s, range) in self.doc.section_ranges.iter().enumerate() {
-            for _ in range.clone() {
-                body_section.push(SectionId {
-                    tag: self.doc.tag,
-                    ix: s as u32,
-                });
-            }
-        }
-        let limit = self.doc.stories.len() + 1;
-        for p in 0..self.doc.paras.len() {
-            let place = self.doc.para_places.copy_at(p);
-            let (mut story, mut index) = (place.story, place.index);
-            let mut section = None;
-            for _ in 0..limit {
-                match self.doc.stories.at(story.index()).kind {
-                    StoryKind::Body => {
-                        section = body_section.get(index as usize).copied();
-                        break;
-                    }
-                    StoryKind::Cell { table, .. } => {
-                        (story, index) = self.doc.table_places.copy_at(table.index());
-                    }
-                    StoryKind::TextBox { drawing } => {
-                        let Some(anchor) = self.doc.drawing_anchor.copy_at(drawing.index()) else {
-                            break;
-                        };
-                        let up = self.doc.para_places.copy_at(anchor.index());
-                        (story, index) = (up.story, up.index);
-                    }
-                    _ => break,
-                }
-            }
-            self.doc.para_places[p].section = section;
-        }
-    }
-
-    fn leaf_sources(&mut self, nodes: &[tree::TreeNode<'_>]) -> Result<(), SceneError> {
-        for (i, node) in nodes.iter().enumerate() {
-            let Some(Attach::Paras { pieces }) = &self.doc.mirror[i].attach else {
-                continue;
-            };
-            let Some(tokens) = node_tokens(node) else {
-                continue;
-            };
-            let doc = &self.doc;
-            let image = |drawing: DrawingId| match &doc.drawings[drawing.index()].content {
-                DrawingContent::Picture { src } => Some(image_key(src)),
-                _ => None,
-            };
-            let mut runs = RunTokenizer::new(&image);
-            for (k, piece) in pieces.get().iter().enumerate() {
-                if k > 0 {
-                    let prev = pieces.get().at(k - 1);
-                    runs.para_end(prev.para, crate::tokens::RunPos::new(prev.runs.end, 0));
-                }
-                runs.runs(
-                    piece.para,
-                    &doc.paras[piece.para.index()].runs,
-                    piece.runs.clone(),
-                );
-            }
-            let runs = runs.out;
-            let map = source_map(tokens.tokens(), &runs);
-            let bytes = tokens.bytes()
-                + runs.len() * size_of::<crate::tokens::RunToken>()
-                + map.len() * size_of::<Option<u32>>();
-            self.charge(bytes)?;
-            self.doc
-                .leaves
-                .insert(NodeIx(i as u32), LeafSource { tokens, runs, map });
-        }
-        Ok(())
     }
 }
 
 fn fits(node: &tree::TreeNode<'_>, attach: &Attach) -> bool {
     match attach {
         Attach::Paras { .. } => node.is_leaf(),
-        Attach::Table { .. } => matches!(node.node, NodeRef::Block(Block::Table(_))),
+        Attach::Table { .. } | Attach::Sheet { .. } => {
+            matches!(node.node, NodeRef::Block(Block::Table(_)))
+        }
         Attach::Drawing { .. } => matches!(
             node.node,
             NodeRef::Block(Block::HorizontalRule | Block::Para(_) | Block::Plain(_))
         ),
     }
-}
-
-pub(crate) fn source_map(
-    tokens: &[crate::tokens::Token],
-    runs: &[crate::tokens::RunToken],
-) -> Vec<Option<u32>> {
-    let (n, m) = (tokens.len(), runs.len());
-    let mut map = vec![None; n];
-    let shorter = n.min(m);
-    let prefix = (0..shorter)
-        .take_while(|&i| runs[i].matches(&tokens[i]))
-        .count();
-    let suffix = (0..shorter - prefix)
-        .take_while(|&i| runs.at(m - 1 - i).matches(tokens.at(n - 1 - i)))
-        .count();
-    for (i, slot) in map.iter_mut().enumerate().take(prefix) {
-        *slot = Some(i as u32);
-    }
-    for i in 0..suffix {
-        *map.at_mut(n - 1 - i) = Some((m - 1 - i) as u32);
-    }
-    let (mid_n, mid_m) = (n - prefix - suffix, m - prefix - suffix);
-    if mid_n == 0 || mid_m == 0 {
-        return map;
-    }
-    let mut yes = || true;
-    let mut budget = Budget::new(usize::MAX, &mut yes);
-    let eq = |i: usize, j: usize| runs.at(prefix + j).matches(tokens.at(prefix + i));
-    if let Some(edits) = myers(mid_n, mid_m, SOURCE_MAP, &mut budget, eq) {
-        let (mut i, mut j) = (prefix, prefix);
-        for edit in edits {
-            match edit {
-                Edit::Same => {
-                    *map.at_mut(i) = Some(j as u32);
-                    i += 1;
-                    j += 1;
-                }
-                Edit::Old => i += 1,
-                Edit::New => j += 1,
-            }
-        }
-    }
-    map
 }

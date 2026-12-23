@@ -18,32 +18,6 @@ pub(crate) mod cold_tables {
 
     include!(concat!(env!("OUT_DIR"), "/cold_tables.rs"));
 
-    pub(crate) struct FontList(Range<usize>);
-
-    impl FontList {
-        pub(crate) fn names(self) -> &'static [&'static str] {
-            static NAMES: OnceLock<Vec<&str>> = OnceLock::new();
-            NAMES
-                .get_or_init(|| text(FONT_NAMES).split_terminator('\0').collect())
-                .get(self.0)
-                .unwrap_or_default()
-        }
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn font_names_retain_the_order_of_each_list() {
-        mod source {
-            include!("../data/font_names.rs");
-        }
-        let mut start = 0;
-        for &(key, names) in source::LISTS {
-            let end = start + names.len();
-            assert_eq!(FontList(start..end).names(), names, "{key}");
-            start = end;
-        }
-    }
-
     const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold_tables.zlib"));
 
     #[inline(never)]
@@ -66,14 +40,7 @@ use weavon_ast::Pandoc;
 use weavon_core::{Context, Error, Output, Reader, Result, Text, Writer, WriterOptions};
 
 pub(crate) use weavon_core::error::BoxError;
-
-pub(crate) type PdfResult<T> = std::result::Result<T, BoxError>;
-
-#[cold]
-#[inline(never)]
-pub(crate) fn pdf_err(message: impl Into<Text>) -> BoxError {
-    BoxError(Box::new(Error::Pdf(message.into())))
-}
+pub(crate) use weavon_typeset::{PdfResult, pdf_err};
 
 pub use compliance::{
     ComplianceCheck, ComplianceReport, ComplianceStandard, PdfAuditSurface, check_pdf_compliance,

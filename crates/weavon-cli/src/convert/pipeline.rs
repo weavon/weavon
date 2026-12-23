@@ -37,7 +37,8 @@ struct FormatPlan<'a> {
     to_spec: weavon::FormatSpec,
     pdf_plan: Option<weavon_pdf::PdfPlan>,
     east_asian_line_breaks: bool,
-    /// The embedded engine lays out a Word source with its layout model.
+    /// The embedded engine lays out a Word or a workbook source with its
+    /// layout model.
     /// The AST cache keeps no layout model, so this conversion reads the
     /// source each time.
     needs_source_layout: bool,
@@ -75,7 +76,7 @@ struct WriterSetup {
     highlight_theme: Option<weavon::LoadedFile>,
     includes: Includes,
     file_metadata: Option<weavon::ast::Meta>,
-    word_fonts: Option<weavon_docx::WordFonts>,
+    word_pages: Option<u32>,
     citeproc_enabled: bool,
 }
 
@@ -392,6 +393,11 @@ pub(super) fn convert_with_cache(
     )
 }
 
+fn has_page_layout(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(format, Some(FormatId::Docx | FormatId::Xlsx))
+}
+
 /// Resolves the input and the output formats, the reader and the PDF route.
 fn resolve_formats<'a>(
     job: &Job<'a>,
@@ -569,7 +575,7 @@ fn resolve_formats<'a>(
         (to_spec, None)
     };
     reader_options.output_format = Some(to_spec.name.clone());
-    let needs_source_layout = embedded_pdf && from_spec.name == FormatId::Docx;
+    let needs_source_layout = embedded_pdf && has_page_layout(&from_spec.name);
     let format = FormatPlan {
         output,
         pdf_output,
@@ -768,7 +774,7 @@ fn prepare_writer(
         highlight_theme,
         includes,
         file_metadata,
-        word_fonts: None,
+        word_pages: None,
         citeproc_enabled,
     })
 }
@@ -895,15 +901,11 @@ fn write_document(
     }
     if embedded_pdf {
         apply_embedded_pdf_css(settings, writer_options, context)?;
-        let word_pdf = setup
-            .word_fonts
-            .take()
-            .map(|fonts| office_fonts::choose(fonts, &doc, writer_options, context));
         let converted = write_embedded_pdf_output(
             &doc,
             writer_options,
             settings,
-            word_pdf.as_ref(),
+            setup.word_pages,
             &mut template_messages,
             context,
         );

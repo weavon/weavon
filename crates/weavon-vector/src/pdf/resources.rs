@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::scene::{Item, PathSeg, Pattern, Transform};
+use crate::raster::{Drawn, FlattenBudget};
+use crate::scene::{Bounds, Item, PathSeg, Pattern, Scene, Transform, rect_bounds};
 use crate::svg_path::path_bounds;
 
 use super::{Content, emit_items, is_valid_pdf_cm, scaled_pdf_num, write_cm, write_nums};
@@ -34,13 +35,70 @@ pub struct PdfPattern {
     pub content: String,
 }
 
-/// The resources that the operators of [`emit_pdf_with_resources`](crate::emit_pdf_with_resources) name.
+/// A resource whose value is one dictionary that refers to no other object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfDirectResource {
+    /// Resource dictionary key name without leading slash (for example `"Sh1"`).
+    pub name: String,
+    /// The complete dictionary, with its `<<` and `>>`.
+    pub dict: String,
+}
+
+/// A form or an image that a `/Xn Do` operator or another resource paints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfXObject {
+    /// Resource dictionary key name without leading slash (for example `"X1"`).
+    pub name: String,
+    /// The entries of the stream dictionary, without `/Resources`, `/SMask`,
+    /// `/Filter` and `/Length`. Each entry starts with a space.
+    pub entries: String,
+    /// The stream data.
+    pub data: PdfXObjectData,
+    /// The index in [`PdfResources::xobjects`] of the image that the `/SMask`
+    /// entry of this image names.
+    pub soft_mask: Option<usize>,
+}
+
+/// The uncompressed stream data of a [`PdfXObject`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum PdfXObjectData {
+    /// The content stream of a form. It names the same resources as the
+    /// stream that uses the form, so the form needs their `/Resources` entry.
+    Form(String),
+    /// The samples of an image.
+    Image(Vec<u8>),
+}
+
+/// A graphics state that `/SMn gs` operators select, for example
+/// `<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfSoftMask {
+    /// Resource dictionary key name without leading slash (for example `"SM1"`).
+    pub name: String,
+    /// The value of `/S`, which is `"Luminosity"` or `"Alpha"`.
+    pub subtype: &'static str,
+    /// The index in [`PdfResources::xobjects`] of the form that `/G` names.
+    pub group: usize,
+}
+
+/// The resources that the operators of [`emit_pdf_with_resources`](crate::emit_pdf_with_resources)
+/// and [`emit_pdf_with_effects`](crate::emit_pdf_with_effects) name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PdfResources {
     /// Entries of `/Resources /ExtGState`.
     pub gstates: Vec<PdfExtGState>,
     /// Entries of `/Resources /Pattern`.
     pub patterns: Vec<PdfPattern>,
+    /// Entries of `/Resources /Shading`, which `/Shn sh` operators paint.
+    /// Only `emit_pdf_with_effects` adds them.
+    pub shadings: Vec<PdfDirectResource>,
+    /// More entries of `/Resources /Pattern`, which `/SPn SCN` operators use for
+    /// strokes. Only `emit_pdf_with_effects` adds them.
+    pub shading_patterns: Vec<PdfDirectResource>,
+    /// Entries of `/Resources /XObject`. Only `emit_pdf_with_effects` adds them.
+    pub xobjects: Vec<PdfXObject>,
+    /// More entries of `/Resources /ExtGState`. Only `emit_pdf_with_effects` adds them.
+    pub soft_masks: Vec<PdfSoftMask>,
 }
 
 /// The tile content and the content transform of a tiling pattern. Uses with
@@ -48,12 +106,52 @@ pub struct PdfResources {
 type PatternKey = (Arc<[Item]>, Transform);
 
 #[derive(Default)]
-pub(super) struct ResourceTable {
+pub(super) struct ResourceTable<'a> {
     pub(super) resources: PdfResources,
     alphas: Vec<(u16, u16)>,
     /// The key of each entry of `resources.patterns`.
     pattern_keys: Vec<PatternKey>,
+    pub(super) effects: Option<EffectState<'a>>,
 }
+
+impl<'a> ResourceTable<'a> {
+    pub(super) fn with_effects(scene: &Scene, keep_going: &'a dyn Fn() -> bool) -> Self {
+        let view = scene.view_box_transform();
+        let [a, b, c, d, ..] = view.0;
+        let scale = FILTER_SCALE * (a * d - b * c).abs().sqrt();
+        let canvas = view.inverse().and_then(|scene_from_canvas| {
+            rect_bounds([0.0, 0.0, scene.width, scene.height], scene_from_canvas)
+        });
+        let canvas = canvas.unwrap_or_default();
+        let mut raster = FlattenBudget::stoppable(keep_going);
+        let pixels = Transform::scale(scale, scale);
+        let drawn = Drawn {
+            by_layers: 0.0,
+            in_stream: true,
+        };
+        raster.share_layers(&scene.items, pixels, canvas.map(|v| v * scale), drawn);
+        Self {
+            effects: Some(EffectState {
+                raster,
+                image_bytes: 0,
+                pixels_per_unit: scale,
+                canvas,
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) struct EffectState<'a> {
+    pub(super) raster: FlattenBudget<'a>,
+    pub(super) image_bytes: usize,
+    pub(super) pixels_per_unit: f64,
+    pub(super) canvas: Bounds,
+}
+
+/// Pixels for each unit of the stream in a filter result. A unit is 1/96 inch
+/// at the natural size of an SVG image, so this is 300 pixels for each inch.
+const FILTER_SCALE: f64 = 3.125;
 
 pub(super) fn quantize_alpha(alpha: f32) -> u16 {
     let clamped = if alpha.is_finite() {
@@ -65,6 +163,22 @@ pub(super) fn quantize_alpha(alpha: f32) -> u16 {
 }
 
 impl Content<'_, '_> {
+    pub(super) fn has_effects(&self) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|table| table.effects.is_some())
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        let effects = self.table.as_ref().and_then(|table| table.effects.as_ref());
+        effects.is_some_and(|state| state.raster.check_deadline().is_err())
+    }
+
+    fn replace_canvas(&mut self, canvas: Option<Bounds>) -> Option<Bounds> {
+        let state = self.table.as_mut()?.effects.as_mut()?;
+        Some(std::mem::replace(&mut state.canvas, canvas?))
+    }
+
     /// Selects a graphics state with these alphas, unless both are opaque.
     pub(super) fn alpha(&mut self, fill: f32, stroke: f32) {
         let (fill, stroke) = (quantize_alpha(fill), quantize_alpha(stroke));
@@ -125,11 +239,34 @@ impl Content<'_, '_> {
         }) {
             return Some(index + 1);
         }
-        let mut cell = String::new();
+        let tile = content
+            .inverse()
+            .and_then(|inverse| rect_bounds([x, y, w, h], inverse));
+        let canvas = self.replace_canvas(tile);
+        let cell = self.nested(|inner| {
+            write_cm(inner, content);
+            emit_items(inner, &pattern.items, content);
+        });
+        self.replace_canvas(canvas);
+        let cell = cell?;
+        let table = self.table.as_mut()?;
+        let number = table.pattern_keys.len() + 1;
+        table.resources.patterns.push(PdfPattern {
+            name: weavon_ast::join_text!("P", number),
+            entries,
+            content: cell,
+        });
+        table
+            .pattern_keys
+            .push((Arc::clone(&pattern.items), content));
+        Some(number)
+    }
+
+    pub(super) fn nested(&mut self, write: impl FnOnce(&mut Content<'_, '_>)) -> Option<String> {
+        let mut stream = String::new();
         let budget = self.end - self.out.len();
-        let mut inner = Content::new(&mut cell, budget, self.text.take(), self.table.take());
-        write_cm(&mut inner, content);
-        emit_items(&mut inner, &pattern.items, content);
+        let mut inner = Content::new(&mut stream, budget, self.text.take(), self.table.take());
+        write(&mut inner);
         let Content {
             exceeded,
             text,
@@ -142,18 +279,7 @@ impl Content<'_, '_> {
             self.exceeded = true;
             return None;
         }
-        let nested = budget - end;
-        self.end -= nested + cell.len();
-        let table = self.table.as_mut()?;
-        let number = table.pattern_keys.len() + 1;
-        table.resources.patterns.push(PdfPattern {
-            name: weavon_ast::join_text!("P", number),
-            entries,
-            content: cell,
-        });
-        table
-            .pattern_keys
-            .push((Arc::clone(&pattern.items), content));
-        Some(number)
+        self.end -= budget - end + stream.len();
+        Some(stream)
     }
 }

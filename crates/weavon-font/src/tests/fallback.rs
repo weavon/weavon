@@ -94,3 +94,20 @@ fn emoji_skin_tone_zwj_and_variation_sequences_stay_in_one_font_and_preserve_tex
     assert_eq!(shaped_var.glyphs[0].face, 1);
     assert_eq!(&var[shaped_var.glyphs[0].cluster.clone()], var);
 }
+
+#[test]
+fn a_selector_or_the_character_tells_the_form_of_a_pictograph() {
+    for picture in [
+        "😀",
+        "✅",
+        "❤\u{FE0F}",
+        "1\u{FE0F}\u{20E3}",
+        "🇫🇷",
+        "👩\u{200D}💻",
+    ] {
+        assert!(prefers_picture(picture), "{picture}");
+    }
+    for text in ["❤", "⚠", "✅\u{FE0E}", "1", "A", "→"] {
+        assert!(!prefers_picture(text), "{text}");
+    }
+}

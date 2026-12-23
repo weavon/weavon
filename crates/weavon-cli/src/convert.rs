@@ -10,7 +10,6 @@ mod input;
 mod join;
 mod metadata;
 pub(crate) mod native_steps;
-mod office_fonts;
 mod output;
 mod pdf_output;
 mod pipeline;

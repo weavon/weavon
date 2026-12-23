@@ -15,6 +15,7 @@
 //! the CID of each glyph is its glyph ID (`Adobe-Identity-0`).
 
 mod charstring;
+mod outline;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use crate::face::{Face, GlyphId, tag};
 use crate::reader::{u8_at, u16_at};
 
 use charstring::{Font, Local, Subrs, Width};
+pub(crate) use outline::{ink_box, outline};
 use parse::{Entry, FdSelect, Index, Kind, Operand, op};
 
 /// The Private DICT operators that a Type 2 font keeps. `Subrs` does not

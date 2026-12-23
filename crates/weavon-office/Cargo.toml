@@ -17,9 +17,11 @@ weavon-math = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-data = { workspace = true }
 weavon-vector = { workspace = true }
+weavon-scene = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+weavon-align = { workspace = true }
 
 [lints]
 workspace = true

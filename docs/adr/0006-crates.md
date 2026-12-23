@@ -23,7 +23,7 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |
 | `weavon-tex` | P3, as its producer | TeX files and font metrics, which it reads through `Host` | Pages of its own type, with the position of each character, rule and drawing. A conversion to the pages of P3 is not built yet | `weavon-core` |
 
-`weavon-typeset` does not fetch a resource. An image or a file that a document names is in the media bag of `Context` before the tree reaches `weavon-typeset`. It can still read the size of an image with `weavon-archive`. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule.
+`weavon-typeset` does not fetch a resource. It asks its caller for each image that a document names through its trait `Graphics`, and the caller gives the size of the image. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule. The output of `weavon-typeset` is a typed display list for each page today. It has no dependency on `weavon-pages` yet.
 
 ### Layers
 
@@ -134,7 +134,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-docx` | `weavon-markdown` | Temporary. A dev dependency only. It goes away when the style hierarchy test and the CriticMarkup round trip move to the tests of `weavon`. |
 | `weavon-docx` | `weavon-markdown-writer` | Temporary. A dev dependency only. It goes away with the entry above. |
 | `weavon-pdf` | `weavon-ast` | Temporary. The present PDF writer reads the tree. The entry goes away when the writer reads positioned pages from `weavon-typeset`. |
-| `weavon-pdf` | `weavon-scene` | Temporary. The embedded PDF writer reads the page setup and the paragraph formats of a Word source from its `SceneDoc`. The entry goes away with the entry above. |
+| `weavon-pdf` | `weavon-scene` | Temporary. A dev dependency only. It goes away when the tests that make a `SceneDoc` move to `weavon-typeset` and compare its display lists. |
 
 ### Disallowed methods
 
@@ -144,7 +144,7 @@ When the folder of a crate in this table exists, its `clippy.toml` has a `disall
 | --- | --- | --- |
 | `weavon-typeset` | `weavon_core::Host::fetch` | A typesetter that fetches a URL waits on the network in the middle of a page, and it cannot run in the WebAssembly module. |
 | `weavon-typeset` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
-| `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. Such a resource is in the media bag before the tree reaches `weavon-typeset`. |
+| `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. The caller of `weavon-typeset` gets each such resource. |
 | `weavon-tex` | `weavon_core::Host::fetch` | The input of a TeX run is files. A fetch of a URL would let a document choose a network address. |
 | `weavon-tex` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 

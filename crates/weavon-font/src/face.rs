@@ -163,6 +163,13 @@ pub trait PathSink {
     fn close(&mut self);
 }
 
+/// Returns the two control points of the cubic curve that is equal to the
+/// quadratic curve from `start` to `end`.
+pub fn cubic_controls(start: (f32, f32), control: (f32, f32), end: (f32, f32)) -> [(f32, f32); 2] {
+    let near = |from: f32, control: f32| from + (control - from) * 2.0 / 3.0;
+    [start, end].map(|(x, y)| (near(x, control.0), near(y, control.1)))
+}
+
 /// Table tags.
 pub(crate) mod tag {
     pub(crate) const HEAD: [u8; 4] = *b"head";
@@ -180,6 +187,7 @@ pub(crate) mod tag {
     pub(crate) const NAME: [u8; 4] = *b"name";
     pub(crate) const CFF: [u8; 4] = *b"CFF ";
     pub(crate) const CFF2: [u8; 4] = *b"CFF2";
+    pub(crate) const MORX: [u8; 4] = *b"morx";
     pub(crate) const SBIX: [u8; 4] = *b"sbix";
     pub(crate) const CBDT: [u8; 4] = *b"CBDT";
     pub(crate) const CBLC: [u8; 4] = *b"CBLC";

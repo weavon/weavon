@@ -11,23 +11,23 @@ const NOTE: f64 = 9.35;
 
 /// One text object of a page.
 #[derive(Clone, Debug)]
-struct Glyphs {
-    text: String,
-    x: f64,
-    y: f64,
+pub(super) struct Glyphs {
+    pub(super) text: String,
+    pub(super) x: f64,
+    pub(super) y: f64,
     size: f64,
 }
 
 /// The text objects and the horizontal 0.6 pt rules of one page.
 #[derive(Debug)]
-struct Page {
-    texts: Vec<Glyphs>,
+pub(super) struct Page {
+    pub(super) texts: Vec<Glyphs>,
     rules: Vec<f64>,
     margin: f64,
 }
 
 impl Page {
-    fn find(&self, text: &str) -> Option<&Glyphs> {
+    pub(super) fn find(&self, text: &str) -> Option<&Glyphs> {
         self.texts.iter().find(|glyphs| glyphs.text == text)
     }
 
@@ -45,7 +45,7 @@ impl Page {
     }
 
     /// The text under the rule and above the bottom margin.
-    fn notes(&self) -> Vec<&Glyphs> {
+    pub(super) fn notes(&self) -> Vec<&Glyphs> {
         let Some(&rule) = self.rules.first() else {
             return Vec::new();
         };
@@ -56,7 +56,7 @@ impl Page {
     }
 }
 
-fn native_with(doc: &Pandoc, options: &EmbeddedPdfOptions) -> (Vec<u8>, Context) {
+pub(super) fn native_with(doc: &Pandoc, options: &EmbeddedPdfOptions) -> (Vec<u8>, Context) {
     let mut context = Context::pure().with_compat(CompatMode::Native);
     let pdf = write_embedded_pdf(doc, options, &mut context).unwrap();
     (pdf, context)
@@ -112,7 +112,7 @@ fn numbers_before(segment: &str, operator: &str) -> Vec<f64> {
 
 /// Reads the text objects of each page with their position, including the
 /// horizontal offset of a second column.
-fn read_pages(pdf: &[u8], margin: f64) -> Vec<Page> {
+pub(super) fn read_pages(pdf: &[u8], margin: f64) -> Vec<Page> {
     let mut out = Vec::new();
     for stream in content_streams(pdf) {
         let mut page = Page {
@@ -148,7 +148,10 @@ fn read_pages(pdf: &[u8], margin: f64) -> Vec<Page> {
                 text_object.push_str(line);
                 text_object.push(' ');
                 if line.ends_with("ET") {
-                    let position = numbers_before(&text_object, " Td");
+                    let mut position = numbers_before(&text_object, " Td");
+                    if position.is_empty() {
+                        position = numbers_before(&text_object, " Tm");
+                    }
                     let size = numbers_before(&text_object, " Tf");
                     if let ([.., x, y], Some(size)) = (position.as_slice(), size.last()) {
                         page.texts.push(Glyphs {
@@ -167,11 +170,11 @@ fn read_pages(pdf: &[u8], margin: f64) -> Vec<Page> {
     out
 }
 
-fn note(text: &str) -> Inline {
+pub(super) fn note(text: &str) -> Inline {
     Inline::Note(vec![para(text)])
 }
 
-fn lines(prefix: &str, count: usize) -> Vec<Inline> {
+pub(super) fn lines(prefix: &str, count: usize) -> Vec<Inline> {
     let mut out = Vec::new();
     for number in 1..=count {
         if number > 1 {
@@ -182,7 +185,7 @@ fn lines(prefix: &str, count: usize) -> Vec<Inline> {
     out
 }
 
-fn page_of(pages: &[Page], text: &str) -> Option<usize> {
+pub(super) fn page_of(pages: &[Page], text: &str) -> Option<usize> {
     pages.iter().position(|page| page.has(text))
 }
 

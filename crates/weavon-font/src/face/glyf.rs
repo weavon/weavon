@@ -394,13 +394,26 @@ impl<'a> Face<'a> {
         })
     }
 
+    /// Returns the box of the ink of a glyph with `glyf` or CFF outlines, or
+    /// `None` for an empty or damaged glyph. For CFF outlines, the function
+    /// reads the outline.
+    pub fn ink_box(&self, g: GlyphId) -> Option<Rect> {
+        if self.outline_format() == OutlineFormat::Cff {
+            return crate::cff::ink_box(self, g);
+        }
+        self.bbox(g)
+    }
+
     /// Sends the outline of a glyph to `sink`.
     ///
     /// # Errors
     ///
-    /// Returns an error for an unknown glyph, a font with CFF outlines, a
-    /// damaged glyph, or composite glyphs that are nested too deeply.
+    /// Returns an error for an unknown glyph, a font without vector outlines,
+    /// a damaged glyph, or composite glyphs that are nested too deeply.
     pub fn outline(&self, g: GlyphId, sink: &mut impl PathSink) -> Result<(), FontError> {
+        if self.outline_format() == OutlineFormat::Cff {
+            return crate::cff::outline(self, g, sink);
+        }
         let mut budget = Budget {
             components: 0,
             points: 0,

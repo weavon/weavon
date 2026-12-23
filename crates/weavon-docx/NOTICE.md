@@ -1,7 +1,7 @@
 # Third-party notice for `weavon-docx`
 
 The [Adobe Symbol encoding table](src/symbol.rs) in
-`adobe_symbol_to_unicode` comes from the Unicode Consortium Public
+`SYMBOL` comes from the Unicode Consortium Public
 Mapping Table `MAPPINGS/VENDORS/ADOBE/symbol.txt`. The data uses the
 Unicode License v3 (`Unicode-3.0`).
 

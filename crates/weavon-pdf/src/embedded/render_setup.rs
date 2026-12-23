@@ -1,6 +1,7 @@
 use super::*;
 use std::path::{Path, PathBuf};
 use weavon_core::FileId;
+use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
 /// The template variables and metadata fields that name font files for the
@@ -67,102 +68,6 @@ pub fn embedded_font_pack_paths(user_data_dir: &str) -> Vec<String> {
     font::font_pack_paths(user_data_dir)
 }
 
-/// The most distinct `font-family` names that one document may collect
-/// before resolution.
-pub(super) const MAX_CSS_FAMILY_NAMES: usize = 64;
-
-/// The CSS `font-family` names of the style sheet and of the inline `style`
-/// attributes in the document, in first-seen order. A generic family and a
-/// CSS-wide keyword stay out.
-pub(super) fn css_family_names(doc: &Pandoc, sheet: &css::Sheet) -> Vec<String> {
-    use weavon_ast::walk::{Visitor, query};
-
-    struct Collector {
-        names: Vec<String>,
-        seen: std::collections::HashSet<String>,
-    }
-
-    impl Collector {
-        fn attr(&mut self, attr: &weavon_ast::Attr) {
-            let Some(value) = attr.get("style") else {
-                return;
-            };
-            let Some(family) = css::inline_style(value).family else {
-                return;
-            };
-            for name in family.literals() {
-                if self.seen.insert(name.to_ascii_lowercase()) {
-                    self.names.push(name.to_owned());
-                }
-            }
-        }
-
-        fn rows(&mut self, rows: &[weavon_ast::Row]) {
-            for row in rows {
-                self.attr(&row.attr);
-                for cell in &row.cells {
-                    self.attr(&cell.attr);
-                }
-            }
-        }
-
-        fn table(&mut self, table: &weavon_ast::Table) {
-            self.attr(&table.attr);
-            self.attr(&table.head.attr);
-            self.rows(&table.head.rows);
-            for body in &table.bodies {
-                self.attr(&body.attr);
-                self.rows(&body.head);
-                self.rows(&body.body);
-            }
-            self.attr(&table.foot.attr);
-            self.rows(&table.foot.rows);
-        }
-    }
-
-    impl Visitor for Collector {
-        fn inline(&mut self, inline: &Inline) {
-            match inline {
-                Inline::Code(content) => self.attr(&content.0),
-                Inline::Link(content) => self.attr(&content.0),
-                Inline::Image(content) => self.attr(&content.0),
-                Inline::Span(content) => self.attr(&content.0),
-                Inline::RawInline(content) if inline_html::is_html(&content.0.0) => {
-                    for event in inline_html::events(&content.1) {
-                        if let inline_html::Event::Open(_, inline_html::Tag::Span(attr)) = event {
-                            self.attr(&attr);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        fn block(&mut self, block: &Block) {
-            match block {
-                Block::CodeBlock(content) => self.attr(&content.0),
-                Block::Header(content) => self.attr(&content.1),
-                Block::Figure(content) => self.attr(&content.0),
-                Block::Div(content) => self.attr(&content.0),
-                Block::Table(table) => self.table(table),
-                _ => {}
-            }
-        }
-    }
-
-    let names = sheet.font_family_names();
-    let mut collector = Collector {
-        seen: names
-            .iter()
-            .map(|name| name.trim().to_ascii_lowercase())
-            .collect(),
-        names,
-    };
-    query(doc, &mut collector);
-    collector.names.truncate(MAX_CSS_FAMILY_NAMES);
-    collector.names
-}
-
 pub(super) fn settings(
     options: &EmbeddedPdfOptions,
     default_page: &css::PageRule,
@@ -215,21 +120,6 @@ pub(super) fn settings(
     if !(1..=2).contains(&options.columns) {
         return invalid("The column count must be 1 or 2.");
     }
-    let headings = std::array::from_fn(|index| {
-        let size = layout::HEADING_SIZES[index] * options.font_size_pt / 11.0;
-        layout::HeadingStyle {
-            size,
-            line_height: 1.25,
-            before: size * 0.9,
-            after: size * 0.45,
-            color: layout::HEADING,
-            family: None,
-            align: layout::Align::Start,
-            break_before: None,
-            break_after: None,
-            string_set: None,
-        }
-    });
     Ok(layout::Settings {
         width,
         height,
@@ -239,31 +129,7 @@ pub(super) fn settings(
         page_numbers: options.page_numbers,
         max_pages: options.max_pages,
         columns: options.columns,
-        header: [None, None],
-        footer: [None, None],
-        headings,
-        color: layout::TEXT,
-        heading_break: 0,
-        fallback: PdfFallbackMode::Off,
-        macros: Macros::default(),
-        preamble: String::new(),
-        pdfa: false,
-        image_mib: None,
-        text_align: layout::Align::Justify,
-        dir: None,
-        hyphens: hyphen::Hyphens::Auto,
-        lang: Some(hyphen::HyphenLang::EnUs),
-        notes_title: None,
-        notes: layout::NotePlacement::Endnotes,
-        protrusion: true,
-        expansion: true,
-        text_autospace: cjk::TextAutospace::Normal,
-        text_spacing_trim: cjk::TextSpacingTrim::Normal,
-        line_break: weavon_font::LineBreakStrictness::Normal,
-        word_break: weavon_font::WordBreak::Normal,
-        text_indent: 0.0,
-        text_emphasis: None,
-        sheet: css::Sheet::default(),
+        headings: layout::HeadingStyle::defaults(options.font_size_pt),
         table_of_contents: options.table_of_contents,
         toc_depth: options.toc_depth.clamp(1, 6),
         number_sections: options.number_sections,
@@ -272,13 +138,7 @@ pub(super) fn settings(
         figure_caption_position: options.figure_caption_position,
         list_of_figures: options.list_of_figures,
         list_of_tables: options.list_of_tables,
-        prepend_pages: 0,
-        append_pages: 0,
-        has_bates: false,
-        highlight_style: None,
-        highlight_registry: None,
-        source: SourceLayout::default(),
-        html: html::HtmlTables::default(),
+        ..layout::Settings::default()
     })
 }
 
@@ -501,6 +361,60 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
     None
 }
 
+pub(super) fn apply_source_page(
+    options: &mut EmbeddedPdfOptions,
+    rule: &mut css::PageRule,
+    source: &mut SourceLayout,
+    lookup: &dyn Fn(&str) -> Vec<String>,
+) {
+    let Some(page) = source.page.filter(FirstSectionPage::fits) else {
+        return;
+    };
+    let set = |name: &str| !lookup(name).is_empty();
+    let css_page = rule.size.is_some()
+        || rule.margin_top.is_some()
+        || rule.margin_right.is_some()
+        || rule.margin_bottom.is_some()
+        || rule.margin_left.is_some();
+    if !set("papersize") && !set("geometry") && !set("margin") && !css_page {
+        options.page_size = PageSize::Custom {
+            width_pt: page.width,
+            height_pt: page.height,
+        };
+        rule.margin_top = Some(page.top);
+        rule.margin_right = Some(page.right);
+        rule.margin_bottom = Some(page.bottom);
+        rule.margin_left = Some(page.left);
+        source.has_section_pages = true;
+    }
+    if options.columns == 1 {
+        options.columns = page.columns;
+    }
+    if !page.has_page_field && !set("pagestyle") {
+        options.page_numbers = false;
+    }
+    let options_text = [
+        &options.header_left,
+        &options.header_right,
+        &options.footer_left,
+        &options.footer_right,
+    ];
+    if options_text.iter().all(|text| text.is_none())
+        && !set("pagestyle")
+        && rule.boxes.iter().all(Option::is_none)
+    {
+        rule.boxes.clone_from(&source.running);
+    }
+    if !set("fontsize")
+        && let Some(size) = source
+            .body_size()
+            .filter(|size| (4.0..=96.0).contains(size))
+    {
+        options.font_size_pt = size;
+    }
+    options.line_height = source.body_line_height();
+}
+
 pub(super) fn document_css(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -599,133 +513,6 @@ pub(super) fn apply_sheet_options(
         .find_map(|text| text.trim().parse::<usize>().ok())
     {
         options.toc_depth = depth.clamp(1, 6);
-    }
-}
-
-pub(super) fn apply_typography(
-    settings: &mut layout::Settings,
-    sheet: &css::Sheet,
-    flag: &dyn Fn(&str) -> Option<String>,
-    font_size_pt: f64,
-) {
-    if let Some(align) = sheet.para.text_align.or(sheet.body.text_align) {
-        settings.text_align = align;
-    }
-    if let Some(hyphens) = sheet.para.hyphens.or(sheet.body.hyphens) {
-        settings.hyphens = hyphens;
-    }
-    if let Some(protrusion) = sheet.para.protrusion.or(sheet.body.protrusion) {
-        settings.protrusion = protrusion;
-    }
-    if let Some(expansion) = sheet.para.expansion.or(sheet.body.expansion) {
-        settings.expansion = expansion;
-    }
-    if let Some(align) = flag("text-align")
-        .or_else(|| flag("pdf-align"))
-        .and_then(|v| layout::Align::parse(&v))
-    {
-        settings.text_align = align;
-    }
-    if let Some(hyphens) = flag("hyphens")
-        .or_else(|| flag("hyphenate"))
-        .and_then(|v| hyphen::Hyphens::parse(&v))
-    {
-        settings.hyphens = hyphens;
-    }
-    if let Some(microtype) = flag("microtype")
-        .or_else(|| flag("pdf-microtype"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.protrusion = microtype;
-        settings.expansion = microtype;
-    }
-    if let Some(protrusion) = flag("hanging-punctuation")
-        .or_else(|| flag("protrusion"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.protrusion = protrusion;
-    }
-    if let Some(expansion) = flag("font-expansion")
-        .or_else(|| flag("expansion"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.expansion = expansion;
-    }
-    if let Some(autospace) = sheet.para.text_autospace.or(sheet.body.text_autospace) {
-        settings.text_autospace = autospace;
-    }
-    if let Some(autospace) = flag("text-autospace").and_then(|v| cjk::TextAutospace::parse(&v)) {
-        settings.text_autospace = autospace;
-    }
-    if let Some(trim) = sheet
-        .para
-        .text_spacing_trim
-        .or(sheet.body.text_spacing_trim)
-    {
-        settings.text_spacing_trim = trim;
-    }
-    if let Some(trim) = flag("text-spacing-trim").and_then(|v| cjk::TextSpacingTrim::parse(&v)) {
-        settings.text_spacing_trim = trim;
-    }
-    if let Some(lb) = sheet.para.line_break.or(sheet.body.line_break) {
-        settings.line_break = lb;
-    }
-    if let Some(lb) = flag("line-break").and_then(|v| cjk::parse_line_break(&v)) {
-        settings.line_break = lb;
-    }
-    if let Some(wb) = sheet.para.word_break.or(sheet.body.word_break) {
-        settings.word_break = wb;
-    }
-    if let Some(wb) = flag("word-break").and_then(|v| cjk::parse_word_break(&v)) {
-        settings.word_break = wb;
-    }
-    if let Some(indent) = sheet.para.text_indent.or(sheet.body.text_indent) {
-        settings.text_indent = indent.resolve(font_size_pt);
-    }
-    if let Some(em) = sheet.para.text_emphasis.or(sheet.body.text_emphasis) {
-        settings.text_emphasis = em;
-    }
-    if let Some(color) = sheet.body.color {
-        settings.color = color;
-    }
-}
-
-pub(super) fn apply_heading_rules(
-    settings: &mut layout::Settings,
-    sheet: &css::Sheet,
-    font_size_pt: f64,
-) {
-    for (style, rule) in settings.headings.iter_mut().zip(&sheet.headings) {
-        let base = font_size_pt;
-        if let Some(size) = rule.font_size {
-            style.size = size.resolve(base);
-            style.before = style.size * 0.9;
-            style.after = style.size * 0.45;
-        }
-        if let Some(height) = rule.line_height {
-            style.line_height = height;
-        }
-        if let Some(top) = rule.margin_top {
-            style.before = top.resolve(style.size);
-        }
-        if let Some(bottom) = rule.margin_bottom {
-            style.after = bottom.resolve(style.size);
-        }
-        if let Some(color) = rule.color {
-            style.color = color;
-        }
-        if let Some(family) = &rule.family {
-            style.family = Some(family.clone());
-        }
-        if let Some(align) = rule.text_align {
-            style.align = match align {
-                layout::Align::Justify => layout::Align::Start,
-                other => other,
-            };
-        }
-        style.break_before = rule.break_before;
-        style.break_after = rule.break_after;
-        style.string_set = rule.string_set.clone();
     }
 }
 

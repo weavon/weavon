@@ -55,117 +55,6 @@ impl BatesSpec {
 /// LaTeX that only an external engine can typeset.
 pub const PDF_FALLBACK_DOCUMENT_CODE: &str = "E_PDF_FALLBACK_DOCUMENT";
 
-/// The size of each page.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum PageSize {
-    /// US Letter, 612 x 792 points.
-    #[default]
-    Letter,
-    /// ISO A4, 595.28 x 841.89 points.
-    A4,
-    /// A width and a height in points (1/72 inch).
-    Custom {
-        /// The page width in points.
-        width_pt: f64,
-        /// The page height in points.
-        height_pt: f64,
-    },
-}
-
-impl PageSize {
-    /// Reads a page size name or two lengths.
-    ///
-    /// The names are `letter`, `a4`, `a3`, `a5` and `legal`, with an
-    /// optional `paper` suffix, for example `a4paper`. Two lengths make a
-    /// custom size, for example `210mm x 297mm` or `6in,9in`. The units are
-    /// `pt`, `bp`, `mm`, `cm`, `in` and `px`. A length with no unit is in
-    /// points. Returns `None` for other text.
-    pub fn parse(text: &str) -> Option<Self> {
-        let name = text.trim().to_ascii_lowercase();
-        let name = name.strip_suffix("paper").unwrap_or(&name);
-        weavon_ast::match_name! { name,
-            "letter" | "us-letter" | "usletter" => return Some(PageSize::Letter),
-            "a4" => return Some(PageSize::A4),
-            "a3" => return Some(custom(841.89, 1190.55)),
-            "a5" => return Some(custom(419.53, 595.28)),
-            "legal" => return Some(custom(612.0, 1008.0)),
-            _ => {}
-        }
-        let compact: String = name.chars().filter(|c| !c.is_whitespace()).collect();
-        let (width, height) = compact
-            .split_once(',')
-            .or_else(|| compact.split_once('*'))
-            .or_else(|| compact.split_once('x'))?;
-        let width_pt = parse_length(width)?;
-        let height_pt = parse_length(height)?;
-        Some(PageSize::Custom {
-            width_pt,
-            height_pt,
-        })
-    }
-
-    /// Returns the width and the height in points.
-    pub fn dimensions(&self) -> (f64, f64) {
-        match *self {
-            PageSize::Letter => (612.0, 792.0),
-            PageSize::A4 => (595.28, 841.89),
-            PageSize::Custom {
-                width_pt,
-                height_pt,
-            } => (width_pt, height_pt),
-        }
-    }
-
-    /// Returns a landscape orientation of this page size (width >= height).
-    pub fn landscape(self) -> Self {
-        let (w, h) = self.dimensions();
-        if w < h {
-            PageSize::Custom {
-                width_pt: h,
-                height_pt: w,
-            }
-        } else {
-            self
-        }
-    }
-}
-
-pub(super) fn custom(width_pt: f64, height_pt: f64) -> PageSize {
-    PageSize::Custom {
-        width_pt,
-        height_pt,
-    }
-}
-
-/// Reads a length such as `1in`, `2.5cm` or `11pt` and returns points.
-pub(super) fn parse_length(text: &str) -> Option<f64> {
-    parse_points(text).filter(|points| *points > 0.0)
-}
-
-/// Reads a margin. A margin can be zero, for example `0` or `0pt`.
-pub(super) fn parse_margin(text: &str) -> Option<f64> {
-    parse_points(text).filter(|points| *points >= 0.0)
-}
-
-pub(super) fn parse_points(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let split = text
-        .find(|c: char| c.is_ascii_alphabetic())
-        .unwrap_or(text.len());
-    let (number, unit) = text.split_at(split);
-    let number: f64 = number.trim().parse().ok()?;
-    let factor = weavon_ast::match_name! { unit.trim(),
-        "" | "pt" | "bp" => 1.0,
-        "mm" => 72.0 / 25.4,
-        "cm" => 72.0 / 2.54,
-        "in" => 72.0,
-        "px" => 0.75,
-        _ => return None,
-    };
-    let points = number * factor;
-    points.is_finite().then_some(points)
-}
-
 /// The settings of the embedded PDF engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EmbeddedPdfOptions {
@@ -398,32 +287,17 @@ pub(super) fn translated_notes_title(lang: &str, context: &mut Context) -> Optio
     None
 }
 
-/// The document data for the title block and the PDF metadata.
-#[derive(Clone, Debug, Default)]
-pub(super) struct DocInfo {
-    pub(super) title: Option<String>,
-    pub(super) subtitle: Option<String>,
-    pub(super) authors: Vec<String>,
-    pub(super) date: Option<String>,
-    pub(super) lang: String,
-    pub(super) abstract_override: Option<String>,
-    pub(super) abstract_title: Option<String>,
-    pub(super) toc_title: Option<String>,
-}
-
-impl DocInfo {
-    pub(super) fn from_meta(meta: &Meta) -> Self {
-        let first = |name: &str| meta_texts(meta, name).into_iter().next();
-        DocInfo {
-            title: first("title"),
-            subtitle: first("subtitle"),
-            authors: meta_texts(meta, "author"),
-            date: first("date"),
-            lang: first("lang").unwrap_or_else(|| "en".to_owned()),
-            abstract_override: None,
-            abstract_title: first("abstract-title"),
-            toc_title: first("toc-title"),
-        }
+pub(super) fn doc_info(meta: &Meta) -> DocInfo {
+    let first = |name: &str| meta_texts(meta, name).into_iter().next();
+    DocInfo {
+        title: first("title"),
+        subtitle: first("subtitle"),
+        authors: meta_texts(meta, "author"),
+        date: first("date"),
+        lang: first("lang").unwrap_or_else(|| "en".to_owned()),
+        abstract_override: None,
+        abstract_title: first("abstract-title"),
+        toc_title: first("toc-title"),
     }
 }
 

@@ -2,6 +2,7 @@
 //! external engine and the `--pdf-check` compliance gate.
 
 use super::*;
+use weavon::Diagnostic;
 use weavon::shared::IntoText;
 
 pub(super) fn has_pdf_assembly_options(native: &crate::native::NativeSettings) -> bool {
@@ -118,7 +119,7 @@ pub(super) fn write_embedded_pdf_output(
     doc: &Pandoc,
     writer_options: &WriterOptions,
     settings: &Settings,
-    word_pdf: Option<&office_fonts::WordPdf>,
+    word_pages: Option<u32>,
     template_messages: &mut Vec<LogMessage>,
     context: &mut Context,
 ) -> Result<Converted> {
@@ -154,14 +155,38 @@ pub(super) fn write_embedded_pdf_output(
         context.report(message);
     }
     let pdf_bytes = result?;
-    if let Some(word_pdf) = word_pdf {
-        let whole = settings.native.pdf_prepend.is_empty() && settings.native.pdf_append.is_empty();
-        word_pdf.report(&pdf_bytes, whole, context);
+    if let Some(stored) = word_pages
+        && settings.native.pdf_prepend.is_empty()
+        && settings.native.pdf_append.is_empty()
+    {
+        report_page_drift(&pdf_bytes, stored, context);
     }
     if let Some(standard) = effective_pdf_check_standard(&settings.native) {
         run_pdf_compliance_gate(&pdf_bytes, standard, settings, context)?;
     }
     Ok(Converted::Bytes(pdf_bytes))
+}
+
+fn report_page_drift(pdf: &[u8], stored: u32, context: &mut Context) {
+    let count = |pages: usize| match pages {
+        1 => "1 page".to_owned(),
+        _ => weavon::ast::join_text!(pages, " pages"),
+    };
+    if let Ok(pages) = weavon_pdf::pdf_page_count(pdf)
+        && let Ok(stored) = usize::try_from(stored)
+        && pages != stored
+    {
+        context.emit_diagnostic(Diagnostic::info(
+            "W_PAGE_COUNT_DRIFT",
+            weavon::ast::join_text!(
+                "The PDF has ",
+                count(pages),
+                ". Word stored ",
+                count(stored),
+                " for this file."
+            ),
+        ));
+    }
 }
 
 #[cold]

@@ -56,7 +56,7 @@ pub(super) fn write_form(
             resources: vector,
         } => {
             let (w, h) = (width.max(0.01), height.max(0.01));
-            let res_id = if vector.gstates.is_empty() && vector.patterns.is_empty() {
+            let res_id = if *vector == PdfResources::default() {
                 resources
             } else {
                 write_vector_resources(file, vector, font_entries, maps)?
@@ -84,8 +84,9 @@ pub(super) fn write_form(
     }
 }
 
-/// Writes the resources object of a vector form and the pattern streams that
-/// it names, which use the same resources object. Returns its number.
+/// Writes the resources object of a vector form, and the pattern, form and
+/// image streams that it names. The patterns and the forms use the same
+/// resources object. Returns its number.
 fn write_vector_resources(
     file: &mut PdfFile,
     vector: &PdfResources,
@@ -93,6 +94,7 @@ fn write_vector_resources(
     maps: &GlyphMaps,
 ) -> Result<u32> {
     let id = file.alloc();
+    let xobject_ids = file.alloc_many(vector.xobjects.len());
     let mut dict = weavon_ast::join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
     for gs in &vector.gstates {
         let _ = write!(
@@ -103,7 +105,19 @@ fn write_vector_resources(
             Real(f64::from(gs.stroke_alpha))
         );
     }
+    for mask in &vector.soft_masks {
+        if let Some(group) = xobject_ids.get(mask.group) {
+            let _ = write!(
+                dict,
+                " /{} << /Type /ExtGState /SMask << /Type /Mask /S /{} /G {group} 0 R >> >>",
+                mask.name, mask.subtype
+            );
+        }
+    }
+    dict.push_str(" >> /Shading <<");
+    push_direct(&mut dict, &vector.shadings);
     dict.push_str(" >> /Pattern <<");
+    push_direct(&mut dict, &vector.shading_patterns);
     for pattern in &vector.patterns {
         let pattern_id = file.alloc();
         let _ = write!(dict, " /{} {pattern_id} 0 R", pattern.name);
@@ -113,9 +127,34 @@ fn write_vector_resources(
             remap_glyphs(&pattern.content, maps).as_bytes(),
         )?;
     }
-    dict.push_str(" >> /ProcSet [/PDF /Text] >>");
+    dict.push_str(" >> /XObject <<");
+    for (xobject, &xobject_id) in vector.xobjects.iter().zip(&xobject_ids) {
+        let _ = write!(dict, " /{} {xobject_id} 0 R", xobject.name);
+        let mut entries = xobject.entries.clone();
+        match &xobject.data {
+            PdfXObjectData::Form(content) => {
+                let _ = write!(entries, " /Resources {id} 0 R");
+                let content = remap_glyphs(content, maps);
+                file.flate_stream(xobject_id, &entries, content.as_bytes())?;
+            }
+            PdfXObjectData::Image(samples) => {
+                entries.push_str(" /Filter /FlateDecode");
+                if let Some(alpha) = xobject.soft_mask.and_then(|index| xobject_ids.get(index)) {
+                    let _ = write!(entries, " /SMask {alpha} 0 R");
+                }
+                file.stream(xobject_id, &entries, samples)?;
+            }
+        }
+    }
+    dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
     file.object(id, &dict)?;
     Ok(id)
+}
+
+fn push_direct(dict: &mut String, resources: &[PdfDirectResource]) {
+    for resource in resources {
+        let _ = write!(dict, " /{} {}", resource.name, resource.dict);
+    }
 }
 
 /// Writes the copied objects of each imported PDF once and emits each of its pages
@@ -135,7 +174,7 @@ pub(super) fn write_imported_documents(
     font_entries: &str,
     watermark_gs_id: Option<u32>,
     maps: &GlyphMaps,
-    overlays: &[String],
+    overlays: &[DisplayList],
     global_page_idx: &mut usize,
     context: &Context,
 ) -> Result<()> {
@@ -156,19 +195,13 @@ pub(super) fn write_imported_documents(
 
         for (page, &(page_id, content_id)) in doc.pages.iter().zip(doc_page_ids) {
             context.check_deadline()?;
-            let overlay = overlays
-                .get(*global_page_idx)
-                .map(String::as_str)
-                .unwrap_or("");
+            let overlay = overlays.get(*global_page_idx).filter(|ops| !ops.is_empty());
             *global_page_idx += 1;
 
             let imported_resources =
                 doc.serialize(&page.resources, &obj_ids, &imported_page_obj_ids);
             let [mx1, my1, mx2, my2] = page.media_box;
-            let resources_str = if overlay.is_empty() {
-                file.flate_stream(content_id, "", &page.content)?;
-                imported_resources
-            } else {
+            let resources_str = if let Some(overlay) = overlay {
                 // Wrap imported page content in a Form XObject so its graphics state and
                 // resource namespace are completely isolated from our watermark/Bates stamps.
                 let form_id = file.alloc();
@@ -187,7 +220,7 @@ pub(super) fn write_imported_documents(
                     &page.content,
                 )?;
 
-                let remapped = remap_glyphs(overlay, maps);
+                let remapped = subset_content(overlay, maps);
                 let mut content = String::with_capacity(remapped.len() + 32);
                 content.push_str("q\n/WvnImpPage Do\nQ\n");
                 content.push_str(&remapped);
@@ -205,6 +238,9 @@ pub(super) fn write_imported_documents(
                 format!(
                     "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
                 )
+            } else {
+                file.flate_stream(content_id, "", &page.content)?;
+                imported_resources
             };
 
             let media_box = rect_text(page.media_box);

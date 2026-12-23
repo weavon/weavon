@@ -476,6 +476,42 @@ fn each_block_of_a_table_cell_gets_the_format_of_its_word_paragraph() {
 }
 
 #[test]
+fn a_paragraph_with_a_bottom_border_is_the_source_of_its_text() {
+    let ruled = |run: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8"/></w:pBdr></w:pPr>{run}</w:p>"#
+        )
+    };
+    let text = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let plain = format!("<w:p>{}</w:p>", text("Plain"));
+    let body = format!(
+        r#"{}{}{plain}<w:tbl><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc>{}{plain}</w:tc></w:tr></w:tbl>"#,
+        ruled(&text("Ruled")),
+        ruled(""),
+        ruled(&text("Cell")),
+    );
+    let (doc, scene) = read_word(&word_docx(&body, "", ""));
+    let rule = Block::HorizontalRule;
+    assert_eq!((&doc.blocks[1], &doc.blocks[2]), (&rule, &rule));
+    let source_text = |node: &weavon_scene::SourceNode| {
+        let paras = scene.attach_paras(node.attach.as_ref()?);
+        let texts = paras.flat_map(|para| &scene.para(para).runs);
+        let texts = texts.filter_map(|run| match &run.kind {
+            RunKind::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        Some(texts.collect::<String>())
+    };
+    let sources: Vec<_> = scene
+        .mirror()
+        .iter()
+        .filter(|node| !matches!(node.attach, Some(Attach::Table { .. })))
+        .filter_map(source_text)
+        .collect();
+    assert_eq!(sources, ["Ruled", "", "Plain", "Cell", "Plain"]);
+}
+
+#[test]
 fn a_paragraph_gets_the_keep_rules_of_its_style_and_its_own() {
     let styles =
         r#"<w:style w:type="paragraph" w:styleId="Kept"><w:pPr><w:keepNext/></w:pPr></w:style>"#;

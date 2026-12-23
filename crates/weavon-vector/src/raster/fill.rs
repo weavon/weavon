@@ -106,19 +106,22 @@ impl<'a> PaintSampler<'a> {
     }
 }
 
+/// Moves a focal point strictly inside its circle, as the SVG standard needs.
+pub(crate) fn clamp_focus(dx: f64, dy: f64, r: f64) -> (f64, f64) {
+    let distance = dx.hypot(dy);
+    if distance < r * 0.999 {
+        return (dx, dy);
+    }
+    let scale = (r * 0.999) / distance;
+    (dx * scale, dy * scale)
+}
+
 fn radial_t(gx: f64, gy: f64, cx: f64, cy: f64, r: f64, fx_in: f64, fy_in: f64) -> f64 {
-    let mut fdx = fx_in - cx;
-    let mut fdy = fy_in - cy;
-    let fdist = fdx.hypot(fdy);
-    if fdist <= 1e-9 {
+    let (fdx, fdy) = (fx_in - cx, fy_in - cy);
+    if fdx.hypot(fdy) <= 1e-9 {
         return (gx - cx).hypot(gy - cy) / r;
     }
-    // Clamp focal point strictly inside the outer circle per SVG spec.
-    if fdist >= r * 0.999 {
-        let s = (r * 0.999) / fdist;
-        fdx *= s;
-        fdy *= s;
-    }
+    let (fdx, fdy) = clamp_focus(fdx, fdy, r);
     let fx = cx + fdx;
     let fy = cy + fdy;
     let dx = gx - fx;
@@ -147,7 +150,7 @@ pub(super) fn rasterize_single_clip(
     h: usize,
     deltas: &mut [f64],
     mask: &mut [u8],
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
 ) -> Result<(), VectorError> {
     let clip_xform = root_xform.multiply(clip.transform);
     for (cpath, rule) in clip.paths.iter() {
@@ -405,6 +408,8 @@ fn blend_source_over(dst: &mut [u8; 4], src: Color, sa: f32) {
     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
+const MAX_SAMPLES_PER_AXIS: f64 = 8.0;
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the image blit takes the target box, the source size, the pixels, the transform and the opacity"
@@ -446,23 +451,45 @@ pub(super) fn blit_image(
     let max_x = x1.ceil().min(f64::from(image.width)) as u32;
     let max_y = y1.ceil().min(f64::from(image.height)) as u32;
 
+    let [a, b, c, d, ..] = inv.0;
+    let reduction_x = a.hypot(c) * f64::from(src_w) / dst_w;
+    let reduction_y = b.hypot(d) * f64::from(src_h) / dst_h;
+    let samples = reduction_x
+        .max(reduction_y)
+        .round()
+        .clamp(1.0, MAX_SAMPLES_PER_AXIS) as u32;
+    let sample = |px: f64, py: f64| {
+        let (lx, ly) = inv.apply(px, py);
+        let u = (lx - x) / dst_w;
+        let v = (ly - y) / dst_h;
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            return None;
+        }
+        let sx = ((u * f64::from(src_w)).floor() as u32).min(src_w - 1);
+        let sy = ((v * f64::from(src_h)).floor() as u32).min(src_h - 1);
+        rgba.as_chunks::<4>()
+            .0
+            .get(sy as usize * src_w as usize + sx as usize)
+    };
+
+    let step = 1.0 / f64::from(samples);
     let w = image.width as usize;
     for py in min_y..max_y {
         for px in min_x..max_x {
-            let (lx, ly) = inv.apply(f64::from(px) + 0.5, f64::from(py) + 0.5);
-            let u = (lx - x) / dst_w;
-            let v = (ly - y) / dst_h;
-            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-                continue;
+            let mut color = [0.0_f32; 3];
+            let mut alpha = 0.0_f32;
+            for index in 0..samples * samples {
+                let dx = (f64::from(index % samples) + 0.5) * step;
+                let dy = (f64::from(index / samples) + 0.5) * step;
+                if let Some([r, g, b, a]) = sample(f64::from(px) + dx, f64::from(py) + dy) {
+                    let a = f32::from(*a);
+                    for (sum, channel) in color.iter_mut().zip([r, g, b]) {
+                        *sum += f32::from(*channel) * a;
+                    }
+                    alpha += a;
+                }
             }
-            let sx = ((u * f64::from(src_w)).floor() as u32).min(src_w - 1);
-            let sy = ((v * f64::from(src_h)).floor() as u32).min(src_h - 1);
-            let sidx = ((sy as usize) * (src_w as usize) + (sx as usize)) * 4;
-            let Some(&[sr, sg, sb, salpha]) = rgba.get(sidx..sidx + 4) else {
-                continue;
-            };
-            let color = Color::rgba(sr, sg, sb, salpha);
-            let sa = (f32::from(color.a) / 255.0) * opacity;
+            let sa = alpha / (255 * samples * samples) as f32 * opacity;
             if sa > 1e-4 {
                 let didx = ((py as usize) * w + (px as usize)) * 4;
                 if let Some(dst) = image
@@ -470,7 +497,8 @@ pub(super) fn blit_image(
                     .get_mut(didx..didx + 4)
                     .and_then(|s| <&mut [u8; 4]>::try_from(s).ok())
                 {
-                    blend_source_over(dst, color, sa);
+                    let [r, g, b] = color.map(|sum| (sum / alpha).round() as u8);
+                    blend_source_over(dst, Color::rgba(r, g, b, 255), sa);
                 }
             }
         }

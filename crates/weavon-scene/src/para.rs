@@ -248,6 +248,8 @@ pub enum BorderStyle {
     Inset,
     /// An outset line.
     Outset,
+    /// Two dots and dashes (`dotDotDash`).
+    DotDotDash,
 }
 
 impl BorderStyle {
@@ -257,7 +259,7 @@ impl BorderStyle {
         match self {
             Self::Double | Self::Triple => BasicBorder::Double,
             Self::Dotted => BasicBorder::Dotted,
-            Self::Dashed | Self::DotDash => BasicBorder::Dashed,
+            Self::Dashed | Self::DotDash | Self::DotDotDash => BasicBorder::Dashed,
             _ => BasicBorder::Solid,
         }
     }
@@ -671,5 +673,6 @@ mod tests {
         assert_eq!(BorderStyle::Triple.basic(), BasicBorder::Double);
         assert_eq!(BorderStyle::Wave.basic(), BasicBorder::Solid);
         assert_eq!(BorderStyle::DotDash.basic(), BasicBorder::Dashed);
+        assert_eq!(BorderStyle::DotDotDash.basic(), BasicBorder::Dashed);
     }
 }

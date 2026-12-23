@@ -103,7 +103,14 @@ impl Host for CountingHost {
 }
 
 /// One installed synthetic face.
-fn face(chars: &str, family: &str, ps_name: &str, weight: u16, italic: bool, advance: u16) -> Font {
+pub(super) fn face(
+    chars: &str,
+    family: &str,
+    ps_name: &str,
+    weight: u16,
+    italic: bool,
+    advance: u16,
+) -> Font {
     let chars: Vec<char> = chars.chars().collect();
     Font {
         file: format!("{ps_name}.ttf"),
@@ -121,13 +128,13 @@ fn face(chars: &str, family: &str, ps_name: &str, weight: u16, italic: bool, adv
     }
 }
 
-struct Font {
+pub(super) struct Font {
     file: String,
     bytes: Vec<u8>,
 }
 
 /// A face with the printable ASCII characters and the given extra text.
-fn text_face(extra: &str, family: &str, ps_name: &str, advance: u16) -> Font {
+pub(super) fn text_face(extra: &str, family: &str, ps_name: &str, advance: u16) -> Font {
     let ascii: String = ascii_only_chars().into_iter().collect();
     face(
         &format!("{ascii}{extra}"),
@@ -161,12 +168,12 @@ fn symbol() -> Font {
     )
 }
 
-struct Run {
-    context: Context,
+pub(super) struct Run {
+    pub(super) context: Context,
     font_reads: Arc<AtomicUsize>,
 }
 
-fn run(fonts: &[&Font], sandboxed: bool, environment: &[(&str, &str)]) -> Run {
+pub(super) fn run(fonts: &[&Font], sandboxed: bool, environment: &[(&str, &str)]) -> Run {
     let mut inner = PureHost {
         sandboxed,
         ..PureHost::default()
@@ -207,15 +214,15 @@ fn styled_doc(css: &str, blocks: Vec<Block>) -> Pandoc {
     }
 }
 
-fn para(text: &str) -> Block {
+pub(super) fn para(text: &str) -> Block {
     Block::Para(vec![Inline::Str(text.into())])
 }
 
-fn render(doc: &Pandoc, run: &mut Run) -> Vec<u8> {
+pub(super) fn render(doc: &Pandoc, run: &mut Run) -> Vec<u8> {
     write_embedded_pdf(doc, &EmbeddedPdfOptions::default(), &mut run.context).unwrap()
 }
 
-fn glyph_warnings(context: &Context) -> Vec<String> {
+pub(super) fn glyph_warnings(context: &Context) -> Vec<String> {
     context
         .diagnostics()
         .iter()
@@ -225,7 +232,7 @@ fn glyph_warnings(context: &Context) -> Vec<String> {
 }
 
 /// Returns the file with each compressed stream in decompressed form.
-fn inflated(pdf: &[u8]) -> String {
+pub(super) fn inflated(pdf: &[u8]) -> String {
     let mut out = String::new();
     let mut pos = 0usize;
     while let Some(rel) = find_subslice(&pdf[pos..], b"stream\n") {
@@ -316,7 +323,7 @@ fn font_resources(file: &str) -> BTreeMap<String, (String, BTreeMap<u16, String>
 /// One shown glyph string. It has the PostScript name of its font, its text
 /// and the stroke flag of the text state.
 #[derive(Debug)]
-struct Shown {
+pub(super) struct Shown {
     font: String,
     text: String,
     stroked: bool,
@@ -324,7 +331,7 @@ struct Shown {
 
 /// Each glyph string that the page content shows, in content order. A
 /// dictionary operand such as `/ActualText` is not a glyph string.
-fn shown(pdf: &[u8]) -> Vec<Shown> {
+pub(super) fn shown(pdf: &[u8]) -> Vec<Shown> {
     let file = inflated(pdf);
     let fonts = font_resources(&file);
     let mut out = Vec::new();
@@ -383,7 +390,7 @@ fn fonts_of(shown: &[Shown], c: char) -> Vec<String> {
     fonts
 }
 
-fn assert_drawn_by(shown: &[Shown], c: char, font: &str) {
+pub(super) fn assert_drawn_by(shown: &[Shown], c: char, font: &str) {
     let fonts = fonts_of(shown, c);
     assert!(
         !fonts.is_empty() && fonts.iter().all(|f| f == font),
