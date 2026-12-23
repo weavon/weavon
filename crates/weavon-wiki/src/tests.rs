@@ -1033,3 +1033,27 @@ fn dokuwiki_code_block_after_item_text_ends_the_item() {
         "  * a<code>\nx\n</code>\n\n  * b\n\n  * c<code>\nx\n</code>\n\n\nz\n"
     );
 }
+
+#[test]
+fn mediawiki_code_block_keeps_each_highlight_language() {
+    let names = weavon_data::cold::get(weavon_data::cold::WIKI_HIGHLIGHT_LANGUAGES);
+    let writer = super::writer("mediawiki").expect("mediawiki writer");
+    for name in names.lines().chain(["", "a", "no-language", "~"]) {
+        let known = names.lines().any(|line| line == name);
+        let attr = Attr::new("", vec![name.into()], vec![]);
+        let doc = Pandoc {
+            blocks: vec![Block::code_block(attr, "x".into())],
+            ..Pandoc::default()
+        };
+        let text = writer
+            .write(&doc, &WriterOptions::default(), &mut Context::pure())
+            .expect("write mediawiki")
+            .into_bytes();
+        let text = String::from_utf8(text).expect("utf-8");
+        assert_eq!(
+            text.starts_with("<syntaxhighlight"),
+            known,
+            "{name}: {text}"
+        );
+    }
+}
