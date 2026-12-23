@@ -62,6 +62,7 @@ pub(crate) fn read(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    crate::check_deadline(context)?;
     let size = sources
         .0
         .iter()
@@ -169,7 +170,10 @@ pub(crate) fn read(
     };
     let mut meta = std::collections::BTreeMap::new();
     for (key, value) in fields {
-        meta.insert(key.into_text(), metadata(value, &mut notebook.budget)?);
+        meta.insert(
+            key.into_text(),
+            metadata(value, &mut notebook.budget, notebook.context)?,
+        );
     }
     meta.insert(
         "nbformat".into_text(),
@@ -221,6 +225,7 @@ impl Notebook<'_> {
     fn attrs(&mut self, metadata: Object<'_>, strings: bool) -> Result<Vec<(Text, Text)>> {
         let mut out = Vec::new();
         for (key, value) in metadata {
+            crate::check_deadline(self.context)?;
             let text = if let Some(text) = value.as_str().filter(|_| strings) {
                 charge(&mut self.budget, 1 + text.len())?;
                 text_from(text)
@@ -377,6 +382,7 @@ impl Notebook<'_> {
         place: Place<'_>,
         legacy: bool,
     ) -> Decoded<Block> {
+        crate::check_deadline(self.context)?;
         self.mark(&[cell, index], NodeKind::Div, place.span());
         let kind = required(output, "output_type", string)?;
         let kind = match (legacy, kind) {

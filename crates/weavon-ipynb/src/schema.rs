@@ -7,7 +7,7 @@ use weavon_ast::{
     MetaValue,
     json::{JsonItems, JsonKind, JsonValue},
 };
-use weavon_core::Error;
+use weavon_core::{Context, Error};
 
 /// JSON object fields in key order.
 #[derive(Default)]
@@ -170,7 +170,11 @@ impl<'a> Iterator for Children<'a> {
     }
 }
 
-pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaValue> {
+pub(crate) fn metadata(
+    root: JsonValue<'_>,
+    budget: &mut usize,
+    context: &Context,
+) -> Result<MetaValue> {
     enum Container {
         Object(BTreeMap<weavon_ast::Text, MetaValue>),
         Array(Vec<MetaValue>),
@@ -179,6 +183,7 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
     let mut next = Some((None, root));
     loop {
         let (key, built) = if let Some((key, value)) = next {
+            crate::check_deadline(context)?;
             charge(budget, 1 + key.map_or(0, str::len))?;
             let built = match value.kind() {
                 JsonKind::Object => {
@@ -336,7 +341,6 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     }
     if !force_exponent && (0..=7).contains(&point) {
         let point = point as usize;
-        charge(budget, count.max(point).saturating_add(sign.len() + 2))?;
         let mut result = String::from(sign);
         if point == 0 {
             result.push_str("0.");
@@ -351,15 +355,15 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
             result.extend(std::iter::repeat_n('0', point - count));
             result.push_str(".0");
         }
+        charge(budget, result.len())?;
         Ok(result)
     } else {
-        charge(budget, count.saturating_add(24))?;
         let (first, rest) = significant.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
-        Ok(format!(
-            "{sign}{first}.{rest}e{}",
-            point.checked_sub(1).ok_or_else(budget_error)?
-        ))
+        let exponent = point.checked_sub(1).ok_or_else(budget_error)?;
+        let result = format!("{sign}{first}.{rest}e{exponent}");
+        charge(budget, result.len())?;
+        Ok(result)
     }
 }
 
