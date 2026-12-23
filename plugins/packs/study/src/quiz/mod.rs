@@ -171,26 +171,49 @@ impl Quiz {
 /// so the budget is sufficient for each quiz that fits the default limit of the
 /// host.
 const UNITS_PER_BYTE: u64 = 110;
+/// The other fuel of a byte in a long text. A long text gives less output for
+/// its fuel than a question, so the budget has all the fuel.
+const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
+/// The usual length of a text between two marks.
+const USUAL_TEXT_BYTES: usize = 2_048;
 
 fn units_of_marks(text: &str) -> u64 {
-    let marks = text.as_bytes().windows(2).map(|pair| match pair {
-        [b' ' | b'\n' | b'\r', b'?'] => 4_000,
-        [b':', _] => 3_600,
-        [b',', _] => 3_000,
-        [b'&' | b'!', _] => 2_500,
-        [b'-', b' ' | b'\n' | b'\r'] => 2_400,
-        [b'[' | b'{', _] => 2_000,
-        [b'\n' | b'\r', _] => 1_050,
-        _ => 0,
-    });
-    marks.sum()
+    let bytes = text.as_bytes();
+    let (mut units, mut start) = (0, 0);
+    for (at, byte) in bytes.iter().enumerate() {
+        let next = || bytes.get(at + 1);
+        units += match byte {
+            b' ' | b'\n' | b'\r' if next() == Some(&b'?') => 4_000,
+            b':' => 3_600,
+            b',' => 3_000,
+            b'&' | b'!' => 2_500,
+            b'-' if matches!(next(), Some(b' ' | b'\n' | b'\r')) => 2_400,
+            b'[' | b'{' => 2_000,
+            b'\n' | b'\r' => 1_050,
+            b'\\' => 300,
+            b'\'' if next() == Some(&b'\'') => 100,
+            _ => 0,
+        };
+        if matches!(byte, b':' | b',' | b'\n' | b'\r') {
+            units += units_of_text(at - start);
+            start = at;
+        }
+    }
+    units + units_of_text(bytes.len() - start)
+}
+
+fn units_of_text(len: usize) -> u64 {
+    len.saturating_sub(USUAL_TEXT_BYTES) as u64 * UNITS_PER_LONG_TEXT_BYTE
 }
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read_all(input, MAX_QUIZ_BYTES)?;
     let work = Work::default();
-    work.spend(bytes.len(), UNITS_PER_BYTE)?;
+    let len = bytes.len();
+    work.spend(len, UNITS_PER_BYTE)?;
     let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
+    // Text that is not UTF-8 becomes longer.
+    work.spend(text.len().saturating_sub(len), UNITS_PER_BYTE)?;
     work.spend(1, units_of_marks(&text))?;
     page::write(&Quiz::from_yaml(&text)?, output)
 }
