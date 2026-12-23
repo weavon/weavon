@@ -156,6 +156,22 @@ fn channels() -> Vec<(&'static str, Vec<u8>)> {
             "an XFA value with references",
             with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", entity.as_bytes()),
         ),
+        (
+            "an XFA text with a style",
+            with_stream(
+                "/AcroForm <</Fields [] /XFA 9 0 R>>",
+                "",
+                b"<p>PAT_<b>SEC</b>RET<xhtml:span\nstyle=\"color:#f00\">_10</xhtml:span>1</p>",
+            ),
+        ),
+        (
+            "a rich text string",
+            finish(page(
+                "/PieceInfo <</RV (<body><p>PAT_<i>SECRET</i>&#95;101</p></body>)>>",
+                b"",
+                "",
+            )),
+        ),
         ("an attached file", finish(attached)),
         (
             "an attached file in UTF-16",
