@@ -3,7 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use weavon_core::{Host, Timestamp};
+use weavon_core::{CancelToken, Host, Timestamp};
 use weavon_tex::{Config, Drawing, Engine, Halt, Item, Limit, Limits, Segment};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
@@ -345,6 +345,29 @@ fn a_short_run_reads_the_deadline() {
     std::thread::sleep(Duration::from_secs(2));
     let next_job = engine.start_job("next", "x");
     assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
+}
+
+#[test]
+fn a_deadline_or_a_cancel_stops_a_loop_with_no_end() {
+    const LOOP: &str = r"\def\a{\a}\a";
+    let limits = Limits {
+        deadline: Some(Instant::now() + Duration::from_millis(20)),
+        ..Limits::default()
+    };
+    assert_eq!(result(LOOP, limits), Err(Halt::Limit(Limit::Deadline)));
+    let cancel = CancelToken::new();
+    let config = Config {
+        cancel: Some(cancel.clone()),
+        ..Config::default()
+    };
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        cancel.cancel();
+    });
+    let mut host = EmptyHost::default();
+    let mut engine = Engine::new(&mut host, config).expect("the primitives fit");
+    assert_eq!(run(&mut engine, LOOP), Err(Halt::Cancelled));
+    other.join().expect("the other thread ends");
 }
 
 fn creation_date(unix_seconds: i64, utc_offset_minutes: i32) -> Result<String, Halt> {

@@ -162,8 +162,9 @@ FAULTS = [
         "T17",
         "the engine does not read the deadline",
         "engine.rs",
-        "Context::check_deadline_at(self.config.limits.deadline).is_err()",
-        "false",
+        "        Context::check_deadline_at(self.config.limits.deadline)\n"
+        "            .map_err(|_| Halt::Limit(Limit::Deadline))\n",
+        "        Ok(())\n",
     ),
     (
         "T18",
@@ -247,14 +248,14 @@ FAULTS = [
         "T29",
         "a short run does not read the deadline",
         "engine.rs",
-        "if after <= self.next_deadline_check {",
-        "if after % (1 << 16) == 0 {",
+        "if self.budget.left() <= self.next_poll {",
+        "if self.budget.left() % (1 << 16) == 0 {",
     ),
     (
         "T30",
         "the next job does not read the deadline",
         "engine.rs",
-        "        self.next_deadline_check = u64::MAX;\n",
+        "        self.next_poll = u64::MAX;\n",
         "",
     ),
     (
@@ -496,6 +497,13 @@ FAULTS = [
         "execute.rs",
         "&& !self.names.is_font(name)",
         "&& true",
+    ),
+    (
+        "T66",
+        "the engine does not read the cancel token",
+        "engine.rs",
+        "if cancel.is_some_and(CancelToken::is_cancelled) {",
+        "if false {",
     ),
 ]
 
