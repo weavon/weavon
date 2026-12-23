@@ -288,20 +288,16 @@ pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Rules {
     TagsAndLanguages,
-    /// The sequence around the stream has the tag.
+    /// The stream needs no tag of its own.
     Languages,
-}
-
-struct Drawn {
-    place: String,
-    stream: Rc<Stream>,
-    rules: Rules,
 }
 
 #[derive(Default)]
 struct MarkedContent {
     issues: Vec<String>,
     visited: HashSet<(u32, Rules)>,
+    /// A stream uses them when it and its font have none (ISO 32000-1, 7.8.3 and 9.6.5).
+    page_resources: Rc<Dict>,
 }
 
 impl MarkedContent {
@@ -330,7 +326,7 @@ impl MarkedContent {
         let mut in_inline_dict = false;
         let mut name = String::new();
         let mut properties: Option<Rc<Dict>> = None;
-        let mut drawn = Vec::new();
+        let mut selected = HashSet::new();
         let mut parser = Parser::new(content, 0, doc.max_depth());
         parser.lexer.max_tokens = 2_000_000;
         loop {
@@ -384,11 +380,8 @@ impl MarkedContent {
                         }
                         b"Do" => match form_of(doc, resources, &name) {
                             Some((id, stream)) if self.visited.insert((id, inner)) => {
-                                drawn.push(Drawn {
-                                    place: weavon_ast::join_text!(place, " form /", name),
-                                    stream,
-                                    rules: inner,
-                                });
+                                let place = weavon_ast::join_text!(place, " form /", name);
+                                self.scan_stream(doc, &stream, None, &place, inner, level + 1);
                             }
                             Some(_) => {}
                             None if is_untagged => {
@@ -401,11 +394,14 @@ impl MarkedContent {
                                 named_stream(doc, resources, "Pattern", &name)
                                 && self.visited.insert((id, Rules::Languages))
                             {
-                                drawn.push(Drawn {
-                                    place: weavon_ast::join_text!(place, " pattern /", name),
-                                    stream,
-                                    rules: Rules::Languages,
-                                });
+                                let place = weavon_ast::join_text!(place, " pattern /", name);
+                                let rules = Rules::Languages;
+                                self.scan_stream(doc, &stream, None, &place, rules, level + 1);
+                            }
+                        }
+                        b"Tf" | b"gs" if selected.insert((word, name.clone())) => {
+                            if let Some(font) = selected_font(doc, resources, word, &name) {
+                                self.scan_glyphs(doc, &font, place, level + 1);
                             }
                         }
                         b"Tj" | b"TJ" | b"'" | b"\"" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B"
@@ -455,32 +451,112 @@ impl MarkedContent {
                 "{place}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence"
             ));
         }
-        for Drawn {
-            place,
-            stream,
-            rules,
-        } in drawn
-        {
-            match doc.decode_stream(&stream) {
-                Ok(Ok(content)) => {
-                    let own = doc.lookup(&stream.dict, "Resources").ok();
-                    let own = own.and_then(|own| own.shared_dict().cloned());
-                    let resources = own.as_ref().unwrap_or(resources);
-                    self.scan(doc, &content, resources, &place, rules, level + 1);
-                }
-                Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
-                    place,
-                    ": stream decode failed: ",
-                    reason
-                )),
-                Err(error) => self.issues.push(weavon_ast::join_text!(
-                    place,
-                    ": stream budget error: ",
-                    error
-                )),
+    }
+
+    fn scan_stream(
+        &mut self,
+        doc: &mut Document<'_>,
+        stream: &Stream,
+        font_resources: Option<&Rc<Dict>>,
+        place: &str,
+        rules: Rules,
+        level: usize,
+    ) {
+        match doc.decode_stream(stream) {
+            Ok(Ok(content)) => {
+                let own = own_resources(doc, &stream.dict);
+                let page = Rc::clone(&self.page_resources);
+                let resources = own.as_ref().or(font_resources).unwrap_or(&page);
+                self.scan(doc, &content, resources, place, rules, level);
+            }
+            Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
+                place,
+                ": stream decode failed: ",
+                reason
+            )),
+            Err(error) => self.issues.push(weavon_ast::join_text!(
+                place,
+                ": stream budget error: ",
+                error
+            )),
+        }
+    }
+
+    fn scan_each(
+        &mut self,
+        doc: &mut Document<'_>,
+        entry: &Object,
+        font_resources: Option<&Rc<Dict>>,
+        place: &str,
+        level: usize,
+    ) {
+        let entries = match doc.resolve(entry) {
+            Ok(Object::Dict(entries)) => entries.values().cloned().collect(),
+            _ => vec![entry.clone()],
+        };
+        for entry in entries {
+            if let Some(id) = entry.ref_id()
+                && doc.visit(1)
+                && self.visited.insert((id, Rules::Languages))
+                && let Ok(Object::Stream(stream)) = doc.resolve(&entry)
+            {
+                let rules = Rules::Languages;
+                self.scan_stream(doc, &stream, font_resources, place, rules, level);
             }
         }
     }
+
+    fn scan_glyphs(&mut self, doc: &mut Document<'_>, font: &Object, place: &str, level: usize) {
+        let id = font.ref_id();
+        if id.is_some_and(|id| !self.visited.insert((id, Rules::Languages))) {
+            return;
+        }
+        let font = doc.resolve(font).unwrap_or(Object::Null);
+        if let Some(font) = font.as_dict()
+            && let Some(glyphs) = font.get("CharProcs")
+        {
+            let own = own_resources(doc, font);
+            let place = weavon_ast::join_text!(place, " glyph");
+            self.scan_each(doc, glyphs, own.as_ref(), &place, level);
+        }
+    }
+
+    fn scan_appearances(&mut self, doc: &mut Document<'_>, page: &Page, place: &str) {
+        let annotations = doc.lookup(&page.dict, "Annots").unwrap_or(Object::Null);
+        for annotation in annotations.as_array().unwrap_or_default() {
+            let annotation = doc.resolve(annotation).unwrap_or(Object::Null);
+            let Some(Ok(appearance)) = annotation.as_dict().map(|dict| doc.lookup_dict(dict, "AP"))
+            else {
+                continue;
+            };
+            for key in ["N", "R", "D"] {
+                if let Some(entry) = appearance.get(key) {
+                    let place = weavon_ast::join_text!(place, " appearance /", key);
+                    self.scan_each(doc, entry, None, &place, 1);
+                }
+            }
+        }
+    }
+}
+
+fn own_resources(doc: &mut Document<'_>, dict: &Dict) -> Option<Rc<Dict>> {
+    let resources = doc.lookup(dict, "Resources").ok()?;
+    resources.shared_dict().cloned()
+}
+
+fn selected_font(
+    doc: &mut Document<'_>,
+    resources: &Dict,
+    operator: &[u8],
+    name: &str,
+) -> Option<Object> {
+    if operator == b"Tf" {
+        return doc.lookup_dict(resources, "Font").ok()?.get(name).cloned();
+    }
+    let states = doc.lookup_dict(resources, "ExtGState").ok()?;
+    let state = doc.lookup_dict(&states, name).ok()?;
+    let font = doc.lookup(&state, "Font").ok()?;
+    font.as_array()?.first().cloned()
 }
 
 fn named_properties(doc: &mut Document<'_>, resources: &Dict, name: &str) -> Option<Rc<Dict>> {
@@ -516,6 +592,7 @@ pub(super) fn check_balanced_marked_content(
     let mut marked = MarkedContent::default();
     for (page_idx, page) in pages.iter().enumerate() {
         let place = weavon_ast::join_text!("page ", page_idx + 1);
+        marked.page_resources = Rc::clone(&page.resources);
         match page_content_bytes(doc, page) {
             Ok(content) => marked.scan(
                 doc,
@@ -529,6 +606,7 @@ pub(super) fn check_balanced_marked_content(
                 .issues
                 .push(weavon_ast::join_text!(place, ": ", reason)),
         }
+        marked.scan_appearances(doc, page, &place);
     }
     let issues = marked.issues;
 
