@@ -253,8 +253,9 @@ class Attribute(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             out = c.root / "out"
             self.assertEqual((c.root / "cargo-args").read_text().splitlines(), [
-                "rustc", "--locked", *dist_build.std_args(), "--profile", "dist", "--target", "aarch64-apple-darwin", "-p", "weavon-cli",
-                "--bin", "weavon", "--features", "next", "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
+                "rustc", "--locked", *dist_build.std_args(), *dist_build.lto_args("aarch64-apple-darwin"), "--profile", "dist",
+                "--target", "aarch64-apple-darwin", "-p", "weavon-cli", "--bin", "weavon", "--features", "next",
+                "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
             ])
             program = c.root / "cargo-target/aarch64-apple-darwin/dist/weavon"
             self.assertEqual((c.root / "signatures").read_text().splitlines(), [

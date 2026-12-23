@@ -2198,6 +2198,8 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         def run(argv, ctx, *, cwd=None, env=None, capture=False):
             if argv[0] == "bash" and Path(argv[1]).name == "sign_arm64.sh":
                 argv = argv[3:]
+            if argv[1:] == ["selftest"]:
+                return 0, ""
             if argv[:2] != ["cargo", "build"]:
                 return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
             builds.append((Path(cwd), argv))
@@ -2270,6 +2272,28 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             env = json.loads(seen.read_text(encoding="utf-8"))
             self.assertEqual(env["RUSTFLAGS"], "-Crecipe")
             self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", env)
+
+    def test_the_build_on_apple_silicon_fails_when_the_selftest_of_the_program_fails(self) -> None:
+        for host, status, expected in (
+            ("aarch64-apple-darwin", 0, 0), ("aarch64-apple-darwin", 1, 1), ("x86_64-unknown-linux-gnu", 1, 0),
+        ):
+            with self.subTest(host=host, status=status), tempfile.TemporaryDirectory(prefix="weavon-dist-selftest-") as tmp:
+                def run(argv, ctx, *, cwd=None, env=None, capture=False):
+                    if argv[1:] == ["selftest"]:
+                        return status, ""
+                    program = Path(tmp) / host / "dist" / gate.repo_paths.cargo_binary("weavon", "dist").name
+                    program.parent.mkdir(parents=True)
+                    program.write_bytes(b"")
+                    return 0, ""
+
+                recipe = mock.Mock()
+                recipe.build_env.return_value = {}
+                recipe.cargo_command.return_value = ["cargo", "build"]
+                with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": tmp}), \
+                        mock.patch.object(gate, "run_cmd", side_effect=run), \
+                        mock.patch.object(gate, "dist_recipe", return_value=recipe), \
+                        mock.patch.object(gate.dist_build, "host_triple", return_value=host):
+                    self.assertEqual(gate.build_dist(gate.GateContext(), gate.ROOT, "default"), expected)
 
     def test_the_gate_measures_the_build_that_the_release_publishes(self) -> None:
         _, builds, _, _ = self._size_check(1_000_000, 1_000_100)

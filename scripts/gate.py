@@ -1665,6 +1665,9 @@ def build_dist(ctx: GateContext, source: Path, features: str) -> int:
         program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
         program.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(target_dir / host / "dist" / program.name, program)
+        is_base = source != ctx.root
+        if host == "aarch64-apple-darwin" and not is_base:
+            code, _ = run_cmd([str(program), "selftest"], ctx)
     return code
 
 

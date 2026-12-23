@@ -253,6 +253,32 @@ fn doctor_names_the_optional_features_of_the_build() {
 }
 
 #[test]
+fn selftest_finds_each_deferred_function_unless_the_word_is_a_file() {
+    let work = Work::new("selftest");
+    for arguments in [
+        &["selftest"][..],
+        &["selftest", "--sandbox"],
+        &["--sandbox", "selftest"],
+    ] {
+        let result = run(&work, arguments, |_| {});
+        assert_eq!(result.code, 0, "{arguments:?}: {}", result.stderr);
+        let lines: Vec<&str> = result.stdout.lines().collect();
+        assert!(
+            matches!(lines[..], [count, "missing: none"] if count.starts_with("deferred functions: ")),
+            "{}",
+            result.stdout
+        );
+    }
+    std::fs::write(work.path("selftest"), "# Title").expect("the file is written");
+    let result = run(&work, &["selftest", "-t", "plain"], |_| {});
+    assert_eq!((result.code, result.stdout.trim()), (0, "Title"));
+    for arguments in [&["selftest"][..], &["--sandbox", "selftest"]] {
+        let result = run(&work, arguments, |_| {});
+        assert!(result.stdout.contains("<h1"), "{}", result.stdout);
+    }
+}
+
+#[test]
 fn doctor_reports_the_pandoc_on_the_path() {
     let work = Work::new("doctor");
     let empty = work.path("empty");

@@ -1794,3 +1794,53 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
   A program must not use the feature by default before these differences
   are gone or accepted.
+
+## ADR 48: The program for Apple silicon finds macOS functions at their first call (2026-12-22)
+
+- **Context.** At the start of a program, dyld looks up each function that the
+  program imports. The current program format of macOS has no lazy binding.
+  The `weavon` program imports 267 symbols, and `weavon --version` calls few
+  of them.
+- **Decision.** The `dist` recipe links the program for Apple silicon with
+  `tools/measure/lazy_link.py`. The linker step reads the imports of the
+  program and links it again with a stub for each function that can wait. The
+  first call of a stub finds the function with `dlsym` and keeps its address.
+  These imports do not get a stub:
+  - A data symbol, because the program reads it without a call.
+  - A weak import, because the program tests its address.
+  - A function that each conversion calls many times, such as `memcpy` and
+    `malloc`.
+  - A function that `lazy_imports.c` calls to find a function or to report a
+    missing one.
+  - A function that uses the stack frame or the registers of its caller, such
+    as `setjmp`.
+  - A function that a signal handler or the check of the stack can call, such
+    as `sigaction`, `_exit`, and `__stack_chk_fail`. A signal can stop a thread
+    that holds the lock of dyld, and `dlopen` in the handler then stops the
+    program.
+  - A function that the Rust standard library calls between `fork` and the start
+    of the new program, such as `execvp` and `chdir`. POSIX permits only
+    async-signal-safe functions there, and `dlopen` is not one of them.
+- **Programs.** The linker step reads the output path and the image type from
+  the linker command that `cc -###` prints. It gives stubs only to the `weavon`
+  program, and not to a library or a build script. It links into a temporary
+  folder next to the program, and moves the program into place after both links
+  pass.
+- **Lookup.** The table has the library in `/usr/lib/system` of each function.
+  The first lookup in a library opens it with
+  `RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST`. When macOS does not have the library,
+  or the library does not have the function, the lookup uses
+  `/usr/lib/libSystem.B.dylib`, which includes each library of
+  `/usr/lib/system`. So a macOS version can move a function to a different
+  library, and a different library of the process cannot replace a function.
+- **Security.** The stubs are constant code in `__TEXT`, and the addresses are
+  data in `__DATA`. The program writes no code and needs no entitlement. The
+  library paths are constants in `/usr/lib`, and `RTLD_NOLOAD` loads no file.
+- **Check.** An import that is missing stops a program at its start. A stub
+  whose function is missing stops the program at the first call, with the name
+  of the function. `weavon selftest` looks up each function and names each
+  missing one. The recipe and `scripts/gate.py` run it on each program that they
+  build for the build machine.
+- **Consequences.** A build without the recipe, a debug build, and the program
+  of each other platform do not change. `weavon-alloc` has `unsafe` code for
+  the call of the check from Rust.

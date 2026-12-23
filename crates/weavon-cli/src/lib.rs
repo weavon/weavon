@@ -31,6 +31,7 @@ mod report;
 pub use report::JsonMode;
 pub mod opts;
 mod pack_loader;
+mod selftest;
 pub mod settings;
 mod stderr;
 mod steps;
@@ -700,17 +701,17 @@ fn run_checked(
             return Ok(0);
         }
         if let Some((name, arguments)) = rest.split_first() {
-            if name == "help" {
-                return help::run(arguments);
-            }
-            if name == "version" && arguments.is_empty() && !std::path::Path::new(name).is_file() {
-                write_stdout(info::version_text("weavon", &default_user_data_dir()).as_bytes())?;
-                return Ok(0);
-            }
-            if matches!(name.as_str(), "licenses" | "licences")
-                && !std::path::Path::new(name).is_file()
-            {
-                return licenses::run(arguments);
+            let is_word = || !std::path::Path::new(name).is_file();
+            match name.as_str() {
+                "help" => return help::run(arguments),
+                "version" if arguments.is_empty() && is_word() => {
+                    let text = info::version_text("weavon", &default_user_data_dir());
+                    write_stdout(text.as_bytes())?;
+                    return Ok(0);
+                }
+                "licenses" | "licences" if is_word() => return licenses::run(arguments),
+                _ if selftest::requested(rest) => return selftest::run(),
+                _ => {}
             }
             if name == "convert" {
                 if arguments.is_empty() && std::io::stdin().is_terminal()

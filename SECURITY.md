@@ -65,7 +65,9 @@ it at the audited Lua C foreign function interface, and ADRs 11 and 19 in the
 crate, `weavon-c`, permits audited `unsafe` code only where it reads and
 writes C pointers, and `weavon-wasm` permits audited `unsafe` code only at its
 linear-memory ABI boundary (ADR 29). `weavon-alloc` permits it only where it
-gives each allocation request to the system allocator (ADR 40).
+gives each allocation request to the system allocator (ADR 40), and where
+`weavon selftest` calls the C code of the program for Apple silicon that finds
+macOS functions at their first call (ADR 48).
 
 The Node.js addon in `bindings/node/native` is a separate Cargo project
 outside the workspace, so the workspace lints do not apply to it. Its bridge
