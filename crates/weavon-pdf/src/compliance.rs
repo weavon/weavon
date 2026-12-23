@@ -235,6 +235,8 @@ pub(crate) fn check_pdf_compliance_in(
     context.check_deadline().map(|()| report)
 }
 
+type PageCheck = fn(&mut Document<'_>, &[Page]) -> (bool, String);
+
 fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
     let run_pdfa = matches!(
         standard,
@@ -394,25 +396,15 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             act_msg,
         );
 
-        doc.start_part();
-        let (annots_ok, annots_msg) = check_annotations(&mut doc, &pages);
-        push_check(
-            &mut checks,
-            "pdfa.annotations",
-            pdfa_label,
-            annots_ok,
-            annots_msg,
-        );
-
-        doc.start_part();
-        let (graphics_ok, graphics_msg) = check_graphics(&mut doc, &pages);
-        push_check(
-            &mut checks,
-            "pdfa.graphics",
-            pdfa_label,
-            graphics_ok,
-            graphics_msg,
-        );
+        let page_checks: [(&str, PageCheck); 2] = [
+            ("pdfa.annotations", check_annotations),
+            ("pdfa.graphics", check_graphics),
+        ];
+        for (id, check) in page_checks {
+            doc.start_part();
+            let (ok, message) = check(&mut doc, &pages);
+            push_check(&mut checks, id, pdfa_label, ok, message);
+        }
     }
 
     if run_ua1

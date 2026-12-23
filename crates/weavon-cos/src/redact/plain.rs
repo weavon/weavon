@@ -70,8 +70,8 @@ fn runs(data: &[u8]) -> Vec<String> {
             let mut run = String::new();
             // The last unit ends the last run.
             for unit in pairs.iter().map(|&pair| unit(pair)).chain([0]) {
-                // Each two bytes are a character, so the result has only the
-                // runs of the Latin, Greek and Cyrillic scripts.
+                // Random units are often ideographs, so a run has only the Latin,
+                // Greek and Cyrillic scripts.
                 match char::from_u32(unit.into()).filter(|&c| c < '\u{530}' && !is_control(c)) {
                     Some(c) => run.push(c),
                     None if run.chars().nth(MIN_RUN - 1).is_some() => {

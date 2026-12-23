@@ -595,13 +595,7 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         }
     }
 
-    match hidden_audit(bytes) {
-        Ok(audit) => add_hidden(&mut surface, audit),
-        Err(error) => surface.incomplete_reasons.push(join_text!(
-            "pdf:hidden: the objects of the file could not be read: ",
-            error
-        )),
-    }
+    add_hidden(&mut surface, bytes);
     Ok(surface)
 }
 
@@ -610,7 +604,16 @@ fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {
     audit_text(&CosDoc::open(&source, CosLimits::default())?)
 }
 
-fn add_hidden(surface: &mut PdfAuditSurface, audit: PdfAudit) {
+fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
+    let audit = match hidden_audit(bytes) {
+        Ok(audit) => audit,
+        Err(error) => {
+            return surface.incomplete_reasons.push(join_text!(
+                "pdf:hidden: the objects of the file could not be read: ",
+                error
+            ));
+        }
+    };
     let known: HashSet<&[u8]> = surface
         .embedded_jpegs
         .iter()
