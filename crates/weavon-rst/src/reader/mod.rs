@@ -5,7 +5,8 @@ mod inlines;
 mod postprocess;
 mod tables;
 
-use std::collections::VecDeque;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -80,10 +81,10 @@ fn lines<'a>(text: &'a str, source: &'a str, start: u32) -> impl Iterator<Item =
     })
 }
 
-fn expand_tabs(text: &str, stop: i64) -> String {
+fn expand_tabs(text: &str, stop: i64) -> Cow<'_, str> {
     let stop = usize::try_from(stop).unwrap_or(4).clamp(1, 256);
     if !text.contains('\t') {
-        return text.to_owned();
+        return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut column = 0;
@@ -103,7 +104,7 @@ fn expand_tabs(text: &str, stop: i64) -> String {
             }
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 #[derive(Clone)]
@@ -132,23 +133,32 @@ struct IncludeFrame {
     pos: SourcePos,
 }
 
-struct VecMap<V>(Vec<(String, V)>);
+/// The keys share one tree type, so each value type adds little code.
+struct NameMap<V> {
+    index: BTreeMap<String, usize>,
+    values: Vec<V>,
+}
 
-impl<V> VecMap<V> {
+impl<V> NameMap<V> {
     fn new() -> Self {
-        Self(Vec::new())
+        Self {
+            index: BTreeMap::new(),
+            values: Vec::new(),
+        }
     }
 
     fn insert(&mut self, key: String, value: V) {
-        if let Some((_, existing)) = self.0.iter_mut().find(|(k, _)| *k == key) {
+        let next = self.values.len();
+        let at = *self.index.entry(key).or_insert(next);
+        if let Some(existing) = self.values.get_mut(at) {
             *existing = value;
         } else {
-            self.0.push((key, value));
+            self.values.push(value);
         }
     }
 
     fn get(&self, key: &str) -> Option<&V> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.values.get(*self.index.get(key)?)
     }
 }
 
@@ -157,10 +167,10 @@ struct Parser<'a> {
     context: &'a mut Context,
     adornments: Vec<(char, bool)>,
     ids: IdentifierSet,
-    targets: VecMap<TargetDef>,
+    targets: NameMap<TargetDef>,
     anonymous: VecDeque<TargetDef>,
-    substitutions: VecMap<Vec<Block>>,
-    notes: VecMap<Vec<Block>>,
+    substitutions: NameMap<Vec<Block>>,
+    notes: NameMap<Vec<Block>>,
     auto_notes: [VecDeque<Vec<Block>>; 2],
     citations: Vec<(String, Vec<Block>)>,
     roles: Vec<(String, Role)>,
@@ -174,13 +184,22 @@ struct Parser<'a> {
     cached_bytes: usize,
     bytes: u64,
     cells: usize,
+    has_field_div: bool,
 }
 
 fn key(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    let mut key = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !key.is_empty() {
+            key.push(' ');
+        }
+        key.push_str(word);
+    }
+    if key.is_ascii() {
+        key.make_ascii_lowercase();
+        return key;
+    }
+    key.to_lowercase()
 }
 
 fn attr(id: impl Into<weavon_ast::Text>, classes: &[&str]) -> weavon_ast::Attr {
@@ -272,12 +291,13 @@ pub(super) fn read(
         context,
         bytes,
         cells: 0,
+        has_field_div: false,
         adornments: Vec::new(),
         ids: IdentifierSet::new(),
-        targets: VecMap::new(),
+        targets: NameMap::new(),
         anonymous: VecDeque::new(),
-        substitutions: VecMap::new(),
-        notes: VecMap::new(),
+        substitutions: NameMap::new(),
+        notes: NameMap::new(),
         auto_notes: [VecDeque::new(), VecDeque::new()],
         citations: Vec::new(),
         roles: Vec::new(),
