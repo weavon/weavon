@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_layout::{Doc, after_break, hcat, literal};
+use super::page::Page;
 
 /// What the first inline of a list follows. Pandoc escapes a list marker at
 /// the start of a line, and also after `Mark`.
@@ -26,57 +26,105 @@ impl Start {
     }
 }
 
-pub(super) fn markup(text: &str, smart: bool, start: Option<Start>) -> Doc {
-    let end_number = text.bytes().take_while(u8::is_ascii_digit).count();
-    let starts_list_number = end_number > 0
-        && (weavon_core::shared::str_from(text, end_number).starts_with(". ")
-            || weavon_core::shared::str_from(text, end_number) == ".");
-    let mut out: Option<String> = None;
-    let mut previous = None;
-    for (index, c) in text.char_indices() {
-        let replacement = match c {
-            '’' if smart => Some("'"),
-            '–' if smart => Some("--"),
-            '—' if smart => Some("---"),
-            '\u{a0}' => Some("~"),
-            _ => None,
+const PLAIN: u8 = 0;
+/// A character that some text needs an escape for.
+const SPECIAL: u8 = 1;
+/// A character that is not printable ASCII.
+const WIDE: u8 = 2;
+
+static CLASSES: [u8; 256] = {
+    let mut classes = [WIDE; 256];
+    let mut byte = 0;
+    while byte < 0x80 {
+        classes[byte as usize] = match byte {
+            b'"' | b'#' | b'$' | b'\'' | b'*' | b'-'..=b'/' | b'<' | b'>'..=b'@' => SPECIAL,
+            b'['..=b']' | b'_' | b'`' | b'~' => SPECIAL,
+            b' '..=b'~' => PLAIN,
+            _ => WIDE,
         };
-        let backslash = replacement.is_none()
-            && ("#$*<>@[\\]_`~".contains(c)
-                || smart && (c == '"' || c == '\'' || c == '-' && previous == Some('-'))
-                || c == '.'
-                    && (smart && previous == Some('.') || previous.is_none() && text.len() > 1)
-                || smart && c == '?' && previous == Some('-')
-                || c == '/' && previous == Some('/'));
-        if replacement.is_some() || backslash {
-            let out = out.get_or_insert_with(|| {
-                let mut out = String::with_capacity(text.len());
-                out.push_str(text.at(..index));
-                out
-            });
-            match replacement {
-                Some(replacement) => out.push_str(replacement),
-                None => {
-                    out.push('\\');
-                    out.push(c);
-                }
-            }
-        } else if let Some(out) = &mut out {
-            out.push(c);
-        }
-        previous = Some(c);
+        byte += 1;
     }
-    let out = out.map_or(Cow::Borrowed(text), Cow::Owned);
-    let head = text.chars().next();
-    let escape_after_break = starts_list_number || head.is_some_and(|c| "+-/=".contains(c));
-    if head == Some(';')
-        || start == Some(Start::Mark) && escape_after_break
-        || head == Some('(') && matches!(start, Some(Start::Mark | Start::Markup))
-    {
-        literal(weavon_data::concat2("\\", &out))
-    } else if escape_after_break {
-        hcat([after_break("\\"), literal(out)])
+    classes
+};
+
+fn class(byte: u8) -> u8 {
+    CLASSES.copy_at(usize::from(byte))
+}
+
+pub(super) fn markup(out: &mut Page, text: &str, smart: bool, start: Option<Start>) {
+    let Some(&head) = text.as_bytes().first() else {
+        return;
+    };
+    let classes = text.bytes().fold(PLAIN, |all, byte| all | class(byte));
+    let escaped = if classes == PLAIN {
+        Cow::Borrowed(text)
     } else {
-        literal(out)
+        escape(text, smart)
+    };
+    let marker = match head {
+        b'+' | b'-' | b'/' | b'=' => true,
+        b'0'..=b'9' => {
+            let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+            rest == "." || rest.starts_with(". ")
+        }
+        _ => false,
+    };
+    if head == b';'
+        || start == Some(Start::Mark) && marker
+        || head == b'(' && matches!(start, Some(Start::Mark | Start::Markup))
+    {
+        out.parts(&["\\", &escaped]);
+        return;
     }
+    if marker {
+        out.after_break("\\");
+    }
+    if classes & WIDE == 0 {
+        out.ascii(&escaped);
+    } else {
+        out.text(&escaped);
+    }
+}
+
+fn escape(text: &str, smart: bool) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut plain = 0;
+    let mut previous = 0;
+    for (index, &byte) in text.as_bytes().iter().enumerate() {
+        let backslash = match byte {
+            b'"' | b'\'' => smart,
+            b'-' => smart && previous == b'-',
+            b'.' => smart && previous == b'.' || index == 0 && text.len() > 1,
+            b'/' => previous == b'/',
+            b'?' => smart && previous == b'-',
+            0..0x80 => class(byte) == SPECIAL,
+            _ => {
+                let rest = text.as_bytes().get(index..).unwrap_or_default();
+                let (len, replacement) = match rest {
+                    [0xc2, 0xa0, ..] => (2, "~"),
+                    [0xe2, 0x80, 0x99, ..] if smart => (3, "'"),
+                    [0xe2, 0x80, 0x93, ..] if smart => (3, "--"),
+                    [0xe2, 0x80, 0x94, ..] if smart => (3, "---"),
+                    _ => (0, ""),
+                };
+                if len > 0 {
+                    out.push_str(text.at(plain..index));
+                    out.push_str(replacement);
+                    plain = index + len;
+                }
+                false
+            }
+        };
+        if backslash {
+            out.push_str(text.at(plain..index));
+            out.push('\\');
+            plain = index;
+        }
+        previous = byte;
+    }
+    if plain == 0 && out.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(text.at(plain..));
+    Cow::Owned(out)
 }

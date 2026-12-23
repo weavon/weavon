@@ -6,7 +6,13 @@ use weavon_highlight::{Color, Registry, Style, TokenType};
 use super::*;
 
 impl Renderer<'_> {
-    pub(super) fn code(&mut self, attr: &Attr, source: &str, block: bool) -> Result<Doc> {
+    pub(super) fn code(
+        &mut self,
+        out: &mut Page,
+        attr: &Attr,
+        source: &str,
+        block: bool,
+    ) -> Result<()> {
         if let HighlightMethod::Style(name) = &self.options.highlight_method {
             if self.highlight.is_none() {
                 let style =
@@ -66,7 +72,7 @@ impl Renderer<'_> {
                     result
                 })
                 .collect::<Vec<_>>();
-            return Ok(if block {
+            if block {
                 let number = if attr.has_class("numberLines") || attr.has_class("number-lines") {
                     "number: true, "
                 } else {
@@ -83,17 +89,11 @@ impl Renderer<'_> {
                     .map(|line| weavon_data::concat3("[", line, "],"))
                     .collect::<Vec<_>>()
                     .join("\n");
-                literal(weavon_data::concat_slices(&[
-                    "#Skylighting(",
-                    number,
-                    &start,
-                    "(",
-                    &lines,
-                    "));",
-                ]))
+                out.parts(&["#Skylighting(", number, &start, "(", &lines, "));"]);
             } else {
-                literal(lines.join("\n"))
-            });
+                out.text(&lines.join("\n"));
+            }
+            return Ok(());
         }
         let empty = source.is_empty();
         let source = if block {
@@ -108,7 +108,7 @@ impl Renderer<'_> {
                 .iter()
                 .find(|s| !matches!(s.as_str(), "numberLines" | "number-lines") && !s.is_empty())
         };
-        Ok(if block {
+        if block {
             let mut longest = 0;
             let mut run = 0;
             for c in source.bytes() {
@@ -122,27 +122,16 @@ impl Renderer<'_> {
             let fence = "`".repeat((longest + 1).max(3));
             // An empty block has no line between its fences, as in Pandoc.
             let end = if empty { "" } else { "\n" };
-            literal(weavon_data::concat_slices(&[
-                &fence,
-                lang.map_or("", |s| s.as_str()),
-                "\n",
-                source,
-                end,
-                &fence,
-            ]))
+            let lang = lang.map_or("", |s| s.as_str());
+            out.parts(&[&fence, lang, "\n", source, end, &fence]);
         } else if let Some(lang) = lang {
-            literal(weavon_data::concat5(
-                "#raw(lang:",
-                &quoted(lang),
-                ", ",
-                &raw_string(source),
-                ")",
-            ))
+            out.parts(&["#raw(lang:", &quoted(lang), ", ", &raw_string(source), ")"]);
         } else if source.contains('`') {
-            literal(weavon_data::concat3("#raw(", &(raw_string(source)), ")"))
+            out.parts(&["#raw(", &raw_string(source), ")"]);
         } else {
-            literal(weavon_data::concat3("`", source, "`"))
-        })
+            out.parts(&["`", source, "`"]);
+        }
+        Ok(())
     }
 }
 
