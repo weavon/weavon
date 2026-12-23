@@ -79,6 +79,11 @@ A program that writes the archive to a disk must get the same files that the plu
 - A file with the path of a folder. For example, the archive has the files `data/a` and `data/a/b`.
 - An entry of a ZIP archive with a second name. A different program can read the stored name, or the name in a Unicode Path field (`0x7075`) of one of the two headers.
 - An entry of a ZIP archive with a name that is the path of a different entry in a different encoding. The two encodings are UTF-8 and code page 437.
+- An entry with a path that is not UTF-8. In a ZIP archive, this applies to a name that has the bit for UTF-8.
+- An entry of a tar archive whose header has a path that goes out of the bag, or the path of a different file, when a pax record or a GNU record has the full path.
+- An entry of a tar archive with a prefix field and no POSIX mark. A different program can read the prefix as a part of the path. GNU tar writes its times in this field with the option `--incremental`, so such an archive cannot be a bag.
+
+A tar program shortens a long path in the header when a record has the full path. When the path of the header is not a short form of the full path, the plugin gives a warning.
 
 A name in code page 437 that has a Unicode Path field with the same name in UTF-8 gives a warning, because a program that reads only UTF-8 gets a different name. A name with no bit for UTF-8 gives the same warning when its bytes are correct UTF-8. The plugin does not know other code pages, so an entry with a stored name in a different code page and a Unicode Path field is an error.
 
@@ -100,7 +105,7 @@ C2PA Content Credentials are statements about the origin of a file, with a signa
 - The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
 - The manifest store must be in its place in the file, for example in a tag of a TIFF file or in a box of an MP4 file. It cannot continue after its place. The plugin does not find a store in a different place.
 - Data in the manifest store that is not a part of C2PA is an error. This includes data in the description of a box that its flags do not name, and a box next to the store in a `.c2pa` file. A box with a type that the plugin does not know gets the result `not checked`.
-- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Each value must have the exact structure of its standard, with no other data. The plugin reads the time stamps of RFC 3161, the certificate checks of RFC 6960, the certificates of RFC 5280, and the times of RFC 3339. Other data is an error. The plugin does not check the meaning of the numbers, texts, and bytes that a standard permits in a value.
+- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Each value must have the exact structure of its standard, with no other data. The plugin reads the time stamps of RFC 3161, the certificate checks of RFC 6960, the certificates of RFC 5280, and the times of RFC 3339. Other data is an error. A value longer than `MAX_VALUE` (`src/c2pa/asn1.rs`), or a list of extensions or attributes longer than `MAX_LIST` (`src/c2pa/der.rs`), is also an error. The plugin does not check the meaning of the numbers, texts, and bytes that a standard permits in a value.
 - The plugin does not verify a time stamp, and the output says so. A signature with more than one time stamp is an error, and the output then gives no time.
 - The message of the signature must have no copy of the claim.
 - The description of an assertion can have a salt, because the claim has its digest. A salt in the description of a different box is an error.
