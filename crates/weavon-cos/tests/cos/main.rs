@@ -29,6 +29,7 @@ mod random_access;
 mod redact;
 mod redact_channels;
 mod redact_hidden;
+mod redact_images;
 mod redact_limits;
 mod redact_region;
 mod redact_tags;

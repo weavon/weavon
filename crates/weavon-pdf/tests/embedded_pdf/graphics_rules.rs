@@ -513,6 +513,87 @@ fn the_pdfa_check_reports_too_many_large_objects_as_a_limit() {
     }
 }
 
+/// Each result is the result of veraPDF 1.30.4 for the same stream, except for a second
+/// `/Crypt` filter and for a filter that is no name.
+#[test]
+fn the_pdfa_check_reads_each_filter_of_a_stream() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let many = |count: usize, last: &str| {
+        let filters = "/FlateDecode ".repeat(count);
+        format!("/Filter [{filters}{last}]")
+    };
+    let crypt = |parms: &str| format!("/Filter /Crypt /DecodeParms {parms}");
+    for (entries, is_permitted) in [
+        (many(8, ""), true),
+        (many(10, ""), true),
+        (many(8, "/LZWDecode"), false),
+        (many(9, "/LZWDecode"), false),
+        (many(10, "/LZWDecode"), false),
+        (many(300, "/LZWDecode"), false),
+        (many(10, "/Own"), false),
+        (many(9, "/Crypt"), false),
+        (many(1, "(LZWDecode)"), false),
+        ("/Filter [null null /LZWDecode]".into(), false),
+        ("/Filter []".into(), true),
+        ("/Filter null".into(), true),
+        ("/Filter /Crypt".into(), true),
+        (crypt("null"), true),
+        (crypt("<</Name /Identity>>"), true),
+        (crypt("[<</Name /Identity>>]"), true),
+        (crypt("[null]"), true),
+        (crypt("<</Name /StdCF>>"), false),
+        (crypt("<</Name (Bad)>>"), false),
+        (crypt("<</Name (Identity)>>"), false),
+        (crypt("<</Name 1>>"), false),
+        (crypt("<</Name null>>"), false),
+        (crypt("<<>>"), false),
+        (crypt("[<</Name (Bad)>>]"), false),
+        (
+            "/Filter [/Crypt /FlateDecode] /DecodeParms [<</Name /Identity>> null]".into(),
+            true,
+        ),
+        (
+            "/Filter [/FlateDecode /Crypt] /DecodeParms [null <</Name (Bad)>>]".into(),
+            false,
+        ),
+    ] {
+        let mut writer = IncrementalWriter::new(&doc).unwrap();
+        let dict = parse(&format!("<<{entries}>>"));
+        writer.add_stream(dict.as_dict().unwrap().clone(), b"x".to_vec());
+        let mut out = Vec::new();
+        writer.write_to(&mut out).unwrap();
+        assert_verdict(&out, is_permitted, &entries);
+    }
+}
+
+#[test]
+fn the_pdfa_check_reports_too_many_filters_as_a_limit() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    let filters = Object::Array(vec![Object::Name("FlateDecode".into()); 60_000]);
+    let filters = writer.add_object(filters);
+    for _ in 0..2_000 {
+        let dict = parse(&format!("<</Filter {} 0 R>>", filters.num));
+        writer.add_stream(dict.as_dict().unwrap().clone(), b"x".to_vec());
+    }
+    let mut out = Vec::new();
+    writer.write_to(&mut out).unwrap();
+    let start = std::time::Instant::now();
+    let report = check_pdf_compliance(&out, ComplianceStandard::PdfA2u);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    let mut failed = report.checks.iter().filter(|check| !check.passed);
+    assert!(failed.any(|check| check.id == "pdf.limits"));
+}
+
+const LONG_CHAIN: &str = "/RoleMap <</T1 /T2 /T2 /T3 /T3 /T4 /T4 /T5 /T5 /T6 /T6 /T7 /T7 /T8 \
+    /T8 /T9 /T9 /T10 /T10 /P>>";
+const LONG_CYCLE: &str = "/RoleMap <</T1 /T2 /T2 /T3 /T3 /T4 /T4 /T5 /T5 /T6 /T6 /T7 /T7 /T8 \
+    /T8 /T9 /T9 /T10 /T10 /T3>>";
+
 /// Each result is the result of veraPDF 1.30.4 for the same catalog and structure tree.
 #[test]
 fn the_pdfua_check_reads_the_language_and_the_structure_types() {
@@ -531,6 +612,7 @@ fn the_pdfua_check_reads_the_language_and_the_structure_types() {
     let (tree, paragraph) = (find(b"Type", b"StructTreeRoot"), find(b"S", b"P"));
     let text = |entries| [(root, entries), (root, "")];
     let maps = |tag, entries| [(paragraph, tag), (tree, entries)];
+    let mut wrong = Vec::new();
     for (changes, is_permitted) in [
         (text("/Lang (e)"), true),
         (text("/Lang (de-DE-1996)"), true),
@@ -551,6 +633,23 @@ fn the_pdfua_check_reads_the_language_and_the_structure_types() {
         (maps("/S /P", "/RoleMap <</Own /Other /Other /Own>>"), true),
         (maps("/S /P", "/RoleMap <</P /H1>>"), false),
         (maps("/S /P", "/RoleMap <</P /P>>"), false),
+        (maps("/S /P", "/RoleMap <</P null>>"), true),
+        (
+            maps("/S /Own", "/RoleMap <</Own /Other /Other /P /P /Other>>"),
+            false,
+        ),
+        (maps("/S /Own", "/RoleMap <</Own /P /P /H1>>"), false),
+        (maps("/S /Own", "/RoleMap <</Own /Own>>"), false),
+        (maps("/S /T1", LONG_CHAIN), true),
+        (maps("/S /T1", LONG_CYCLE), false),
+        (maps("/S /P /Lang (en)", ""), true),
+        (maps("/S /P /Lang <FEFF0065006E>", ""), true),
+        (maps("/S /P /Lang null", ""), true),
+        (maps("/S /P /Lang (en_US)", ""), false),
+        (maps("/S /P /Lang ()", ""), false),
+        (maps("/S /P /Lang ( en)", ""), false),
+        (maps("/S null", ""), false),
+        (maps("/S (P)", ""), false),
     ] {
         let mut writer = IncrementalWriter::new(&doc).unwrap();
         for (r, entries) in changes {
@@ -567,7 +666,126 @@ fn the_pdfua_check_reads_the_language_and_the_structure_types() {
         let mut out = Vec::new();
         writer.write_to(&mut out).unwrap();
         let report = check_pdf_compliance(&out, ComplianceStandard::PdfUa1);
-        let text = report.format_human();
-        assert_eq!(report.passed, is_permitted, "{changes:?}\n{text}");
+        if report.passed != is_permitted {
+            wrong.push((changes, report.passed));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// ISO 14289-1, 7.1 forbids the entry. veraPDF 1.30.4 reads only the types that the
+/// structure tree uses.
+#[test]
+fn the_pdfua_check_permits_no_role_map_entry_for_an_unused_standard_type() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    let tree = catalog.dict().unwrap().get_ref(b"StructTreeRoot").unwrap();
+    let mut dict = doc.get_object(tree).unwrap().dict().unwrap().clone();
+    let target = writer.add_object(parse("/P"));
+    let entries = format!("<</Own {} 0 R /Warichu /P>>", target.num);
+    dict.insert("RoleMap", parse(&entries));
+    writer.set_object(tree, Object::Dict(dict));
+    let mut out = Vec::new();
+    writer.write_to(&mut out).unwrap();
+    let text = check_pdf_compliance(&out, ComplianceStandard::PdfUa1).format_human();
+    assert!(text.contains("FAIL") && text.contains("/Warichu"), "{text}");
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same content.
+#[test]
+fn the_pdfua_check_reads_the_language_of_marked_content() {
+    const BAD: &str = "/Span <</Lang (en_US)>> BDC EMC";
+    let pdf = sample();
+    let form = |entries: &str| format!("{FORM} {entries}");
+    let properties = "/Properties <</Own <</Lang (en_US)>> /Good <</Lang (en)>>>>";
+    for (case, streams, resources, content, is_permitted) in [
+        (
+            "a language",
+            vec![],
+            "",
+            "/Span <</Lang (en-US)>> BDC EMC",
+            true,
+        ),
+        ("a wrong language", vec![], "", BAD, false),
+        (
+            "an empty language",
+            vec![],
+            "",
+            "/Span <</Lang ()>> BDC EMC",
+            false,
+        ),
+        ("a name", vec![], "", "/Span <</Lang /x_y>> BDC EMC", true),
+        (
+            "a dictionary in the property list",
+            vec![],
+            "",
+            "/Span <</Own <</Lang (en_US)>>>> BDC EMC",
+            true,
+        ),
+        ("a point", vec![], "", "/Span <</Lang (en_US)>> DP", true),
+        (
+            "a wrong named list",
+            vec![],
+            properties,
+            "/Span /Own BDC EMC",
+            false,
+        ),
+        (
+            "a named list",
+            vec![],
+            properties,
+            "/Span /Good BDC EMC",
+            true,
+        ),
+        (
+            "an artifact",
+            vec![],
+            "",
+            "/Artifact <</Lang (en_US)>> BDC EMC",
+            false,
+        ),
+        (
+            "a form",
+            vec![(form(""), BAD)],
+            "/XObject <</Form @0>>",
+            "/Form Do",
+            false,
+        ),
+        (
+            "a form that no page draws",
+            vec![(form(""), BAD)],
+            "/XObject <</Form @0>>",
+            "",
+            true,
+        ),
+        (
+            "a form in a form",
+            vec![
+                (form(""), BAD),
+                (form("/Resources <</XObject <</Inner @0>>>>"), "/Inner Do"),
+            ],
+            "/XObject <</Form @1>>",
+            "/Form Do",
+            false,
+        ),
+        (
+            "a pattern",
+            vec![(format!("{TILING} /Resources <<>>"), BAD)],
+            "/Pattern <</Tiles @0>>",
+            "/Pattern cs /Tiles scn 0 0 9 9 re f",
+            false,
+        ),
+    ] {
+        let new = with_graphics(&pdf, &streams, resources, content, "");
+        let report = check_pdf_compliance(&new, ComplianceStandard::PdfUa1);
+        assert_eq!(
+            report.passed,
+            is_permitted,
+            "{case} {}",
+            report.format_human()
+        );
     }
 }

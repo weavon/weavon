@@ -219,7 +219,13 @@ fn only_a_tagged_file_keeps_a_claim_of_level_a() {
         object.unwrap()
     };
     type Change<'c> = &'c dyn Fn(&mut Dict);
-    let changes: [(&str, bool, Change<'_>); 5] = [
+    with_structure(
+        &path("a.pdf"),
+        &path("b.pdf"),
+        ["/Lang (en_US)", "", "", ""],
+    );
+    let changes: [(&str, bool, Change<'_>); 6] = [
+        ("a structure element with a wrong language", false, &|_| {}),
         ("a tagged file", true, &|_| {}),
         ("no mark", false, &|catalog| {
             catalog.remove(b"MarkInfo");
@@ -235,7 +241,12 @@ fn only_a_tagged_file_keeps_a_claim_of_level_a() {
         }),
     ];
     for (case, is_tagged, change) in changes {
-        with_catalog(&path("a.pdf"), &path("in.pdf"), |catalog, packet| {
+        let from = if case.starts_with("a structure") {
+            "b.pdf"
+        } else {
+            "a.pdf"
+        };
+        with_catalog(&path(from), &path("in.pdf"), |catalog, packet| {
             level_a(packet);
             change(catalog);
         });
@@ -246,6 +257,120 @@ fn only_a_tagged_file_keeps_a_claim_of_level_a() {
             let expected = is_tagged.then(|| "A".to_owned());
             assert_eq!(level, expected, "{case} {command:?}");
             std::fs::remove_file(path("out.pdf")).unwrap();
+        }
+    }
+}
+
+fn first(doc: &CosDoc<'_>, key: &[u8], name: &[u8]) -> ObjRef {
+    let mut objects = (1..doc.size()).map(|num| ObjRef::new(num, 0));
+    let found = objects.find(|r| {
+        let object = doc.get_object(*r).unwrap();
+        object.dict().is_some_and(|dict| dict.has_name(key, name))
+    });
+    found.unwrap()
+}
+
+/// Adds the entries to the first paragraph, to the root of the structure tree and to the
+/// catalog. The last text is the dictionary of a stream that nothing uses.
+fn with_structure(from: &Path, to: &Path, changes: [&str; 4]) {
+    let source = SliceSource(std::fs::read(from).unwrap());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    let parse = |entries: &str| {
+        let text = format!("<<{entries}>>");
+        let object = parse_object(text.as_bytes(), &CosLimits::default()).unwrap();
+        object.as_dict().unwrap().clone()
+    };
+    let [paragraph, tree, catalog, stream] = changes;
+    for (r, entries) in [
+        (first(&doc, b"S", b"P"), paragraph),
+        (first(&doc, b"Type", b"StructTreeRoot"), tree),
+        (doc.root().unwrap(), catalog),
+    ] {
+        let mut dict = doc.get_object(r).unwrap().dict().unwrap().clone();
+        for (key, value) in parse(entries).iter() {
+            dict.insert(key.clone(), value.clone());
+        }
+        edit.set_object(r, Object::Dict(dict));
+    }
+    if !stream.is_empty() {
+        edit.add_stream(parse(stream), b"x".to_vec());
+    }
+    let mut out = Vec::new();
+    edit.write_to(&mut out).unwrap();
+    std::fs::write(to, out).unwrap();
+}
+
+#[test]
+fn a_command_keeps_only_the_claims_that_the_structure_and_the_streams_permit() {
+    let work = Work::new("structure");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let path = |name: &str| work.0.join(name);
+    let many = "/FlateDecode ".repeat(10);
+    let many = format!("/Filter [{many}/LZWDecode]");
+    let crypt = "/Filter /Crypt /DecodeParms <</Name (Bad)>>";
+    let commands: [&[&str]; 9] = [
+        &["pdf", "merge", "in.pdf", "a.pdf"],
+        &["pdf", "merge", "a.pdf", "in.pdf"],
+        &["doc.md", "--pdf-prepend=in.pdf"],
+        &["doc.md", "--pdf-append=in.pdf"],
+        &["pdf", "stamp", "in.pdf", "--text", "DRAFT"],
+        &["pdf", "set-info", "in.pdf", "Author", "Ann"],
+        &["pdf", "rotate", "in.pdf", "90"],
+        &["pdf", "optimize", "in.pdf"],
+        &["pdf", "redact", "in.pdf", "--term=Desk"],
+    ];
+    for (changes, is_ua, is_archive) in [
+        (["", "", "", ""], true, true),
+        (["/Lang (de)", "", "", ""], true, true),
+        (["/Lang (en_US)", "", "", ""], false, true),
+        (["", "", "/Lang (en_US)", ""], false, true),
+        (
+            ["/S /Own", "/RoleMap <</Own /B /B /P /P /B>>", "", ""],
+            false,
+            true,
+        ),
+        (
+            ["/S /Own", "/RoleMap <</Own /P /P /H1>>", "", ""],
+            false,
+            true,
+        ),
+        (["", "", "", &many], true, false),
+        (["", "", "", crypt], true, false),
+    ] {
+        with_structure(&path("a.pdf"), &path("in.pdf"), changes);
+        for command in commands {
+            work.ok(".", &[command, &["-o", "out.pdf"]].concat());
+            let out = path("out.pdf");
+            let claims = claims(&out);
+            // An assembly can drop or replace the part that breaks the rule.
+            let is_assembly = command[0] == "doc.md" || command[1] == "merge";
+            if !is_assembly {
+                assert_eq!(claims.is_pdfua1(), is_ua, "{changes:?} {command:?}");
+                assert_eq!(claims.pdfa.is_some(), is_archive, "{changes:?} {command:?}");
+            }
+            if claims.is_pdfua1() {
+                let report = std::fs::read(&out).unwrap();
+                assert_no_wrong_language(&report, &format!("{changes:?} {command:?}"));
+                check(&out, ComplianceStandard::PdfUa1);
+            }
+            if claims.pdfa.is_some() {
+                check(&out, ComplianceStandard::PdfA2u);
+            }
+            std::fs::remove_file(out).unwrap();
+        }
+    }
+}
+
+fn assert_no_wrong_language(pdf: &[u8], case: &str) {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    for num in 1..doc.size() {
+        let object = doc.get_object(ObjRef::new(num, 0)).unwrap();
+        let lang = object.dict().and_then(|dict| dict.get(b"Lang"));
+        if let Some(Object::String(lang)) = lang {
+            assert_ne!(lang.bytes, b"en_US", "{case}");
         }
     }
 }

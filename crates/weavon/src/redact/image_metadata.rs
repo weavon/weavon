@@ -585,6 +585,14 @@ mod tests {
             (0xdd, b""),
             (0xde, b"FALCON"),
             (0xdf, b"FALCON"),
+            (0xdb, &[&b"FALCON"[..], &[1; 123]].concat()),
+            (0xdb, &[&b"\x04FALCON"[..], &[1; 58]].concat()),
+            (0xdb, &[&[0][..], &[1; 64], b"FALCON"].concat()),
+            (0xdb, &[&[0][..], &[1; 63]].concat()),
+            (0xc4, &[&b"\x20\x06"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\x04\x06"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\0\x05"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\0\xff\xff"[..], &[0; 14], &[1; 510]].concat()),
         ] {
             assert_removed(
                 &head,
@@ -593,6 +601,41 @@ mod tests {
                 "JPEG invalid segment",
             );
         }
+    }
+
+    #[test]
+    fn jpeg_reports_a_frame_or_a_scan_with_a_wrong_shape() {
+        let head = [b"\xff\xd8", JFIF].concat();
+        let tail = scans(0xc0);
+        for (marker, payload) in [
+            (0xc1, b"\x08\0\x01\0\x01\x01FALCON".as_slice()),
+            (0xc1, b"\x08\0\x01\0\x01\x02FALCON"),
+            (0xda, b"\x01FALCON"),
+            (0xda, b"\x02FALCON!"),
+        ] {
+            let image = [&head, segment(marker, payload).as_slice(), &tail].concat();
+            assert_eq!(image_metadata_leaks(&image), ["JPEG invalid segment"]);
+        }
+    }
+
+    #[test]
+    fn jpeg_keeps_each_valid_table() {
+        let quantization = [&[0x03][..], &[7; 64], &[0x12], &[1; 128]].concat();
+        let huffman = [
+            &b"\x13\0\x02"[..],
+            &[0; 14],
+            b"\x01\x02\0\x01",
+            &[0; 15],
+            b"\0",
+        ]
+        .concat();
+        let image = [
+            &[b"\xff\xd8", JFIF].concat()[..],
+            &segment(0xdb, &quantization),
+            &segment(0xc4, &huffman),
+            &scans(0xc2),
+        ];
+        assert_clean(&image.concat());
     }
 
     #[test]
@@ -631,6 +674,11 @@ mod tests {
             (
                 0xe0,
                 b"JFIF\0\x01\x02\x01\0\x48\0\0\0\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\0FALC\0\0",
                 "JPEG APP0 metadata segment",
             ),
             (

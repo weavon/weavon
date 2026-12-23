@@ -1,3 +1,5 @@
+use std::io::{Read, Write};
+
 use super::*;
 
 use weavon::redact::RedactOptions;
@@ -286,6 +288,32 @@ fn hexadecimal(data: &[u8]) -> Vec<u8> {
     format!("{text}>").into_bytes()
 }
 
+fn zlib(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// The hexadecimal inline images of the file, after both filters.
+fn inline_images(path: &Path) -> Vec<Vec<u8>> {
+    let mut images = Vec::new();
+    for part in searchable(std::fs::read(path).unwrap()) {
+        let part = String::from_utf8_lossy(&part);
+        for data in part.split(" ID ").skip(1) {
+            let (data, _) = data.split_once('>').unwrap();
+            let pairs = (0..data.len()).step_by(2);
+            let data: Vec<u8> = pairs
+                .map(|at| u8::from_str_radix(&data[at..at + 2], 16).unwrap())
+                .collect();
+            let mut image = Vec::new();
+            let mut decoder = flate2::read::ZlibDecoder::new(&data[..]);
+            decoder.read_to_end(&mut image).unwrap();
+            images.push(image);
+        }
+    }
+    images
+}
+
 fn assert_redacted(work: &Work, case: &str) {
     for rule in [
         &["--profile", "pii"][..],
@@ -317,13 +345,42 @@ fn a_redaction_reads_each_part_of_an_image() {
     let head = |inner: &[u8]| [boxed(b"jP  ", b"\r\n\x87\n"), boxed(b"jp2h", inner)].concat();
     let to_the_end = [&b"\0\0\0\0jp2c"[..], code, &boxed(b"xml ", text)].concat();
     let restart = jpeg(&[(0xDD, [b"\0\0", text].concat())]);
+    let table = |head: &[u8], len: usize| {
+        let mut body = [head, text].concat();
+        body.resize(len, b'X');
+        body
+    };
+    let huffman = [&[0x20][..], &[0; 15], &[20]].concat();
+    let binary = b"\x01alice<!--x-->@secret.example";
+    let no_length = [&b"\0\0\0\0ihdr"[..], &[1; 14]].concat();
     let flate = format!("{IMAGE} /Filter [/ASCIIHexDecode /DCTDecode]");
+    let below_flate = format!("{IMAGE} /Filter [/FlateDecode /DCTDecode]");
     let (dct, jpx) = ("/Filter /DCTDecode", "/Filter /JPXDecode");
     let (dct, jpx) = (format!("{IMAGE} {dct}"), format!("{IMAGE} {jpx}"));
     for (case, entries, data) in [
         ("a restart interval", &dct, restart.clone()),
         ("a filter before the codec", &flate, hexadecimal(&restart)),
         ("a clean image", &flate, hexadecimal(&jpeg(&[]))),
+        (
+            "a quantization table",
+            &below_flate,
+            zlib(&jpeg(&[(0xDB, table(b"a", 129))])),
+        ),
+        (
+            "a Huffman table",
+            &below_flate,
+            zlib(&jpeg(&[(0xC4, table(&huffman, 37))])),
+        ),
+        (
+            "an arithmetic table",
+            &below_flate,
+            zlib(&jpeg(&[(0xCC, text.to_vec())])),
+        ),
+        (
+            "a box after a header box with no length",
+            &jpx,
+            [head(&no_length), boxed(b"xml ", text), boxed(b"jp2c", code)].concat(),
+        ),
         ("after a codestream", &jpx, [code, text].concat()),
         (
             "after a codestream in a box",
@@ -350,17 +407,64 @@ fn a_redaction_reads_each_part_of_an_image() {
     }
 
     let profile = [&b"\x02\0\0desc\0"[..], text, b"\0"].concat();
-    let data = [head(&boxed(b"colr", &profile)), boxed(b"jp2c", code)].concat();
+    let split = [&b"\x02\0\0desc"[..], binary, b"\0"].concat();
+    let short_header = [
+        &b"\xFF\x4F\xFF\x90\0\x02\xFF\x93xxxx"[..],
+        text,
+        b"\xFF\xD9",
+    ]
+    .concat();
+    for data in [
+        [head(&boxed(b"colr", &profile)), boxed(b"jp2c", code)].concat(),
+        [head(&boxed(b"colr", &split)), boxed(b"jp2c", code)].concat(),
+        [head(&boxed(b"res ", binary)), boxed(b"jp2c", code)].concat(),
+        short_header,
+    ] {
+        let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+        with_streams(&from, &to, &[(&jpx, data)], "/Own @0");
+        let command = ["redact", "in.pdf", "--profile", "pii", "-o", "out.pdf"];
+        let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!work.0.join("out.pdf").exists());
+    }
+}
+
+#[test]
+fn a_redaction_reads_each_table_of_an_inline_image() {
+    let work = Work::new("inline-tables");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let mut table = [b"a", ADDRESS.as_bytes()].concat();
+    table.resize(129, b'X');
+    let data = hexadecimal(&zlib(&jpeg(&[(0xDB, table)])));
+    let start = b"/Artifact BMC q 9 0 0 9 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /F [/AHx /Fl /DCT] ID ";
+    let content = [&start[..], &data, b"\nEI Q EMC"].concat();
     let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
-    with_streams(&from, &to, &[(&jpx, data)], "/Own @0");
-    let command = ["redact", "in.pdf", "--profile", "pii", "-o", "out.pdf"];
-    let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
-        .current_dir(&work.0)
-        .args(command)
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(!work.0.join("out.pdf").exists());
+    with_streams(&from, &to, &[("", content)], "/Contents @0");
+    let is_leak = |image: &Vec<u8>| String::from_utf8_lossy(image).contains("alice");
+    assert!(inline_images(&to).iter().any(is_leak));
+    let commands: [&[&str]; 3] = [
+        &["redact", "in.pdf", "--profile", "pii"],
+        &[
+            "redact",
+            "in.pdf",
+            "--profile",
+            "pii",
+            "--scrub-metadata",
+            "--verify",
+        ],
+        &["pdf", "redact", "in.pdf", "--term", ADDRESS],
+    ];
+    for command in commands {
+        work.ok(".", &[command, &["-o", "out.pdf"]].concat());
+        let out = work.0.join("out.pdf");
+        assert!(!inline_images(&out).iter().any(is_leak), "{command:?}");
+        std::fs::remove_file(out).unwrap();
+    }
 }
 
 #[test]
@@ -374,6 +478,7 @@ fn a_redaction_finds_an_address_that_a_markup_divides_or_follows() {
         "<p><SPAN>alice</SPAN><B>@secret.example</B></p>",
         "<p><mark>alice</mark><code>@secret</code><del>.example</del></p>",
         "<p>alice<i/>@secret.example</p>",
+        "<p>alice<br/>@secret.example</p>",
         "<p>caf\u{E9}<b>alice@secret.example</b></p>",
     ] {
         let streams = [("", text.as_bytes().to_vec())];

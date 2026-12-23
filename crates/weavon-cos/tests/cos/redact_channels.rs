@@ -9,11 +9,11 @@ use weavon_cos::{
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::redact::{redacted, report, text_target};
 
-const TERM: &str = "PAT_SECRET_101";
+pub const TERM: &str = "PAT_SECRET_101";
 const PAGE_TREE: &str = "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>";
 
 /// The last object that this function writes is 5.
-fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
+pub fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
     let mut pdf = Pdf::new();
     pdf.object(1, &format!("<</Type /Catalog /Pages 2 0 R {catalog}>>"))
         .object(2, PAGE_TREE)
@@ -32,7 +32,7 @@ fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
     pdf
 }
 
-fn finish(mut pdf: Pdf) -> Vec<u8> {
+pub fn finish(mut pdf: Pdf) -> Vec<u8> {
     pdf.xref_table("/Root 1 0 R");
     pdf.bytes
 }
@@ -43,14 +43,14 @@ fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     finish(pdf)
 }
 
-fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
+pub fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let targets: Vec<_> = terms.iter().map(|term| text_target(term)).collect();
     remaining_text(&doc, &targets).unwrap()
 }
 
-fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
+pub fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
     let mut data = b"\xFF\xD8\xFF\xE0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xFF".to_vec();
     data.push(marker);
     data.extend((body.len() as u16 + 2).to_be_bytes());
@@ -60,10 +60,10 @@ fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
     data
 }
 
-const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
+pub const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
     /ColorSpace /DeviceGray /BitsPerComponent 8";
 
-fn with_image(data: &[u8]) -> Vec<u8> {
+pub fn with_image(data: &[u8]) -> Vec<u8> {
     let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
     pdf.stream(9, &format!("{IMAGE} /Filter /DCTDecode"), data);
     finish(pdf)
@@ -254,14 +254,14 @@ fn a_redaction_leaves_no_term_in_a_hidden_place() {
     }
 }
 
-fn without_image_metadata(bytes: &[u8]) -> (Vec<u8>, u64) {
+pub fn without_image_metadata(bytes: &[u8]) -> (Vec<u8>, u64) {
     let mut options = RedactOptions::default();
     options.image_metadata = true;
     let (out, stats) = redacted(bytes, &[], &options);
     (out, stats.unchecked)
 }
 
-fn jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
+pub fn jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let found = audit_text(&doc).unwrap().jpegs;
@@ -319,11 +319,11 @@ fn an_image_loses_its_metadata_and_keeps_its_scan() {
     assert_eq!(unchecked, 1);
 }
 
-fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+pub fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
 }
 
-fn with_jpeg_2000(data: &[u8]) -> Vec<u8> {
+pub fn with_jpeg_2000(data: &[u8]) -> Vec<u8> {
     let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
     pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), data);
     finish(pdf)
@@ -376,7 +376,7 @@ fn a_jpeg_2000_image_hides_no_term() {
     }
 }
 
-fn codestream(tile_len: u32) -> Vec<u8> {
+pub fn codestream(tile_len: u32) -> Vec<u8> {
     let head = b"\xFF\x4F\xFF\x51\x00\x04ab\xFF\x90\x00\x0A\0\0";
     let data = b"\0\x01\xFF\x93\xFF\x91\x00\x04\xFF\xD9\xFF\x92data";
     [&head[..], &tile_len.to_be_bytes(), data].concat()
@@ -554,6 +554,11 @@ fn a_style_tag_hides_no_term_of_a_rich_text() {
         "PAT_SECRET<X:Del id='1'>_101",
         "PAT_SECRET<b title=\">_101",
         "PAT_SECRET<SPAN title=\"&#62;\">&#95;1</SPAN>01",
+        "PAT_SECRET<br/>_101",
+        "PAT_<BR clear='all'>SECRET<br />_101",
+        "PAT_SECRET<wbr/>_1<img src='a>b'/>01",
+        "PAT_<time>SECRET</time><data value='1'>_101</data>",
+        "<ruby>PAT_<rb>SECRET</rb><rp></rp><rt>_101</rt></ruby>",
     ];
     for split in splits {
         let text = format!("<p>{split}</p>");
