@@ -638,7 +638,12 @@ pub struct FirstCharIndex {
     pub kw_groups: Box<[KeywordGroup]>,
     /// For rule index `i < 64`, the index in `kw_groups` or `u8::MAX`.
     pub kw_group_of: [u8; 64],
+    /// The index of the rules after the first [`INDEXED_RULES`].
+    pub rest: Option<Box<FirstCharIndex>>,
 }
+
+/// The most rules of one [`FirstCharIndex`].
+pub const INDEXED_RULES: usize = 64;
 
 impl Clone for RuleIndex {
     fn clone(&self) -> Self {
