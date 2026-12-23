@@ -137,6 +137,8 @@ class WallclockScanTests(unittest.TestCase):
         )
         self.assertEqual(findings(source.replace("ASSERT", "    assert!(kept < 10);")), [])
         self.assertEqual(findings(source.replace("ASSERT", "    assert!(elapsed < Duration::from_secs(1));")), ["a"])
+        two_type_arguments = source.replace("Result<Doc>", "Result<Doc, Error>")
+        self.assertEqual(findings(two_type_arguments.replace("ASSERT", "    assert!(elapsed < Duration::from_secs(1));")), ["a"])
 
     def test_time_as_a_call_argument_is_not_a_measured_time(self) -> None:
         self.assertEqual(findings(
