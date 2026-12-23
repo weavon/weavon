@@ -6,8 +6,8 @@ mod equation;
 mod record;
 mod styles;
 
+use weavon_plugin_kit::deflate;
 use weavon_plugin_kit::doc::DocumentWriter;
-use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::RATIO_MIN_BYTES;
 use weavon_plugin_sdk::{Failure, Output};
@@ -23,10 +23,6 @@ pub(crate) const HEADER: &str = "FileHeader";
 const SUMMARY: &str = "\u{5}HwpSummaryInformation";
 const SIGNATURE: &[u8] = b"HWP Document File";
 const MAJOR_VERSION: u32 = 5;
-/// The measured fuel to decompress text, for each byte before and after the
-/// decompression.
-const UNITS_PER_COMPRESSED_BYTE: u64 = 126;
-const UNITS_PER_BYTE: u64 = 2;
 
 struct Header {
     is_compressed: bool,
@@ -123,35 +119,13 @@ impl Sizes {
 
 /// Decompresses a stream with no zlib header. Bytes after the end of the
 /// compressed data have no meaning.
-fn inflate(mut bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
-    const GROWTH: usize = 64 << 10;
+fn inflate(bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
     sizes.compressed += bytes.len() as u64;
     let total = (sizes.compressed * MAX_RATIO).clamp(RATIO_MIN_BYTES, MAX_TOTAL_BYTES);
     let left = total.saturating_sub(sizes.decompressed);
     let cap = MAX_STREAM_BYTES.min(left) as usize;
-    let work = &sizes.work;
-    work.spend(1, UNITS_PER_BLOCK)?;
-    let mut inflater = Inflater::raw(work);
     let mut out = Vec::new();
-    let mut len = 0;
-    loop {
-        if len == out.len() {
-            let growth = GROWTH.min(cap + 1 - len);
-            out.try_reserve(growth).map_err(|_| Failure::Limit)?;
-            out.resize(len + growth, 0);
-        }
-        let step = inflater.step(bytes, out.get_mut(len..).unwrap_or_default())?;
-        work.spend(step.taken, UNITS_PER_COMPRESSED_BYTE)?;
-        work.spend(step.written, UNITS_PER_BYTE)?;
-        bytes = bytes.get(step.taken..).unwrap_or_default();
-        len += step.written;
-        if len > cap {
-            return Err(Failure::Limit);
-        }
-        if step.is_end {
-            out.truncate(len);
-            sizes.decompressed += len as u64;
-            return Ok(out);
-        }
-    }
+    deflate::decompress(bytes, &mut out, cap, Failure::Limit, &sizes.work)?;
+    sizes.decompressed += out.len() as u64;
+    Ok(out)
 }
