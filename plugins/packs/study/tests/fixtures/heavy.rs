@@ -64,6 +64,7 @@ pub(super) fn cases() -> Vec<Case> {
         old_package(&old_collection(notes, one_card()))
     };
     let bold = "<b>a</b> ".repeat(2_000);
+    let ends = |count: usize| "<b>".repeat(30) + &"</i>".repeat(count);
     vec![
         (
             "settings with deep objects",
@@ -106,6 +107,16 @@ pub(super) fn cases() -> Vec<Case> {
         (
             "15 notes with many short tags",
             tags(&"/ ".repeat(15_000), 15),
+            LIMIT,
+        ),
+        (
+            "a note with 30 open elements and end tags",
+            of_fields(&[ends(2_000)]),
+            SUCCESS,
+        ),
+        (
+            "a note with 30 open elements and too many end tags",
+            of_fields(&[ends(8_500)]),
             LIMIT,
         ),
         (

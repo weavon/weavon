@@ -30,7 +30,21 @@ pub(super) fn cases() -> Vec<Case> {
         let address = "a".repeat(4_000);
         with_instructions("|", &format!("[a]: {address}\n\n{}", "[a] ".repeat(count)))
     };
+    let short_words = |questions: usize| {
+        let question = format!("  - question: a {}\n", "*a* ".repeat(45));
+        format!("choices: 4\nquestions:\n{}", question.repeat(questions)).into_bytes()
+    };
     vec![
+        (
+            "60 questions with 45 short words in italics",
+            short_words(60),
+            SUCCESS,
+        ),
+        (
+            "250 questions with 45 short words in italics",
+            short_words(250),
+            LIMIT,
+        ),
         ("instructions with some marks", marks(1_000), SUCCESS),
         ("instructions with too many marks", marks(33_000), LIMIT),
         (

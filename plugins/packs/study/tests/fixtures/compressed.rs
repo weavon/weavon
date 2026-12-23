@@ -85,6 +85,11 @@ fn frame_cases() -> Vec<Case> {
             and_literals(most + 1),
             MALFORMED,
         ),
+        (
+            "a block with a byte after its last literals",
+            then_block([&LITERAL[..], &[0, 0]].concat()),
+            MALFORMED,
+        ),
         ("a block with correct modes", with_modes(0x54), SUCCESS),
         ("a block with a reserved mode", with_modes(0x55), MALFORMED),
         (
