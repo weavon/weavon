@@ -23,6 +23,7 @@ const STEPS_OF_DECLARATION: usize = 64;
 const STEPS_OF_SELECTOR: usize = 256;
 const STEPS_OF_BYTE_OF_SELECTOR: usize = 16;
 const STEPS_OF_TEST: usize = 2;
+const STEPS_OF_MATCH: usize = 16;
 
 const MAX_LENGTH_OF_QUERIES: usize = 4096;
 
@@ -640,6 +641,7 @@ impl Sheet {
                 && selector.matches(path, work)?
                 && let Some(declared) = self.declared.get(selector.declared)
             {
+                work.take(STEPS_OF_MATCH)?;
                 matched.add(
                     *declared,
                     selector.place,
