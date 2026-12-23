@@ -3,10 +3,11 @@ use provenance::c2pa::cbor::Value;
 use super::CERTIFICATE;
 use super::credential::sized;
 use super::der::{
-    GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_with, certificate_with_fields,
-    element, extensions, ocsp_response, ocsp_response_with, ocsp_response_with_data,
-    ocsp_response_with_fields, revocation_list, rsassa_pss, sequence, stamp, stamp_from,
-    stamp_info, stamp_response, stamp_with,
+    CertificateParts, GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_from,
+    certificate_with, certificate_with_fields, common_name, element, extensions, ocsp_response,
+    ocsp_response_at, ocsp_response_with, ocsp_response_with_data, ocsp_response_with_fields,
+    ocsp_response_with_no_answer, revocation_list, rsassa_pss, sequence, stamp, stamp_from,
+    stamp_info, stamp_response, stamp_response_with, stamp_with,
 };
 use super::tampered::{FORGED, signed_with, signed_with_parts};
 
@@ -125,6 +126,10 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
     let stamp2 = |stamp| Value::map([("sigTst2", stamps([stamp]))]);
     let info = |more: &[u8]| stamp2(stamp_with(&stamp_info(TIME, more), b""));
     let from = |parts: StampParts| stamp2(stamp_from(&stamp_info(TIME, b""), &parts));
+    let status = |text: &[u8]| {
+        let stamp = stamp_response_with(text, TIME);
+        Value::map([("sigTst", stamps([stamp]))])
+    };
     let nested = (0..200).fold(vec![5, 0], |inner, _| sequence(&[&inner]));
     let attribute = |value: &[u8]| {
         let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, value)]);
@@ -203,6 +208,59 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "a time stamp with a zero at the end of its fraction",
+            stamp2(stamp(b"20270101083000.50Z")),
+        ),
+        (
+            "a time stamp with a fraction of only zeros",
+            stamp2(stamp(b"20270101083000.000000000Z")),
+        ),
+        (
+            "a certificate check with a zero at the end of its fraction",
+            answer(ocsp_response_at(b"20270101083000.50Z")),
+        ),
+        (
+            "a certificate check with a fraction of one zero",
+            answer(ocsp_response_at(b"20270101083000.0Z")),
+        ),
+        (
+            "a certificate check with an empty list of certificates",
+            answer(ocsp_response_with_no_answer()),
+        ),
+        (
+            "a time stamp with an empty text of its authority",
+            status(&sequence(&[])),
+        ),
+        (
+            "a time stamp with a text of its authority that is too long",
+            status(&sequence(&[&element(0x0C, &long)])),
+        ),
+        (
+            "a time stamp with a line end in the text of its authority",
+            status(&sequence(&[&element(0x0C, b"Operation\nOkay")])),
+        ),
+        (
+            "a time stamp with a signature that is too long",
+            from(StampParts {
+                signature: &[7; 500_000],
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with an attribute that is too long",
+            from(StampParts {
+                attributes: &attribute(&element(4, &[7; 100_000])),
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with too many attributes",
+            from(StampParts {
+                attributes: &attribute(&element(4, &[7; 1_000]).repeat(100)),
+                ..StampParts::default()
+            }),
+        ),
+        (
             "a time stamp with two parameters of the algorithm of its signature",
             from(StampParts {
                 signature_parameters: &[5, 0, 0x30, 0],
@@ -232,7 +290,7 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         signature_parameters: &rsassa_pss(),
         revocations: &element(0xA1, &revocation_list(&extensions)),
         attributes: &element(0xA1, &attribute),
-        more: b"",
+        ..StampParts::default()
     };
     let next_time = element(0xA0, &element(GENERALIZED_TIME, LATER_TIME));
     let more = [next_time, element(0xA1, &extensions)].concat();
@@ -241,6 +299,16 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         (
             "a time stamp with each part",
             Value::map([("sigTst2", stamps([stamp_from(&info, &parts)]))]),
+        ),
+        (
+            "a time stamp with a text of its authority",
+            Value::map([(
+                "sigTst",
+                stamps([stamp_response_with(
+                    &sequence(&[&element(0x0C, b"Operation Okay")]),
+                    b"20270101083000.05Z",
+                )]),
+            )]),
         ),
         (
             "a certificate check with each part",
@@ -253,6 +321,21 @@ pub(crate) fn full_certificate() -> Vec<u8> {
     let extensions = element(0xA3, &extensions(b"\x03\x02\x07\x80"));
     let last = [&[0x81, 2, 0, 7][..], &[0x82, 2, 0, 7], &extensions];
     unsigned_certificate(Value::Bytes(certificate_with_fields(&last.concat())))
+}
+
+/// A certificate with a name of each type of text.
+pub(crate) fn certificate_with_names() -> Vec<u8> {
+    let names = [
+        common_name(0x13, b"A-Z (a/z), 'it': 0.9+1=? "),
+        common_name(0x12, b"12 345"),
+        common_name(0x1A, b"Name* & ~"),
+        common_name(0x16, b"name@example.com"),
+        common_name(0x0C, "Été".as_bytes()),
+    ];
+    unsigned_certificate(Value::Bytes(certificate_from(&CertificateParts {
+        name: &names.concat(),
+        ..CertificateParts::default()
+    })))
 }
 
 /// A signed image with `certificate` only in the header that the signature does
@@ -268,7 +351,49 @@ pub(crate) fn unsigned_certificate(certificate: Value) -> Vec<u8> {
 pub(crate) fn wrong_unsigned_certificates() -> Vec<(&'static str, Vec<u8>)> {
     let long = FORGED.repeat(1_400).into_bytes();
     let with = |last: &[u8]| Value::Bytes(certificate_with_fields(last));
+    let named = |tag: u8, text: &[u8]| {
+        Value::Bytes(certificate_from(&CertificateParts {
+            name: &common_name(tag, text),
+            ..CertificateParts::default()
+        }))
+    };
+    let of_long_values = element(0x30, &element(4, &[7; 4_000]).repeat(25));
     let cases = [
+        (
+            "a certificate with control characters in a printable name",
+            named(0x13, b"Evil\x00\x01\x07\x7FName"),
+        ),
+        (
+            "a certificate with a character that a printable name cannot have",
+            named(0x13, b"Name*"),
+        ),
+        (
+            "a certificate with a letter in a numeric name",
+            named(0x12, b"12a"),
+        ),
+        (
+            "a certificate with a control character in a visible name",
+            named(0x1A, b"Name\x7F"),
+        ),
+        (
+            "a certificate with a name that is too long",
+            named(0x0C, &[b'a'; 100_000]),
+        ),
+        (
+            "a certificate with a signature that is too long",
+            Value::Bytes(certificate_from(&CertificateParts {
+                signature: &[0; 500_000],
+                ..CertificateParts::default()
+            })),
+        ),
+        (
+            "a certificate with an extension that is too long",
+            with(&element(0xA3, &extensions(&element(4, &[7; 100_000])))),
+        ),
+        (
+            "a certificate with an extension of many values",
+            with(&element(0xA3, &extensions(&of_long_values))),
+        ),
         (
             "a certificate with a text in the place of the number of its issuer",
             with(&element(0x81, &long)),

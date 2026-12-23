@@ -3,7 +3,8 @@ use weavon_plugin_sdk::Failure;
 use super::fixtures::credential::{Draft, change_box, sized, store};
 use super::fixtures::der::{ocsp_response, stamp, stamp_response};
 use super::fixtures::signed::{
-    TIME, full_certificate, full_structures, revocation, salt, stamps, two_times,
+    TIME, certificate_with_names, full_certificate, full_structures, revocation, salt, stamps,
+    two_times,
 };
 use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
@@ -403,7 +404,9 @@ fn unsigned_values_with_each_optional_part_are_not_an_error() {
         let outline = convert(&signed_with(1, header));
         assert_eq!(findings(&outline), signature_only(), "{name}");
     }
-    assert_eq!(findings(&convert(&full_certificate())), signature_only());
+    for file in [full_certificate(), certificate_with_names()] {
+        assert_eq!(findings(&convert(&file)), signature_only());
+    }
 }
 
 #[test]

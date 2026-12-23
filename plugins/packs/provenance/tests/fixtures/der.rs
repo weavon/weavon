@@ -11,7 +11,8 @@ pub(crate) fn element(tag: u8, content: &[u8]) -> Vec<u8> {
     let head = match len {
         0..=0x7F => vec![tag, len as u8],
         0x80..=0xFF => vec![tag, 0x81, len as u8],
-        _ => vec![tag, 0x82, (len >> 8) as u8, len as u8],
+        0x100..=0xFFFF => vec![tag, 0x82, (len >> 8) as u8, len as u8],
+        _ => vec![tag, 0x83, (len >> 16) as u8, (len >> 8) as u8, len as u8],
     };
     [&head, content].concat()
 }
@@ -59,33 +60,75 @@ fn signature() -> Vec<u8> {
     element(3, &[0, 7, 7])
 }
 
-/// A certificate (RFC 5280) with no names. `last_fields` are
-/// the fields at the end of its body.
-fn certificate_from(tag: u8, dates: [&[u8]; 2], last_fields: &[u8], more: &[u8]) -> Vec<u8> {
-    let [first, last] = dates.map(|date| element(tag, date));
-    let names = sequence(&[]);
+/// The parts of a certificate (RFC 5280) that change in a test.
+pub(crate) struct CertificateParts<'b> {
+    pub(crate) date_tag: u8,
+    pub(crate) dates: [&'b [u8]; 2],
+    /// The parts of the names of the issuer and of the subject.
+    pub(crate) name: &'b [u8],
+    /// The fields at the end of the body.
+    pub(crate) last_fields: &'b [u8],
+    /// The bits of the signature.
+    pub(crate) signature: &'b [u8],
+    pub(crate) more: &'b [u8],
+}
+
+impl Default for CertificateParts<'_> {
+    fn default() -> Self {
+        CertificateParts {
+            date_tag: UTC_TIME,
+            dates: [b"260101000000Z", b"460101000000Z"],
+            name: b"",
+            last_fields: b"",
+            signature: &[0, 7, 7],
+            more: b"",
+        }
+    }
+}
+
+pub(crate) fn certificate_from(parts: &CertificateParts) -> Vec<u8> {
+    let [first, last] = parts.dates.map(|date| element(parts.date_tag, date));
+    let name = sequence(&[parts.name]);
     let body = sequence(&[
         &integer(1),
         &algorithm(),
-        &names,
+        &name,
         &sequence(&[&first, &last]),
-        &names,
+        &name,
         &sequence(&[&algorithm(), &signature()]),
-        last_fields,
+        parts.last_fields,
     ]);
-    sequence(&[&body, &algorithm(), &signature(), more])
+    let signature = element(3, parts.signature);
+    sequence(&[&body, &algorithm(), &signature, parts.more])
 }
 
-pub(crate) fn certificate_with(tag: u8, dates: [&[u8]; 2], more: &[u8]) -> Vec<u8> {
-    certificate_from(tag, dates, b"", more)
+pub(crate) fn certificate_with(date_tag: u8, dates: [&[u8]; 2], more: &[u8]) -> Vec<u8> {
+    certificate_from(&CertificateParts {
+        date_tag,
+        dates,
+        more,
+        ..CertificateParts::default()
+    })
 }
 
-pub(crate) fn certificate_with_fields(last: &[u8]) -> Vec<u8> {
-    certificate_from(UTC_TIME, [b"260101000000Z", b"460101000000Z"], last, b"")
+pub(crate) fn certificate_with_fields(last_fields: &[u8]) -> Vec<u8> {
+    certificate_from(&CertificateParts {
+        last_fields,
+        ..CertificateParts::default()
+    })
 }
 
 pub(crate) fn certificate() -> Vec<u8> {
-    certificate_with(UTC_TIME, [b"260101000000Z", b"460101000000Z"], b"")
+    certificate_from(&CertificateParts::default())
+}
+
+/// The part of a name (RFC 5280, section 4.1.2.4) with the common name `text`,
+/// which has the type `tag`.
+pub(crate) fn common_name(tag: u8, text: &[u8]) -> Vec<u8> {
+    element(
+        0x31,
+        &sequence(&[b"\x06\x03\x55\x04\x03", &element(tag, text)]),
+    )
 }
 
 /// The content of a time stamp (RFC 3161, section 2.4.2).
@@ -108,6 +151,8 @@ pub(crate) struct StampParts<'b> {
     pub(crate) signature_parameters: &'b [u8],
     pub(crate) revocations: &'b [u8],
     pub(crate) attributes: &'b [u8],
+    /// The signature, or no byte for a short signature.
+    pub(crate) signature: &'b [u8],
     pub(crate) more: &'b [u8],
 }
 
@@ -115,12 +160,16 @@ pub(crate) struct StampParts<'b> {
 pub(crate) fn stamp_from(info: &[u8], parts: &StampParts) -> Vec<u8> {
     let explicit = |content: &[u8]| element(0xA0, content);
     let content = sequence(&[&object_id(TST_INFO), &explicit(&element(4, info))]);
+    let signature = match parts.signature {
+        [] => &[7; 8],
+        signature => signature,
+    };
     let signer = sequence(&[
         &integer(1),
         &sequence(&[&sequence(&[]), &integer(1)]),
         &algorithm(),
         &algorithm_with(parts.signature_parameters),
-        &element(4, &[7; 8]),
+        &element(4, signature),
         parts.attributes,
     ]);
     let signed = sequence(&[
@@ -147,19 +196,27 @@ pub(crate) fn stamp(time: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn stamp_response(time: &[u8]) -> Vec<u8> {
-    sequence(&[&sequence(&[&integer(0)]), &stamp(time)])
+    stamp_response_with(b"", time)
+}
+
+/// The answer of a time stamp authority. `status` is after the number of its
+/// status.
+pub(crate) fn stamp_response_with(status: &[u8], time: &[u8]) -> Vec<u8> {
+    sequence(&[&sequence(&[&integer(0), status]), &stamp(time)])
 }
 
 /// The data of the answer of a certificate check (RFC 6960, section 4.2.1) for
 /// one certificate. `more` is after its status and its time.
-fn answer_data(more: &[u8]) -> Vec<u8> {
-    let time = element(GENERALIZED_TIME, b"20270101083000Z");
+fn answer_data(time: &[u8], more: &[u8]) -> Vec<u8> {
+    let time = element(GENERALIZED_TIME, time);
     let hash = element(4, &[7; 32]);
     let certificate = sequence(&[&algorithm(), &hash, &hash, &integer(1)]);
     let one = sequence(&[&certificate, b"\x80\0", &time, more]);
     let name = element(0xA1, &sequence(&[]));
     sequence(&[&name, &time, &sequence(&[&one])])
 }
+
+const ANSWER_TIME: &[u8] = b"20270101083000Z";
 
 fn answer(data: &[u8], more: &[u8]) -> Vec<u8> {
     let basic = sequence(&[data, &algorithm(), &signature()]);
@@ -169,7 +226,7 @@ fn answer(data: &[u8], more: &[u8]) -> Vec<u8> {
 
 /// The answer of a certificate check (RFC 6960).
 pub(crate) fn ocsp_response_with(more: &[u8]) -> Vec<u8> {
-    answer(&answer_data(b""), more)
+    answer(&answer_data(ANSWER_TIME, b""), more)
 }
 
 pub(crate) fn ocsp_response() -> Vec<u8> {
@@ -181,7 +238,18 @@ pub(crate) fn ocsp_response_with_data(data: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn ocsp_response_with_fields(more: &[u8]) -> Vec<u8> {
-    answer(&answer_data(more), b"")
+    answer(&answer_data(ANSWER_TIME, more), b"")
+}
+
+pub(crate) fn ocsp_response_at(time: &[u8]) -> Vec<u8> {
+    answer(&answer_data(time, b""), b"")
+}
+
+/// A certificate check with an empty list of certificates.
+pub(crate) fn ocsp_response_with_no_answer() -> Vec<u8> {
+    let name = element(0xA1, &sequence(&[]));
+    let time = element(GENERALIZED_TIME, ANSWER_TIME);
+    ocsp_response_with_data(&[name, time, sequence(&[])].concat())
 }
 
 /// A certificate revocation list (RFC 5280, section 5) with one certificate.
