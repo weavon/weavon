@@ -1217,7 +1217,23 @@ mod tests {
         "OPEN OPTIONS AFTER A MACRO",
         "GROUPS WITHOUT THEIR DELIMITER",
         "ABSENT DELIMITERS AFTER A CONDITIONAL",
+        "\\foo[a \\iffalse ]\\fi b ",
+        "FLAGS IN OPEN OPTIONS",
+        "NEW FLAGS",
+        "NEW FLAGS OF A MACRO",
     ];
+
+    fn new_flags(n: usize) -> String {
+        (0..n)
+            .map(|i| {
+                let name: String = format!("{i:04}")
+                    .bytes()
+                    .map(|digit| char::from(digit - b'0' + b'a'))
+                    .collect();
+                format!("\\newif\\if{name}\\if{name} a\\else b\\fi ")
+            })
+            .collect()
+    }
 
     fn wrap_unit(unit: &str, n: usize) -> String {
         match unit {
@@ -1252,6 +1268,12 @@ mod tests {
             "ABSENT DELIMITERS AFTER A CONDITIONAL" => {
                 format!("\\def\\x#1.{{#1}}\\iftrue a\\fi {}", "\\x r ".repeat(n))
             }
+            "FLAGS IN OPEN OPTIONS" => {
+                let toggles = "\\qtrue\\foo[a \\ifq b\\fi \\qfalse ".repeat(n);
+                format!("\\newif\\ifq {toggles}")
+            }
+            "NEW FLAGS" => new_flags(n),
+            "NEW FLAGS OF A MACRO" => format!("\\def\\m{{{}}}\\m", new_flags(n)),
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
             }
@@ -1408,6 +1430,12 @@ mod tests {
             "$$",
             "\\else ",
             "\\iftrue t[",
+            "\\newif\\ifq ",
+            "\\ifq ",
+            "{\\qtrue ",
+            "\\global\\qtrue ",
+            "\\foo[a \\ifq ]\\fi ",
+            "\\ifpdf ",
             "\\newcommand{\\m}[1]{$#1}",
             "\\m",
         ];

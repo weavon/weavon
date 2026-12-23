@@ -866,4 +866,230 @@ mod tests {
             "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure}\n\n ^\n",
         );
     }
+
+    #[test]
+    fn an_option_reads_only_the_chosen_branch_of_a_conditional() {
+        assert_ok(
+            "latex",
+            "\\iftrue \\textfrench[a \\else ]\\fi b\n\n\\iftrue \\textfrench[a \\else ]\\fi b\n",
+            "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"[\" ]\n    , Str \"a\"\n    , Space\n    , Str \"b\"\n    ]\n, Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"[\" ]\n    , Str \"a\"\n    , Space\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\hspace[a \\iffalse ]\\fi c\n",
+            "[ Para [ Str \"[a\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a \\iftrue b\\else ]\\fi c]d\n",
+            "[ Para [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\textfrench[a \\iffalse x\\else ]\\fi{d}e\n",
+            "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"d\" ]\n    , Str \"e\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a \\iffalse \\iftrue ]\\else ]\\fi ]\\else b\\fi c] w\n",
+            "[ Para [ Str \"w\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a {\\iffalse ]}\\fi c]} z] w\n",
+            "[ Para [ Str \"w\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq {\\qtrue\\foo[a \\ifq ]\\fi c]}\\foo[a \\ifq ]\\fi c] z\n",
+            "[ Para [ Span ( \"\" , [] , [] ) [ Str \"c]\" ] , Str \"z\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a \\ifx ]\\fi c] w\n",
+            "[ Para [ Str \"c]\" , Space , Str \"w\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\\item[a \\iffalse ]\\fi c]d\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"d\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{figure}[\\iftrue h\\else t\\fi]d\\end{figure}\n",
+            "[ Figure\n    ( \"\" , [] , [ ( \"latex-placement\" , \"h\" ) ] )\n    (Caption Nothing [])\n    [ Para [ Str \"d\" ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{figure}[a \\iffalse ]\\fi c\\end{figure}\n",
+            "[ Div\n    ( \"\" , [ \"figure\" ] , [] )\n    [ Para [ Str \"[a\" , Space , Str \"c\" ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cite[a][d \\iffalse ]\\fi c]{k}e\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = [ Str \"a\" ]\n            , citationSuffix = [ Str \"d\" , Space , Str \"c\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[a][d c]{k}\" ]\n    , Str \"e\"\n    ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\cite[a \\iffalse ]\\fi c\n",
+            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+        );
+        assert_ok(
+            "latex",
+            "\\section[a \\iffalse ]\\fi c]{d}\n",
+            "[ Header 1 ( \"d\" , [] , [] ) [ Str \"d\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\includegraphics[\\iftrue width=1cm\\else height=1cm\\fi]{f}\n",
+            "[ Para\n    [ Image\n        ( \"\" , [] , [ ( \"width\" , \"1cm\" ) ] )\n        [ Str \"image\" ]\n        ( \"f\" , \"\" )\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\includegraphics[width=\\iffalse ]\\fi 1cm]{f}\n",
+            "[ Para\n    [ Image\n        ( \"\" , [] , [ ( \"width\" , \"1cm\" ) ] )\n        [ Str \"image\" ]\n        ( \"f\" , \"\" )\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x#1{\\textfrench[a \\iffalse ]\\fi #1]{d}}\\x{c} z\n",
+            "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"d\" ]\n    , Space\n    , Str \"z\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newcommand\\y[1][a \\iffalse x\\fi b]{(#1)}\\y{} z\n",
+            "[ Para [ Str \"(a\" , Space , Str \"b)\" , Space , Str \"z\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newenvironment{e}[1][a]{(#1)}{)}\\begin{e}[b \\iffalse ]\\fi c]d\\end{e}\n",
+            "[ Para\n    [ Span ( \"\" , [] , [] ) [ Str \"(b\" , Space , Str \"c]d)\" ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\textfrench[{\\iffalse \\iffalse ]\\fi }]{S}\n",
+            "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"S\" ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a \\iftrue ]\\else b\\fi c]d\n",
+            "[ Para [ Str \"c]d\" ] ]\n",
+        );
+        assert_err(
+            "latex",
+            "\\cite[{f] g} \\iftrue t \\else h]\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+        );
+    }
+
+    #[test]
+    fn an_open_option_passes_over_each_later_branch() {
+        for (start, unit) in [
+            ("", "\\iftrue \\foo[a \\else ]\\fi b\n\n"),
+            ("", "\\foo[a \\iffalse ]\\fi b\n\n"),
+            ("\\newif\\ifq", "\\foo[a \\ifq ]\\fi b\n\n"),
+        ] {
+            let input = format!("{start}{}", unit.repeat(400));
+            let paragraph = "Para [ Str \"[a\" , Space , Str \"b\" ]";
+            let expected = format!("[ {}\n]\n", vec![paragraph; 400].join("\n, "));
+            assert_ok("latex", &input, &expected);
+        }
+    }
+
+    #[test]
+    fn only_a_conditional_of_tex_or_a_flag_needs_a_fi() {
+        assert_ok(
+            "latex",
+            "\\iftrue \\ifthenelse{a}{b}{c}d\\else e\\fi f",
+            "[ Para [ Str \"df\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse \\ifpdf d\\else e\\fi f\\fi g",
+            "[ Para [ Str \"efg\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse \\ifx d\\else e\\fi f\\fi g",
+            "[ Para [ Str \"g\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{\\iffalse \\ifpdf d\\else e\\fi f\\fi g}\\x",
+            "[ Para [ Str \"efg\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{\\iftrue}\\x \\ifpdf a\\else b\\fi c",
+            "[ Para [ Str \"ac\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\foo[a \\iffalse \\ifpdf ]\\fi b]c",
+            "[ Para [ Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\foo[a \\else ]\\fi b",
+            "[ Para [ Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse \\newif\\ifq x\\fi y",
+            "[ Para [ Str \"y\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\iffalse \\ifq x\\fi y\\fi z",
+            "[ Para [ Str \"z\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse\\newif\\ifq\\fi\\ifq x\\else y\\fi z",
+            "[ Para [ Str \"xyz\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse x\\fi \\def\\m{\\newif\\ifq\\qtrue}\\m\\ifq x\\else y\\fi z",
+            "[ Para [ Str \"xz\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iftrue\\newif\\ifq\\qtrue\\ifq x\\else y\\fi\\fi z",
+            "[ Para [ Str \"xz\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\footnote{\\iffalse\\ifpdf x\\fi y} z",
+            "[ Para [ Note [ Para [ Str \"y\" ] ] , Space , Str \"z\" ] ]\n",
+        );
+    }
+
+    #[test]
+    fn a_lookahead_reads_the_present_value_of_a_flag() {
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\foo[a \\ifq x\\fi]\\foo[b \\ifq ]\\fi c\\qtrue\\foo[d \\ifq ]\\fi e",
+            "[ Para [ Str \"[b\" , Space , Str \"ce\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\foo[b \\ifq ]\\fi c\\footnote{\\global\\qtrue}\\foo[d \\ifq ]\\fi e",
+            "[ Para [ Str \"[b\" , Space , Str \"c\" , Note [] , Str \"e\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\foo[b \\ifq ]\\fi c\\emph{\\global\\qtrue x}\\foo[d \\ifq ]\\fi e",
+            "[ Para\n    [ Str \"[b\" , Space , Str \"c\" , Emph [ Str \"x\" ] , Str \"e\" ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newif\\ifq\\foo[b \\ifq ]\\fi c{\\qtrue\\foo[d \\ifq ]\\fi e}\\foo[f \\ifq ]\\fi g",
+            "[ Para\n    [ Str \"[b\"\n    , Space\n    , Str \"c\"\n    , Span ( \"\" , [] , [] ) [ Str \"e\" ]\n    , Str \"[f\"\n    , Space\n    , Str \"g\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "{\\newif\\ifq\\iftrue a\\fi}\\iffalse \\ifq x\\fi y\\fi z",
+            "[ Para [ Span ( \"\" , [] , [] ) [ Str \"a\" ] , Str \"yz\" ] ]\n",
+        );
+    }
 }
