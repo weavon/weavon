@@ -64,6 +64,23 @@ fn epub_a11y_accepts_form_controls_with_a_label() {
 }
 
 #[test]
+fn epub_a11y_reads_the_name_of_an_image_button() {
+    let button = "<input type=\"image\" src=\"go.png\" alt=\"Search\"/>";
+    for html in [
+        format!("<p><a href=\"x.xhtml\">{button}</a></p>"),
+        format!("<h2>{button}</h2>"),
+        format!("<h2>{}</h2>", button.replace("image", "IMAGE")),
+    ] {
+        assert_eq!(ids(&html), [""; 0], "{html}");
+    }
+    let text = button.replace("image", "text");
+    let link = format!("<p><a href=\"x.xhtml\">{text}</a></p>");
+    assert_eq!(ids(&link), ["epub-a11y-link-text", FORM_LABEL]);
+    let generic = link.replace(&text, &button.replace("Search", "here"));
+    assert_eq!(ids(&generic), ["epub-a11y-generic-link-text"]);
+}
+
+#[test]
 fn epub_a11y_names_the_form_control_without_a_label() {
     let page = "<p><label for=\"b\">B</label><input id=\"a\"/><input id=\"b\"/>\
                 <label>C <input name=\"c\"/></label><select name=\"d\"/><textarea/></p>";
