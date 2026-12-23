@@ -52,9 +52,6 @@ impl State<'_> {
             if let Some(label) = attributes.label {
                 self.anchor_label(&attributes.attr.id, label.trim(), depth)?;
             }
-            if i >= lines.len() {
-                break;
-            }
             let start = i;
             self.block(
                 lines,
@@ -80,7 +77,10 @@ impl State<'_> {
         attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
-        let text = lines.get(*i).copied().unwrap_or("").trim_end();
+        // Attribute lines at the end of the input have no block.
+        let Some(text) = lines.get(*i).map(|line| line.trim_end()) else {
+            return Ok(());
+        };
         let first = attributes.first.unwrap_or(text);
         let count = output.len();
         self.block_at(lines, i, path, scope, attributes, output)?;

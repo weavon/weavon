@@ -328,16 +328,8 @@ impl State<'_> {
                         continue;
                     }
                     let mut attr = pending(lines, &mut next, mode);
-                    if next < lines.len() {
-                        self.block(
-                            lines,
-                            &mut next,
-                            path,
-                            (depth, Sections::Item(None)),
-                            &mut attr,
-                            &mut body,
-                        )?;
-                    }
+                    let scope = (depth, Sections::Item(None));
+                    self.block(lines, &mut next, path, scope, &mut attr, &mut body)?;
                 } else if !interrupt(line, None, mode)
                     && (matches!(body.last(), Some(Block::DefinitionList(_)))
                         || body.is_empty() && next == *i && fence(line.trim_end()).is_none())
