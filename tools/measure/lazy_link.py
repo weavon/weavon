@@ -25,7 +25,19 @@ RESOLVER_CALLS = {"dlopen", "dlsym", "__error", "write", "abort"}
 OWN_CALL_RULES = {
     "setjmp", "_setjmp", "sigsetjmp", "longjmp", "_longjmp", "siglongjmp", "vfork", "__chkstk_darwin", "_tlv_bootstrap",
 }
-EAGER = HOT | RESOLVER_CALLS | OWN_CALL_RULES
+# A signal handler or a failed check of the stack can call these functions while its thread holds the lock of dyld. A
+# lookup then stops the program.
+SIGNAL_SAFE = {
+    "_exit", "close", "dup", "dup2", "fcntl", "kill", "mprotect", "open", "openat", "pipe", "read", "readlink",
+    "sigaction", "sigaddset", "sigaltstack", "sigemptyset", "signal", "unlink", "waitpid", "writev",
+    "pthread_self", "pthread_get_stackaddr_np", "pthread_get_stacksize_np", "__stack_chk_fail",
+}
+# The Rust standard library calls these functions between `fork` and the start of the new program, where POSIX does not
+# permit `dlopen`.
+FORKED_CHILD = {
+    "fork", "execvp", "_NSGetEnviron", "chdir", "chroot", "setgid", "setgroups", "setpgid", "setsid", "setuid",
+}
+EAGER = HOT | RESOLVER_CALLS | OWN_CALL_RULES | SIGNAL_SAFE | FORKED_CHILD
 
 RTLD_NOLOAD, RTLD_FIRST = 0x10, 0x100
 
@@ -68,6 +80,9 @@ def deferred_functions(symbols: set[str]) -> dict[str, str]:
 
 
 def assembly(functions: dict[str, str]) -> str:
+    for name in functions:
+        if not re.fullmatch(r"[A-Za-z0-9_.$]+", name):
+            raise ValueError(f"the assembly file cannot hold the function name {name!r}")
     names, libraries = sorted(functions), sorted(set(functions.values()))
     strings, offsets = "", {}
     for text in [*names, *libraries]:
@@ -98,11 +113,34 @@ def link(arguments: list[str], functions: dict[str, str]) -> int:
         return subprocess.run(["cc", *arguments, "-Xclang", "-Oz", str(RESOLVER), str(stubs)]).returncode
 
 
+def linker_command(arguments: list[str]) -> list[str]:
+    """The linker command of `cc`, which reads response files and uses the last `-o`."""
+    plan = subprocess.run(["cc", "-###", *arguments], capture_output=True, text=True).stderr
+    commands = [re.findall(r'"((?:[^"\\]|\\.)*)"', line) for line in plan.splitlines() if line.startswith(' "')]
+    link = next((command for command in commands if "-cc1" not in command), [])
+    return [re.sub(r"\\(.)", r"\1", argument) for argument in link]
+
+
+def program_path(arguments: list[str]) -> Path | None:
+    command = linker_command(arguments)
+    if "-o" not in command or {"-dylib", "-bundle"} & {*arguments, *command}:
+        return None
+    program = Path(command[command.index("-o") + 1])
+    return program if re.fullmatch(r"weavon(-[^.]+)?", program.name) else None
+
+
 def main(arguments: list[str]) -> int:
-    program = Path(arguments[arguments.index("-o") + 1]) if "-o" in arguments else Path()
-    if not re.match(r"weavon(-|$)", program.name):
+    program = program_path(arguments)
+    if program is None:
         return subprocess.run(["cc", *arguments]).returncode
-    return link(arguments, {}) or link(arguments, deferred_functions(strong_imports(program)))
+    # The linker writes the file name into the signature, so only the folder is temporary.
+    with tempfile.TemporaryDirectory(prefix=".weavon-lazy-", dir=program.parent) as folder:
+        linked = Path(folder) / program.name
+        output = [*arguments, "-o", str(linked)]
+        code = link(output, {}) or link(output, deferred_functions(strong_imports(linked)))
+        if code == 0:
+            linked.replace(program)
+        return code
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ LOOP_SETUP = (
 # has no "z" level. The default is a limit for speed. Conversions are slower with
 # the lower limit in the build of each crate, so only LTO has this limit.
 LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
-LAZY_IMPORTS = ("-Clinker=tools/measure/lazy_link.py", "--cfg=weavon_lazy_imports")
+LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
