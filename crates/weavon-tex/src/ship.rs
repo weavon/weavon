@@ -225,8 +225,16 @@ impl Engine<'_> {
         let [width, height, depth, right, down] =
             [boxed.width, boxed.height, boxed.depth, h_offset, v_offset]
                 .map(|size| i64::from(size.0));
-        let sizes = [height, depth, height + depth + down, width, width + right];
-        if sizes.iter().any(|size| within(*size, MAX_DIMEN).is_none()) {
+        let sizes = [height, depth, height + depth, width];
+        let edges = [
+            down,
+            down + height,
+            down + height + depth,
+            right,
+            right + width,
+        ];
+        let mut sizes = sizes.iter().chain(&edges);
+        if sizes.any(|size| within(*size, MAX_DIMEN).is_none()) {
             return self.report(Problem::HugePage, "");
         }
         let magnification = self.fixed_mag()? as i32;

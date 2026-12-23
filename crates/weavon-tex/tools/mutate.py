@@ -381,15 +381,15 @@ FAULTS = [
         "T49",
         "an offset hides the width of a page",
         "ship.rs",
-        "height + depth + down, width, width + right]",
-        "height + depth + down, width + right]",
+        "[height, depth, height + depth, width]",
+        "[height, depth, height + depth]",
     ),
     (
         "T50",
         "the sum of the height, the depth and the offset has 32 bits",
         "ship.rs",
-        "height + depth + down, width, width + right]",
-        "i64::from((height + depth + down) as i32), width, width + right]",
+        "down + height + depth, right,",
+        "i64::from((down + height + depth) as i32), right,",
     ),
     (
         "T51",
@@ -433,6 +433,20 @@ FAULTS = [
         "files.rs",
         "if !is_relative_entry_name(name.as_bytes()) {",
         "if false {",
+    ),
+    (
+        "T57",
+        "an offset hides the height of a page",
+        "ship.rs",
+        "[height, depth, height + depth, width]",
+        "[height, depth, width]",
+    ),
+    (
+        "T58",
+        "an offset hides the baseline of a page",
+        "ship.rs",
+        "[down, down + height, down",
+        "[down, down",
     ),
 ]
 

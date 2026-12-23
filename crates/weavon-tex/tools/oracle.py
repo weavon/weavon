@@ -35,8 +35,9 @@ is too large, but it does when `\\relax` follows. The engine always reports it.
 For some calculations with the smallest number, -2147483648, `etex` keeps a
 result of the wrong sign or zero, for example 1073741824 after
 `\\divide\\count1 by 2`. The engine gives the exact result, or it reports a
-problem when the result is out of its range. `etex` ships a page with a size that
-is less than -1073741823sp, and the engine reports a huge page. When a position in
+problem when the result is out of its range. `etex` ships some pages with a size
+or an edge that is not from -1073741823sp to 1073741823sp, and the engine reports
+a huge page. When a position in
 the space of leaders does not fit in 32 bits, `etex` puts copies after the end of
 the space. The engine puts only the copies that fit in the space.
 """
