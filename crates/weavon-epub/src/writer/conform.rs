@@ -22,7 +22,7 @@ use super::page::{Link, Page, attribute, identifier};
 use crate::path;
 
 /// The limits for raw HTML. Web browsers have the same limit for the depth.
-const MAX_DEPTH: usize = 512;
+pub(super) const MAX_DEPTH: usize = 512;
 const MAX_ATTRIBUTES: usize = 256;
 
 #[derive(Default)]
@@ -67,6 +67,7 @@ struct Element<'a> {
     leading_space: &'a str,
     written: bool,
     foreign: bool,
+    stands_for_image: bool,
     number: Option<Numbering<'a>>,
 }
 
@@ -81,7 +82,8 @@ impl Conform {
         (page.math, page.svg, page.script) = (false, false, false);
         let mut tokens = tokenize_borrowed(body);
         lowercase_names(&mut tokens);
-        let equal = missing_images_with_equal_caption(&tokens, |url| !self.has_media(url));
+        let equal =
+            missing_images_with_equal_caption(&tokens, self.modern, |url| !self.has_media(url));
         let mut writer = Writer {
             conform: self,
             page,
@@ -400,6 +402,7 @@ impl<'a> Writer<'a, '_> {
         let mut open = Element {
             source: name,
             attributes: attributes.get(..MAX_ATTRIBUTES).unwrap_or(attributes),
+            stands_for_image: name != "img" && has_equal_caption,
             ..Element::default()
         };
         let empty = empty || is_void(name);
@@ -472,8 +475,6 @@ impl<'a> Writer<'a, '_> {
         rule
     }
 
-    /// `has_equal_caption` is for a missing image and also for its caption,
-    /// which then stands for the image.
     fn html(&mut self, mut open: Element<'a>, empty: bool, has_equal_caption: bool) {
         let modern = self.conform.modern;
         let attributes = open.attributes;
@@ -498,11 +499,6 @@ impl<'a> Writer<'a, '_> {
                 if !modern && find(attributes, "type") == Some("checkbox") {
                     let checked = find(attributes, "checked").is_some();
                     self.text(if checked { "\u{2611} " } else { "\u{2610} " });
-                }
-            },
-            "figcaption" => {
-                if has_equal_caption && find(attributes, "aria-hidden").is_some() {
-                    open.attributes = &[];
                 }
             },
             "audio" => self.conform.content.audio = true,
@@ -648,6 +644,7 @@ impl<'a> Writer<'a, '_> {
                 }
                 false
             },
+            "aria-hidden" => modern && !open.stands_for_image,
             _ => own
                 || has_word(GLOBAL, key)
                 || (modern && (has_word(GLOBAL_EPUB3, key) || is_custom(key))),

@@ -460,7 +460,7 @@ fn a_figure_of_raw_html_loses_no_text_of_a_missing_image() {
         ),
         ("<figure><img src=gone.png alt=A></figure>", "A"),
         ("<figure><img src=gone.png alt=A>", "A"),
-        ("<figure><img src=gone.png alt=A><figcaption>A", "|A"),
+        ("<figure><img src=gone.png alt=A><figcaption>A", "A|A"),
         (
             "<figure><figcaption>A</figcaption> B <img src=gone.png alt=\"A B\"></figure>",
             "|A B A B",
@@ -484,7 +484,7 @@ fn a_figure_of_raw_html_loses_no_text_of_a_missing_image() {
         ),
         (
             "<figure><div><figcaption>A</div> B <img src=gone.png alt=\"A B\"></figure>",
-            "|A B A B",
+            "A B A B",
         ),
         (
             "<section><figure><figcaption>A</figcaption></section><p><img src=gone.png alt=A></p>",
@@ -572,24 +572,34 @@ fn a_caption_that_readers_do_not_show_does_not_replace_a_missing_image() {
 
 #[test]
 fn the_caption_of_a_missing_image_keeps_its_attributes() {
-    let caption = "id=\"fig1\" class=\"figcaption cap\" lang=\"fr\" aria-hidden=\"true\"";
-    for (format, element, tag) in [
-        ("epub3", "figcaption", "figcaption"),
-        ("epub3", "div", "div"),
-        ("epub2", "figcaption", "div"),
-        ("epub2", "div", "div"),
+    let caption = "id=\"fig1\" class=\"figcaption cap\" lang=\"fr\"";
+    for (format, element, start, end) in [
+        (
+            "epub3",
+            "figcaption",
+            "<figcaption ",
+            "</figcaption></figure>",
+        ),
+        ("epub2", "figcaption", "<div ", "</div></div>"),
+        ("epub3", "div", "<div ", "</div></figure>"),
+        ("epub2", "div", "<div ", "</div></div>"),
     ] {
-        for (alt, start, hidden) in [("A", "", ""), ("B", "B", " aria-hidden=\"true\"")] {
+        let hidden = if format == "epub3" {
+            " aria-hidden=\"true\""
+        } else {
+            ""
+        };
+        for (alt, expected) in [
+            ("A", format!(">{start}{caption}>A{end}")),
+            ("B", format!(">B{start}{caption}{hidden}>A{end}")),
+        ] {
             let html = format!(
-                "<div class=\"float\"><img src=gone.png alt={alt}><{element} {caption}>A</{element}></div>"
+                "<figure><img src=gone.png alt={alt}>\
+                 <{element} {caption} aria-hidden=\"true\">A</{element}></figure>"
             );
             let page = Source::new(vec![raw(&html), para("End.")])
                 .write(format)
                 .part("text/ch001.xhtml");
-            let hidden = if format == "epub3" { hidden } else { "" };
-            let expected = format!(
-                "<div class=\"float\">{start}<{tag} id=\"fig1\" class=\"figcaption cap\" lang=\"fr\"{hidden}>A</{tag}></div>"
-            );
             assert!(page.contains(&expected), "{format} {html}: {page}");
         }
     }
