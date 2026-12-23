@@ -16,6 +16,7 @@ use super::elements::{
     GLOBAL, GLOBAL_EPUB3, Rule, TEXT, base_rule, ends_and_limits, has_word, implied_child,
     is_block, is_text_element, is_void, refuses_block, rule, text_look,
 };
+use super::figure::images_with_equal_caption;
 use super::metadata::language_tag;
 use super::page::{Link, Page, attribute, identifier};
 use crate::path;
@@ -80,6 +81,7 @@ impl Conform {
         (page.math, page.svg, page.script) = (false, false, false);
         let mut tokens = tokenize_borrowed(body);
         lowercase_names(&mut tokens);
+        let equal = images_with_equal_caption(&tokens, |url| !self.has_media(url));
         let mut writer = Writer {
             conform: self,
             page,
@@ -87,7 +89,6 @@ impl Conform {
             hidden_from: None,
             styles: String::new(),
             pending_label: String::new(),
-            lost_description: None,
             has_loose_content: false,
             last_level: 0,
         };
@@ -99,7 +100,12 @@ impl Conform {
                         next.bytes == token.bytes
                             && matches!(next.kind, BorrowedTokenKind::Close(_))
                     });
-                    writer.start(name, tokens.attrs(*attributes), empty);
+                    writer.start(
+                        name,
+                        tokens.attrs(*attributes),
+                        empty,
+                        equal.contains(&index),
+                    );
                     previous = empty.then_some(token.bytes);
                 }
                 BorrowedTokenKind::Close(_) if previous == Some(token.bytes) => {}
@@ -131,6 +137,10 @@ impl Conform {
         weavon_data::push2(&mut page.text, head, open);
         page.body = page.text.len();
         weavon_data::push3(&mut page.text, &body, close, tail);
+    }
+
+    fn has_media(&self, url: &str) -> bool {
+        self.media.contains(url.trim_start_matches("../"))
     }
 
     /// Corrects or removes each link to a place that the book does not have.
@@ -219,7 +229,6 @@ struct Writer<'a, 'b> {
     hidden_from: Option<usize>,
     styles: String,
     pending_label: String,
-    lost_description: Option<&'a str>,
     has_loose_content: bool,
     last_level: u8,
 }
@@ -345,11 +354,6 @@ impl<'a> Writer<'a, '_> {
 
     fn close_to(&mut self, length: usize) {
         while self.open.len() > length {
-            if self.open.last().is_some_and(|open| open.source == "figure")
-                && let Some(description) = self.lost_description.take()
-            {
-                self.text(description);
-            }
             self.complete();
             let closed = self.open.pop().unwrap_or_default();
             if closed.source == "li" {
@@ -382,7 +386,13 @@ impl<'a> Writer<'a, '_> {
         self.page.text.push_str(content);
     }
 
-    fn start(&mut self, name: &'a str, attributes: Attributes<'a>, empty: bool) {
+    fn start(
+        &mut self,
+        name: &'a str,
+        attributes: Attributes<'a>,
+        empty: bool,
+        has_equal_caption: bool,
+    ) {
         let is_declaration = !name.starts_with(|c: char| c.is_ascii_alphabetic());
         if is_declaration || self.open.len() >= MAX_DEPTH {
             return;
@@ -438,7 +448,7 @@ impl<'a> Writer<'a, '_> {
                 return;
             }
         }
-        self.html(open, empty);
+        self.html(open, empty, has_equal_caption);
     }
 
     fn rule(&self, name: &str) -> Rule {
@@ -462,18 +472,17 @@ impl<'a> Writer<'a, '_> {
         rule
     }
 
-    fn html(&mut self, mut open: Element<'a>, empty: bool) {
+    /// `has_equal_caption` is for a missing image and for its caption. The
+    /// caption then stands for the image.
+    fn html(&mut self, mut open: Element<'a>, empty: bool, has_equal_caption: bool) {
         let modern = self.conform.modern;
         let attributes = open.attributes;
         let missing = find(attributes, "src").is_none_or(|url| self.resource(url).is_none());
         weavon_ast::match_name! { open.source,
             "img" => {
                 if missing {
-                    let alt = find(attributes, "alt").unwrap_or_default();
-                    if self.open.last().is_some_and(|open| open.source == "figure") {
-                        self.lost_description = Some(alt);
-                    } else {
-                        self.text(alt);
+                    if !has_equal_caption {
+                        self.text(find(attributes, "alt").unwrap_or_default());
                     }
                     return;
                 }
@@ -492,12 +501,8 @@ impl<'a> Writer<'a, '_> {
                 }
             },
             "figcaption" => {
-                if let Some(description) = self.lost_description.take() {
-                    if find(attributes, "aria-hidden").is_some() {
-                        open.attributes = &[];
-                    } else {
-                        self.text(description);
-                    }
+                if has_equal_caption && find(attributes, "aria-hidden").is_some() {
+                    open.attributes = &[];
                 }
             },
             "audio" => self.conform.content.audio = true,
@@ -672,10 +677,10 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn resource(&mut self, url: &str) -> Option<String> {
-        let file = url.trim_start_matches("../");
-        if !self.conform.media.contains(file) {
+        if !self.conform.has_media(url) {
             return None;
         }
+        let file = url.trim_start_matches("../");
         self.page.svg |= file.ends_with(".svg");
         self.conform.content.animation |= file.ends_with(".gif");
         Some(path::relative(&self.page.path, file))
@@ -698,8 +703,7 @@ impl<'a> Writer<'a, '_> {
         let (target, fragment) = url.split_once('#').unwrap_or((url, ""));
         // EPUB permits no link to a media file. The HTML writer puts one in
         // each `video` and `audio` element.
-        let media = target.trim_start_matches("../");
-        if (target.is_empty() && fragment.is_empty()) || self.conform.media.contains(media) {
+        if (target.is_empty() && fragment.is_empty()) || self.conform.has_media(target) {
             return;
         }
         let page = if target.is_empty() {
@@ -804,7 +808,7 @@ fn push_style(style: &mut String, property: &str, value: &str, unit: &str) {
     weavon_data::push3(style, property, value, unit);
 }
 
-fn find<'a>(attributes: Attributes<'a>, key: &str) -> Option<&'a str> {
+pub(super) fn find<'a>(attributes: Attributes<'a>, key: &str) -> Option<&'a str> {
     attributes
         .iter()
         .find(|(name, _)| name == key)
