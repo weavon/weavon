@@ -5,24 +5,28 @@ use weavon_archive::xml::{XmlElement, XmlNode, decode_utf8};
 use weavon_archive::zip::Archive;
 use weavon_core::Context;
 
-use super::style::{Matched, Media, OutOfSteps, Sheet, Steps, Style};
+use super::style::{Matched, Media, Node, Sheet, Style};
+use super::work::{Stop, Work};
 use super::{Report, Rule, has_word, quoted};
 use crate::reader::archive_error;
 use crate::{CrateResult, path};
 
 /// The limit is for one book. The check does not measure the text after it.
 const MAX_STEPS: usize = 100_000_000;
-/// The limit is for the `style` elements of one page, and also for all style
-/// files of the book. The check skips a page that needs more.
+/// The limit is for the `style` elements and attributes of one page, and also
+/// for all style files of the book. The check skips a page that needs more.
 const MAX_CSS: usize = 4 << 20;
+
+const STEPS_OF_ELEMENT: usize = 16;
 
 const LARGE_PIXELS: f64 = 24.0;
 const LARGE_PIXELS_OF_BOLD: f64 = 18.66;
 
-pub(super) struct Contrast {
+pub(super) struct Contrast<'a> {
     files: HashMap<(String, Media), Option<Rc<Sheet>>>,
     size_of_files: usize,
-    steps: Steps,
+    size_of_page: usize,
+    work: Work<'a>,
 }
 
 struct Open<'a> {
@@ -30,44 +34,47 @@ struct Open<'a> {
     style: Style,
 }
 
-impl Default for Contrast {
-    fn default() -> Self {
+impl<'c> Contrast<'c> {
+    pub(super) fn new(context: &'c Context) -> Self {
         Self {
             files: HashMap::new(),
             size_of_files: 0,
-            steps: Steps(MAX_STEPS),
+            size_of_page: 0,
+            work: Work::new(context, MAX_STEPS),
         }
     }
-}
 
-impl Contrast {
     pub(super) fn check(
         &mut self,
         html: &XmlElement,
         path: &str,
         archive: &mut Archive<'_>,
         report: &mut Report,
-        context: &Context,
     ) -> CrateResult<()> {
-        let Some(sheets) = self.readable_sheets(html, path, archive, context)? else {
+        let result = self.measure(html, path, archive, report);
+        self.work.end_page(result)
+    }
+
+    fn measure(
+        &mut self,
+        html: &XmlElement,
+        path: &str,
+        archive: &mut Archive<'_>,
+        report: &mut Report,
+    ) -> Result<(), Stop> {
+        self.size_of_page = 0;
+        let Some(sheets) = self.readable_sheets(html, path, archive)? else {
             return Ok(());
         };
         let mut found = HashSet::new();
-        let mut elements = vec![html];
-        let Ok(style) = self.style(
-            &elements,
-            Style::OF_READER,
-            Style::OF_READER.pixels,
-            &sheets,
-        ) else {
-            return Ok(());
-        };
+        let mut nodes = vec![Node::of(html)];
+        let reader = Style::OF_READER;
+        let style = self.style(html, &nodes, reader, reader.pixels, &sheets)?;
         let root_pixels = style.pixels;
         let mut stack = vec![Open {
             children: html.children.iter(),
             style,
         }];
-        let mut count = 0usize;
         while let Some(open) = stack.last_mut() {
             match open.children.next() {
                 Some(XmlNode::Text(text)) => {
@@ -80,15 +87,9 @@ impl Contrast {
                 }
                 Some(XmlNode::Element(child)) if is_not_measured(child) => {}
                 Some(XmlNode::Element(child)) => {
-                    count += 1;
-                    if count.is_multiple_of(256) {
-                        context.check_deadline()?;
-                    }
                     let parent = open.style;
-                    elements.push(child);
-                    let Ok(style) = self.style(&elements, parent, root_pixels, &sheets) else {
-                        return Ok(());
-                    };
+                    nodes.push(Node::of(child));
+                    let style = self.style(child, &nodes, parent, root_pixels, &sheets)?;
                     stack.push(Open {
                         children: child.children.iter(),
                         style,
@@ -96,7 +97,7 @@ impl Contrast {
                 }
                 None => {
                     stack.pop();
-                    elements.pop();
+                    nodes.pop();
                 }
             }
         }
@@ -105,22 +106,30 @@ impl Contrast {
 
     fn style(
         &mut self,
-        path: &[&XmlElement],
+        element: &XmlElement,
+        path: &[Node<'_>],
         parent: Style,
         root_pixels: Option<f64>,
         sheets: &[Rc<Sheet>],
-    ) -> Result<Style, OutOfSteps> {
-        let Some(element) = path.last() else {
-            return Ok(parent);
-        };
+    ) -> Result<Style, Stop> {
+        self.work.take(STEPS_OF_ELEMENT + element.attrs.len())?;
         let mut matched = Matched::default();
         for (index, sheet) in sheets.iter().enumerate() {
-            sheet.apply(index, path, &mut matched, &mut self.steps)?;
+            sheet.apply(index, path, &mut matched, &mut self.work)?;
         }
         if let Some(style) = element.attr_unqualified("style") {
-            matched.add_attribute(style);
+            self.add_to_page(style)?;
+            matched.add_attribute(style, &mut self.work)?;
         }
         Ok(matched.style(parent, default_style(element, parent), root_pixels))
+    }
+
+    fn add_to_page(&mut self, css: &str) -> Result<(), Stop> {
+        self.size_of_page = self.size_of_page.saturating_add(css.len());
+        if self.size_of_page > MAX_CSS {
+            return Err(Stop::Limit);
+        }
+        Ok(())
     }
 
     fn readable_sheets(
@@ -128,25 +137,19 @@ impl Contrast {
         html: &XmlElement,
         path: &str,
         archive: &mut Archive<'_>,
-        context: &Context,
-    ) -> CrateResult<Option<Vec<Rc<Sheet>>>> {
-        let mut size = 0usize;
+    ) -> Result<Option<Vec<Rc<Sheet>>>, Stop> {
         let mut sheets = Vec::new();
         for (source, media) in style_sources(html) {
-            context.check_deadline()?;
             if media == Media::Never {
                 continue;
             }
             let sheet = if source.name.local.as_str() == "style" {
                 let css = source.all_text();
-                size = size.saturating_add(css.len());
-                if size > MAX_CSS {
-                    return Ok(None);
-                }
-                Sheet::parse(&css, media, context)?.map(Rc::new)
+                self.add_to_page(&css)?;
+                Sheet::parse(&css, media, &mut self.work)?.map(Rc::new)
             } else {
                 let href = source.attr_unqualified("href").unwrap_or_default();
-                self.file(path, href, media, archive, context)?
+                self.file(path, href, media, archive)?
             };
             let Some(sheet) = sheet else {
                 return Ok(None);
@@ -162,8 +165,8 @@ impl Contrast {
         href: &str,
         media: Media,
         archive: &mut Archive<'_>,
-        context: &Context,
-    ) -> CrateResult<Option<Rc<Sheet>>> {
+    ) -> Result<Option<Rc<Sheet>>, Stop> {
+        self.work.take(STEPS_OF_ELEMENT + href.len())?;
         let Some(name) = path::resolve(path::parent(page), &path::decode(href)) else {
             return Ok(None);
         };
@@ -177,7 +180,7 @@ impl Contrast {
         if let Some(css) = css {
             self.size_of_files = self.size_of_files.saturating_add(css.len());
             if self.size_of_files <= MAX_CSS {
-                sheet = Sheet::parse(css, media, context)?.map(Rc::new);
+                sheet = Sheet::parse(css, media, &mut self.work)?.map(Rc::new);
             }
         }
         self.files.insert(key, sheet.clone());

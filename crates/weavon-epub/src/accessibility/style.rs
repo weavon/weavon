@@ -7,31 +7,26 @@
 use std::collections::HashMap;
 
 use weavon_archive::xml::XmlElement;
-use weavon_core::Context;
 use weavon_core::shared::str_from;
 
 use super::color::{Color, CssColor, is_undecided, number};
 use super::css::{Cursor, replace_comments, split_name, words};
 use super::has_word;
-use crate::CrateResult;
+use super::work::{Stop, Work};
 
 const ROOT_ELEMENT: &str = "html";
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const PIXELS_OF_ROOT: f64 = 16.0;
 
 const STEPS_OF_ELEMENT: usize = 16;
+const STEPS_OF_DECLARATION: usize = 64;
+// A selector needs much more memory than its text.
+const STEPS_OF_SELECTOR: usize = 256;
+const STEPS_OF_BYTE_OF_SELECTOR: usize = 16;
+const STEPS_OF_TEST: usize = 2;
 
-/// The work that is left for one book.
-pub(super) struct Steps(pub usize);
-
-pub(super) struct OutOfSteps;
-
-impl Steps {
-    fn take(&mut self, count: usize) -> Result<(), OutOfSteps> {
-        self.0 = self.0.checked_sub(count).ok_or(OutOfSteps)?;
-        Ok(())
-    }
-}
+/// A longer list of media queries gives [`Media::Unknown`].
+const MAX_LENGTH_OF_QUERIES: usize = 4096;
 
 const NAMED_SIZES: [(&str, f64); 9] = [
     ("xx-small", 9.0),
@@ -156,6 +151,28 @@ pub(super) enum Media {
     Never,
 }
 
+/// The parts of an element that a selector can test.
+#[derive(Clone, Copy)]
+pub(super) struct Node<'a> {
+    name: &'a str,
+    id: Option<&'a str>,
+    classes: &'a str,
+}
+
+impl<'a> Node<'a> {
+    pub(super) fn of(element: &'a XmlElement) -> Self {
+        Self {
+            name: element.name.local.as_str(),
+            id: element.attr_unqualified("id"),
+            classes: element.attr_unqualified("class").unwrap_or_default(),
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.name.len() + self.id.map_or(0, str::len) + self.classes.len()
+    }
+}
+
 enum Test {
     Name(String),
     Id(String),
@@ -220,18 +237,23 @@ enum Content {
 }
 
 impl Declared {
-    fn of_attribute(text: &str) -> Self {
+    fn of_attribute(text: &str, work: &mut Work<'_>) -> Result<Self, Stop> {
         let mut declared = Self::default();
         let mut cursor = Cursor::new(text);
-        let content = declared.read_block(&mut cursor);
+        let content = declared.read_block(&mut cursor, work)?;
         declared.is_unmeasurable |= content == Content::HasNestedRule || cursor.at < text.len();
-        declared
+        Ok(declared)
     }
 
-    fn read_block(&mut self, cursor: &mut Cursor<'_>) -> Content {
+    fn read_block(
+        &mut self,
+        cursor: &mut Cursor<'_>,
+        work: &mut Work<'_>,
+    ) -> Result<Content, Stop> {
         let mut content = Content::Declarations;
         loop {
             let (text, end) = cursor.until_top_level(b";{}");
+            work.take(STEPS_OF_DECLARATION + text.len())?;
             match end {
                 Some(b'{') => {
                     content = Content::HasNestedRule;
@@ -240,7 +262,7 @@ impl Declared {
                 _ => self.declare(&replace_comments(text, " ")),
             }
             if matches!(end, None | Some(b'}')) {
-                return content;
+                return Ok(content);
             }
         }
     }
@@ -375,11 +397,12 @@ struct Background {
 
 impl Background {
     fn parse(value: &str) -> Option<Self> {
+        const UNKNOWN: Background = Background {
+            color: CssColor::Unknown,
+            has_image: true,
+        };
         if value == "inherit" || is_undecided(value) {
-            return Some(Self {
-                color: CssColor::Unknown,
-                has_image: true,
-            });
+            return Some(UNKNOWN);
         }
         let mut color = None;
         let mut has_image = false;
@@ -396,11 +419,11 @@ impl Background {
                 None => word.starts_with('#'),
             };
             if is_color {
-                color = Some(match (color, CssColor::parse(word)?) {
-                    (None, only) => only,
+                color = match (color, CssColor::parse(word)?) {
+                    (None, only) => Some(only),
                     (Some(CssColor::Is(_)), CssColor::Is(_)) => return None,
-                    _ => CssColor::Unknown,
-                });
+                    _ => return Some(UNKNOWN),
+                };
             }
         }
         let color = color.or_else(|| CssColor::parse("transparent"))?;
@@ -444,6 +467,9 @@ fn size(value: &str) -> Option<Size> {
 impl Media {
     /// The check measures the light theme on a screen.
     pub(super) fn parse(queries: &str) -> Self {
+        if queries.len() > MAX_LENGTH_OF_QUERIES {
+            return Self::Unknown;
+        }
         let mut result = Self::Never;
         for query in queries.split(',') {
             let query = query.trim().to_ascii_lowercase();
@@ -466,7 +492,11 @@ impl Media {
 impl Sheet {
     /// Returns `None` for a sheet with a nested rule, an `@import`, a `@scope`
     /// or names of another namespace, because the check reads none of them.
-    pub(super) fn parse(css: &str, media: Media, context: &Context) -> CrateResult<Option<Self>> {
+    pub(super) fn parse(
+        css: &str,
+        media: Media,
+        work: &mut Work<'_>,
+    ) -> Result<Option<Self>, Stop> {
         let mut sheet = Self {
             declared: Vec::new(),
             selectors: Vec::new(),
@@ -477,12 +507,10 @@ impl Sheet {
         };
         let mut cursor = Cursor::new(css);
         let mut open_media = vec![media];
-        let mut count = 0usize;
+        let mut end_of_last = 0;
         while let Some(first) = cursor.next_rule_start() {
-            count += 1;
-            if count.is_multiple_of(256) {
-                context.check_deadline()?;
-            }
+            work.take(cursor.at - end_of_last)?;
+            end_of_last = cursor.at;
             let is_inner = open_media.len() > 1;
             let media = open_media.last().copied().unwrap_or(Media::Unknown);
             let (prelude, end) = cursor.until_top_level(match (first, is_inner) {
@@ -518,11 +546,11 @@ impl Sheet {
                 }
                 (Some(b'{'), None) => {
                     let mut declared = Declared::default();
-                    if declared.read_block(&mut cursor) == Content::HasNestedRule {
+                    if declared.read_block(&mut cursor, work)? == Content::HasNestedRule {
                         return Ok(None);
                     }
                     if !declared.is_empty() {
-                        sheet.add(&prelude, declared, media);
+                        sheet.add(&prelude, declared, media, work)?;
                     }
                 }
                 (_, Some((name, _))) if name.eq_ignore_ascii_case("import") => return Ok(None),
@@ -537,7 +565,13 @@ impl Sheet {
         Ok(Some(sheet))
     }
 
-    fn add(&mut self, prelude: &str, declared: Declared, media: Media) {
+    fn add(
+        &mut self,
+        prelude: &str,
+        declared: Declared,
+        media: Media,
+        work: &mut Work<'_>,
+    ) -> Result<(), Stop> {
         let mut cursor = Cursor::new(prelude);
         let mut selectors = Vec::new();
         let place = if media == Media::InLayer {
@@ -550,8 +584,9 @@ impl Sheet {
         let mut is_known = media == Media::Applies && !prelude.contains(":-");
         loop {
             let (text, end) = cursor.until_top_level(b",");
+            work.take(STEPS_OF_SELECTOR + STEPS_OF_BYTE_OF_SELECTOR * text.len())?;
             let Some(parsed) = parse_selector(text) else {
-                return;
+                return Ok(());
             };
             is_known &= parsed.tests_are_complete;
             if !parsed.never_matches_text {
@@ -584,31 +619,31 @@ impl Sheet {
         } else {
             declared.into_unknown()
         });
+        Ok(())
     }
 
     /// Adds the values of each rule that matches the last element of `path`.
     pub(super) fn apply(
         &self,
         sheet_index: usize,
-        path: &[&XmlElement],
+        path: &[Node<'_>],
         matched: &mut Matched,
-        steps: &mut Steps,
-    ) -> Result<(), OutOfSteps> {
+        work: &mut Work<'_>,
+    ) -> Result<(), Stop> {
         let Some(element) = path.last() else {
             return Ok(());
         };
-        let classes = element.attr_unqualified("class").unwrap_or_default();
-        steps.take(STEPS_OF_ELEMENT + classes.len())?;
-        let name = self.by_name.get(element.name.local.as_str());
-        let id = element.attr_unqualified("id");
-        let id = id.and_then(|id| self.by_id.get(id));
-        let classes = classes
+        work.take(STEPS_OF_ELEMENT + element.size())?;
+        let name = self.by_name.get(element.name);
+        let id = element.id.and_then(|id| self.by_id.get(id));
+        let classes = element
+            .classes
             .split_whitespace()
             .filter_map(|class| self.by_class.get(class));
         let lists = name.into_iter().chain(id).chain([&self.others]);
         for index in lists.chain(classes).flatten() {
             if let Some(selector) = self.selectors.get(*index)
-                && selector.matches(path, steps)?
+                && selector.matches(path, work)?
                 && let Some(declared) = self.declared.get(selector.declared)
             {
                 matched.add(
@@ -624,11 +659,11 @@ impl Sheet {
 }
 
 impl Selector {
-    fn matches(&self, path: &[&XmlElement], steps: &mut Steps) -> Result<bool, OutOfSteps> {
-        let mut test = |part: &Part, element: &XmlElement| {
-            let classes = element.attr_unqualified("class").unwrap_or_default();
-            steps.take(1 + classes.len() * part.tests.len())?;
-            Ok(part.tests.iter().all(|test| test.matches(element, classes)))
+    fn matches(&self, path: &[Node<'_>], work: &mut Work<'_>) -> Result<bool, Stop> {
+        let mut test = |part: &Part, element: &Node<'_>| {
+            let steps_of_test = STEPS_OF_TEST + element.classes.len() + element.size() / 16;
+            work.take(STEPS_OF_TEST + steps_of_test * part.tests.len())?;
+            Ok::<_, Stop>(part.tests.iter().all(|test| test.matches(element)))
         };
         let (Some((element, ancestors)), Some((first, parts))) =
             (path.split_last(), self.parts_upward.split_first())
@@ -668,12 +703,12 @@ impl Selector {
 }
 
 impl Test {
-    fn matches(&self, element: &XmlElement, classes: &str) -> bool {
+    fn matches(&self, element: &Node<'_>) -> bool {
         match self {
-            Self::Name(name) => element.name.local.as_str() == name,
-            Self::Root => element.name.local.as_str() == ROOT_ELEMENT,
-            Self::Id(id) => element.attr_unqualified("id") == Some(id),
-            Self::Class(class) => has_word(classes, class),
+            Self::Name(name) => element.name == name,
+            Self::Root => element.name == ROOT_ELEMENT,
+            Self::Id(id) => element.id == Some(id),
+            Self::Class(class) => has_word(element.classes, class),
         }
     }
 
@@ -817,6 +852,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
             if has_escape {
                 tests_are_complete = false;
             } else if let Some(part) = parts.last_mut() {
+                part.tests.reserve_exact(1);
                 part.tests.push(test);
             }
         }
@@ -883,13 +919,14 @@ impl Matched {
         self.is_unmeasurable |= declared.is_unmeasurable;
     }
 
-    pub(super) fn add_attribute(&mut self, style: &str) {
+    pub(super) fn add_attribute(&mut self, style: &str, work: &mut Work<'_>) -> Result<(), Stop> {
         self.add(
-            Declared::of_attribute(style),
+            Declared::of_attribute(style, work)?,
             Place::Attribute,
             Specificity::NONE,
             (0, 0),
         );
+        Ok(())
     }
 
     pub(super) fn style(self, parent: Style, default: Style, root_pixels: Option<f64>) -> Style {

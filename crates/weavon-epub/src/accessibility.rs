@@ -25,6 +25,7 @@ mod navigation;
 mod page;
 mod rules;
 mod style;
+mod work;
 
 use std::collections::{HashMap, HashSet};
 
@@ -124,7 +125,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
         dir: path::parent(&opf),
         read: HashSet::new(),
     };
-    let mut contrast = Contrast::default();
+    let mut contrast = Contrast::new(context);
     let modern = !is_epub2(&root);
     let mut pages = Pages::new(modern);
     let mut navigation = Navigation::default();
@@ -135,7 +136,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
         {
             navigation.read_page(&page, &path);
             pages.check(&page, &path, &mut report);
-            contrast.check(&page, &path, &mut book.archive, &mut report, context)?;
+            contrast.check(&page, &path, &mut book.archive, &mut report)?;
         }
     } else {
         let spine = root.child_local("spine");
@@ -165,7 +166,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
             && let Some((path, page)) = book.read_once(item.href, &mut report)?
         {
             pages.check(&page, &path, &mut report);
-            contrast.check(&page, &path, &mut book.archive, &mut report, context)?;
+            contrast.check(&page, &path, &mut book.archive, &mut report)?;
         }
     }
     navigation.check(&root, &opf, &pages.breaks, &mut report);
