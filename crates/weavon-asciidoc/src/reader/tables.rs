@@ -356,10 +356,9 @@ fn column_specs(attributes: &attrs::Attributes<'_>, generated: &mut usize) -> Re
             for _ in 0..repeat {
                 columns.push(Column {
                     align: alignment(spec),
-                    weight: spec
-                        .trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.')
-                        .parse::<f64>()
-                        .ok(),
+                    weight: weavon_data::parse_f64(
+                        spec.trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.'),
+                    ),
                     style: column_style(spec),
                 });
             }
@@ -401,12 +400,13 @@ fn cell_entries<'a>(
             .enumerate()
         {
             let mut quoted = false;
-            for value in line.split(|ch| {
+            let values = line.split(|ch| {
                 if format == "csv" && ch == '"' {
                     quoted = !quoted;
                 }
                 ch == separator && !quoted
-            }) {
+            });
+            for value in values {
                 if index == 0 {
                     first_columns += 1;
                 }
@@ -511,7 +511,7 @@ fn number(value: &str) -> Result<usize> {
     if value.is_empty() {
         return Ok(1);
     }
-    let number = value.parse::<usize>().map_err(|_| limit("table cells"))?;
+    let number = weavon_data::parse_usize(value).ok_or_else(|| limit("table cells"))?;
     Ok(number.max(1))
 }
 

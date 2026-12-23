@@ -48,7 +48,7 @@ impl State<'_> {
             if self.attribute_entry(lines, &mut i) {
                 continue;
             }
-            let attributes = pending(lines, &mut i, self.context.compat_mode());
+            let mut attributes = pending(lines, &mut i, self.context.compat_mode());
             if let Some(label) = attributes.label {
                 self.anchor_label(&attributes.attr.id, label.trim(), depth)?;
             }
@@ -61,7 +61,7 @@ impl State<'_> {
                 &mut i,
                 path,
                 (depth, sections),
-                attributes,
+                &mut attributes,
                 &mut output,
             )?;
             if i == start {
@@ -77,7 +77,7 @@ impl State<'_> {
         i: &mut usize,
         path: &Path,
         scope: (usize, Sections<'_>),
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
         let text = lines.get(*i).copied().unwrap_or("").trim_end();
@@ -104,7 +104,7 @@ impl State<'_> {
         i: &mut usize,
         path: &Path,
         scope: (usize, Sections<'_>),
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
         let text = lines.get(*i).copied().unwrap_or("").trim_end();
@@ -124,20 +124,12 @@ impl State<'_> {
                 Sections::Include(&content),
             );
             self.includes.pop();
-            output.push(Block::div(
-                Attr::new(
-                    "",
-                    vec![weavon_core::shared::text_from("included")],
-                    vec![(
-                        weavon_core::shared::text_from("path"),
-                        weavon_core::shared::text_from(path.to_string_lossy().as_ref()),
-                    )],
-                ),
-                result?,
-            ));
+            let mut attr = attrs::classed("included");
+            attrs::set(&mut attr, "path", &path.to_string_lossy());
+            output.push(Block::div(attr, result?));
             return Ok(());
         }
-        let fence = self.block_fence(lines.get(*i + 1..).unwrap_or_default(), text, &attributes);
+        let fence = self.block_fence(lines.get(*i + 1..).unwrap_or_default(), text, attributes);
         if let Some(fence) = fence {
             let (start, content) = take_fence(lines, i, text);
             let content = (lines.get(start..*i).unwrap_or_default(), content);
@@ -176,21 +168,22 @@ impl State<'_> {
         (lines, content): (&[&str], &[&str]),
         path: &Path,
         depth: usize,
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         (fence, marker): (Fence, &str),
         output: &mut Vec<Block>,
     ) -> Result<()> {
-        let title = attributes.title;
-        let mut attr = Attr::default();
         let block = match fence {
             Fence::Comment => return Ok(()),
             Fence::Literal | Fence::Listing => {
                 let content = self.listing_text(content, path, depth)?;
                 self.mark_lines(NodeKind::CodeBlock, lines);
-                self.code(&attributes, content, fence == Fence::Listing)
+                let block = self.code(attributes, content, fence == Fence::Listing);
+                attributes.attr = Attr::default();
+                attributes.options.clear();
+                block
             }
             Fence::Table => {
-                output.push(self.table(content, marker, &attributes, path, depth + 1)?);
+                output.push(self.table(content, marker, attributes, path, depth + 1)?);
                 return Ok(());
             }
             Fence::Pass => {
@@ -228,9 +221,9 @@ impl State<'_> {
                     self.verse = outer;
                     body
                 };
-                self.attribution(&attributes, &mut body, depth)?;
+                self.attribution(attributes, &mut body, depth)?;
                 self.mark_lines(NodeKind::BlockQuote, lines);
-                attr = attributes.attr;
+                attributes.options.clear();
                 Block::BlockQuote(body)
             }
             Fence::Example | Fence::Sidebar | Fence::Open => {
@@ -251,11 +244,6 @@ impl State<'_> {
                 return Ok(());
             }
         };
-        let attributes = attrs::Attributes {
-            attr,
-            title,
-            ..attrs::Attributes::default()
-        };
         self.with_title(attributes, block, depth, output)
     }
 
@@ -265,7 +253,7 @@ impl State<'_> {
         i: &mut usize,
         path: &Path,
         (depth, sections): (usize, Sections<'_>),
-        mut attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
         let line = lines.copy_at(*i);
@@ -286,10 +274,9 @@ impl State<'_> {
             *i += 1;
             return Ok(());
         }
-        if let Some((kind, target, value)) = ["image::", "video::", "audio::"]
-            .into_iter()
-            .find_map(|kind| Some((kind, attrs::macro_args(text, kind)?)))
-            .map(|(kind, (target, value))| (kind, target, value))
+        if let Some((kind, (target, value))) = ["image::", "video::", "audio::"]
+            .iter()
+            .find_map(|kind| Some((*kind, attrs::macro_args(text, kind)?)))
         {
             let mode = self.context.compat_mode();
             let compat = mode.is_compat();
@@ -324,10 +311,11 @@ impl State<'_> {
                 NodeKind::CodeBlock,
                 lines.get(start..*i).unwrap_or_default(),
             );
-            let mut attr = Attr::default();
-            if !language.is_empty() {
-                attr.classes.push(weavon_core::shared::text_from(language));
-            }
+            let attr = if language.is_empty() {
+                Attr::default()
+            } else {
+                attrs::classed(language)
+            };
             output.push(Block::code_block(attr, content.join("\n").into()));
             return Ok(());
         }
@@ -337,15 +325,10 @@ impl State<'_> {
                 .classes
                 .push(weavon_core::shared::text_from("page-break"));
             if !attributes.options.is_empty() {
-                attributes.attr.attributes.push((
-                    weavon_core::shared::text_from("options"),
-                    std::mem::take(&mut attributes.options).join(",").into(),
-                ));
+                let options = std::mem::take(&mut attributes.options).join(",");
+                attrs::set(&mut attributes.attr, "options", &options);
             }
-            attributes.attr.attributes.push((
-                weavon_core::shared::text_from("wrapper"),
-                weavon_core::shared::text_from("1"),
-            ));
+            attrs::set(&mut attributes.attr, "wrapper", "1");
             self.mark(NodeKind::HorizontalRule, text);
             output.push(Block::div(attributes.finish(), vec![Block::HorizontalRule]));
             *i += 1;
@@ -362,7 +345,7 @@ impl State<'_> {
                 lines,
                 i,
                 path,
-                &attributes,
+                attributes,
                 marker,
                 depth + 1,
                 ListScope::default(),
@@ -415,7 +398,7 @@ impl State<'_> {
         lines: &[&str],
         i: &mut usize,
         (depth, sections): (usize, Sections<'_>),
-        mut attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         (level, heading): (usize, &str),
         output: &mut Vec<Block>,
     ) -> Result<()> {
@@ -501,7 +484,7 @@ impl State<'_> {
         i: &mut usize,
         path: &Path,
         depth: usize,
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
         let indented = lines[*i].trim_end().starts_with([' ', '\t']);
@@ -529,15 +512,10 @@ impl State<'_> {
             self.listing_text(slice, path, depth)?
         };
         self.mark_lines(NodeKind::CodeBlock, slice);
-        let block = self.code(
-            &attributes,
-            content,
-            matches!(attributes.style(), "source" | "listing"),
-        );
-        let attributes = attrs::Attributes {
-            title: attributes.title,
-            ..attrs::Attributes::default()
-        };
+        let listing = matches!(attributes.style(), "source" | "listing");
+        let block = self.code(attributes, content, listing);
+        attributes.attr = Attr::default();
+        attributes.options.clear();
         self.with_title(attributes, block, depth, output)
     }
 
@@ -547,7 +525,7 @@ impl State<'_> {
         i: &mut usize,
         sections: Sections<'_>,
         depth: usize,
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
         let line = lines[*i];
@@ -602,7 +580,7 @@ impl State<'_> {
         };
         if matches!(style.as_str(), "quote" | "verse") {
             let mut body = vec![block];
-            self.attribution(&attributes, &mut body, depth)?;
+            self.attribution(attributes, &mut body, depth)?;
             self.mark_lines(
                 NodeKind::BlockQuote,
                 lines.get(start..*i).unwrap_or_default(),
@@ -639,7 +617,7 @@ impl State<'_> {
 
     fn with_title(
         &mut self,
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         block: Block,
         depth: usize,
         output: &mut Vec<Block>,
@@ -674,10 +652,7 @@ impl State<'_> {
             let title = self.title(title, &[NodeKind::Div, NodeKind::Para], depth)?;
             blocks.insert_at(
                 0,
-                Block::div(
-                    Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),
-                    vec![Block::Para(title)],
-                ),
+                Block::div(attrs::classed("title"), vec![Block::Para(title)]),
             );
         }
         Ok(blocks)
@@ -722,7 +697,7 @@ impl State<'_> {
 
     fn styled(
         &mut self,
-        attributes: attrs::Attributes<'_>,
+        attributes: &mut attrs::Attributes<'_>,
         style: &str,
         blocks: Vec<Block>,
         depth: usize,
@@ -797,10 +772,7 @@ impl State<'_> {
                     .insert(0, weavon_core::shared::text_from(language.as_str()));
             }
             if !attributes.options.is_empty() {
-                attr.attributes.push((
-                    weavon_core::shared::text_from("options"),
-                    attributes.options.join(",").into(),
-                ));
+                attrs::set(&mut attr, "options", &attributes.options.join(","));
             }
             attr.attributes.retain(|(key, _)| key != "start");
             content = callouts(&content);

@@ -382,7 +382,7 @@ impl Renderer<'_> {
                 "\"",
             ));
         }
-        for key in ["width", "height"] {
+        for &key in &["width", "height"] {
             if let Some(value) = attr
                 .get(key)
                 .and_then(|value| dimension(key, value, self.options.dpi))
@@ -425,10 +425,7 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(value.len());
     let (number, unit) = value.split_at(boundary);
-    let number = number
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
+    let number = weavon_data::parse_f64(number).filter(|value| value.is_finite())?;
     let pixels = weavon_ast::match_name! { unit.trim_start_matches(' '),
         "%" => return Some(format!("scaled{key}={number:.1}%")),
         "" | "px" => number,

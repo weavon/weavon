@@ -133,10 +133,7 @@ impl State<'_> {
             "icon:" => {
                 let mut parsed = attrs::Attributes::default();
                 parsed.parse(value, mode);
-                parsed
-                    .attr
-                    .classes
-                    .push(weavon_core::shared::text_from("icon"));
+                parsed.add_classes("icon");
                 Inline::image(
                     parsed.attr,
                     vec![],
@@ -195,17 +192,12 @@ impl State<'_> {
 }
 
 pub(in crate::reader) fn image(path: &str, position: &[String], mut attr: Attr) -> Inline {
-    for (key, value) in ["width", "height"].into_iter().zip(position.iter().skip(1)) {
-        let number = value
-            .split(|ch: char| !ch.is_ascii_digit())
-            .next()
-            .unwrap_or("");
-        if !number.is_empty() {
+    for (value, key) in position.iter().skip(1).zip(&["width", "height"]) {
+        let end = value.bytes().take_while(u8::is_ascii_digit).count();
+        if end > 0 {
+            let number = weavon_core::shared::str_to(value, end);
             attr.attributes.retain(|(name, _)| name != key);
-            attr.attributes.push((
-                weavon_core::shared::text_from(key),
-                weavon_core::shared::text_owned(weavon_data::concat2(number, "px")),
-            ));
+            attrs::set(&mut attr, key, &weavon_data::concat2(number, "px"));
         }
     }
     let mut text = Vec::new();

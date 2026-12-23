@@ -8,7 +8,7 @@ use weavon_ast::{Attr, Block, Inline, Pandoc, QuoteType, Target, Text};
 use weavon_core::{Extension, shared};
 
 use super::{State, attrs};
-use weavon_core::shared::ascii_words_to_inlines as plain_text;
+use weavon_core::shared::{PushCold as _, ascii_words_to_inlines as plain_text};
 
 mod cost;
 mod macros;
@@ -21,8 +21,25 @@ pub(super) use macros::image;
 
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
-const DELIMITERS: &[&str] = &[
-    "+++", "++", "+", "**", "*", "__", "_", "``", "`", "##", "#", "~", "^", "`\"", "`'", ">>",
+
+/// The opening and the closing mark of each kind of delimited text.
+const DELIMITERS: &[(&str, &str)] = &[
+    ("+++", "+++"),
+    ("++", "++"),
+    ("+", "+"),
+    ("**", "**"),
+    ("*", "*"),
+    ("__", "__"),
+    ("_", "_"),
+    ("``", "``"),
+    ("`", "`"),
+    ("##", "##"),
+    ("#", "#"),
+    ("~", "~"),
+    ("^", "^"),
+    ("\"`", "`\""),
+    ("'`", "`'"),
+    ("<<", ">>"),
 ];
 
 // The scan adds offsets in descending order.
@@ -95,13 +112,7 @@ impl Index {
                 index.attribute_ends.push(offset, end);
             }
             if before != Some('\\') || weavon_core::shared::str_to(text, offset).ends_with("\\\\") {
-                for (kind, delimiter) in DELIMITERS.iter().enumerate() {
-                    let opener = weavon_ast::match_name! { *delimiter,
-                        "`\"" => "\"`",
-                        "`'" => "'`",
-                        ">>" => "<<",
-                        _ => delimiter,
-                    };
+                for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
                     if tail.starts_with(opener)
                         && let Some(end) = next
                             .copy_at(kind)
@@ -117,7 +128,7 @@ impl Index {
                     }
                     let has_boundary = !weavon_core::shared::str_from(tail, delimiter.len())
                         .starts_with(char::is_alphanumeric);
-                    if weavon_ast::match_name! { *delimiter,
+                    if weavon_ast::match_name! { delimiter,
                         "+" => before != Some('+') && has_boundary,
                         "*" | "_" | "#" | "`" => {
                             before.is_some_and(|ch| !ch.is_whitespace()) && has_boundary
@@ -348,11 +359,7 @@ impl State<'_> {
             && let Some((url, length)) = angle_link(tail)
         {
             self.mark(NodeKind::Link, weavon_core::shared::str_to(tail, length));
-            output.push(Inline::link(
-                Attr::default(),
-                vec![Inline::Str(weavon_core::shared::text_from(url))],
-                Target::new(url, ""),
-            ));
+            output.push(auto_link(url));
             return Ok(Some(i + length));
         }
         if ch == '['
@@ -408,13 +415,7 @@ impl State<'_> {
                         .starts_with(['#', '_', '*', '`', '~', '^'])
             });
         let i = style.map_or(start, |close| close + 1);
-        for (kind, delimiter) in DELIMITERS.iter().enumerate() {
-            let opener = weavon_ast::match_name! { *delimiter,
-                "`\"" => "\"`",
-                "`'" => "'`",
-                ">>" => "<<",
-                _ => delimiter,
-            };
+        for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
             if !weavon_core::shared::str_range(text, i, end).starts_with(opener) {
                 continue;
             }
@@ -434,14 +435,14 @@ impl State<'_> {
             }
             let spaced =
                 value.starts_with(char::is_whitespace) || value.ends_with(char::is_whitespace);
-            let constrained = weavon_ast::is_name!(*delimiter, "*" | "_" | "#" | "`");
+            let constrained = weavon_ast::is_name!(delimiter, "*" | "_" | "#" | "`");
             if constrained && style.is_none() && before.is_some_and(char::is_alphanumeric)
                 || spaced && constrained
-                || value.starts_with(char::is_whitespace) && matches!(*delimiter, "`\"" | "`'")
+                || value.starts_with(char::is_whitespace) && matches!(delimiter, "`\"" | "`'")
             {
                 continue;
             }
-            if *delimiter == "+" {
+            if delimiter == "+" {
                 if before.is_some_and(|ch| ch.is_alphanumeric() || ch == '+')
                     || value.starts_with(char::is_whitespace)
                 {
@@ -455,7 +456,7 @@ impl State<'_> {
                     continue;
                 }
             }
-            if matches!(*delimiter, "~" | "^")
+            if matches!(delimiter, "~" | "^")
                 && value.bytes().any(|byte| byte.is_ascii_whitespace())
             {
                 continue;
@@ -472,10 +473,7 @@ impl State<'_> {
                         .insert(0, weavon_core::shared::text_from(parsed.style()));
                 }
                 if delimiter.starts_with('#') && parsed.attr.classes.is_empty() {
-                    parsed
-                        .attr
-                        .classes
-                        .push(weavon_core::shared::text_from("mark"));
+                    parsed.add_classes("mark");
                 }
                 parsed.finish()
             });
@@ -484,7 +482,7 @@ impl State<'_> {
             } else {
                 attributes.clone()
             };
-            let nodes = weavon_ast::match_name! { *delimiter,
+            let nodes = weavon_ast::match_name! { delimiter,
                 "+" | "++" => plain_text(value),
                 "+++" => html_inlines(self.html(value, depth, true)?),
                 "`" | "``" => {
@@ -506,7 +504,7 @@ impl State<'_> {
                 _ => {
                     let contents =
                         self.inline_range(text, index, inner, close, depth + 1, false)?;
-                    let node = match *delimiter {
+                    let node = match delimiter {
                         "*" | "**" => Inline::Strong(contents),
                         "_" | "__" => Inline::Emph(contents),
                         "~" => Inline::Subscript(contents),
@@ -514,9 +512,7 @@ impl State<'_> {
                         "`\"" => Inline::Quoted(QuoteType::DoubleQuote, contents),
                         "`'" => Inline::Quoted(QuoteType::SingleQuote, contents),
                         _ => Inline::span(
-                            attributes.unwrap_or_else(|| {
-                                Attr::new("", vec![weavon_core::shared::text_from("mark")], vec![])
-                            }),
+                            attributes.unwrap_or_else(|| attrs::classed("mark")),
                             contents,
                         ),
                     };
@@ -540,7 +536,7 @@ impl State<'_> {
             } else {
                 nodes
             };
-            if *delimiter == "+"
+            if delimiter == "+"
                 && value.ends_with(char::is_whitespace)
                 && !weavon_core::shared::str_range(text, next, end).starts_with(char::is_whitespace)
             {
@@ -672,11 +668,7 @@ impl State<'_> {
 
 fn link(key: &str, label: Vec<Inline>) -> Inline {
     Inline::link(
-        Attr::new(
-            "",
-            vec![weavon_core::shared::text_from("cross-reference")],
-            vec![],
-        ),
+        attrs::classed("cross-reference"),
         label,
         Target::new(weavon_data::concat2("#", key), ""),
     )
@@ -689,21 +681,14 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         tail,
         before,
     } = at;
-    if !before.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '@'))
-        && (tail.starts_with("http://")
-            || tail.starts_with("https://")
-            || tail.starts_with("ftp://"))
+    if !before.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '@')) && has_scheme(tail)
     {
-        let url = tail
-            .split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>' | '[' | '"' | '`'))
-            .next()
-            .unwrap_or(tail)
+        let end = tail
+            .find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>' | '[' | '"' | '`'))
+            .unwrap_or(tail.len());
+        let url = weavon_core::shared::str_to(tail, end)
             .trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
-        output.push(Inline::link(
-            Attr::default(),
-            vec![Inline::Str(weavon_core::shared::text_from(url))],
-            Target::new(url, ""),
-        ));
+        output.push(auto_link(url));
         return i + url.len();
     }
     let scheme = if tail.starts_with("mailto:") { 7 } else { 0 };
@@ -712,14 +697,10 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         && let Some(email) = email(weavon_core::shared::str_from(tail, scheme))
     {
         let email = weavon_core::shared::str_to(tail, scheme + email.len());
-        output.push(Inline::link(
-            Attr::default(),
-            vec![Inline::Str(weavon_core::shared::text_from(email))],
-            Target::new(email, ""),
-        ));
+        output.push(auto_link(email));
         return i + email.len();
     }
-    if let Some((token, replacement)) = [
+    if let Some(&(token, replacement)) = [
         ("(C)", '©'),
         ("(R)", '®'),
         ("(TM)", '™'),
@@ -728,7 +709,7 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         ("<=", '⇐'),
         ("<-", '←'),
     ]
-    .into_iter()
+    .iter()
     .find(|(token, _)| tail.starts_with(token))
     {
         push_char(output, replacement);
@@ -759,7 +740,7 @@ fn push_merged(output: &mut Vec<Inline>, nodes: Vec<Inline>) {
     for node in nodes {
         if let Inline::Str(value) = node {
             if let Some(Inline::Str(text)) = output.last_mut() {
-                text.push_str(&value);
+                text.push_str_cold(&value);
             } else {
                 output.push(Inline::Str(value));
             }
@@ -829,7 +810,7 @@ fn wide(ch: char) -> bool {
 
 fn strong_span(class: &str, text: String) -> Inline {
     Inline::span(
-        Attr::new("", vec![weavon_core::shared::text_from(class)], vec![]),
+        attrs::classed(class),
         vec![Inline::Strong(vec![Inline::Str(text.into())])],
     )
 }
@@ -841,10 +822,18 @@ fn angle_link(text: &str) -> Option<(&str, usize)> {
         return None;
     }
     let value = weavon_core::shared::str_to(value, end);
+    has_scheme(value).then_some((value, end + 2))
+}
+
+fn has_scheme(text: &str) -> bool {
     ["http://", "https://", "ftp://"]
         .iter()
-        .any(|prefix| value.starts_with(prefix))
-        .then_some((value, end + 2))
+        .any(|prefix| text.starts_with(prefix))
+}
+
+fn auto_link(url: &str) -> Inline {
+    let label = vec![Inline::Str(weavon_core::shared::text_from(url))];
+    Inline::link(Attr::default(), label, Target::new(url, ""))
 }
 
 pub(super) fn monospace(mut inlines: Vec<Inline>) -> Vec<Inline> {

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
-use weavon_ast::{Attr, Block, ListAttributes, ListNumberStyle};
+use weavon_ast::{Block, ListAttributes, ListNumberStyle};
 
 use super::{Sections, State, attrs, fence, interrupt, is_comment, pending};
 
@@ -53,7 +53,7 @@ impl State<'_> {
                         }
                         continue;
                     }
-                    let attr = pending(lines, &mut next, mode);
+                    let mut attr = pending(lines, &mut next, mode);
                     if next >= lines.len() {
                         *i = next;
                         break;
@@ -63,7 +63,7 @@ impl State<'_> {
                         &mut next,
                         path,
                         (depth, Sections::Item(Some(first))),
-                        attr,
+                        &mut attr,
                         &mut item,
                     )?;
                     *i = next;
@@ -121,7 +121,7 @@ impl State<'_> {
                     continue;
                 }
                 let mut nested = next;
-                let attr = pending(lines, &mut nested, mode);
+                let mut attr = pending(lines, &mut nested, mode);
                 if let Some(child) = lines.get(nested).and_then(|line| marker(line)) {
                     if scope.parent.is_some_and(|parent| {
                         child.kind == parent.kind
@@ -164,7 +164,7 @@ impl State<'_> {
                         &mut nested,
                         path,
                         (depth, Sections::Item(None)),
-                        attr,
+                        &mut attr,
                         &mut item,
                     )?;
                     *i = nested;
@@ -191,11 +191,7 @@ impl State<'_> {
             ListKind::Bullet => Block::BulletList(items),
             ListKind::Ordered => Block::ordered_list(options, items),
             ListKind::Callout => Block::div(
-                Attr::new(
-                    "",
-                    vec![weavon_core::shared::text_from("callout-list")],
-                    vec![],
-                ),
+                attrs::classed("callout-list"),
                 vec![Block::ordered_list(options, items)],
             ),
         })
@@ -220,7 +216,7 @@ impl State<'_> {
             *i += 1;
         }
         let mut text = parts.join("\n");
-        for (task, mark) in [("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
+        for &(task, mark) in &[("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
             if let Some(rest) = text.strip_prefix(task) {
                 text = weavon_data::concat2(mark, rest);
                 break;
@@ -331,14 +327,14 @@ impl State<'_> {
                         *i = next;
                         continue;
                     }
-                    let attr = pending(lines, &mut next, mode);
+                    let mut attr = pending(lines, &mut next, mode);
                     if next < lines.len() {
                         self.block(
                             lines,
                             &mut next,
                             path,
                             (depth, Sections::Item(None)),
-                            attr,
+                            &mut attr,
                             &mut body,
                         )?;
                     }
@@ -363,9 +359,9 @@ impl State<'_> {
                         .collect::<Vec<_>>();
                     body.push(self.joined_paragraph(&parts, depth)?);
                 } else if next == *i && self.attached(lines, next) {
-                    let attr = pending(lines, &mut next, mode);
+                    let mut attr = pending(lines, &mut next, mode);
                     let scope = (depth, Sections::Item(None));
-                    self.block(lines, &mut next, path, scope, attr, &mut body)?;
+                    self.block(lines, &mut next, path, scope, &mut attr, &mut body)?;
                 } else {
                     break;
                 }
@@ -403,7 +399,7 @@ fn list_attributes(attributes: &attrs::Attributes<'_>, start: i64) -> ListAttrib
         start: attributes
             .attr
             .get("start")
-            .and_then(|value| value.parse().ok())
+            .and_then(weavon_data::parse_i64)
             .unwrap_or(start),
         style,
         ..ListAttributes::default()
@@ -456,12 +452,13 @@ pub(super) fn marker(line: &str) -> Option<Marker<'_>> {
         b'<' => (
             ListKind::Callout,
             1,
-            weavon_core::shared::str_from(tag, 1)
-                .strip_suffix('>')?
-                .parse()
-                .ok()?,
+            weavon_data::parse_i64(weavon_core::shared::str_from(tag, 1).strip_suffix('>')?)?,
         ),
-        b'0'..=b'9' => (ListKind::Ordered, 1, tag.strip_suffix('.')?.parse().ok()?),
+        b'0'..=b'9' => (
+            ListKind::Ordered,
+            1,
+            weavon_data::parse_i64(tag.strip_suffix('.')?)?,
+        ),
         _ => return None,
     };
     Some(Marker {
@@ -497,7 +494,7 @@ pub(super) fn callouts(text: &str) -> String {
             let number = if value == "." {
                 Some(next)
             } else {
-                value.parse::<u32>().ok()
+                weavon_data::parse_u32(value)
             };
             if let Some(number) = number.filter(|number| (1..=20).contains(number)) {
                 if let Some(mark) = char::from_u32(0x245f + number) {

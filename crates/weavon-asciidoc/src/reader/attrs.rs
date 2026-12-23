@@ -1,5 +1,5 @@
+use weavon_ast::Attr;
 use weavon_ast::SortCold as _;
-use weavon_ast::{Attr, Text};
 use weavon_core::CompatMode;
 
 const SHORTHAND: [char; 3] = ['#', '.', '%'];
@@ -24,7 +24,7 @@ impl Attributes<'_> {
     }
 
     pub(super) fn label(&mut self, text: &str, shorthand: bool, mode: CompatMode) {
-        let first = fields(text).next().unwrap_or(text);
+        let first = fields(text).first().copied().unwrap_or(text);
         if shorthand && !text.starts_with(char::is_whitespace) || first.contains('=') {
             return self.parse(text, mode);
         }
@@ -37,21 +37,15 @@ impl Attributes<'_> {
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads the short
     /// form of an identifier, a class, and an option only in the first field.
     pub(super) fn parse(&mut self, text: &str, mode: CompatMode) {
-        for (index, field) in fields(text).enumerate() {
+        for (index, field) in fields(text).into_iter().enumerate() {
             let field = field.trim();
             if let Some((key, value)) = field.split_once('=') {
                 let value = unquote(value.trim());
                 weavon_ast::match_name! { key,
                     "id" => self.attr.id = weavon_core::shared::text_from(value),
-                    "role" => self
-                        .attr
-                        .classes
-                        .extend(value.split_whitespace().map(Text::new)),
+                    "role" => self.add_classes(value),
                     "options" | "opts" => self.options.extend(value.split(',').map(str::to_owned)),
-                    _ => self.attr.attributes.push((
-                        weavon_core::shared::text_from(key),
-                        weavon_core::shared::text_from(value),
-                    )),
+                    _ => set(&mut self.attr, key, value),
                 }
                 continue;
             }
@@ -71,36 +65,54 @@ impl Attributes<'_> {
                 rest = weavon_core::shared::str_from(text, value.len());
                 match kind {
                     '#' => self.attr.id = weavon_core::shared::text_from(value.trim()),
-                    '.' => self
-                        .attr
-                        .classes
-                        .extend(value.split_whitespace().map(Text::new)),
+                    '.' => self.add_classes(value),
                     _ => self.options.push(value.trim().into()),
                 }
             }
         }
     }
 
-    pub(super) fn finish(mut self) -> Attr {
-        if !self.options.is_empty() {
-            self.attr.attributes.push((
-                weavon_core::shared::text_from("options"),
-                self.options.join(",").into(),
-            ));
+    pub(super) fn add_classes(&mut self, names: &str) {
+        for name in names.split_whitespace() {
+            self.attr.classes.push(weavon_core::shared::text_from(name));
         }
-        self.attr.attributes.sort_cold();
-        self.attr
+    }
+
+    /// Takes the attributes with the options as one value.
+    pub(super) fn finish(&mut self) -> Attr {
+        let mut attr = std::mem::take(&mut self.attr);
+        if !self.options.is_empty() {
+            set(&mut attr, "options", &self.options.join(","));
+            self.options.clear();
+        }
+        attr.attributes.sort_cold();
+        attr
     }
 }
 
-pub(super) fn fields(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn set(attr: &mut Attr, key: &str, value: &str) {
+    attr.attributes.push((
+        weavon_core::shared::text_from(key),
+        weavon_core::shared::text_from(value),
+    ));
+}
+
+pub(super) fn classed(name: &str) -> Attr {
+    let mut attr = Attr::default();
+    attr.classes.push(weavon_core::shared::text_from(name));
+    attr
+}
+
+/// Splits a text at each comma that is not between quotation marks.
+pub(super) fn fields(text: &str) -> Vec<&str> {
     let mut quoted = false;
-    text.split(move |ch| {
+    text.split(|ch| {
         if ch == '"' {
             quoted = !quoted;
         }
         ch == ',' && !quoted
     })
+    .collect()
 }
 
 pub(super) fn unquote(text: &str) -> &str {
