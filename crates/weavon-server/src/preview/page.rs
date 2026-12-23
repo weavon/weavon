@@ -1,6 +1,3 @@
-//! The rendered document as a list of parts, so that an edit replaces only
-//! the parts that it changes.
-
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -8,65 +5,47 @@ use weavon_ast::slicing::SliceExt as _;
 
 use super::SourceMapEntry;
 
-/// The place of a start tag that shows the source lines of its block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Mark {
-    /// The byte offset after the tag name.
     pub at: usize,
     pub lines: (u32, u32),
     pub is_heading: bool,
 }
 
-/// A block of `GET /sourcemap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry {
-    /// The `id` attribute, or an empty text.
     pub id: String,
     pub kind: &'static str,
     pub tag: &'static str,
     pub lines: (u32, u32),
 }
 
-/// A heading or a paragraph that is not in another block.
 #[derive(Debug, Clone)]
 pub(super) struct Top {
-    /// The byte offset in the source.
     pub source: usize,
-    /// The index in [`Annotated::entries`].
     pub entry: usize,
-    /// The byte offset of the start tag, when the HTML has one.
     pub tag: Option<usize>,
 }
 
-/// The places in rendered HTML that belong to source lines.
 #[derive(Debug, Default)]
 pub(super) struct Annotated {
     pub marks: Vec<Mark>,
     pub entries: Vec<Entry>,
     pub tops: Vec<Top>,
-    /// The byte offset of the footnotes section.
     pub footnotes: Option<usize>,
-    /// Each block found its tag, and each tag found its block.
-    pub is_in_step: bool,
+    pub all_matched: bool,
 }
 
-/// A piece of the source and its HTML. Lines count from the start of the
-/// part, so that an edit before the part does not change the part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Part {
-    /// The number of source bytes.
     pub bytes: usize,
-    /// The number of line ends in the source.
     pub lines: u32,
-    /// The HTML without line attributes.
     pub html: String,
     marks: Vec<Mark>,
     entries: Vec<Entry>,
-    /// The part starts with a top-level heading or paragraph.
     pub is_section: bool,
 }
 
-/// The HTML, the marks and the blocks of a conversion before the split.
 pub(super) struct Rendered {
     pub html: String,
     pub found: Annotated,
@@ -75,7 +54,6 @@ pub(super) struct Rendered {
 #[derive(Default)]
 pub(super) struct Page {
     pub parts: Vec<Part>,
-    /// The source and its format, when an edit can replace a part.
     pub source: Option<super::incremental::Source>,
     pub pdf: Vec<u8>,
     pub deps: Vec<PathBuf>,
@@ -87,12 +65,10 @@ impl Page {
         self.html(0..self.parts.len())
     }
 
-    /// Returns the number of source lines before a part.
     pub(super) fn lines_before(&self, part: usize) -> u32 {
         self.parts.iter().take(part).map(|part| part.lines).sum()
     }
 
-    /// Returns the HTML of `parts` with the line attributes.
     pub(super) fn html(&self, parts: Range<usize>) -> String {
         let mut line = self.lines_before(parts.start);
         let parts = self.parts.get(parts).unwrap_or_default();
@@ -129,7 +105,6 @@ impl Page {
 }
 
 impl Part {
-    /// Returns a part for a whole document.
     pub(super) fn whole(rendered: Rendered) -> Self {
         Part {
             bytes: 0,
@@ -162,7 +137,6 @@ impl Part {
     }
 }
 
-/// A place where one part ends and the next part starts.
 #[derive(Clone, Copy, Default)]
 struct Cut {
     source: usize,
@@ -170,10 +144,6 @@ struct Cut {
     entry: usize,
 }
 
-/// Splits a rendered document at the top-level headings and paragraphs that
-/// `can_start` accepts. The text before the first one is a part of its own,
-/// and so is the footnotes section. Returns `None` when a block of one part
-/// has a line of another part.
 pub(super) fn split(
     Rendered { html, found }: &Rendered,
     text: &str,

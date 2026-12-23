@@ -61,7 +61,6 @@
     }).catch(() => {});
   };
 
-  // Follows the elements of one document in the frame.
   const watch = (doc, win) => {
     const visible = new Set();
     const report = () => {
@@ -111,8 +110,6 @@
     return { doc, each, add, drop };
   };
 
-  // Replaces the elements from the line `from` to the line `until`. Returns
-  // false when the document does not have them side by side in its body.
   const patch = change => {
     if (!view) return false;
     const { doc, each, add, drop } = view;
@@ -146,8 +143,6 @@
     return true;
   };
 
-  // `shown` is the version of the document in the frame, `newest` the last
-  // version that a message named. Changes wait while the frame loads.
   let shown = -1, newest = 0, loading = true, waiting = [];
   const load = () => {
     loading = true;
@@ -206,7 +201,6 @@
   if (typeof EventSource !== 'undefined') {
     const events = new EventSource('/events?patch');
     for (const name of ['reload', 'patch', 'scroll']) events.addEventListener(name, receive);
-    // The page can change before the first connection.
     events.addEventListener('connected', event => {
       receive({ data: JSON.stringify({ type: 'reload', version: JSON.parse(event.data).version }) });
     });

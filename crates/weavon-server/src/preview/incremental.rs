@@ -1,8 +1,6 @@
 //! The render of only the parts of a document that an edit changes.
 //!
-//! A part can depend on the rest of the document, for example through a link
-//! definition, a macro, a footnote or a cross-reference. Two checks keep the
-//! page equal to a full render:
+//! Two checks keep the page equal to a full render:
 //!
 //! - The old text of the changed parts, rendered alone, must give the HTML
 //!   that the page has. So nothing outside these parts has an effect on them.
@@ -22,12 +20,10 @@ use weavon_core::FormatId;
 use super::annotate::{annotate, find_tag_end};
 use super::page::{Page, Part, Rendered, split};
 
-/// The largest changed text, in bytes, that renders alone.
 const MAX_CHANGED: usize = 32 << 10;
-/// The largest text before the first part. Each part renders after it.
 const MAX_LEAD: usize = 16 << 10;
-/// A paragraph around the changed parts, as text and as HTML. A block that
-/// stays open takes the paragraph after it in.
+/// A block that stays open, such as a code fence, takes in the paragraph after
+/// it.
 const FENCE: (&str, &str) = ("weavon\n\n", "<p>weavon</p>");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,13 +33,11 @@ enum Syntax {
     Latex,
 }
 
-/// The text of a page that an edit can change in part.
 pub(super) struct Source {
     text: String,
     syntax: Syntax,
 }
 
-/// A conversion result before the line attributes.
 pub(super) struct Converted {
     pub html: String,
     pub document: Pandoc,
@@ -60,13 +54,11 @@ impl Converted {
     }
 }
 
-/// How a client gets the new page.
 pub(super) enum Change {
     Reload,
     Patch(Patch),
 }
 
-/// The change of a page that a client applies to its elements.
 pub(super) struct Patch {
     /// The source line of the first element to replace.
     from: u32,
@@ -94,11 +86,9 @@ impl Patch {
     }
 }
 
-/// Returns the parts of a page and, for a format that can render a part
-/// alone, the text for the next edit.
 pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, Option<Source>) {
     let parts = Syntax::parse(from)
-        .filter(|_| rendered.found.is_in_step)
+        .filter(|_| rendered.found.all_matched)
         .and_then(|syntax| {
             let parts = split(&rendered, &text, |text, kind| syntax.can_start(text, kind))?;
             let lead = parts.first().filter(|part| !part.is_section);
@@ -112,16 +102,13 @@ pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, 
     }
 }
 
-/// Changes `page` to show `text`, with `convert` for the changed parts only.
-/// Returns `None`, and leaves the page as it is, when the full document must
-/// render again.
 pub(super) fn edit(
     page: &mut Page,
     text: &str,
     convert: impl Fn(&str) -> Option<Converted>,
 ) -> Option<Change> {
     let source = page.source.as_ref()?;
-    let (parts, old, new) = changed(&page.parts, source, text)?;
+    let Changed { parts, old, new } = Changed::find(&page.parts, source, text)?;
     let (old_text, new_text) = (source.text.get(old.clone())?, text.get(new.clone())?);
     let syntax = source.syntax;
     if old_text.len().max(new_text.len()) > MAX_CHANGED
@@ -137,7 +124,6 @@ pub(super) fn edit(
         is_last,
         syntax,
     };
-    // The footnotes section follows the last part.
     if alone.lead_text.len() > MAX_LEAD || (is_last && parts.end != page.parts.len()) {
         return None;
     }
@@ -164,7 +150,7 @@ pub(super) fn edit(
         return None;
     }
 
-    // The LaTeX reader gives one block alone the lines of the environment.
+    // The LaTeX reader gives a block that is alone the lines of its environment.
     let sections = page.parts.iter().filter(|part| part.is_section).count();
     if syntax == Syntax::Latex && sections - shown.len() + changed.len() < 2 {
         return None;
@@ -192,56 +178,63 @@ pub(super) fn edit(
     }))
 }
 
-/// Finds the parts that differ, with their old bytes and their new bytes.
-fn changed(
-    parts: &[Part],
-    source: &Source,
-    new: &str,
-) -> Option<(Range<usize>, Range<usize>, Range<usize>)> {
-    let old = source.text.as_str();
-    if old == new {
-        return None;
-    }
-    let same = |a: &mut dyn Iterator<Item = (u8, u8)>| a.take_while(|(a, b)| a == b).count();
-    let prefix = same(&mut old.bytes().zip(new.bytes()));
-    let room = old.len().min(new.len()) - prefix;
-    let suffix = same(&mut old.bytes().rev().zip(new.bytes().rev()).take(room));
-    // An insertion has an empty old range, and belongs to the part at its place.
-    let last_changed = (old.len() - suffix).max(prefix + 1) - 1;
-    let sections: Vec<(usize, Range<usize>)> = parts
-        .iter()
-        .enumerate()
-        .scan(0, |at, (index, part)| {
-            let start = *at;
-            *at += part.bytes;
-            Some((part.is_section, index, start..*at))
-        })
-        .filter_map(|(is_section, index, bytes)| is_section.then_some((index, bytes)))
-        .collect();
-    let holds = |at: usize| {
-        let found = sections.iter().position(|(_, bytes)| bytes.contains(&at));
-        found.or((at >= old.len())
-            .then(|| sections.len().checked_sub(1))
-            .flatten())
-    };
-    let (mut first, mut last) = (holds(prefix)?, holds(last_changed)?);
-    loop {
-        let (first_part, first_bytes) = sections.get(first)?;
-        let (last_part, last_bytes) = sections.get(last)?;
-        let old_bytes = first_bytes.start..last_bytes.end;
-        let new_bytes = old_bytes.start..(old_bytes.end + new.len()).checked_sub(old.len())?;
-        let text = new.get(new_bytes.clone())?;
-        if last + 1 < sections.len() && !text.ends_with("\n\n") {
-            last += 1;
-        } else if !source.syntax.can_start(text, "heading") {
-            first = first.checked_sub(1)?;
-        } else {
-            return Some((*first_part..last_part + 1, old_bytes, new_bytes));
+/// The parts that an edit changes, with their bytes in the old text and in the
+/// new text.
+struct Changed {
+    parts: Range<usize>,
+    old: Range<usize>,
+    new: Range<usize>,
+}
+
+impl Changed {
+    fn find(parts: &[Part], source: &Source, new: &str) -> Option<Self> {
+        let old = source.text.as_str();
+        if old == new {
+            return None;
+        }
+        let same = |a: &mut dyn Iterator<Item = (u8, u8)>| a.take_while(|(a, b)| a == b).count();
+        let prefix = same(&mut old.bytes().zip(new.bytes()));
+        let room = old.len().min(new.len()) - prefix;
+        let suffix = same(&mut old.bytes().rev().zip(new.bytes().rev()).take(room));
+        let last_changed = (old.len() - suffix).max(prefix + 1) - 1;
+        let sections: Vec<(usize, Range<usize>)> = parts
+            .iter()
+            .enumerate()
+            .scan(0, |at, (index, part)| {
+                let start = *at;
+                *at += part.bytes;
+                Some((part.is_section, index, start..*at))
+            })
+            .filter_map(|(is_section, index, bytes)| is_section.then_some((index, bytes)))
+            .collect();
+        let holds = |at: usize| {
+            let found = sections.iter().position(|(_, bytes)| bytes.contains(&at));
+            found.or((at >= old.len())
+                .then(|| sections.len().checked_sub(1))
+                .flatten())
+        };
+        let (mut first, mut last) = (holds(prefix)?, holds(last_changed)?);
+        loop {
+            let (first_part, first_bytes) = sections.get(first)?;
+            let (last_part, last_bytes) = sections.get(last)?;
+            let old_bytes = first_bytes.start..last_bytes.end;
+            let new_bytes = old_bytes.start..(old_bytes.end + new.len()).checked_sub(old.len())?;
+            let text = new.get(new_bytes.clone())?;
+            if last + 1 < sections.len() && !text.ends_with("\n\n") {
+                last += 1;
+            } else if !source.syntax.can_start(text, "heading") {
+                first = first.checked_sub(1)?;
+            } else {
+                return Some(Self {
+                    parts: *first_part..last_part + 1,
+                    old: old_bytes,
+                    new: new_bytes,
+                });
+            }
         }
     }
 }
 
-/// The surroundings of parts that render without the rest of the document.
 struct Alone<'a> {
     lead: Option<&'a Part>,
     lead_text: &'a str,
@@ -255,15 +248,11 @@ impl Alone<'_> {
         [self.lead_text, FENCE.0, text, after].concat()
     }
 
-    /// Returns the HTML before the parts.
     fn html_before(&self) -> String {
         let lead = self.lead.map_or("", |lead| lead.html.as_str());
         [lead, FENCE.1, "\n"].concat()
     }
 
-    /// Returns the parts of `text` from the conversion of its full text.
-    /// `shift` is the number of code blocks that only the full document has
-    /// before them.
     fn parts(&self, mut converted: Converted, text: &str, shift: u64) -> Option<Vec<Part>> {
         if shift > 0 {
             let before = self.html_before();
@@ -272,7 +261,7 @@ impl Alone<'_> {
         }
         let text = self.full_text(text);
         let rendered = converted.annotate(&text);
-        if !rendered.found.is_in_step || rendered.found.footnotes.is_some() {
+        if !rendered.found.all_matched || rendered.found.footnotes.is_some() {
             return None;
         }
         let can_start = |text: &str, kind| self.syntax.can_start(text, kind);
@@ -294,8 +283,6 @@ impl Alone<'_> {
     }
 }
 
-/// Finds the numbers in `id="cb7"`, `id="cb7-1"` and `href="#cb7-1"`. The HTML
-/// writer numbers the code blocks of the document.
 fn code_numbers(html: &str) -> impl Iterator<Item = (Range<usize>, u64)> {
     html.match_indices("cb").filter_map(|(at, _)| {
         let before = html.get(..at)?;
@@ -320,7 +307,6 @@ fn shift_code_numbers(html: &str, shift: u64) -> String {
     out
 }
 
-/// Returns the pieces of HTML that other parts can name or count.
 fn landmarks(html: &str) -> Vec<&str> {
     const TITLES: [&str; 8] = ["h1", "h2", "h3", "h4", "h5", "h6", "caption", "figcaption"];
     const OBJECTS: [&str; 8] = [
@@ -341,8 +327,8 @@ fn landmarks(html: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Returns each text in square brackets. A link definition or a heading in
-/// another part can make a link of it.
+/// In Markdown, a link definition or a heading in another part can make a link
+/// of a text in square brackets.
 fn bracketed(html: &str) -> Vec<&str> {
     html.split('[')
         .skip(1)
@@ -352,7 +338,6 @@ fn bracketed(html: &str) -> Vec<&str> {
 
 impl Syntax {
     fn parse(from: &str) -> Option<Self> {
-        // Extensions such as `x_crossref` number things across the document.
         match FormatId::from_name(from)? {
             FormatId::Markdown | FormatId::Gfm | FormatId::Commonmark | FormatId::CommonmarkX => {
                 Some(Self::Markdown)
@@ -363,8 +348,6 @@ impl Syntax {
         }
     }
 
-    /// Whether a block at the start of `text` begins in the same way after
-    /// any other complete block.
     fn can_start(self, text: &str, kind: &str) -> bool {
         let Some(first) = text.chars().next() else {
             return false;
@@ -382,8 +365,6 @@ impl Syntax {
         }
     }
 
-    /// Returns the words that can have an effect outside of `text`, in order.
-    /// Returns `None` when any word of `text` can have one.
     fn fixed_words(self, text: &str) -> Option<Vec<&str>> {
         const DEFINITIONS: [&str; 26] = [
             "]:",
@@ -416,7 +397,7 @@ impl Syntax {
         if DEFINITIONS.iter().any(|name| text.contains(name)) {
             return None;
         }
-        if self != Self::Markdown && !self.is_closed(text) {
+        if self != Self::Markdown && !self.is_balanced(text) {
             return None;
         }
         // A comment and raw HTML give a meaning to plain characters.
@@ -483,8 +464,7 @@ impl Syntax {
         }
     }
 
-    /// Whether each bracket and each math or code delimiter has its pair.
-    fn is_closed(self, text: &str) -> bool {
+    fn is_balanced(self, text: &str) -> bool {
         let mut open = Vec::new();
         let is_nested = text.chars().all(|c| match c {
             '{' | '[' => {

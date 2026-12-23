@@ -21,10 +21,11 @@ pub(super) type Listed = std::fs::File;
 #[cfg(not(unix))]
 pub(super) type Listed = OpenFolder;
 
-/// Open handles that keep a folder at its path. Windows does not rename or
-/// delete an open folder, or a folder above it, so no other folder can take
-/// the path. `std` has no stable access to the volume and the index of a file
-/// there, which would tell two folders at one path apart.
+/// Open handles that keep a folder at its path. While a handle without
+/// `FILE_SHARE_DELETE` is open, Windows does not rename or delete the folder,
+/// or a folder above it, so no other folder can take the path. `std` has no
+/// stable access to the volume and the index of a file there, which would tell
+/// two folders at one path apart.
 #[cfg(windows)]
 #[derive(Debug)]
 pub(super) struct Hold {
@@ -33,9 +34,8 @@ pub(super) struct Hold {
 
 #[cfg(windows)]
 impl Hold {
-    /// Holds the folder at the canonical path `path`. The account can lack
-    /// the right to open a folder above it. The open folder below protects
-    /// that one too.
+    /// The account can lack the right to open a folder above `path`. The open
+    /// folder below protects that one too.
     pub(super) fn new(path: &std::path::Path) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt as _;
 

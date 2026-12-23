@@ -2,20 +2,21 @@
 //! RFC 6455 WebSocket (`/ws`) on a loopback address with bidirectional
 //! editor <-> preview scroll synchronization powered by [`weavon::SpanTable`].
 //!
-//! A watcher thread checks the modification time and the size of the input
-//! and of its `x_include` files every 10 ms. After a change, the server waits
-//! until one more check reads the same files and the same input (half a second
-//! for an empty input). Then it renders the document again with
+//! A watcher thread checks at a short interval the modification time and the
+//! size of the input and of its `x_include` files. After a change, the server
+//! waits until one more check reads the same files and the same input (half a
+//! second for an empty input). Then it renders the document again with
 //! source-span tracking enabled, annotates rendered HTML blocks with
 //! `data-source-line` and `data-source-line-end` attributes, updates
 //! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
 //!
-//! An edit of some paragraphs of a Markdown, Typst or LaTeX document renders
-//! only these paragraphs. The page stays equal to the page of a full render.
-//! A client that opens `/ws?patch` or `/events?patch` then gets a `patch`
-//! event with the new elements in place of the `reload` event. An edit that
-//! can change other parts of the page renders the full document. Examples are
-//! an edit of metadata, a macro, a heading, a note or a link definition.
+//! In an HTML preview, an edit of some blocks of a Markdown, Typst or LaTeX
+//! document renders only the blocks near the edit. The page stays equal to the
+//! page of a full render. A client that opens `/ws?patch` or `/events?patch`
+//! can then get a `patch` event with the new elements in place of the `reload`
+//! event. An edit that can change other parts of the page renders the full
+//! document. Examples are an edit of metadata, a macro, a heading, a note or a
+//! link definition.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -149,7 +150,6 @@ const MAX_WS_CLIENTS: usize = 16;
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
-/// The time between two checks of the watched files.
 const POLL: Duration = Duration::from_millis(10);
 const SETTLE_POLLS: u32 = 1;
 /// A writer that truncates a file and then writes it leaves the file empty
@@ -171,7 +171,6 @@ const SLIDES_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https:/
 struct Client {
     stream: TcpStream,
     write: Mutex<()>,
-    /// The client asked for patches with `/ws?patch`.
     applies_patches: bool,
 }
 
@@ -194,7 +193,6 @@ struct SseClient {
     stream: TcpStream,
     write: Mutex<()>,
     channel: SseChannel,
-    /// The client asked for patches with `/events?patch`.
     applies_patches: bool,
 }
 
@@ -380,7 +378,6 @@ impl Watch {
             quiet_polls: 0,
         };
         watch.show(state);
-        // The first render is not a change.
         state.version.store(0, Ordering::Release);
         watch
     }
@@ -429,25 +426,19 @@ fn infer_from_extension(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The result of one HTML conversion.
 struct Conversion {
     converted: Converted,
     deps: Vec<PathBuf>,
-    /// The conversion used no file and no other input than the text.
-    is_closed: bool,
+    reads_only_text: bool,
 }
 
 impl State {
-    /// Renders `bytes` and tells the clients. A small edit of the shown
-    /// document renders only the parts that it changes.
     fn show(&self, name: &str, bytes: &[u8]) {
         if !self.edit(name, bytes) {
             self.replace(self.render(name, bytes));
         }
     }
 
-    /// Shows an edit of the current page. Returns `false`, and changes
-    /// nothing, when the full document must render again.
     fn edit(&self, name: &str, bytes: &[u8]) -> bool {
         let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
             return false;
@@ -459,19 +450,17 @@ impl State {
         }
         let change = incremental::edit(&mut page, &text, |text| {
             let conversion = convert(name, text.as_bytes(), &options).ok()?;
-            conversion.is_closed.then_some(conversion.converted)
+            conversion.reads_only_text.then_some(conversion.converted)
         });
         let Some(change) = change else {
             return false;
         };
-        let version = self.next_version();
+        let version = self.next_version(&page);
         drop(page);
         self.announce(version, &change);
         true
     }
 
-    /// Shows a page. A page of a failed render keeps the files to watch of
-    /// the last good render.
     fn replace(&self, mut page: Page) {
         let version = {
             let mut current = lock(&self.page);
@@ -479,13 +468,12 @@ impl State {
                 page.deps = std::mem::take(&mut current.deps);
             }
             *current = page;
-            self.next_version()
+            self.next_version(&current)
         };
         self.announce(version, &Change::Reload);
     }
 
-    /// Call this with the lock of the page, so that a version names one page.
-    fn next_version(&self) -> u64 {
+    fn next_version(&self, _shown: &Page) -> u64 {
         self.version.fetch_add(1, Ordering::AcqRel) + 1
     }
 
@@ -547,7 +535,10 @@ impl State {
             PreviewFormat::Html => convert(name, bytes, &options).map(|conversion| {
                 let text = lossy_source_text(bytes);
                 let rendered = conversion.converted.annotate(&text);
-                let from = options.from.as_deref().filter(|_| conversion.is_closed);
+                let from = options
+                    .from
+                    .as_deref()
+                    .filter(|_| conversion.reads_only_text);
                 let (parts, source) = incremental::open(rendered, text, from.unwrap_or_default());
                 Page {
                     parts,
@@ -566,8 +557,6 @@ impl State {
         }
     }
 
-    /// Tells each client that the page changed. A client that applies
-    /// patches gets the patch, and each other client a reload.
     fn announce(&self, version: u64, change: &Change) {
         let reload = format!(
             "{{\"type\":\"reload\",\"format\":\"{}\",\"version\":{}}}",
@@ -885,7 +874,7 @@ fn convert(name: &str, bytes: &[u8], options: &PipelineOptions) -> weavon::Resul
             document: result.document,
             spans,
         },
-        is_closed: log.paths().is_empty() && !log.untrackable(),
+        reads_only_text: log.paths().is_empty() && !log.untrackable(),
         deps: result
             .included_files
             .into_iter()
@@ -894,7 +883,6 @@ fn convert(name: &str, bytes: &[u8], options: &PipelineOptions) -> weavon::Resul
     })
 }
 
-/// Returns the text whose offsets the source spans have.
 fn source_text(text: &str) -> String {
     normalize_line_endings(text.strip_prefix('\u{FEFF}').unwrap_or(text))
 }

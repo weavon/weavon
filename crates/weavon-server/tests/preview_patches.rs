@@ -81,7 +81,6 @@ impl Socket {
 
 const LINE: &str = " data-source-line=\"";
 
-/// Returns the start of the first tag with a source line.
 fn tag_at(page: &str, line: &Value) -> usize {
     let attribute = format!("{LINE}{line}\"");
     let at = page.find(&attribute).expect("an element with the line");
@@ -109,7 +108,6 @@ fn shift_lines(html: &str, delta: i64) -> String {
     out + rest
 }
 
-/// A client that applies patches.
 struct Client {
     handle: PreviewHandle,
     socket: Socket,
@@ -130,8 +128,6 @@ impl Client {
         }
     }
 
-    /// Changes the document. Returns whether the client got a patch, after
-    /// it compared its page with a full render.
     fn update(&mut self, text: &str) -> bool {
         self.handle.update(&format!("doc.{}", self.extension), text);
         let message = self.socket.message();
@@ -155,7 +151,6 @@ impl Client {
             self.page = get(addr, "/content");
         }
         assert_eq!(message["version"], self.handle.version());
-        // A new preview has no earlier page, so it renders the full document.
         let new = preview();
         new.update(&format!("doc.{}", self.extension), text);
         let full = new.local_addr();
@@ -176,7 +171,6 @@ const TYPST: &str = "#let name = \"Weavon\"\n\n= First <first>\n\nOne _plain_ pa
 
 const LATEX: &str = "\\documentclass{article}\n\\newcommand{\\name}{Weavon}\n\\begin{document}\n\n\\section{First}\\label{first}\n\nOne \\emph{plain} paragraph.\nIt has two lines.\n\n\\begin{itemize}\n\\item item one\n\\item item two\n\\end{itemize}\n\nThe name is \\name{} here.\n\n\\begin{verbatim}\nx = 1\n\\end{verbatim}\n\n\\subsection{Second}\n\nAnother paragraph, see \\ref{first}.\n\nSome $x^2$ math.\n\n\\section{Last}\n\nThe last paragraph.\n\n\\end{document}\n";
 
-/// An edit, and whether the client gets a patch for it.
 type Edit = (&'static str, &'static str, bool);
 
 fn check(extension: &'static str, document: &str, edits: &[Edit]) {
@@ -185,7 +179,6 @@ fn check(extension: &'static str, document: &str, edits: &[Edit]) {
         assert_ne!(changed, document, "{old:?} is not in the document");
         let mut client = Client::open(extension, document);
         assert_eq!(client.update(&changed), *is_patch, "{old:?} to {new:?}");
-        // The way back starts from the state that the edit left.
         client.update(document);
     }
 }
@@ -209,7 +202,6 @@ fn a_markdown_edit_gives_the_page_of_a_full_render() {
             ("A table follows.\n\n", "", true),
             ("x = 1", "x = 100", true),
             ("fn main() {}", "fn main() {\n}", true),
-            // The notes of the document follow this paragraph.
             ("The last", "The very last", false),
             ("| 1 | 2 |", "| 1 | 3 |", true),
             ("# First", "# Primary", false),
@@ -324,7 +316,6 @@ fn a_latex_edit_gives_the_page_of_a_full_render() {
     );
 }
 
-/// The numbers of a linear congruential generator.
 struct Random(u64);
 
 impl Random {
@@ -337,16 +328,12 @@ impl Random {
     }
 }
 
-/// Changes one paragraph of the document at a time. An edit can leave a
-/// document that must always render in full, so the document starts again
-/// after some edits.
 fn check_random_edits(extension: &'static str, document: &str, pieces: &[&str], seed: u64) {
     const STEPS: usize = 100;
     let mut random = Random(seed);
     let mut text = document.to_owned();
     let mut client = Client::open(extension, &text);
     let mut patches = 0;
-    // Half of the new paragraphs are plain ones, the first in the list.
     let piece = |random: &mut Random| {
         let count = if random.below(2) == 0 {
             2

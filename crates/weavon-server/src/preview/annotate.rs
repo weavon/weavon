@@ -51,7 +51,6 @@ fn resolve_node_span(spans: &SpanTable, path: &NodePath, children: &[Block]) -> 
 
 struct BlockAnnotation {
     lines: (u32, u32),
-    /// The index in [`Annotated::tops`].
     top: Option<usize>,
 }
 
@@ -295,9 +294,6 @@ impl Collector<'_> {
     }
 }
 
-/// Finds the places in rendered preview HTML that get the source lines of a
-/// block, from the [`SpanTable`] of the conversion, and the matching
-/// [`Entry`] list for `GET /sourcemap`.
 pub(super) fn annotate(html: &str, doc: &Pandoc, spans: &SpanTable, source: &str) -> Annotated {
     if spans.is_empty() {
         return annotate_headings_fallback(html, source);
@@ -336,7 +332,7 @@ pub(super) fn find_tag_end(html: &str) -> Option<usize> {
 fn place_marks(html: &str, mut queues: AnnotationQueues) -> Annotated {
     let mut marks = Vec::with_capacity(queues.entries.len());
     let mut footnotes = None;
-    let mut is_in_step = true;
+    let mut all_matched = true;
     let mut rest = html;
     let mut skip_pre: usize = 0;
     let mut skip_svg: usize = 0;
@@ -348,14 +344,13 @@ fn place_marks(html: &str, mut queues: AnnotationQueues) -> Annotated {
         rest = rest.at(lt..);
         let tag_at = html.len() - rest.len();
 
-        // A comment has no block.
         if rest.starts_with("<!--") {
             let end = rest.find("-->").map_or(rest.len(), |pos| pos + 3);
             rest = rest.at(end..);
             continue;
         }
         let Some(gt) = find_tag_end(rest) else {
-            is_in_step = false;
+            all_matched = false;
             break;
         };
         let inner = rest.at(1..gt);
@@ -466,7 +461,7 @@ fn place_marks(html: &str, mut queues: AnnotationQueues) -> Annotated {
             _ => continue,
         };
         let Some(annotation) = queue.pop_front() else {
-            is_in_step = false;
+            all_matched = false;
             continue;
         };
         if let Some(top) = annotation.top.and_then(|top| queues.tops.get_mut(top)) {
@@ -480,13 +475,13 @@ fn place_marks(html: &str, mut queues: AnnotationQueues) -> Annotated {
         });
     }
     let open = skip_pre + skip_svg + skip_script + skip_style + skip_footnotes;
-    is_in_step &= open == 0 && queues.are_empty();
+    all_matched &= open == 0 && queues.are_empty();
     Annotated {
         marks,
         entries: queues.entries,
         tops: queues.tops,
         footnotes,
-        is_in_step,
+        all_matched,
     }
 }
 
