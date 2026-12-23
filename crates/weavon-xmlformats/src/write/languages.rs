@@ -12,6 +12,9 @@
 //! language here.
 
 pub(super) fn known_language(classes: &[weavon_ast::Text]) -> &str {
+    if classes.is_empty() {
+        return "";
+    }
     let table = weavon_data::cold::get(weavon_data::cold::XMLFORMATS_LANGUAGES);
     let (names, exts) = table.split_once("\n\n").unwrap_or((table, ""));
     for class in classes {

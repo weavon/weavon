@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::SliceExt as _;
 
@@ -103,8 +104,12 @@ pub(crate) fn read(
         return Err(size_error());
     }
     let source = sources.concat();
-    let mut expanded = String::with_capacity(source.len());
-    expand_tabs(&source, options.tab_stop, &mut |_, _, c| expanded.push(c));
+    let mut expanded = Cow::Borrowed(source.as_str());
+    if source.contains('\t') {
+        let mut text = String::with_capacity(source.len());
+        expand_tabs(&source, options.tab_stop, &mut |_, _, c| text.push(c));
+        expanded = Cow::Owned(text);
+    }
     let doc = parse(&expanded, options, context, size, false)?;
     if context.track_source_spans() {
         let positioned = parse(&expanded, options, context, size, true)?;

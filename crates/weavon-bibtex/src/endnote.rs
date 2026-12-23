@@ -57,11 +57,13 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             "unexpected content after the root XML element",
         )));
     }
-    // An XML entity can add records that the source text does not show.
-    let places = records(&input);
-    if places.len() == references.len() {
-        for (reference, place) in references.iter_mut().zip(places) {
-            reference.0 = place;
+    if context.track_source_spans() {
+        let places = records(&input);
+        // An XML entity can add records that the source text does not show.
+        if places.len() == references.len() {
+            for (reference, place) in references.iter_mut().zip(places) {
+                reference.0 = place;
+            }
         }
     }
     Ok(document(references, context))

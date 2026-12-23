@@ -136,18 +136,21 @@ impl Runs {
             } else {
                 traced.span.cover(span)
             };
-            let mut records = nested_kinds(&items);
-            if append(&mut inlines, items) {
-                records.remove(0);
+            let records = if span.is_empty() {
+                Vec::new()
+            } else {
+                nested_kinds(&items)
+            };
+            let joined = append(&mut inlines, items);
+            if joined {
                 if let Some((_, whole)) = traced.inlines.get_mut(outer) {
                     *whole = whole.cover(span);
                 }
             } else {
                 outer = traced.inlines.len();
             }
-            traced
-                .inlines
-                .extend(records.into_iter().map(|kind| (kind, span)));
+            let records = records.into_iter().skip(usize::from(joined));
+            traced.inlines.extend(records.map(|kind| (kind, span)));
         }
         inlines
     }
@@ -634,7 +637,9 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
-            crate::check_deadline(self.context)?;
+            if index.is_multiple_of(64) {
+                crate::check_deadline(self.context)?;
+            }
             let token = tokens.copy_at(index);
             self.budget.trace.at = self.token_span(index);
             index += 1;
