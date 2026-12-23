@@ -1227,6 +1227,9 @@ mod tests {
         "FLAGS IN OPEN OPTIONS",
         "NEW FLAGS",
         "NEW FLAGS OF A MACRO",
+        "OPTIONS WITH AN OPEN CONDITIONAL",
+        "OPEN OPTIONS WITH AN OPEN CONDITIONAL",
+        "OPTIONS BEFORE ONE FI",
     ];
 
     fn new_flags(n: usize) -> String {
@@ -1280,6 +1283,16 @@ mod tests {
             }
             "NEW FLAGS" => new_flags(n),
             "NEW FLAGS OF A MACRO" => format!("\\def\\m{{{}}}\\m", new_flags(n)),
+            "OPTIONS WITH AN OPEN CONDITIONAL" => {
+                let option = "\\foo[\\t \\iffalse ]\\fi a]b ";
+                format!("\\def\\t{{\\iffalse}}{}", option.repeat(n))
+            }
+            "OPEN OPTIONS WITH AN OPEN CONDITIONAL" => {
+                format!("\\def\\t{{\\iffalse}}{}", "\\foo[\\t a ".repeat(n))
+            }
+            "OPTIONS BEFORE ONE FI" => {
+                format!("\\def\\t{{\\iftrue}}{}\\fi", "\\foo[\\t a]b ".repeat(n))
+            }
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
             }

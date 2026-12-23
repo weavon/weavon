@@ -346,7 +346,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 idx += 1;
             }
             if let Some(end_idx) = close_pos {
-                self.macros.define(
+                self.define_macro(
                     def_name,
                     Macro {
                         parameters: 0,
@@ -388,7 +388,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&next) = self.tokens.get(scan)
             && next.span.is_source()
             && next.tag() != KindTag::Open
-            && raw_fast::raw_options_end(&self.tokens, scan, (self.input, &self.pool), &mut 0)
+            && raw_fast::raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)
                 == Some(scan)
             && !raw_fast::may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
         {

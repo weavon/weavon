@@ -405,7 +405,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     && let Some(signature) = Signature::read(spec, self.input, &self.pool)
                 {
                     let from_package = self.package_end.is_some();
-                    self.macros.define(
+                    self.define_macro(
                         name,
                         Macro {
                             parameters: 0,
@@ -467,7 +467,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         },
                     };
                     if !definitions::is_ignored_macro_def(&name) {
-                        self.macros.define(name, definition, level, false);
+                        self.define_macro(name, definition, level, false);
                     }
                 }
             }

@@ -121,7 +121,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         });
         if !is_ignored_macro_def(&name) {
-            self.macros.define(name, definition, level, global);
+            self.define_macro(name, definition, level, global);
         }
         Ok(())
     }
@@ -207,7 +207,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         });
         if !name.is_empty() && !is_ignored_macro_def(&name) {
             let from_package = self.package_end.is_some();
-            self.macros.define(
+            self.define_macro(
                 name,
                 Macro {
                     parameters,
@@ -287,7 +287,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         if !is_ignored_macro_def(&name) {
             let from_package = self.package_end.is_some();
-            self.macros.define(
+            self.define_macro(
                 name,
                 Macro {
                     parameters,

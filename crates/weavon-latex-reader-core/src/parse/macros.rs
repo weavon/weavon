@@ -1,4 +1,4 @@
-//! The macros of the document.
+//! The macros of the document, and the conditionals that their bodies open.
 
 use std::sync::OnceLock;
 
@@ -21,6 +21,7 @@ pub struct Macro {
 #[derive(Debug, Clone, Default)]
 pub struct BodyFacts {
     is_plain_text: OnceLock<bool>,
+    has_conditional_word: OnceLock<bool>,
 }
 
 impl Macro {
@@ -37,5 +38,61 @@ impl Macro {
                 let plain = |tok: &Tok| matches!(tok.tag(), KindTag::Letters | KindTag::Space);
                 self.body.iter().all(plain)
             })
+    }
+}
+
+impl Parser<'_, '_> {
+    /// The value of the conditional that the macro `tok` opens and does not end,
+    /// as for `\def\t{\iftrue}`. `None` for each other token.
+    pub fn macro_opens(&self, tok: &Tok) -> Option<bool> {
+        if !self.macros_open || tok.frozen {
+            return None;
+        }
+        let mut fuel = MAX_OPTION_TOKENS;
+        self.body_opens(self.simple_macro(tok)?, &mut fuel).ok()?
+    }
+
+    fn simple_macro(&self, tok: &Tok) -> Option<&Macro> {
+        let definition = self.macros.get(self.tok_word(tok)?)?;
+        definition.has_no_arguments().then_some(definition)
+    }
+
+    /// The conditional that the body of a macro opens. An error for a body with
+    /// another conditional word or with a `]`, and for one that uses all the
+    /// `fuel`.
+    fn body_opens(&self, definition: &Macro, fuel: &mut usize) -> Result<Option<bool>, ()> {
+        let tokens = definition.body.len();
+        *fuel = fuel.checked_sub(tokens + 1).ok_or(())?;
+        self.scanned.set(self.scanned.get() + tokens);
+        let mut opened = None;
+        for tok in &*definition.body {
+            let opens = if tok.kind() == Kind::Other(']') {
+                return Err(());
+            } else if let Some(word) = self.conditional_word(tok) {
+                let value = (self.cold.evaluated_condition)(self, word);
+                if value.is_none()
+                    && (matches!(word, "else" | "fi") || self.starts_conditional(word))
+                {
+                    return Err(());
+                }
+                value
+            } else if let Some(definition) = self.simple_macro(tok) {
+                self.body_opens(definition, fuel)?
+            } else {
+                None
+            };
+            if opens.is_some() && opened.replace(opens).is_some() {
+                return Err(());
+            }
+        }
+        Ok(opened.flatten())
+    }
+
+    pub fn define_macro(&mut self, name: Text, definition: Macro, level: u32, global: bool) {
+        self.macros_open |= *definition.facts.has_conditional_word.get_or_init(|| {
+            let mut body = definition.body.iter();
+            body.any(|tok| self.conditional_word(tok).is_some())
+        });
+        self.macros.define(name, definition, level, global);
     }
 }

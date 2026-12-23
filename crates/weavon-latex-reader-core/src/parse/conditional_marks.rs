@@ -296,6 +296,14 @@ impl ConditionalMarks {
         Some((divides, *self.words.get(end)?))
     }
 
+    /// The index of the first token from `index` on that ends a conditional
+    /// which starts before `index`.
+    pub fn end_after(&self, index: usize) -> Option<usize> {
+        let word = self.words.partition_point(|mark| mark.index < index);
+        let end = self.tree.first(word, -1, |range| range.least)?;
+        Some(self.words.get(end)?.index)
+    }
+
     /// The index of the token that starts the conditional which the token
     /// `index` divides or ends.
     pub fn start_of(&self, index: usize) -> Option<usize> {

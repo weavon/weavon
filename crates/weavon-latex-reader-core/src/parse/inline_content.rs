@@ -266,7 +266,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             && !self.extensions.contains(Extension::RawTex)
             && self.copies == 0
             && self.depth < self.max_depth
-            && self.flags.is_empty();
+            && self.flags.is_empty()
+            && !self.macros_open;
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {

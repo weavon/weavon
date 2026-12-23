@@ -370,6 +370,24 @@ impl<'a, 'c> Parser<'a, 'c> {
         position
     }
 
+    /// True when the live input from the token `at` on ends `open` conditionals
+    /// that start before it.
+    pub fn input_ends(&self, marks: &ConditionalMarks, mut at: usize, mut open: usize) -> bool {
+        while open > 0 {
+            let Some(end) = marks.end_after(at) else {
+                return false;
+            };
+            match self.skips.jumps.last_to(end) {
+                Some(&(_, skip)) if skip.to > end => at = skip.to,
+                _ => {
+                    at = end + 1;
+                    open -= 1;
+                }
+            }
+        }
+        true
+    }
+
     pub fn next_place(&self) -> usize {
         match self.pending.len() {
             0 => self.input_place(self.raw_position()),

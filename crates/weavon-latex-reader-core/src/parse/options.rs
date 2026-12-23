@@ -123,9 +123,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         let mut inner_brackets = option.inner_brackets;
         loop {
             if option.conditionals == Conditionals::Evaluated
-                && self
-                    .peek_raw()
-                    .is_some_and(|tok| self.conditional_word(tok).is_some())
+                && self.peek_raw().is_some_and(|tok| {
+                    self.conditional_word(tok).is_some() || self.macro_opens(tok).is_some()
+                })
                 && (self.cold.read_conditional)(self)
             {
                 continue;
@@ -158,15 +158,28 @@ impl<'a, 'c> Parser<'a, 'c> {
         if plain_scans() {
             return option_end(self.chosen(tokens, usize::MAX, conditionals));
         }
-        if self.closes.is_empty(conditionals) || !self.pending.is_empty() {
+        let opens_in_macro = conditionals == Conditionals::Evaluated && self.macros_open;
+        let read_tokens = self.closes.is_empty(conditionals) || !self.pending.is_empty();
+        if read_tokens && !opens_in_macro {
             let mut chosen = self.chosen(tokens, MAX_OPTION_TOKENS, conditionals);
             if let Ok(end) = first_option_end(&mut chosen)
-                && chosen.conditionals == conditionals
+                && !chosen.is_cut
             {
                 return Some(end);
             }
         }
         let start = self.closes_at(tokens.place, conditionals);
+        let pending = tokens.place.saturating_sub(self.tokens.len());
+        if conditionals == Conditionals::Evaluated
+            && (opens_in_macro || self.closes.has_pending_word(pending))
+            && self.may_rescan()
+        {
+            let scanned = self.scanned.get();
+            let end = option_end(self.chosen(tokens, usize::MAX, conditionals));
+            let rescans = self.rescans.get() + self.scanned.get() - scanned;
+            self.rescans.set(rescans);
+            return end;
+        }
         let bracket = self.closes_at(start.bracket?.get() as usize, conditionals);
         Some((start.live - bracket.live) as usize)
     }
@@ -186,6 +199,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             count,
             conditionals,
             open: Vec::new(),
+            without_end: 0,
+            is_cut: false,
         }
     }
 
@@ -277,6 +292,10 @@ pub fn is_tex_conditional(name: &str) -> bool {
     )
 }
 
+/// The number of searches for a `\fi` that find none before the rest of an
+/// option keeps its conditionals. Each search can read the full text.
+const MAX_WITHOUT_END: usize = 8;
+
 struct OpenOption {
     open: Tok,
     inner_brackets: usize,
@@ -290,10 +309,36 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     read: usize,
     count: usize,
     conditionals: Conditionals,
-    open: Vec<bool>,
+    /// The open conditionals of `pending` and of macros. The value is the index
+    /// of the input token where the conditional starts, or `None` for a
+    /// conditional that Pandoc does not evaluate.
+    open: Vec<Option<usize>>,
+    /// The number of false conditionals that no `\fi` ends. Pandoc reads them
+    /// as other commands.
+    without_end: usize,
+    /// True when `count` stopped the search for the end of a branch.
+    is_cut: bool,
 }
 
 impl<'p> ChosenTokens<'p, '_, '_> {
+    /// The index of the input token at `place`. The tokens of `pending` come
+    /// before the next input token.
+    fn index_of(&self, place: usize) -> usize {
+        let index = self.parser.tokens.len().checked_sub(place);
+        index.unwrap_or(self.parser.position)
+    }
+
+    /// True when the `\else` or `\fi` at `index` belongs to a conditional of
+    /// `pending` or of a macro, and not to one of the input.
+    fn ends_open(&self, index: usize) -> bool {
+        let Some(Some(opened)) = self.open.last() else {
+            return false;
+        };
+        let marks = self.parser.conditionals.get();
+        let start = marks.and_then(|marks| marks.start_of(index));
+        start.is_some_and(|start| start < *opened)
+    }
+
     fn read(&mut self) -> Option<&'p Tok> {
         if self.read == self.count {
             return None;
@@ -305,13 +350,26 @@ impl<'p> ChosenTokens<'p, '_, '_> {
     fn pass_branch(&mut self, to_else: bool) -> bool {
         let (start, read) = (self.tokens.clone(), self.read);
         let mut nesting = 0usize;
-        while let Some(tok) = self.read() {
+        let mut in_input = false;
+        loop {
+            if !in_input && self.tokens.place <= self.parser.tokens.len() {
+                in_input = true;
+                let from = self.index_of(self.tokens.place);
+                let marks = self.parser.conditionals.get();
+                if marks.is_some_and(|marks| !self.parser.input_ends(marks, from, nesting + 1)) {
+                    break;
+                }
+            }
+            let Some(tok) = self.read() else {
+                self.is_cut |= self.read == self.count;
+                break;
+            };
             match self.parser.conditional_word(tok) {
                 None => {}
                 Some("fi") if nesting == 0 => return true,
                 Some("fi") => nesting -= 1,
                 Some("else") if nesting == 0 && to_else => {
-                    self.open.push(true);
+                    self.open.push(Some(self.index_of(self.tokens.place)));
                     return true;
                 }
                 Some("else") => {}
@@ -320,7 +378,10 @@ impl<'p> ChosenTokens<'p, '_, '_> {
             }
         }
         (self.tokens, self.read) = (start, read);
-        self.conditionals = Conditionals::Source;
+        self.without_end += 1;
+        if self.without_end == MAX_WITHOUT_END {
+            self.conditionals = Conditionals::Source;
+        }
         false
     }
 }
@@ -336,17 +397,27 @@ impl<'p> Iterator for ChosenTokens<'p, '_, '_> {
                 return Some((at, tok));
             }
             let in_input = parser.tokens.len().checked_sub(place);
-            if let Some(next) = in_input.and_then(|index| parser.after_conditional_word(index, tok))
-            {
+            let next = in_input.and_then(|index| {
+                let next = parser.after_conditional_word(index, tok)?;
+                (!self.ends_open(index)).then_some(next)
+            });
+            if let Some(next) = next {
                 let next = parser.tokens.len() - next;
                 while self.tokens.place > next && self.read().is_some() {}
                 continue;
             }
             let evaluated = match parser.conditional_word(tok) {
-                None => return Some((at, tok)),
-                Some("fi") => self.open.pop() == Some(true),
+                None => match parser.macro_opens(tok) {
+                    None => return Some((at, tok)),
+                    Some(true) => {
+                        self.open.push(Some(self.index_of(place)));
+                        true
+                    }
+                    Some(false) => self.pass_branch(true),
+                },
+                Some("fi") => self.open.pop().flatten().is_some(),
                 Some("else") => {
-                    let evaluated = self.open.last() == Some(&true);
+                    let evaluated = matches!(self.open.last(), Some(Some(_)));
                     evaluated && self.open.pop().is_some() && self.pass_branch(false)
                 }
                 Some(word) if !parser.starts_conditional(word) => false,
@@ -358,7 +429,7 @@ impl<'p> Iterator for ChosenTokens<'p, '_, '_> {
                     if value == Some(false) {
                         self.pass_branch(true)
                     } else {
-                        self.open.push(value.is_some());
+                        self.open.push(value.map(|_| self.index_of(place)));
                         value.is_some()
                     }
                 }

@@ -620,6 +620,8 @@ pub struct Parser<'a, 'c> {
     /// a package file. An error at the end of a package file names it.
     pub package_end: Option<SourcePos>,
     pub file_contents: HashMap<Text, Text>,
+    /// A macro of the document has a conditional word in its body.
+    pub macros_open: bool,
     pub flags: Scoped<bool>,
     /// The name of each flag that started or ended, in the order of the changes.
     pub flag_names: Vec<Text>,
@@ -640,7 +642,8 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
-    /// The number of tokens that the lookaheads for the end of math read, plus the number of closes
+    /// The number of tokens that the lookaheads for the end of math and for
+    /// conditionals in `pending` and in macros read, plus the number of closes
     /// that a new value of a flag removed.
     pub rescans: std::cell::Cell<usize>,
     /// True while the parse error of `$` math has no handler yet.
@@ -770,6 +773,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             flags: Scoped::default(),
             flag_names: Vec::new(),
             flag_work: 0,
+            macros_open: false,
             flag_changes: 0,
             toggles: Scoped::default(),
             skips: Skips::default(),

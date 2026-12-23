@@ -203,8 +203,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 pos += 1;
             }
         }
-        let Some(end) = raw_options_end(tokens, pos, (self.input, &self.pool), &mut extra_bumps)
-        else {
+        let Some(end) = raw_options_end(tokens, pos, self.option_source(), &mut extra_bumps) else {
             return Ok(false);
         };
         pos = end;
@@ -264,8 +263,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(true)
     }
 
+    pub(super) fn option_source(&self) -> OptionSource<'_> {
+        OptionSource {
+            input: self.input,
+            pool: &self.pool,
+            macros_open: self.macros_open,
+        }
+    }
+
     fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
-        let source = (self.input, &self.pool);
+        let source = self.option_source();
         if raw_options_end(&self.tokens, self.position, source, &mut 0).is_none() {
             return Ok(false);
         }
@@ -587,6 +594,13 @@ fn is_raw_dimension_unit(unit: &str) -> bool {
     )
 }
 
+pub(super) struct OptionSource<'r> {
+    pub(super) input: &'r str,
+    pub(super) pool: &'r TextPool,
+    /// A command can be a macro that opens a conditional.
+    pub(super) macros_open: bool,
+}
+
 /// Where the options of an unknown command end, from `scan` after the
 /// spaces of its name. As in Pandoc, an option in brackets holds the spaces,
 /// the line end and the comments after it. None when a star, an overlay, a
@@ -597,7 +611,7 @@ fn is_raw_dimension_unit(unit: &str) -> bool {
 pub(super) fn raw_options_end(
     tokens: &[Tok],
     mut scan: usize,
-    (input, pool): (&str, &TextPool),
+    source: OptionSource<'_>,
     extra: &mut usize,
 ) -> Option<usize> {
     let mut gap = scan;
@@ -631,7 +645,12 @@ pub(super) fn raw_options_end(
                 KindTag::Close => nesting = nesting.saturating_sub(1),
                 KindTag::Other if inner.raw_payload() == u32::from(b']') && nesting == 0 => break,
                 KindTag::TextRun => *extra += inner.raw_payload() as usize * 2 - 2,
-                KindTag::Word if inner.word(input, pool).is_some_and(is_conditional_word) => {
+                KindTag::Word
+                    if source.macros_open
+                        || inner
+                            .word(source.input, source.pool)
+                            .is_some_and(is_conditional_word) =>
+                {
                     return None;
                 }
                 _ => {}

@@ -94,6 +94,29 @@ mod tests {
     }
 
     #[test]
+    fn a_conditional_without_a_fi_in_an_option_keeps_the_next_ones() {
+        for open in ["\\iffalse", "\\t", "\\t \\t"] {
+            for option in [
+                "\\iffalse ]\\fi a",
+                "\\iftrue x\\else ]\\fi a",
+                "\\iffalse b\\fi a",
+            ] {
+                let section = format!("\\section[{open} {option}]{{d}}");
+                for text in [
+                    format!("\\def\\t{{\\iffalse}}{section} c\n"),
+                    format!("\\def\\t{{\\iffalse}}\\def\\v{{{section}}}\\v c\n"),
+                ] {
+                    assert_ok(
+                        "latex",
+                        &text,
+                        "[ Header 1 ( \"d\" , [] , [] ) [ Str \"d\" ]\n, Para [ Str \"c\" ]\n]\n",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_flag_in_an_option_of_a_citation_takes_effect_after_the_option() {
         for (text, column) in [
             ("\\newif\\ifq \\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}", 43),

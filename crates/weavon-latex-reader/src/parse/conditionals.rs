@@ -222,6 +222,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn input_branches_after(&self, from: usize) -> Option<(Option<usize>, usize)> {
         let parser = self.as_ref();
         let conditionals = parser.conditional_marks();
+        if !parser.input_ends(conditionals, from, 1) {
+            return None;
+        }
         let mut else_at = None;
         let mut at = from;
         let mut scanned = 0usize;
@@ -263,7 +266,36 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
+    fn expand_opening_macros(&mut self) -> R<()> {
+        while let Some(&tok) = self.peek_raw()
+            && self.macro_opens(&tok).is_some()
+        {
+            let Some(name) = self.tok_word(&tok).map(Text::from) else {
+                break;
+            };
+            let Some(definition) = self.macros.get(&name).cloned() else {
+                break;
+            };
+            let depth = self.next_depth();
+            let call = self.take_call_origin();
+            self.bump();
+            self.skip_word_spaces();
+            self.push_macro(&name, depth, &definition, &[], call)?;
+        }
+        Ok(())
+    }
+
+    /// Reads the conditional at the next token, or the macro that opens one.
+    /// Returns false when it consumes nothing.
     pub(super) fn read_conditional(&mut self) -> bool {
+        if self
+            .peek_raw()
+            .is_some_and(|tok| self.macro_opens(tok).is_some())
+        {
+            return self
+                .unrecorded(|parser| Cold(parser).expand_opening_macros())
+                .is_ok();
+        }
         let Some(name) = self
             .peek_raw()
             .and_then(|tok| self.tok_word(tok))
