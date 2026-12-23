@@ -108,6 +108,7 @@ pub fn check(bytes: &[u8], context: &mut Context) -> weavon_core::Result<Vec<Fin
 }
 
 fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
+    context.check_deadline()?;
     let Package {
         archive,
         xml,

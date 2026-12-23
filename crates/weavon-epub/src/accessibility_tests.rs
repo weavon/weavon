@@ -582,6 +582,17 @@ fn epub_a11y_check_has_bounds() {
 }
 
 #[test]
+fn epub_a11y_check_stops_on_a_cancel_in_a_book_without_pages() {
+    let book = epub2().edit(PACKAGE, "<itemref idref=\"one\"/>", "");
+    let mut context = Context::pure();
+    let cancel = weavon_core::CancelToken::new();
+    cancel.cancel();
+    context.set_cancel_token(Some(cancel));
+    let error = check(&book.zip(), &mut context).unwrap_err();
+    assert!(matches!(error, weavon_core::Error::Cancelled), "{error}");
+}
+
+#[test]
 fn epub_a11y_metadata_describes_the_content() {
     let plain = titled("T", vec![heading("one", "One"), para("Text.")]);
     assert_eq!(

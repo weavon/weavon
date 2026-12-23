@@ -256,7 +256,7 @@ impl Declared {
                     content = Content::HasNestedRule;
                     cursor.skip_block();
                 }
-                _ => self.declare(&replace_comments(text, " ")),
+                _ => self.declare(&replace_comments(text, " "), work)?,
             }
             if matches!(end, None | Some(b'}')) {
                 return Ok(content);
@@ -264,9 +264,9 @@ impl Declared {
         }
     }
 
-    fn declare(&mut self, text: &str) {
+    fn declare(&mut self, text: &str, work: &mut Work<'_>) -> Result<(), Stop> {
         let Some((property, value)) = text.split_once(':') else {
-            return;
+            return Ok(());
         };
         if property.contains('\\') {
             self.is_unmeasurable = true;
@@ -275,12 +275,14 @@ impl Declared {
         let mut cursor = Cursor::new(&value);
         let (value, end) = cursor.until_top_level(b"!");
         let important = end.is_some();
-        if important && str_from(cursor.text, cursor.at).trim() != "important" {
-            return;
+        let mark = str_from(cursor.text, cursor.at).trim();
+        if important && mark != "important" {
+            self.is_unmeasurable |= mark.contains('\\');
+            return Ok(());
         }
         let value = value.trim_end();
         if value.is_empty() {
-            return;
+            return Ok(());
         }
         let is_one_of = |words: &str| has_word(words, value);
         match &*property.trim().to_ascii_lowercase() {
@@ -305,7 +307,7 @@ impl Declared {
                 set(&mut self.has_image, important, Some(has_image));
             }
             "background" => {
-                if let Some(Background { color, has_image }) = Background::parse(value) {
+                if let Some(Background { color, has_image }) = Background::parse(value, work)? {
                     set(&mut self.ground, important, Some(color));
                     set(&mut self.has_image, important, Some(has_image));
                 }
@@ -345,6 +347,7 @@ impl Declared {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
@@ -393,17 +396,18 @@ struct Background {
 }
 
 impl Background {
-    fn parse(value: &str) -> Option<Self> {
+    fn parse(value: &str, work: &mut Work<'_>) -> Result<Option<Self>, Stop> {
         const UNKNOWN: Background = Background {
             color: CssColor::Unknown,
             has_image: true,
         };
         if value == "inherit" || is_undecided(value) {
-            return Some(UNKNOWN);
+            return Ok(Some(UNKNOWN));
         }
         let mut color = None;
         let mut has_image = false;
         for word in words(value) {
+            work.step()?;
             let is_color = match word.split_once('(') {
                 Some((name, _)) => {
                     let is_image = name.ends_with("gradient") || has_word(IMAGE_FUNCTIONS, name);
@@ -416,15 +420,15 @@ impl Background {
                 None => word.starts_with('#'),
             };
             if is_color {
-                color = match (color, CssColor::parse(word)?) {
-                    (None, only) => Some(only),
-                    (Some(CssColor::Is(_)), CssColor::Is(_)) => return None,
-                    _ => return Some(UNKNOWN),
+                color = match (color, CssColor::parse(word)) {
+                    (None, Some(only)) => Some(only),
+                    (_, None) | (Some(CssColor::Is(_)), Some(CssColor::Is(_))) => return Ok(None),
+                    _ => return Ok(Some(UNKNOWN)),
                 };
             }
         }
-        let color = color.or_else(|| CssColor::parse("transparent"))?;
-        Some(Self { color, has_image })
+        let color = color.or_else(|| CssColor::parse("transparent"));
+        Ok(color.map(|color| Self { color, has_image }))
     }
 }
 
@@ -580,7 +584,7 @@ impl Sheet {
         loop {
             let (text, end) = cursor.until_top_level(b",");
             work.take(STEPS_OF_SELECTOR + STEPS_OF_BYTE_OF_SELECTOR * text.len())?;
-            let Some(parsed) = parse_selector(text) else {
+            let Some(parsed) = parse_selector(text, work)? else {
                 return Ok(());
             };
             is_known &= parsed.tests_are_complete;
@@ -744,7 +748,7 @@ fn split_namespace_prefix(text: &str) -> Option<(&str, &str)> {
     is_name.then_some((prefix, name))
 }
 
-fn parse_selector(text: &str) -> Option<Parsed> {
+fn parse_selector(text: &str, work: &mut Work<'_>) -> Result<Option<Parsed>, Stop> {
     let mut parts = vec![Part::default()];
     let mut specificity = Specificity::NONE;
     let mut tests_are_complete = true;
@@ -752,6 +756,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
     let mut is_empty = true;
     let mut rest = text.trim();
     loop {
+        work.step()?;
         if is_empty && let Some((prefix, name)) = split_namespace_prefix(rest) {
             // The prefix can be for another namespace than that of the element.
             tests_are_complete &= prefix == "*";
@@ -765,7 +770,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
         let is_name = !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit());
         let mut test = None;
         match first {
-            '#' | '.' if !is_name => return None,
+            '#' | '.' if !is_name => return Ok(None),
             '#' => (test, rest) = (Some(Test::Id(name.into())), after_name),
             '.' => (test, rest) = (Some(Test::Class(name.into())), after_name),
             '*' if is_empty => rest = after,
@@ -808,7 +813,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
                     .unwrap_or(end)
                     .trim_start();
                 if is_empty || rest.is_empty() {
-                    return None;
+                    return Ok(None);
                 }
                 if matches!(combinator, Some('+' | '~')) {
                     // The parts before `+` or `~` are for a sibling, and the
@@ -829,7 +834,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
             _ => {
                 let (name, end) = split_name(rest);
                 if !is_empty || name.is_empty() || first.is_ascii_digit() {
-                    return None;
+                    return Ok(None);
                 }
                 (test, rest) = (Some(Test::Name(name.into())), end);
             }
@@ -844,13 +849,16 @@ fn parse_selector(text: &str) -> Option<Parsed> {
             if has_escape {
                 tests_are_complete = false;
             } else if let Some(part) = parts.last_mut() {
-                part.tests.reserve_exact(1);
+                // Most parts have one test.
+                if part.tests.is_empty() {
+                    part.tests.reserve_exact(1);
+                }
                 part.tests.push(test);
             }
         }
     }
     if is_empty {
-        return None;
+        return Ok(None);
     }
     parts.reverse();
     let selector = Selector {
@@ -859,11 +867,11 @@ fn parse_selector(text: &str) -> Option<Parsed> {
         specificity,
         declared: 0,
     };
-    Some(Parsed {
+    Ok(Some(Parsed {
         selector,
         tests_are_complete,
         never_matches_text,
-    })
+    }))
 }
 
 fn rest_after_pseudo_element(after_colon: &str) -> Option<&str> {
@@ -949,5 +957,24 @@ impl Matched {
             is_bold: self.is_bold.map_or(default.is_bold, |(_, is_bold)| is_bold),
             is_unmeasurable: default.is_unmeasurable || self.is_unmeasurable,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use weavon_core::Context;
+
+    use super::*;
+
+    #[test]
+    fn one_long_selector_and_one_long_background_stop_at_the_deadline() {
+        let mut context = Context::pure();
+        context.set_deadline(Some(Instant::now()));
+        let selector = parse_selector(&".a".repeat(5000), &mut Work::new(&context, 0));
+        assert!(matches!(selector, Err(Stop::Error(_))));
+        let background = Background::parse(&"none ".repeat(5000), &mut Work::new(&context, 0));
+        assert!(matches!(background, Err(Stop::Error(_))));
     }
 }

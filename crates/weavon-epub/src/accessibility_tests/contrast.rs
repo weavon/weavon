@@ -236,6 +236,7 @@ fn epub_a11y_does_not_guess_the_colors_of_a_rule() {
         "p:not(.x) { color: #000 }",
         ":is(p, h1) { background: #000 }",
         ".n\\6fte { color: #000 }",
+        "p { color: #000 !imp\\6f rtant }",
         "@media (min-width: 1em) { p { color: #000 } }",
         "@supports (color: red) { p { color: #000 } }",
         "@layer a { p { color: #000 } }",

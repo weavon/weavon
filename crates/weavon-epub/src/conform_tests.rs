@@ -558,6 +558,8 @@ fn a_caption_that_readers_do_not_show_does_not_replace_a_missing_image() {
         "<figcaption><span hidden>A</span></figcaption>",
         "<figcaption><span aria-hidden=true>A</span></figcaption>",
         "<div aria-hidden=true><figcaption>A</figcaption></div>",
+        "<figcaption><img src=other.png alt=A hidden></figcaption>",
+        "<figcaption><img src=other.png alt=A aria-hidden=true></figcaption>",
         "<figcaption><script>A</script></figcaption>",
         "<figcaption><template>A</template></figcaption>",
         "<figcaption><iframe>A</iframe></figcaption>",

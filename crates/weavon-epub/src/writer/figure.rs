@@ -99,7 +99,9 @@ pub(super) fn missing_images_with_equal_caption(
                         .as_ref()
                         .is_some_and(|caption| caption.is_open)
                     {
-                        figure.add_to_caption(alt);
+                        if !is_hidden {
+                            figure.add_to_caption(alt);
+                        }
                     } else if find(attributes, "src").is_none_or(&is_missing) {
                         figure.missing_images.push((index, alt));
                     }

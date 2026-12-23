@@ -31,11 +31,7 @@ impl<'a> Work<'a> {
     }
 
     pub(super) fn take(&mut self, steps: usize) -> Result<(), Stop> {
-        self.unchecked = self.unchecked.saturating_add(steps);
-        if self.unchecked >= STEPS_BETWEEN_DEADLINE_CHECKS {
-            self.unchecked = 0;
-            self.context.check_deadline()?;
-        }
+        self.count(steps)?;
         match self.left.checked_sub(steps) {
             Some(left) => {
                 self.left = left;
@@ -46,6 +42,20 @@ impl<'a> Work<'a> {
                 Err(Stop::Limit)
             }
         }
+    }
+
+    /// Checks the deadline in a long part whose steps [`Self::take`] counted.
+    pub(super) fn step(&mut self) -> Result<(), Stop> {
+        self.count(1)
+    }
+
+    fn count(&mut self, steps: usize) -> Result<(), Stop> {
+        self.unchecked = self.unchecked.saturating_add(steps);
+        if self.unchecked >= STEPS_BETWEEN_DEADLINE_CHECKS {
+            self.unchecked = 0;
+            self.context.check_deadline()?;
+        }
+        Ok(())
     }
 
     pub(super) fn end_page(&self, result: Result<(), Stop>) -> Result<(), BoxError> {
