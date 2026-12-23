@@ -37,8 +37,6 @@ struct Walk<'w, 'd> {
     defects: Vec<String>,
 }
 
-/// Checks each graphics state, image, form, pattern and content stream that a
-/// page can use.
 pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     let mut walk = Walk {
         doc,
@@ -114,9 +112,11 @@ impl Walk<'_, '_> {
         self.resources(&page.resources);
         let annots = self.entry(&page.dict, "Annots");
         for annot in annots.as_array().unwrap_or_default() {
-            let annot = self.doc.resolve(annot).unwrap_or(Object::Null);
-            if let Some(annot) = annot.as_dict() {
-                self.push_values(Kind::Appearance, annot, "AP");
+            match self.doc.resolve(annot) {
+                Ok(Object::Null) => {}
+                Ok(Object::Dict(annot)) => self.push_values(Kind::Appearance, &annot, "AP"),
+                // The check of the annotations refuses this object.
+                _ => return,
             }
         }
     }
@@ -138,9 +138,8 @@ impl Walk<'_, '_> {
             }
             Kind::Font => {
                 self.push(Kind::Resources, dict.get("Resources"));
-                self.glyphs(dict);
+                self.type3_glyphs(dict);
             }
-            // The states of an appearance are in a dictionary.
             Kind::Appearance if matches!(object, Object::Dict(_)) => {
                 for state in dict.values() {
                     self.push(Kind::XObject, Some(state));
@@ -283,8 +282,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Reads the glyph streams of a Type 3 font.
-    fn glyphs(&mut self, font: &Dict) {
+    fn type3_glyphs(&mut self, font: &Dict) {
         let glyphs = self.entry(font, "CharProcs");
         for glyph in glyphs.as_dict().into_iter().flat_map(Dict::values) {
             let is_new = glyph
@@ -306,7 +304,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Checks the rendering intents and the inline images of a content stream.
     fn content(&mut self, content: &[u8]) {
         let mut lexer = Lexer::new(content, 0);
         lexer.max_tokens = 2_000_000;
