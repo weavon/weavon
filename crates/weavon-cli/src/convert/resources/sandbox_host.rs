@@ -34,11 +34,13 @@ pub struct SandboxHost {
     current_folder_only: bool,
 }
 
-/// Reads a file of `weavon check --sandbox`. A file outside the current folder
-/// gives the same error as a missing file.
-pub(crate) fn read_current_folder_file(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-    crate::subcommands::document::read_beneath_current_folder(path, max_bytes as u64)?
-        .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    use crate::subcommands::document::{CurrentFolder, read_beneath_current_folder};
+
+    match read_beneath_current_folder(path, max_bytes as u64)? {
+        CurrentFolder::Inside(bytes) => Ok(bytes),
+        CurrentFolder::Outside => Err(std::io::ErrorKind::NotFound.into()),
+    }
 }
 
 /// Returns the font files that the caller names for the embedded PDF engine:
@@ -128,7 +130,7 @@ impl SandboxHost {
         if settings.syntax_highlighting.ends_with(".theme") {
             permitted.insert(settings.syntax_highlighting.clone());
         }
-        // The sandbox does not limit the search of the user data folder or PANDOC_DATA_DIRS.
+        // Only `current_folder_only` limits the search of the user data folder and PANDOC_DATA_DIRS.
         let extra_data_dirs = crate::pandoc_data_dirs();
         for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
             permitted.extend(
@@ -209,7 +211,7 @@ impl weavon::Host for SandboxHost {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
         if self.current_folder_only {
-            return read_current_folder_file(path, max_bytes);
+            return read_outside_as_missing(path, max_bytes);
         }
         weavon::read_real_file_limited(path, max_bytes)
     }
@@ -223,7 +225,7 @@ impl weavon::Host for SandboxHost {
     ) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
         if self.current_folder_only {
-            return read_current_folder_file(path, max_bytes.unwrap_or(usize::MAX));
+            return read_outside_as_missing(path, max_bytes.unwrap_or(usize::MAX));
         }
         read_regular_file_nofollow(path, max_bytes)
     }
@@ -236,7 +238,7 @@ impl weavon::Host for SandboxHost {
         self.check_read(path)?;
         if self.current_folder_only {
             let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-            let bytes = read_current_folder_file(path, max_bytes)?;
+            let bytes = read_outside_as_missing(path, max_bytes)?;
             return Ok(Box::new(weavon::byte_source::SliceSource(bytes)));
         }
         let source = weavon::byte_source::FileByteSource::open(Path::new(path))?;
@@ -255,7 +257,7 @@ impl weavon::Host for SandboxHost {
     fn read_font(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         let named = self.fonts.contains(path);
         if self.current_folder_only && (named || self.font_packs.contains(path)) {
-            read_current_folder_file(path, max_bytes)
+            read_outside_as_missing(path, max_bytes)
         } else if named {
             weavon::Host::read_regular_file(&mut weavon::NativeHost, path, Some(max_bytes))
         } else if self.font_packs.contains(path) {

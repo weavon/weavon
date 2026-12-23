@@ -4,8 +4,6 @@
 //! content sniffing. The native steps of the conversion run after the
 //! reader: `x_include`, `x_crossref`, and the clean tree of `--clean`.
 
-use std::path::Path;
-
 use weavon::ast::Pandoc;
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::include::{IncludeOptions, expand_includes};
@@ -111,40 +109,46 @@ pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
 #[inline(never)]
 pub(crate) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
     match read_beneath_current_folder(path, limit) {
-        Ok(Some(bytes)) => Ok(bytes),
-        Ok(None) => Err(outside_current_folder(path)),
+        Ok(CurrentFolder::Inside(bytes)) => Ok(bytes),
+        Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
         Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
     }
 }
 
-/// Returns `None` for a path that leads out of the current folder, also when
-/// no file has that path.
+pub(crate) enum CurrentFolder<T> {
+    Inside(T),
+    Outside,
+}
+
 pub(crate) fn read_beneath_current_folder(
     path: &str,
     limit: u64,
-) -> std::io::Result<Option<Vec<u8>>> {
-    let Some(below) = path_beneath_current_folder(path)? else {
-        return Ok(None);
+) -> std::io::Result<CurrentFolder<Vec<u8>>> {
+    let CurrentFolder::Inside(below) = path_beneath_current_folder(path)? else {
+        return Ok(CurrentFolder::Outside);
     };
     #[cfg(unix)]
     let file = open_beneath(nix::fcntl::AT_FDCWD, &below)?;
     #[cfg(not(unix))]
     let file = weavon::open_regular_nofollow(&below)?;
-    read_regular(file, limit).map(Some)
+    read_regular(file, limit).map(CurrentFolder::Inside)
 }
 
 pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
     match path_beneath_current_folder(path) {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(outside_current_folder(path)),
+        Ok(CurrentFolder::Inside(_)) => Ok(()),
+        Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
         Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
     }
 }
 
-fn path_beneath_current_folder(path: &str) -> std::io::Result<Option<std::path::PathBuf>> {
+fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<std::path::PathBuf>> {
     let folder = std::env::current_dir()?.canonicalize()?;
     let real = crate::convert::real_path(&folder.join(path), true);
-    Ok(real.strip_prefix(&folder).ok().map(Path::to_path_buf))
+    Ok(match real.strip_prefix(&folder) {
+        Ok(below) => CurrentFolder::Inside(below.to_path_buf()),
+        Err(_) => CurrentFolder::Outside,
+    })
 }
 
 fn outside_current_folder(path: &str) -> Error {
@@ -184,7 +188,7 @@ fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
 #[cfg(unix)]
 pub(super) fn open_beneath(
     folder: std::os::fd::BorrowedFd<'_>,
-    path: &Path,
+    path: &std::path::Path,
 ) -> nix::Result<std::fs::File> {
     use nix::errno::Errno;
     use nix::fcntl::{OFlag, openat};
@@ -573,7 +577,7 @@ mod tests {
         symlink("..", project.join("linked")).unwrap();
         let root = std::fs::File::open(&project).unwrap();
         let read = |path: &str| {
-            let file = open_beneath(root.as_fd(), Path::new(path));
+            let file = open_beneath(root.as_fd(), std::path::Path::new(path));
             file.map(|file| read_regular(file, 100).unwrap())
         };
         assert_eq!(read("notes/a.md").unwrap(), b"text");

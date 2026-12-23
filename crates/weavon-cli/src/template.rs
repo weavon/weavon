@@ -30,7 +30,8 @@ pub struct TemplateText {
 }
 
 /// Where a run reads a template and its partials. Pandoc reads them with
-/// full file access, so `--sandbox` does not limit these reads.
+/// full file access, so `--sandbox` limits these reads only with
+/// `current_folder_only`.
 #[derive(Debug, Clone, Copy)]
 pub struct TemplateFiles<'a> {
     /// True with `--sandbox`: the reads go past the host of the sandbox.
@@ -60,7 +61,7 @@ impl<'a> TemplateFiles<'a> {
     /// Reads a template file or a partial.
     pub fn read(&self, path: &str, context: &mut Context) -> std::io::Result<Vec<u8>> {
         if self.current_folder_only {
-            crate::convert::read_current_folder_file(path, usize::MAX)
+            crate::convert::read_outside_as_missing(path, usize::MAX)
         } else if self.native {
             let bytes = weavon::Host::read_file(&mut weavon::NativeHost, path)?;
             if let Some(depfile) = self.depfile {
