@@ -126,16 +126,34 @@ impl Track {
         (index >= self.first).then_some(index)
     }
 
-    pub(super) fn shown_from(&self, index: u32) -> Option<u32> {
+    fn shown_from(&self, index: u32) -> Option<u32> {
         self.shown_runs(index..self.after()).next()?.next()
     }
 
-    pub(super) fn is_first_shown(&self, first: u32, index: u32) -> bool {
-        first == index || first >= self.first && self.shown_from(first) == Some(index)
+    fn contains(&self, index: u32) -> bool {
+        (self.first..=self.last).contains(&index)
     }
 
-    pub(super) fn is_last_shown(&self, last: u32, index: u32) -> bool {
-        last == index || last <= self.last && self.shown_before(last + 1) == Some(index)
+    /// Where a merged range from `first` starts to show. An index outside the
+    /// track stays, because the track does not know if it is shown.
+    pub(super) fn first_shown(&self, first: u32) -> Option<u32> {
+        if self.contains(first) {
+            self.shown_from(first)
+        } else {
+            Some(first)
+        }
+    }
+
+    pub(super) fn last_shown(&self, last: u32) -> Option<u32> {
+        if self.contains(last) {
+            self.shown_before(last + 1)
+        } else {
+            Some(last)
+        }
+    }
+
+    pub(super) fn run_count(&self) -> usize {
+        self.runs.len()
     }
 
     pub(super) fn next_shown(&self, index: u32) -> u32 {

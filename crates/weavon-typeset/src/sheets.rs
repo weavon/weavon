@@ -1,9 +1,15 @@
+mod borders;
 mod cells;
+mod contents;
+mod fills;
 mod icon;
 mod pane;
+mod side;
+mod strips;
 mod style;
 mod table;
 mod track;
+mod work;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -22,10 +28,12 @@ use crate::font::office::Metrics;
 use crate::layout::{Align, accepts_link};
 use crate::slides::stage::{Area, Stage, points, signed_points};
 use crate::slides::text::{self, Fit, Tagging, story_paras};
+use contents::{Contents, indexes_of};
 use pane::Tags;
 use style::Styles;
 use table::{Axis, Table};
 use track::{Band, Bands, Track};
+use work::Work;
 
 const POINTS_PER_PIXEL: f64 = 0.75;
 const HEADING_SIZE: (f64, f64) = (27.0, 13.5);
@@ -34,7 +42,7 @@ const MIN_BODY: f64 = 18.0;
 const LAST_COLUMN: u32 = 16_383;
 
 pub(crate) struct SheetPlan<'a> {
-    sheet: &'a SheetSection,
+    contents: Contents<'a>,
     styles: Styles,
     links: HashMap<CellPos, usize>,
     ranges: Vec<RangePlan>,
@@ -48,6 +56,7 @@ struct RangePlan {
     title_cols: Option<Track>,
     title_rows: Option<Track>,
     scale: f64,
+    header_row: Option<u32>,
     pages: Vec<SheetPage>,
     tables: Vec<Table>,
 }
@@ -136,22 +145,37 @@ pub(crate) fn plan<'a>(
         (page.1 - top - signed_points(margins.bottom).abs()).max(MIN_BODY),
     );
     let styles = Styles::new(stage)?;
-    let mut ranges = Vec::new();
-    let mut pages = 0;
-    if sheet.print_areas.is_empty() {
+    let contents = Contents::new(sheet);
+    let (areas, shown) = if sheet.print_areas.is_empty() {
         let shown = shown_ranges(stage, sheet, &styles)?;
-        if let Some(area) = around(&shown) {
-            ranges.push(plan_range(stage, sheet, &styles, area, body, &shown)?);
-        }
-    }
-    for area in &sheet.print_areas {
-        let range = plan_range(stage, sheet, &styles, *area, body, &[*area])?;
+        (around(&shown).into_iter().collect(), Some(shown))
+    } else {
+        (sheet.print_areas.clone(), None)
+    };
+    let rows = areas.iter().map(|area| area.rows).chain(sheet.title_rows);
+    let rows = rows.reduce(|a, b| Span::new(a.first().min(b.first()), a.last().max(b.last())));
+    let text_heights = match rows {
+        Some(rows) => cells::row_heights(stage, sheet, &styles, rows)?,
+        None => BTreeMap::new(),
+    };
+    let mut planner = Planner {
+        contents: &contents,
+        styles: &styles,
+        text_heights,
+        body,
+        work: Work::of_plan(&sheet.name, contents.work()),
+    };
+    let mut ranges = Vec::with_capacity(areas.len());
+    let mut pages = 0;
+    for area in areas {
+        let shown = shown.as_deref().unwrap_or(std::slice::from_ref(&area));
+        let range = planner.plan_range(stage, area, shown)?;
         pages += range.pages.len();
         stage.check_pages(pages)?;
         ranges.push(range);
     }
     Ok(SheetPlan {
-        sheet,
+        contents,
         styles,
         links,
         ranges,
@@ -218,113 +242,135 @@ fn page_places(
     Ok(out)
 }
 
-fn plan_range(
-    stage: &mut Stage,
-    sheet: &SheetSection,
-    styles: &Styles,
-    area: CellRange,
+struct Planner<'a> {
+    contents: &'a Contents<'a>,
+    styles: &'a Styles,
+    text_heights: BTreeMap<u32, f64>,
     body: Area,
-    shown: &[CellRange],
-) -> Result<RangePlan> {
-    let cols = col_track(sheet, styles, area.cols);
-    let title_cols = sheet.title_cols.map(|span| col_track(sheet, styles, span));
-    let mut row_track = |span: Span<RowIx>| -> Result<Track> {
-        let grown = cells::row_heights(stage, sheet, styles, span)?;
-        let cuts = grown.keys().flat_map(|row| [*row, *row + 1]);
+    work: Work<'a>,
+}
+
+impl Planner<'_> {
+    fn row_track(&self, span: Span<RowIx>) -> Track {
+        let sheet = self.contents.sheet;
+        let grown = self.text_heights.range(indexes_of(span));
+        let cuts = grown.flat_map(|(row, _)| [*row, *row + 1]);
         let cuts = cuts.chain(size_cuts(&sheet.rows, span));
-        Ok(Track::new(span, cuts, |row| {
-            let own = row_height(sheet, styles, row);
-            match grown.get(&row) {
+        Track::new(span, cuts, |row| {
+            let own = row_height(sheet, self.styles, row);
+            match self.text_heights.get(&row) {
                 Some(height) => own.max(*height),
                 None => own,
             }
-        }))
-    };
-    let rows = row_track(area.rows)?;
-    let title_rows = sheet.title_rows.map(&mut row_track).transpose()?;
-    let headings = if sheet.page.headings {
-        HEADING_SIZE
-    } else {
-        (0.0, 0.0)
-    };
-    let room = |scale: f64| {
-        (
-            (body.w / scale - headings.0).max(MIN_BODY),
-            (body.h / scale - headings.1).max(MIN_BODY),
-        )
-    };
-    let scale = match sheet.page.scaling {
-        SheetScaling::Scale { scale } => (f64::from(scale.get()) / 100_000.0).clamp(0.1, 4.0),
-        SheetScaling::Fit { width, height } => {
-            let limit = |pages: Option<std::num::NonZeroU16>| {
-                pages.map_or(u64::MAX, |pages| u64::from(pages.get()))
-            };
-            let context = &*stage.context;
-            let fits = |percent: u32| -> Result<bool> {
-                let (w, h) = room(f64::from(percent) / 100.0);
-                let across = cols.bands::<ColIx>(context, w, title_cols.as_ref(), None)?;
-                let down = rows.bands::<RowIx>(context, h, title_rows.as_ref(), None)?;
-                Ok(across.len() <= limit(width) && down.len() <= limit(height))
-            };
-            let (mut low, mut high) = (*FIT_PERCENT.start(), *FIT_PERCENT.end());
-            while low < high {
-                let middle = (low + high).div_ceil(2);
-                if fits(middle)? {
-                    low = middle;
-                } else {
-                    high = middle - 1;
-                }
-            }
-            f64::from(low) / 100.0
-        }
-        _ => 1.0,
-    };
-    // A sheet that fits to a number of pages has no manual breaks.
-    let manual = matches!(sheet.page.scaling, SheetScaling::Scale { .. });
-    let (w, h) = room(scale);
-    let col_breaks = manual.then_some(&sheet.col_breaks);
-    let row_breaks = manual.then_some(&sheet.row_breaks);
-    let col_bands = cols.bands(stage.context, w, title_cols.as_ref(), col_breaks)?;
-    let row_bands = rows.bands(stage.context, h, title_rows.as_ref(), row_breaks)?;
-    let places = page_places(stage, (&rows, &row_bands), (&cols, &col_bands), shown)?;
-    let (tables, table_of) = table::tables_of_equal_columns(
-        stage.context,
-        &places,
-        &Axis {
-            track: &rows,
-            titles: title_rows.as_ref(),
-            pages: &row_bands,
-        },
-        &Axis {
-            track: &cols,
-            titles: title_cols.as_ref(),
-            pages: &col_bands,
-        },
-        sheet.grid.merges(),
-    )?;
-    let mut places: Vec<(u64, u64)> = places.into_keys().collect();
-    if sheet.page.order != PageOrder::OverThenDown {
-        places.sort_cold_by_key(|(row, col)| (*col, *row));
-    }
-    let pages = places
-        .into_iter()
-        .filter_map(|(row, col)| {
-            Some(SheetPage {
-                rows: row_bands.get(row)?,
-                cols: col_bands.get(col)?,
-                table: *table_of.get(&row)?,
-            })
         })
-        .collect();
-    Ok(RangePlan {
-        pages,
-        tables,
-        cols,
-        rows,
-        title_cols,
-        title_rows,
-        scale,
-    })
+    }
+
+    fn plan_range(
+        &mut self,
+        stage: &mut Stage,
+        area: CellRange,
+        shown: &[CellRange],
+    ) -> Result<RangePlan> {
+        let Self { styles, body, .. } = *self;
+        let sheet = self.contents.sheet;
+        let cols = col_track(sheet, styles, area.cols);
+        let title_cols = sheet.title_cols.map(|span| col_track(sheet, styles, span));
+        let rows = self.row_track(area.rows);
+        let title_rows = sheet.title_rows.map(|span| self.row_track(span));
+        let titles = title_cols.iter().chain(&title_rows);
+        let sizes = [&cols, &rows]
+            .into_iter()
+            .chain(titles)
+            .map(Track::run_count);
+        self.work.charge(stage.context, 4 * sizes.sum::<usize>())?;
+        let headings = if sheet.page.headings {
+            HEADING_SIZE
+        } else {
+            (0.0, 0.0)
+        };
+        let room = |scale: f64| {
+            (
+                (body.w / scale - headings.0).max(MIN_BODY),
+                (body.h / scale - headings.1).max(MIN_BODY),
+            )
+        };
+        let scale = match sheet.page.scaling {
+            SheetScaling::Scale { scale } => (f64::from(scale.get()) / 100_000.0).clamp(0.1, 4.0),
+            SheetScaling::Fit { width, height } => {
+                let limit = |pages: Option<std::num::NonZeroU16>| {
+                    pages.map_or(u64::MAX, |pages| u64::from(pages.get()))
+                };
+                let context = &*stage.context;
+                let fits = |percent: u32| -> Result<bool> {
+                    let (w, h) = room(f64::from(percent) / 100.0);
+                    let across = cols.bands::<ColIx>(context, w, title_cols.as_ref(), None)?;
+                    let down = rows.bands::<RowIx>(context, h, title_rows.as_ref(), None)?;
+                    Ok(across.len() <= limit(width) && down.len() <= limit(height))
+                };
+                let (mut low, mut high) = (*FIT_PERCENT.start(), *FIT_PERCENT.end());
+                while low < high {
+                    let middle = (low + high).div_ceil(2);
+                    if fits(middle)? {
+                        low = middle;
+                    } else {
+                        high = middle - 1;
+                    }
+                }
+                f64::from(low) / 100.0
+            }
+            _ => 1.0,
+        };
+        // A sheet that fits to a number of pages has no manual breaks.
+        let manual = matches!(sheet.page.scaling, SheetScaling::Scale { .. });
+        let (w, h) = room(scale);
+        let col_breaks = manual.then_some(&sheet.col_breaks);
+        let row_breaks = manual.then_some(&sheet.row_breaks);
+        let col_bands = cols.bands(stage.context, w, title_cols.as_ref(), col_breaks)?;
+        let row_bands = rows.bands(stage.context, h, title_rows.as_ref(), row_breaks)?;
+        let places = page_places(stage, (&rows, &row_bands), (&cols, &col_bands), shown)?;
+        let (tables, table_of) = table::tables_of_equal_columns(
+            stage.context,
+            &places,
+            &Axis {
+                track: &rows,
+                titles: title_rows.as_ref(),
+                pages: &row_bands,
+            },
+            &Axis {
+                track: &cols,
+                titles: title_cols.as_ref(),
+                pages: &col_bands,
+            },
+            self.contents,
+            &mut self.work,
+        )?;
+        let mut places: Vec<(u64, u64)> = places.into_keys().collect();
+        if sheet.page.order != PageOrder::OverThenDown {
+            places.sort_cold_by_key(|(row, col)| (*col, *row));
+        }
+        let pages = places
+            .into_iter()
+            .filter_map(|(row, col)| {
+                Some(SheetPage {
+                    rows: row_bands.get(row)?,
+                    cols: col_bands.get(col)?,
+                    table: *table_of.get(&row)?,
+                })
+            })
+            .collect();
+        let has_titles = title_rows.is_some() || title_cols.is_some();
+        let header_row = pane::header_row(self.contents, &rows).filter(|_| !has_titles);
+        Ok(RangePlan {
+            header_row,
+            pages,
+            tables,
+            cols,
+            rows,
+            title_cols,
+            title_rows,
+            scale,
+        })
+    }
 }
 
 fn size_cuts<I: GridIndex, S>(bands: &SizeBands<I, S>, span: Span<I>) -> impl Iterator<Item = u32> {
@@ -381,19 +427,22 @@ fn digit_pixels(name: &str, size: Length) -> f64 {
 }
 
 pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
-    let page = &plan.sheet.page;
+    let page = &plan.contents.sheet.page;
     if let Some(first) = page.first_page {
         stage.page_number = u64::from(first);
     }
+    let sheet = plan.contents.sheet;
+    let sheet_work = plan.contents.work();
+    let mut work = Work::of_pages(&sheet.name, sheet_work, plan.pages(), stage.page_count);
     let mut first_of_sheet = true;
     for range in &plan.ranges {
         let mut tags = Tags::default();
         for sheet_page in &range.pages {
             stage.open_page(plan.page.0, plan.page.1)?;
             if first_of_sheet {
-                stage.outline(&plan.sheet.name);
+                stage.outline(&sheet.name);
             }
-            pane::draw_page(stage, plan, range, sheet_page, &mut tags)?;
+            pane::draw_page(stage, plan, range, sheet_page, &mut tags, &mut work)?;
             draw_headers(stage, plan, first_of_sheet)?;
             stage.close_page()?;
             stage.page_number += 1;
@@ -404,7 +453,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
 }
 
 fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> {
-    let page = &plan.sheet.page;
+    let page = &plan.contents.sheet.page;
     let margins = page.setup.margins();
     let even = stage.page_number.is_multiple_of(2);
     let story = |set: &HeaderSet| -> Option<StoryId> {

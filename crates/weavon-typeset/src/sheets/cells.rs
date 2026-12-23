@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use weavon_scene::{
     CellHAlign, CellPos, CellRotation, CellText, CellVAlign, CellValue, ColIx, GridIndex,
@@ -6,6 +6,7 @@ use weavon_scene::{
 };
 
 use super::style::{self, Styles};
+use super::work::TEXT;
 use super::{column_width, pane::Pane, track::Track};
 use crate::PdfResult as Result;
 use crate::layout::{Align, grapheme_clusters};
@@ -27,6 +28,15 @@ pub(super) fn has_text(cell: &SheetCell) -> bool {
         CellText::Rich { runs } => runs.get().iter().any(|run| !run.text.is_empty()),
         _ => false,
     }
+}
+
+pub(super) fn text_work(cell: &SheetCell) -> usize {
+    let length = match &cell.text {
+        CellText::Plain { text } => text.len(),
+        CellText::Rich { runs } => runs.get().iter().map(|run| TEXT + run.text.len()).sum(),
+        _ => 0,
+    };
+    TEXT.saturating_add(length)
 }
 
 struct Shape {
@@ -121,9 +131,9 @@ pub(super) fn row_heights(
     sheet: &SheetSection,
     styles: &Styles,
     span: Span<RowIx>,
-) -> Result<HashMap<u32, f64>> {
+) -> Result<BTreeMap<u32, f64>> {
     let scene = stage.scene;
-    let mut out: HashMap<u32, f64> = HashMap::new();
+    let mut out: BTreeMap<u32, f64> = BTreeMap::new();
     let cells = sheet.grid.cells();
     let first = cells.partition_point(|cell| cell.pos.row < span.first());
     for cell in cells.get(first..).unwrap_or_default() {
@@ -203,14 +213,14 @@ pub(super) fn draw(
 ) -> Result<()> {
     let scene = stage.scene;
     let Place { area, limits } = place;
-    let style = style::at(scene, pane.sheet, cell.pos, Some(cell));
+    let style = style::at(scene, pane.contents.sheet, cell.pos, Some(cell));
     let mut shape = Shape::of(style, cell.value, pane.scale);
     let mut para = para(stage, styles, cell, style, shape.align, pane.scale)?;
     let link = pane.links.get(&cell.pos).copied();
     for piece in &mut para.pieces {
         if let Piece::Text(_, look) = piece {
             look.link = link;
-            if pane.sheet.page.black_and_white {
+            if pane.contents.sheet.page.black_and_white {
                 (look.color, look.highlight) = (BLACK, None);
             }
         }

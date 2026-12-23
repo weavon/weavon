@@ -1,41 +1,41 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
 use weavon_scene::{
-    Border, CellHAlign, CellPos, CellRange, CellValue, ColIx, ColorRef, DataBar, Fill, Fraction,
-    Gradient, GradientPath, GradientStop, GradientStops, GridIndex, Paint, RowIx, SheetCell,
-    SheetSection, SheetStyle,
+    CellHAlign, CellPos, CellRange, CellValue, ColIx, GridIndex, RowIx, SheetCell, SheetSection,
+    SheetStyle,
 };
 
 use super::cells::{self, Place};
-use super::icon;
+use super::contents::{Contents, MergesByRow, by_row, in_cols, indexes_of};
+use super::side::Side;
 use super::style::{self, Styles};
 use super::table::Table;
 use super::track::{Band, Track};
-use super::{HEADING_SIZE, RangePlan, SheetPage, SheetPlan};
+use super::work::{LINE, TEXT, Work};
+use super::{HEADING_SIZE, RangePlan, SheetPage, SheetPlan, borders, fills};
 use crate::display::{Artifact, Pen};
 use crate::font::Rgb;
 use crate::layout::Align;
-use crate::slides::paint::fill_area;
-use crate::slides::stage::{Area, Stage, WHITE, part};
+use crate::slides::stage::{Area, Stage, WHITE};
 use crate::slides::text::{self, Para, Piece, Tagging};
 use crate::tags::{Attributes, HeaderScope, Mark};
 use crate::{PdfResult as Result, pdf_err};
 
-const MAX_EMPTY_CELLS: usize = 20_000;
+const MAX_TAGS_WITH_EACH_EMPTY_CELL: usize = 10_000;
+const MAX_TAGS_WITH_EMPTY_CELLS: usize = 20_000;
 const MAX_PANE_CELLS: usize = 1 << 20;
 const GRIDLINE: Rgb = [0.75; 3];
 
 pub(super) struct Pane<'a> {
-    pub(super) sheet: &'a SheetSection,
+    pub(super) contents: &'a Contents<'a>,
     pub(super) links: &'a HashMap<CellPos, usize>,
     pub(super) scale: f64,
     pub(super) area: Area,
-    cols: &'a Track,
-    rows: &'a Track,
-    from: (f64, f64),
-    shown_cols: Vec<u32>,
-    shown_rows: Vec<u32>,
+    pub(super) cols: Side<'a>,
+    pub(super) rows: Side<'a>,
+    pub(super) from: (f64, f64),
     /// The left and the right edge of all cells of the page, for a sheet from
     /// right to left.
     mirror: Option<(f64, f64)>,
@@ -57,7 +57,7 @@ impl Pane<'_> {
         self.area.y + (position - self.from.1) * self.scale
     }
 
-    fn place(&self, (x1, x2): (f64, f64), (y1, y2): (f64, f64)) -> Area {
+    pub(super) fn place(&self, (x1, x2): (f64, f64), (y1, y2): (f64, f64)) -> Area {
         let (mut left, right) = (self.x(x1), self.x(x2));
         let (top, bottom) = (self.y(y1), self.y(y2));
         if let Some((page_left, page_right)) = self.mirror {
@@ -67,16 +67,22 @@ impl Pane<'_> {
         Area::new(left, top, right - left, bottom - top)
     }
 
+    pub(super) fn area_of(&self, rows: &Range<u32>, cols: &Range<u32>) -> Area {
+        self.place(self.cols.edges(cols), self.rows.edges(rows))
+    }
+
+    pub(super) fn shown_area(&self, rows: &Range<u32>, cols: &Range<u32>) -> Option<Area> {
+        self.area_of(rows, cols).intersect(&self.area)
+    }
+
     fn range_area(&self, range: &CellRange) -> Area {
-        self.place(
-            (
-                self.cols.start(range.cols.first().get()),
-                self.cols.end(range.cols.last().get()),
-            ),
-            (
-                self.rows.start(range.rows.first().get()),
-                self.rows.end(range.rows.last().get()),
-            ),
+        self.area_of(&indexes_of(range.rows), &indexes_of(range.cols))
+    }
+
+    pub(super) fn end(&self) -> (f64, f64) {
+        (
+            self.from.0 + self.area.w / self.scale,
+            self.from.1 + self.area.h / self.scale,
         )
     }
 }
@@ -108,9 +114,13 @@ fn parts<'a>(band: Band, titles: Option<&'a Track>, track: &'a Track) -> Vec<Par
     titles.into_iter().chain([body]).collect()
 }
 
-pub(super) type Tags = HashMap<usize, TableTags>;
+#[derive(Default)]
+pub(super) struct Tags {
+    tables: HashMap<usize, TableTags>,
+    last_elem: usize,
+}
 
-pub(super) struct TableTags {
+struct TableTags {
     elem: usize,
     rows: HashMap<u32, RowTags>,
 }
@@ -127,8 +137,10 @@ pub(super) fn draw_page(
     range: &RangePlan,
     &SheetPage { rows, cols, table }: &SheetPage,
     tags: &mut Tags,
+    work: &mut Work,
 ) -> Result<()> {
-    let page = &plan.sheet.page;
+    let sheet = plan.contents.sheet;
+    let page = &sheet.page;
     let scale = range.scale;
     let heading = if page.headings {
         HEADING_SIZE
@@ -140,8 +152,7 @@ pub(super) fn draw_page(
     let centered = |on: bool, free: f64| if on { (free / 2.0).max(0.0) } else { 0.0 };
     let left = plan.body.x + centered(page.center_h, plan.body.w - width);
     let top = plan.body.y + centered(page.center_v, plan.body.h - height);
-    let mirror = plan
-        .sheet
+    let mirror = sheet
         .right_to_left
         .then(|| (plan.body.x, plan.body.right()));
     let col_parts = parts(cols, range.title_cols.as_ref(), &range.cols);
@@ -171,425 +182,131 @@ pub(super) fn draw_page(
             if let Some((page_left, page_right)) = mirror {
                 area.x = page_left + page_right - area.right();
             }
-            let shown = |track: &Track, from: f64, to: f64| -> Vec<u32> {
-                track
-                    .shown_runs(track.between(from, to))
-                    .flatten()
-                    .collect()
-            };
-            let (shown_cols, shown_rows) = (shown(cols, x1, x2), shown(rows, y1, y2));
-            if shown_cols.len().saturating_mul(shown_rows.len()) > MAX_PANE_CELLS {
+            let (cols, rows) = (Side::new(cols, x1, x2), Side::new(rows, y1, y2));
+            let count = |side: &Side| side.shown.len() as usize;
+            if count(&cols).saturating_mul(count(&rows)) > MAX_PANE_CELLS {
                 return Err(pdf_err(weavon_ast::join_text!(
                     "The sheet ",
-                    plan.sheet.name,
+                    sheet.name,
                     " has too many cells for one page. Set a larger scale for the sheet."
                 )));
             }
+            let ranges = cols.shown.0.len() + rows.shown.0.len();
+            work.charge(stage.context, 1 + ranges)?;
             panes.push(Pane {
-                sheet: plan.sheet,
+                contents: &plan.contents,
                 links: &plan.links,
                 scale,
                 area,
                 cols,
                 rows,
                 from: (x1, y1),
-                shown_cols,
-                shown_rows,
                 mirror,
             });
         }
     }
     stage.mark(Mark::Artifact);
-    let merged: Vec<Merged> = panes.iter().map(merged_cells).collect();
-    for (pane, merged) in panes.iter().zip(&merged) {
+    for pane in &panes {
         if page.gridlines {
-            draw_gridlines(stage, pane);
+            draw_gridlines(stage, pane, work)?;
         }
         if !page.black_and_white {
-            draw_fills(stage, pane, merged)?;
+            fills::draw(stage, pane, work)?;
         }
-        draw_borders(stage, pane, merged)?;
+        borders::draw(stage, pane, work)?;
     }
     if page.headings {
-        draw_headings(stage, plan, &panes, (left, top));
+        draw_headings(stage, plan, &panes, (left, top), work)?;
     }
-    let tags = tags.entry(table).or_insert_with(|| TableTags {
-        elem: stage.tags.create("Table", crate::tags::DOCUMENT),
-        rows: HashMap::new(),
-    });
-    let Some(table) = range.tables.get(table) else {
+    let Some(shape) = range.tables.get(table) else {
         return Ok(());
     };
-    stage.tags.push(tags.elem);
-    let header = header_row(range, plan.sheet);
     let scope = |row: u32, col: u32| {
         let within = |track: &Option<Track>, at: u32| {
             let track = track.as_ref();
             track.is_some_and(|track| track.end(at) > track.start(at))
         };
-        if within(&range.title_rows, row) || header == Some(row) {
+        if within(&range.title_rows, row) || range.header_row == Some(row) {
             return Some(HeaderScope::Column);
         }
         within(&range.title_cols, col).then_some(HeaderScope::Row)
     };
-    for (pane, merged) in panes.iter().zip(&merged) {
-        draw_cells(stage, &plan.styles, pane, merged, table, &scope, tags)?;
+    let table = PageTable {
+        id: table,
+        shape,
+        scope: &scope,
+    };
+    for pane in &panes {
+        draw_cells(stage, &plan.styles, pane, &table, tags, work)?;
     }
-    stage.tags.end();
     Ok(())
 }
 
-fn header_row(range: &RangePlan, sheet: &SheetSection) -> Option<u32> {
-    if range.title_rows.is_some() || range.title_cols.is_some() {
-        return None;
-    }
-    let cells = sheet.grid.row(RowIx::new(range.rows.first)?);
-    let mut shown = cells.iter().filter(|cell| cells::has_text(cell)).peekable();
-    shown.peek()?;
-    shown
-        .all(|cell| cell.value == CellValue::Text)
-        .then_some(range.rows.first)
+pub(super) fn header_row(contents: &Contents, rows: &Track) -> Option<u32> {
+    let row = rows.first..rows.first + 1;
+    let (row, cells) = by_row(&contents.texts, row).next()?;
+    let all_text = cells.iter().all(|cell| cell.value == CellValue::Text);
+    all_text.then_some(row)
 }
 
-struct Merge {
-    range: CellRange,
-    first_shown: Option<(u32, u32)>,
-}
-
-type Merged = HashMap<(u32, u32), Merge>;
-
-fn with_neighbors(track: &Track, shown: &[u32]) -> Vec<u32> {
-    let (Some(&first), Some(&last)) = (shown.first(), shown.last()) else {
-        return Vec::new();
-    };
-    let before = track.shown_before(first);
-    let before = before.or_else(|| track.first.checked_sub(1));
-    let shown = before.into_iter().chain(shown.iter().copied());
-    shown.chain([track.next_shown(last)]).collect()
-}
-
-fn merged_cells(pane: &Pane) -> Merged {
-    let rows = with_neighbors(pane.rows, &pane.shown_rows);
-    let cols = with_neighbors(pane.cols, &pane.shown_cols);
-    let mut out = HashMap::new();
-    for merge in pane.sheet.grid.merges() {
-        let within = |indexes: &[u32], first: u32, last: u32| {
-            let from = indexes.partition_point(|index| *index < first);
-            from..indexes.partition_point(|index| *index <= last)
-        };
-        let (top, bottom) = (merge.rows.first().get(), merge.rows.last().get());
-        let (left, right) = (merge.cols.first().get(), merge.cols.last().get());
-        let first = |shown: &[u32], range: Range<usize>| shown.get(range)?.first().copied();
-        let start_row = first(&pane.shown_rows, within(&pane.shown_rows, top, bottom));
-        let start_col = first(&pane.shown_cols, within(&pane.shown_cols, left, right));
-        let first_shown = start_row.zip(start_col);
-        for row in rows.get(within(&rows, top, bottom)).unwrap_or_default() {
-            for col in cols.get(within(&cols, left, right)).unwrap_or_default() {
-                let range = *merge;
-                out.insert((*row, *col), Merge { range, first_shown });
-            }
-        }
-    }
-    out
-}
-
-fn draw_gridlines(stage: &mut Stage, pane: &Pane) {
+fn draw_gridlines(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()> {
     let Area { x, y, .. } = pane.area;
     let (right, bottom) = (pane.area.right(), pane.area.bottom());
-    let mut lines = Vec::new();
-    let last_row = pane.shown_rows.last().map(|row| row + 1);
-    for row in pane.shown_rows.iter().copied().chain(last_row) {
-        let at = pane.y(pane.rows.start(row)).clamp(y, bottom);
+    let (rows, cols) = (pane.rows.shown.bounds(), pane.cols.shown.bounds());
+    let count = pane.rows.shown.len() as usize + pane.cols.shown.len() as usize;
+    work.charge(stage.context, LINE * count)?;
+    let mut lines = Vec::with_capacity(count + 2);
+    let last_row = (!rows.is_empty()).then_some(rows.end);
+    for row in pane.rows.shown.each(&rows).chain(last_row) {
+        let at = pane.y(pane.rows.track.start(row)).clamp(y, bottom);
         lines.push([x, at, right, at]);
     }
-    let last_col = pane.shown_cols.last().map(|col| col + 1);
-    for col in pane.shown_cols.iter().copied().chain(last_col) {
-        let edge = pane.cols.start(col);
+    let last_col = (!cols.is_empty()).then_some(cols.end);
+    for col in pane.cols.shown.each(&cols).chain(last_col) {
+        let edge = pane.cols.track.start(col);
         let at = pane.place((edge, edge), (0.0, 0.0)).x.clamp(x, right);
         lines.push([at, y, at, bottom]);
     }
     stage.lines(Pen::stroke(GRIDLINE, 0.25), &lines);
-    for merge in pane.sheet.grid.merges() {
+    work.charge(stage.context, pane.contents.merge_work(&rows))?;
+    for merge in pane.contents.merges_in(rows) {
         if let Some(area) = pane.range_area(merge).intersect(&pane.area) {
+            work.charge(stage.context, LINE)?;
             let inner = Area::new(area.x + 0.2, area.y + 0.2, area.w - 0.4, area.h - 0.4);
             stage.fill(inner, WHITE);
         }
     }
-}
-
-struct Patch {
-    area: Area,
-    color: Rgb,
-}
-
-fn draw_fills(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
-    let scene = stage.scene;
-    let mut open: Vec<Patch> = Vec::new();
-    let mut bars = Vec::new();
-    for &row in &pane.shown_rows {
-        stage.context.check_deadline()?;
-        let mut runs: Vec<Patch> = Vec::new();
-        for &col in &pane.shown_cols {
-            let Some(own) = pos(row, col) else { continue };
-            let merge = merged.get(&(row, col)).map(|merge| &merge.range);
-            let first = merge.map_or(own, CellRange::first);
-            let cell = pane.sheet.grid.cell(first);
-            let span = CellRange::new(own, own);
-            let Some(area) = pane.range_area(&span).intersect(&pane.area) else {
-                continue;
-            };
-            let starts = pane.rows.is_first_shown(first.row.get(), row)
-                && pane.cols.is_first_shown(first.col.get(), col);
-            if let Some(cell) = cell.filter(|_| starts)
-                && let Some(format) = &cell.conditional
-            {
-                let full = merge.map_or(area, |merge| pane.range_area(merge));
-                bars.push((full, format));
-            }
-            let style = style::at(scene, pane.sheet, first, cell);
-            match style.and_then(|style| style.fill.as_ref()) {
-                Some(Fill::Solid { paint }) => {
-                    let (color, _) = stage.paint(paint, WHITE);
-                    match runs.last_mut() {
-                        Some(run)
-                            if run.color == color && (run.area.right() - area.x).abs() < 0.01 =>
-                        {
-                            run.area.w = area.right() - run.area.x;
-                        }
-                        _ => runs.push(Patch { area, color }),
-                    }
-                }
-                Some(fill) => fill_area(stage, area, fill)?,
-                None => {}
-            }
-        }
-        // Cells of one color become one rectangle, so no thin line shows
-        // between them.
-        let mut next = Vec::with_capacity(runs.len());
-        for mut run in runs {
-            let above = open.iter().position(|patch| {
-                patch.color == run.color
-                    && (patch.area.x - run.area.x).abs() < 0.01
-                    && (patch.area.w - run.area.w).abs() < 0.01
-                    && (patch.area.bottom() - run.area.y).abs() < 0.01
-            });
-            if let Some(patch) = above.map(|at| open.swap_remove(at)) {
-                run.area.h = run.area.bottom() - patch.area.y;
-                run.area.y = patch.area.y;
-            }
-            next.push(run);
-        }
-        for patch in std::mem::replace(&mut open, next) {
-            stage.fill(patch.area, patch.color);
-        }
-    }
-    for patch in open {
-        stage.fill(patch.area, patch.color);
-    }
-    for (area, format) in bars {
-        if let Some(bar) = &format.bar {
-            draw_bar(stage, pane, area, bar)?;
-        }
-        if let Some(icon) = &format.icon {
-            icon::draw(stage, pane.scale, area, icon)?;
-        }
-    }
     Ok(())
 }
 
-fn draw_bar(stage: &mut Stage, pane: &Pane, cell: Area, bar: &DataBar) -> Result<()> {
-    let inset = 1.0 * pane.scale;
-    let width = (cell.w - 2.0 * inset).max(0.0);
-    let (axis, end) = (part(bar.axis) * width, part(bar.end) * width);
-    let area = Area::new(
-        cell.x + inset + axis.min(end),
-        cell.y + inset,
-        (end - axis).abs(),
-        cell.h - 2.0 * inset,
-    );
-    let Some(area) = area.intersect(&pane.area) else {
+fn draw_headings(
+    stage: &mut Stage,
+    plan: &SheetPlan,
+    panes: &[Pane],
+    (left, top): (f64, f64),
+    work: &mut Work,
+) -> Result<()> {
+    let Some(pane) = panes.first() else {
         return Ok(());
     };
-    let (color, _) = stage.paint(&bar.paint, WHITE);
-    let light = color.map(|channel| channel + (1.0 - channel) * 0.85);
-    let stops = [(0, color), (Fraction::FULL.get(), light)].map(|(at, color)| {
-        let [r, g, b] = color.map(|channel| (channel * 255.0).round() as u8);
-        let color = ColorRef::Rgb {
-            color: weavon_scene::Color::rgb(r, g, b),
-        };
-        GradientStop::new(Fraction::new(at).unwrap_or_default(), Paint::new(color))
-    });
-    match GradientStops::from_source(stops.to_vec()) {
-        Some(stops) if bar.gradient => {
-            let mut angle = weavon_scene::Rotation::default();
-            if end < axis {
-                angle.angle = 180 * 60_000;
-            }
-            let path = GradientPath::Linear {
-                angle,
-                scaled: false,
-            };
-            let gradient = Gradient::new(stops, path);
-            fill_area(stage, area, &Fill::Gradient { gradient })
-        }
-        _ => {
-            stage.fill(area, color);
-            Ok(())
-        }
-    }
-}
-
-type Edges = BTreeMap<(u32, u32), Border>;
-
-fn put(edges: &mut Edges, key: (u32, u32), border: Option<Border>) {
-    let Some(border) = border else { return };
-    edges
-        .entry(key)
-        .and_modify(|old| {
-            if style::weight(&border) > style::weight(old) {
-                *old = border;
-            }
-        })
-        .or_insert(border);
-}
-
-fn draw_borders(stage: &mut Stage, pane: &Pane, merged: &Merged) -> Result<()> {
-    let scene = stage.scene;
-    let last = |shown: &[u32]| shown.last().copied().unwrap_or_default();
-    let first = |shown: &[u32]| shown.first().copied().unwrap_or_default();
-    let rows = first(&pane.shown_rows)..=last(&pane.shown_rows);
-    let cols = first(&pane.shown_cols)..=last(&pane.shown_cols);
-    let (mut across, mut down) = (Edges::new(), Edges::new());
-    let mut diagonals: Vec<(Border, [f64; 4])> = Vec::new();
-    // The cells around the pane share a line with its outer cells.
-    let cols_around = with_neighbors(pane.cols, &pane.shown_cols);
-    for row in with_neighbors(pane.rows, &pane.shown_rows) {
-        stage.context.check_deadline()?;
-        for &col in &cols_around {
-            let Some(own) = pos(row, col) else { continue };
-            let merge = merged.get(&(row, col)).map(|merge| merge.range);
-            let range = merge.unwrap_or(CellRange::new(own, own));
-            let cell = pane.sheet.grid.cell(own);
-            let cell = cell.or_else(|| pane.sheet.grid.cell(range.first()));
-            let Some(style) = style::at(scene, pane.sheet, own, cell) else {
-                continue;
-            };
-            if !style::has_borders(style) {
-                continue;
-            }
-            let b = &style.borders;
-            let top = pane.rows.is_first_shown(range.rows.first().get(), row);
-            let start = pane.cols.is_first_shown(range.cols.first().get(), col);
-            if cols.contains(&col) {
-                if top {
-                    put(&mut across, (row, col), b.top);
-                }
-                if pane.rows.is_last_shown(range.rows.last().get(), row) {
-                    put(&mut across, (pane.rows.next_shown(row), col), b.bottom);
-                }
-            }
-            if rows.contains(&row) {
-                if start {
-                    put(&mut down, (col, row), b.start);
-                }
-                if pane.cols.is_last_shown(range.cols.last().get(), col) {
-                    put(&mut down, (pane.cols.next_shown(col), row), b.end);
-                }
-            }
-            if top && start && rows.contains(&row) && cols.contains(&col) {
-                let area = pane.range_area(&range);
-                let (x1, y1, x2, y2) = (area.x, area.y, area.right(), area.bottom());
-                let lines = [
-                    (b.diagonal_down, [x1, y1, x2, y2]),
-                    (b.diagonal_up, [x1, y2, x2, y1]),
-                ];
-                for (border, line) in lines {
-                    diagonals.extend(border.map(|border| (border, line)));
-                }
-            }
-        }
-    }
-    let black = pane.sheet.page.black_and_white;
-    let draw = |stage: &mut Stage, mut border: Border, line: [f64; 4]| {
-        if black {
-            border.color = ColorRef::Auto;
-        }
-        stage.border(&border, line, pane.scale);
-    };
-    let (from, to) = (pane.from, pane.end());
-    let lines = |track: &Track, shown: std::ops::RangeInclusive<u32>| {
-        *shown.start()..=track.next_shown(*shown.end())
-    };
-    let (across_lines, down_lines) = (lines(pane.rows, rows), lines(pane.cols, cols));
-    for ((line, first, last), border) in join_borders(across, pane.cols) {
-        let y = pane.rows.start(line);
-        if across_lines.contains(&line) && y >= from.1 - 0.01 && y <= to.1 + 0.01 {
-            let x1 = pane.cols.start(first).max(from.0);
-            let x2 = pane.cols.end(last).min(to.0);
-            let area = pane.place((x1, x2), (y, y));
-            if area.w > 0.0 {
-                draw(stage, border, [area.x, area.y, area.right(), area.y]);
-            }
-        }
-    }
-    for ((line, first, last), border) in join_borders(down, pane.rows) {
-        let x = pane.cols.start(line);
-        if down_lines.contains(&line) && x >= from.0 - 0.01 && x <= to.0 + 0.01 {
-            let y1 = pane.rows.start(first).max(from.1);
-            let y2 = pane.rows.end(last).min(to.1);
-            let area = pane.place((x, x), (y1, y2));
-            if area.h > 0.0 {
-                draw(stage, border, [area.x, area.y, area.x, area.bottom()]);
-            }
-        }
-    }
-    for (border, line) in diagonals {
-        draw(stage, border, line);
-    }
-    Ok(())
-}
-
-impl Pane<'_> {
-    fn end(&self) -> (f64, f64) {
-        (
-            self.from.0 + self.area.w / self.scale,
-            self.from.1 + self.area.h / self.scale,
-        )
-    }
-}
-
-fn join_borders(edges: Edges, track: &Track) -> Vec<((u32, u32, u32), Border)> {
-    let mut out: Vec<((u32, u32, u32), Border)> = Vec::new();
-    for ((line, at), border) in edges {
-        match out.last_mut() {
-            Some(((old_line, _, last), old))
-                if *old_line == line && track.next_shown(*last) == at && *old == border =>
-            {
-                *last = at;
-            }
-            _ => out.push(((line, at, at), border)),
-        }
-    }
-    out
-}
-
-fn draw_headings(stage: &mut Stage, plan: &SheetPlan, panes: &[Pane], (left, top): (f64, f64)) {
-    let Some(pane) = panes.first() else { return };
     let scale = pane.scale;
     let (w, h) = (HEADING_SIZE.0 * scale, HEADING_SIZE.1 * scale);
     let mut labels: Vec<(Area, String)> = Vec::new();
     for pane in panes {
         if (pane.area.y - top - h).abs() < 0.01 {
-            for &col in &pane.shown_cols {
-                let edges = (pane.cols.start(col), pane.cols.end(col));
+            work.charge(stage.context, TEXT * pane.cols.shown.len() as usize)?;
+            for col in pane.cols.shown.each(&pane.cols.shown.bounds()) {
+                let edges = pane.cols.edges(&(col..col + 1));
                 let area = pane.place(edges, (0.0, 0.0));
                 labels.push((Area::new(area.x, top, area.w, h), column_name(col)));
             }
         }
         if (pane.start() - left - w).abs() < 0.01 {
-            for &row in &pane.shown_rows {
-                let y = pane.y(pane.rows.start(row));
-                let height = pane.y(pane.rows.end(row)) - y;
+            work.charge(stage.context, TEXT * pane.rows.shown.len() as usize)?;
+            for row in pane.rows.shown.each(&pane.rows.shown.bounds()) {
+                let (from, to) = pane.rows.edges(&(row..row + 1));
+                let y = pane.y(from);
+                let height = pane.y(to) - y;
                 let x = match pane.mirror {
                     Some((page_left, page_right)) => page_left + page_right - left - w,
                     None => left,
@@ -619,6 +336,7 @@ fn draw_headings(stage: &mut Stage, plan: &SheetPlan, panes: &[Pane], (left, top
         text::draw(stage, &laid, line, Tagging::Inside);
         stage.tags.end_artifact();
     }
+    Ok(())
 }
 
 fn column_name(col: u32) -> String {
@@ -632,7 +350,28 @@ fn column_name(col: u32) -> String {
     letters.iter().rev().collect()
 }
 
-fn begin_cell(stage: &mut Stage, scope: Option<HeaderScope>, (columns, rows): (u32, u32)) {
+struct PageTable<'a> {
+    id: usize,
+    shape: &'a Table,
+    scope: &'a dyn Fn(u32, u32) -> Option<HeaderScope>,
+}
+
+impl Tags {
+    fn row(&mut self, stage: &mut Stage, table: &PageTable, row: u32) -> &mut RowTags {
+        let table = self.tables.entry(table.id).or_insert_with(|| TableTags {
+            elem: stage.tags.create("Table", crate::tags::DOCUMENT),
+            rows: HashMap::new(),
+        });
+        let elem = table.elem;
+        table.rows.entry(row).or_insert_with(|| {
+            let elem = stage.tags.create("TR", elem);
+            self.last_elem = elem;
+            RowTags { elem, next_col: 0 }
+        })
+    }
+}
+
+fn begin_cell(stage: &mut Stage, scope: Option<HeaderScope>, (columns, rows): (u32, u32)) -> usize {
     let elem = stage.tags.begin(if scope.is_some() { "TH" } else { "TD" });
     let attributes = Attributes::Cell {
         scope,
@@ -640,78 +379,97 @@ fn begin_cell(stage: &mut Stage, scope: Option<HeaderScope>, (columns, rows): (u
         rows: rows as usize,
     };
     stage.tags.set_attributes(elem, attributes);
+    elem
+}
+
+struct Shown<'a> {
+    cols: Range<u32>,
+    merge: Option<&'a CellRange>,
+    cell: Option<&'a SheetCell>,
 }
 
 fn draw_cells(
     stage: &mut Stage,
     styles: &Styles,
     pane: &Pane,
-    merged: &Merged,
-    table: &Table,
-    scope: &dyn Fn(u32, u32) -> Option<HeaderScope>,
-    tags: &mut TableTags,
+    table: &PageTable,
+    tags: &mut Tags,
+    work: &mut Work,
 ) -> Result<()> {
-    let with_empty = pane.shown_rows.len() * pane.shown_cols.len() <= MAX_EMPTY_CELLS;
-    for &row in &pane.shown_rows {
-        stage.context.check_deadline()?;
-        let Some(row_ix) = RowIx::new(row) else {
-            continue;
-        };
-        let elem = tags.elem;
-        let mut row_tags = table.rows.contains(row).then(|| {
-            tags.rows.entry(row).or_insert_with(|| RowTags {
-                elem: stage.tags.create("TR", elem),
-                next_col: 0,
-            })
-        });
-        if let Some(tags) = &row_tags {
-            stage.tags.push(tags.elem);
+    let contents = pane.contents;
+    let (rows, all_cols) = (pane.rows.shown.bounds(), pane.cols.shown.bounds());
+    let texts = by_row(&contents.texts, rows.clone()).map(|(row, _)| row);
+    let merges = contents.merges_in(rows.clone());
+    let merges = merges.filter(|merge| contents.has_text(merge.first()));
+    let merges = merges.filter_map(|merge| pane.rows.shown.first(&indexes_of(merge.rows)));
+    let mut with_cells: Vec<u32> = texts
+        .chain(merges)
+        .chain(table.shape.rows.each(&rows))
+        .filter(|row| pane.rows.shown.contains(*row))
+        .collect();
+    let units = with_cells.len() + contents.merge_work(&rows);
+    work.charge(stage.context, units)?;
+    with_cells.sort_cold();
+    with_cells.dedup();
+    let mut merges = contents.merges_by_row(rows);
+    let mut shown: Vec<Shown> = Vec::new();
+    for row in with_cells {
+        merges.go_to(row);
+        let texts = by_row(&contents.texts, row..row + 1).next();
+        let texts = texts.map_or(&[][..], |(_, cells)| cells);
+        shown.clear();
+        find_shown(pane, row, texts, &merges, &mut shown);
+        work.charge(stage.context, 1 + shown.len())?;
+        let in_table = table.shape.rows.contains(row);
+        if in_table {
+            let elem = tags.row(stage, table, row).elem;
+            stage.tags.push(elem);
         }
-        let cells = pane.sheet.grid.row(row_ix);
-        draw_overflow(stage, styles, pane, merged, cells)?;
-        let mut empty = 0;
-        for &col in &pane.shown_cols {
-            let Some(own) = pos(row, col) else { continue };
-            let merge = merged.get(&(row, col));
-            let is_new = row_tags
-                .as_deref_mut()
-                .filter(|tags| col >= tags.next_col && table.cols.contains(col))
-                .is_some_and(|tags| {
-                    tags.next_col = col + 1;
-                    let first = merge.map(|merge| table.first_cell(&merge.range));
-                    first.is_none_or(|first| first == Some((row, col)))
-                });
-            let starts = merge.is_none_or(|merge| merge.first_shown == Some((row, col)));
-            let first = merge.map_or(own, |merge| merge.range.first());
-            let cell = pane.sheet.grid.cell(first).filter(|cell| {
-                let format = cell.conditional.as_ref();
-                starts && cells::has_text(cell) && !format.is_some_and(|format| format.hide_text)
-            });
-            if is_new && !with_empty && merge.is_none() && cell.is_none() {
-                empty += 1;
-                continue;
+        draw_overflow(stage, styles, pane, &merges, texts, work)?;
+        let mut at = all_cols.start;
+        for (
+            index,
+            &Shown {
+                ref cols,
+                merge,
+                cell,
+            },
+        ) in shown.iter().enumerate()
+        {
+            let mut tagged = cols.clone();
+            let is_new = in_table && {
+                let next_col = tags.row(stage, table, row).next_col;
+                let first = match merge {
+                    Some(merge) => table.shape.first_cell(merge),
+                    None => table.shape.cols.first(cols).map(|col| (row, col)),
+                };
+                first.is_some_and(|(first_row, col)| {
+                    first_row == row && cols.contains(&col) && col >= next_col
+                })
+            };
+            if is_new && merge.is_none() && tags.last_elem >= MAX_TAGS_WITH_EMPTY_CELLS {
+                let next = shown.get(index + 1);
+                tagged = at..next.map_or(all_cols.end, |next| next.cols.start);
+            } else if in_table {
+                tag_empty_cells(stage, table, tags, row, at..cols.start);
             }
-            if empty > 0 {
-                begin_cell(stage, None, (std::mem::take(&mut empty), 1));
-                stage.tags.end();
+            at = tagged.end;
+            if in_table {
+                let next_col = &mut tags.row(stage, table, row).next_col;
+                tagged.start = tagged.start.max(*next_col);
+                *next_col = tagged.end.max(*next_col);
             }
             if is_new {
-                let spans = merge.map_or((1, 1), |Merge { range, .. }| {
-                    (table.cols.count(range.cols), table.rows.count(range.rows))
-                });
-                begin_cell(stage, scope(row, col), spans);
+                let spans = match merge {
+                    Some(merge) => table.shape.columns_and_rows(merge),
+                    None => (table.shape.cols.count(&tagged), 1),
+                };
+                tags.last_elem = begin_cell(stage, (table.scope)(row, cols.start), spans);
             } else if cell.is_some() {
                 stage.tags.begin_artifact(Artifact::Layout);
             }
             let result = match cell {
-                Some(cell) => {
-                    let place = if merge.is_none() && is_across(stage.scene, pane.sheet, cell) {
-                        across(stage, pane, cell)
-                    } else {
-                        place(pane, cells, cell, merge.map(|merge| &merge.range))
-                    };
-                    cells::draw(stage, styles, pane, cell, &place)
-                }
+                Some(cell) => draw_cell(stage, styles, pane, texts, (cell, merge), work),
                 None => Ok(()),
             };
             if is_new {
@@ -721,39 +479,108 @@ fn draw_cells(
             }
             result?;
         }
-        if empty > 0 {
-            begin_cell(stage, None, (empty, 1));
-            stage.tags.end();
-        }
-        if row_tags.is_some() {
+        if in_table {
+            tag_empty_cells(stage, table, tags, row, at..all_cols.end);
             stage.tags.end();
         }
     }
     Ok(())
 }
 
+fn find_shown<'a>(
+    pane: &Pane<'a>,
+    row: u32,
+    texts: &[&'a SheetCell],
+    merges: &MergesByRow<'a>,
+    out: &mut Vec<Shown<'a>>,
+) {
+    let sheet = pane.contents.sheet;
+    let is_text = |cell: &&SheetCell| {
+        let format = cell.conditional.as_ref();
+        cells::has_text(cell) && !format.is_some_and(|format| format.hide_text)
+    };
+    let cols = pane.cols.shown.bounds();
+    let single = in_cols(texts, &cols).iter().copied();
+    let single = single.filter(|cell| {
+        let col = cell.pos.col.get();
+        is_text(cell) && pane.cols.shown.contains(col) && !merges.covers(col)
+    });
+    out.extend(single.map(|cell| Shown {
+        cols: indexes_of(CellRange::new(cell.pos, cell.pos).cols),
+        merge: None,
+        cell: Some(cell),
+    }));
+    out.extend(merges.in_cols(cols).filter_map(|(cols, merge)| {
+        let starts = pane.rows.shown.first(&indexes_of(merge.rows)) == Some(row);
+        let cell = sheet.grid.cell(merge.first());
+        Some(Shown {
+            cols: pane.cols.shown.trim(&cols)?,
+            merge: Some(merge),
+            cell: cell.filter(is_text).filter(|_| starts),
+        })
+    }));
+    out.sort_cold_by_key(|shown| shown.cols.start);
+}
+
+fn tag_empty_cells(
+    stage: &mut Stage,
+    table: &PageTable,
+    tags: &mut Tags,
+    row: u32,
+    cols: Range<u32>,
+) {
+    let next_col = &mut tags.row(stage, table, row).next_col;
+    let cols = cols.start.max(*next_col)..cols.end;
+    *next_col = cols.end.max(*next_col);
+    let count = table.shape.cols.count(&cols);
+    if tags.last_elem + count as usize <= MAX_TAGS_WITH_EACH_EMPTY_CELL {
+        for col in table.shape.cols.each(&cols) {
+            tags.last_elem = begin_cell(stage, (table.scope)(row, col), (1, 1));
+            stage.tags.end();
+        }
+    } else if count > 0 {
+        tags.last_elem = begin_cell(stage, None, (count, 1));
+        stage.tags.end();
+    }
+}
+
+fn draw_cell(
+    stage: &mut Stage,
+    styles: &Styles,
+    pane: &Pane,
+    texts: &[&SheetCell],
+    (cell, merge): (&SheetCell, Option<&CellRange>),
+    work: &mut Work,
+) -> Result<()> {
+    work.charge(stage.context, cells::text_work(cell))?;
+    let place = if merge.is_none() && is_across(stage.scene, pane.contents.sheet, cell) {
+        across(stage, pane, cell, work)?
+    } else {
+        place(pane, texts, cell, merge)
+    };
+    cells::draw(stage, styles, pane, cell, &place)
+}
+
 fn draw_overflow(
     stage: &mut Stage,
     styles: &Styles,
     pane: &Pane,
-    merged: &Merged,
-    row: &[SheetCell],
+    merges: &MergesByRow,
+    texts: &[&SheetCell],
+    work: &mut Work,
 ) -> Result<()> {
-    let first = pane.shown_cols.first().copied().unwrap_or_default();
-    let last = pane.shown_cols.last().copied().unwrap_or_default();
-    let has_text = |cell: &&SheetCell| cells::has_text(cell);
-    let left = row.partition_point(|cell| cell.pos.col.get() < first);
-    let left = row.iter().take(left).rev().find(has_text);
-    let right = row.partition_point(|cell| cell.pos.col.get() <= last);
-    let right = row.iter().skip(right).find(has_text);
+    let cols = pane.cols.shown.bounds();
+    let left = in_cols(texts, &(0..cols.start)).last();
+    let right = in_cols(texts, &(cols.end..u32::MAX)).first();
     for cell in left.into_iter().chain(right) {
         let col = cell.pos.col.get();
-        let hidden = pane.cols.end(col) <= pane.cols.start(col);
-        if hidden || merged.contains_key(&(cell.pos.row.get(), col)) {
+        let (from, to) = pane.cols.edges(&(col..col + 1));
+        if to <= from || merges.covers(col) {
             continue;
         }
+        work.charge(stage.context, cells::text_work(cell))?;
         stage.tags.begin_artifact(Artifact::Layout);
-        let place = place(pane, row, cell, None);
+        let place = place(pane, texts, cell, None);
         let result = cells::draw(stage, styles, pane, cell, &place);
         stage.tags.end_artifact();
         result?;
@@ -766,39 +593,40 @@ fn is_across(scene: &weavon_scene::SceneDoc, sheet: &SheetSection, cell: &SheetC
     style.is_some_and(|style| style.h == CellHAlign::CenterAcross)
 }
 
-fn across(stage: &Stage, pane: &Pane, cell: &SheetCell) -> Place {
+fn across(stage: &Stage, pane: &Pane, cell: &SheetCell, work: &mut Work) -> Result<Place> {
+    let grid = &pane.contents.sheet.grid;
     let mut last = cell.pos;
     while let Some(next) = pos(last.row.get(), last.col.get() + 1)
-        && let Some(cell) = pane.sheet.grid.cell(next)
+        && let Some(cell) = grid.cell(next)
         && !cells::has_text(cell)
-        && is_across(stage.scene, pane.sheet, cell)
+        && is_across(stage.scene, pane.contents.sheet, cell)
     {
         last = next;
     }
+    let columns = last.col.get() - cell.pos.col.get();
+    work.charge(stage.context, columns as usize)?;
     let area = pane.range_area(&CellRange::new(cell.pos, last));
-    Place {
+    Ok(Place {
         area,
         limits: (area.x, area.right()),
-    }
+    })
 }
 
-fn place(pane: &Pane, row: &[SheetCell], cell: &SheetCell, merge: Option<&CellRange>) -> Place {
-    let own = CellRange::new(cell.pos, cell.pos);
-    let area = pane.range_area(merge.unwrap_or(&own));
-    if merge.is_some() {
+fn place(pane: &Pane, texts: &[&SheetCell], cell: &SheetCell, merge: Option<&CellRange>) -> Place {
+    if let Some(merge) = merge {
+        let area = pane.range_area(merge);
         return Place {
             area,
             limits: (area.x, area.right()),
         };
     }
-    let at = row.partition_point(|other| other.pos.col < cell.pos.col);
-    let text = |cell: &&SheetCell| cells::has_text(cell);
-    let before = row.get(..at).unwrap_or_default().iter().rev().find(text);
-    let after = row.get(at + 1..).unwrap_or_default().iter().find(text);
-    let from = before.map_or(0.0, |cell| pane.cols.end(cell.pos.col.get()));
-    let to = after.map_or(pane.cols.total(), |cell| {
-        pane.cols.start(cell.pos.col.get())
-    });
+    let col = cell.pos.col.get();
+    let area = pane.range_area(&CellRange::new(cell.pos, cell.pos));
+    let before = in_cols(texts, &(0..col)).last();
+    let after = in_cols(texts, &(col + 1..u32::MAX)).first();
+    let track = pane.cols.track;
+    let from = before.map_or(0.0, |cell| track.end(cell.pos.col.get()));
+    let to = after.map_or(track.total(), |cell| track.start(cell.pos.col.get()));
     let room = pane.place((from, to), (0.0, 0.0));
     Place {
         area,
