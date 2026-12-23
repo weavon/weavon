@@ -23,6 +23,7 @@ mod catalog;
 mod color;
 mod figures;
 mod fonts;
+mod graphics;
 mod structure;
 mod xmp;
 
@@ -34,6 +35,7 @@ use catalog::{
 use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
+use graphics::check_graphics;
 use structure::{
     check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
@@ -398,6 +400,16 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             annots_ok,
             annots_msg,
         );
+
+        doc.start_part();
+        let (graphics_ok, graphics_msg) = check_graphics(&mut doc, &pages);
+        push_check(
+            &mut checks,
+            "pdfa.graphics",
+            pdfa_label,
+            graphics_ok,
+            graphics_msg,
+        );
     }
 
     if run_ua1
@@ -447,6 +459,7 @@ fn encrypted_report(
             "pdfa.fonts_to_unicode",
             "pdfa.no_forbidden_actions",
             "pdfa.annotations",
+            "pdfa.graphics",
         ] {
             if id == "pdfa.fonts_to_unicode" && pdfa_level == 'B' {
                 continue;

@@ -47,6 +47,22 @@ pub(super) fn parse_xmp(packet: &str) -> Packet {
         .map_err(|error| weavon_ast::join_text!("The XMP metadata cannot be read: ", error))
 }
 
+/// Returns the first reason why PDF/A-2 does not permit the metadata of an
+/// object that is not the catalog.
+pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<String> {
+    let Ok(Object::Stream(stream)) = doc.lookup(dict, "Metadata") else {
+        return None;
+    };
+    let data = doc.decode_stream(&stream).ok().and_then(|data| data.ok());
+    let Some(text) = data.and_then(|data| String::from_utf8(data).ok()) else {
+        return Some("the packet is not UTF-8 text".to_owned());
+    };
+    match parse_xmp(&text) {
+        Ok(xmp) => xmp.archive_defect(),
+        Err(reason) => Some(reason),
+    }
+}
+
 pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
     let xmp = match xmp {
         Ok(xmp) => xmp,
