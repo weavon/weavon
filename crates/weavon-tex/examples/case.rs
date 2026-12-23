@@ -11,7 +11,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, FormatError, Item, Page};
+use weavon_tex::{Config, Encoding, Engine, FormatError, Graphic, Item, Page};
 
 struct FolderHost(PathBuf);
 
@@ -36,8 +36,8 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
     for item in page.items() {
         let start = match item {
             Item::Glyph { font, at, .. } => Some((i32::from(*font), at.y)),
-            Item::Character { size, at, .. } => Some((-size.0, at.y)),
-            Item::Rule { .. } | Item::Special { .. } => None,
+            Item::Graphic(Graphic::Character { size, at, .. }) => Some((-size.0, at.y)),
+            Item::Graphic(Graphic::Rule { .. }) | Item::Special { .. } => None,
             _ => continue,
         };
         if start.is_none() || start != line {
@@ -59,16 +59,16 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
                 }
                 .and_then(|()| write!(text, "{code}@{}", at.x.0))
             }
-            Item::Character {
+            Item::Graphic(Graphic::Character {
                 character,
                 size,
                 at,
-            } => match text.ends_with('\n') {
+            }) => match text.ends_with('\n') {
                 true => write!(text, "{} unicode {}: ", at.y.0, size.0),
                 false => Ok(()),
             }
             .and_then(|()| write!(text, "{:x}@{}", u32::from(*character), at.x.0)),
-            Item::Rule { at, width, height } => {
+            Item::Graphic(Graphic::Rule { at, width, height }) => {
                 writeln!(text, "{} rule {} {} {}", at.y.0, at.x.0, width.0, height.0)
             }
             Item::Special { at, text: special } => {

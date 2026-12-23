@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::scaled::Scaled;
-use crate::ship::{Item, Point};
+use crate::ship::Point;
 
 /// A map from the point (x, y) to the point (a x + c y + e, b x + d y + f), in
 /// the coordinates of [`Point`]. The numbers `e` and `f` are scaled points.
@@ -24,6 +24,57 @@ impl Matrix {
         let is_finite = values.iter().all(|value| value.is_finite());
         is_finite.then_some(Matrix { values })
     }
+}
+
+/// A part of a page or of a tile that has no font of TeX, in the order in
+/// which a program has to paint it.
+///
+/// Each [`Graphic::Restore`] ends the last [`Graphic::Save`] that is open, and
+/// a page and a tile have the same number of both. The ink is black at the
+/// start of a page and of a tile.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Graphic {
+    /// A character that has no font. The packages `CJK` and `CJKutf8` in
+    /// `packs/latex/shims` give the Chinese, Japanese and Korean text in this
+    /// form, and the program that paints the page selects a font.
+    Character {
+        /// The character.
+        character: char,
+        /// The size of the font. The character has a square with this side.
+        size: Scaled,
+        /// The reference point, which is at the left on the baseline.
+        at: Point,
+    },
+    /// A filled rectangle.
+    Rule {
+        /// The lower left corner.
+        at: Point,
+        /// The size to the right.
+        width: Scaled,
+        /// The size up.
+        height: Scaled,
+    },
+    /// The ink of the glyphs and rules until the next change. An
+    /// [`Graphic::Restore`] does not change it.
+    Ink(Ink),
+    /// The start of a scope.
+    Save,
+    /// The end of a scope and of its transformations and clips.
+    Restore,
+    /// Changes the places of all items that follow. The map of an earlier
+    /// `Transform` applies after this one.
+    Transform(Rc<Matrix>),
+    /// Hides each part of the items that follow that is not in the path.
+    Clip {
+        /// The path. An open part has a straight line to its start.
+        path: Rc<[Segment]>,
+        /// The inside of the path.
+        rule: FillRule,
+    },
+    /// A path with a fill, a line or both.
+    Drawing(Rc<Drawing>),
+    /// A rectangle with a color that changes.
+    Shading(Rc<Shading>),
 }
 
 /// A part of a path. The first segment of a path is a [`Segment::Move`].
@@ -146,9 +197,8 @@ pub enum Paint {
 /// depend on the transformations around the path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiles {
-    /// The parts of one tile, without glyphs. An item outside `corners` does
-    /// not show.
-    pub items: Vec<Item>,
+    /// The parts of one tile. A part outside `corners` does not show.
+    pub items: Vec<Graphic>,
     /// The upper left and the lower right corner of one tile.
     pub corners: [Point; 2],
     /// The distances from one tile to the next one.

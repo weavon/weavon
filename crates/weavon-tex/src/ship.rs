@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::budget::MeteredVec;
 use crate::canvas::Canvas;
-use crate::drawing::{Drawing, FillRule, Ink, Matrix, Segment, Shading};
+use crate::drawing::Graphic;
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
 use crate::node::{
@@ -33,8 +33,7 @@ pub struct Point {
 
 /// One part of a [`Page`], in the order in which a program has to paint it.
 ///
-/// Each [`Item::Restore`] ends the last [`Item::Save`] that is open, and a page
-/// has the same number of both. A page starts with [`Item::Ink`] in black.
+/// A glyph has the color of the last [`Graphic::Ink`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// A character.
@@ -46,26 +45,6 @@ pub enum Item {
         /// The reference point, which is at the left on the baseline.
         at: Point,
     },
-    /// A character that has no font. The packages `CJK` and `CJKutf8` in
-    /// `packs/latex/shims` give the Chinese, Japanese and Korean text in this
-    /// form, and the program that paints the page selects a font.
-    Character {
-        /// The character.
-        character: char,
-        /// The size of the font. The character has a square with this side.
-        size: Scaled,
-        /// The reference point, which is at the left on the baseline.
-        at: Point,
-    },
-    /// A filled rectangle.
-    Rule {
-        /// The lower left corner.
-        at: Point,
-        /// The size to the right.
-        width: Scaled,
-        /// The size up.
-        height: Scaled,
-    },
     /// The text of a `\special` that the engine does not know.
     Special {
         /// The current point of TeX at the command.
@@ -73,27 +52,8 @@ pub enum Item {
         /// The text.
         text: Rc<str>,
     },
-    /// The ink of the glyphs and rules until the next change. An
-    /// [`Item::Restore`] does not change it.
-    Ink(Ink),
-    /// The start of a scope.
-    Save,
-    /// The end of a scope and of its transformations and clips.
-    Restore,
-    /// Changes the places of all items that follow. The map of an earlier
-    /// `Transform` applies after this one.
-    Transform(Rc<Matrix>),
-    /// Hides each part of the items that follow that is not in the path.
-    Clip {
-        /// The path. An open part has a straight line to its start.
-        path: Rc<[Segment]>,
-        /// The inside of the path.
-        rule: FillRule,
-    },
-    /// A path with a fill, a line or both.
-    Drawing(Rc<Drawing>),
-    /// A rectangle with a color that changes.
-    Shading(Rc<Shading>),
+    /// A part that has no font of TeX.
+    Graphic(Graphic),
 }
 
 /// A page that the program shipped.
@@ -280,7 +240,7 @@ impl Engine<'_> {
     fn ship_rule(&mut self, ship: &mut Shipper, at: Point, size: (Scaled, Scaled)) -> Run<()> {
         let (width, height) = size;
         if width > Scaled::ZERO && height > Scaled::ZERO {
-            let rule = Item::Rule { at, width, height };
+            let rule = Item::Graphic(Graphic::Rule { at, width, height });
             ship.canvas.add_text(rule, self.text_color.current)?;
         }
         Ok(())

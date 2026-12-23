@@ -30,8 +30,8 @@ use std::rc::Rc;
 use crate::budget::{Meter, MeteredVec};
 use crate::color::{color_defined, color_named, color_of, number, part};
 use crate::drawing::{
-    Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
-    Shading, Stroke, Tiles,
+    Color, Dash, Drawing, Fill, FillRule, Gradient, Graphic, Ink, LineCap, LineJoin, Matrix, Paint,
+    Segment, Shading, Stroke, Tiles,
 };
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
@@ -57,7 +57,7 @@ impl TextColor {
 
 #[derive(Debug, Clone)]
 struct State {
-    /// Only a scope with a transformation or a clip needs an [`Item::Save`].
+    /// Only a scope with a transformation or a clip needs a [`Graphic::Save`].
     has_save: bool,
     stroke: Option<Color>,
     fill: Option<Filling>,
@@ -126,18 +126,18 @@ impl Canvas {
             opacity: self.state.fill_opacity,
         };
         if ink != self.ink {
-            self.items.push(Item::Ink(ink))?;
+            self.items.push(Item::Graphic(Graphic::Ink(ink)))?;
             self.ink = ink;
         }
         self.items.push(item)
     }
 
-    fn add_scoped(&mut self, item: Item) -> Run<()> {
+    fn add_scoped(&mut self, graphic: Graphic) -> Run<()> {
         if !self.outer.is_empty() && !self.state.has_save {
-            self.items.push(Item::Save)?;
+            self.items.push(Item::Graphic(Graphic::Save))?;
             self.state.has_save = true;
         }
-        self.items.push(item)
+        self.items.push(Item::Graphic(graphic))
     }
 
     fn save(&mut self) -> Run<()> {
@@ -153,7 +153,7 @@ impl Canvas {
             return Ok(false);
         };
         if self.state.has_save {
-            self.items.push(Item::Restore)?;
+            self.items.push(Item::Graphic(Graphic::Restore))?;
         }
         self.state = outer;
         Ok(true)
@@ -238,12 +238,12 @@ impl Engine<'_> {
         } else if let Some(text) = text.strip_prefix("weavon:char:") {
             match character_of(text) {
                 Some((character, size)) => {
-                    let item = Item::Character {
+                    let graphic = Graphic::Character {
                         character,
                         size,
                         at,
                     };
-                    canvas.add_text(item, self.text_color.current)?;
+                    canvas.add_text(Item::Graphic(graphic), self.text_color.current)?;
                 }
                 None => self.report(Problem::BadSpecial, text)?,
             }
@@ -349,10 +349,14 @@ impl Engine<'_> {
             }
             (Some(tile), []) => {
                 self.finish_canvas(canvas)?;
-                let items = std::mem::replace(canvas, tile.outer).items.into_vec();
-                self.add_output(size_of::<Tiles>() + items.len() * size_of::<Item>())?;
+                let inner = std::mem::replace(canvas, tile.outer).items;
+                self.add_output(size_of::<Tiles>() + inner.len() * size_of::<Item>())?;
+                let graphics = inner.into_vec().into_iter().filter_map(|item| match item {
+                    Item::Graphic(graphic) => Some(graphic),
+                    Item::Glyph { .. } | Item::Special { .. } => None,
+                });
                 canvas.state.fill = Some(Filling::Tiles(Rc::new(Tiles {
-                    items,
+                    items: graphics.collect(),
                     corners: tile.corners,
                     step: tile.step,
                     matrix: tile.matrix,
@@ -412,7 +416,7 @@ impl Engine<'_> {
                     return Ok(false);
                 };
                 self.add_output(size_of::<Matrix>())?;
-                canvas.add_scoped(Item::Transform(matrix.into()))?;
+                canvas.add_scoped(Graphic::Transform(matrix.into()))?;
             }
             ("w", &[width]) => state.width = length(width.max(0.0)),
             ("J", &[0.0]) => state.cap = LineCap::Butt,
@@ -477,10 +481,12 @@ impl Engine<'_> {
                     fill: fill.map(|rule| canvas.fill(color, rule)),
                     stroke: stroke.then(|| canvas.stroke(color)),
                 };
-                canvas.items.push(Item::Drawing(drawing.into()))?;
+                canvas
+                    .items
+                    .push(Item::Graphic(Graphic::Drawing(drawing.into())))?;
             }
             if let Some(rule) = clip {
-                canvas.add_scoped(Item::Clip { path, rule })?;
+                canvas.add_scoped(Graphic::Clip { path, rule })?;
             }
         }
         canvas.path.truncate(0);
@@ -500,14 +506,17 @@ impl Engine<'_> {
             return Ok(false);
         };
         let [width, height] = size.map(|size| length(size.max(0.0)));
-        canvas.items.push(Item::Shading(Rc::new(Shading {
+        let shading = Shading {
             at,
             width,
             height,
             gradient,
             stops,
             opacity: canvas.state.fill_opacity,
-        })))?;
+        };
+        canvas
+            .items
+            .push(Item::Graphic(Graphic::Shading(shading.into())))?;
         Ok(true)
     }
 }

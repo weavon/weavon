@@ -22,7 +22,7 @@
 //!   [`Drawing`], with a [`Matrix`], a clip and a [`Shading`] where the picture
 //!   has one. The `color` specials of dvips set the [`Ink`] of the text.
 //! - The packages in `packs/latex/shims` replace LaTeX packages that have only
-//!   a licence of the GPL. Their CJK text is an [`Item::Character`].
+//!   a licence of the GPL. Their CJK text is a [`Graphic::Character`].
 //! - The commands of pdfTeX that work without a PDF file are available, for
 //!   example `\pdfprotrudechars`, `\letterspacefont`, `\pdfmatch` and
 //!   `\pdfsavepos`. The commands `\pdffontexpand` and `\pdfadjustspacing` and
@@ -35,7 +35,7 @@
 //!
 //! ```
 //! use weavon_core::PureHost;
-//! use weavon_tex::{Config, Engine, Item, Point, Scaled};
+//! use weavon_tex::{Config, Engine, Graphic, Item, Point, Scaled};
 //!
 //! let mut host = PureHost::default();
 //! let mut engine = Engine::new(&mut host, Config::default())?;
@@ -48,11 +48,11 @@
 //! let page = engine.next_page()?.expect("the program ships one page");
 //! assert_eq!(
 //!     page.items(),
-//!     [Item::Rule {
+//!     [Item::Graphic(Graphic::Rule {
 //!         at: Point { x: Scaled(1 << 16), y: Scaled(5 << 16) },
 //!         width: Scaled(2 << 16),
 //!         height: Scaled(5 << 16),
-//!     }]
+//!     })]
 //! );
 //! assert!(engine.next_page()?.is_none());
 //! # Ok::<(), weavon_tex::Halt>(())
@@ -109,8 +109,8 @@ mod word;
 
 pub use budget::Limits;
 pub use drawing::{
-    Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
-    Shading, Stroke, Tiles,
+    Color, Dash, Drawing, Fill, FillRule, Gradient, Graphic, Ink, LineCap, LineJoin, Matrix, Paint,
+    Segment, Shading, Stroke, Tiles,
 };
 pub use engine::{Config, Engine};
 pub use error::{Diagnostic, Halt, Limit, Problem};

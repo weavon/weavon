@@ -347,7 +347,7 @@ FAULTS = [
         "T44",
         "the items of a pattern do not count for the output",
         "canvas.rs",
-        "self.add_output(size_of::<Tiles>() + items.len() * size_of::<Item>())?;",
+        "self.add_output(size_of::<Tiles>() + inner.len() * size_of::<Item>())?;",
         "self.add_output(size_of::<Tiles>())?;",
     ),
     (

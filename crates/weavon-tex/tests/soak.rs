@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, FormatError, Halt, Item, Limits, Paint, Segment};
+use weavon_tex::{
+    Config, Encoding, Engine, FormatError, Graphic, Halt, Item, Limits, Paint, Segment,
+};
 
 const LIVE_BYTES: usize = 4 << 20;
 const STEPS: u64 = 1_000_000;
@@ -102,28 +104,31 @@ fn saved(name: &str) -> Tested<Vec<u8>> {
 fn run(engine: &mut Engine, program: &[u8]) -> Result<(), Halt> {
     engine.start_job("job", program)?;
     while let Some(page) = engine.next_page()? {
-        check_items(page.items());
+        check_graphics(page.items().iter().filter_map(|item| match item {
+            Item::Graphic(graphic) => Some(graphic),
+            Item::Glyph { .. } | Item::Special { .. } => None,
+        }));
     }
     engine.finish()
 }
 
-fn check_items(items: &[Item]) {
+fn check_graphics<'a>(graphics: impl Iterator<Item = &'a Graphic>) {
     let check_path = |path: &[Segment]| {
         assert!(matches!(path.first(), Some(Segment::Move(_))));
     };
     let mut open = 0_usize;
-    for item in items {
-        match item {
-            Item::Save => open += 1,
-            Item::Restore => {
+    for graphic in graphics {
+        match graphic {
+            Graphic::Save => open += 1,
+            Graphic::Restore => {
                 assert!(open > 0);
                 open -= 1;
             }
-            Item::Transform(matrix) => {
+            Graphic::Transform(matrix) => {
                 assert!(matrix.values.iter().all(|value| value.is_finite()));
             }
-            Item::Clip { path, .. } => check_path(path),
-            Item::Drawing(drawing) => {
+            Graphic::Clip { path, .. } => check_path(path),
+            Graphic::Drawing(drawing) => {
                 check_path(&drawing.path);
                 assert!(drawing.fill.is_some() || drawing.stroke.is_some());
                 let stroke = drawing.stroke.iter();
@@ -135,19 +140,15 @@ fn check_items(items: &[Item]) {
                     drawing.fill.as_ref().map(|fill| &fill.paint)
                 {
                     assert!(tiles.step.x.0 > 0 && tiles.step.y.0 > 0);
-                    check_items(&tiles.items);
+                    check_graphics(&mut tiles.items.iter());
                 }
             }
-            Item::Shading(shading) => {
+            Graphic::Shading(shading) => {
                 let places: Vec<f32> = shading.stops.iter().map(|stop| stop.0).collect();
                 assert!(places.len() > 1 && places.is_sorted());
                 assert_eq!(places.last(), Some(&1.0));
             }
-            Item::Glyph { .. }
-            | Item::Character { .. }
-            | Item::Rule { .. }
-            | Item::Special { .. }
-            | Item::Ink(_) => {}
+            Graphic::Character { .. } | Graphic::Rule { .. } | Graphic::Ink(_) => {}
         }
     }
     assert_eq!(open, 0);

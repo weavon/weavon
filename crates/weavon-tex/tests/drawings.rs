@@ -8,8 +8,9 @@ use std::path::Path;
 
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{
-    Color, Config, Dash, Diagnostic, Drawing, Engine, Fill, FillRule, Gradient, Ink, Item, LineCap,
-    LineJoin, Matrix, Page, Paint, Point, Problem, Scaled, Segment, Shading, Stroke, Tiles,
+    Color, Config, Dash, Diagnostic, Drawing, Engine, Fill, FillRule, Gradient, Graphic, Ink, Item,
+    LineCap, LineJoin, Matrix, Page, Paint, Point, Problem, Scaled, Segment, Shading, Stroke,
+    Tiles,
 };
 
 type Tested<T> = Result<T, Box<dyn Error>>;
@@ -108,7 +109,7 @@ fn filled(ink: Ink, rule: FillRule) -> Option<Fill> {
 
 fn drawing(path: &[Segment], fill: Option<Fill>, stroke: Option<Stroke>) -> Item {
     let path = path.into();
-    Item::Drawing(Drawing { path, fill, stroke }.into())
+    Item::Graphic(Graphic::Drawing(Drawing { path, fill, stroke }.into()))
 }
 
 const DOT: &str = r"\pgfsys@moveto{0pt}{0pt}\pgfsys@lineto{1pt}{0pt}";
@@ -120,7 +121,9 @@ fn dot() -> [Segment; 2] {
 fn stroke_after(commands: &str) -> Tested<Stroke> {
     let items = items(&format!(r"{commands}{DOT}\pgfsys@stroke"))?;
     match &items[..] {
-        [Item::Drawing(drawing)] => Ok(drawing.stroke.clone().ok_or("the path has a line")?),
+        [Item::Graphic(Graphic::Drawing(drawing))] => {
+            Ok(drawing.stroke.clone().ok_or("the path has a line")?)
+        }
         items => Err(format!("not one drawing: {items:?}").into()),
     }
 }
@@ -155,9 +158,11 @@ fn a_path_has_a_line_a_fill_or_a_clip() -> Tested<()> {
     let fill = |rule| filled(BLACK, rule);
     let path = dot();
     let closed = [path[0], path[1], Segment::Close];
-    let clip = |rule| Item::Clip {
-        path: path.into(),
-        rule,
+    let clip = |rule| {
+        Item::Graphic(Graphic::Clip {
+            path: path.into(),
+            rule,
+        })
     };
     for (before, command, expected) in [
         ("", "stroke", vec![drawing(&path, None, Some(line()))]),
@@ -289,20 +294,20 @@ fn a_scope_restores_the_lines_the_colors_and_the_maps() -> Tested<()> {
     let path = dot();
     let rule = FillRule::NonZero;
     let values = [0.0, -1.0, 1.0, 0.0, 13.0 * 65_536.0, 6.0 * 65_536.0];
-    let clip = Item::Clip {
+    let clip = Item::Graphic(Graphic::Clip {
         path: path.into(),
         rule,
-    };
+    });
     assert_eq!(
         drawn,
         [
             drawing(&path, filled(red, rule), Some(red_line)),
-            Item::Save,
-            Item::Transform(Matrix { values }.into()),
-            Item::Save,
+            Item::Graphic(Graphic::Save),
+            Item::Graphic(Graphic::Transform(Matrix { values }.into())),
+            Item::Graphic(Graphic::Save),
             clip,
-            Item::Restore,
-            Item::Restore,
+            Item::Graphic(Graphic::Restore),
+            Item::Graphic(Graphic::Restore),
             drawing(&path, filled(BLACK, rule), Some(line())),
         ]
     );
@@ -358,7 +363,7 @@ fn text_colors(program: &str) -> Tested<Vec<(usize, char, Ink)>> {
         let mut ink = BLACK;
         for item in page.items() {
             match item {
-                Item::Ink(new) => ink = *new,
+                Item::Graphic(Graphic::Ink(new)) => ink = *new,
                 Item::Glyph { code, .. } => colors.push((number, char::from(*code), ink)),
                 _ => {}
             }
@@ -467,8 +472,12 @@ fn a_pattern_fills_with_tiles_in_its_color() -> Tested<()> {
             x: pt(0.0),
             y: pt(-3.0),
         };
-        let path = [Segment::Move(start), Segment::Line(end)];
-        vec![drawing(&path, None, Some(stroke))]
+        let drawing = Drawing {
+            path: [Segment::Move(start), Segment::Line(end)].into(),
+            fill: None,
+            stroke: Some(stroke),
+        };
+        vec![Graphic::Drawing(drawing.into())]
     };
     for (flag, command, stroke) in [
         (
@@ -550,12 +559,16 @@ fn a_shading_is_a_box_with_the_size_of_its_colors() -> Tested<()> {
             stops: stops.to_vec(),
             opacity: 1.0,
         };
-        let rule = Item::Rule {
+        let rule = Item::Graphic(Graphic::Rule {
             at: at(size[0], 0.0),
             width,
             height,
-        };
-        assert_eq!(drawn, [Item::Shading(shading.into()), rule], "{command}");
+        });
+        assert_eq!(
+            drawn,
+            [Item::Graphic(Graphic::Shading(shading.into())), rule],
+            "{command}"
+        );
     }
     Ok(())
 }
@@ -608,7 +621,13 @@ fn a_page_closes_each_scope_that_is_open() -> Tested<()> {
     let program = r"\shipout\hbox{\special{weavon:pgf:q 1 0 0 1 0 0 cm q 1 0 0 1 0 0 cm}}";
     let (pages, problems) = run(program)?;
     let count = |kind: &Item| pages[0].items().iter().filter(|item| *item == kind).count();
-    assert_eq!([count(&Item::Save), count(&Item::Restore)], [2, 2]);
+    assert_eq!(
+        [
+            count(&Item::Graphic(Graphic::Save)),
+            count(&Item::Graphic(Graphic::Restore))
+        ],
+        [2, 2]
+    );
     assert_eq!(problems.len(), 2);
     Ok(())
 }
@@ -623,12 +642,12 @@ fn a_character_of_the_special_has_a_size_a_place_and_the_color_of_the_text() -> 
         color: Color::Rgb([1.0, 0.0, 0.0]),
         opacity: 1.0,
     };
-    let character = Item::Character {
+    let character = Item::Graphic(Graphic::Character {
         character: '中',
         size: Scaled(655_360),
         at: at(2.0, 0.0),
-    };
-    assert_eq!(drawn, [Item::Ink(red), character]);
+    });
+    assert_eq!(drawn, [Item::Graphic(Graphic::Ink(red)), character]);
     Ok(())
 }
 
