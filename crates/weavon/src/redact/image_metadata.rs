@@ -650,6 +650,16 @@ mod tests {
             (0xc1, b"\x08\0\x01\0\x01\x02FALCON"),
             (0xda, b"\x01FALCON"),
             (0xda, b"\x02FALCON!"),
+            (0xc1, &[&b"SECRET"[..], &[1, 0x11, 0].repeat(84)].concat()),
+            (0xc0, b"\x0c\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc2, b"\x10\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc3, b"\x01\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc0, b"\x08\0\x01\0\0\x01\x01\x11\0"),
+            (0xda, b"\x01\x01\0ABC"),
+            (0xda, b"\x01\x01\0\x02\x01\0"),
+            (0xda, b"\x01\x01\0\0\x40\0"),
+            (0xda, b"\x01\x01\0\x01\x3f\xe0"),
+            (0xda, b"\x01\x01\0\x01\x3f\x0e"),
         ] {
             let image = [&head, segment(marker, payload).as_slice(), &tail].concat();
             assert_eq!(image_metadata_leaks(&image), ["JPEG invalid segment"]);
@@ -674,6 +684,23 @@ mod tests {
             &scans(0xc2),
         ];
         assert_clean(&image.concat());
+    }
+
+    #[test]
+    fn jpeg_keeps_each_valid_frame_and_scan() {
+        for (frame, precision, range) in [
+            (0xc0, 8, [0, 63, 0]),
+            (0xc1, 8, [0, 63, 0]),
+            (0xc1, 12, [0, 63, 0]),
+            (0xc2, 12, [1, 5, 0x21]),
+            (0xc2, 8, [0, 0, 0xd]),
+            (0xc3, 2, [1, 0, 0]),
+            (0xc3, 16, [7, 0, 3]),
+        ] {
+            let sof = segment(frame, &[precision, 0, 0, 0, 8, 1, 1, 0x11, 0]);
+            let sos = segment(0xda, &[&[1, 1, 0][..], &range].concat());
+            assert_clean(&[b"\xff\xd8", JFIF, &sof, &sos, b"\x12\xff\xd9"].concat());
+        }
     }
 
     #[test]

@@ -380,3 +380,69 @@ fn assert_no_wrong_language(pdf: &[u8], case: &str) {
         }
     }
 }
+
+#[test]
+fn no_command_keeps_the_claim_of_a_file_with_a_wrong_language_in_an_appearance_or_a_glyph() {
+    let work = Work::new("appearances");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let path = |name: &str| work.0.join(name);
+    let commands: [&[&str]; 6] = [
+        &["pdf", "merge", "in.pdf", "a.pdf"],
+        &["pdf", "set-info", "in.pdf", "Author", "Ann"],
+        &["pdf", "optimize", "in.pdf"],
+        &["pdf", "redact", "in.pdf", "--term=Desk"],
+        &["doc.md", "--pdf-prepend=in.pdf"],
+        &["doc.md", "--pdf-append=in.pdf"],
+    ];
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources <<>>";
+    let map =
+        b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <61> <0061> endbfchar";
+    let font = "/Contents @2 /Resources <</Font <</Glyphs <</Type /Font /Subtype /Type3 \
+        /FontBBox [0 0 9 9] /FontMatrix [1 0 0 1 0 0] /FirstChar 97 /LastChar 97 /Widths [9] \
+        /Encoding <</Differences [97 /a]>> /ToUnicode @1 /CharProcs <</a @0>>>>>>>>";
+    for (language, is_permitted) in [("en-US", true), ("en_US", false)] {
+        let marked = format!("/Span <</Lang ({language})>> BDC 0 0 1 1 re f EMC").into_bytes();
+        for appearance in ["/N @", "/N <</On @>>", "/R @", ""] {
+            if appearance.is_empty() {
+                let glyph = [b"9 0 d0 ", &marked[..]].concat();
+                let shows = b"/Artifact BMC BT /Glyphs 9 Tf (a) Tj ET EMC".to_vec();
+                let streams = [("", glyph), ("", map.to_vec()), ("", shows)];
+                with_streams(&path("a.pdf"), &path("in.pdf"), &streams, font);
+            } else {
+                with_appearance(&path("a.pdf"), &path("in.pdf"), form, &marked, appearance);
+            }
+            for command in commands {
+                work.ok(".", &[command, &["-o", "out.pdf"]].concat());
+                let out = path("out.pdf");
+                let has_claim = claims(&out).is_pdfua1();
+                if command[0] == "pdf" && command[1] != "merge" {
+                    assert_eq!(has_claim, is_permitted, "{command:?} {appearance}");
+                }
+                if has_claim {
+                    check(&out, ComplianceStandard::PdfUa1);
+                }
+                std::fs::remove_file(out).unwrap();
+            }
+        }
+    }
+}
+
+fn with_appearance(from: &Path, to: &Path, form: &str, content: &[u8], appearance: &str) {
+    let source = SliceSource(std::fs::read(from).unwrap());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    let parse = |entries: &str| {
+        let text = format!("<<{entries}>>");
+        parse_object(text.as_bytes(), &CosLimits::default()).unwrap()
+    };
+    let form = edit.add_stream(parse(form).as_dict().unwrap().clone(), content.to_vec());
+    let link = first(&doc, b"Subtype", b"Link");
+    let mut dict = doc.get_object(link).unwrap().dict().unwrap().clone();
+    let appearance = appearance.replace('@', &format!("{} 0 R", form.num));
+    dict.insert("AP", parse(&appearance));
+    edit.set_object(link, Object::Dict(dict));
+    let mut out = Vec::new();
+    edit.write_to(&mut out).unwrap();
+    std::fs::write(to, out).unwrap();
+}

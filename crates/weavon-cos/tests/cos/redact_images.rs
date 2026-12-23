@@ -54,6 +54,16 @@ fn segments_with_wrong_values() -> Vec<(&'static str, &'static str, Vec<u8>)> {
             jpeg(0xC1, &padded(b"\x08\0\x01\0\x01\x05", text, 21)),
         ),
         (
+            "a frame with a wrong precision",
+            "SECRET",
+            jpeg(0xC1, &[&b"SECRET"[..], &[1, 0x11, 0].repeat(84)].concat()),
+        ),
+        (
+            "a scan with a wrong range",
+            "xyz",
+            jpeg(0xDA, b"\x01\x01\0xyz"),
+        ),
+        (
             "a scan with wrong tables",
             &TERM[..11],
             jpeg(0xDA, &[b"\x04", &text[..11]].concat()),
@@ -227,6 +237,26 @@ fn a_codestream_with_a_wrong_marker_hides_no_term() {
         let (_, stats) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
         assert_eq!(stats.unchecked, 1, "{place}");
     }
+    let packet = |head: &[u8]| tile(10, &[0, 0, 0, 0, 0, 0, 0, 1], &[head, text].concat());
+    let mut no_end = packet(b"");
+    no_end.truncate(no_end.len() - END.len());
+    for (place, data) in [
+        (
+            "a packet marker over the end",
+            packet(b"\xFF\x91\xFF\xD9\0\0"),
+        ),
+        ("a short packet marker", packet(b"\xFF\x91\0\x05\xFF\xD9\0")),
+        ("a codestream with no end", no_end.clone()),
+        (
+            "a codestream in a box with no end",
+            image_file(b"", &boxed(b"jp2c", &no_end)),
+        ),
+    ] {
+        let base = with_jpeg_2000(&data);
+        assert_eq!(remaining(&base, &[]).unchecked.len(), 1, "{place}");
+        let (_, stats) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+        assert_eq!(stats.unchecked, 1, "{place}");
+    }
     let too_long = with_jpeg_2000(&tile(10, long, &hidden));
     let texts = remaining(&too_long, &[]).texts;
     assert!(texts.iter().any(|found| found.contains(TERM)));
@@ -235,7 +265,7 @@ fn a_codestream_with_a_wrong_marker_hides_no_term() {
     ] {
         let len = (text.len() as u16 + 2).to_be_bytes();
         let segment = [&[0xFF, marker][..], &len, text].concat();
-        let mut data = codestream(0);
+        let mut data = [&codestream(0), END].concat();
         data.splice(8..8, segment);
         let texts = remaining(&with_jpeg_2000(&data), &[]).texts;
         assert!(texts.iter().any(|found| found.contains(TERM)), "{marker:X}");

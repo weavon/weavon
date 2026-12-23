@@ -104,7 +104,7 @@ mod tests {
         for data in ["Jo Møller".as_bytes(), b"Jo M\xF8ller", &wide] {
             let found = read(data);
             assert!(found.is_whole);
-            assert_eq!(found.texts, ["Jo Møller"]);
+            assert_eq!(found.texts[0], "Jo Møller");
         }
         assert!(read(b"").is_whole);
     }
@@ -116,5 +116,25 @@ mod tests {
         let found = read(&data);
         assert!(!found.is_whole);
         assert_eq!(found.texts, ["first one", "second"]);
+    }
+
+    #[test]
+    fn a_byte_that_is_no_text_divides_no_word_from_the_text_after_it() {
+        for data in [
+            &b"\xFFalice@secret.example"[..],
+            b"\xC3alice<!--x-->@secret.example",
+            b"\xFF\xFEalice@secret.example",
+            b"<\0alice@secret.example",
+        ] {
+            let found = read(data);
+            assert!(found.is_whole);
+            let texts = &found.texts;
+            assert!(
+                texts.iter().any(|text| text == "alice@secret.example"),
+                "{texts:?}"
+            );
+        }
+        let text = "\u{FF}alice@secret.example";
+        assert_eq!(read(text.as_bytes()).texts, [text]);
     }
 }

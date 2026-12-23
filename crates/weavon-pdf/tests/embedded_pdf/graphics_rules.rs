@@ -790,3 +790,230 @@ fn the_pdfua_check_reads_the_language_of_marked_content() {
         );
     }
 }
+
+/// Each result is the result of veraPDF 1.30.4 for the same appearance or glyph.
+#[test]
+fn the_pdfua_check_reads_the_language_in_each_appearance_and_glyph() {
+    const BAD: &str = "/Span <</Lang (en_US)>> BDC EMC";
+    const GOOD: &str = "/Span <</Lang (en-US)>> BDC EMC";
+    const SHOWS: &str = "BT /Glyphs 9 Tf (a) Tj ET";
+    let pdf = sample();
+    let form = |entries: &str| format!("{FORM} {entries}");
+    let annotation = |entries: &str| {
+        format!("<</Type /Annot /Subtype /Popup /Rect [0 0 0 0] /F 4 /AP <<{entries}>>>>")
+    };
+    let font = |glyphs: &str| {
+        format!(
+            "<</Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [1 0 0 1 0 0] \
+             /FirstChar 97 /LastChar 97 /Widths [9] /Encoding <</Differences [97 /a]>> \
+             /CharProcs <<{glyphs}>>>>"
+        )
+    };
+    let glyphs = format!("/Font <</Glyphs {}>>", font("/a @0"));
+    let with_glyphs = format!("/Resources <<{glyphs}>>");
+    let named = "/Properties <</Own <</Lang (en_US)>>>>";
+    let named_glyph =
+        font("/a @0").replace("/FirstChar", &format!("/Resources <<{named}>> /FirstChar"));
+    let good_list = named.replace("en_US", "en-US");
+    let good_glyph = named_glyph.replace("en_US", "en-US");
+    let glyph = |content| (String::new(), content);
+    for (case, streams, resources, content, appearance, is_permitted) in [
+        (
+            "a good appearance",
+            vec![(form(""), GOOD)],
+            "",
+            "",
+            "/N @0",
+            true,
+        ),
+        (
+            "content with no tag",
+            vec![(form(""), "0 0 1 1 re f")],
+            "",
+            "",
+            "/N @0",
+            true,
+        ),
+        (
+            "a normal appearance",
+            vec![(form(""), BAD)],
+            "",
+            "",
+            "/N @0",
+            false,
+        ),
+        (
+            "a rollover appearance",
+            vec![(form(""), BAD)],
+            "",
+            "",
+            "/R @0",
+            false,
+        ),
+        (
+            "a down appearance",
+            vec![(form(""), BAD)],
+            "",
+            "",
+            "/D @0",
+            false,
+        ),
+        ("another key", vec![(form(""), BAD)], "", "", "/X @0", true),
+        (
+            "a state",
+            vec![(form(""), GOOD), (form(""), BAD)],
+            "",
+            "",
+            "/N <</Off @0 /On @1>>",
+            false,
+        ),
+        (
+            "good states",
+            vec![(form(""), GOOD)],
+            "",
+            "",
+            "/N <</Off @0 /On @0>>",
+            true,
+        ),
+        (
+            "a form in an appearance",
+            vec![
+                (form(""), BAD),
+                (form("/Resources <</XObject <</Inner @0>>>>"), "/Inner Do"),
+            ],
+            "",
+            "",
+            "/N @1",
+            false,
+        ),
+        (
+            "a named list of the page",
+            vec![(form(""), "/Span /Own BDC EMC")],
+            named,
+            "",
+            "/N @0",
+            false,
+        ),
+        ("a glyph", vec![glyph(BAD)], &glyphs, SHOWS, "", false),
+        ("a good glyph", vec![glyph(GOOD)], &glyphs, SHOWS, "", true),
+        (
+            "a font that shows no text",
+            vec![glyph(BAD)],
+            &glyphs,
+            "",
+            "",
+            true,
+        ),
+        (
+            "a glyph with a named list",
+            vec![glyph("/Span /Own BDC EMC")],
+            &format!("/Font <</Glyphs {named_glyph}>>"),
+            SHOWS,
+            "",
+            false,
+        ),
+        (
+            "a glyph that the text does not show",
+            vec![glyph(BAD), glyph(GOOD)],
+            &format!("/Font <</Glyphs {}>>", font("/a @1 /b @0")),
+            SHOWS,
+            "",
+            false,
+        ),
+        (
+            "a font of a graphics state",
+            vec![glyph(BAD)],
+            &format!("/ExtGState <</State <</Font [{} 9]>>>>", font("/a @0")),
+            "/State gs BT (a) Tj ET",
+            "",
+            false,
+        ),
+        (
+            "a glyph in a form",
+            vec![glyph(BAD), (form(&with_glyphs), SHOWS)],
+            "/XObject <</Form @1>>",
+            "/Form Do",
+            "",
+            false,
+        ),
+        (
+            "a glyph in a pattern",
+            vec![glyph(BAD), (format!("{TILING} {with_glyphs}"), SHOWS)],
+            "/Pattern <</Tiles @1>>",
+            "/Pattern cs /Tiles scn 0 0 9 9 re f",
+            "",
+            false,
+        ),
+        (
+            "a glyph in an appearance",
+            vec![glyph(BAD), (form(&with_glyphs), SHOWS)],
+            "",
+            "",
+            "/N @1",
+            false,
+        ),
+        (
+            "a glyph that a form with a wrong list draws first",
+            vec![
+                glyph("/Span /Own BDC EMC"),
+                (
+                    form(&format!("/Resources <</Font <</Glyphs {named_glyph}>>>>")),
+                    SHOWS,
+                ),
+            ],
+            &format!("/XObject <</Form @1>> /Font <</Glyphs {good_glyph}>>"),
+            &format!("/Form Do {SHOWS}"),
+            "",
+            false,
+        ),
+        (
+            "a glyph with a list of the page in a form with a good list",
+            vec![
+                glyph("/Span /Own BDC EMC"),
+                (form(&format!("/Resources <<{good_list} {glyphs}>>")), SHOWS),
+            ],
+            &format!("/XObject <</Form @1>> {named}"),
+            "/Form Do",
+            "",
+            false,
+        ),
+        (
+            "a form with no list of the page in a form with a wrong list",
+            vec![
+                (form(""), "/Span /Own BDC EMC"),
+                (
+                    form(&format!("/Resources <</XObject <</Inner @0>> {named}>>")),
+                    "/Inner Do",
+                ),
+            ],
+            "/XObject <</Form @1>>",
+            "/Form Do",
+            "",
+            true,
+        ),
+    ] {
+        let annotation = match appearance {
+            "" => String::new(),
+            appearance => annotation(appearance),
+        };
+        let new = with_graphics(&pdf, &streams, resources, content, &annotation);
+        let report = check_pdf_compliance(&new, ComplianceStandard::PdfUa1);
+        let mut checks = report.checks.iter();
+        let found = checks.find(|check| check.id == "pdfua.balanced_marked_content");
+        let text = report.format_human();
+        assert_eq!(found.unwrap().passed, is_permitted, "{case} {text}");
+    }
+}
+
+#[test]
+fn the_pdfua_check_ends_for_a_glyph_that_shows_itself() {
+    let font = "<</Type /Font /Subtype /Type3 /CharProcs <</a @0>>>>";
+    let resources = format!("/Font <</Glyphs {font}>>");
+    let shows = "BT /Glyphs 9 Tf (a) Tj ET";
+    let streams = [(String::new(), shows)];
+    let new = with_graphics(&sample(), &streams, &resources, shows, "");
+    let report = check_pdf_compliance(&new, ComplianceStandard::PdfUa1);
+    let mut checks = report.checks.iter();
+    let found = checks.find(|check| check.id == "pdfua.balanced_marked_content");
+    assert!(found.unwrap().passed, "{}", report.format_human());
+}

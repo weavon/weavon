@@ -417,7 +417,18 @@ fn a_redaction_reads_each_part_of_an_image() {
         b"\xFF\xD9",
     ]
     .concat();
+    let start = &code[..code.len() - 6];
+    let over_the_end = [start, b"\xFF\x91\xFF\xD9\0\0", text, b"\xFF\xD9"].concat();
+    let after_a_byte = |byte: u8, text: &[u8]| {
+        let header = head(&boxed(b"colr", &[&[byte][..], text].concat()));
+        [header, boxed(b"jp2c", code)].concat()
+    };
     for data in [
+        over_the_end,
+        [start, text].concat(),
+        after_a_byte(0xFF, text),
+        after_a_byte(0xC3, text),
+        after_a_byte(0xFF, &binary[1..]),
         [head(&boxed(b"colr", &profile)), boxed(b"jp2c", code)].concat(),
         [head(&boxed(b"colr", &split)), boxed(b"jp2c", code)].concat(),
         [head(&boxed(b"res ", binary)), boxed(b"jp2c", code)].concat(),
@@ -490,6 +501,13 @@ fn a_redaction_finds_an_address_that_a_markup_divides_or_follows() {
         let text: String = text.chars().filter(char::is_ascii).collect();
         with_streams(&from, &to, &[], &format!("/PieceInfo <</RV ({text})>>"));
         assert_redacted(&work, &text);
+    }
+    for text in [
+        &b"\xFFalice@secret.example"[..],
+        b"\xC3alice<!--x-->@secret.example",
+    ] {
+        with_streams(&from, &to, &[("", text.to_vec())], "/PieceInfo <</Own @0>>");
+        assert_redacted(&work, &String::from_utf8_lossy(text));
     }
     for text in [
         "caf\u{E9}<!--x-->alice@secret.example",
