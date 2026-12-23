@@ -480,8 +480,8 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     }
 }
 
-/// The largest number of distinct words that the resolver collects for all
-/// keyword lists of one syntax. A definition file of a few megabytes can
+/// The largest number of words that the resolver collects for all keyword
+/// lists of one syntax. A definition file of a few megabytes can
 /// otherwise include one large list from very many lists.
 const MAX_RESOLVED_WORDS: usize = 1_000_000;
 
@@ -492,9 +492,9 @@ const MAX_RESOLVED_WORDS: usize = 1_000_000;
 /// trusted.
 pub(crate) const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
 
-/// The distinct words of the list `list` of `syntax` and of each list that
-/// its `include` items reach, sorted. Each list is expanded once, so a cycle ends
-/// and a list that two paths include costs nothing the second time.
+/// The words of the list `list` of `syntax` and of each list that its `include`
+/// items reach. Each list is expanded once, so a cycle ends and a list that two
+/// paths include costs nothing the second time.
 /// `word_budget` and `byte_budget` cap total collected words and string bytes.
 fn collect_words<'a, 'b>(
     syntax: &'b str,
@@ -507,7 +507,7 @@ fn collect_words<'a, 'b>(
 where
     'a: 'b,
 {
-    let mut words = HashSet::new();
+    let mut words = Vec::new();
     let mut expanded: HashSet<(&str, &str)> = HashSet::new();
     let mut pending: Vec<(&str, &str)> = vec![(syntax, list)];
     while let Some((syntax, list)) = pending.pop() {
@@ -517,10 +517,7 @@ where
         if !expanded.insert((syntax, list)) {
             continue;
         }
-        let Some(items) = lookup(syntax, list) else {
-            continue;
-        };
-        for item in items {
+        for item in lookup(syntax, list).unwrap_or_default() {
             match item {
                 ListItem::Item(word) => {
                     let word = if case_sensitive {
@@ -528,23 +525,18 @@ where
                     } else {
                         Cow::Owned(fold_case(word))
                     };
-                    if words.contains(&word) {
-                        continue;
-                    }
                     if *word_budget == 0 || word.len() > *byte_budget {
                         *byte_budget = 0;
                         break;
                     }
                     *word_budget -= 1;
                     *byte_budget -= word.len();
-                    words.insert(word);
+                    words.push(word);
                 }
                 ListItem::IncludeList(syntax, list) => pending.push((syntax, list)),
             }
         }
     }
-    let mut words: Vec<Cow<'a, str>> = words.into_iter().collect();
-    weavon_ast::SortCold::sort_cold(words.as_mut_slice());
     words
 }
 
@@ -739,9 +731,10 @@ mod tests {
     fn word_sets_hold_exactly_their_words() {
         let mut words: Vec<String> = (0..500).map(|i| format!("w{i}")).collect();
         words.extend(["", "a", "abcdefgh", "abcdefghi", "é", "ünïcode-word"].map(str::to_owned));
-        words.sort();
+        let count = words.len();
+        words.extend_from_within(..200);
         let set = WordSet::case_sensitive(&words);
-        assert_eq!(set.len(), words.len());
+        assert_eq!(set.len(), count);
         for word in &words {
             assert!(set.holds(word), "{word:?}");
         }

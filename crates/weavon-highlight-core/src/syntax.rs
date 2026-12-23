@@ -155,76 +155,54 @@ fn word_hash(word: &[u8]) -> u64 {
 const MAX_WORD_PROBES: usize = 16;
 
 impl WordSet {
-    /// A set that compares words as they are. `words` are sorted and
-    /// distinct, so equal sets get equal tables.
+    /// A set that compares words as they are. `words` can have any order and
+    /// can hold a word more than once.
     pub fn case_sensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
         WordSet::new(words, false)
     }
 
     /// A set of case-folded words that compares words after
-    /// [`fold_case`]. `words` are sorted and distinct.
+    /// [`fold_case`].
     pub fn case_insensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
         WordSet::new(words, true)
     }
 
     fn new<S: AsRef<str>>(words: &[S], folded: bool) -> WordSet {
-        let (mut lengths, mut firsts) = (0, 0);
         let mut text = String::with_capacity(words.iter().map(|w| w.as_ref().len()).sum());
         let mut slots = vec![EMPTY_SLOT; (words.len() * 2).next_power_of_two()];
         let mask = slots.len() - 1;
+        let (mut lengths, mut firsts) = (0, 0);
         let mut hashed = true;
-        let mut ordered = Vec::new();
-        for word in words.iter().map(AsRef::as_ref) {
+        'words: for word in words.iter().map(AsRef::as_ref) {
             lengths |= length_bit(word);
             firsts |= first_bit(word);
-            // The resolver limits the words to 32 MiB.
-            let (Ok(start), Ok(end)) = (
-                u32::try_from(text.len()),
-                u32::try_from(text.len() + word.len()),
-            ) else {
-                break;
-            };
-            text.push_str(word);
-            if hashed {
-                let mut i = word_hash(word.as_bytes()) as usize & mask;
-                let mut probes = 0usize;
-                while slots.get(i).is_some_and(|slot| *slot != EMPTY_SLOT) {
-                    probes += 1;
-                    if probes >= MAX_WORD_PROBES {
-                        hashed = false;
-                        break;
-                    }
-                    i = (i + 1) & mask;
+            let mut i = word_hash(word.as_bytes()) as usize & mask;
+            for _ in 0..MAX_WORD_PROBES {
+                let Some(slot) = slots.get_mut(i) else { break };
+                if *slot == EMPTY_SLOT {
+                    *slot = push_word(&mut text, word);
+                    continue 'words;
                 }
-                if hashed {
-                    if let Some(slot) = slots.get_mut(i) {
-                        *slot = (start, end);
-                    }
-                    continue;
+                if text.get(slot.0 as usize..slot.1 as usize) == Some(word) {
+                    continue 'words;
                 }
-                // Rebuild the sorted range list from the already-written words.
-                ordered.reserve(words.len());
-                let mut pos = 0u32;
-                for prev in words.iter().map(AsRef::as_ref) {
-                    let next = pos + prev.len() as u32;
-                    ordered.push((pos, next));
-                    pos = next;
-                    if pos == end {
-                        break;
-                    }
-                }
-            } else {
-                ordered.push((start, end));
+                i = (i + 1) & mask;
             }
+            hashed = false;
         }
-        let table = if hashed {
-            slots.into_boxed_slice()
-        } else {
-            ordered.into_boxed_slice()
-        };
+        if !hashed {
+            let mut sorted: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
+            weavon_ast::SortCold::sort_cold(sorted.as_mut_slice());
+            sorted.dedup();
+            text.clear();
+            slots = sorted
+                .into_iter()
+                .map(|word| push_word(&mut text, word))
+                .collect();
+        }
         WordSet {
             text: text.into_boxed_str(),
-            slots: table,
+            slots: slots.into_boxed_slice(),
             hashed,
             folded,
             lengths,
@@ -329,6 +307,13 @@ impl WordSet {
     }
 }
 
+fn push_word(text: &mut String, word: &str) -> (u32, u32) {
+    // The resolver limits the words to 32 MiB.
+    let start = text.len() as u32;
+    text.push_str(word);
+    (start, text.len() as u32)
+}
+
 fn length_bit(word: &str) -> u64 {
     1 << word.len().min(63)
 }
@@ -340,6 +325,9 @@ fn first_bit(word: &str) -> u128 {
 
 /// Unicode case folding, as `Data.CaseInsensitive.foldCase` does it for text.
 pub fn fold_case(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -743,4 +731,24 @@ impl Hasher for NameHasher {
 /// The delimiters of a word when the definition does not change them.
 pub fn standard_delims() -> CharSet {
     " \n\t.():!+,-<=>%&*/;?[]^{|}~\\".chars().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_set_holds_words_that_share_one_slot() {
+        // The set has 21 words, so it has 64 slots.
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 63 == 0)
+            .take(20)
+            .collect();
+        words.push(words[0].clone());
+        let set = WordSet::case_sensitive(&words);
+        assert_eq!(set.len(), 20);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("w") && !set.contains("x0"));
+    }
 }

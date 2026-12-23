@@ -130,12 +130,7 @@ fn required_ascii_mask(re: &Regex, depth: usize) -> Option<u128> {
             if fast::may_be_wide(p) {
                 return None;
             }
-            let mut mask = 0u128;
-            for b in 0u8..128 {
-                if p.matches(char::from(b)) {
-                    mask |= 1u128 << b;
-                }
-            }
+            let mask = p.ascii_bits();
             (mask != 0).then_some(mask)
         }
         Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
