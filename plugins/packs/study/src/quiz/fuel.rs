@@ -1,4 +1,4 @@
-//! The fuel to write a quiz, which the plugin takes before it writes.
+//! The fuel to read and to write a quiz, which the plugin takes before each step.
 //!
 //! A quiz with many usual questions can use more fuel than the restricted limit
 //! of a host, and it fits the default limit. A different quiz must fit the
@@ -12,7 +12,7 @@ use super::{Question, Quiz};
 /// The fuel of a run that fits the restricted limit, and of a run that fits the
 /// default limit.
 const MAX_UNITS: u64 = 23_500_000;
-const MAX_UNITS_OF_USUAL_QUIZ: u64 = 47_000_000;
+const MAX_UNITS_OF_USUAL_QUIZ: u64 = 50_000_000;
 /// The fuel of the parts of a quiz that a usual quiz has, for its texts before
 /// the questions and for each question with a text.
 const USUAL_START: u64 = 300_000;
@@ -21,12 +21,25 @@ const USUAL_CHOICES: usize = 8;
 /// The fuel above the fuel of the usual parts that a usual quiz can have.
 const MAX_UNUSUAL: u64 = 1_000_000;
 
+/// The price to read one byte. The budget to read has 18 units for 25 units of
+/// measured fuel, because the marks of a quiz give less fuel than their price.
+pub(super) const UNITS_PER_READ_BYTE: u64 = 150;
+/// The price of each byte above `USUAL_TEXT_BYTES`, in addition to
+/// `UNITS_PER_READ_BYTE`. A long text gives less output for its fuel than a
+/// question, so the budget has all the fuel.
+const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
+/// The usual length of a text between two colons, commas, or line ends.
+const USUAL_TEXT_BYTES: usize = 2_048;
+/// The measured fuel to read a byte that is not a space.
+const UNITS_PER_READ_LETTER: u64 = 300;
+
 /// The measured fuel of the parts of the output with no text.
 const UNITS_PER_ROW: u64 = 5_000;
 const UNITS_PER_BUBBLE: u64 = 2_300;
-const UNITS_PER_KEY_ROW: u64 = 9_000;
+const UNITS_PER_KEY_ROW: u64 = 8_000;
 const UNITS_PER_ITEM: u64 = 3_600;
 const UNITS_PER_FIELD: u64 = 3_700;
+const UNITS_PER_EXPLANATION: u64 = 11_000;
 const UNITS_PER_SECTION: u64 = 6_000;
 
 /// The measured fuel of a text with no marks.
@@ -41,6 +54,76 @@ const UNITS_PER_MARKED_LINE: u64 = 3_500;
 const UNITS_PER_MISSING_CELL: u64 = 800;
 /// The measured fuel to write a byte of the address of a link again.
 const UNITS_PER_LINK_BYTE: u64 = 5;
+
+/// The bytes that `Marks` counts.
+const IS_MARK: [bool; 256] = {
+    let mut is_mark = [false; 256];
+    let marks = b" \n\r:,&!-[{\\'";
+    let mut at = 0;
+    while at < marks.len() {
+        is_mark[marks[at] as usize] = true;
+        at += 1;
+    }
+    is_mark
+};
+
+/// The fuel to read a quiz.
+pub(super) struct Marks {
+    /// The price of the marks and of the long texts in the budget to read.
+    pub(super) price: u64,
+    /// The measured fuel to read all the text.
+    pub(super) units: u64,
+}
+
+impl Marks {
+    pub(super) fn count(text: &str) -> Marks {
+        let bytes = text.as_bytes();
+        let (mut price, mut start) = (0, 0);
+        let mut units = bytes.len() as u64 * UNITS_PER_READ_LETTER;
+        let mut has_list = false;
+        for (at, &byte) in bytes.iter().enumerate() {
+            if !IS_MARK[usize::from(byte)] {
+                continue;
+            }
+            let next = bytes.get(at + 1);
+            let is_apart = matches!(next, None | Some(b' ' | b'\n' | b'\r'));
+            price += match byte {
+                b' ' | b'\n' | b'\r' if next == Some(&b'?') => 4_000,
+                b':' => 3_600,
+                b',' => 3_000,
+                b'&' | b'!' => 2_500,
+                b'-' if is_apart => 2_400,
+                b'[' | b'{' => 2_000,
+                b'\n' | b'\r' => 1_050,
+                b'\\' => 300,
+                b'\'' if next == Some(&b'\'') => 100,
+                _ => 0,
+            };
+            units += match byte {
+                b':' if is_apart => 8_500,
+                b',' if has_list => 4_000,
+                b'\n' | b'\r' => 3_500,
+                b'-' if is_apart => 2_500,
+                _ => 0,
+            };
+            match byte {
+                b' ' => units -= UNITS_PER_READ_LETTER,
+                b'[' | b'{' => has_list = true,
+                b':' | b',' | b'\n' | b'\r' => {
+                    price += units_of_long_text(at - start);
+                    start = at;
+                }
+                _ => {}
+            }
+        }
+        price += units_of_long_text(bytes.len() - start);
+        Marks { price, units }
+    }
+}
+
+fn units_of_long_text(len: usize) -> u64 {
+    len.saturating_sub(USUAL_TEXT_BYTES) as u64 * UNITS_PER_LONG_TEXT_BYTE
+}
 
 fn units_of_text(text: &str) -> u64 {
     if !is_plain(text) {
@@ -111,7 +194,9 @@ impl Units {
         let bubbles = |count: usize| count as u64 * UNITS_PER_BUBBLE;
         let count = question.choices.len();
         let key = u64::from(shows_key) * UNITS_PER_KEY_ROW;
-        let units = UNITS_PER_ROW + key + texts + bubbles(count.min(USUAL_CHOICES));
+        let explanation = u64::from(question.explanation.is_some()) * UNITS_PER_EXPLANATION;
+        let parts = UNITS_PER_ROW + key + explanation;
+        let units = parts + texts + bubbles(count.min(USUAL_CHOICES));
         let usual = match question.text {
             Some(_) => USUAL_QUESTION,
             None => 0,
@@ -122,7 +207,7 @@ impl Units {
 }
 
 /// Gives [`Failure::Limit`] for a quiz that needs too much fuel. `read` is the
-/// fuel that the run used before.
+/// measured fuel to read it.
 pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
     let mut units = Units {
         usual: read,

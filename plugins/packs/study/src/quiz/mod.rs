@@ -169,55 +169,18 @@ impl Quiz {
 
 /// The budget to read a quiz, before the plugin writes it.
 const UNITS: u64 = 18_000_000;
-/// The fuel to read one byte. The budget has 18 units for 25 units of measured
-/// fuel, because the marks of a quiz give less fuel than their price.
-const UNITS_PER_BYTE: u64 = 150;
-/// The fuel of each byte above `USUAL_TEXT_BYTES`, in addition to
-/// `UNITS_PER_BYTE`. A long text gives less output for its fuel than a question,
-/// so the budget has all the fuel.
-const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
-/// The usual length of a text between two colons, commas, or line ends.
-const USUAL_TEXT_BYTES: usize = 2_048;
-
-fn units_of_marks(text: &str) -> u64 {
-    let bytes = text.as_bytes();
-    let (mut units, mut start) = (0, 0);
-    for (at, byte) in bytes.iter().enumerate() {
-        let next = || bytes.get(at + 1);
-        units += match byte {
-            b' ' | b'\n' | b'\r' if next() == Some(&b'?') => 4_000,
-            b':' => 3_600,
-            b',' => 3_000,
-            b'&' | b'!' => 2_500,
-            b'-' if matches!(next(), Some(b' ' | b'\n' | b'\r')) => 2_400,
-            b'[' | b'{' => 2_000,
-            b'\n' | b'\r' => 1_050,
-            b'\\' => 300,
-            b'\'' if next() == Some(&b'\'') => 100,
-            _ => 0,
-        };
-        if matches!(byte, b':' | b',' | b'\n' | b'\r') {
-            units += units_of_text(at - start);
-            start = at;
-        }
-    }
-    units + units_of_text(bytes.len() - start)
-}
-
-fn units_of_text(len: usize) -> u64 {
-    len.saturating_sub(USUAL_TEXT_BYTES) as u64 * UNITS_PER_LONG_TEXT_BYTE
-}
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read_all(input, MAX_QUIZ_BYTES)?;
     let work = Work::new(UNITS);
     let len = bytes.len();
-    work.spend(len, UNITS_PER_BYTE)?;
+    work.spend(len, fuel::UNITS_PER_READ_BYTE)?;
     let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
     // Text that is not UTF-8 becomes longer.
-    work.spend(text.len().saturating_sub(len), UNITS_PER_BYTE)?;
-    work.spend(1, units_of_marks(&text))?;
+    work.spend(text.len().saturating_sub(len), fuel::UNITS_PER_READ_BYTE)?;
+    let marks = fuel::Marks::count(&text);
+    work.spend(1, marks.price)?;
     let quiz = Quiz::from_yaml(&text)?;
-    fuel::check(&quiz, UNITS - work.left())?;
+    fuel::check(&quiz, marks.units)?;
     page::write(&quiz, output)
 }
