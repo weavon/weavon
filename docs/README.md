@@ -111,7 +111,7 @@ first.
 
 | Tool | Purpose |
 | --- | --- |
-| `tools/measure/` | Measurement runner (`measure.py`), measurement gate wrapper (`gate.py`, delegating to `scripts/gate.py`), copyleft shingle scanner (`licence_scan.py`), binary size ledger, limits, and size steps (`size_ledger.py`), the bytes of each section and crate of an executable or release archive (`size_breakdown.py`), dist build settings (`dist_build.py`), the size of two commits on one release target (`size_compare.py`, which `.github/workflows/size.yml` runs on each target), duplicated blob and static asset finder (`dup_blobs.py`), installer tests (`test_installers.py`), `bin/limit-run`, `metrics.toml`, `metrics.d/`, `suites/`, and tests |
+| `tools/measure/` | Measurement runner (`measure.py`), measurement gate wrapper (`gate.py`, delegating to `scripts/gate.py`), copyleft shingle scanner (`licence_scan.py`), binary size ledger, limits, and size steps (`size_ledger.py`), the bytes of each section and crate of an executable or release archive (`size_breakdown.py`), dist build settings (`dist_build.py`), the bytes that LLVM flags save, from the bitcode of one dist build (`bitcode_replay.py`), the size of two commits on one release target (`size_compare.py`, which `.github/workflows/size.yml` runs on each target), duplicated blob and static asset finder (`dup_blobs.py`), installer tests (`test_installers.py`), `bin/limit-run`, `metrics.toml`, `metrics.d/`, `suites/`, and tests |
 | `tools/casegen/` | Seeded deterministic differential case generator (`ext-matrix`, `json-roundtrip`, `options-cli`) |
 | `tools/pivot/` | 400-tree writer pivot set generator and writer compatibility runner |
 | `tools/readers/` | Reader compatibility suite across all <!-- fact:compat_inputs -->52<!-- /fact --> Pandoc input formats |
@@ -128,7 +128,7 @@ first.
 | `tools/bench/` | Performance benchmark runner that compares Weavon with Pandoc |
 | `tools/validate/` | Converts the corpus of `inputs.txt` (`corpus.py`), runs veraPDF and EPUBCheck on the outputs (`verapdf_check.py`), and checks the rendered PDF pages for missing glyphs and changed pages (`visual_gate.py`). The `Validate` workflow runs it. |
 | `tools/verapdf/` | Runs each command, operation and option that writes a PDF, and checks each PDF with veraPDF (`each_command.py`) |
-| `tools/offline/` | Proves that conversions start no child process and make no network call, with `sandbox-exec` on macOS and `strace` on Linux (`prove_offline.py`) |
+| `tools/offline/` | Proves that conversions start no child process, make no network call, and write no file outside the output folder other than the index of the system fonts, with `sandbox-exec` on macOS and `strace` on Linux (`prove_offline.py`) |
 | `tools/publish/` | The pinned tools of `.github/workflows/publish.yml`. `python-build-requirements.txt` pins the Python build tools with SHA-256 hashes. Its first lines name the command that writes it from `python-build-requirements.in`. `package-lock.json` pins the `vsce` program that packages and publishes the VS Code extension. |
 | `tools/nix/` | Nix definition that runs `cargo test --workspace` in a Linux Nix build sandbox, which has no `/usr/bin`. The `nix-sandbox-tests` gate check and `.github/workflows/nix.yml` run it. |
 | `tools/fonts/` | Advance-width comparison of each Office font with its open font ([`README.md`](../tools/fonts/README.md)) |

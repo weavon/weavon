@@ -2477,7 +2477,9 @@ class FakeProgramPlantedFaultTests(GateTestCase):
                 'case "$1" in --version) echo "weavon 0.3.0";; *) echo panic >&2; exit 101;; esac\n',
             )
             ctx = gate.GateContext(profile="release-build", binary=binary, target="x86_64-pc-windows-msvc")
-            reason = self.assertFails(gate.check_release_binary(ctx))
+            self.assertIn("no import tables", self.assertFails(gate.check_release_binary(ctx)))
+            with mock.patch.object(gate.dist_build, "import_faults", return_value=[]):
+                reason = self.assertFails(gate.check_release_binary(ctx))
             self.assertIn("Lua filter error must exit with 83", reason)
             mac = gate.GateContext(profile="release-build", binary=binary, target="aarch64-apple-darwin")
             with mock.patch.object(gate, "run_cmd", return_value=(0, "Load command 1\n cmd LC_SEGMENT_64\n")):

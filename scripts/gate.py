@@ -2155,6 +2155,9 @@ def check_release_binary(ctx: GateContext) -> Result:
         result = _elf_checks(ctx, binary, target)
         if result.status is not Status.PASS:
             return result
+    elif target.endswith("-windows-msvc"):
+        if faults := dist_build.import_faults(binary.read_bytes()):
+            return failed("\n".join(f"{binary} {fault}" for fault in faults))
     version = _run_binary(binary, ["--version"])
     if version.returncode != 0 or not version.stdout.startswith("weavon "):
         return failed(f"{binary} --version printed {version.stdout!r} {version.stderr!r}")
@@ -2561,7 +2564,7 @@ CHECKS: list[Check] = [
     Check("neovim-plugin", check_neovim_plugin, ("local", "ci"), "Neovim plugin tests in LuaJIT"),
     Check("vim-plugin", check_vim_plugin, ("local", "ci"), "Vim plugin tests in Vim"),
     Check("c-abi-rpath", check_c_abi_rpath, ("local", "platform"), "The macOS weavon-c library has the install name @rpath/libweavon_c.dylib", hosts=("macos",), not_for=docs_only_pull_request),
-    Check("release-binary", check_release_binary, ("release-build",), "Release binary of --target: format, chained fixups, start, Lua error, conversions"),
+    Check("release-binary", check_release_binary, ("release-build",), "Release binary of --target: format, chained fixups, Windows DLLs, start, Lua error, conversions"),
     Check("c-abi-library", check_c_abi_library, ("release-build",), "Release C ABI library of --target: files, install name, exports, C program", not_for=c_abi_not_built),
     Check("python-wheel", check_python_wheel, ("publish-wheel",), "Platform wheel in dist/: tag, files, PEP 600 libraries, twine, clean install"),
     Check("python-sdist", check_python_sdist, ("publish-pypi",), "PyPI upload set in dist/: 5 wheels, the source distribution, twine"),
