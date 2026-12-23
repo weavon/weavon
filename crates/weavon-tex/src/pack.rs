@@ -311,17 +311,17 @@ impl Engine<'_> {
     fn set_glue(
         &mut self,
         totals: Totals,
-        excess: Scaled,
+        excess: i64,
         is_empty: bool,
     ) -> (GlueSet, Option<Scaled>) {
         self.last_badness = 0;
-        if excess == Scaled::ZERO {
+        if excess == 0 {
             return (GlueSet::Natural, None);
         }
-        let grows = excess > Scaled::ZERO;
-        let need = if grows { excess } else { -excess };
+        let grows = excess > 0;
+        let need = excess.abs();
         let (total, order) = Totals::strongest(if grows { totals.stretch } else { totals.shrink });
-        let ratio = f64::from(need.0) / f64::from(total.0);
+        let ratio = need as f64 / f64::from(total.0);
         let set = match (total, grows) {
             (Scaled::ZERO, _) => GlueSet::Natural,
             (_, true) => GlueSet::Stretch(order, ratio),
@@ -330,23 +330,25 @@ impl Engine<'_> {
         if order != Order::Normal || is_empty {
             return (set, None);
         }
-        if !grows && total < need {
+        let missing = need - i64::from(total.0);
+        if !grows && missing > 0 {
             self.last_badness = OVERFULL;
             let set = match set {
                 GlueSet::Natural => set,
                 _ => GlueSet::Shrink(order, 1.0),
             };
-            return (set, Some(need - total));
+            let missing = missing.min(i64::from(i32::MAX)) as i32;
+            return (set, Some(Scaled(missing)));
         }
         self.last_badness = badness(need, total);
         (set, None)
     }
 
-    fn check_badness(&mut self, vertical: bool, excess: Scaled, limit: i32) -> Run<()> {
+    fn check_badness(&mut self, vertical: bool, excess: i64, limit: i32) -> Run<()> {
         let badness = self.last_badness;
         if badness > limit {
             let fault = match badness {
-                _ if excess < Scaled::ZERO => BoxFault::Tight(badness),
+                _ if excess < 0 => BoxFault::Tight(badness),
                 101.. => BoxFault::Underfull(badness),
                 _ => BoxFault::Loose(badness),
             };
@@ -368,13 +370,12 @@ impl Engine<'_> {
     }
 }
 
-fn apply_spec(spec: BoxSpec, natural: Scaled) -> (Scaled, Scaled) {
-    let size = match spec {
-        BoxSpec::Natural => natural,
-        BoxSpec::To(size) => size,
-        BoxSpec::Spread(size) => natural + size,
-    };
-    (size, size - natural)
+fn apply_spec(spec: BoxSpec, natural: Scaled) -> (Scaled, i64) {
+    match spec {
+        BoxSpec::Natural => (natural, 0),
+        BoxSpec::To(size) => (size, size.excess_over(natural)),
+        BoxSpec::Spread(size) => (natural + size, i64::from(size.0)),
+    }
 }
 
 const _: () = assert!(INFINITELY_BAD < OVERFULL, "an overfull box is worst");

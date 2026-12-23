@@ -130,14 +130,14 @@ impl Heights {
     }
 
     fn badness(&self, goal: Scaled) -> i32 {
-        if self.height < goal {
+        let excess = self.height.excess_over(goal);
+        if excess < 0 {
             if self.stretch[1..] != [Scaled::ZERO; 3] {
                 return 0;
             }
-            return badness(goal - self.height, self.stretch[0]);
+            return badness(-excess, self.stretch[0]);
         }
-        let excess = self.height - goal;
-        if excess > self.shrink {
+        if excess > i64::from(self.shrink.0) {
             return AWFUL;
         }
         badness(excess, self.shrink)

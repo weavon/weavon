@@ -734,8 +734,9 @@ impl Breaker {
         active: Active,
         node: Option<usize>,
     ) -> (i32, Fit, Scaled, Scaled) {
+        let excess = line.width.excess_over(width);
         let mut shortfall = width - line.width;
-        let (badness, fit) = if shortfall > Scaled::ZERO {
+        let (badness, fit) = if excess < 0 {
             if !line.is_finite() {
                 if self.last_line_fit > 0
                     && node.is_none()
@@ -746,10 +747,10 @@ impl Breaker {
                 shortfall = Scaled::ZERO;
                 (0, Fit::Decent)
             } else {
-                stretched(shortfall, line.stretch[0])
+                stretched(-excess, line.stretch[0])
             }
         } else {
-            shrunk(-shortfall, line.shrink)
+            shrunk(excess, line.shrink)
         };
         if self.last_line_fit <= 0 {
             return (badness, fit, Scaled::ZERO, Scaled::ZERO);
@@ -799,19 +800,19 @@ impl Breaker {
             .unwrap_or(if grows { MAX_DIMEN } else { -MAX_DIMEN });
         if change > 0 {
             let glue = Scaled(change).min(shortfall);
-            let (badness, fit) = stretched(glue, line.stretch[0]);
+            let (badness, fit) = stretched(glue.0.into(), line.stretch[0]);
             return Some((badness, fit, shortfall, glue));
         }
         if change < 0 {
             let glue = Scaled(change).max(-line.shrink);
-            let (badness, fit) = shrunk(-glue, line.shrink);
+            let (badness, fit) = shrunk((-glue).0.into(), line.shrink);
             return Some((badness, fit, shortfall, glue));
         }
         None
     }
 }
 
-fn stretched(shortfall: Scaled, stretch: Scaled) -> (i32, Fit) {
+fn stretched(shortfall: i64, stretch: Scaled) -> (i32, Fit) {
     let badness = badness(shortfall, stretch);
     let fit = match badness {
         100.. => Fit::VeryLoose,
@@ -821,8 +822,8 @@ fn stretched(shortfall: Scaled, stretch: Scaled) -> (i32, Fit) {
     (badness, fit)
 }
 
-fn shrunk(excess: Scaled, shrink: Scaled) -> (i32, Fit) {
-    if excess > shrink {
+fn shrunk(excess: i64, shrink: Scaled) -> (i32, Fit) {
+    if excess > i64::from(shrink.0) {
         return (INFINITELY_BAD + 1, Fit::Tight);
     }
     let badness = badness(excess, shrink);

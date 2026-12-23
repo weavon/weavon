@@ -659,21 +659,22 @@ impl Engine<'_> {
 }
 
 fn cell_glue(cell: &Unset, natural: Scaled, size: Scaled) -> GlueSet {
-    let excess = size - natural;
+    let excess = size.excess_over(natural);
     let ratio = |total: Scaled| match total {
         Scaled::ZERO => 0.0,
-        total => f64::from(excess.0.wrapping_abs()) / f64::from(total.0),
+        total => excess.abs() as f64 / f64::from(total.0),
     };
     let (stretch, stretch_order) = cell.stretch;
     let (shrink, shrink_order) = cell.shrink;
-    match excess.cmp(&Scaled::ZERO) {
-        std::cmp::Ordering::Equal => GlueSet::Natural,
-        std::cmp::Ordering::Greater => GlueSet::Stretch(stretch_order, ratio(stretch)),
-        std::cmp::Ordering::Less
-            if shrink_order == Order::Normal && shrink != Scaled::ZERO && -excess > shrink =>
+    match excess {
+        0 => GlueSet::Natural,
+        1.. => GlueSet::Stretch(stretch_order, ratio(stretch)),
+        _ if shrink_order == Order::Normal
+            && shrink != Scaled::ZERO
+            && -excess > i64::from(shrink.0) =>
         {
             GlueSet::Shrink(shrink_order, 1.0)
         }
-        std::cmp::Ordering::Less => GlueSet::Shrink(shrink_order, ratio(shrink)),
+        _ => GlueSet::Shrink(shrink_order, ratio(shrink)),
     }
 }

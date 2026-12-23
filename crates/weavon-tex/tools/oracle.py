@@ -27,7 +27,7 @@ it has one line for each problem, with the line number and the text of the
 `Problem`. Last, it has the positions of the characters, rules and specials of
 each page.
 
-Six differences stay. The engine accepts character codes above 255. A format
+Seven differences stay. The engine accepts character codes above 255. A format
 of the engine keeps `\\lpcode` and the other codes of the characters of a font,
 and a format of `etex` does not. For
 `\\dimen1 287in\\ifdim1pt<2pt \\fi`, `etex` does not report that the dimension
@@ -35,11 +35,13 @@ is too large, but it does when `\\relax` follows. The engine always reports it.
 For some calculations with the smallest number, -2147483648, `etex` keeps a
 result of the wrong sign or zero, for example 1073741824 after
 `\\divide\\count1 by 2`. The engine gives the exact result, or it reports a
-problem when the result is out of its range. `etex` ships some pages with a size
-or an edge that is not from -1073741823sp to 1073741823sp, and the engine reports
-a huge page. When a position in
-the space of leaders does not fit in 32 bits, `etex` puts copies after the end of
-the space. The engine puts only the copies that fit in the space and in 32 bits.
+problem when the result is out of its range. For a box with contents that are
+2147483648sp larger than its size, `etex` gives the badness 10000. The engine
+reports an overfull box, with the badness 1000000. `etex` ships some pages with a
+size or an edge that is not from -1073741823sp to 1073741823sp, and the engine
+reports a huge page. When a position in the space of leaders does not fit in 32
+bits, `etex` puts copies after the end of the space. The engine puts only the
+copies that fit in the space and in 32 bits.
 """
 
 import gzip

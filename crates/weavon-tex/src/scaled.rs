@@ -51,6 +51,11 @@ impl Scaled {
     pub(crate) const ZERO: Scaled = Scaled(0);
     pub(crate) const MAX: Scaled = Scaled(MAX_DIMEN);
 
+    /// The exact difference, which can need 33 bits.
+    pub(crate) fn excess_over(self, other: Scaled) -> i64 {
+        i64::from(self.0) - i64::from(other.0)
+    }
+
     pub(crate) fn half(self) -> Scaled {
         // TeX rounds the half of an odd number up.
         Scaled(if self.0 & 1 == 1 {
@@ -83,14 +88,14 @@ pub(crate) const INFINITELY_BAD: i32 = 10_000;
 
 /// The badness of a line that needs `excess` and has `available` stretch or
 /// shrink. It is approximately 100 times the cube of the ratio. An `excess`
-/// below zero is a difference of two sizes that does not fit in 32 bits.
-pub(crate) fn badness(excess: Scaled, available: Scaled) -> i32 {
+/// below zero is infinitely bad.
+pub(crate) fn badness(excess: i64, available: Scaled) -> i32 {
     // The limits keep the products below 31 bits, and TeX documents depend on
     // the exact result of the rounding.
-    const SMALL_EXCESS: i32 = 7_230_584;
-    const LARGE_AVAILABLE: i32 = 1_663_497;
-    const LARGEST_RATIO: i32 = 1_290;
-    let (excess, available) = (excess.0, available.0);
+    const SMALL_EXCESS: i64 = 7_230_584;
+    const LARGE_AVAILABLE: i64 = 1_663_497;
+    const LARGEST_RATIO: i64 = 1_290;
+    let available = i64::from(available.0);
     if excess == 0 {
         return 0;
     }
@@ -107,7 +112,7 @@ pub(crate) fn badness(excess: Scaled, available: Scaled) -> i32 {
     if ratio > LARGEST_RATIO {
         return INFINITELY_BAD;
     }
-    (ratio * ratio * ratio + (1 << 17)) >> 18
+    ((ratio * ratio * ratio + (1 << 17)) >> 18) as i32
 }
 
 pub(crate) const MAX_DIMEN: i32 = (1 << 30) - 1;
@@ -415,8 +420,8 @@ mod proofs {
 
     #[kani::proof]
     fn each_badness_is_in_its_range() {
-        let excess: i32 = kani::any();
-        let badness = badness(Scaled(excess), Scaled(kani::any()));
+        let excess = Scaled(kani::any()).excess_over(Scaled(kani::any()));
+        let badness = badness(excess, Scaled(kani::any()));
         assert!((0..=INFINITELY_BAD).contains(&badness));
         assert!(excess != 0 || badness == 0);
         assert!(excess >= 0 || badness == INFINITELY_BAD);

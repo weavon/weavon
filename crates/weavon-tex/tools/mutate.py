@@ -365,10 +365,10 @@ FAULTS = [
     ),
     (
         "T47",
-        "an excess that does not fit in 32 bits is not bad",
-        "scaled.rs",
-        "if excess < 0 || available <= 0 {",
-        "if available <= 0 {",
+        "a box that is much too large is not overfull",
+        "pack.rs",
+        "BoxSpec::To(size) => (size, size.excess_over(natural)),",
+        "BoxSpec::To(size) => (size, i64::from((size - natural).0)),",
     ),
     (
         "T48",
@@ -454,6 +454,27 @@ FAULTS = [
         "ship.rs",
         "(start + space).min(i64::from(i32::MAX)) - size",
         "start + space - size",
+    ),
+    (
+        "T60",
+        "glue of a cell changes its direction",
+        "align.rs",
+        "let excess = size.excess_over(natural);",
+        "let excess = i64::from((size - natural).0);",
+    ),
+    (
+        "T61",
+        "a page that is much too large is not too late for a break",
+        "page.rs",
+        "let excess = self.height.excess_over(goal);",
+        "let excess = i64::from((self.height - goal).0);",
+    ),
+    (
+        "T62",
+        "a line that is much too large is not too late for a break",
+        "paragraph.rs",
+        "let excess = line.width.excess_over(width);",
+        "let excess = i64::from((line.width - width).0);",
     ),
 ]
 
