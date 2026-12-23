@@ -106,7 +106,7 @@ pub(super) fn open(
             let end = 8 + u64::from(u32::from_le_bytes(*len.ok_or(Failure::Malformed)?));
             chunks(input, 12..end, riff_chunk, work)?
         }
-        Container::Pdf => scan::pdf(input, budget)?,
+        Container::Pdf => scan::pdf(input, work)?,
         Container::Tiff => tiff(input, head.starts_with(b"II"), work)?,
         Container::Media => media(input, work)?,
     };

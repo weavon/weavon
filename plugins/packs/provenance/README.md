@@ -97,10 +97,13 @@ C2PA Content Credentials are statements about the origin of a file, with a signa
 - The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
 - The manifest store must be in its place in the file, for example in a tag of a TIFF file or in a box of an MP4 file. It cannot continue after its place. The plugin does not find a store in a different place.
 - Data in the manifest store that is not a part of C2PA is an error. This includes data in the description of a box that its flags do not name, and a box next to the store in a `.c2pa` file. A box with a type that the plugin does not know gets the result `not checked`.
-- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Other data is an error.
+- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Each value must have the exact structure of its standard, with no other data. The plugin reads the time stamps of RFC 3161, the certificate checks of RFC 6960, the certificates of RFC 5280, and the times of RFC 3339. Other data is an error.
+- The plugin does not verify a time stamp, and the output says so. A signature with more than one time stamp is an error, and the output then gives no time.
+- The message of the signature must have no copy of the claim.
+- The description of an assertion can have a salt, because the claim has its digest. A salt in the description of a different box is an error.
 - A map with two equal keys is not valid, because two programs can read different values from it.
 - Only a later manifest can remove an assertion. It cannot remove the actions or a digest of the file.
-- When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning.
+- When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning. Two stores in one place are an error.
 
 The plugin does not verify the value of the signature, and does not decide if the signer is trusted. The output says so in each document.
 
@@ -189,13 +192,13 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
 | One byte of a tar archive with gzip compression, before the compression | approximately 85 | 220,000 | the same |
-| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 15,000,000 |
+| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 10,000,000 |
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
 
 The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
 
-A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The values of the assertions in the output can also use the default limit.
+A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

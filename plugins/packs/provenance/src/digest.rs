@@ -113,6 +113,13 @@ impl Algorithm {
             Algorithm::Sha384 | Algorithm::Sha512 => 99,
         }
     }
+
+    fn fuel(self, bytes: u64) -> u64 {
+        const PADDING: u64 = 256;
+        bytes
+            .saturating_add(PADDING)
+            .saturating_mul(self.fuel_per_byte())
+    }
 }
 
 pub(crate) enum Hasher {
@@ -175,6 +182,8 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+const SHORT_BYTES: u64 = 8 << 10;
+
 /// The part of `fuel` that makes the budget of a run equal to the default limit
 /// of the host, less a small margin.
 fn part_of_output(fuel: u64) -> u64 {
@@ -196,9 +205,7 @@ pub struct Budget {
     reserved: u64,
     /// The fuel that new digests can use.
     digests: u64,
-    /// The fuel that the default limit of the host has above the limit of
-    /// `weavon --sandbox`. Output and the search of a large file can use it.
-    extra: u64,
+    kept_for_short: u64,
 }
 
 impl Budget {
@@ -214,7 +221,6 @@ impl Budget {
     pub(crate) fn credentials() -> Budget {
         Budget {
             digests: 22_000_000,
-            extra: 24_000_000,
             ..Budget::new(26_000_000)
         }
     }
@@ -230,7 +236,7 @@ impl Budget {
             output: 0,
             reserved: 0,
             digests: fuel,
-            extra: 0,
+            kept_for_short: 0,
         }
     }
 
@@ -276,34 +282,24 @@ impl Budget {
         Ok(())
     }
 
-    /// Takes `fuel` for the output of a run that reads Content Credentials.
-    pub(crate) fn spend_extra(&mut self, fuel: u64) -> Result<(), Failure> {
-        let extra = fuel.min(self.extra);
-        self.extra -= extra;
-        let rest = fuel - extra;
-        if rest > self.left() {
-            return Err(Failure::Limit);
-        }
-        self.work.spend(1, rest)
-    }
-
-    /// Takes `fuel` for the search of a file. A digest cannot use it.
-    pub(crate) fn spend_search(&mut self, fuel: u64) -> Result<(), Failure> {
-        self.digests = self.digests.saturating_sub(fuel);
-        self.spend_extra(fuel)
+    pub(crate) fn keep_for_short(&mut self, lens: impl Iterator<Item = u64>) {
+        let short = lens.filter(|&len| len <= SHORT_BYTES);
+        self.kept_for_short = short.map(|len| Algorithm::Sha256.fuel(len)).sum();
     }
 
     /// Takes the fuel of one digest of `bytes` bytes. It gives `false`, and
     /// takes nothing, when the budget is too small.
     pub fn take(&mut self, algorithm: Algorithm, bytes: u64) -> bool {
-        const PADDING: u64 = 256;
-        let fuel = bytes
-            .saturating_add(PADDING)
-            .saturating_mul(algorithm.fuel_per_byte());
-        let fits = self.left().min(self.digests) >= fuel;
+        let fuel = algorithm.fuel(bytes);
+        let is_short = bytes <= SHORT_BYTES;
+        let kept = if is_short { 0 } else { self.kept_for_short };
+        let fits = self.left().min(self.digests) >= fuel.saturating_add(kept);
         if fits {
             self.reserve(fuel);
             self.digests -= fuel;
+            if is_short {
+                self.kept_for_short = self.kept_for_short.saturating_sub(fuel);
+            }
         }
         fits
     }

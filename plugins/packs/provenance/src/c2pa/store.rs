@@ -7,7 +7,7 @@ use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use super::cbor::{self, Value};
-use super::cose::Signature;
+use super::cose::{Signature, TimeStamp};
 use super::jumbf::{Boxes, Kind, Superbox, is_padding, kind};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
@@ -39,6 +39,9 @@ const UNITS_OF_ERRORS: u64 = 500_000;
 pub struct Store<'b> {
     /// The manifests, in the order of the store.
     pub manifests: Vec<Manifest<'b>>,
+    /// A file can have an earlier store in a different place, but not in the same
+    /// place.
+    stores: usize,
     others: Vec<Other<'b>>,
 }
 
@@ -47,6 +50,7 @@ enum Other<'b> {
     Superbox(&'b str),
     /// The ID or the digest in the description of a superbox.
     Description(&'b str),
+    Salt(&'b str),
     Content {
         parent: &'b str,
         kind: [u8; 4],
@@ -65,6 +69,9 @@ impl<'b> Other<'b> {
         };
         if found.has_id_or_digest {
             others.push(Other::Description(found.name()));
+        }
+        if found.has_salt {
+            others.push(Other::Salt(found.name()));
         }
         let mut has_message = matches!(found.kind, CLAIM | SIGNATURE);
         for (kind, bytes) in &found.content {
@@ -356,6 +363,10 @@ impl<'b> Manifest<'b> {
     }
 }
 
+pub(super) fn text_of_stores(stores: usize) -> String {
+    format!("The file has {stores} manifest stores. The plugin reads the last one.")
+}
+
 /// The path in a JUMBF address, such as `/c2pa/LABEL/c2pa.assertions/NAME`.
 fn path(url: &str) -> &str {
     url.strip_prefix("self#jumbf=").unwrap_or(url)
@@ -407,9 +418,9 @@ impl<'b> Store<'b> {
     /// [`Failure::Limit`] for data that passes a cap or that does not fit in
     /// `budget`.
     pub fn parse(boxes: &Boxes<'b>, budget: &Budget) -> Result<Store<'b>, Failure> {
-        let is_store = |found: &&Superbox<'_>| found.kind == STORE;
-        let store = boxes.superboxes.iter().rfind(is_store);
-        let store = store.ok_or(Failure::UnknownFormat)?;
+        let superboxes = boxes.superboxes.iter();
+        let (stores, unknown): (Vec<_>, Vec<_>) = superboxes.partition(|one| one.kind == STORE);
+        let store = stores.last().ok_or(Failure::UnknownFormat)?;
         let manifests = store.children.iter();
         let manifests = manifests.filter(|found| MANIFESTS.contains(&found.kind));
         let content = boxes.content.iter();
@@ -420,14 +431,16 @@ impl<'b> Store<'b> {
                 kind: *kind,
             })
             .collect();
-        let superboxes = boxes.superboxes.iter();
-        let unknown = superboxes.filter(|found| !is_store(found));
+        let unknown = unknown.iter();
         others.extend(unknown.map(|found| Other::Superbox(found.name())));
-        Other::find(store, &mut others);
+        for store in &stores {
+            Other::find(store, &mut others);
+        }
         Ok(Store {
             manifests: manifests
                 .map(|found| Manifest::parse(found, budget.work()))
                 .collect::<Result<_, _>>()?,
+            stores: stores.len(),
             others,
         })
     }
@@ -463,8 +476,14 @@ impl<'b> Store<'b> {
         budget.need(references.sum::<usize>() as u64 * UNITS_PER_REFERENCE)?;
         let results = (manifests + assertions) * UNITS_PER_RESULT + UNITS_OF_ERRORS;
         budget.reserve(results);
+        let assertions = self.manifests.iter().flat_map(|one| &one.assertions);
+        budget.keep_for_short(assertions.map(|assertion| assertion.bytes.len() as u64));
         if self.manifests.is_empty() {
             let text = "The store has no manifest.";
+            report.findings.error("Manifest store", text);
+        }
+        if self.stores > 1 {
+            let text = text_of_stores(self.stores);
             report.findings.error("Manifest store", text);
         }
         for other in &self.others {
@@ -475,6 +494,10 @@ impl<'b> Store<'b> {
                 Other::Description(label) => {
                     let text = "The plugin does not check the ID and the digest in the description of this box.";
                     report.unchecked_digest(label, text);
+                }
+                Other::Salt(label) => {
+                    let text = "No digest covers the salt of this box.";
+                    report.findings.error(*label, text);
                 }
                 Other::Content { parent, kind } => {
                     let kind = String::from_utf8_lossy(kind);
@@ -830,7 +853,11 @@ fn check_signature(manifest: &Manifest<'_>, findings: &mut Findings) {
         findings.error(item, "The signature has no certificate.");
         return;
     };
-    if let Some(time) = &signature.time
+    if signature.time == TimeStamp::Several {
+        let text = "The signature has more than one time stamp, so its time is not known.";
+        findings.error(item, text);
+    }
+    if let TimeStamp::At(time) = &signature.time
         && (*time < signer.not_before || *time > signer.not_after)
     {
         findings.error(

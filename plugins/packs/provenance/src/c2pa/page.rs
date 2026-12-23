@@ -6,8 +6,11 @@ use weavon_plugin_sdk::{Failure, Input, Output};
 
 use super::cbor::Value;
 use super::container::{self, Container};
+use super::cose::TimeStamp;
 use super::jumbf::{self, Boxes, Superbox};
-use super::store::{Assertion, Asset, Check, Content, Manifest, STORE, Store, ingredient_manifest};
+use super::store::{
+    self, Assertion, Asset, Check, Content, Manifest, STORE, Store, ingredient_manifest,
+};
 use crate::digest::Budget;
 use crate::finding::Level;
 use crate::page::{Cell, Page, code, code_cell, count, text_units};
@@ -16,7 +19,9 @@ use crate::page::{Cell, Page, code, code_cell, count, text_units};
 /// its number of values.
 const MAX_LIST_DEPTH: usize = 8;
 /// The measured fuel to read a byte of the store.
-const UNITS_PER_STORE_BYTE: u64 = 3;
+const UNITS_PER_STORE_BYTE: u64 = 2;
+const UNITS_PER_BOX: u64 = 4_000;
+const UNITS_PER_CONTENT: u64 = 6_000;
 /// The longest byte string that the output shows as digits.
 const MAX_SHOWN_BYTES: usize = 64;
 
@@ -35,37 +40,30 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         .work()
         .spend(found.bytes.len(), UNITS_PER_STORE_BYTE)?;
     let boxes = jumbf::parse_with(&found.bytes, budget.work())?;
-    let superboxes = boxes.superboxes.iter();
-    let mut stores = superboxes.filter(|found| found.kind == STORE).count();
-    if stores == 0 {
+    if !boxes.superboxes.iter().any(|found| found.kind == STORE) {
+        budget.need(boxes_units(&boxes))?;
         return write_boxes(&boxes, output);
     }
     let store = Store::parse(&boxes, &budget)?;
+    // The measured fuel of the output is below five eighths of its units.
+    let units: u64 = store.manifests.iter().map(manifest_units).sum();
+    budget.need(units / 8 * 5)?;
     let mut asset = None;
     if container != Container::Jumbf {
-        stores = found.count;
         asset = Some(Asset {
             file: input,
             places: &found.places,
         });
     }
     let mut report = store.check(asset, &mut budget)?;
-    if stores > 1 {
-        let text = format!("The file has {stores} manifest stores. The plugin reads the last one.");
+    if container != Container::Jumbf && found.count > 1 {
+        let text = store::text_of_stores(found.count);
         report.findings.warning("Manifest store", text);
     }
     if found.has_updates {
         let text = "The plugin does not read the second store, which has the update manifests.";
         report.unchecked_digest("Manifest store", text);
     }
-
-    let shown = store.manifests.iter().zip(&report.assertions);
-    let shown = shown.flat_map(|(manifest, checks)| without_failed(manifest, checks));
-    let shown = shown.map(|(assertion, _)| match &assertion.content {
-        Content::Data(data) => shown_units(data),
-        _ => 0,
-    });
-    budget.spend_extra(shown.sum())?;
 
     let title = store.active().map(|active| active.text("dc:title"));
     let title = title.filter(|title| !title.is_empty());
@@ -124,8 +122,30 @@ fn shown_units(value: &Value) -> u64 {
             6_000 + units.sum::<u64>()
         }
         Value::Tag(_, value) => shown_units(value),
-        Value::Int(_) | Value::Bool(_) | Value::Null => 4_000,
+        Value::Int(_) | Value::Bool(_) | Value::Null | Value::Simple(_) => 4_000,
     }
+}
+
+fn manifest_units(manifest: &Manifest<'_>) -> u64 {
+    let signature = manifest.signature.iter();
+    let signer = signature.filter_map(|signature| signature.certificates.first());
+    let signer = signer.map(|signer| {
+        let names = [&signer.subject, &signer.organization, &signer.issuer];
+        names.map(|name| text_units(name)).iter().sum::<u64>()
+    });
+    let assertions = manifest.assertions.iter().map(|assertion| {
+        let content = match &assertion.content {
+            Content::Data(data) => shown_units(data),
+            _ => 0,
+        };
+        content + 2 * text_units(assertion.label)
+    });
+    2 * text_units(manifest.text("dc:title"))
+        + 2 * text_units(&manifest.generator())
+        + text_units(manifest.text("dc:format"))
+        + text_units(manifest.text("instanceID"))
+        + text_units(manifest.label)
+        + signer.chain(assertions).sum::<u64>()
 }
 
 fn write_manifest(
@@ -155,8 +175,12 @@ fn write_manifest(
             let dates = format!("{} to {}", signer.not_before, signer.not_after);
             facts.push(("Certificate validity", words(&dates)));
         }
-        let time = signature.time.as_deref();
-        facts.push(("Time stamp", words(time.unwrap_or("None"))));
+        let time = match &signature.time {
+            TimeStamp::None => "None",
+            TimeStamp::At(time) => &format!("{time}, not verified"),
+            TimeStamp::Several => "Not known",
+        };
+        facts.push(("Time stamp", words(time)));
     }
     page.facts(facts)?;
 
@@ -282,6 +306,8 @@ fn inlines(value: &Value) -> Vec<Inline> {
         Value::Float(number) => words(&number.to_string()),
         Value::Bool(value) => words(if *value { "true" } else { "false" }),
         Value::Null => words("null"),
+        Value::Simple(23) => words("undefined"),
+        Value::Simple(number) => words(&format!("simple({number})")),
         Value::Text(text) => words(text),
         Value::Bytes(bytes) if bytes.len() <= MAX_SHOWN_BYTES => {
             let mut digits = String::with_capacity(bytes.len() * 2);
@@ -322,6 +348,20 @@ fn blocks(value: &Value, depth: usize) -> Vec<Block> {
         }
         value => vec![Block::Plain(inlines(value))],
     }
+}
+
+fn boxes_units(boxes: &Boxes<'_>) -> u64 {
+    boxes.content.len() as u64 * UNITS_PER_CONTENT + superboxes_units(&boxes.superboxes)
+}
+
+fn superboxes_units(boxes: &[Superbox<'_>]) -> u64 {
+    let units = boxes.iter().map(|found| {
+        UNITS_PER_BOX
+            + text_units(found.name())
+            + found.content.len() as u64 * UNITS_PER_CONTENT
+            + superboxes_units(&found.children)
+    });
+    units.sum()
 }
 
 /// Writes the tree of boxes that are not a manifest store.

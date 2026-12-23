@@ -16,9 +16,10 @@ pub mod jumbf;
 mod page;
 mod scan;
 mod store;
+mod time;
 
 pub use build::{Action, DataHash, ManifestBuilder, Sign, Signer, SigningAlgorithm};
-pub use cose::{Certificate, Signature};
+pub use cose::{Certificate, Signature, TimeStamp};
 pub use store::{Assertion, Asset, Check, Content, Exclusion, Manifest, Report, Store};
 
 pub(crate) use container::is_container;

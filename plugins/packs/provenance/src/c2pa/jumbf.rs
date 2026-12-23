@@ -9,6 +9,9 @@ use weavon_plugin_sdk::Failure;
 pub const MAX_DEPTH: usize = 16;
 /// The measured fuel to read a box and to refuse it.
 const UNITS_PER_BOX: u64 = 1_100;
+/// [`UNITS_PER_BOX`] has the fuel of a usual description.
+const UNITS_PER_DESCRIPTION_BYTE: u64 = 50;
+const USUAL_DESCRIPTION_BYTES: usize = 160;
 
 /// A type of a superbox, a UUID.
 pub type Kind = [u8; 16];
@@ -39,6 +42,8 @@ pub struct Superbox<'b> {
     pub content: Vec<([u8; 4], &'b [u8])>,
     /// Tells whether the description has an ID or a digest.
     pub has_id_or_digest: bool,
+    /// Tells whether the description has a salt.
+    pub has_salt: bool,
 }
 
 /// The boxes of a file that are not in a different box.
@@ -93,10 +98,13 @@ struct Description<'b> {
     kind: Kind,
     label: &'b str,
     has_id_or_digest: bool,
+    has_salt: bool,
     has_other_data: bool,
 }
 
-fn description(bytes: &[u8]) -> Result<Description<'_>, Failure> {
+fn description<'b>(bytes: &'b [u8], work: &Work) -> Result<Description<'b>, Failure> {
+    let more = bytes.len().saturating_sub(USUAL_DESCRIPTION_BYTES);
+    work.spend(more, UNITS_PER_DESCRIPTION_BYTE)?;
     let (kind, rest) = bytes.split_first_chunk().ok_or(Failure::Malformed)?;
     let (&flags, mut rest) = rest.split_first().ok_or(Failure::Malformed)?;
     let mut label: &[u8] = b"";
@@ -110,13 +118,17 @@ fn description(bytes: &[u8]) -> Result<Description<'_>, Failure> {
             rest = rest.get(len..).ok_or(Failure::Malformed)?;
         }
     }
-    if flags & PRIVATE != 0 {
-        rest = after_salt(rest).unwrap_or(rest);
-    }
+    let after_salt = if flags & PRIVATE == 0 {
+        None
+    } else {
+        after_salt(rest)
+    };
+    rest = after_salt.unwrap_or(rest);
     Ok(Description {
         kind: *kind,
         label: std::str::from_utf8(label).map_err(|_| Failure::Malformed)?,
         has_id_or_digest: flags & (ID | DIGEST) != 0,
+        has_salt: after_salt.is_some(),
         has_other_data: flags & !FLAGS != 0 || !rest.is_empty(),
     })
 }
@@ -170,7 +182,7 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
     if first.name != *b"jumd" {
         return Err(Failure::Malformed);
     }
-    let description = description(first.bytes)?;
+    let description = description(first.bytes, work)?;
     let mut found = Superbox {
         kind: description.kind,
         label: description.label,
@@ -178,6 +190,7 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
         children: Vec::new(),
         content: Vec::new(),
         has_id_or_digest: description.has_id_or_digest,
+        has_salt: description.has_salt,
     };
     if description.has_other_data {
         found.content.push((first.name, first.bytes));

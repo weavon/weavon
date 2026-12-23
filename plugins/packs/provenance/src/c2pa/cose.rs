@@ -6,13 +6,15 @@ use weavon_plugin_sdk::Failure;
 use super::cbor::{self, Value};
 use super::der;
 pub use super::der::Certificate;
-use super::jumbf;
+use super::{jumbf, time};
 
 const ALGORITHM: i128 = 1;
 const CERTIFICATES: i128 = 33;
 /// The name of [`CERTIFICATES`] in old messages.
 const CERTIFICATES_NAME: &str = "x5chain";
 pub(super) const SIGN1_TAG: u64 = 18;
+/// The tag of a time of RFC 3339 (RFC 8949, section 3.4.1).
+const DATE_TIME_TAG: u64 = 0;
 
 /// The names of the signature algorithms that C2PA permits.
 const ALGORITHMS: [(i128, &str); 7] = [
@@ -25,6 +27,19 @@ const ALGORITHMS: [(i128, &str); 7] = [
     (-8, "EdDSA"),
 ];
 
+/// The time stamp of a signature. The plugin does not verify it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TimeStamp {
+    /// The message has no time stamp that the plugin can read.
+    #[default]
+    None,
+    /// The time of the one time stamp, for example `2026-12-22 08:30:00 UTC`.
+    At(String),
+    /// The message has more than one time stamp. No signature covers them, so a
+    /// person can add one with a different time.
+    Several,
+}
+
 /// The signature of a claim.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Signature {
@@ -33,8 +48,8 @@ pub struct Signature {
     pub algorithm: Option<&'static str>,
     /// The certificates. The first one is the certificate of the signer.
     pub certificates: Vec<Certificate>,
-    /// The time in the time stamp of a time stamp authority.
-    pub time: Option<String>,
+    /// The time stamp of a time stamp authority.
+    pub time: TimeStamp,
     /// The length of the signature value in bytes.
     pub len: usize,
     /// Tells whether the message has data that the signature does not cover and
@@ -66,7 +81,7 @@ impl Signature {
         let protected = if protected.is_empty() {
             Value::Null
         } else {
-            cbor::parse_with(protected, work)?
+            cbor::parse_whole(protected, work)?
         };
         let headers = [&protected, unprotected];
         let code = headers.iter().find_map(|header| header.get_int(ALGORITHM));
@@ -84,20 +99,18 @@ impl Signature {
                 .collect::<Result<_, _>>()?,
             None => Vec::new(),
         };
-        let stamps = ["sigTst2", "sigTst"]
-            .iter()
-            .find_map(|name| unprotected.get(name)?.get("tstTokens"));
-        let stamp = stamps.and_then(|stamps| stamps.items().first()?.get("val")?.as_bytes());
-        let time = stamp
-            .map(|stamp| der::stamp_time(stamp, work))
-            .transpose()?;
+        let has_certificates = self::certificates(&protected).is_some();
+        let stamps = unsigned_stamps(unprotected, has_certificates, work)?;
         Ok(Signature {
             algorithm,
             certificates,
-            time: time.flatten(),
             len: value.len(),
-            has_other_data: !is_padding(claim)
-                || !is_permitted(unprotected, self::certificates(&protected).is_some(), work)?,
+            has_other_data: *claim != Value::Null || stamps.is_none(),
+            time: match stamps.unwrap_or_default().as_mut_slice() {
+                [] => TimeStamp::None,
+                [time] => TimeStamp::At(std::mem::take(time)),
+                _ => TimeStamp::Several,
+            },
         })
     }
 }
@@ -107,47 +120,42 @@ fn certificates(header: &Value) -> Option<&Value> {
     chain.or_else(|| header.get(CERTIFICATES_NAME))
 }
 
-/// Tells whether C2PA permits each value of the header `unprotected`. The two
-/// headers of a message can have one list of certificates.
-fn is_permitted(
+fn unsigned_stamps(
     unprotected: &Value,
     mut has_certificates: bool,
     work: &Work,
-) -> Result<bool, Failure> {
+) -> Result<Option<Vec<String>>, Failure> {
     let Value::Map(entries) = unprotected else {
-        return Ok(false);
+        return Ok(None);
     };
+    let mut times = Vec::new();
     for (key, value) in entries {
         let name = match key {
             Value::Int(CERTIFICATES) => CERTIFICATES_NAME,
             Value::Text(name) => name,
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         let is_valid = match name {
-            CERTIFICATES_NAME => {
-                let is_first = !std::mem::replace(&mut has_certificates, true);
-                is_first && (is_der(value) || is_list(value, is_der))
-            }
-            "pad" | "pad2" => is_padding(value),
-            "sigTst" | "sigTst2" => are_time_stamps(value, work)?,
-            "rVals" => only(value, "ocspVals").is_some_and(|results| is_list(results, is_der)),
+            // The two headers of a message can have one list of certificates.
+            CERTIFICATES_NAME => !std::mem::replace(&mut has_certificates, true),
+            "pad" | "pad2" => value.as_bytes().is_some_and(jumbf::is_padding),
+            "sigTst" | "sigTst2" => read_stamps(value, &mut times, work)?,
+            "rVals" => are_ocsp_responses(value, work)?,
             // The first programs, before C2PA 1.0, wrote this time.
-            "temp_signing_time" => value.as_text().is_some_and(is_date_time),
+            "temp_signing_time" => match value {
+                Value::Text(text) => time::is_rfc_3339(text),
+                Value::Tag(DATE_TIME_TAG, text) => {
+                    matches!(&**text, Value::Text(text) if time::is_rfc_3339(text))
+                }
+                _ => false,
+            },
             _ => false,
         };
         if !is_valid {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
-}
-
-fn is_der(value: &Value) -> bool {
-    value.as_bytes().is_some_and(der::is_sequence)
-}
-
-fn is_list(value: &Value, is_item: impl Fn(&Value) -> bool) -> bool {
-    !value.items().is_empty() && value.items().iter().all(is_item)
+    Ok(Some(times))
 }
 
 fn only<'v>(map: &'v Value, key: &str) -> Option<&'v Value> {
@@ -157,33 +165,31 @@ fn only<'v>(map: &'v Value, key: &str) -> Option<&'v Value> {
     }
 }
 
-fn are_time_stamps(value: &Value, work: &Work) -> Result<bool, Failure> {
-    let tokens = only(value, "tstTokens").map_or(&[][..], Value::items);
-    for token in tokens {
-        let Some(Value::Bytes(token)) = only(token, "val").filter(|token| is_der(token)) else {
+fn read_stamps(value: &Value, times: &mut Vec<String>, work: &Work) -> Result<bool, Failure> {
+    let stamps = only(value, "tstTokens").map_or(&[][..], Value::items);
+    for stamp in stamps {
+        let Some(Value::Bytes(stamp)) = only(stamp, "val") else {
             return Ok(false);
         };
-        if der::stamp_time(token, work)?.is_none() {
+        let Some(time) = der::stamp_time(stamp, work)? else {
+            return Ok(false);
+        };
+        times.push(time);
+    }
+    Ok(!stamps.is_empty())
+}
+
+fn are_ocsp_responses(value: &Value, work: &Work) -> Result<bool, Failure> {
+    let responses = only(value, "ocspVals").map_or(&[][..], Value::items);
+    for response in responses {
+        let Value::Bytes(response) = response else {
+            return Ok(false);
+        };
+        if !der::is_ocsp_response(response, work)? {
             return Ok(false);
         }
     }
-    Ok(!tokens.is_empty())
-}
-
-/// Tells whether `text` has only the characters of a time of RFC 3339, and is
-/// not longer than a time with nanoseconds.
-fn is_date_time(text: &str) -> bool {
-    const MAX_LEN: usize = "2026-12-22T08:30:00.123456789+00:00".len();
-    let is_part = |byte: u8| byte.is_ascii_digit() || b"-:.+TZ".contains(&byte);
-    text.len() <= MAX_LEN && text.bytes().all(is_part)
-}
-
-fn is_padding(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::Bytes(bytes) => jumbf::is_padding(bytes),
-        _ => false,
-    }
+    Ok(!responses.is_empty())
 }
 
 /// The protected header with the algorithm and the certificates.

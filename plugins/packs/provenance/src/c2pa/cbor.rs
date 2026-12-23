@@ -44,8 +44,10 @@ pub enum Value {
     Bool(bool),
     /// A floating-point number.
     Float(f64),
-    /// `null`, `undefined`, or a simple value with no meaning.
+    /// `null`.
     Null,
+    /// `undefined`, which has the number 23, or a simple value with no meaning.
+    Simple(u8),
 }
 
 impl Value {
@@ -143,6 +145,7 @@ impl Value {
             Value::Bool(false) => out.push(0xF4),
             Value::Bool(true) => out.push(0xF5),
             Value::Null => out.push(0xF6),
+            Value::Simple(number) => head(7, u64::from(*number), out),
             Value::Float(number) => {
                 out.push(0xFB);
                 out.extend(number.to_be_bytes());
@@ -199,6 +202,13 @@ pub(super) fn parse_with(bytes: &[u8], work: &Work) -> Result<Value, Failure> {
     is_padding(reader.rest)
         .then_some(value)
         .ok_or(Failure::Malformed)
+}
+
+pub(super) fn parse_whole(bytes: &[u8], work: &Work) -> Result<Value, Failure> {
+    let mut reader = Reader { rest: bytes, work };
+    let value = reader.value(0)?;
+    let is_whole = reader.rest.is_empty();
+    is_whole.then_some(value).ok_or(Failure::Malformed)
 }
 
 /// Two programs can read different values from a map with two equal keys, so
@@ -365,7 +375,13 @@ impl Reader<'_> {
                 }
                 26 => Value::Float(f32::from_bits(number as u32).into()),
                 27 => Value::Float(f64::from_bits(number)),
-                _ => Value::Null,
+                22 => Value::Null,
+                // A smaller number has only the form with one byte.
+                24 => match u8::try_from(number) {
+                    Ok(number @ 32..) => Value::Simple(number),
+                    _ => return Err(Failure::Malformed),
+                },
+                code => Value::Simple(code),
             },
             _ => return Err(Failure::Malformed),
         })
