@@ -1,6 +1,54 @@
 use super::*;
 use crate::reader::parser::Stream;
 
+/// The structure types of PDF 1.7 (ISO 32000-1, 14.8.4).
+const STANDARD_TYPES: &str = "Document Part Art Sect Div BlockQuote Caption TOC TOCI Index \
+    NonStruct Private P H H1 H2 H3 H4 H5 H6 L LI Lbl LBody Table TR TH TD THead TBody TFoot \
+    Span Quote Note Reference BibEntry Code Link Annot Ruby RB RT RP Warichu WT WP Figure \
+    Formula Form";
+
+fn is_standard(tag: &str) -> bool {
+    STANDARD_TYPES.split(' ').any(|standard| standard == tag)
+}
+
+fn each_tag(doc: &mut Document<'_>, root: &Dict, mut visit: impl FnMut(&str)) -> bool {
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut nodes = 0usize;
+    let mut stack: Vec<Object> = root.get("K").cloned().into_iter().collect();
+    while let Some(item) = stack.pop() {
+        nodes += 1;
+        if nodes > MAX_STRUCT_NODES {
+            doc.limited = true;
+            return false;
+        }
+        if let Some(id) = item.ref_id()
+            && !visited.insert(id)
+        {
+            continue;
+        }
+        let Ok(resolved) = doc.resolve(&item) else {
+            continue;
+        };
+        match resolved {
+            Object::Array(kids) => {
+                if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
+                    doc.limited = true;
+                    return false;
+                }
+                stack.extend(kids.iter().rev().cloned());
+            }
+            Object::Dict(dict) => {
+                if let Ok(Object::Name(tag)) = doc.lookup(&dict, "S") {
+                    visit(&tag);
+                }
+                stack.extend(dict.get("K").cloned());
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
@@ -14,16 +62,37 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
             "Catalog is missing /StructTreeRoot dictionary.".to_owned(),
         );
     };
-    match doc.lookup(root, "ParentTree") {
-        Ok(pt) if pt.as_dict().is_some() => (
-            true,
-            "Catalog contains /StructTreeRoot with /ParentTree.".to_owned(),
-        ),
-        _ => (
+    if !matches!(doc.lookup(root, "ParentTree"), Ok(tree) if tree.as_dict().is_some()) {
+        return (
             false,
             "/StructTreeRoot is missing /ParentTree dictionary.".to_owned(),
-        ),
+        );
     }
+    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+    let mut wrong: Vec<String> = Vec::new();
+    let is_complete = each_tag(doc, root, |tag| {
+        let is_mapped = role_map.contains_key(tag);
+        let is_permitted = is_standard(resolve_role(&role_map, tag));
+        if (is_mapped && is_standard(tag) || !is_permitted) && !wrong.iter().any(|old| old == tag) {
+            list(&mut wrong, tag.to_owned());
+        }
+    });
+    if !is_complete {
+        return (false, "The structure tree has too many nodes.".to_owned());
+    }
+    if !wrong.is_empty() {
+        let types = shown(&wrong, ", /");
+        let message = weavon_ast::join_text!(
+            "The /RoleMap does not map these structure types to one standard type: /",
+            types,
+            "."
+        );
+        return (false, message);
+    }
+    (
+        true,
+        "Catalog contains /StructTreeRoot with /ParentTree.".to_owned(),
+    )
 }
 
 pub(super) fn resolve_role<'a>(role_map: &'a Dict, tag: &'a str) -> &'a str {
@@ -66,64 +135,26 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
-    let mut visited: HashSet<u32> = HashSet::new();
-    let mut nodes = 0usize;
-    let mut truncated = false;
-    let mut stack: Vec<Object> = root.get("K").cloned().into_iter().collect();
-
-    while let Some(item) = stack.pop() {
-        nodes += 1;
-        if nodes > MAX_STRUCT_NODES {
-            truncated = true;
-            break;
-        }
-        if let Some(id) = item.ref_id()
-            && !visited.insert(id)
-        {
-            continue;
-        }
-        let Ok(resolved) = doc.resolve(&item) else {
-            continue;
+    let is_complete = each_tag(doc, root, |tag| {
+        let Some(level) = numbered_heading_level(resolve_role(&role_map, tag)) else {
+            return;
         };
-        match resolved {
-            Object::Array(kids) => {
-                if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
-                    truncated = true;
-                    break;
-                }
-                for kid in kids.iter().rev() {
-                    stack.push(kid.clone());
-                }
+        heading_count += 1;
+        match prev_level {
+            Some(prev) if level > prev + 1 => {
+                skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
             }
-            Object::Dict(dict) => {
-                if let Some(tag) = dict.get("S").and_then(Object::as_name) {
-                    let mapped = resolve_role(&role_map, tag);
-                    if let Some(level) = numbered_heading_level(mapped) {
-                        heading_count += 1;
-                        if let Some(prev) = prev_level {
-                            if level > prev + 1 {
-                                skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
-                            }
-                        } else if level > 1 {
-                            skips.push(weavon_ast::join_text!(
-                                "first heading is H",
-                                level,
-                                " (expected H1)"
-                            ));
-                        }
-                        prev_level = Some(level);
-                    }
-                }
-                if let Some(k) = dict.get("K") {
-                    stack.push(k.clone());
-                }
-            }
+            None if level > 1 => skips.push(weavon_ast::join_text!(
+                "first heading is H",
+                level,
+                " (expected H1)"
+            )),
             _ => {}
         }
-    }
+        prev_level = Some(level);
+    });
 
-    if truncated {
-        doc.limited = true;
+    if !is_complete {
         return (
             false,
             weavon_ast::join_text!(

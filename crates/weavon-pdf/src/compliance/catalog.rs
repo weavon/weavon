@@ -222,7 +222,9 @@ pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, 
             "Catalog is missing /MarkInfo << /Marked true >>.".to_owned(),
         );
     };
-    if matches!(doc.lookup(dict, "Marked"), Ok(Object::Bool(true))) {
+    if matches!(doc.lookup(dict, "Suspects"), Ok(Object::Bool(true))) {
+        (false, "Catalog /MarkInfo sets /Suspects true.".to_owned())
+    } else if matches!(doc.lookup(dict, "Marked"), Ok(Object::Bool(true))) {
         (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
     } else {
         (
@@ -258,17 +260,26 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
     }
 }
 
+/// Returns `true` when `tag` has the syntax of RFC 3066.
+fn is_language(tag: &str) -> bool {
+    let is_part = |part: &str| {
+        (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    let first = tag.split('-').next().unwrap_or_default();
+    tag.split('-').all(is_part) && first.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
 pub(super) fn check_catalog_lang(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     match doc.lookup(catalog, "Lang") {
         Ok(Object::Str(bytes)) => {
             let lang = text_string(&bytes);
-            if !lang.trim().is_empty() {
+            if is_language(&lang) {
                 (
                     true,
-                    weavon_ast::join_text!("Catalog sets /Lang (", lang.trim(), ")."),
+                    weavon_ast::join_text!("Catalog sets /Lang (", lang, ")."),
                 )
             } else {
-                (false, "Catalog /Lang is empty.".to_owned())
+                (false, "Catalog /Lang is not a language tag.".to_owned())
             }
         }
         _ => (false, "Catalog is missing /Lang entry.".to_owned()),
