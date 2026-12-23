@@ -16,7 +16,7 @@ use weavon::memory::MemoryLimit;
 use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, PureHost, Reader, formats,
 };
 
 use crate::rpc::{
@@ -374,7 +374,7 @@ impl McpServer {
 
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
         let mut context = match &self.root {
-            None => Context::pure(),
+            None => Context::new(PureHost::sandboxed().boxed()),
             Some(root) => {
                 let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
                 if self.config.allow_write && tool.writes() {
