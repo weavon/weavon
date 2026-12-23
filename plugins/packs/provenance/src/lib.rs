@@ -37,6 +37,7 @@ use weavon_plugin_kit::xml::{MAX_XML_BYTES, SNIFF_BYTES, local, root_name};
 use weavon_plugin_kit::{read, read_all, zip};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
+use digest::Budget;
 use discovery::{concordance, edrm, opticon};
 use preservation::{mets, premis};
 
@@ -79,7 +80,16 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     write_text(read_all(input, MAX_TEXT_BYTES)?, output)
 }
 
+/// The measured fuel to read one byte of a text file, and one line with no
+/// text. No line of these formats needs less.
+const UNITS_PER_TEXT_BYTE: u64 = 12;
+const UNITS_PER_LINE_END: u64 = 330;
+
 fn write_text(bytes: Vec<u8>, output: &mut Output) -> Result<(), Failure> {
+    let mut budget = Budget::plugin();
+    budget.work().spend(bytes.len(), UNITS_PER_TEXT_BYTE)?;
+    let line_ends = bytes.iter().filter(|byte| matches!(byte, b'\n' | b'\r'));
+    budget.work().spend(line_ends.count(), UNITS_PER_LINE_END)?;
     let decoded = weavon_core::decode_text(bytes).map_err(|_| Failure::UnknownFormat)?;
     let text = decoded.text.as_ref();
     if concordance::Delimiters::detect(text).is_some() {
@@ -89,7 +99,7 @@ fn write_text(bytes: Vec<u8>, output: &mut Output) -> Result<(), Failure> {
         return audit::write(text, output);
     }
     if bagit::manifest::detect(text).is_some() {
-        return bagit::write_manifest(text, output);
+        return bagit::write_manifest(text, &mut budget, output);
     }
     opticon::write(text, output)
 }

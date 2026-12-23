@@ -157,6 +157,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     },
                     len: size,
                     at: offset,
+                    other_names: Some(Vec::new()),
                 });
             }
         }

@@ -264,7 +264,7 @@ fn manifests(
     budget: &mut Budget,
 ) -> Result<Vec<Manifest>, Failure> {
     let findings = &mut report.findings;
-    let mut manifests = Vec::new();
+    let mut manifests: Vec<Manifest> = Vec::new();
     for index in 0..source.files().len() {
         let path = files.list[index].path.clone();
         let Some(name) = path.strip_suffix(".txt").filter(|name| !name.contains('/')) else {
@@ -282,6 +282,12 @@ fn manifests(
             findings.add(Level::NotChecked, path, text);
             continue;
         };
+        let mut known = manifests.iter();
+        if known.any(|known| (known.algorithm, known.is_payload) == (algorithm, is_payload)) {
+            let text = format!("The bag has another manifest for {}.", algorithm.name());
+            findings.error(path, text);
+            continue;
+        }
         let text = source.text(&path, budget)?.unwrap_or_default();
         let mut entries = Vec::new();
         for entry in manifest::entries(&text.text) {

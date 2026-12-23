@@ -1,6 +1,7 @@
 //! The files of the archive of a bag.
 
 use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::{self, Archive};
 use weavon_plugin_kit::{compare, read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
@@ -16,19 +17,18 @@ const MAX_TAG_FILE_BYTES: u64 = 2 << 20;
 /// decompression. The plugin keeps it in memory.
 const MAX_TAR_IN_MEMORY_BYTES: u64 = 4 << 20;
 
-/// Data that expands more than this ratio does not count as output.
 const USUAL_RATIO: usize = 32;
 
-/// The measured fuel of an entry of the central directory of a ZIP archive.
-const UNITS_PER_ZIP_ENTRY: u64 = 3_500;
+const UNITS_PER_LOCAL_HEADER: u64 = 2_500;
 /// The measured fuel to check an entry, and to check a byte of its path.
 const UNITS_PER_ITEM: u64 = 4_000;
-const UNITS_PER_PATH_BYTE: u64 = 100;
+const UNITS_PER_PATH_BYTE: u64 = 130;
 /// The measured fuel to read a small entry of a ZIP archive. The digest of a
 /// file has this fuel in its padding ([`Budget::take`]).
 const UNITS_PER_READ: u64 = 20_000;
 /// The measured fuel to read one byte of a tag file.
 const UNITS_PER_TEXT_BYTE: u64 = 25;
+const UNITS_PER_TRAILING_BYTE: u64 = 16;
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
@@ -80,6 +80,7 @@ pub(super) struct Item {
     pub(super) len: u64,
     /// The index of a ZIP entry, or the offset of a file in a tar archive.
     pub(super) at: u64,
+    pub(super) other_names: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -128,16 +129,14 @@ fn inflate_units(taken: usize, written: usize) -> u64 {
 
 /// Reads each member of a gzip file, because `tar` and `gzip` read them all.
 /// Zero bytes can come after the last member.
-fn gunzip(input: &Input, budget: &mut Budget) -> Result<Vec<u8>, Failure> {
+fn gunzip(input: &Input, work: &Work) -> Result<Vec<u8>, Failure> {
     const PIECE: usize = 64 << 10;
-    let work = budget.work().clone();
     let compressed = read_all(input, MAX_TAR_IN_MEMORY_BYTES)?;
     let mut rest = compressed.as_slice();
     let mut bytes = Vec::new();
     loop {
-        let mut left = work.left();
         work.spend(1, UNITS_PER_BLOCK)?;
-        let mut member = Inflater::gzip(&work);
+        let mut member = Inflater::gzip(work);
         let mut is_end = false;
         while !is_end {
             let start = bytes.len();
@@ -147,25 +146,15 @@ fn gunzip(input: &Input, budget: &mut Budget) -> Result<Vec<u8>, Failure> {
             bytes.truncate(start + step.written);
             rest = rest.get(step.taken..).unwrap_or_default();
             is_end = step.is_end;
-            let units = inflate_units(step.taken, step.written);
-            let units_of_blocks = left - work.left();
-            if is_repeated(bytes.len(), compressed.len() - rest.len()) {
-                work.spend(1, units)?;
-            } else {
-                // The files of a usual archive give output, and `units` includes
-                // the usual blocks.
-                budget.spend_output(units)?;
-                if units > units_of_blocks {
-                    work.give_back(units_of_blocks);
-                }
-            }
-            left = work.left();
+            work.spend(1, inflate_units(step.taken, step.written))?;
             if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
                 return Err(Failure::Limit);
             }
         }
-        if rest.iter().all(|&byte| byte == 0) {
-            return Ok(bytes);
+        if rest.first().is_none_or(|&byte| byte == 0) {
+            work.spend(rest.len(), UNITS_PER_TRAILING_BYTE)?;
+            let is_end = rest.iter().all(|&byte| byte == 0);
+            return is_end.then_some(bytes).ok_or(Failure::Malformed);
         }
     }
 }
@@ -230,6 +219,26 @@ fn base(items: &[Item]) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
+    let Some(others) = &item.other_names else {
+        findings.error(name, "The entry has a damaged header.");
+        return;
+    };
+    let others = others.iter();
+    let others = others.map(|other| other.strip_prefix(base).unwrap_or(other));
+    let is_unsafe = |other: &&str| path_problem(folder_path(other)).is_some();
+    let Some(other) = others.clone().find(is_unsafe).or(others.clone().next()) else {
+        return;
+    };
+    let text = format!("A different program can read the path {other} for this entry.");
+    // An old program needs a second name for a name that is not ASCII.
+    if is_unsafe(&other) || others.chain([name]).all(str::is_ascii) {
+        findings.error(name, text);
+    } else {
+        findings.warning(name, text);
+    }
+}
+
 /// Adds a finding for each entry that a bag cannot have. `items` has the full
 /// path of each entry of the archive.
 fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
@@ -259,6 +268,8 @@ fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
             Kind::File => path,
             _ => folder_path(path),
         };
+        let name = if path.is_empty() { "(no path)" } else { path };
+        check_names(item, name, base, findings);
         let problems = [
             path_problem(plain).or(inside.and(base_problem)),
             match item.kind {
@@ -269,7 +280,6 @@ fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
             },
             previous.and_then(clash),
         ];
-        let name = if path.is_empty() { "(no path)" } else { path };
         for problem in problems.into_iter().flatten() {
             findings.error(name, problem);
         }
@@ -300,25 +310,33 @@ impl<'i> Source<'i> {
         let work = budget.work().clone();
         let mut is_tar_repeated = false;
         let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
-            let entries = work.left() / UNITS_PER_ZIP_ENTRY;
-            let limits = zip::Limits {
-                entries: ZIP.entries.min(entries as usize),
-                ..ZIP
-            };
-            let archive = Archive::open_with(input, limits, &work)?;
-            work.spend(archive.entries().len(), UNITS_PER_ZIP_ENTRY)?;
-            let items = archive.entries().iter().enumerate();
-            let items = items.map(|(index, entry)| Item {
-                path: entry.name.clone(),
-                kind: zip_kind(entry),
-                len: entry.size(),
-                at: index as u64,
-            });
-            let items = items.collect();
-            (Container::Zip(archive), items, UNITS_PER_ZIP_ENTRY)
+            let left = work.left();
+            let archive = Archive::open_with(input, ZIP, &work)?;
+            let entries = archive.entries();
+            work.spend(entries.len(), UNITS_PER_LOCAL_HEADER)?;
+            let mut items = Vec::with_capacity(entries.len());
+            for (index, entry) in entries.iter().enumerate() {
+                let other_names = match archive.other_names(index) {
+                    Ok(names) => Some(names),
+                    Err(Failure::Malformed) => None,
+                    Err(failure) => return Err(failure),
+                };
+                for name in other_names.iter().flatten() {
+                    work.spend(name.len(), UNITS_PER_PATH_BYTE)?;
+                }
+                items.push(Item {
+                    path: entry.name.clone(),
+                    kind: zip_kind(entry),
+                    len: entry.size(),
+                    at: index as u64,
+                    other_names,
+                });
+            }
+            let units = (left - work.left()) / items.len().max(1) as u64;
+            (Container::Zip(archive), items, units)
         } else {
             let bytes = if is_gzip(head) {
-                let bytes = gunzip(input, budget)?;
+                let bytes = gunzip(input, &work)?;
                 is_tar_repeated = is_repeated(bytes.len(), input.len() as usize);
                 Bytes::Memory(bytes)
             } else {

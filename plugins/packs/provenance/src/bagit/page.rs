@@ -4,7 +4,11 @@ use weavon_plugin_sdk::{Failure, Input, Output};
 use super::manifest;
 use super::verify::{Check, FileReport, Summary, verify};
 use crate::digest::Budget;
-use crate::page::{Page, code_cell, count};
+use crate::page::{Page, code_cell, count, text_units};
+
+/// The measured fuel to read one line of a manifest and to write its row,
+/// without the path.
+const UNITS_PER_ENTRY: u64 = 22_000;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let report = verify(input, &mut Budget::plugin())?;
@@ -83,8 +87,17 @@ fn write_files(title: &str, files: &[FileReport], page: &mut Page<'_>) -> Result
 }
 
 /// Writes a manifest that is not in a bag. There are no files to check.
-pub(crate) fn write_manifest(text: &str, output: &mut Output) -> Result<(), Failure> {
-    let entries = manifest::parse(text)?;
+pub(crate) fn write_manifest(
+    text: &str,
+    budget: &mut Budget,
+    output: &mut Output,
+) -> Result<(), Failure> {
+    let mut entries = Vec::new();
+    for entry in manifest::entries(text) {
+        let entry = entry?;
+        budget.spend_output(UNITS_PER_ENTRY + text_units(&entry.path))?;
+        entries.push(entry);
+    }
     let algorithm = manifest::detect(text).ok_or(Failure::UnknownFormat)?;
     let mut page = Page::start(output, "BagIt manifest")?;
     page.facts([

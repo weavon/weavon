@@ -77,6 +77,9 @@ A program that writes the archive to a disk must get the same files that the plu
 - An entry of a ZIP archive with the attributes of a folder and no slash at the end of its name, or with the mode of a file and a slash.
 - A path that the archive has more than one time. The paths `data/a` and `data//a` are the same path.
 - A file with the path of a folder. For example, the archive has the files `data/a` and `data/a/b`.
+- An entry of a ZIP archive with a second name that is not safe. A different program can read the name in the local header, the name in a Unicode Path field (`0x7075`), or the name in a different encoding. A second name that is safe gives a warning when one of the names is not ASCII, and an error when all of them are ASCII.
+
+A bag can have only one payload manifest and one tag manifest for each algorithm. A second one is an error, also when its name has a different form, for example `manifest-sha-256.txt` next to `manifest-sha256.txt`.
 
 Files that are not in the folder of the bag give a warning. The plugin compares paths with regard to case, so `data/a` and `data/A` are two files. The plugin reads the central directory of a ZIP archive, and it does not find an entry that only a local header names.
 
@@ -180,16 +183,17 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | PREMIS event | approximately 210,000 | 110 | 230 |
 | METS file with a page | approximately 92,000 | 270 | 540 |
 | Audit trail event | approximately 35,000 | 650 | 1,350 |
-| File of a bag with one manifest, without the digest | approximately 45,000 | 500 | 1,050 |
+| File of a bag with one manifest, without the digest | approximately 52,000 | 480 | 960 |
 | C2PA manifest, without its assertions | approximately 21,000 | 1,100 | the same |
 | C2PA assertion that the claim does not name | approximately 11,700 | 1,900 | the same |
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
+| One byte of a tar archive with gzip compression, before the compression | approximately 85 | 220,000 | the same |
 | One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 15,000,000 |
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
 
-The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and compressed data that expands more than 32 times. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
+The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The values of the assertions in the output can also use the default limit.
 
