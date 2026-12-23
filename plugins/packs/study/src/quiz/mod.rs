@@ -11,6 +11,7 @@ use std::fmt;
 
 use weavon_core::decode_text;
 use weavon_plugin_kit::read_all;
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 pub use score::{Outcome, Reading, Score, Thresholds};
@@ -165,8 +166,31 @@ impl Quiz {
     }
 }
 
+/// The fuel to parse one byte in a quiz that gives no output. A question with
+/// its output uses approximately three times the units of its bytes and marks,
+/// so the budget is sufficient for each quiz that fits the default limit of the
+/// host.
+const UNITS_PER_BYTE: u64 = 110;
+
+fn units_of_marks(text: &str) -> u64 {
+    let marks = text.as_bytes().windows(2).map(|pair| match pair {
+        [b' ' | b'\n' | b'\r', b'?'] => 4_000,
+        [b':', _] => 3_600,
+        [b',', _] => 3_000,
+        [b'&' | b'!', _] => 2_500,
+        [b'-', b' ' | b'\n' | b'\r'] => 2_400,
+        [b'[' | b'{', _] => 2_000,
+        [b'\n' | b'\r', _] => 1_050,
+        _ => 0,
+    });
+    marks.sum()
+}
+
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read_all(input, MAX_QUIZ_BYTES)?;
+    let work = Work::default();
+    work.spend(bytes.len(), UNITS_PER_BYTE)?;
     let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
+    work.spend(1, units_of_marks(&text))?;
     page::write(&Quiz::from_yaml(&text)?, output)
 }

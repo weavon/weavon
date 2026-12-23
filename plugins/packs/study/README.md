@@ -149,12 +149,15 @@ The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/fi
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
 
-The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a row, a card, an HTML tag, and a block of compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`. The text that a note writes gives the fuel of the note back to the budget. With one card for each note, the budget is sufficient for each collection that fits the default limit.
+The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a row, a card, an HTML tag, and a block of compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`. The text that a note writes gives the fuel of the note back to the budget. With one card for each note, the budget is sufficient for each compressed collection that fits the default limit.
+
+A quiz has the same budget. The plugin takes the fuel of the bytes and of the marks of a quiz, for example its commas and its line ends, before it reads the questions.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |
 | One note with two short fields and no HTML | approximately 23,000 to 28,000 | 900 to 1,100 notes | 1,800 to 2,200 notes |
 | One note with two short fields and one bold word | approximately 40,000 | 600 notes | 1,200 notes |
+| One byte of a collection with no compression | approximately 12 | 1,400,000 | the same |
 | One question with four choices | approximately 120,000 | 200 questions | 400 questions |
 
 Up to half of the fuel of a note is for the decompression of the collection. A media file uses approximately 200 fuel, because the plugin reads only its name in the package.

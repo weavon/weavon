@@ -372,8 +372,8 @@ struct Content {
     /// its size.
     expected: usize,
     work: Work,
-    /// The number of steps that do not spend from `work`.
-    steps_left: usize,
+    stored_left: usize,
+    free_steps: usize,
 }
 
 impl Content {
@@ -382,8 +382,8 @@ impl Content {
     }
 
     fn spend_steps(&mut self, steps: usize) -> Result<()> {
-        let explained = steps.min(self.steps_left);
-        self.steps_left -= explained;
+        let explained = steps.min(self.free_steps);
+        self.free_steps -= explained;
         self.work.spend(steps - explained, UNITS_PER_STEP)
     }
 
@@ -444,7 +444,8 @@ pub(crate) fn decompress(
         cap,
         expected: cap,
         work: work.clone(),
-        steps_left: stored_len / BYTES_PER_STEP,
+        stored_left: stored_len,
+        free_steps: 0,
     };
     while !bytes.0.is_empty() {
         work.spend(1, UNITS_PER_BLOCK)?;
@@ -507,7 +508,12 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
         match head >> 1 & 3 {
             0 => out.extend(bytes.take(len)?)?,
             1 => out.repeat(bytes.byte()?, len)?,
-            2 => frame.block(Bytes(bytes.take(len)?), out)?,
+            2 => {
+                let stored = len.min(out.stored_left);
+                out.stored_left -= stored;
+                out.free_steps += stored / BYTES_PER_STEP;
+                frame.block(Bytes(bytes.take(len)?), out)?;
+            }
             _ => return Err(Failure::Malformed),
         }
         if head & 1 != 0 {

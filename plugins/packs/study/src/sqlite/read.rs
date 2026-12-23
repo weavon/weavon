@@ -22,6 +22,7 @@ const MAX_OBJECTS: usize = 1 << 10;
 const MAX_SCHEMA_BYTES: usize = 32 << 10;
 const MAX_STATEMENT_BYTES: usize = 4 << 10;
 
+const UNITS_PER_PAGE: u64 = 700;
 /// The measured fuel of a row with no value, and of each byte of its header.
 const UNITS_PER_ROW: u64 = 200;
 const UNITS_PER_HEADER_BYTE: u64 = 50;
@@ -277,6 +278,7 @@ struct Walk<'w, 'a> {
 
 impl<'a> Walk<'_, 'a> {
     fn open_page(&mut self, number: u32) -> Result<&'a [u8]> {
+        self.db.work.spend(1, UNITS_PER_PAGE)?;
         let page = self.db.page(number)?;
         let seen = self.seen.get_mut(number as usize);
         if std::mem::replace(seen.ok_or(Failure::Malformed)?, true) {
