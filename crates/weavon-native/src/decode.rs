@@ -1,77 +1,357 @@
-//! Decodes a [`Value`] into the document tree. Each function returns `None`
-//! when the value does not have the shape of the type.
-
-use std::collections::BTreeMap;
+use std::slice::Iter;
 
 use weavon_ast::{
-    Attr, Block, Caption, Cell, Citation, ColSpec, ColWidth, Format, Inline, ListAttributes, Meta,
-    MetaValue, Pandoc, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue, Pandoc,
+    QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 
 use crate::value::{Value, align_from, delim_from, math_from, mode_from, quote_from, style_from};
 
-type Decoded<T> = Option<T>;
+enum Shape {
+    List,
+    Tuple,
+    Con(&'static str),
+    Rec(&'static str),
+}
 
-/// Returns the arguments when the value is the constructor `name` with `N` arguments.
-fn con<'a, const N: usize>(value: &'a Value, name: &str) -> Decoded<&'a [Value; N]> {
-    match value {
-        Value::Con(found, args) if found == name => args.as_slice().try_into().ok(),
+pub(crate) struct Decoder<'a> {
+    rest: Iter<'a, Value>,
+    levels_left: usize,
+    failed: bool,
+}
+
+pub(crate) fn decode<'a, T>(
+    value: &'a Value,
+    levels: usize,
+    read: fn(&mut Decoder<'a>) -> T,
+) -> Option<T> {
+    let mut decoder = Decoder {
+        rest: std::slice::from_ref(value).iter(),
+        levels_left: levels,
+        failed: false,
+    };
+    let part = read(&mut decoder);
+    (!decoder.failed).then_some(part)
+}
+
+impl<'a> Decoder<'a> {
+    fn next(&mut self) -> Option<&'a Value> {
+        let value = if self.failed { None } else { self.rest.next() };
+        self.failed = value.is_none();
+        value
+    }
+
+    fn take<T>(&mut self, read: fn(&'a Value) -> Option<T>) -> Option<T> {
+        let part = self.next().and_then(read);
+        self.failed = part.is_none();
+        part
+    }
+
+    fn open(&mut self, shape: Shape) -> Iter<'a, Value> {
+        let parts = match (self.next(), shape) {
+            (Some(Value::List(parts)), Shape::List) | (Some(Value::Tuple(parts)), Shape::Tuple) => {
+                parts
+            }
+            (Some(Value::Con(found, parts)), Shape::Con(name))
+            | (Some(Value::Rec(found, parts)), Shape::Rec(name))
+                if found == name =>
+            {
+                parts
+            }
+            _ => {
+                self.failed = true;
+                &[][..]
+            }
+        };
+        std::mem::replace(&mut self.rest, parts.iter())
+    }
+
+    fn con<T>(&mut self, placeholder: T, read: fn(&mut Self, &str) -> Option<T>) -> T {
+        let (name, args) = match self.next() {
+            Some(Value::Con(name, args)) => (name.as_str(), args.as_slice()),
+            _ => ("", &[][..]),
+        };
+        let rest = std::mem::replace(&mut self.rest, args.iter());
+        let part = read(self, name);
+        self.failed |= part.is_none();
+        self.close(rest);
+        part.unwrap_or(placeholder)
+    }
+
+    fn node<T>(&mut self, placeholder: T, read: fn(&mut Self, &str) -> Option<T>) -> T {
+        self.failed |= self.levels_left == 0;
+        self.levels_left = self.levels_left.saturating_sub(1);
+        let part = self.con(placeholder, read);
+        self.levels_left += 1;
+        part
+    }
+
+    fn close(&mut self, rest: Iter<'a, Value>) {
+        self.failed |= !self.rest.as_slice().is_empty();
+        self.rest = rest;
+    }
+
+    fn within<T>(&mut self, shape: Shape, read: fn(&mut Self) -> T) -> T {
+        let rest = self.open(shape);
+        let part = read(self);
+        self.close(rest);
+        part
+    }
+
+    fn list<T>(&mut self, read: fn(&mut Self) -> T) -> Vec<T> {
+        let rest = self.open(Shape::List);
+        let mut parts = Vec::with_capacity(self.rest.as_slice().len());
+        while !self.failed && !self.rest.as_slice().is_empty() {
+            parts.push(read(self));
+        }
+        self.close(rest);
+        parts
+    }
+
+    fn text(&mut self) -> Text {
+        self.take(string).unwrap_or_default()
+    }
+
+    fn int(&mut self) -> i64 {
+        self.take(int).unwrap_or_default()
+    }
+
+    fn variant<T>(&mut self, from: fn(&str) -> Option<T>, placeholder: T) -> T {
+        let variant = self.take(nullary).and_then(from);
+        self.failed = variant.is_none();
+        variant.unwrap_or(placeholder)
+    }
+
+    fn attr(&mut self) -> Attr {
+        self.within(Shape::Tuple, |this| Attr {
+            id: this.text(),
+            classes: this.list(Self::text),
+            attributes: this
+                .list(|this| this.within(Shape::Tuple, |this| (this.text(), this.text()))),
+        })
+    }
+
+    fn target(&mut self) -> Target {
+        self.within(Shape::Tuple, |this| Target {
+            url: this.text(),
+            title: this.text(),
+        })
+    }
+
+    fn format(&mut self) -> Format {
+        Format(self.within(Shape::Con("Format"), Self::text))
+    }
+
+    pub(crate) fn pandoc(&mut self) -> Pandoc {
+        self.within(Shape::Con("Pandoc"), |this| Pandoc {
+            meta: this.within(Shape::Rec("Meta"), |this| {
+                Meta(this.within(Shape::Con("unMeta"), Self::meta_map))
+            }),
+            blocks: this.blocks(),
+        })
+    }
+
+    fn meta_map(&mut self) -> std::collections::BTreeMap<Text, MetaValue> {
+        let pairs = self.within(Shape::Con("fromList"), |this| {
+            this.list(|this| this.within(Shape::Tuple, |this| (this.text(), this.meta_value())))
+        });
+        let mut map = std::collections::BTreeMap::new();
+        for (key, value) in pairs {
+            map.insert(key, value);
+        }
+        map
+    }
+
+    fn meta_value(&mut self) -> MetaValue {
+        self.node(MetaValue::MetaBool(false), |this, name| {
+            Some(weavon_ast::match_name! { name,
+                "MetaMap" => MetaValue::MetaMap(this.meta_map()),
+                "MetaList" => MetaValue::MetaList(this.list(Self::meta_value)),
+                "MetaBool" => MetaValue::MetaBool(this.variant(bool_from, false)),
+                "MetaString" => MetaValue::MetaString(this.text()),
+                "MetaInlines" => MetaValue::MetaInlines(this.inlines()),
+                "MetaBlocks" => MetaValue::MetaBlocks(this.blocks()),
+                _ => return None,
+            })
+        })
+    }
+
+    pub(crate) fn blocks(&mut self) -> Vec<Block> {
+        self.list(Self::block)
+    }
+
+    fn block_lists(&mut self) -> Vec<Vec<Block>> {
+        self.list(Self::blocks)
+    }
+
+    pub(crate) fn block(&mut self) -> Block {
+        self.node(Block::HorizontalRule, |this, name| {
+            Some(weavon_ast::match_name! { name,
+                "Plain" => Block::Plain(this.inlines()),
+                "Para" => Block::Para(this.inlines()),
+                "LineBlock" => Block::LineBlock(this.list(Self::inlines)),
+                "CodeBlock" => Block::code_block(this.attr(), this.text()),
+                "RawBlock" => Block::raw_block(this.format(), this.text()),
+                "BlockQuote" => Block::BlockQuote(this.blocks()),
+                "OrderedList" => Block::ordered_list(
+                    this.within(Shape::Tuple, |this| ListAttributes {
+                        start: this.int(),
+                        style: this.variant(style_from, ListNumberStyle::DefaultStyle),
+                        delim: this.variant(delim_from, ListNumberDelim::DefaultDelim),
+                    }),
+                    this.block_lists(),
+                ),
+                "BulletList" => Block::BulletList(this.block_lists()),
+                "DefinitionList" => Block::DefinitionList(this.list(|this| {
+                    this.within(Shape::Tuple, |this| (this.inlines(), this.block_lists()))
+                })),
+                "Header" => Block::header(this.int(), this.attr(), this.inlines()),
+                "HorizontalRule" => Block::HorizontalRule,
+                "Table" => Block::Table(Box::new(Table {
+                    attr: this.attr(),
+                    caption: this.caption(),
+                    col_specs: this.list(Self::col_spec),
+                    head: this.within(Shape::Con("TableHead"), |this| TableHead {
+                        attr: this.attr(),
+                        rows: this.rows(),
+                    }),
+                    bodies: this.list(Self::table_body),
+                    foot: this.within(Shape::Con("TableFoot"), |this| TableFoot {
+                        attr: this.attr(),
+                        rows: this.rows(),
+                    }),
+                })),
+                "Figure" => Block::figure(this.attr(), this.caption(), this.blocks()),
+                "Div" => Block::div(this.attr(), this.blocks()),
+                _ => return None,
+            })
+        })
+    }
+
+    fn caption(&mut self) -> Caption {
+        self.within(Shape::Con("Caption"), |this| {
+            let short = this.con(None, |this, name| match name {
+                "Just" => Some(Some(this.inlines())),
+                "Nothing" => Some(None),
+                _ => None,
+            });
+            Caption {
+                short,
+                long: this.blocks(),
+            }
+        })
+    }
+
+    fn col_spec(&mut self) -> ColSpec {
+        self.within(Shape::Tuple, |this| {
+            let align = this.align();
+            let width = this.con(ColWidth::ColWidthDefault, |this, name| match name {
+                "ColWidth" => this.take(double).map(ColWidth::ColWidth),
+                "ColWidthDefault" => Some(ColWidth::ColWidthDefault),
+                _ => None,
+            });
+            ColSpec { align, width }
+        })
+    }
+
+    fn align(&mut self) -> Alignment {
+        self.variant(align_from, Alignment::AlignDefault)
+    }
+
+    fn table_body(&mut self) -> TableBody {
+        self.within(Shape::Con("TableBody"), |this| TableBody {
+            attr: this.attr(),
+            row_head_columns: this.within(Shape::Con("RowHeadColumns"), Self::int),
+            head: this.rows(),
+            body: this.rows(),
+        })
+    }
+
+    fn rows(&mut self) -> Vec<Row> {
+        self.list(|this| {
+            this.within(Shape::Con("Row"), |this| Row {
+                attr: this.attr(),
+                cells: this.list(Self::cell),
+            })
+        })
+    }
+
+    fn cell(&mut self) -> Cell {
+        self.within(Shape::Con("Cell"), |this| Cell {
+            attr: this.attr(),
+            align: this.align(),
+            row_span: this.within(Shape::Con("RowSpan"), Self::int),
+            col_span: this.within(Shape::Con("ColSpan"), Self::int),
+            content: this.blocks(),
+        })
+    }
+
+    pub(crate) fn inlines(&mut self) -> Vec<Inline> {
+        self.list(Self::inline)
+    }
+
+    pub(crate) fn inline(&mut self) -> Inline {
+        self.node(Inline::Space, |this, name| {
+            Some(weavon_ast::match_name! { name,
+                "Str" => Inline::Str(this.text()),
+                "Emph" => Inline::Emph(this.inlines()),
+                "Underline" => Inline::Underline(this.inlines()),
+                "Strong" => Inline::Strong(this.inlines()),
+                "Strikeout" => Inline::Strikeout(this.inlines()),
+                "Superscript" => Inline::Superscript(this.inlines()),
+                "Subscript" => Inline::Subscript(this.inlines()),
+                "SmallCaps" => Inline::SmallCaps(this.inlines()),
+                "Quoted" => Inline::Quoted(
+                    this.variant(quote_from, QuoteType::SingleQuote),
+                    this.inlines(),
+                ),
+                "Cite" => Inline::cite(this.list(Self::citation), this.inlines()),
+                "Code" => Inline::code(this.attr(), this.text()),
+                "Space" => Inline::Space,
+                "SoftBreak" => Inline::SoftBreak,
+                "LineBreak" => Inline::LineBreak,
+                "Math" => Inline::Math(this.variant(math_from, MathType::InlineMath), this.text()),
+                "RawInline" => Inline::raw_inline(this.format(), this.text()),
+                "Link" => Inline::link(this.attr(), this.inlines(), this.target()),
+                "Image" => Inline::image(this.attr(), this.inlines(), this.target()),
+                "Note" => Inline::Note(this.blocks()),
+                "Span" => Inline::span(this.attr(), this.inlines()),
+                _ => return None,
+            })
+        })
+    }
+
+    fn citation(&mut self) -> Citation {
+        self.within(Shape::Rec("Citation"), |this| Citation {
+            id: this.within(Shape::Con("citationId"), Self::text),
+            prefix: this.within(Shape::Con("citationPrefix"), Self::inlines),
+            suffix: this.within(Shape::Con("citationSuffix"), Self::inlines),
+            mode: this.within(Shape::Con("citationMode"), |this| {
+                this.variant(mode_from, CitationMode::NormalCitation)
+            }),
+            note_num: this.within(Shape::Con("citationNoteNum"), Self::int),
+            hash: this.within(Shape::Con("citationHash"), Self::int),
+        })
+    }
+}
+
+fn bool_from(name: &str) -> Option<bool> {
+    match name {
+        "True" => Some(true),
+        "False" => Some(false),
         _ => None,
     }
 }
 
-fn nullary(value: &Value) -> Decoded<&str> {
+fn nullary(value: &Value) -> Option<&str> {
     match value {
         Value::Con(name, args) if args.is_empty() => Some(name),
         _ => None,
     }
 }
 
-fn list(value: &Value) -> Decoded<&[Value]> {
-    match value {
-        Value::List(items) => Some(items),
-        _ => None,
-    }
-}
-
-fn list_of<T>(value: &Value, item: fn(&Value) -> Decoded<T>) -> Decoded<Vec<T>> {
-    let items = list(value)?;
-    let mut out = Vec::with_capacity(items.len());
-    for v in items {
-        out.push(item(v)?);
-    }
-    Some(out)
-}
-
-fn tuple<const N: usize>(value: &Value) -> Decoded<&[Value; N]> {
-    match value {
-        Value::Tuple(items) => items.as_slice().try_into().ok(),
-        _ => None,
-    }
-}
-
-fn record<'a, const N: usize>(
-    value: &'a Value,
-    name: &str,
-    fields: [&str; N],
-) -> Decoded<[&'a Value; N]> {
-    let Value::Rec(found, values) = value else {
-        return None;
-    };
-    if found != name || values.len() != N {
-        return None;
-    }
-    let mut out = [value; N];
-    for ((slot, expected), (field, field_value)) in out.iter_mut().zip(fields).zip(values) {
-        if field != expected {
-            return None;
-        }
-        *slot = field_value;
-    }
-    Some(out)
-}
-
-fn string(value: &Value) -> Decoded<Text> {
+fn string(value: &Value) -> Option<Text> {
     match value {
         Value::Str(text) => Some(text.clone()),
         Value::List(items) => {
@@ -89,7 +369,7 @@ fn string(value: &Value) -> Decoded<Text> {
 }
 
 /// Reads an `Int` as `Read Int` does: an integer that is too large wraps.
-fn int(value: &Value) -> Decoded<i64> {
+fn int(value: &Value) -> Option<i64> {
     let Value::Num { negative, digits } = value else {
         return None;
     };
@@ -116,7 +396,7 @@ fn int(value: &Value) -> Decoded<i64> {
 }
 
 /// Reads a `Double` as `Read Double` does.
-fn double(value: &Value) -> Decoded<f64> {
+fn double(value: &Value) -> Option<f64> {
     let (negative, magnitude) = match value {
         Value::Num { negative, digits } => (*negative, digits.as_str()),
         Value::Con(name, args) if args.is_empty() => (false, name.as_str()),
@@ -135,7 +415,7 @@ fn double(value: &Value) -> Decoded<f64> {
 /// Converts a hexadecimal or octal literal to the nearest `Double`, as
 /// `fromRational` does. The radix is a power of two, so the value is the first
 /// 128 bits, with one sticky bit for the dropped digits, times a power of two.
-fn radix_double(literal: &str) -> Decoded<f64> {
+fn radix_double(literal: &str) -> Option<f64> {
     let (radix, body) = match literal.get(..2).map(str::to_ascii_lowercase).as_deref() {
         Some("0x") => (16_u32, literal.get(2..)?),
         Some("0o") => (8, literal.get(2..)?),
@@ -163,272 +443,4 @@ fn radix_double(literal: &str) -> Decoded<f64> {
 fn is_radix_literal(digits: &str) -> bool {
     let lower = digits.get(..2).map(str::to_ascii_lowercase);
     matches!(lower.as_deref(), Some("0x" | "0o"))
-}
-
-fn bool_value(value: &Value) -> Decoded<bool> {
-    match nullary(value)? {
-        "True" => Some(true),
-        "False" => Some(false),
-        _ => None,
-    }
-}
-
-fn attr(value: &Value) -> Decoded<Attr> {
-    let [id, classes, attributes] = tuple(value)?;
-    Some(Attr {
-        id: string(id)?,
-        classes: list_of(classes, string)?,
-        attributes: list_of(attributes, |pair| {
-            let [key, value] = tuple(pair)?;
-            Some((string(key)?, string(value)?))
-        })?,
-    })
-}
-
-fn target(value: &Value) -> Decoded<Target> {
-    let [url, title] = tuple(value)?;
-    Some(Target {
-        url: string(url)?,
-        title: string(title)?,
-    })
-}
-
-fn format(value: &Value) -> Decoded<Format> {
-    let [name] = con(value, "Format")?;
-    Some(Format(string(name)?))
-}
-
-fn newtype_int(value: &Value, name: &str) -> Decoded<i64> {
-    let [inner] = con(value, name)?;
-    int(inner)
-}
-
-/// Decodes the whole document.
-pub(crate) fn pandoc(value: &Value) -> Decoded<Pandoc> {
-    let [meta_value, blocks_value] = con(value, "Pandoc")?;
-    let [map] = record(meta_value, "Meta", ["unMeta"])?;
-    Some(Pandoc {
-        meta: Meta(meta_map(map)?),
-        blocks: blocks(blocks_value)?,
-    })
-}
-
-fn meta_map(value: &Value) -> Decoded<BTreeMap<Text, MetaValue>> {
-    let [pairs] = con(value, "fromList")?;
-    let mut map = BTreeMap::new();
-    for pair in list(pairs)? {
-        let [key, value] = tuple(pair)?;
-        map.insert(string(key)?, meta_value(value)?);
-    }
-    Some(map)
-}
-
-fn meta_value(value: &Value) -> Decoded<MetaValue> {
-    let Value::Con(name, args) = value else {
-        return None;
-    };
-    let [arg] = args.as_slice() else {
-        return None;
-    };
-    Some(weavon_ast::match_name! { name.as_str(),
-        "MetaMap" => MetaValue::MetaMap(meta_map(arg)?),
-        "MetaList" => MetaValue::MetaList(list_of(arg, meta_value)?),
-        "MetaBool" => MetaValue::MetaBool(bool_value(arg)?),
-        "MetaString" => MetaValue::MetaString(string(arg)?),
-        "MetaInlines" => MetaValue::MetaInlines(inlines(arg)?),
-        "MetaBlocks" => MetaValue::MetaBlocks(blocks(arg)?),
-        _ => return None,
-    })
-}
-
-/// Decodes a list of blocks.
-pub(crate) fn blocks(value: &Value) -> Decoded<Vec<Block>> {
-    list_of(value, block)
-}
-
-fn block_lists(value: &Value) -> Decoded<Vec<Vec<Block>>> {
-    list_of(value, blocks)
-}
-
-/// Decodes one block.
-pub(crate) fn block(value: &Value) -> Decoded<Block> {
-    let Value::Con(name, args) = value else {
-        return None;
-    };
-    Some(match (name.as_str(), args.as_slice()) {
-        ("Plain", [content]) => Block::Plain(inlines(content)?),
-        ("Para", [content]) => Block::Para(inlines(content)?),
-        ("LineBlock", [lines]) => Block::LineBlock(list_of(lines, inlines)?),
-        ("CodeBlock", [a, text]) => Block::code_block(attr(a)?, string(text)?),
-        ("RawBlock", [f, text]) => Block::raw_block(format(f)?, string(text)?),
-        ("BlockQuote", [content]) => Block::BlockQuote(blocks(content)?),
-        ("OrderedList", [attrs, items]) => {
-            let [start, style, delim] = tuple(attrs)?;
-            Block::ordered_list(
-                ListAttributes {
-                    start: int(start)?,
-                    style: style_from(nullary(style)?)?,
-                    delim: delim_from(nullary(delim)?)?,
-                },
-                block_lists(items)?,
-            )
-        }
-        ("BulletList", [items]) => Block::BulletList(block_lists(items)?),
-        ("DefinitionList", [items]) => Block::DefinitionList(list_of(items, |item| {
-            let [term, definitions] = tuple(item)?;
-            Some((inlines(term)?, block_lists(definitions)?))
-        })?),
-        ("Header", [level, a, content]) => Block::header(int(level)?, attr(a)?, inlines(content)?),
-        ("HorizontalRule", []) => Block::HorizontalRule,
-        ("Table", [a, cap, specs, head, bodies, foot]) => Block::Table(Box::new(Table {
-            attr: attr(a)?,
-            caption: caption(cap)?,
-            col_specs: list_of(specs, col_spec)?,
-            head: table_head(head)?,
-            bodies: list_of(bodies, table_body)?,
-            foot: table_foot(foot)?,
-        })),
-        ("Figure", [a, cap, content]) => Block::figure(attr(a)?, caption(cap)?, blocks(content)?),
-        ("Div", [a, content]) => Block::div(attr(a)?, blocks(content)?),
-        _ => return None,
-    })
-}
-
-fn caption(value: &Value) -> Decoded<Caption> {
-    let [short, long] = con(value, "Caption")?;
-    let short = match short {
-        Value::Con(name, args) if name == "Nothing" && args.is_empty() => None,
-        _ => {
-            let [content] = con(short, "Just")?;
-            Some(inlines(content)?)
-        }
-    };
-    Some(Caption {
-        short,
-        long: blocks(long)?,
-    })
-}
-
-fn col_spec(value: &Value) -> Decoded<ColSpec> {
-    let [align, width] = tuple(value)?;
-    let width = match width {
-        Value::Con(name, args) if name == "ColWidthDefault" && args.is_empty() => {
-            ColWidth::ColWidthDefault
-        }
-        _ => {
-            let [fraction] = con(width, "ColWidth")?;
-            ColWidth::ColWidth(double(fraction)?)
-        }
-    };
-    Some(ColSpec {
-        align: align_from(nullary(align)?)?,
-        width,
-    })
-}
-
-fn table_head(value: &Value) -> Decoded<TableHead> {
-    let [a, rows] = con(value, "TableHead")?;
-    Some(TableHead {
-        attr: attr(a)?,
-        rows: list_of(rows, row)?,
-    })
-}
-
-fn table_body(value: &Value) -> Decoded<TableBody> {
-    let [a, columns, head, body] = con(value, "TableBody")?;
-    Some(TableBody {
-        attr: attr(a)?,
-        row_head_columns: newtype_int(columns, "RowHeadColumns")?,
-        head: list_of(head, row)?,
-        body: list_of(body, row)?,
-    })
-}
-
-fn table_foot(value: &Value) -> Decoded<TableFoot> {
-    let [a, rows] = con(value, "TableFoot")?;
-    Some(TableFoot {
-        attr: attr(a)?,
-        rows: list_of(rows, row)?,
-    })
-}
-
-fn row(value: &Value) -> Decoded<Row> {
-    let [a, cells] = con(value, "Row")?;
-    Some(Row {
-        attr: attr(a)?,
-        cells: list_of(cells, cell)?,
-    })
-}
-
-fn cell(value: &Value) -> Decoded<Cell> {
-    let [a, align, rows, columns, content] = con(value, "Cell")?;
-    Some(Cell {
-        attr: attr(a)?,
-        align: align_from(nullary(align)?)?,
-        row_span: newtype_int(rows, "RowSpan")?,
-        col_span: newtype_int(columns, "ColSpan")?,
-        content: blocks(content)?,
-    })
-}
-
-/// Decodes a list of inlines.
-pub(crate) fn inlines(value: &Value) -> Decoded<Vec<Inline>> {
-    list_of(value, inline)
-}
-
-/// Decodes one inline.
-pub(crate) fn inline(value: &Value) -> Decoded<Inline> {
-    let Value::Con(name, args) = value else {
-        return None;
-    };
-    Some(match (name.as_str(), args.as_slice()) {
-        ("Str", [text]) => Inline::Str(string(text)?),
-        ("Emph", [content]) => Inline::Emph(inlines(content)?),
-        ("Underline", [content]) => Inline::Underline(inlines(content)?),
-        ("Strong", [content]) => Inline::Strong(inlines(content)?),
-        ("Strikeout", [content]) => Inline::Strikeout(inlines(content)?),
-        ("Superscript", [content]) => Inline::Superscript(inlines(content)?),
-        ("Subscript", [content]) => Inline::Subscript(inlines(content)?),
-        ("SmallCaps", [content]) => Inline::SmallCaps(inlines(content)?),
-        ("Quoted", [kind, content]) => {
-            Inline::Quoted(quote_from(nullary(kind)?)?, inlines(content)?)
-        }
-        ("Cite", [citations, content]) => {
-            Inline::cite(list_of(citations, citation)?, inlines(content)?)
-        }
-        ("Code", [a, text]) => Inline::code(attr(a)?, string(text)?),
-        ("Space", []) => Inline::Space,
-        ("SoftBreak", []) => Inline::SoftBreak,
-        ("LineBreak", []) => Inline::LineBreak,
-        ("Math", [kind, text]) => Inline::Math(math_from(nullary(kind)?)?, string(text)?),
-        ("RawInline", [f, text]) => Inline::raw_inline(format(f)?, string(text)?),
-        ("Link", [a, content, t]) => Inline::link(attr(a)?, inlines(content)?, target(t)?),
-        ("Image", [a, content, t]) => Inline::image(attr(a)?, inlines(content)?, target(t)?),
-        ("Note", [content]) => Inline::Note(blocks(content)?),
-        ("Span", [a, content]) => Inline::span(attr(a)?, inlines(content)?),
-        _ => return None,
-    })
-}
-
-fn citation(value: &Value) -> Decoded<Citation> {
-    let [id, prefix, suffix, mode, note_num, hash] = record(
-        value,
-        "Citation",
-        [
-            "citationId",
-            "citationPrefix",
-            "citationSuffix",
-            "citationMode",
-            "citationNoteNum",
-            "citationHash",
-        ],
-    )?;
-    Some(Citation {
-        id: string(id)?,
-        prefix: inlines(prefix)?,
-        suffix: inlines(suffix)?,
-        mode: mode_from(nullary(mode)?)?,
-        note_num: int(note_num)?,
-        hash: int(hash)?,
-    })
 }

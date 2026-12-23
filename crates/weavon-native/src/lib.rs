@@ -20,6 +20,7 @@ use weavon_core::{
     Context, Error, FormatId, Reader, ReaderOptions, Result, Sources, Writer, WriterOptions,
 };
 
+use crate::decode::{Decoder, decode};
 use crate::value::{Builder, Value, show_value};
 
 /// The error text of Pandoc for input that is not a native value.
@@ -42,14 +43,14 @@ pub fn writer(format: &str) -> Option<Writer> {
 ///
 /// Parts deeper than `max_depth` levels show as `...`.
 pub fn show_inline(inline: &Inline, max_depth: usize) -> Text {
-    show_one(Builder::new(max_depth).inline(inline, 0))
+    show_one(Builder::new(max_depth).build(inline, Builder::inline))
 }
 
 /// Shows a block on one line, as the Haskell function `show` does.
 ///
 /// Parts deeper than `max_depth` levels show as `...`.
 pub fn show_block(block: &Block, max_depth: usize) -> Text {
-    show_one(Builder::new(max_depth).block(block, 0))
+    show_one(Builder::new(max_depth).build(block, Builder::block))
 }
 
 /// Reads one block from the text of [`show_block`].
@@ -57,10 +58,7 @@ pub fn show_block(block: &Block, max_depth: usize) -> Text {
 /// Returns `None` when the text is not one block, for example when
 /// [`show_block`] put `...` in place of a part deeper than `max_depth` levels.
 pub fn read_block(text: &str, max_depth: usize) -> Option<Block> {
-    let block =
-        decode::block(&parse::parse(text, max_depth.saturating_mul(VALUE_LEVELS_PER_NODE)).ok()?)?;
-    Builder::new(max_depth).block(&block, 0).ok()?;
-    Some(block)
+    read_part(text, max_depth, |decoder| decoder.block())
 }
 
 /// Reads one inline from the text of [`show_inline`].
@@ -68,10 +66,12 @@ pub fn read_block(text: &str, max_depth: usize) -> Option<Block> {
 /// Returns `None` when the text is not one inline, for example when
 /// [`show_inline`] put `...` in place of a part deeper than `max_depth` levels.
 pub fn read_inline(text: &str, max_depth: usize) -> Option<Inline> {
-    let inline =
-        decode::inline(&parse::parse(text, max_depth.saturating_mul(VALUE_LEVELS_PER_NODE)).ok()?)?;
-    Builder::new(max_depth).inline(&inline, 0).ok()?;
-    Some(inline)
+    read_part(text, max_depth, |decoder| decoder.inline())
+}
+
+fn read_part<T>(text: &str, max_depth: usize, read: fn(&mut Decoder) -> T) -> Option<T> {
+    let value = parse::parse(text, max_depth.saturating_mul(VALUE_LEVELS_PER_NODE)).ok()?;
+    decode(&value, max_depth, read)
 }
 
 fn show_one(value: std::result::Result<Value, value::TooDeep>) -> Text {
@@ -84,36 +84,29 @@ fn show_one(value: std::result::Result<Value, value::TooDeep>) -> Text {
 }
 
 fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let max_depth = context
-        .limits
-        .max_nesting_depth
-        .saturating_mul(VALUE_LEVELS_PER_NODE);
+    let levels = context.limits.max_nesting_depth;
+    let value_levels = levels.saturating_mul(VALUE_LEVELS_PER_NODE);
     let error = || Error::Parse(text_from(READ_ERROR));
-    let value = parse::parse(&sources.concat(), max_depth).map_err(|_| error())?;
+    let value = parse::parse(&sources.concat(), value_levels).map_err(|_| error())?;
     let only_blocks = |blocks| Pandoc {
         meta: Meta::default(),
         blocks,
     };
-    let doc = decode::pandoc(&value)
-        .or_else(|| decode::blocks(&value).map(only_blocks))
-        .or_else(|| decode::block(&value).map(|block| only_blocks(vec![block])))
-        .or_else(|| decode::inlines(&value).map(|inlines| only_blocks(vec![Block::Plain(inlines)])))
-        .or_else(|| {
-            decode::inline(&value).map(|inline| only_blocks(vec![Block::Plain(vec![inline])]))
-        })
-        .ok_or_else(error)?;
-    // The value limit above allows parentheses. The tree limit is the one that the writer uses.
-    Builder::new(context.limits.max_nesting_depth)
-        .pandoc(&doc)
-        .map_err(|_| error())?;
-    Ok(doc)
+    let blocks = |levels, read| decode(&value, levels, read).map(only_blocks);
+    let inner = levels.saturating_sub(1);
+    decode(&value, levels, Decoder::pandoc)
+        .or_else(|| blocks(levels, Decoder::blocks))
+        .or_else(|| blocks(levels, |d| vec![d.block()]))
+        .or_else(|| blocks(inner, |d| vec![Block::Plain(d.inlines())]))
+        .or_else(|| blocks(inner, |d| vec![Block::Plain(vec![d.inline()])]))
+        .ok_or_else(error)
 }
 
 fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
-    let builder = Builder::new(context.limits.max_nesting_depth);
     let columns = usize::try_from(options.columns).unwrap_or(0).max(1);
     let standalone = options.template.is_some();
-    let mut out = pretty::render(&builder, doc, standalone, columns).map_err(|_| {
+    let mut builder = Builder::new(context.limits.max_nesting_depth);
+    let mut out = pretty::render(&mut builder, doc, standalone, columns).map_err(|_| {
         Error::App(text_from(
             "the document is nested too deeply for the native writer",
         ))
