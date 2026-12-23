@@ -6,6 +6,10 @@ use super::accessibility::{Finding, Rule, check};
 use super::native_tests::{heading, para, titled, write_with};
 
 #[cfg(test)]
+mod contrast;
+#[cfg(test)]
+mod controls;
+#[cfg(test)]
 mod entities;
 
 #[derive(Clone)]
@@ -503,6 +507,12 @@ fn epub_a11y_each_rule_finds_a_planted_problem() {
             }
             Rule::LinkText => epub3().page("<p><a href=\"#x\"><b> </b></a></p>"),
             Rule::GenericLinkText => epub3().page("<p><a href=\"#x\">Click <b>here</b></a></p>"),
+            Rule::FormLabel => epub3().page("<p><input/></p>"),
+            Rule::VideoCaptions => epub3().page("<p><video src=\"v.mp4\"/></p>"),
+            Rule::AudioTranscript => epub3().page("<p><audio src=\"a.mp3\"/></p>"),
+            Rule::ColorContrast => {
+                epub3().page("<p style=\"color:#eee;background-color:#fff\">Words</p>")
+            }
             Rule::StructureRole => {
                 epub3().page("<section epub:type=\"chapter\"><p>x</p></section>")
             }

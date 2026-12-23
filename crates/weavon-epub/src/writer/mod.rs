@@ -4,6 +4,7 @@ mod conform;
 mod css;
 mod elements;
 mod embed;
+mod figure;
 mod metadata;
 mod nav;
 mod page;

@@ -3,8 +3,8 @@
 
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
-use weavon_ast::{Attr, Block, Format, Inline, MathType, MetaValue, Pandoc, Target};
-use weavon_core::{CompatMode, Context, LogMessage, PureHost, WriterOptions};
+use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, MetaValue, Pandoc, Target};
+use weavon_core::{CompatMode, Context, HtmlMathMethod, LogMessage, PureHost, WriterOptions};
 
 use super::native_tests::{Book, heading, para, titled};
 
@@ -351,6 +351,286 @@ fn a_missing_image_leaves_its_description() {
     );
     assert!(!page.contains("gone.png"), "{page}");
     assert_eq!(source.warnings(), ["gone.png"]);
+}
+
+/// Returns the text of the first figure of a page. The mark `|` is the start
+/// of the caption.
+fn figure_text(page: &str) -> String {
+    let start = page
+        .find("<figure")
+        .or_else(|| page.find("<div class=\"float\""));
+    let figure = &page[start.unwrap()..page.find("<p>End.</p>").unwrap()];
+    let mut text = String::new();
+    for part in figure.split('<') {
+        let (tag, after) = part.split_once('>').unwrap_or(("", part));
+        if tag.starts_with("div class=\"figcaption") || tag.starts_with("figcaption") {
+            text.push('|');
+        }
+        text.push_str(after);
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn words_before_the_end(page: &str) -> String {
+    let (page, _) = body(page).split_once("<p>End.</p>").unwrap();
+    let texts = page
+        .split('<')
+        .map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+    let text = texts.collect::<Vec<_>>().join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn missing_figure(alt: Option<&str>, caption: Vec<Inline>) -> Block {
+    let attributes = alt.map(|alt| ("alt".into(), alt.into()));
+    let attr = Attr::new("", vec![], attributes.into_iter().collect());
+    let target = Target::new("gone.png", "");
+    let image = Inline::image(attr, caption.clone(), target);
+    let caption = Caption {
+        short: None,
+        long: vec![Block::Plain(caption)],
+    };
+    let blocks = vec![Block::Plain(vec![image])];
+    Block::Figure(Box::new((Attr::default(), caption, blocks)))
+}
+
+#[test]
+fn a_figure_with_a_missing_image_shows_its_text_once() {
+    let words = |text: &str| Inline::Str(text.into());
+    let emphasis = vec![
+        words("A"),
+        Inline::Space,
+        Inline::Emph(vec![words("big")]),
+        Inline::Space,
+        words("chart"),
+    ];
+    let math = Inline::Math(MathType::InlineMath, "x^2".into());
+    let note = Inline::Note(vec![Block::Para(vec![words("Source.")])]);
+    for format in ["epub2", "epub3"] {
+        for (alt, caption, text) in [
+            (None, emphasis.clone(), "|A big chart"),
+            (Some("Bars"), emphasis.clone(), "Bars |A big chart"),
+            (Some("A big"), emphasis.clone(), "A big |A big chart"),
+            (Some(" A  big\nchart"), emphasis.clone(), "|A big chart"),
+            (None, vec![words("Sales"), note.clone()], "|Sales1"),
+        ] {
+            let mut source = Source::new(vec![missing_figure(alt, caption), para("End.")]);
+            let page = source.write(format).part("text/ch001.xhtml");
+            assert_eq!(figure_text(&page), text, "{format} {alt:?}: {page}");
+            assert!(!page.contains("aria-hidden"), "{format}: {page}");
+        }
+        let figure = missing_figure(None, vec![words("Area"), Inline::Space, math.clone()]);
+        let page = Source::new(vec![figure, para("End.")])
+            .write(format)
+            .part("text/ch001.xhtml");
+        assert_eq!(page.matches("Area").count(), 1, "{format}: {page}");
+    }
+}
+
+#[test]
+fn a_figure_of_raw_html_loses_no_text_of_a_missing_image() {
+    for (html, text) in [
+        (
+            "<figure><img src=gone.png alt=A><img src=gone.png alt=B><figcaption>C</figcaption></figure>",
+            "AB|C",
+        ),
+        (
+            "<figure><img src=gone.png alt=A><img src=gone.png alt=B><figcaption>B</figcaption></figure>",
+            "A|B",
+        ),
+        (
+            "<figure><figcaption aria-hidden=true>A</figcaption><img src=gone.png alt=A></figure>",
+            "|A",
+        ),
+        (
+            "<figure><figcaption>A</figcaption><img src=gone.png alt=B></figure>",
+            "|AB",
+        ),
+        (
+            "<figure><img src=pic.png alt=A><figcaption>A</figcaption></figure>",
+            "|A",
+        ),
+        (
+            "<figure><img src=gone.png alt=A>More<figcaption>B</figcaption></figure>",
+            "AMore|B",
+        ),
+        (
+            "<figure><figure><img src=gone.png alt=A><figcaption>A</figcaption></figure>\
+             <img src=gone.png alt=B><figcaption>B</figcaption></figure>",
+            "|A|B",
+        ),
+        ("<figure><img src=gone.png alt=A></figure>", "A"),
+        ("<figure><img src=gone.png alt=A>", "A"),
+        ("<figure><img src=gone.png alt=A><figcaption>A", "A|A"),
+        (
+            "<figure><figcaption>A</figcaption> B <img src=gone.png alt=\"A B\"></figure>",
+            "|A B A B",
+        ),
+        (
+            "<figure><img src=gone.png alt=Cat><figcaption>Cat</figcaption><p>Credit: Alice</p></figure>",
+            "|CatCredit: Alice",
+        ),
+        (
+            "<figure><img src=gone.png alt=First><figcaption>First</figcaption>\
+             <img src=gone.png alt=Second></figure>",
+            "|FirstSecond",
+        ),
+        (
+            "<figure><img src=gone.png alt=A><img src=gone.png alt=A><figcaption>A</figcaption></figure>",
+            "|A",
+        ),
+        (
+            "<figure><figcaption><div>A</div> B</figcaption> C <img src=gone.png alt=\"A B\"></figure>",
+            "|A B C",
+        ),
+        (
+            "<figure><div><figcaption>A</div> B <img src=gone.png alt=\"A B\"></figure>",
+            "A B A B",
+        ),
+        (
+            "<section><figure><figcaption>A</figcaption></section><p><img src=gone.png alt=A></p>",
+            "|AA",
+        ),
+        (
+            "<figure><img src=gone.png alt=\"Hello world\"><figcaption><p>Hello</p><p>world</p></figcaption></figure>",
+            "|Helloworld",
+        ),
+        (
+            "<figure><img src=gone.png alt=\"Hello world\"><figcaption>Hello<br>world</figcaption></figure>",
+            "|Helloworld",
+        ),
+        (
+            "<figure><img src=gone.png alt=\"Hello world\"><figcaption>Hel<b>lo</b> world</figcaption></figure>",
+            "|Hello world",
+        ),
+    ] {
+        let page = Source::new(vec![raw(html), para("End.")])
+            .write("epub3")
+            .part("text/ch001.xhtml");
+        assert_eq!(figure_text(&page), text, "{html}: {page}");
+        assert!(!page.contains("aria-hidden"), "{html}: {page}");
+    }
+}
+
+#[test]
+fn a_hidden_caption_with_other_text_does_not_replace_a_missing_image() {
+    let caption = "Formula <span class=math>x</span>";
+    let math = "Area <math><mi>x</mi></math>";
+    for (alt, caption, text) in [
+        ("B", "A", "B A"),
+        (
+            "Important description",
+            caption,
+            "Important description Formula x",
+        ),
+        (
+            "Formula of the area",
+            caption,
+            "Formula of the area Formula x",
+        ),
+        (
+            "Important description",
+            math,
+            "Important description Area x",
+        ),
+        ("Area x", math, "Area x"),
+    ] {
+        for (open, close) in [
+            ("<figcaption aria-hidden=true>", "</figcaption></figure>"),
+            ("<div class=figcaption aria-hidden=true>", "</div></figure>"),
+        ] {
+            let html = format!("<figure><img src=gone.png alt=\"{alt}\">{open}{caption}{close}");
+            for format in ["epub2", "epub3"] {
+                let page = Source::new(vec![heading("one", "One"), raw(&html), para("End.")])
+                    .write(format)
+                    .part("text/ch001.xhtml");
+                let words = words_before_the_end(&page);
+                assert_eq!(words, text, "{format} {html}: {page}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_caption_that_readers_do_not_show_does_not_replace_a_missing_image() {
+    for caption in [
+        "<figcaption hidden>A</figcaption>",
+        "<figcaption style=\"display: none\">A</figcaption>",
+        "<figcaption><span hidden>A</span></figcaption>",
+        "<figcaption><span aria-hidden=true>A</span></figcaption>",
+        "<div aria-hidden=true><figcaption>A</figcaption></div>",
+        "<figcaption><script>A</script></figcaption>",
+        "<figcaption><template>A</template></figcaption>",
+        "<figcaption><iframe>A</iframe></figcaption>",
+    ] {
+        let html = format!("<figure><img src=gone.png alt=A>{caption}</figure>");
+        let page = Source::new(vec![raw(&html), para("End.")])
+            .write("epub3")
+            .part("text/ch001.xhtml");
+        assert!(page.contains("<figure>A<"), "{html}: {page}");
+    }
+}
+
+#[test]
+fn the_caption_of_a_missing_image_keeps_its_attributes() {
+    let caption = "id=\"fig1\" class=\"figcaption cap\" lang=\"fr\"";
+    for (format, element, start, end) in [
+        (
+            "epub3",
+            "figcaption",
+            "<figcaption ",
+            "</figcaption></figure>",
+        ),
+        ("epub2", "figcaption", "<div ", "</div></div>"),
+        ("epub3", "div", "<div ", "</div></figure>"),
+        ("epub2", "div", "<div ", "</div></div>"),
+    ] {
+        let hidden = if format == "epub3" {
+            " aria-hidden=\"true\""
+        } else {
+            ""
+        };
+        for (alt, expected) in [
+            ("A", format!(">{start}{caption}>A{end}")),
+            ("B", format!(">B{start}{caption}{hidden}>A{end}")),
+        ] {
+            let html = format!(
+                "<figure><img src=gone.png alt={alt}>\
+                 <{element} {caption} aria-hidden=\"true\">A</{element}></figure>"
+            );
+            let page = Source::new(vec![raw(&html), para("End.")])
+                .write(format)
+                .part("text/ch001.xhtml");
+            assert!(page.contains(&expected), "{format} {html}: {page}");
+        }
+    }
+}
+
+#[test]
+fn a_figure_shows_the_formula_of_a_missing_image_once() {
+    let caption = || {
+        let formula = Inline::Math(MathType::InlineMath, "\\frac{\\alpha}{2}".into());
+        vec![Inline::Str("Area".into()), Inline::Space, formula]
+    };
+    for method in [
+        HtmlMathMethod::MathMl,
+        HtmlMathMethod::PlainMath,
+        HtmlMathMethod::MathSvg,
+        HtmlMathMethod::MathJax("".into()),
+        HtmlMathMethod::KaTex("".into()),
+        HtmlMathMethod::GladTex,
+    ] {
+        for format in ["epub2", "epub3"] {
+            let mut source = Source::new(vec![missing_figure(None, caption()), para("End.")]);
+            source.options.html_math_method = method.clone();
+            let page = source.write(format).part("text/ch001.xhtml");
+            assert_eq!(
+                page.matches("Area").count(),
+                1,
+                "{format} {method:?}: {page}"
+            );
+            assert!(!page.contains("aria-hidden"), "{format} {method:?}: {page}");
+        }
+    }
 }
 
 #[test]
