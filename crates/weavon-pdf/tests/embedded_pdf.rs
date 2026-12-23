@@ -1150,6 +1150,8 @@ mod fonts_math_and_svg;
 mod footnotes;
 #[path = "embedded_pdf/fragments.rs"]
 mod fragments;
+#[path = "embedded_pdf/graphics_rules.rs"]
+mod graphics_rules;
 #[path = "embedded_pdf/html.rs"]
 mod html;
 #[path = "embedded_pdf/image_budget.rs"]
