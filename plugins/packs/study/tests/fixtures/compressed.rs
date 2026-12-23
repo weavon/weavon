@@ -3,14 +3,21 @@
 use weavon_plugin_kit::testing::{RawFile, long_codes, raw_zip, short_matches};
 
 use super::damage::{
-    Case, LIMIT, MALFORMED, Numbers, new_package, old_collection, old_package, one_card, one_note,
+    Case, LIMIT, MALFORMED, Numbers, SUCCESS, new_package, old_collection, old_package, one_card,
+    one_note,
 };
 use super::{
     OLD, WEIGHTS_256, ZSTD_BLOCK, ZstdBlock, entry, huffman_frame, raw_blocks, zstd, zstd_frame,
 };
 
 pub(crate) fn cases() -> Vec<Case> {
-    [repeated_cases(), block_cases(), deflate_cases()].concat()
+    [
+        repeated_cases(),
+        frame_cases(),
+        block_cases(),
+        deflate_cases(),
+    ]
+    .concat()
 }
 
 fn repeated_cases() -> Vec<Case> {
@@ -38,6 +45,76 @@ fn repeated_cases() -> Vec<Case> {
         (
             "a Huffman table with a symbol after the last byte value",
             new_package(&[old, huffman_frame(WEIGHTS_256, &[0, 1])].concat()),
+            MALFORMED,
+        ),
+    ]
+}
+
+/// A collection, and then a frame that is not correct or that has a small
+/// window.
+fn frame_cases() -> Vec<Case> {
+    const LITERAL: [u8; 2] = [9, b'x'];
+    let old = zstd(&entry(OLD, "collection.anki2"));
+    let then = |frame: Vec<u8>| new_package(&[&old[..], &frame].concat());
+    let then_block = |block: Vec<u8>| {
+        let blocks = [ZstdBlock::Raw(b"x".to_vec()), ZstdBlock::Compressed(block)];
+        then(zstd_frame(None, &blocks))
+    };
+    // A match of 65,539 bytes after one literal.
+    let and_literals = |count: u32| {
+        let literals = 1 | 3 << 2 | (count + 1) << 4;
+        let head = [&literals.to_le_bytes()[..3], b"x"].concat();
+        then_block([&head[..], &[1, 0x54, 1, 0, 52, 0, 0, 1]].concat())
+    };
+    let most = ZSTD_BLOCK as u32 - 65_540;
+    let with_modes = |modes: u8| then_block([&LITERAL[..], &[1, modes, 1, 0, 0, 1]].concat());
+    // A match of three bytes at the distance 2,048, after 2,049 bytes.
+    let far_match = [&LITERAL[..], &[1, 0x54, 1, 11, 0, 3, 8]].concat();
+    let in_window = |window: u8, blocks: &[ZstdBlock]| {
+        let mut frame = zstd_frame(None, blocks);
+        frame[5] = window;
+        then(frame)
+    };
+    let kilobyte = ZstdBlock::Raw(vec![b'x'; 1 << 10]);
+    let far = [kilobyte.clone(), kilobyte, ZstdBlock::Compressed(far_match)];
+    let one_byte = |count: usize| [ZstdBlock::Repeated(b'x', count)];
+    vec![
+        ("the longest block", and_literals(most), SUCCESS),
+        (
+            "a block that is too long with its last literals",
+            and_literals(most + 1),
+            MALFORMED,
+        ),
+        ("a block with correct modes", with_modes(0x54), SUCCESS),
+        ("a block with a reserved mode", with_modes(0x55), MALFORMED),
+        (
+            "a block with two reserved modes",
+            with_modes(0x57),
+            MALFORMED,
+        ),
+        (
+            "a match at the start of the window",
+            in_window(0x08, &far),
+            SUCCESS,
+        ),
+        (
+            "a match before the smallest window",
+            in_window(0, &far),
+            MALFORMED,
+        ),
+        (
+            "a match before a window with a fraction",
+            in_window(0x07, &far),
+            MALFORMED,
+        ),
+        (
+            "a block as long as its window",
+            in_window(0, &one_byte(1 << 10)),
+            SUCCESS,
+        ),
+        (
+            "a block that is longer than its window",
+            in_window(0, &one_byte((1 << 10) + 1)),
             MALFORMED,
         ),
     ]
