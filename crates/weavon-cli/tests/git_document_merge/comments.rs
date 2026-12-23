@@ -567,17 +567,72 @@ fn an_equal_new_comment_does_not_take_the_place_of_a_deleted_one() {
 
 #[test]
 fn a_comment_keeps_its_change_when_the_text_around_it_changes() {
-    let repository = Repository::new("comment-edit-around");
     let base = CLAUSE.replace(
         "the price",
         &commented("the price", 0, "Bea", "Check this."),
     );
-    repository.commit(&base);
     let ours = base.replace("Check this.", "Check this now.");
-    let theirs = base.replace("The ", "Each ").replace("delivery", "order");
+    let around = base.replace("The ", "Each ").replace("delivery", "order");
+    let words = base.replace("the price", "a new fee");
+    let paragraph = commented("Nothing is due", 0, "Bea", "Check this.") + ".";
+    let cases = [
+        (
+            "around",
+            around,
+            "Each buyer pays {==the price==}{>>Check this now.<<} within 30 days of the order.",
+        ),
+        (
+            "words",
+            words,
+            "The buyer pays {==a new fee==}{>>Check this now.<<} within 30 days of the delivery.",
+        ),
+        (
+            "paragraph",
+            paragraph,
+            "{==Nothing is due==}{>>Check this now.<<}.",
+        ),
+    ];
+    for (name, theirs, expected) in cases {
+        let repository = Repository::new(&format!("comment-edit-{name}"));
+        repository.commit(&base);
+        let (_, stderr) = repository.merge(&ours, &theirs);
+        let text = repository.text_with_whole_comments();
+        assert_eq!(text.trim_end(), expected, "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn a_comment_between_two_text_changes_makes_no_conflict() {
+    let repository = Repository::new("comment-between-changes");
+    let text = "red two sun one delta fish blue green black white";
+    let note = |words, id| commented(words, id, "Alice", "NOTE");
+    repository.commit(&text.replace("one delta", &note("one delta", 0)));
+    let ours = text.replace("two sun", &format!("TWO {}", note("sun", 0)));
+    let theirs = text
+        .replace("one delta", &note(&format!("{} delta", note("one", 1)), 0))
+        .replace("fish", "FISH");
     let (_, stderr) = repository.merge(&ours, &theirs);
+    assert!(!stderr.contains("conflict"), "{stderr}");
     let text = repository.text_with_whole_comments();
     let expected =
-        "Each buyer pays {==the price==}{>>Check this now.<<} within 30 days of the order.";
+        "red TWO {==sun==}{>>NOTE<<} {==one==}{>>NOTE<<} delta FISH blue green black white";
     assert_eq!(text.trim_end(), expected, "{stderr}");
+}
+
+#[test]
+fn a_comment_on_two_paragraphs_keeps_the_changes_of_both_branches() {
+    let repository = Repository::new("comment-two-paragraphs");
+    let comment = commented("|", 0, "Bea", "Check this.");
+    let (start, end) = comment.split_once('|').unwrap();
+    let last = "The seller sends the goods by sea";
+    let base = format!("{start}{CLAUSE}\n\n{last}{end} in May.");
+    repository.commit(&base);
+    let ours = base.replace("Check this.", "Check this now.");
+    let theirs = base.replace("by sea", "by air");
+    let (_, stderr) = repository.merge(&ours, &theirs);
+    assert!(!stderr.contains("conflict"), "{stderr}");
+    let text = repository.text_with_whole_comments();
+    assert_eq!(text.matches("Check this").count(), 1, "{text}");
+    assert!(text.contains("Check this now."), "{text}");
+    assert!(text.contains("by air"), "{text}");
 }
