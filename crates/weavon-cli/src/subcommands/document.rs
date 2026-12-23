@@ -183,11 +183,10 @@ fn follow_beneath(folder: &Path, below: PathBuf, path: &Path, links: &mut u8) ->
             Component::Prefix(_) | Component::RootDir => None,
             Component::Normal(name) => {
                 below.push(name);
-                let target = folder.join(&below).read_link();
-                let Some(target) = target.ok().filter(|_| *links > 0) else {
+                let Ok(target) = folder.join(&below).read_link() else {
                     return Some(below);
                 };
-                *links -= 1;
+                *links = links.checked_sub(1)?;
                 below.pop();
                 follow_beneath(folder, below, &target, links)
             }

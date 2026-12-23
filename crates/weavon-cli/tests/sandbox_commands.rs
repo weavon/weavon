@@ -317,6 +317,27 @@ fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
 
 #[cfg(unix)]
 #[test]
+fn a_name_with_more_than_40_links_is_outside_the_current_folder() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("many-links");
+    for (chain, target) in [("inside", "note.md"), ("outside", "../secret.md")] {
+        symlink(target, work.0.join(format!("project/{chain}1"))).unwrap();
+        for link in 2..=41 {
+            let next = format!("{chain}{}", link - 1);
+            symlink(next, work.0.join(format!("project/{chain}{link}"))).unwrap();
+        }
+    }
+    let lint = |name| work.run(&["check", name, "--checks", "lint", "--sandbox"]);
+    assert_eq!(lint("inside40").0, 0);
+    for name in ["inside41", "outside40", "outside41"] {
+        let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
+        assert_eq!(lint(name), (1, refusal));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_file_name_with_a_slash_at_its_end_is_an_error() {
     let work = Work::new("slash");
     std::os::unix::fs::symlink("note.md", work.0.join("project/link.md")).unwrap();
