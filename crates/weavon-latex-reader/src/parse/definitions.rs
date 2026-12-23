@@ -72,7 +72,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     origin,
                     &weavon_ast::join_text!(
                         "unexpected ",
-                        self.diagnostic_spelling(tok, self.scan().nth(1))
+                        self.diagnostic_spelling(tok, self.ahead().nth(1))
                     ),
                 )),
                 Some(_) => Err(self.unexpected_word()),
@@ -117,10 +117,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 body: vec![target].into(),
                 delimiters: None,
                 from_package: self.package_end.is_some(),
+                facts: BodyFacts::default(),
             }
         });
         if !is_ignored_macro_def(&name) {
-            self.macros.define(name, definition, level, global);
+            self.define_macro(name, definition, level, global);
         }
         Ok(())
     }
@@ -206,7 +207,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         });
         if !name.is_empty() && !is_ignored_macro_def(&name) {
             let from_package = self.package_end.is_some();
-            self.macros.define(
+            self.define_macro(
                 name,
                 Macro {
                     parameters,
@@ -215,6 +216,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     body: body.into(),
                     delimiters,
                     from_package,
+                    facts: BodyFacts::default(),
                 },
                 level,
                 global,
@@ -285,7 +287,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         if !is_ignored_macro_def(&name) {
             let from_package = self.package_end.is_some();
-            self.macros.define(
+            self.define_macro(
                 name,
                 Macro {
                     parameters,
@@ -294,6 +296,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     body: body.into(),
                     delimiters: None,
                     from_package,
+                    facts: BodyFacts::default(),
                 },
                 level,
                 global,
@@ -358,20 +361,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn parameter_specification(&mut self) -> (usize, Option<Vec<Tok>>) {
         self.skip_spaces();
         let count = self
-            .closed_bracket_tokens()
+            .source_bracket_tokens()
             .and_then(|tokens| parameter_count(self.tokens_text(&tokens).trim()))
             .unwrap_or(0);
         self.skip_spaces();
-        let default = self.closed_bracket_tokens();
+        let default = self.source_bracket_tokens();
         (count, default)
-    }
-
-    /// The tokens of a `[...]` option. Pandoc reads a `[` that no `]` ends
-    /// as one token, not as an option.
-    fn closed_bracket_tokens(&mut self) -> Option<Vec<Tok>> {
-        let (gap, _) = self.bracket_gap()?;
-        self.option_end_ahead(gap)?;
-        self.bracket_tokens()
     }
 
     pub(super) fn store_file_contents(&mut self) {

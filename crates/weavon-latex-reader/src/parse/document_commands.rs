@@ -72,6 +72,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.skip_word_spaces();
             self.star();
+            self.skip_options()?;
             let title = self.argument_inlines_untrimmed()?;
             self.heading(6, None, title, blocks)?;
             if let Some(Block::Header(b)) = blocks.last_mut() {
@@ -128,7 +129,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // Only take the block path when the body is a `{...}` group or missing;
         // an unbraced body like `\hypertarget{a} b` stays an inline Span.
         let has_block_body = {
-            let mut look = self.scan().skip(1).peekable();
+            let mut look = self.ahead_from(1);
             if look
                 .peek()
                 .is_some_and(|tok| tok.kind() == Kind::Other('*'))
@@ -237,7 +238,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.skip_blank();
         let takes_label = self
-            .scan()
+            .ahead()
             .next()
             .is_some_and(|tok| self.is_word(tok, "label"))
             && !self.starred_label_at(1);
@@ -365,7 +366,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Err(err);
         }
         if matches!(
-            self.scan()
+            self.ahead()
                 .find(|tok| tok.tag() != KindTag::Space)
                 .map(|tok| tok.kind()),
             None | Some(Kind::Newline | Kind::Par)
@@ -441,6 +442,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn main_language_command(&mut self) -> R<bool> {
         self.bump();
+        self.star();
         self.caption_language()?;
         Ok(true)
     }
@@ -867,7 +869,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .is_some_and(|tok| tok.tag() == KindTag::Newline)
         {
             let merge = {
-                let mut look = self.scan().peekable();
+                let mut look = self.ahead();
                 let mut spaces = 0usize;
                 while look.peek().is_some_and(|tok| tok.tag() == KindTag::Space) {
                     look.next();

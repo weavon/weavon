@@ -65,17 +65,27 @@ fn selector_contexts(lang: Lang) -> Lang {
                 Push("At Declarations"),
             )
             .rule(M::Re(r"@keyframes\b"), Import, Push("Keyframes Name"))
-            .rule(M::Re(r"@[\w-]+"), Import, Push("At Rule"))
+            .rule(M::Re(r"@[\w-]*"), Import, Push("At Rule"))
         })
         .context("Selector Rules", Normal, |c| {
             c.rule(M::Re(r"\.[\w-]+"), Function, Stay)
                 .rule(M::Re(r"#[\w-]+"), Preprocessor, Stay)
                 .rule(M::Re(r":nth-[\w-]*\("), Information, Push("Nth"))
+                .rule(
+                    M::Re(r"::?[\w-]+\("),
+                    Information,
+                    Push("Selector Parentheses"),
+                )
                 .rule(M::Str(":lang("), Information, Push("Lang"))
                 .rule(M::Re(r"::?[\w-]*"), Information, Stay)
-                .rule(M::AnyOf("()"), Information, Stay)
+                .rule(M::Char('('), Information, Push("Selector Parentheses"))
                 .rule(M::Char('['), Extension, Push("SelectorAttr"))
-                .rule(M::AnyOf(">+~,*&"), Operator, Stay)
+                .rule(M::AnyOf(">+~,*&|"), Operator, Stay)
+        })
+        .context("Selector Parentheses", Normal, |c| {
+            c.rule(M::Char(')'), Information, Pop(1))
+                .rule_with(M::AnyOf("{}"), Normal, Pop(1), super::opts().lookahead())
+                .include("Selector Rules")
         })
         // The argument of `:nth-child()` and the like: `An+B` and
         // `of` with a selector.
@@ -119,20 +129,27 @@ fn selector_contexts(lang: Lang) -> Lang {
 fn value_contexts(lang: Lang) -> Lang {
     lang.context("Rule", Normal, |c| {
         comments(c)
-            .rule(M::Re(r"--[\w-]+"), Variable, Stay)
-            .rule(M::Re(r"-(?:webkit|moz|ms|o)-[\w-]*"), Keyword, Stay)
-            .rule(M::KwI("properties"), Keyword, Stay)
-            .rule(M::Re(r"[\w-]+"), Normal, Stay)
-            .rule(M::Char(':'), Char, Push("Value"))
-            .rule(M::Char(';'), Operator, Stay)
+            .rule(M::Re(r"--[\w-]+"), Variable, Push("Colon"))
+            .rule(
+                M::Re(r"-(?:webkit|moz|ms|o)-[\w-]*"),
+                Keyword,
+                Push("Colon"),
+            )
+            .rule(M::KwI("properties"), Keyword, Push("Colon"))
+            .rule(M::Re(r"[\w-]+"), Normal, Push("Colon"))
             .rule(M::Char('}'), Normal, Pop(1))
-            .rule(M::Re(r"@[\w-]+"), Import, Stay)
+            .include("At Rules")
             .rule_with(
-                M::Re(r"[&>+~*,.#\[]"),
+                M::Re(r"[&>+~*,.#\[:]"),
                 Normal,
                 Push("Nested Selector"),
                 super::opts().lookahead(),
             )
+    })
+    .context("Colon", Normal, |c| {
+        comments(c.rule(M::Spaces, Normal, Stay))
+            .rule(M::Char(':'), Char, PopPush(1, "Value"))
+            .fallthrough(Pop(1))
     })
     // A value ends at `;` or before the `}` of the block.
     .context("Value", Normal, |c| {
@@ -158,7 +175,11 @@ fn value_contexts(lang: Lang) -> Lang {
         .rule(M::KwI("colors"), Constant, Stay)
         .rule(M::KwI("value keywords"), BuiltIn, Stay)
         .rule(M::KwI("values"), DecVal, Stay)
-        .rule(M::Re(r"[\w-]+\s*"), DecVal, Stay)
+        .rule(
+            M::Re(r"[-+]?[0-9]+\.[\w.-]+|[uU]\+[0-9A-Fa-f-]+|[\w-]+\s*"),
+            DecVal,
+            Stay,
+        )
         .rule(M::Char(','), Operator, Stay)
     })
     .context("Function Name", Normal, |c| {
@@ -175,6 +196,7 @@ fn value_contexts(lang: Lang) -> Lang {
     })
     .context("Arguments", Normal, |c| {
         c.rule(M::Char(')'), Function, Pop(1))
+            .rule(M::AnyOf(";{"), Error, Pop(2))
             .include("Value Rules")
     })
     // Only `calc()` has operators.
@@ -197,10 +219,17 @@ fn value_contexts(lang: Lang) -> Lang {
     })
     .context("Var", Normal, |c| {
         c.rule(M::Char(')'), Function, Pop(1))
-            .rule(M::Re(r"--[\w-]+"), Variable, Stay)
+            .rule(M::Re(r"--[\w-]*"), Variable, Stay)
+            .rule(M::AnyOf(";{"), Error, Pop(2))
             .include("Value Rules")
     })
-    .context("Env", Normal, |c| c.rule(M::Char(')'), Function, Pop(1)))
+    .context("Env", Normal, |c| {
+        c.rule(M::Char(')'), Function, Pop(1)).rule(
+            M::Re(r"[\w-]+"),
+            Normal,
+            PopPush(1, "Arguments"),
+        )
+    })
     .context("Double Quoted", String, |c| {
         escapes(c)
             .rule(M::Char('"'), String, Pop(1))
@@ -239,6 +268,8 @@ fn at_rule_contexts(lang: Lang) -> Lang {
                 .rule(M::KwI("media features"), Keyword, Push("Feature Colon"))
                 .rule(M::KwI("properties"), Keyword, Push("Feature Colon"))
                 .rule(M::KwI("media operators"), Keyword, Stay)
+                .rule(M::AnyOf("<>="), Operator, Stay)
+                .rule(M::Char(':'), Char, Push("Feature Value"))
                 .include("Value Rules")
         })
         .context("Feature Colon", Normal, |c| {
@@ -248,6 +279,8 @@ fn at_rule_contexts(lang: Lang) -> Lang {
         })
         .context("Feature Value", Normal, |c| {
             c.rule(M::Char(')'), Function, Pop(2))
+                .rule(M::AnyOf(";{"), Error, Pop(3))
+                .rule(M::Re(r"hover\b"), Keyword, Stay)
                 .include("Value Rules")
         })
         .context("Block", Normal, |c| {
@@ -280,6 +313,7 @@ fn at_rule_contexts(lang: Lang) -> Lang {
                 .rule(M::Char('"'), String, Push("Double Quoted"))
                 .rule(M::Char('\''), String, Push("Single Quoted"))
                 .rule(M::Str("url("), Function, Push("Url"))
+                .rule(M::Char('('), Function, Push("Media Feature"))
                 .include("Selector")
         })
 }
@@ -312,9 +346,9 @@ impl Lang {
 }
 
 const NUMBER: &str = concat!(
-    r"[-+]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?",
+    r"[-+]?\.?[0-9]+(?:\.[0-9]+){0,2}(?:[eE][-+]?[0-9]+)?",
     r"(?=(?:%|cap|ch|cm|cqb|cqh|cqi|cqmax|cqmin|cqw|deg|dpcm|dpi|dppx|em|ex|fr|grad|Hz|ic|in",
-    r"|kHz|lh|mm|ms|pc|pt|px|Q|rad|rem|rlh|s|turn|vb|vh|vi|vmax|vmin|vw|x)?(?![\w-]))"
+    r"|kHz|lh|mm|ms|pc|pt|px|Q|rad|rem|rlh|s|turn|vb|vh|vi|vmax|vmin|vw|x)?(?![\w-]|\.[0-9]))"
 );
 
 /// The units that the oracle highlights after a number.
@@ -331,12 +365,15 @@ const QUOTED_VALUE: &str = r#"(?:"[^"]*"|'[^']*')\s*"#;
 const FUNCTIONS: &[&str] = &[
     "abs",
     "acos",
+    "annotation",
     "asin",
     "atan",
+    "atan2",
     "attr",
     "blur",
     "brightness",
     "calc",
+    "character-variant",
     "circle",
     "clamp",
     "color",
@@ -370,6 +407,7 @@ const FUNCTIONS: &[&str] = &[
     "local",
     "log",
     "matrix",
+    "matrix3d",
     "max",
     "min",
     "minmax",
@@ -377,6 +415,7 @@ const FUNCTIONS: &[&str] = &[
     "oklab",
     "oklch",
     "opacity",
+    "ornaments",
     "paint",
     "path",
     "perspective",
@@ -391,17 +430,35 @@ const FUNCTIONS: &[&str] = &[
     "rgb",
     "rgba",
     "rotate",
+    "rotate3d",
+    "rotateX",
+    "rotateY",
+    "rotateZ",
     "round",
     "saturate",
     "scale",
+    "scale3d",
+    "scaleX",
+    "scaleY",
+    "scaleZ",
     "sepia",
     "sign",
     "sin",
     "skew",
+    "skewX",
+    "skewY",
     "sqrt",
+    "styleset",
+    "stylistic",
+    "swash",
     "symbols",
     "tan",
+    "tech",
     "translate",
+    "translate3d",
+    "translateX",
+    "translateY",
+    "translateZ",
     "url",
     "var",
 ];

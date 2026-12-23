@@ -63,7 +63,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !label.is_empty() {
             self.section_numbers.push((label.clone(), number.clone()));
         }
-        let mut title = self.inlines_of(definition.title.to_vec())?;
+        let title = definition.title.to_vec();
+        let mut title = self.unrecorded(|parser| parser.inlines_of(title))?;
         title.extend([Inline::Space, Inline::Str(number)]);
         let mut heading = vec![match definition.style {
             Style::Remark => Inline::Emph(title),

@@ -25,7 +25,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// stays in the text.
     pub(super) fn skip_glue(&mut self) -> R<()> {
         let mut words = Vec::new();
-        for tok in self.scan().take(MAX_GLUE_TOKENS) {
+        for tok in self.ahead().take(MAX_GLUE_TOKENS) {
             let text = self.tok_text(tok);
             if tok.tag() == KindTag::TextRun {
                 for (index, word) in text.split(' ').enumerate() {

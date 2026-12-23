@@ -345,7 +345,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 _ => {}
             }
             if let Some(value) = self.condition_value(name_str, macros) {
-                if !self.conditional(name_str, value, depth)? {
+                let read =
+                    self.unrecorded(|parser| Cold(parser).conditional(name_str, value, depth))?;
+                if !read {
                     return Ok(());
                 }
                 expanded_any = true;
@@ -428,7 +430,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let required = definition
                 .parameters
                 .saturating_sub(usize::from(definition.default.is_some()));
-            if !self.arguments_ahead(required) {
+            if !self.arguments_ahead(required)
+                || definition.default.is_some() && self.as_ref().open_option_after_word()
+            {
                 return Ok(());
             }
             let recorded = self.recorders.mark();
@@ -531,7 +535,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.pending.clear();
             self.pending_origins.clear();
             self.position = self.tokens.len();
-            self.profile_valid = 0;
+            self.truncate_pending_tables(0);
         }
         let has_tokens = !replacement.is_empty();
         self.push_called(name, depth, replacement, call.map(|(_, origin, _)| origin))?;
@@ -597,7 +601,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Err(self.budget_spent(name));
         }
         self.expanded += cost;
-        let next_depth = (depth + 1) as u16;
+        let next_depth = (depth + 1) as u8;
         let input = self.input;
         let pool = &self.pool;
         for tok in &mut out {

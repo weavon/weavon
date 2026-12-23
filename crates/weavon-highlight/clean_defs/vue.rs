@@ -18,7 +18,25 @@ pub(crate) fn syntax() -> Syntax {
         .context("Normal", Normal, |c| {
             c.rule(M::Re(r"<(?=script\b)"), DataType, Push("Script Tag"))
                 .rule(M::Re(r"<(?=style\b)"), DataType, Push("Style Tag"))
+                .rule(
+                    M::Re(r"<(?=(?!(?i:textarea|title)\b)[A-Za-z_:])"),
+                    DataType,
+                    Push("Tag"),
+                )
                 .include("FindHTML##HTML")
+        })
+        .context("Tag", Keyword, |c| {
+            c.rule(
+                M::Re(r"[A-Za-z_:][\w.:-]*"),
+                Keyword,
+                PopPush(1, "Attributes"),
+            )
+        })
+        // `@`, which is an error in HTML, starts the name of an event.
+        .context("Attributes", Other, |c| {
+            c.rule(M::Re("/?>"), DataType, Pop(1))
+                .rule(M::Char('='), Operator, Push("Attribute Value##HTML"))
+                .rule(M::Re(r#"["<&;]|/(?!>)"#), Error, Stay)
         })
         .context("Script Tag", Keyword, |c| {
             c.rule(M::Str("script"), Keyword, PopPush(1, "Script Attributes"))

@@ -130,7 +130,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn has_tex_length_ahead(&self, skip: usize, allow_options: bool) -> bool {
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         if allow_options {
             let mut look = tokens.clone();
             let mut gap = 0usize;
@@ -154,7 +154,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     .next_if(|tok| tok.kind() == Kind::Other('['))
                     .is_some()
                 {
-                    let Some(end) = option_end(tokens.clone()) else {
+                    let Some(end) = self.option_end_of(&tokens) else {
                         return false;
                     };
                     tokens.nth(end);
@@ -366,7 +366,19 @@ fn append_measurement_unit(
 ) {
     if !tokens.iter().any(|token| token.tag() == KindTag::Word) {
         let mut tokens = tokens.iter().peekable();
+        // Each sign, and the text after a sign or a power, is one unit.
+        let mut ends_unit = false;
         while let Some(token) = tokens.next() {
+            let sign = matches!(token.kind(), Kind::Other(c) if !matches!(c, '.' | '/') && !c.is_ascii_digit());
+            let text = matches!(token.kind(), Kind::Letters | Kind::Other(_));
+            if (sign || ends_unit && text && token.kind() != Kind::Other('/'))
+                && token.kind() != Kind::Other('.')
+                && !out.0.is_empty()
+                && !matches!(out.0.last(), Some(Inline::Str(s)) if s.ends_with(NBSP))
+            {
+                out.push_str(NBSP);
+            }
+            ends_unit = sign || matches!(token.kind(), Kind::Sup | Kind::Sub);
             match token.kind() {
                 Kind::Other('.') | Kind::Space | Kind::Newline | Kind::Par | Kind::Tilde => {
                     if !matches!(out.0.last(), Some(Inline::Str(s)) if s.ends_with(NBSP)) {

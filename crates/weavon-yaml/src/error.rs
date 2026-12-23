@@ -22,9 +22,9 @@ pub struct Located {
 pub struct YamlError {
     /// The error.
     pub error: Box<Located>,
-    /// A second position that the error refers to, for example the first key
-    /// of a duplicate key.
-    pub note: Option<Box<Located>>,
+    /// The positions and the errors that Pandoc shows after the error, for
+    /// example the first key of a duplicate key.
+    pub more: Vec<Located>,
 }
 
 /// The place where the YAML text comes from. It decides the first line of the
@@ -57,7 +57,7 @@ impl YamlError {
     pub(crate) fn new(error: Located) -> Self {
         YamlError {
             error: Box::new(error),
-            note: None,
+            more: Vec::new(),
         }
     }
 
@@ -105,9 +105,9 @@ impl YamlError {
     fn display(&self, name: &str, offset: usize) -> String {
         let mut out = String::new();
         render(&mut out, &self.error, name, offset);
-        if let Some(note) = &self.note {
+        for located in &self.more {
             out.push('\n');
-            render(&mut out, note, name, offset);
+            render(&mut out, located, name, offset);
         }
         out
     }
@@ -175,6 +175,22 @@ impl fmt::Display for YamlError {
 
 impl std::error::Error for YamlError {}
 
+/// Returns `true` for a character that Pandoc shows in an error text. It shows
+/// the code of each other character.
+pub(crate) fn is_printable(c: char) -> bool {
+    if c.is_whitespace() {
+        return !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+    }
+    if c.is_ascii() {
+        return !c.is_ascii_control();
+    }
+    // After a letter, the standard library escapes a combining mark only when
+    // it is not printable.
+    let mut text = [b'a'; 5];
+    let end = 1 + c.encode_utf8(&mut text[1..]).len();
+    std::str::from_utf8(&text[..end]).is_ok_and(|text| text.escape_debug().count() == 2)
+}
+
 /// Finds the line and the column of a byte position. Positions mostly come
 /// in increasing order, so the index keeps the last answer and counts on from
 /// it on the same line.
@@ -233,6 +249,10 @@ impl<'a> LineIndex<'a> {
         start + offset
     }
 
+    pub(crate) fn after(&self, mark: Mark) -> &'a str {
+        self.text.get(self.position(mark)..).unwrap_or("")
+    }
+
     /// Returns the text of the line of a position.
     pub(crate) fn source(&self, pos: usize) -> String {
         let pos = pos.min(self.text.len());
@@ -256,5 +276,18 @@ impl<'a> LineIndex<'a> {
 
     pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> YamlError {
         YamlError::new(self.located(pos, message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_printable_character_after_a_letter_has_no_escape() {
+        for c in (0..=0x10_ffff).filter_map(char::from_u32) {
+            let shown = matches!(c, ' ' | '"' | '\'' | '\\')
+                || c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
+                || format!("a{c}").escape_debug().count() == 2;
+            assert_eq!(super::is_printable(c), shown, "{c:?}");
+        }
     }
 }

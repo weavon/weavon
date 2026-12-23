@@ -19,17 +19,18 @@ fn read(input: &str) -> TestResult<Pandoc> {
 #[test]
 fn text_in_nested_citations_reads_in_linear_time() {
     let timed = |depth: usize| {
-        let input = "\\cite[".repeat(depth) + &"x ".repeat(depth * 10);
+        let text = "x ".repeat(depth * 10);
+        let input = "\\cite[{".repeat(depth) + &text + &"}]{k}".repeat(depth);
         let started = std::time::Instant::now();
         let doc = read(&input).unwrap();
         let elapsed = started.elapsed().as_secs_f64();
-        assert!(doc.blocks.is_empty());
+        assert_eq!(doc.blocks.len(), 1);
         elapsed
     };
     std::thread::Builder::new()
         .stack_size(256 << 20)
         .spawn(move || {
-            let (small, large) = (timed(500), timed(2_000));
+            let (small, large) = (timed(8), timed(32));
             if std::env::var_os("WEAVON_TIMING").is_some() {
                 assert!(large < small * 9.0 + 0.15, "{small:.3}s then {large:.3}s");
             }

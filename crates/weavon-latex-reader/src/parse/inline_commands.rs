@@ -2,13 +2,16 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
+mod accents;
 mod classify;
 mod glue;
 mod language;
 
 use classify::is_size_or_fill;
 pub(crate) use classify::{is_block_only, is_unknown_command};
-pub(super) use classify::{is_latex_block_only, is_latex_unknown_command, is_meta_command};
+pub(super) use classify::{
+    is_latex_block_only, is_latex_unknown_command, is_meta_command, is_unknown_to_pandoc,
+};
 use language::language_command;
 pub(super) use language::{babel_language, dir_attr, language_attr};
 
@@ -36,6 +39,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.bump();
                 self.skip_word_spaces();
             }
+        }
+        if !self.native_features && is_unknown_to_pandoc(name) {
+            return self.unknown_inline(source, out);
         }
         weavon_ast::match_name! { name,
             "emph" | "textit" | "textsl" => self.wrapped_command(Inline::Emph, true, out),
@@ -167,9 +173,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 }
                 if let Some(language) = language_command(name, self.native_features) {
-                    if self.native_features {
-                        self.skip_options()?;
-                    }
+                    self.skip_options()?;
                     let text = self.argument_inlines_untrimmed()?;
                     out.push(Inline::span(language_attr(language), text));
                     return Ok(());
@@ -303,16 +307,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.skip_word_spaces();
                 out.push(Inline::LineBreak);
             }
+            "NeedsTeXFormat" if !self.raw_tex() => self.unknown_inline(source, out)?,
             "NeedsTeXFormat" => {
                 let argument = self.argument_source_text();
-                if self.raw_tex() {
-                    let mut raw = Text::with_capacity(source.len() + argument.len() + 2);
-                    raw.push_str(source);
-                    raw.push('{');
-                    raw.push_str(&argument);
-                    raw.push('}');
-                    out.push(Inline::raw_inline(Format::new("latex"), raw));
-                }
+                let mut raw = Text::with_capacity(source.len() + argument.len() + 2);
+                raw.push_str(source);
+                raw.push('{');
+                raw.push_str(&argument);
+                raw.push('}');
+                out.push(Inline::raw_inline(Format::new("latex"), raw));
             }
             _ => return Err(self.stuck("has no text command handler")),
         }
@@ -392,7 +395,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "NoCaseChange" => {
                 let content = self.argument_inlines_untrimmed()?;
                 if self.case_depth == 0 {
-                    out.append(Inlines(content));
+                    out.push(Inline::span(
+                        Attr::new("", vec!["nocasechange".into_text()], vec![]),
+                        content,
+                    ));
                 } else {
                     out.push(Inline::span(
                         Attr::new(
@@ -435,10 +441,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "footnotetext" => self.footnotetext_command()?,
             "pandocfootnotemark" => self.pandoc_footnotemark_command(out)?,
             "pandocfootnotetext" => self.pandoc_footnotetext_command()?,
-            "c" | "v" | "u" | "H" | "r" | "k" | "d" | "b" | "t" => {
-                let accent = name.chars().next().unwrap_or('b');
-                self.accent(accent, out)?;
-            }
+            "c" | "v" | "u" | "H" | "r" | "k" | "d" | "b" | "t" => self.letter_accent(name, out)?,
             "verb" if depth > 0 && self.expanded_verb(out)? => {}
             "verb" => self.verb_command()?,
             "lstinline" | "mintinline" => self.inline_listing_command(name)?,
@@ -475,9 +478,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn footnotemark_command(&mut self, out: &mut Inlines) -> R<()> {
-        let key = self
-            .bracket_tokens()
-            .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
+        let option = self.bracket_tokens();
+        if option.is_none() && self.bracket_gap().is_some() {
+            self.ends_inside("unexpected end of input")?;
+        }
+        let key = option.map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         if self.field.is_some() {
             out.push(Inline::Str(Text::default()));
         } else {

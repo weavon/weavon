@@ -214,7 +214,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         ..Cell::default()
                     });
                 } else {
-                    cells.push(self.cell(tokens)?);
+                    cells.push(self.unrecorded(|parser| Cold(parser).cell(tokens))?);
                 }
             }
             if is_longtable && is_caption_row && cells.at(0).content.is_empty() {
@@ -350,8 +350,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         closed.contains(&self.raw_position())
     }
 
-    /// One cell. A parse error inside ends the cell: the cell keeps the
-    /// blocks before the error, as in Pandoc.
+    /// A parse error inside a cell ends the cell, and the cell keeps the
+    /// blocks before the error, as in Pandoc. An error of `$` math fails the
+    /// table instead.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {
         self.scope(|parser| {
             parser.with_tokens(tokens, |parser| {
@@ -410,7 +411,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         match self.blocks_into(&mut cell.content, End::Input) {
-            Ok(()) | Err(Stop::Unexpected(_)) => Ok(cell),
+            Ok(()) => Ok(cell),
+            Err(Stop::Unexpected(_)) if !self.math_failed => Ok(cell),
             Err(other) => Err(other),
         }
     }

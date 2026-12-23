@@ -4,7 +4,7 @@ use crate::regex;
 use crate::syntax::{CharSet, KeywordList, Matcher, Re, Rule, fold_case};
 
 use super::frames::{CaptureSet, Captures, Dynamic};
-use super::{Attempt, Span, Tokenizer};
+use super::{Attempt, HighlightError, Span, Tokenizer};
 
 impl<'s, 'l> Tokenizer<'s, 'l> {
     pub(super) fn match_text(
@@ -61,7 +61,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             }
             Matcher::Keyword(attr, list) => match list {
                 KeywordList::Unresolved(name) => {
-                    return Err(format!("Keyword with unresolved list {name:?}"));
+                    return Err(format!("Keyword with unresolved list {name:?}").into());
                 }
                 KeywordList::Resolved(words) => self.keyword(&attr.delims, |w| words.contains(w)),
             },
@@ -178,39 +178,41 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Some(c) => c,
             None => match re.compiled_with(self.hooks.compile) {
                 Ok(x) => x,
-                Err(e) => return Err(format!("Error compiling regex {}: {e}", re.source)),
+                Err(e) => return Err(format!("Error compiling regex {}: {e}", re.source).into()),
             },
         };
         if self.regex_budget == 0 {
             return Ok(None);
         }
         let budget = self.regex_budget;
-        // A pattern that lives for this call only gets its own memory: the
-        // memory of the line holds addresses of compiled patterns.
-        let plain = |dead_ends| regex::Search {
-            max_steps: budget,
-            ordered: false,
-            probe: false,
-            dead_ends,
-            base: 0,
-        };
         let (found, steps) = if dynamic {
             let Some(sub) = self.dynamic_pattern(re, &compiled.expression)? else {
                 return Ok(None);
             };
-            let (m, steps) = (self.hooks.match_budgeted)(
-                &sub.groups,
-                &sub.re,
-                rest,
-                plain(&mut regex::DeadEnds::default()),
-            );
+            // A pattern that lives for this call only gets its own memory,
+            // because the memory of the line holds addresses of patterns.
+            let mut memory = regex::LineMemory {
+                deadline: self.memory.deadline,
+                set_steps: self.memory.set_steps,
+                ..regex::LineMemory::default()
+            };
+            let search = regex::Search {
+                max_steps: budget,
+                ordered: false,
+                probe: false,
+                program: None,
+                memory: &mut memory,
+                base: 0,
+            };
+            let (m, steps) = (self.hooks.match_budgeted)(&sub.groups, &sub.re, rest, search);
+            self.memory.set_steps = memory.set_steps;
             (regex::FastMatch::from_option(m), steps)
         } else {
             let result = if precompiled.is_some() {
                 compiled.search_after_prefix_fast(
                     rest,
                     budget,
-                    &mut self.dead_ends,
+                    &mut self.memory,
                     self.cursor.byte_pos,
                     self.hooks.match_budgeted,
                 )
@@ -218,7 +220,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 let Some(result) = compiled.search_fast(
                     rest,
                     budget,
-                    &mut self.dead_ends,
+                    &mut self.memory,
                     self.cursor.byte_pos,
                     self.hooks.match_budgeted,
                 ) else {
@@ -227,18 +229,13 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 result
             };
             #[cfg(any(test, feature = "test-hooks"))]
-            if let Some((calls, diffs)) = &mut self.compare_engines {
-                let set = (self.hooks.match_budgeted)(
-                    &compiled.groups,
-                    &compiled.expression,
-                    rest,
-                    plain(&mut regex::DeadEnds::default()),
-                );
-                *calls += 1;
+            if let Some(check) = &mut self.compare_engines {
+                let set = (check.set_search)(&compiled.groups, &compiled.expression, rest, budget);
+                check.calls += 1;
                 // The set search can stop at the budget where the ordered
                 // search ends below it.
                 if set.0 != result.0.clone().into_option() && set.1 < budget {
-                    *diffs += 1;
+                    check.diffs += 1;
                 }
             }
             result
@@ -255,6 +252,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             e.1 += 1;
         }
         self.charge(steps);
+        self.spend(steps)?;
         let match_len = match found {
             regex::FastMatch::None => return Ok(None),
             regex::FastMatch::NoCaptures(len) => len,
@@ -309,7 +307,10 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Some(text)
         })
         .map_err(|err| {
-            weavon_ast::join_text!("Dynamic regular expression exceeds its budget: ", err)
+            HighlightError::Failed(weavon_ast::join_text!(
+                "Dynamic regular expression exceeds its budget: ",
+                err
+            ))
         })?
         .map(|re| {
             Rc::new(Dynamic {
@@ -318,7 +319,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             })
         });
         top.dynamic
-            .get_or_insert_with(|| Box::new(super::AddressMap::default()))
+            .get_or_insert_with(|| Box::new(regex::AddressMap::default()))
             .insert(key, sub.clone());
         self.charge(work.get());
         Ok(sub)

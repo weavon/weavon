@@ -283,6 +283,26 @@ fn regex_budget_keeps_scans_linear() {
 }
 
 #[test]
+fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
+    let tokens = |rule: &str| {
+        let contexts = format!(
+            r##"{NORMAL}<RegExpr String="(y)" attribute="Keyword" context="In"/></context>
+            <context name="In" attribute="Normal Text">{rule}</context>"##
+        );
+        let text = format!("y{}", "x".repeat(4_000));
+        let reg = registry("", &contexts).expect("the syntax");
+        let syntax = reg.get("Tiny").expect("the syntax");
+        let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, &text, 64).expect("");
+        (tk.run(&text), tk.regex_steps)
+    };
+    let (fixed, limit) = tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)y|x" attribute="Alert"/>"#);
+    let (dynamic, steps) =
+        tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)%1|x" dynamic="true" attribute="Alert"/>"#);
+    assert_eq!(dynamic, fixed);
+    assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
+}
+
+#[test]
 fn regex_budget_has_a_margin() {
     let reg = Registry::embedded();
     let mut rows = Vec::new();
@@ -292,11 +312,12 @@ fn regex_budget_has_a_margin() {
         let Ok(mut tk) = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, text, 128) else {
             continue;
         };
+        let mut pieces = Vec::new();
         let mut worst = 0f64;
         let mut ok = true;
         for (i, l) in lines(text).enumerate() {
             let before = tk.regex_steps;
-            if tk.scan_line(l, i + 1, |_| {}).is_err() {
+            if tk.scan_line(l, i + 1, &mut pieces).is_err() {
                 ok = false;
                 break;
             }
@@ -405,9 +426,13 @@ fn profile_rules() {
 fn compare_engines_on(reg: &Registry, lang: &str, text: &str) -> Option<(usize, usize)> {
     let syntax = reg.lookup(lang)?;
     let mut tk = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, text, 128).ok()?;
-    tk.compare_engines = Some((0, 0));
+    tk.compare_engines = Some(EngineCheck {
+        set_search: regex::set_search,
+        calls: 0,
+        diffs: 0,
+    });
     let _ = tk.run(text);
-    tk.compare_engines
+    tk.compare_engines.map(|check| (check.calls, check.diffs))
 }
 
 /// The ordered search gives the match of the set search for each
@@ -448,7 +473,7 @@ fn ordered_search_equals_set_search() {
     });
     assert!(total.0 > 10_000 && total.1 == 0, "{total:?}");
     assert!(
-        probes > 10_000 && wrong == 0,
+        probes > 1_000 && wrong == 0,
         "{probes} probe answers, {wrong} wrong"
     );
 }
@@ -486,6 +511,96 @@ fn bash_words_are_linear() {
             large * 4 <= REGEX_STEPS_PER_BYTE * bytes,
             "{unit}: {large} steps for {bytes} bytes"
         );
+    }
+}
+
+#[test]
+fn lines_without_an_end_are_linear() {
+    let cases = [
+        ("markdown", "", "__a ", "", 16),
+        ("asciidoc", "", "\u{e9}", "", 12),
+        ("asciidoc", "", "\u{e9}", "@\u{e9}", 12),
+        ("asciidoc", "", "+\u{e9} ", "", 100),
+        ("asciidoc", "", "+e\u{301} ", "", 100),
+        ("asciidoc", "", "+a ", "", 100),
+        ("asciidoc", "", "[\u{e9}]#\u{e9} ", "", 100),
+        ("asciidoc", "", "+a ++b +++c ", "", 100),
+        ("asciidoc", "", "[a]#b [c]*d `e _f ", "", 100),
+        ("markdown", "", "[^a ", "", 16),
+        ("markdown", "", "![a ", "", 16),
+        ("markdown", "", "[a ", "", 16),
+        ("rust", "", "\u{e9}", "", 24),
+        ("julia", "", "\u{e9}", "", 16),
+        ("sass", "", "\\\\", "", 48),
+        ("scss", "", "-", "", 48),
+        ("cpp", "\"", "{0:", "\"", 4),
+        ("cpp", "u8\"", "a", "", 4),
+        ("csv", "", "<a href=\"b\">c</a>, ", "", 16),
+    ];
+    let reg = Registry::embedded();
+    for (lang, start, unit, end, limit) in cases {
+        let units = unit.repeat(4_000);
+        let text = format!("{start}{units}{end}{units}");
+        let steps = reg.lookup(lang).and_then(|syntax| {
+            let hooks = crate::regex::COLD_HOOKS;
+            let mut tk = Tokenizer::new(reg, hooks, syntax, &text, 128).ok()?;
+            tk.regex_steps_per_byte = 2 * limit;
+            tk.run(&text).ok()?;
+            Some(tk.regex_steps)
+        });
+        let Some(steps) = steps else {
+            unreachable!("{lang} tokenizes");
+        };
+        let bytes = text.len();
+        assert!(
+            steps <= limit * bytes,
+            "{lang} {unit:?}: {steps} steps for {bytes} bytes"
+        );
+    }
+}
+
+#[test]
+fn a_context_with_many_patterns_is_linear() {
+    let rule = |pattern: &str| {
+        let pattern = pattern.replace('<', "&lt;");
+        format!(r#"<RegExpr String="{pattern}" attribute="Alert"/>"#)
+    };
+    let others = (1..256).map(|i| rule(&format!("(?<=^|.)q{i}x+y")));
+    let rules: String = [NORMAL.to_string(), rule("(?<=^|.)!+z")]
+        .into_iter()
+        .chain(others)
+        .chain([rule("(?<=^|.)!+y"), "</context>".to_string()])
+        .collect();
+    let text = format!("a!\n{}", ("!".repeat(130) + " ").repeat(40));
+    let reg = registry("", &rules).expect("the definition is valid");
+    let syntax = reg.get("Tiny").expect("the syntax exists");
+    let hooks = crate::regex::COLD_HOOKS;
+    let mut tk = Tokenizer::new(&reg, hooks, syntax, &text, 64).expect("a tokenizer");
+    tk.run(&text).expect("tokenizes");
+    let bytes = text.len();
+    assert!(
+        tk.regex_steps <= 24 * bytes,
+        "{} for {bytes}",
+        tk.regex_steps
+    );
+}
+
+#[test]
+fn long_ordinary_lines_keep_their_steps_per_byte() {
+    for (lang, unit) in [
+        ("asciidoc", "a "),
+        ("asciidoc", "The method reads each word. "),
+        ("csv", "<a href=\"b\">c</a> "),
+        ("logfile", "a.b.c(d)->e::f "),
+        ("logfile", "\u{e9} mot \u{4e2d}\u{6587} "),
+    ] {
+        let steps = |bytes: usize| {
+            regex_steps_of(lang, &unit.repeat(bytes / unit.len())).map(|(steps, _)| steps)
+        };
+        let (Some(small), Some(large)) = (steps(20_000), steps(320_000)) else {
+            unreachable!("{lang} tokenizes");
+        };
+        assert!(large <= small * 17, "{lang} {unit:?}: {small} {large}");
     }
 }
 

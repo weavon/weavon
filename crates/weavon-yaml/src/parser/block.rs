@@ -1,8 +1,7 @@
-use super::flow::{is_flow_indicator, key_kind_message};
-use super::scalar::CONTINUED_SCALAR;
+use super::flow::{is_blank, is_flow_indicator};
 use super::{
-    Context, Parsed, Parser, Props, Raw, RawKind, Result, Scalar, Segment, Stop, Style, YamlError,
-    empty_scalar, empty_scalar_at, scalar_raw, shown,
+    Context, Parsed, Parser, Props, Raw, RawKind, Result, Scalar, Stop, Style, YamlError,
+    empty_scalar, empty_scalar_at, scalar_raw,
 };
 
 /// The index of the first `:` of a key text that a character that starts a
@@ -11,7 +10,7 @@ fn colon_without_space(text: &str) -> Option<usize> {
     text.match_indices(':').map(|(i, _)| i).find(|&i| {
         text.get(i + 1..)
             .and_then(|t| t.chars().next())
-            .is_some_and(|after| after.is_alphanumeric() || "[{\"'".contains(after))
+            .is_some_and(|after| after.is_ascii_alphanumeric() || "[{\"'".contains(after))
     })
 }
 
@@ -75,23 +74,19 @@ impl Parser<'_, '_> {
             self.skip_spaces();
             let at = self.pos;
             let more = matches!(self.peek(), Some('&' | '!'));
-            if more && context == Context::AfterKey {
-                let end = at + self.rest().find('\n').unwrap_or(self.rest().len());
-                return Err(self.error(end, "unexpected end of line"));
-            }
             if !more || self.column(at) as isize <= parent || self.key_after_properties() {
                 if self.peek() == Some('*')
                     && self.column(at) as isize > parent
                     && !self.line_is_key()
                 {
                     let end = at + self.rest().find('\n').unwrap_or(self.rest().len());
-                    self.bump();
-                    self.take_name();
+                    self.alias()?;
                     let name_end = self.pos;
                     self.skip_spaces();
                     let col = self.column(at);
-                    let key =
-                        context != Context::AfterKey && (col == props_col || col == lowest_col);
+                    let key = context != Context::AfterKey
+                        && (col == props_col || col == lowest_col)
+                        && !self.no_key_expected(col);
                     return Err(match self.peek() {
                         Some('#') if key => self.error(name_end, "expected ':' after the key"),
                         None | Some('\n') if key => self.error(end, "expected ':' after the key"),
@@ -103,17 +98,23 @@ impl Parser<'_, '_> {
                 break;
             }
             let added = self.properties(None)?;
+            if self.at_dash_item() {
+                return Err(self.error(
+                    self.pos,
+                    "unexpected '-', a list cannot start on the line of its anchor or tag",
+                ));
+            }
             if !props.add(added) {
                 if self.at_comment_or_eol() {
-                    return Err(self.error(
-                        at,
-                        "an anchor or a tag cannot be on a line of its own here, write it after the key or the '-'",
-                    ));
+                    return Err(self.lone_properties_error(at));
                 }
                 let end = self.pos + self.rest().find('\n').unwrap_or(self.rest().len());
                 // The text depends on the lines of the properties above.
                 let col = self.column(at);
-                let message = if col == props_col || col == lowest_col {
+                let message = if context != Context::AfterKey
+                    && (col == props_col || col == lowest_col)
+                    && !self.no_key_expected(col)
+                {
                     "expected ':' after the key"
                 } else {
                     "unexpected end of line"
@@ -167,25 +168,8 @@ impl Parser<'_, '_> {
         if self.eof() {
             return Ok(empty);
         }
-        let spaces = self.rest().bytes().take_while(|b| *b == b' ').count();
-        if spaces as isize > parent && self.rest().as_bytes().get(spaces) == Some(&b'\t') {
-            // After enough spaces, a tab separates a scalar or a flow node,
-            // but it cannot indent a block collection.
-            let line_start = self.pos;
-            self.pos += spaces;
-            self.skip_spaces();
-            if !(self.at_dash_item() || self.line_is_key() || self.at_comment_or_eol()) {
-                return Ok(Parsed::Below(self.block_node(
-                    parent,
-                    Context::Block,
-                    depth + 1,
-                )?));
-            }
-            self.pos = line_start;
-        }
-        let n = self.indent_here()?;
         let start = self.pos;
-        self.pos += n;
+        let n = self.enter_line(parent)?;
         if n as isize > parent {
             let context = if same_level_list {
                 Context::BelowKey
@@ -212,7 +196,7 @@ impl Parser<'_, '_> {
         self.bump();
         let name = self.take_name();
         if name.is_empty() {
-            let at = if self.flow.kinds.is_empty() {
+            let at = if self.flow.open.is_empty() {
                 self.pos
             } else {
                 star
@@ -224,6 +208,45 @@ impl Parser<'_, '_> {
             name: name.to_string(),
             target,
         })
+    }
+
+    /// A block collection on the line of an indicator gets its column from the
+    /// space after the indicator, so a tab cannot be in that space.
+    fn skip_indicator_space(&mut self) -> Result<()> {
+        let start = self.pos;
+        self.skip_spaces();
+        match self.slice(start, self.pos).find('\t') {
+            Some(tab) if self.at_block_collection() => {
+                Err(self.error(start + tab, "tabs cannot be used for indentation"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn at_block_collection(&mut self) -> bool {
+        match self.peek() {
+            Some('-') if self.at_dash_item() => true,
+            Some('?') if !self.plain_indicator() => true,
+            Some('[' | '{') => {
+                let line = self.rest().split('\n').next().unwrap_or("");
+                let mut depth = 0_usize;
+                let end = line
+                    .match_indices(['[', ']', '{', '}'])
+                    .find_map(|(i, bracket)| {
+                        if matches!(bracket, "[" | "{") {
+                            depth += 1;
+                        } else {
+                            depth = depth.saturating_sub(1);
+                        }
+                        (depth == 0).then_some(i + 1)
+                    });
+                let after = end.and_then(|end| line.get(end..)).unwrap_or("");
+                let after = after.trim_start_matches([' ', '\t']);
+                after == ":" || after.starts_with(": ") || after.starts_with(":\t")
+            }
+            Some('&' | '!') => self.key_after_properties(),
+            _ => self.line_is_key(),
+        }
     }
 
     fn line_is_key(&self) -> bool {
@@ -269,37 +292,6 @@ impl Parser<'_, '_> {
         Ok(kind)
     }
 
-    /// The error at a character that cannot follow the alias `name`.
-    /// `after_colon` is `true` after the `:` of an alias key.
-    fn unexpected_after_alias(&self, name: &str, after_colon: bool, context: Context) -> YamlError {
-        match self.peek() {
-            Some(c) if !after_colon && name.ends_with(['\'', '"']) => self.error(
-                self.pos,
-                format!("unexpected {} after the end of a quoted scalar", shown(c)),
-            ),
-            Some(':') if after_colon && name.ends_with(':') => {
-                self.colon_after_key(self.pos, context)
-            }
-            Some(':') if after_colon => self.error(self.pos, CONTINUED_SCALAR),
-            Some('#') if after_colon => self.error(
-                self.pos,
-                "unexpected '#', a comment needs a space before it",
-            ),
-            Some('-') if after_colon => self.error(
-                self.pos,
-                "unexpected '-', a list cannot start on the line of its key",
-            ),
-            _ => self.unexpected_here(),
-        }
-    }
-
-    pub(super) fn alias_colon_error(&self, name_end: usize) -> YamlError {
-        self.error(
-            name_end - 1,
-            "the name of the alias includes the ':', write a space before ':' if the alias is a key",
-        )
-    }
-
     fn block_content(
         &mut self,
         col: usize,
@@ -329,8 +321,17 @@ impl Parser<'_, '_> {
                 Ok(Parsed::Node(self.block_sequence(col, false, depth)?, start))
             }
             Some('|' | '>') => Ok(Parsed::Scalar(self.block_scalar(parent)?)),
-            Some(open @ ('[' | '{')) => self.flow_content(open, start, parent, depth),
-            Some(quote @ ('"' | '\'')) => self.quoted_content(quote, start, col, parent, context, depth),
+            Some('[' | '{') => self.flow_content(start, col, parent, context, depth),
+            Some(quote @ ('"' | '\'')) => {
+                self.quoted_content(quote, start, col, parent, context, depth)
+            }
+            Some('*')
+                if context == Context::Block
+                    && (parent < 0 || !self.starts_line(start))
+                    && matches!(self.peek_second(), None | Some('\n')) =>
+            {
+                Err(self.error(start + 1, "expected ':' after the key"))
+            }
             Some('*') => {
                 let save = self.pos;
                 let value = self.alias()?;
@@ -344,41 +345,27 @@ impl Parser<'_, '_> {
                 {
                     return Err(self.alias_colon_error(name_end));
                 }
-                if self.peek() == Some(':') && matches!(self.peek_second(), None | Some(' ' | '\t' | '\n')) {
-                    if after_key {
-                        return Err(if context == Context::AfterKey {
-                            self.unexpected_after_alias(self.slice(save + 1, name_end), false, context)
-                        } else {
-                            self.colon_after_key(self.pos, context)
-                        });
-                    }
-                    self.pos = save;
-                    return Ok(Parsed::Node(self.block_mapping(col, depth)?, start));
-                }
-                let after_colon = self.peek() == Some(':') && !after_key;
-                if after_colon {
-                    self.bump();
+                self.pos = name_end;
+                if let Some(mapping) = self.mapping_from(start, col, context, depth)? {
+                    return Ok(mapping);
                 }
                 if self.finish_line().is_err() {
-                    let name = self.slice(save + 1, name_end);
-                    return Err(self.unexpected_after_alias(name, after_colon, context));
+                    return Err(self.unexpected_after(None));
                 }
                 Ok(Parsed::Node(value, start))
             }
-            Some('%') if self.explicit && col == 0 && self.peek_second().is_some_and(|c| !c.is_whitespace()) => {
-                Err(self.error(
-                    start,
-                    "unexpected '%', a directive needs '...' on a line above it to end the document",
-                ))
+            Some('@' | '`' | '%') => {
+                Err(self.token_error().unwrap_or_else(|| self.unexpected_here()))
             }
-            Some(c @ ('@' | '`' | '%')) => Err(self.error(
-                start,
-                format!("unexpected {}, a plain scalar cannot start with it, quote the value", shown(c)),
-            )),
             Some('?') if !self.plain_indicator() && context.own_line() => {
                 Ok(Parsed::Node(self.block_mapping(col, depth)?, start))
             }
-            Some('?') if self.plain_indicator() => self.block_plain_or_mapping(col, parent, context, depth),
+            Some('?') if self.plain_indicator() => {
+                self.block_plain_or_mapping(col, parent, context, depth)
+            }
+            Some(']' | '}' | ',') if context.own_line() && col > 0 && self.starts_line(start) => {
+                Err(self.error(start, "unexpected indentation"))
+            }
             Some('?' | ']' | '}' | ',') => Err(self.unexpected_here()),
             Some(_) => self.block_plain_or_mapping(col, parent, context, depth),
         }
@@ -387,9 +374,9 @@ impl Parser<'_, '_> {
     /// Returns `true` when an indicator `?`, `-` or `:` at the position starts
     /// a plain scalar, because a character that is not a space follows it.
     pub(super) fn plain_indicator(&self) -> bool {
-        let flow = !self.flow.kinds.is_empty();
+        let flow = !self.flow.open.is_empty();
         self.peek_second()
-            .is_some_and(|c| !c.is_whitespace() && !(flow && is_flow_indicator(c)))
+            .is_some_and(|c| !is_blank(c) && !(flow && is_flow_indicator(c)))
     }
 
     fn block_plain_or_mapping(
@@ -403,25 +390,12 @@ impl Parser<'_, '_> {
         let (_, stop) = self.scan_plain(false);
         if let Stop::Colon(colon) = stop {
             if !context.own_line() {
-                if colon == start && context == Context::AfterKey {
-                    return Err(self.error(colon, "unexpected ':'"));
-                }
-                return Err(self.colon_after_key(colon, context));
+                self.pos = colon;
+                return Err(self.unexpected_colon());
             }
             return Ok(Parsed::Node(self.block_mapping(col, depth)?, start));
         }
         Ok(Parsed::Scalar(self.block_plain(parent)?))
-    }
-
-    pub(super) fn colon_after_key(&self, pos: usize, context: Context) -> YamlError {
-        if context == Context::Marker {
-            self.error(
-                pos,
-                "unexpected ':', a mapping cannot start on the line of '---'",
-            )
-        } else {
-            self.error(pos, "unexpected ':', quote the value if it contains \": \"")
-        }
     }
 
     /// Reads a block sequence whose `-` indicators are at column `col`.
@@ -431,8 +405,7 @@ impl Parser<'_, '_> {
         let mut items = Vec::new();
         loop {
             self.bump();
-            self.skip_spaces();
-            self.path.push(Segment::Index(items.len()));
+            self.skip_indicator_space()?;
             let item = if self.at_comment_or_eol() {
                 let _ = self.finish_line();
                 let parsed = self.parsed_below(col as isize, false, depth)?;
@@ -440,20 +413,19 @@ impl Parser<'_, '_> {
             } else {
                 self.block_node(col as isize, Context::Block, depth + 1)?
             };
-            self.path.pop();
             items.push(item);
             self.skip_blank_lines();
             if self.eof() {
                 break;
             }
-            let n = self.indent_here()?;
+            let n = self.indent_after_node(true)?;
             if n < col {
                 break;
             }
             let line_start = self.pos;
             self.pos += n;
             if n > col {
-                return Err(self.error(self.pos, "unexpected indentation"));
+                return Err(self.unexpected_line(None));
             }
             if self.at_dash_item() {
                 continue;
@@ -462,13 +434,7 @@ impl Parser<'_, '_> {
                 self.pos = line_start;
                 break;
             }
-            if self.peek() == Some('-') {
-                return Err(self.error(self.pos + 1, "expected a space after '-'"));
-            }
-            if let (_, Stop::Colon(_)) = self.scan_plain(false) {
-                return Err(self.error(self.pos, "unexpected key among list items"));
-            }
-            return Err(self.error(self.pos, "unexpected value among list items"));
+            return Err(self.unexpected_among_items());
         }
         Ok(RawKind::Sequence(items))
     }
@@ -486,14 +452,16 @@ impl Parser<'_, '_> {
                 self.key_props = None;
                 self.explicit_key(col, depth)?
             } else {
-                (self.block_key()?, MappingValueStart::Inline)
+                (self.block_key(depth)?, MappingValueStart::Inline)
             };
-            self.path
-                .push(Segment::Key(key.text().unwrap_or_default().to_string()));
+            let lone_key = matches!(value_start, MappingValueStart::Empty);
             let value = match value_start {
                 MappingValueStart::Empty => scalar_raw(empty_scalar_at(self.pos)),
                 start => {
-                    self.skip_spaces();
+                    match start {
+                        MappingValueStart::Block => self.skip_indicator_space()?,
+                        _ => self.skip_spaces(),
+                    }
                     if self.at_comment_or_eol() {
                         let _ = self.finish_line();
                         let parsed = self.parsed_below(col as isize, true, depth)?;
@@ -507,59 +475,39 @@ impl Parser<'_, '_> {
                     }
                 }
             };
-            self.path.pop();
             entries.push((key, value));
             self.skip_blank_lines();
             if self.eof() {
                 break;
             }
-            let n = self.indent_here()?;
+            let n = self.indent_after_node(false)?;
             if n < col {
                 break;
             }
             self.pos += n;
             if n > col {
-                return Err(self.error(self.pos, "unexpected indentation"));
+                return Err(self.unexpected_line(None));
             }
-            if self.at_dash_item() {
-                return Err(self.error(self.pos, "unexpected list item among mapping entries"));
+            if let Some(error) = self.unexpected_entry(lone_key) {
+                return Err(error);
             }
         }
         Ok(RawKind::Mapping(entries))
     }
 
-    fn block_key(&mut self) -> Result<Raw> {
+    fn block_key(&mut self, depth: usize) -> Result<Raw> {
         let props_at = self.pos;
         let props = match self.key_props.take() {
             Some(props) => props,
             None => self.properties(None)?,
         };
         if !props.is_empty() && self.at_comment_or_eol() {
-            return Err(self.error(
-                props_at,
-                "an anchor or a tag cannot be on a line of its own here, write it after the key or the '-'",
-            ));
+            return Err(self.lone_properties_error(props_at));
         }
         let start = self.pos;
         match self.peek() {
-            Some('%')
-                if self.explicit
-                    && self.column(start) == 0
-                    && self.peek_second().is_some_and(|c| !c.is_whitespace()) =>
-            {
-                return Err(self.error(
-                    start,
-                    "unexpected '%', a directive needs '...' on a line above it to end the document",
-                ));
-            }
-            Some(c @ ('@' | '`' | '%')) => {
-                return Err(self.error(
-                    start,
-                    format!(
-                        "unexpected {}, a plain scalar cannot start with it, quote the value",
-                        shown(c)
-                    ),
-                ));
+            Some('@' | '`' | '%') => {
+                return Err(self.token_error().unwrap_or_else(|| self.unexpected_here()));
             }
             Some(',' | ']' | '}' | '|' | '>') => return Err(self.unexpected_here()),
             _ => {}
@@ -572,101 +520,133 @@ impl Parser<'_, '_> {
                 Some(':') => {
                     self.bump();
                     if !matches!(self.peek(), None | Some(' ' | '\t' | '\n')) {
-                        let name = self.slice(start + 1, name_end);
-                        return Err(self.unexpected_after_alias(name, true, Context::Block));
+                        return Err(self.unexpected_after_colon());
                     }
                 }
                 Some(_) if !self.at_comment_or_eol() => {
-                    let name = self.slice(start + 1, name_end);
-                    return Err(self.unexpected_after_alias(name, false, Context::Block));
-                }
-                _ => {
-                    if let Some(i) = colon_without_space(self.slice(start + 1, name_end)) {
-                        return Err(self.error(start + i + 2, "expected a space after ':'"));
-                    }
-                    let at = if self.peek() == Some('#') {
-                        name_end
+                    return Err(if self.slice(start, name_end).ends_with(':') {
+                        self.alias_colon_error(name_end)
                     } else {
-                        self.pos
-                    };
-                    return Err(self.error(at, "expected ':' after the key"));
+                        self.unexpected_after(None)
+                    });
                 }
+                _ => return Err(self.key_line_error(props_at, name_end)),
             }
             return Ok(self.finish_node(Parsed::Node(kind, start), props));
         }
-        let (text, style) = match self.peek() {
+        let key = match self.peek() {
             Some(quote @ ('"' | '\'')) => {
-                let key = self.quoted(quote, 0)?;
+                let text = self.quoted(quote, 0)?;
                 if self.source_has_break(start) {
-                    self.skip_spaces();
-                    return Err(
-                        self.error(self.pos, "unexpected ':', a key must be on a single line")
-                    );
-                }
-                self.skip_spaces();
-                if self.peek() == Some(':')
-                    && !matches!(self.peek_second(), None | Some(' ' | '\t' | '\n'))
-                {
-                    self.bump();
-                    return Err(self.unexpected_here());
+                    self.pos = start;
+                    self.skip_to_eol();
+                    return Err(self.error(self.pos, "a key must be on a single line"));
                 }
                 let style = if quote == '"' {
                     Style::DoubleQuoted
                 } else {
                     Style::SingleQuoted
                 };
-                (key, style)
-            }
-            Some(open @ ('[' | '{')) => {
-                let line = self.rest().split('\n').next().unwrap_or("");
-                let line = line.split(" #").next().unwrap_or(line).trim_end();
-                if !(line.contains(": ") || line.contains(":\t") || line.ends_with(':')) {
-                    let end = self.pos + self.rest().find('\n').unwrap_or(self.rest().len());
-                    return Err(self.error(end, "expected ':' after the key"));
-                }
-                return Err(self.path_error(start, key_kind_message(open)));
-            }
-            Some('-') if self.at_dash_item() => {
-                return Err(self.error(start, "unexpected list item among mapping entries"));
-            }
-            Some('?') if !self.plain_indicator() => return Err(self.unexpected_here()),
-            _ => {
-                let (end, stop) = self.scan_plain(false);
-                let key = self.slice(start, end).to_string();
-                match stop {
-                    Stop::Colon(colon) => self.pos = colon,
-                    _ => self.pos = end,
-                }
-                (key, Style::Plain)
-            }
-        };
-        if self.peek() != Some(':')
-            && style == Style::Plain
-            && let Some(i) = colon_without_space(&text)
-        {
-            return Err(self.error(start + i + 1, "expected a space after ':'"));
-        }
-        if self.peek() == Some(':') {
-            self.bump();
-            Ok(self.finish_node(
                 Parsed::Scalar(Scalar {
                     text,
                     style,
                     pos: start,
-                }),
-                props,
-            ))
-        } else {
-            let line_end = self.pos + self.rest().find('\n').unwrap_or(self.rest().len());
-            Err(self.error(line_end, "expected ':' after the key"))
+                })
+            }
+            Some('[' | '{') => Parsed::Node(self.key_collection(depth)?, start),
+            Some('-') if self.at_dash_item() => {
+                return Err(self.error(
+                    start,
+                    if props.is_empty() {
+                        "unexpected list item among mapping entries"
+                    } else {
+                        "unexpected '-', a list cannot start on the line of its anchor or tag"
+                    },
+                ));
+            }
+            Some('?') if !self.plain_indicator() => return Err(self.unexpected_here()),
+            _ => {
+                let (end, _) = self.scan_plain(false);
+                self.pos = end;
+                Parsed::Scalar(Scalar {
+                    text: self.slice(start, end).to_string(),
+                    style: Style::Plain,
+                    pos: start,
+                })
+            }
+        };
+        let end = self.pos;
+        self.skip_spaces();
+        match self.peek() {
+            Some(':') => {
+                self.bump();
+                if !matches!(self.peek(), None | Some(' ' | '\t' | '\n')) {
+                    return Err(self.unexpected_after_colon());
+                }
+                Ok(self.finish_node(key, props))
+            }
+            Some('#') if !self.after_space() => Err(self.unexpected_after(None)),
+            None | Some('\n' | '#') => Err(self.key_line_error(props_at, end)),
+            Some(_) => Err(self.unexpected_after(None)),
         }
+    }
+
+    /// A flow collection in the place of a key ends on its line.
+    fn key_collection(&mut self, depth: usize) -> Result<RawKind> {
+        let start = self.pos;
+        let text = self.text;
+        self.skip_to_eol();
+        self.text = text.get(..self.pos).unwrap_or(text);
+        self.pos = start;
+        self.flow.indent = 0;
+        self.flow.key = true;
+        let key = self.flow_collection(depth);
+        self.flow.key = false;
+        let key = if key.is_err() && self.eof() {
+            let line = self.slice(start, self.pos);
+            let comment = [" #", "\t#"].iter().filter_map(|c| line.find(c)).min();
+            let end = start
+                + line
+                    .get(..comment.unwrap_or(line.len()))
+                    .map_or(0, |l| l.trim_end().len());
+            self.pos = end;
+            self.skip_spaces();
+            Err(self.key_line_error(start, end))
+        } else {
+            key
+        };
+        self.text = text;
+        key
+    }
+
+    fn key_line_error(&self, start: usize, end: usize) -> YamlError {
+        let line = self.slice(start, end);
+        if line.contains(": ")
+            || line.contains(":\t")
+            || line.ends_with(':')
+            || self.no_key_expected(self.column(start))
+        {
+            return match self.peek() {
+                Some('#') => self.unexpected_after(None),
+                _ => self.error(self.pos, "unexpected end of line"),
+            };
+        }
+        if let Some(i) = colon_without_space(line) {
+            return self.error(start + i + 1, "expected a space after ':'");
+        }
+        let at = if self.peek() == Some('#') {
+            end
+        } else {
+            self.pos
+        };
+        self.error(at, "expected ':' after the key")
     }
 
     /// Reads an explicit key `? key` and the `:` line after it. Without a
     /// `:` line, the value is empty.
     fn explicit_key(&mut self, col: usize, depth: usize) -> Result<(Raw, MappingValueStart)> {
         self.bump();
-        self.skip_spaces();
+        self.skip_indicator_space()?;
         let key = if self.at_comment_or_eol() {
             let here = self.pos;
             let _ = self.finish_line();

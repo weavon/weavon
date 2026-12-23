@@ -746,6 +746,60 @@ def safe_for_block(text):
     return not any(line.rstrip() in ("---", "...") for line in text.split("\n"))
 
 
+ENDS = ["a: q", "a: q #c", "a: q\n #c", "a: 'q' #c", "a: q' #c", "a: q] #c", "a: q{ #c", "a: q> #c", "a: &x q #c",
+        "a: q &x #c", "a: q | #c", "a: q &| #c", "a: q !<x> #c", "a: &x", "a: |\n   q\n #c", "a: #c", "- a: q #c",
+        "- 'q' #c", "? q #c", "z: &z q\na: *z #c", "a: q\n  | #c", "a: q\n  - #c", "- - #c", "a: 'q\n   r' #c", "a: q ? #c"]
+COLUMNS = [("a: b", 0), ("a:\n  b: c", 1), ("a:\n  b: c", 2), ("a:\n  - b", 2), ("a:\n- b", 0), ("a:\n- b: c", 2),
+           ("a:\n  - b: c", 4), ("a: 'x\n  b'", 2), ("- a: b", 2), ("- a: b", 0), ("- - b", 2), ("- - b", 1),
+           ("- ? q", 2), ("- a", 0), ("- a:\n  - b", 2), ("- a:\n   - b", 2), (" a: b", 0), (" - a", 0),
+           ("? a: b", 2), ("? - a", 2), ("? a\n: - b", 2), ("a: [x,\n  y]", 2), ("a:\n  {x: y}", 2), ("a:\n  'x: y'", 2)]
+TOKENS = ["x", "x: y", "- x", "-", "? x", ": x", "'x': y", "'x'", "[x]", "[x]: y", "&x", "&x y", "*x", "-x", "|", ", x",
+          "@", "!x y: z", "&x !y"]
+
+
+def line_after_node_cases():
+    out = [f"{end}\n     {token}\n" for end in ENDS for token in TOKENS]
+    return out + [f"{end}\n{' ' * col}{token}\n" for end, col in COLUMNS for token in TOKENS]
+
+
+def after_key_colon_cases():
+    """A character right after the `:` of a key, and a `:` that no key precedes."""
+    keys = ["a: b\n'c':", "'c':", "a: b\n[c]:", "z: &z q\na: *z :", "a: 'c' :", "z: &z q\n*z :"]
+    after = [c + rest for c in "#%&*-:?@[|" for rest in ("", "x", " ")]
+    out = [f"{key}{text}\n" for key in keys for text in after]
+    starts = ["a: x\n  ", "a: ", "--- ", "- ", "a: q\n x "]
+    texts = ["k: y", "'k': y", "[k]: y", "*k: y", "*k:: y", "k : y", "k [: x: y", "m {-0: x, '~': y}", "k#: y: z"]
+    return out + [f"{start}{text}\n" for start in starts for text in texts]
+
+
+def flow_line_cases():
+    """The end of a flow collection or a quoted scalar with a line of too little indentation."""
+    ends = ["b]", "b", "b: c]", "b }]", "[c]", "[c]]", "@]", "\tb]", "b\nc: [d]"]
+    out = [f"a: {start}\n{end}\n" for start in ("[", "[x,", "{k: [", "[[y],") for end in ends]
+    out += [f"a: '{text}\n" for text in ("x\nb: c'", "x\nb: 'c'", "x\nb' c", "x\nb': c", "x\nb' #c", "x\nb'#c", "x\n\tb'")]
+    out += [f"a: [{key}\n  : v]\n" for key in ("x", "'x'", "[x]", "&x", "? x", "x #c", "x,", "{x\n : y}")]
+    out += [f"a: {{{key}: v}}\n" for key in ('!"x"', "![y]", "&a[y]", '&a !"x"', '? !"x"', "!^", "!<!t>x", "]", "x ]")]
+    return out + [f"a: b\n[{text}]\n" for text in ("- a", "b [c]", "x, |", "x: y: z", '"x" y', "-", " x", "@")]
+
+
+def tab_cases():
+    """A tab in front of a node, at the start of a line and after an indicator."""
+    nodes = ["x", "x: y", "- x", "? x", "[x]", "[x]: y", "'x'", "'x': y", "&x", "&x y", "&x y: z", "*x", "|\n  x", "@", "]"]
+    starts = ["\t", " \t", "a:\n \t", "-\t", "- \t", "- -\t", "?\t", "? q\n:\t", "- 'q'\n\t"]
+    return [f"{start}{node}\n" for start in starts for node in nodes]
+
+
+def name_and_property_cases():
+    """The end of a name, properties with an error or alone on a line, and duplicate merge keys."""
+    spaces = [f"a: {text}\n" for text in ("&x\u00a0y z", "*x\u2003y", "[*x\u00a0y]", "?\u00a0b", "[-\u00a0b]")]
+    lone = ["a: q\n&\n", "- q\n&\n", "a: &b\n  &\n", "a:\n  !f !\n", "a:\n  !N`\n", "&: &a\n", "a: &b & x\n", "a: !t & x\n",
+            "a:\n! - x\n", "a: !t\n  &x - y\n", "a: &x\n  !t x\nb: c\n", "a:\n  !!\n", "a:\n  !!%u\n"]
+    merge = ["<<: 1\n<<: 2\n", "'<<': 1\n<<: 2\n", "a:\n  <<: [x]\n  <<: [x]\n", ": x\nnull: y\n", "~: x\nnull: y\n"]
+    stars = ["*\n", "* \n", "a: q\n*\n", "- *\n", "a: *\n", "a:\n *\n", "a: !!str *\n"]
+    colons = [f"z: &z q\n{text}\n" for text in ("- *z:\n  - x", "- *z: #c\n  x", "a: *z:\n   x", "a: [*z:}]", "a: {*z:]}", "*z:b:{v: w}")]
+    return spaces + lone + merge + stars + colons
+
+
 def fixed_cases(base):
     """The fixed texts of the metadata block entrance and of the metadata file entrance."""
     block, files = [], []
@@ -768,6 +822,10 @@ def fixed_cases(base):
     files += scalar_end_rows("file")[::4]
     block += nested_end_rows("block")[::24] + REVIEW_R9
     files += nested_end_rows("file")[::48] + REVIEW_R9
+    places = (line_after_node_cases() + after_key_colon_cases() + flow_line_cases() + tab_cases()
+              + name_and_property_cases())
+    block += [t for t in places if safe_for_block(t)]
+    files += places[::10] + [" s:\n- a: b\n", "%TAG ! a b\n---\na: c\n", "a: b\n%x\n", "!!a: !\n"]
     return list(dict.fromkeys(block)), list(dict.fromkeys(files))
 
 

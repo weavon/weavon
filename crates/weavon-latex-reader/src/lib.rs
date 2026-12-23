@@ -116,6 +116,7 @@ fn parse_error(stop: Stop) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
+        Stop::Late => Error::Timeout,
     }
 }
 
@@ -1256,7 +1257,43 @@ mod tests {
         "\\MakeUppercase{\\MakeLowercase{Two words}} ",
         "\\begin{alltt}a b\\end{alltt}",
         "MISSING DELIMITER",
+        "LONG OPTIONS",
+        "OPEN OPTIONS OF A MACRO",
+        "OPEN OPTIONS AND GROUPS OF A MACRO",
+        "{$$a} ",
+        "\\cites(a{b)c}d){e} ",
+        "\\iftrue \\cite[a]\\else ]\\fi {k} ",
+        "OPEN OPTIONS IN A BRANCH",
+        "OPEN MATH BEFORE A MACRO",
+        "OPEN OPTIONS AFTER A MACRO",
+        "GROUPS WITHOUT THEIR DELIMITER",
+        "ABSENT DELIMITERS AFTER A CONDITIONAL",
+        "\\foo[a \\iffalse ]\\fi b ",
+        "FLAGS IN OPEN OPTIONS",
+        "NEW FLAGS",
+        "NEW FLAGS OF A MACRO",
+        "OPTIONS WITH AN OPEN CONDITIONAL",
+        "OPEN OPTIONS WITH AN OPEN CONDITIONAL",
+        "OPTIONS BEFORE ONE FI",
+        "OPTIONS BEFORE A VERB COMMAND",
+        "CONDITIONALS BEFORE A VERB COMMAND",
+        "CONDITIONALS OF TWO MACROS BEFORE ONE FI",
+        "CONDITIONALS OF A MACRO WITHOUT FI",
+        "CHANGES OF A CONDITIONAL MACRO",
+        "NESTED CONDITIONALS IN AN OPTION",
     ];
+
+    fn new_flags(n: usize) -> String {
+        (0..n)
+            .map(|i| {
+                let name: String = format!("{i:04}")
+                    .bytes()
+                    .map(|digit| char::from(digit - b'0' + b'a'))
+                    .collect();
+                format!("\\newif\\if{name}\\if{name} a\\else b\\fi ")
+            })
+            .collect()
+    }
 
     fn wrap_unit(unit: &str, n: usize) -> String {
         match unit {
@@ -1273,6 +1310,69 @@ mod tests {
                 .collect(),
             "IF WITHOUT FI" => format!("\\def\\a{{{}}}\\a", "\\iftrue ".repeat(n)),
             "SCOPED FLAGS" => format!("\\newif\\iffoo{}", "{\\footrue}".repeat(n)),
+            "LONG OPTIONS" => {
+                let option = format!("[{}]", "a~".repeat(140));
+                format!("\\cite{}{{k}}", option.repeat(n / 20))
+            }
+            "OPEN OPTIONS IN A BRANCH" => {
+                let conditional = "\\iftrue \\foo[a \\else ]\\fi ";
+                format!("\\iftrue {}\\else ]\\fi", conditional.repeat(n))
+            }
+            "OPEN MATH BEFORE A MACRO" => format!("\\def\\x{{y}}{}", "{$$\\x a} ".repeat(n)),
+            "OPEN OPTIONS AFTER A MACRO" => {
+                format!("\\newcommand{{\\x}}[1][o]{{#1}}{}", "\\x[a ".repeat(n))
+            }
+            "GROUPS WITHOUT THEIR DELIMITER" => {
+                format!("\\def\\x#1.{{#1}}{}", "\\x{r} ".repeat(n))
+            }
+            "ABSENT DELIMITERS AFTER A CONDITIONAL" => {
+                format!("\\def\\x#1.{{#1}}\\iftrue a\\fi {}", "\\x r ".repeat(n))
+            }
+            "FLAGS IN OPEN OPTIONS" => {
+                let toggles = "\\qtrue\\foo[a \\ifq b\\fi \\qfalse ".repeat(n);
+                format!("\\newif\\ifq {toggles}")
+            }
+            "NEW FLAGS" => new_flags(n),
+            "NEW FLAGS OF A MACRO" => format!("\\def\\m{{{}}}\\m", new_flags(n)),
+            "OPTIONS WITH AN OPEN CONDITIONAL" => {
+                let option = "\\foo[\\t \\iffalse ]\\fi a]b ";
+                format!("\\def\\t{{\\iffalse}}{}", option.repeat(n))
+            }
+            "OPEN OPTIONS WITH AN OPEN CONDITIONAL" => {
+                format!("\\def\\t{{\\iffalse}}{}", "\\foo[\\t a ".repeat(n))
+            }
+            "OPTIONS BEFORE ONE FI" => {
+                format!("\\def\\t{{\\iftrue}}{}\\fi", "\\foo[\\t a]b ".repeat(n))
+            }
+            "OPTIONS BEFORE A VERB COMMAND" => {
+                let options = "\\foo[\\t a] ".repeat(n);
+                format!("\\def\\t{{\\iftrue}}{options}\\verb|x| \\fi")
+            }
+            "CONDITIONALS BEFORE A VERB COMMAND" => {
+                format!("\\def\\t{{\\iftrue}}{}\\verb|x| \\fi", "\\t ".repeat(n))
+            }
+            "CONDITIONALS OF TWO MACROS BEFORE ONE FI" => {
+                let words = "\\t \\u ".repeat(n);
+                format!("\\def\\t{{\\iffalse}}\\def\\u{{x\\iffalse}}{words}\\fi")
+            }
+            "CONDITIONALS OF A MACRO WITHOUT FI" => {
+                let words = "\\t a ".repeat(n);
+                format!("\\def\\t{{\\iffalse}}\\def\\m{{{words}}}\\m \\fi")
+            }
+            "CHANGES OF A CONDITIONAL MACRO" => {
+                let changes = "{\\let\\t\\iffalse \\iffalse \\t a\\fi}\\t ".repeat(n);
+                format!("\\def\\t{{x}}{changes}")
+            }
+            "NESTED CONDITIONALS IN AN OPTION" => {
+                let (words, ends) = ("\\iftrue ".repeat(n), "\\fi ".repeat(n));
+                format!("\\def\\m{{\\cite[{words}a{ends}]{{k}}}}\\m")
+            }
+            "OPEN OPTIONS OF A MACRO" => {
+                format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
+            }
+            "OPEN OPTIONS AND GROUPS OF A MACRO" => {
+                format!("\\def\\m{{{}}}\\m", "\\textfrench[{a}[ ".repeat(n))
+            }
             _ => unit.repeat(n),
         }
     }
@@ -1295,6 +1395,41 @@ mod tests {
                 };
                 let (small, large) = (steps(500).max(1), steps(2_000));
                 assert!(large <= small * 5, "{small} steps, then {large}");
+            })
+            .expect("thread")
+            .join()
+            .expect("no stack overflow");
+    }
+
+    #[test]
+    fn open_math_in_nested_groups_takes_linear_steps() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024 * 1024)
+            .spawn(|| {
+                for (macros, start) in [
+                    ("", "{$$"),
+                    ("\\def\\x{y}", "{$$\\x"),
+                    ("\\def\\x#1.{y}", "{$$\\x$."),
+                ] {
+                    let steps = |n: usize| {
+                        let mut context = Context::pure();
+                        context.limits.max_nesting_depth = 100_000;
+                        let input = format!(
+                            "{macros}{}{}{}",
+                            start.repeat(n),
+                            "~".repeat(4 * n),
+                            "}".repeat(n)
+                        );
+                        let mut parser =
+                            new_parser(&input, options("latex").extensions, &mut context)
+                                .expect("parser");
+                        let blocks = Cold(&mut parser).document();
+                        assert!(blocks.is_ok(), "{start}: {blocks:?}");
+                        Cold(&mut parser).steps()
+                    };
+                    let (small, large) = (steps(500).max(1), steps(2_000));
+                    assert!(large <= small * 5, "{start}: {small} steps, then {large}");
+                }
             })
             .expect("thread")
             .join()
@@ -1376,6 +1511,26 @@ mod tests {
             "\\eg ",
             "\\begingroup ",
             "\\endgroup ",
+            "[",
+            "]",
+            "\\par",
+            "\\\\",
+            "\\linebreak",
+            "\\cite[{f] g}",
+            "\\def\\o{\\linebreak[h {\\par[i] \\linebreak}[}",
+            "\\o ",
+            "$",
+            "$$",
+            "\\else ",
+            "\\iftrue t[",
+            "\\newif\\ifq ",
+            "\\ifq ",
+            "{\\qtrue ",
+            "\\global\\qtrue ",
+            "\\foo[a \\ifq ]\\fi ",
+            "\\ifpdf ",
+            "\\newcommand{\\m}[1]{$#1}",
+            "\\m",
         ];
         let mut state = 12_345u64;
         let mut next = |bound: usize| {
@@ -1384,7 +1539,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % bound
         };
-        for _ in 0..3_000 {
+        for _ in 0..6_000 {
             let length = 1 + next(12);
             let input: String = (0..length).map(|_| PARTS[next(PARTS.len())]).collect();
             let with_caches = format!("{:?}", convert(&input, "latex"));
@@ -1450,6 +1605,21 @@ mod tests {
             matches!(err, Error::Parse(ref msg) if msg.contains("size limit")),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[test]
+    fn cites_reads_an_option_of_each_length() {
+        for length in [3, 300] {
+            let input = format!("\\cites{{a}}[{}]{{b}}", "x~".repeat(length));
+            let doc = convert(&input, "latex").expect("convert");
+            let [Block::Para(inlines)] = &doc.blocks[..] else {
+                panic!("{:?}", doc.blocks);
+            };
+            let [Inline::Cite(cite)] = &inlines[..] else {
+                panic!("{inlines:?}");
+            };
+            assert_eq!(cite.0.len(), 2);
+        }
     }
 
     #[test]

@@ -198,7 +198,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.pending_origins.clear();
                         parser.last_origin = None;
                         parser.expansion_call = None;
-                        parser.profile_valid = 0;
+                        parser.truncate_pending_tables(0);
+                        parser.math_failed = false;
                         parser.quote_kinds.truncate(saved_quotes);
                         parser.sections = saved_sections;
                         parser.skip_raw_environment(&environment)?;
@@ -217,7 +218,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.pending_origins.clear();
                         self.last_origin = None;
                         self.expansion_call = None;
-                        self.profile_valid = 0;
+                        self.truncate_pending_tables(0);
                         self.quote_kinds.truncate(saved_quotes);
                         self.sections = saved_sections;
                     }
@@ -268,7 +269,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                             parser.pending_origins.clear();
                             parser.last_origin = None;
                             parser.expansion_call = None;
-                            parser.profile_valid = 0;
+                            parser.truncate_pending_tables(0);
+                            parser.math_failed = false;
                             parser.quote_kinds.truncate(saved_quotes);
                             parser.sections = saved_sections;
                             parser.skip_raw_environment(&environment)
@@ -413,7 +415,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             "presentation",
             "article",
         ];
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         let mut spaces = 0;
         if after_word {
             while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {

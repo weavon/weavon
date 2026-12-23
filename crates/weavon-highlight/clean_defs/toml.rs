@@ -58,11 +58,15 @@ pub(crate) fn syntax() -> Syntax {
         .context("Table", Keyword, |c| {
             c.rule(M::Spaces, Normal, Stay)
                 .rule(M::Char('"'), Keyword, Push("Table Quote"))
+                .rule(M::Char('\''), Keyword, Push("Table Literal"))
                 .rule(M::Re(r"\]\]?"), Keyword, Pop(1))
                 .line_end(Pop(1))
         })
         .context("Table Quote", DataType, |c| {
             c.rule(M::Char('"'), DataType, Pop(1)).line_end(Pop(2))
+        })
+        .context("Table Literal", DataType, |c| {
+            c.rule(M::Char('\''), DataType, Pop(1)).line_end(Pop(2))
         })
         .context("Comment", Comment, |c| {
             c.rule(M::Spaces, Comment, Stay)

@@ -125,12 +125,28 @@ pub(super) fn is_size_or_fill(name: &str) -> bool {
     )
 }
 
+pub(in super::super) fn is_unknown_to_pandoc(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "Citep"
+            | "Citet"
+            | "faRemove"
+            | "faTimes"
+            | "textngerman"
+            | "textnswissgerman"
+            | "textswissgerman"
+    )
+}
+
 /// A command that the reader does not know. With `raw_tex`, it is raw TeX.
 pub(crate) fn is_unknown_command(name: &str) -> bool {
     is_unknown_command_for_mode(name, false)
 }
 
 fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
+    if !native && is_unknown_to_pandoc(name) {
+        return true;
+    }
     acronym_form(name).is_none()
         && language_command(name, native).is_none()
         && caption_term(name).is_none()

@@ -7,7 +7,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.skip_argument_tokens();
         let opened = self.bumps;
         self.skip_spaces();
-        let first_non_blank = self.scan().find(|tok| {
+        let first_non_blank = self.ahead().find(|tok| {
             !matches!(
                 tok.tag(),
                 KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment
@@ -346,7 +346,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 idx += 1;
             }
             if let Some(end_idx) = close_pos {
-                self.macros.define(
+                self.define_macro(
                     def_name,
                     Macro {
                         parameters: 0,
@@ -355,6 +355,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         body: std::sync::Arc::from(self.tokens.at(body_start..end_idx)),
                         delimiters: None,
                         from_package: self.package_end.is_some(),
+                        facts: BodyFacts::default(),
                     },
                     self.group_level,
                     false,
@@ -387,7 +388,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&next) = self.tokens.get(scan)
             && next.span.is_source()
             && next.tag() != KindTag::Open
-            && raw_fast::raw_options_end(&self.tokens, scan, &mut 0) == Some(scan)
+            && raw_fast::raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)
+                == Some(scan)
             && !raw_fast::may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
         {
             let suffix_end = if scan == self.position + 1 {

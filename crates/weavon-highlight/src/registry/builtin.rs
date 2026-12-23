@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use super::{BUILTIN_COUNT, HOT_PREFIX_LEN, INDEX_RAW_LEN};
 use crate::clean;
-use crate::syntax::Syntax;
+use crate::syntax::{Matcher, Rule, Syntax};
 use weavon_core::lzma_decompress_prefix;
 
 /// The solid LZMA1 stream of compact binary syntax definitions, ordered with
@@ -377,11 +377,67 @@ pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
         let prefix = lzma_decompress_prefix(SYNTAX_BLOB, end)?;
         expand_syntax(prefix.get(start..end)?)?
     };
-    clean::decode(
+    let mut syntax = clean::decode(
         meta.name(),
         meta.short_name(),
         meta.path(),
         meta.extensions(),
         &bytes,
-    )
+    )?;
+    inline_nested_includes(&mut syntax);
+    Some(syntax)
+}
+
+const MAX_INDEXED_RULES: usize = 64;
+
+pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
+    let plain_target = |rule: &Rule| match &rule.matcher {
+        Matcher::IncludeRules((name, target))
+            if *name == syntax.name && !rule.include_attribute =>
+        {
+            Some(target.clone())
+        }
+        _ => None,
+    };
+    let mut pending: Vec<String> = syntax
+        .contexts
+        .values()
+        .flat_map(|context| context.rules.iter().filter_map(plain_target))
+        .collect();
+    weavon_ast::SortCold::sort_cold(pending.as_mut_slice());
+    pending.dedup();
+    loop {
+        let before = pending.len();
+        pending.retain(|name| {
+            let Some(rules) = without_includes(syntax, name) else {
+                return true;
+            };
+            if rules.len() <= MAX_INDEXED_RULES
+                && let Some(context) = syntax.contexts.get_mut(name)
+            {
+                context.rules = rules;
+            }
+            false
+        });
+        if pending.len() == before {
+            return;
+        }
+    }
+}
+
+fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
+    let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
+    let mut rules = Vec::new();
+    for rule in &syntax.contexts.get(name)?.rules {
+        let Matcher::IncludeRules((other, target)) = &rule.matcher else {
+            rules.push(rule.clone());
+            continue;
+        };
+        let included = &syntax.contexts.get(target)?.rules;
+        if *other != syntax.name || rule.include_attribute || included.iter().any(is_include) {
+            return None;
+        }
+        rules.extend_from_slice(included);
+    }
+    Some(rules)
 }

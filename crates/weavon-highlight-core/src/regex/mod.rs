@@ -1,11 +1,17 @@
 //! Hot regex runtime types and fast backtracking matcher compiled at `opt-level = "s"`.
 
-use std::collections::{HashMap, HashSet};
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 pub mod characters;
 pub mod fast;
+mod memory;
 
 pub use characters::{CharPred, is_alpha_num, is_word_char};
+pub(crate) use memory::AddressMap;
+pub use memory::{AddressHasher, Arrivals, BOUNDARIES, Failed, Key, LineMemory};
 
 /// Fallback set-based matcher callback supplied by `weavon-highlight`.
 pub type MatchBudgetedFn =
@@ -123,6 +129,18 @@ pub struct Compiled {
     pub ordered: bool,
     /// Whether dead-end probe applies.
     pub probe: bool,
+    pub program: ProgramCell,
+}
+
+/// The program that the ordered matcher of `weavon-highlight` builds for a
+/// pattern at its first use. It follows from the pattern.
+#[derive(Clone, Debug, Default)]
+pub struct ProgramCell(pub OnceLock<Option<Arc<dyn Any + Send + Sync>>>);
+
+impl PartialEq for ProgramCell {
+    fn eq(&self, _: &ProgramCell) -> bool {
+        true
+    }
 }
 
 impl Compiled {
@@ -180,14 +198,14 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> Option<(Option<RegexMatch>, usize)> {
         if !self.prefix_allows(input) {
             return None;
         }
-        Some(self.search_after_prefix_with(input, max_steps, dead_ends, base, fallback))
+        Some(self.search_after_prefix_with(input, max_steps, memory, base, fallback))
     }
 
     /// Runs prefix filter + fast engine + cold fallback matcher, avoiding
@@ -196,14 +214,14 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> Option<(FastMatch, usize)> {
         if !self.prefix_allows(input) {
             return None;
         }
-        Some(self.search_after_prefix_fast(input, max_steps, dead_ends, base, fallback))
+        Some(self.search_after_prefix_fast(input, max_steps, memory, base, fallback))
     }
 
     /// Runs the compiled matcher after the caller has already verified
@@ -213,76 +231,41 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> (FastMatch, usize) {
         let mut fast_steps = 0;
-        let compiled_key = std::ptr::from_ref(self) as usize;
+        let fast_key = std::ptr::from_ref(&self.fast) as usize;
         if let Some(fast) = &self.fast
-            && !(self.probe && !dead_ends.1.is_empty() && dead_ends.1.contains(&compiled_key))
+            && (memory.slow.is_empty() || !memory.slow.contains(&fast_key))
         {
-            if !fast.has_captures() {
-                match fast.run_no_captures(input, max_steps) {
-                    Ok((found, steps)) => {
-                        let m = match found {
-                            Some(len) => FastMatch::NoCaptures(len),
-                            None => FastMatch::None,
-                        };
-                        return (m, steps);
-                    }
-                    Err(bail) => {
-                        fast_steps = bail.steps;
-                        if bail.budget_exhausted || fast_steps >= max_steps {
-                            return (FastMatch::None, fast_steps.min(max_steps));
-                        }
-                        if self.probe {
-                            dead_ends.1.insert(compiled_key);
-                        }
-                    }
-                }
-            } else {
+            let limit = Limit::new(max_steps, memory.deadline);
+            let result = if fast.has_captures() {
                 let mut slots = [None; fast::GROUPS];
-                match fast.run(input, &mut slots, max_steps) {
-                    Ok((Some(len), steps)) => {
-                        let mut first: Option<(u8, (usize, usize))> = None;
-                        let mut count = 0usize;
-                        for (g, slot) in slots.iter().enumerate() {
-                            if let Some(pair) = *slot {
-                                count += 1;
-                                if count == 1 {
-                                    first = Some((g as u8, pair));
-                                }
-                            }
-                        }
-                        let m = match (count, first) {
-                            (0, _) => FastMatch::NoCaptures(len),
-                            (1, Some((group, (off, cap_len)))) => FastMatch::SingleCapture {
-                                len,
-                                group,
-                                off,
-                                cap_len,
-                            },
-                            _ => FastMatch::Many(RegexMatch {
-                                len,
-                                captures: (0..)
-                                    .zip(slots)
-                                    .filter_map(|(group, slot)| Some((group, slot?)))
-                                    .collect(),
-                            }),
-                        };
-                        return (m, steps);
+                fast.run(input, &mut slots, limit).map(|(len, steps)| {
+                    (
+                        len.map_or(FastMatch::None, |len| FastMatch::new(len, &slots)),
+                        steps,
+                    )
+                })
+            } else {
+                fast.run_no_captures(input, limit)
+                    .map(|(len, steps)| (len.map_or(FastMatch::None, FastMatch::NoCaptures), steps))
+            };
+            match result {
+                Ok((found, steps)) => {
+                    if steps > MAX_WASTED_STEPS.max(MAX_WASTED_STEPS / 64 * found.len()) {
+                        memory.slow.insert(fast_key);
                     }
-                    Ok((None, steps)) => return (FastMatch::None, steps),
-                    Err(bail) => {
-                        fast_steps = bail.steps;
-                        if bail.budget_exhausted || fast_steps >= max_steps {
-                            return (FastMatch::None, fast_steps.min(max_steps));
-                        }
-                        if self.probe {
-                            dead_ends.1.insert(compiled_key);
-                        }
+                    return (found, steps);
+                }
+                Err(bail) => {
+                    fast_steps = bail.steps;
+                    if bail.budget_exhausted || fast_steps >= max_steps {
+                        return (FastMatch::None, fast_steps.min(max_steps));
                     }
+                    memory.slow.insert(fast_key);
                 }
             }
         }
@@ -295,7 +278,8 @@ impl Compiled {
                 max_steps: remaining_budget,
                 ordered: self.ordered,
                 probe: self.probe,
-                dead_ends,
+                program: Some(&self.program),
+                memory,
                 base,
             },
         );
@@ -312,11 +296,11 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> (Option<RegexMatch>, usize) {
-        let (m, steps) = self.search_after_prefix_fast(input, max_steps, dead_ends, base, fallback);
+        let (m, steps) = self.search_after_prefix_fast(input, max_steps, memory, base, fallback);
         (m.into_option(), steps)
     }
 }
@@ -340,6 +324,35 @@ pub enum FastMatch {
 }
 
 impl FastMatch {
+    fn new(len: usize, slots: &fast::Slots) -> Self {
+        let mut captures = (0..).zip(slots).filter_map(|(g, slot)| Some((g, (*slot)?)));
+        match (captures.next(), captures.next()) {
+            (None, _) => Self::NoCaptures(len),
+            (Some((group, (off, cap_len))), None) => Self::SingleCapture {
+                len,
+                group,
+                off,
+                cap_len,
+            },
+            (Some(first), Some(second)) => Self::Many(RegexMatch {
+                len,
+                captures: [first, second]
+                    .into_iter()
+                    .chain(captures)
+                    .map(|(group, slot)| (usize::from(group), slot))
+                    .collect(),
+            }),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::NoCaptures(len) | Self::SingleCapture { len, .. } => *len,
+            Self::Many(found) => found.len,
+        }
+    }
+
     pub fn from_option(m: Option<RegexMatch>) -> Self {
         match m {
             None => Self::None,
@@ -399,11 +412,18 @@ pub struct Search<'a> {
     pub ordered: bool,
     /// Whether the probe runs first.
     pub probe: bool,
-    /// The memory of the probe for the line that holds the input.
-    pub dead_ends: &'a mut DeadEnds,
+    /// The program of the ordered matcher, or `None` for the set search alone.
+    pub program: Option<&'a ProgramCell>,
+    /// The memory of the matchers for the line that holds the input.
+    pub memory: &'a mut LineMemory,
     /// The byte offset of the input in that line.
     pub base: usize,
 }
+
+/// The most steps of a call of the fast matcher before its pattern moves to
+/// the matcher with a memory for the rest of the line. A long match permits
+/// 8 steps for each byte.
+const MAX_WASTED_STEPS: usize = 512;
 
 /// The deepest pattern tree that [`first_chars`] looks into.
 pub const MAX_FIRST_DEPTH: usize = 64;
@@ -446,19 +466,52 @@ fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
     }
 }
 
-/// The memory of the probe for one line.
-#[derive(Debug, Default)]
-pub struct DeadEnds(pub HashSet<(usize, usize)>, pub HashSet<usize>);
+pub const DEADLINE_STEPS: usize = 1 << 16;
 
-impl DeadEnds {
-    /// Forgets all dead ends, for a new line.
-    #[inline]
-    pub fn clear(&mut self) {
-        if !self.0.is_empty() {
-            self.0.clear();
-        }
-        if !self.1.is_empty() {
-            self.1.clear();
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    next_check: usize,
+    interval: usize,
+    max_steps: usize,
+    deadline: Option<Instant>,
+}
+
+impl Limit {
+    pub fn new(max_steps: usize, deadline: Option<Instant>) -> Limit {
+        Limit::with_interval(DEADLINE_STEPS, max_steps, deadline)
+    }
+
+    /// Reads the clock after each `interval` steps.
+    pub fn with_interval(interval: usize, max_steps: usize, deadline: Option<Instant>) -> Limit {
+        Limit {
+            next_check: max_steps.min(interval),
+            interval,
+            max_steps,
+            deadline,
         }
     }
+
+    #[inline(always)]
+    pub fn is_over(&mut self, steps: usize) -> bool {
+        steps > self.next_check && self.check(steps)
+    }
+
+    #[inline(always)]
+    fn steps_to_check(&self, steps: usize) -> usize {
+        self.next_check.saturating_sub(steps)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check(&mut self, steps: usize) -> bool {
+        if steps > self.max_steps || is_past(self.deadline) {
+            return true;
+        }
+        self.next_check = self.max_steps.min(steps.saturating_add(self.interval));
+        false
+    }
+}
+
+fn is_past(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
