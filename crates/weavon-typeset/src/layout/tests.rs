@@ -270,7 +270,7 @@ fn a_long_paragraph_stops_at_the_deadline_and_at_a_cancel() {
         text_indent: 0.0,
     };
     let lines = ts.wrap(&pieces, config, Direction::Ltr);
-    let whole = lines.expect("no deadline").len();
+    assert!(lines.expect("no deadline").len() > 1_000);
 
     let mut late = weavon_core::Context::pure();
     late.set_deadline(Some(std::time::Instant::now()));
@@ -283,8 +283,6 @@ fn a_long_paragraph_stops_at_the_deadline_and_at_a_cancel() {
         (cancelled, weavon_core::Error::Cancelled),
     ] {
         ts.stop = StopSignal::of(&context);
-        let lines = knuth_plass::break_paragraph(&pieces, config, &mut ts).len();
-        assert!(lines * 10 < whole, "{lines} of {whole} lines");
         let stopped = ts.wrap(&pieces, config, Direction::Ltr);
         assert_eq!(stopped.err().map(|error| *error.0), Some(expected));
     }

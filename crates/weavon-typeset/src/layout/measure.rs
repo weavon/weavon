@@ -124,7 +124,7 @@ impl<'d> Layout<'d, '_> {
                 for raw_line in text.split('\n') {
                     let expanded = raw_line.replace('\t', "    ");
                     let pieces = vec![Piece::Text(expanded, id)];
-                    let wrapped = wrap(&pieces, inner_w, &mut self.ts);
+                    let wrapped = wrap(&pieces, inner_w, &mut self.ts)?;
                     total_lines += wrapped.len().max(1);
                 }
                 Ok((2.0 * pad + total_lines.max(1) as f64 * code_lh, para_gap))
@@ -319,7 +319,7 @@ impl<'d> Layout<'d, '_> {
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
         let line_count =
-            wrap_with_soft_hyphens(&pieces, w, self.s.hyphens != Hyphens::None, &mut self.ts)
+            wrap_with_soft_hyphens(&pieces, w, self.s.hyphens != Hyphens::None, &mut self.ts)?
                 .len()
                 .max(1);
         Ok((idx, heading_lh, line_count))
@@ -375,7 +375,7 @@ impl<'d> Layout<'d, '_> {
         let table_lh = word.map_or(eff_size * 1.35, |word| word.lh);
         let pads = word.map_or(2.0 * eff_pad, |word| word.pad.y());
         let widths = self.table_widths(table, &built.natural, &built.minimum, w, 2.0 * eff_pad);
-        let row_height = |layout: &mut Self, cells: &[CellFlow]| {
+        let row_height = |layout: &mut Self, cells: &[CellFlow]| -> Result<f64> {
             let mut tallest = table_lh;
             for cell in cells {
                 let cw: f64 = widths
@@ -384,15 +384,15 @@ impl<'d> Layout<'d, '_> {
                     .iter()
                     .sum();
                 let w = (cw - 2.0 * eff_pad).max(1.0);
-                tallest = tallest.max(layout.cell_height(cell, w, eff_size, table_lh));
+                tallest = tallest.max(layout.cell_height(cell, w, eff_size, table_lh)?);
             }
-            tallest
+            Ok(tallest)
         };
         if let Some(extra_pad) = first_row_extra_pad {
-            let height = built
-                .flows
-                .first()
-                .map_or(table_lh, |(cells, _)| row_height(self, cells));
+            let height = match built.flows.first() {
+                Some((cells, _)) => row_height(self, cells)?,
+                None => table_lh,
+            };
             let page_lines = ((self.top()
                 - self.bottom()
                 - 2.0 * (self.reserved_bottom_pad() + extra_pad)
@@ -407,7 +407,7 @@ impl<'d> Layout<'d, '_> {
         }
         let mut total = 0.0f64;
         for (cells, _) in &built.flows {
-            total += row_height(self, cells) + pads;
+            total += row_height(self, cells)? + pads;
         }
         Ok(total)
     }

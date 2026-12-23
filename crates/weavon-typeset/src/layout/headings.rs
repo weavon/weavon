@@ -390,14 +390,15 @@ impl<'d> Layout<'d, '_> {
         );
         let mut cur_w = self.effective_width(x, w);
         let heading_align = heading.align;
-        let mut lines = self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir);
+        let mut lines =
+            self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir)?;
         // Keep the heading with at least two lines of the next block.
         let keep = lines.len() as f64 * lh + 2.5 * self.body_lh();
         self.ensure(keep)?;
         let next_w = self.effective_width(x, w);
         if (next_w - cur_w).abs() >= 0.5 {
             cur_w = next_w;
-            lines = self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir);
+            lines = self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir)?;
         }
         let boxed = source.filter(BlockFormat::boxed);
         if let Some(format) = &boxed {
@@ -416,7 +417,8 @@ impl<'d> Layout<'d, '_> {
             let next_w = self.effective_width(x, w);
             if (next_w - cur_w).abs() >= 0.5 {
                 cur_w = next_w;
-                lines = self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir);
+                lines =
+                    self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir)?;
             }
         }
         let page = self.page_index();
@@ -469,7 +471,7 @@ impl<'d> Layout<'d, '_> {
                         size,
                         heading_align,
                         heading_dir,
-                    );
+                    )?;
                     idx = 0;
                     continue;
                 }
@@ -498,7 +500,7 @@ impl<'d> Layout<'d, '_> {
         size: f64,
         align: Align,
         heading_dir: Direction,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let mut lines = if knuth_plass::pieces_have_cjk(pieces) {
             knuth_plass::break_paragraph(
                 pieces,
@@ -519,13 +521,13 @@ impl<'d> Layout<'d, '_> {
                     text_indent: 0.0,
                 },
                 &mut self.ts,
-            )
+            )?
         } else {
-            wrap_with_soft_hyphens(pieces, w, false, &mut self.ts)
+            wrap_with_soft_hyphens(pieces, w, false, &mut self.ts)?
         };
         for line in &mut lines {
             line.base_dir = heading_dir;
         }
-        lines
+        Ok(lines)
     }
 }

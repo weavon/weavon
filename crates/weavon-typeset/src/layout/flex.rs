@@ -127,7 +127,7 @@ impl<'d> Layout<'d, '_> {
                 let mut widest = 0.0f64;
                 for child in children {
                     let pieces = self.measure_flow(slice::from_ref(child), &base_style, depth)?;
-                    let lines = wrap(&pieces, f64::INFINITY, &mut self.ts);
+                    let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
                     let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
                     widest = widest.max(w);
                 }
@@ -136,7 +136,7 @@ impl<'d> Layout<'d, '_> {
             }
             other => {
                 let pieces = self.measure_flow(slice::from_ref(other), &base_style, depth)?;
-                let lines = wrap(&pieces, f64::INFINITY, &mut self.ts);
+                let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
                 let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
                 Ok(w.clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
             }

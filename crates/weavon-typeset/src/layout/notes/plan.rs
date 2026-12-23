@@ -255,7 +255,7 @@ impl<'d> Layout<'d, '_> {
                     self.inline_pieces(inlines, &style, 1, &mut pieces, false)?;
                     let dir = paragraph_base_direction(&pieces, self.s.dir);
                     let lines =
-                        self.wrap_table_cell(&pieces, width, m.size, self.s.text_align, dir);
+                        self.wrap_table_cell(&pieces, width, m.size, self.s.text_align, dir)?;
                     let mut line_gap = gap;
                     for line in lines {
                         let (above, below) = line.line_vertical_extra(m.size, m.lh, &self.ts);

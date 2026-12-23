@@ -62,7 +62,7 @@ fn knuth_plass_beats_greedy_variance_on_classic_paragraph() -> Result<()> {
     push_words(&mut pieces, sample, id, false);
 
     let width = 190.0;
-    let greedy = wrap(&pieces, width, &mut ts);
+    let greedy = wrap(&pieces, width, &mut ts)?;
     let kp = break_paragraph(
         &pieces,
         BreakConfig {
@@ -82,7 +82,7 @@ fn knuth_plass_beats_greedy_variance_on_classic_paragraph() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
 
     assert!(kp.len() >= 3);
     let greedy_var = line_variance(&greedy, width, &mut ts);
@@ -122,7 +122,7 @@ fn hyphenation_inserts_discretionary_hyphen_and_respects_none() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
     let without_hyph = break_paragraph(
         &pieces,
         BreakConfig {
@@ -142,7 +142,7 @@ fn hyphenation_inserts_discretionary_hyphen_and_respects_none() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
 
     assert!(
         with_hyph
@@ -185,7 +185,7 @@ fn justified_lines_fill_width_with_bounded_tz_and_flush_left_last_line() -> Resu
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
     assert!(lines.len() >= 3);
     // First line starts with left double quote -> hangs slightly into left margin.
     assert!(
@@ -253,7 +253,7 @@ fn falls_back_cleanly_on_unbreakable_overlong_url() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
     assert!(lines.len() >= 2);
     let joined: String = lines.iter().map(line_text).collect();
     assert!(joined.contains("https://example.org"));
@@ -293,7 +293,7 @@ fn bounds_item_construction_and_solver_budget_on_adversarial_inputs() -> Result<
         build_items(&huge_token, cfg, &mut ts).is_none(),
         "oversized token must abort incrementally during build_items"
     );
-    let lines = break_paragraph(&huge_token, cfg, &mut ts);
+    let lines = break_paragraph(&huge_token, cfg, &mut ts)?;
     assert!(!lines.is_empty());
     if std::env::var_os("WEAVON_TIMING").is_some() {
         assert!(
@@ -337,7 +337,7 @@ fn bounds_item_construction_and_solver_budget_on_adversarial_inputs() -> Result<
         solved.is_none() && budget == 0,
         "pathological active-node fan-out must exhaust work budget and return None"
     );
-    let fallback_lines = break_paragraph(&dense_active, wide_cfg, &mut ts);
+    let fallback_lines = break_paragraph(&dense_active, wide_cfg, &mut ts)?;
     assert!(!fallback_lines.is_empty());
     if std::env::var_os("WEAVON_TIMING").is_some() {
         assert!(
@@ -377,7 +377,7 @@ fn final_line_never_overflows_by_relying_on_unapplied_shrink() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
     assert!(
         lines.len() >= 2,
         "73.36pt unhyphenated word on 72pt width must break across lines"
@@ -422,7 +422,7 @@ fn greedy_fallback_preserves_explicit_soft_hyphens() -> Result<()> {
             text_indent: 0.0,
         },
         &mut ts,
-    );
+    )?;
     assert!(
         lines
             .iter()

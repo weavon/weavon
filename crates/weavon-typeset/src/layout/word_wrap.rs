@@ -26,21 +26,20 @@ impl GreedySyllable {
 
 /// Wraps pieces greedily into lines of at most `width` points, honoring
 /// explicit soft hyphens (`U+00AD`) as discretionary break opportunities.
-pub(crate) fn wrap(pieces: &[Piece], width: f64, ts: &mut Typeset) -> Vec<Line> {
+pub(crate) fn wrap(pieces: &[Piece], width: f64, ts: &mut Typeset) -> Result<Vec<Line>> {
     wrap_with_soft_hyphens(pieces, width, true, ts)
 }
 
 /// Wraps pieces greedily into lines of at most `width` points. When
 /// `allow_soft_hyphens` is `true`, explicit soft hyphens (`U+00AD`) act as
 /// break opportunities (emitting a discretionary hyphen with `/ActualText`
-/// `<FEFF00AD>` when broken) and unused soft hyphens are stripped. After the
-/// stop of the conversion, the lines hold only the first pieces.
+/// `<FEFF00AD>` when broken) and unused soft hyphens are stripped.
 pub(crate) fn wrap_with_soft_hyphens(
     pieces: &[Piece],
     width: f64,
     allow_soft_hyphens: bool,
     ts: &mut Typeset,
-) -> Vec<Line> {
+) -> Result<Vec<Line>> {
     let mut lines = Vec::new();
     let mut line = Line::default();
     let mut word: Vec<GreedySyllable> = Vec::new();
@@ -56,9 +55,7 @@ pub(crate) fn wrap_with_soft_hyphens(
     };
 
     for piece in pieces {
-        if ts.stop.step().is_err() {
-            break;
-        }
+        ts.stop.step()?;
         match piece {
             Piece::Text(text, style) => {
                 let starts_shy = allow_soft_hyphens && text.starts_with('\u{00AD}');
@@ -151,7 +148,7 @@ pub(crate) fn wrap_with_soft_hyphens(
     if !line.segs.is_empty() || !line.anchors.is_empty() {
         lines.push(line);
     }
-    lines
+    Ok(lines)
 }
 
 /// Returns `true` when `c` continues the preceding grapheme cluster and must

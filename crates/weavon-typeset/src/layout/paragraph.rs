@@ -218,7 +218,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
         cell_dir: Direction,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         self.wrap_cell_para(pieces, w, 0.0, base, align, cell_dir)
     }
 
@@ -231,15 +231,15 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
         cell_dir: Direction,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let resolved_align = align.resolve(cell_dir);
         let mut cfg = self.table_cell_break_config(w, base, resolved_align);
         cfg.text_indent = first;
-        let mut lines = knuth_plass::break_paragraph(pieces, cfg, &mut self.ts);
+        let mut lines = knuth_plass::break_paragraph(pieces, cfg, &mut self.ts)?;
         for line in &mut lines {
             line.base_dir = cell_dir;
         }
-        lines
+        Ok(lines)
     }
 
     /// Reconstructs remaining wrapped lines back into inline pieces so a

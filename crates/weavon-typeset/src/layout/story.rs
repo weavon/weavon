@@ -218,9 +218,9 @@ impl Layout<'_, '_> {
             let size = if size > 0.0 { size } else { format.size };
             let first = if index == 0 { format.first_line } else { 0.0 };
             let lines = if segments.len() == 1 {
-                self.lay_text(&segments, text, first, size, format.align)
+                self.lay_text(&segments, text, first, size, format.align)?
             } else {
-                self.lay_tabs(segments, para, column, first, size)
+                self.lay_tabs(segments, para, column, first, size)?
             };
             self.place_lines(lines, format, size, out);
         }
@@ -303,7 +303,13 @@ impl Layout<'_, '_> {
         }))
     }
 
-    fn story_lines(&mut self, pieces: &[Piece], w: f64, size: f64, align: Align) -> Vec<Line> {
+    fn story_lines(
+        &mut self,
+        pieces: &[Piece],
+        w: f64,
+        size: f64,
+        align: Align,
+    ) -> Result<Vec<Line>> {
         let dir = paragraph_base_direction(pieces, self.effective_dir());
         self.wrap_table_cell(pieces, w, size, align, dir)
     }
@@ -317,27 +323,27 @@ impl Layout<'_, '_> {
         first: f64,
         size: f64,
         align: Align,
-    ) -> Vec<Vec<(f64, f64, Align, Line)>> {
+    ) -> Result<Vec<Vec<(f64, f64, Align, Line)>>> {
         let pieces = segments.first().map(|segment| segment.pieces.as_slice());
         let pieces = pieces.unwrap_or_default();
         if pieces.is_empty() {
-            return vec![Vec::new()];
+            return Ok(vec![Vec::new()]);
         }
         // A font that is wider than the font of Word must not split a word.
         let config = self.table_cell_break_config(f64::INFINITY, size, align);
-        let (_, widest) = knuth_plass::measure_cell_bounds(pieces, config, &mut self.ts);
+        let (_, widest) = knuth_plass::measure_cell_bounds(pieces, config, &mut self.ts)?;
         let w = column.w.max(widest);
-        let lines = self.story_lines(pieces, w, size, align);
+        let lines = self.story_lines(pieces, w, size, align)?;
         if lines.is_empty() {
-            return vec![Vec::new()];
+            return Ok(vec![Vec::new()]);
         }
         let lines = lines.into_iter().enumerate();
-        lines
+        Ok(lines
             .map(|(index, line)| {
                 let first = if index == 0 { first } else { 0.0 };
                 vec![(column.x + first, w - first, align, line)]
             })
-            .collect()
+            .collect())
     }
 
     /// The lines of a paragraph part with tabs. Only the text after the last
@@ -349,7 +355,7 @@ impl Layout<'_, '_> {
         column: Column,
         first: f64,
         size: f64,
-    ) -> Vec<Vec<(f64, f64, Align, Line)>> {
+    ) -> Result<Vec<Vec<(f64, f64, Align, Line)>>> {
         let format = &para.format;
         let end = column.w - format.end;
         let mut cursor = format.start + first;
@@ -357,7 +363,7 @@ impl Layout<'_, '_> {
         let mut moves = matches!(format.align, Align::Center | Align::End);
         let last = segments.len() - 1;
         for (index, segment) in segments.into_iter().enumerate() {
-            let lines = self.story_lines(&segment.pieces, f64::INFINITY, size, Align::Left);
+            let lines = self.story_lines(&segment.pieces, f64::INFINITY, size, Align::Left)?;
             let mut lines = lines.into_iter();
             let line = lines.next();
             let width = line.as_ref().map_or(0.0, |line| line.width);
@@ -388,7 +394,7 @@ impl Layout<'_, '_> {
             let start = start.max(cursor);
             let room = end - start;
             if index == last && align == Align::Start && width > room && room > MIN_COLUMN {
-                let lines = self.story_lines(&segment.pieces, room, size, Align::Left);
+                let lines = self.story_lines(&segment.pieces, room, size, Align::Left)?;
                 for (k, line) in lines.into_iter().enumerate() {
                     if k > 0 {
                         out.push(Vec::new());
@@ -397,7 +403,7 @@ impl Layout<'_, '_> {
                         row.push((column.x + start, room, Align::Left, line));
                     }
                 }
-                return out;
+                return Ok(out);
             }
             if let (Some(row), Some(line)) = (out.last_mut(), line) {
                 row.push((column.x + start, width, Align::Left, line));
@@ -415,7 +421,7 @@ impl Layout<'_, '_> {
                 *x += shift;
             }
         }
-        out
+        Ok(out)
     }
 
     fn next_stop(&self, para: &StoryPara, cursor: f64) -> (f64, Align) {

@@ -126,12 +126,13 @@ impl RunStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StyleId(pub(super) u16);
 
-/// The cancel token and the deadline of a conversion.
+const STEPS_BETWEEN_STOP_CHECKS: u32 = 256;
+
 #[derive(Clone, Default)]
 pub(crate) struct StopSignal {
     cancel: Option<CancelToken>,
     deadline: Option<Instant>,
-    steps: u8,
+    unchecked_steps: u32,
 }
 
 impl StopSignal {
@@ -139,7 +140,7 @@ impl StopSignal {
         Self {
             cancel: context.cancel_token().cloned(),
             deadline: context.deadline(),
-            steps: 0,
+            unchecked_steps: 0,
         }
     }
 
@@ -150,15 +151,14 @@ impl StopSignal {
         Ok(Context::check_deadline_at(self.deadline)?)
     }
 
-    /// Counts one step of a long loop, and does the check at each 256th step.
     #[inline]
     pub(crate) fn step(&mut self) -> Result<()> {
-        self.steps = self.steps.wrapping_add(1);
-        if self.steps == 0 {
-            self.check()
-        } else {
-            Ok(())
+        self.unchecked_steps += 1;
+        if self.unchecked_steps < STEPS_BETWEEN_STOP_CHECKS {
+            return Ok(());
         }
+        self.unchecked_steps = 0;
+        self.check()
     }
 }
 
@@ -262,8 +262,7 @@ impl Typeset {
             protrusion: config.protrusion && base_dir != Direction::Rtl,
             ..config
         };
-        let mut lines = knuth_plass::break_paragraph(pieces, config, self);
-        self.stop.check()?;
+        let mut lines = knuth_plass::break_paragraph(pieces, config, self)?;
         for line in &mut lines {
             line.base_dir = base_dir;
         }

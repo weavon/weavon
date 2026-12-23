@@ -232,7 +232,7 @@ impl<'d> Layout<'d, '_> {
                 left += width;
             }
 
-            let layouts = self.band_row_layouts(&flows, &elems, band, &widths, pad, size);
+            let layouts = self.band_row_layouts(&flows, &elems, band, &widths, pad, size)?;
             let rows: Vec<TableRow> = layouts
                 .into_iter()
                 .enumerate()
@@ -331,7 +331,7 @@ impl<'d> Layout<'d, '_> {
         widths: &[f64],
         pad: Pad,
         size: f64,
-    ) -> Vec<RowLayout> {
+    ) -> Result<Vec<RowLayout>> {
         let mut layouts: Vec<RowLayout> = Vec::with_capacity(flows.len());
         for ((cells, spanned_gaps), elems) in flows.iter().zip(elems) {
             let mut cell_layouts = Vec::new();
@@ -349,7 +349,7 @@ impl<'d> Layout<'d, '_> {
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size);
+                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size)?;
                 cell_layouts.push(CellLayout {
                     col: local_col,
                     span: local_span,
@@ -390,7 +390,7 @@ impl<'d> Layout<'d, '_> {
                 spanned_gaps: local_gaps,
             });
         }
-        layouts
+        Ok(layouts)
     }
 
     pub(super) fn build_table_flows(
@@ -515,7 +515,7 @@ impl<'d> Layout<'d, '_> {
                     }
                     let measure_cfg = self.table_cell_break_config(f64::INFINITY, size, align);
                     let (cell_nat, cell_min) =
-                        knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts);
+                        knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts)?;
                     if col_span == 1 {
                         if let Some(slot) = natural.get_mut(col) {
                             *slot = slot.max(cell_nat);
@@ -679,11 +679,16 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    fn wrap_cell(&mut self, cell: &CellFlow, w: f64, size: f64) -> (Vec<Line>, Vec<LineBox>) {
+    fn wrap_cell(
+        &mut self,
+        cell: &CellFlow,
+        w: f64,
+        size: f64,
+    ) -> Result<(Vec<Line>, Vec<LineBox>)> {
         let dir = paragraph_base_direction(&cell.pieces, self.effective_dir());
         if cell.paras.is_empty() {
-            let lines = self.wrap_table_cell(&cell.pieces, w, size, cell.align, dir);
-            return (lines, Vec::new());
+            let lines = self.wrap_table_cell(&cell.pieces, w, size, cell.align, dir)?;
+            return Ok((lines, Vec::new()));
         }
         let (mut lines, mut boxes) = (Vec::new(), Vec::new());
         for para in &cell.paras {
@@ -697,7 +702,7 @@ impl<'d> Layout<'d, '_> {
             let (size, align) = (line_box.size, line_box.align);
             let label = cell.pieces.get(para.label.clone()).unwrap_or_default();
             if !label.is_empty()
-                && let label = self.wrap_table_cell(label, f64::INFINITY, size, Align::Left, dir)
+                && let label = self.wrap_table_cell(label, f64::INFINITY, size, Align::Left, dir)?
                 && let Some(label) = label.into_iter().next()
             {
                 lines.push(label);
@@ -710,7 +715,7 @@ impl<'d> Layout<'d, '_> {
                 line_box.before = 0.0;
             }
             let pieces = cell.pieces.get(para.pieces.clone()).unwrap_or_default();
-            let wrapped = self.wrap_cell_para(pieces, width, para.first, size, align, dir);
+            let wrapped = self.wrap_cell_para(pieces, width, para.first, size, align, dir)?;
             let last = wrapped.len().saturating_sub(1);
             for (k, line) in wrapped.into_iter().enumerate() {
                 lines.push(line);
@@ -721,16 +726,22 @@ impl<'d> Layout<'d, '_> {
                 });
             }
         }
-        (lines, boxes)
+        Ok((lines, boxes))
     }
 
-    pub(super) fn cell_height(&mut self, cell: &CellFlow, w: f64, size: f64, lh: f64) -> f64 {
-        let (lines, boxes) = self.wrap_cell(cell, w, size);
-        if boxes.is_empty() {
+    pub(super) fn cell_height(
+        &mut self,
+        cell: &CellFlow,
+        w: f64,
+        size: f64,
+        lh: f64,
+    ) -> Result<f64> {
+        let (lines, boxes) = self.wrap_cell(cell, w, size)?;
+        Ok(if boxes.is_empty() {
             lines.len() as f64 * lh
         } else {
             boxes.iter().map(LineBox::height).sum()
-        }
+        })
     }
 }
 

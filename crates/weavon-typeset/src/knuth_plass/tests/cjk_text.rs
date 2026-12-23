@@ -227,7 +227,7 @@ fn cjk_spaceless_justified_uses_knuth_plass_not_greedy_and_hits_measure() -> Res
     // Without CJK inter-char glue, 15 chars = 150pt cannot expand to 154pt
     // under 2% Tz (max 153pt) and would fall back to unjustified greedy wrap.
     let measure = 154.0;
-    let lines = break_paragraph(&pieces, cjk_cfg(measure), &mut ts);
+    let lines = break_paragraph(&pieces, cjk_cfg(measure), &mut ts)?;
     assert!(lines.len() >= 5, "expected multi-line CJK paragraph");
     for (idx, line) in lines[..lines.len() - 1].iter().enumerate() {
         assert!(
@@ -272,14 +272,14 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
         align: Align::Left,
         ..cjk_cfg(500.0)
     };
-    let measure_single = |pieces: &[Piece], ts: &mut Typeset| -> Line {
-        let lines = break_paragraph(pieces, cfg, ts);
+    let measure_single = |pieces: &[Piece], ts: &mut Typeset| -> Result<Line> {
+        let lines = break_paragraph(pieces, cfg, ts)?;
         assert_eq!(lines.len(), 1);
-        lines.into_iter().next().expect("single line")
+        Ok(lines.into_iter().next().expect("single line"))
     };
 
     // 1. Mid-line CJK <-> Latin and CJK <-> digit get 0.25em = 2.5pt.
-    let l1 = measure_single(&[Piece::Text("中文Rust2026年".into(), id)], &mut ts);
+    let l1 = measure_single(&[Piece::Text("中文Rust2026年".into(), id)], &mut ts)?;
     let seg_文 = l1.segs.iter().find(|s| s.text == "文").expect("文");
     assert!(
         (seg_文.extra_advance - 2.5).abs() < 0.01,
@@ -305,7 +305,7 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
             Piece::Text("Rust".into(), id),
         ],
         &mut ts,
-    );
+    )?;
     assert!(
         l2.segs.iter().all(|s| s.extra_advance.abs() < 1e-6),
         "explicit space must not add extra autospace: {:?}",
@@ -323,7 +323,7 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
     );
 
     // 3. Adjacent to fullwidth punctuation: no autospace added on top of punct space.
-    let l3 = measure_single(&[Piece::Text("中文，ABC".into(), id)], &mut ts);
+    let l3 = measure_single(&[Piece::Text("中文，ABC".into(), id)], &mut ts)?;
     let seg_comma = l3.segs.iter().find(|s| s.text == "，").expect("，");
     assert!(
         (seg_comma.extra_advance - 5.0).abs() < 0.01,
@@ -338,7 +338,7 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
             Piece::Text("1".into(), sup_id),
         ],
         &mut ts,
-    );
+    )?;
     assert!(
         l4.segs.iter().all(|s| s.extra_advance.abs() < 1e-6),
         "superscript footnote marker must not receive autospace: {:?}",
@@ -349,7 +349,7 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
     );
 
     // 5. Korean Hangul <-> Latin/digit gets NO autospace (KLReq & CSS Text 4).
-    let l5 = measure_single(&[Piece::Text("한국어PDF를2026년에".into(), id)], &mut ts);
+    let l5 = measure_single(&[Piece::Text("한국어PDF를2026년에".into(), id)], &mut ts)?;
     for seg in &l5.segs {
         assert!(
             seg.extra_advance.abs() < 1e-6,
@@ -364,7 +364,7 @@ fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
         align: Align::Left,
         ..cjk_cfg(25.0)
     };
-    let wrapped = break_paragraph(&[Piece::Text("中文Rust".into(), id)], narrow, &mut ts);
+    let wrapped = break_paragraph(&[Piece::Text("中文Rust".into(), id)], narrow, &mut ts)?;
     assert_eq!(wrapped.len(), 2);
     let end_seg = wrapped[0].segs.last().expect("last seg on line 0");
     assert!(
@@ -390,7 +390,7 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
         &[Piece::Text("中文（「测试」），下一句。".into(), id)],
         left_cfg,
         &mut ts,
-    );
+    )?;
     assert_eq!(lines.len(), 1);
     let line = &lines[0];
     // Uncompressed 13 chars = 130pt.
@@ -414,7 +414,7 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
         &[Piece::Text(just_text.into(), id)],
         cjk_cfg(measure),
         &mut ts,
-    );
+    )?;
     assert!(jlines.len() >= 2);
     let line0 = &jlines[0];
     assert!(line0.justified && (line0.width - measure).abs() < 0.02);
@@ -440,7 +440,7 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
         )],
         cjk_cfg(98.0),
         &mut ts,
-    );
+    )?;
     let nl0 = &nested_just[0];
     for mark in ["（", "」", "）"] {
         let seg = nl0.segs.iter().find(|s| s.text == mark).expect(mark);
@@ -461,7 +461,7 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
             ..cjk_cfg(70.0)
         },
         &mut ts,
-    );
+    )?;
     assert!(wlines.len() >= 2, "expected break after 。 before 「");
     let last_l0 = wlines[0].segs.last().expect("line 0 end");
     assert_eq!(last_l0.text, "。");
@@ -489,12 +489,12 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
             ..left_cfg
         },
         &mut ts,
-    );
+    )?;
     assert!(
         space_first_p[0].segs[0].lead_shift.abs() < 1e-6,
         "SpaceFirst mode preserves fullwidth 「 at paragraph start"
     );
-    let normal_p = break_paragraph(&para_open, left_cfg, &mut ts);
+    let normal_p = break_paragraph(&para_open, left_cfg, &mut ts)?;
     assert!(
         (normal_p[0].segs[0].lead_shift + 5.0).abs() < 0.01,
         "Normal mode trims 「 at paragraph start"
@@ -506,7 +506,7 @@ fn cjk_punctuation_compression_freed_stretch_and_line_edge_trimming() -> Result<
         &[Piece::Text("繁體中文，測試。".into(), tc_id)],
         left_cfg,
         &mut tc_ts,
-    );
+    )?;
     let tc_comma = tc_lines[0]
         .segs
         .iter()
@@ -531,7 +531,7 @@ fn cjk_text_indent_and_word_break_keep_all() -> Result<()> {
             ..cjk_cfg(100.0)
         },
         &mut ts,
-    );
+    )?;
     assert!(lines.len() >= 3);
     assert!((lines[0].indent - 20.0).abs() < 0.01);
     assert!((lines[0].width - 80.0).abs() < 0.05);
@@ -556,7 +556,7 @@ fn cjk_text_indent_and_word_break_keep_all() -> Result<()> {
             ..cjk_cfg(75.0)
         },
         &mut ko_ts,
-    );
+    )?;
     let rendered: Vec<String> = keep_lines.iter().map(line_text).collect();
     assert!(
         rendered.iter().any(|l| l.trim() == "한글레이아웃"),

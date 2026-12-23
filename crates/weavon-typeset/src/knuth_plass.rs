@@ -16,6 +16,8 @@ use std::mem;
 use weavon_ast::Text;
 use weavon_font::{LineBreakStrictness, WordBreak};
 
+use crate::PdfResult as Result;
+
 use super::cjk::{
     self, BoundarySide, CjkClass, CjkGlueKind, PunctMetrics, TextAutospace, TextSpacingTrim,
 };
@@ -315,12 +317,12 @@ pub(crate) fn measure_cell_bounds(
     pieces: &[Piece],
     config: BreakConfig,
     ts: &mut Typeset,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
     if !pieces_have_cjk(pieces) {
-        let lines = super::layout::wrap(pieces, f64::INFINITY, ts);
+        let lines = super::layout::wrap(pieces, f64::INFINITY, ts)?;
         let natural = lines.iter().map(|line| line.width).fold(0.0, f64::max);
         let minimum = super::layout::widest_word(pieces, ts);
-        return (natural, minimum);
+        return Ok((natural, minimum));
     }
     let mut max_natural = 0.0f64;
     let mut max_minimum = 0.0f64;
@@ -328,7 +330,7 @@ pub(crate) fn measure_cell_bounds(
     for (idx, piece) in pieces.iter().enumerate() {
         if matches!(piece, Piece::Break) {
             let sub = pieces.get(start..idx).unwrap_or_default();
-            let (nat, min_w) = measure_cjk_subparagraph_bounds(sub, config, ts);
+            let (nat, min_w) = measure_cjk_subparagraph_bounds(sub, config, ts)?;
             max_natural = max_natural.max(nat);
             max_minimum = max_minimum.max(min_w);
             start = idx + 1;
@@ -336,18 +338,18 @@ pub(crate) fn measure_cell_bounds(
     }
     let tail = pieces.get(start..).unwrap_or_default();
     if !tail.is_empty() {
-        let (nat, min_w) = measure_cjk_subparagraph_bounds(tail, config, ts);
+        let (nat, min_w) = measure_cjk_subparagraph_bounds(tail, config, ts)?;
         max_natural = max_natural.max(nat);
         max_minimum = max_minimum.max(min_w);
     }
-    (max_natural, max_minimum)
+    Ok((max_natural, max_minimum))
 }
 
 fn measure_cjk_subparagraph_bounds(
     pieces: &[Piece],
     config: BreakConfig,
     ts: &mut Typeset,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
     if let Some(BuiltItems { items, .. }) = build_items_cjk(pieces, config, ts) {
         // Trim finishing glue + forced break penalty when measuring natural width.
         let content_end = items.len().saturating_sub(2);
@@ -387,24 +389,23 @@ fn measure_cjk_subparagraph_bounds(
         if natural > 0.0 && natural <= config.base_size * 3.2 {
             minimum = minimum.max(natural);
         }
-        return (natural, minimum);
+        return Ok((natural, minimum));
     }
-    let lines = super::layout::wrap(pieces, f64::INFINITY, ts);
+    let lines = super::layout::wrap(pieces, f64::INFINITY, ts)?;
     let natural = lines.iter().map(|line| line.width).fold(0.0, f64::max);
     let minimum = super::layout::widest_word(pieces, ts);
-    (natural, minimum)
+    Ok((natural, minimum))
 }
 
 /// Wraps a paragraph's `pieces` using Knuth–Plass optimal line breaking,
 /// hyphenation, and microtypography. Falls back cleanly to greedy UAX #14
 /// wrapping if any sub-paragraph cannot be feasibly broken (for example, an
-/// unbreakable URL wider than `config.width`). After the stop of the
-/// conversion, the lines hold only the first pieces.
+/// unbreakable URL wider than `config.width`).
 pub(crate) fn break_paragraph(
     pieces: &[Piece],
     config: BreakConfig,
     ts: &mut Typeset,
-) -> Vec<Line> {
+) -> Result<Vec<Line>> {
     let allow_soft_hyphens = config.hyphens != Hyphens::None;
     if !config.width.is_finite() || config.width <= 0.0 {
         return wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts);
@@ -452,9 +453,7 @@ pub(crate) fn break_paragraph(
     let mut is_first_sub = true;
     for (idx, piece) in pieces.iter().enumerate() {
         if matches!(piece, Piece::Break) {
-            if ts.stop.step().is_err() {
-                return out;
-            }
+            ts.stop.step()?;
             let sub = pieces.get(start..idx).unwrap_or_default();
             let sub_cfg = if is_first_sub {
                 config
@@ -464,7 +463,7 @@ pub(crate) fn break_paragraph(
                     ..config
                 }
             };
-            let mut sub_lines = break_subparagraph(sub, sub_cfg, &mut work_budget, ts);
+            let mut sub_lines = break_subparagraph(sub, sub_cfg, &mut work_budget, ts)?;
             if sub_lines.is_empty() {
                 sub_lines.push(Line::default());
             }
@@ -486,13 +485,13 @@ pub(crate) fn break_paragraph(
                 ..config
             }
         };
-        let lines = break_subparagraph(tail, sub_cfg, &mut work_budget, ts);
+        let lines = break_subparagraph(tail, sub_cfg, &mut work_budget, ts)?;
         if out.is_empty() {
-            return lines;
+            return Ok(lines);
         }
         out.extend(lines);
     }
-    out
+    Ok(out)
 }
 
 /// Breaks one `Piece::Break`-free sub-paragraph via Knuth–Plass multi-pass DP,
@@ -502,11 +501,11 @@ fn break_subparagraph(
     config: BreakConfig,
     work_budget: &mut usize,
     ts: &mut Typeset,
-) -> Vec<Line> {
+) -> Result<Vec<Line>> {
     let allow_soft_hyphens = config.hyphens != Hyphens::None;
     // Empty or single display math stays untouched.
     if pieces.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if matches!(pieces, [Piece::Math(m)] if m.display) {
         return wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts);
@@ -532,11 +531,11 @@ fn break_subparagraph(
     };
     if items.is_empty() {
         if anchors.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut line = Line::default();
         line.anchors.extend(anchors.into_iter().map(|(_, id)| id));
-        return vec![line];
+        return Ok(vec![line]);
     }
 
     // Disable optical protrusion on RTL/bidi paragraphs to avoid shifting
@@ -606,7 +605,7 @@ fn break_subparagraph(
 
     let prefix = &scratch.prefix;
     let lines = match breaks {
-        None => wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts),
+        None => wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts)?,
         Some(breaks) if has_cjk_items => build_lines_cjk(
             &mut items, prefix, &breaks, &anchors, eff_config, has_rtl, ts,
         ),
@@ -615,7 +614,7 @@ fn break_subparagraph(
     items.clear();
     scratch.items = items;
     ts.scratch = scratch;
-    lines
+    Ok(lines)
 }
 
 #[cfg(test)]
