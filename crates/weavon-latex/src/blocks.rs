@@ -255,22 +255,21 @@ impl LatexWriter<'_> {
                 }
                 Ok(())
             }
-            // In Beamer, a block quote that holds only a list switches the
-            // incremental display of the list.
-            Block::BlockQuote(blocks)
+            Block::BlockQuote(blocks) => {
+                // In Beamer, a block quote that holds only a list switches the
+                // incremental display of the list.
                 if self.beamer
                     && let [
                         list @ (Block::BulletList(_)
                         | Block::OrderedList(..)
                         | Block::DefinitionList(_)),
-                    ] = blocks.as_slice() =>
-            {
-                self.incremental = !self.incremental;
-                let result = self.write_block_on_line(list);
-                self.incremental = !self.incremental;
-                result
-            }
-            Block::BlockQuote(blocks) => {
+                    ] = blocks.as_slice()
+                {
+                    self.incremental = !self.incremental;
+                    let result = self.write_block_on_line(list);
+                    self.incremental = !self.incremental;
+                    return result;
+                }
                 self.out.ascii("\\begin{quote}");
                 self.out.cr();
                 let was_in_quote = self.in_quote;
