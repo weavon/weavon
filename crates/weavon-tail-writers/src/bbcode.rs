@@ -176,13 +176,12 @@ fn has_line_break(items: &[Inline]) -> bool {
         .any(|item| matches!(item, Inline::LineBreak) || has_line_break(content(item)))
 }
 
-/// Returns at most the length of the text that `stringify` gives.
-fn min_text_len(items: &[Inline]) -> usize {
+fn min_stringify_len(items: &[Inline]) -> usize {
     let lens = items.iter().map(|item| match item {
         Inline::Str(text) | Inline::Math(_, text) => text.len(),
         Inline::Code(b) => b.1.len(),
         Inline::Space | Inline::SoftBreak | Inline::LineBreak => 1,
-        _ => min_text_len(content(item)),
+        _ => min_stringify_len(content(item)),
     });
     lens.sum()
 }
@@ -506,7 +505,7 @@ impl Renderer {
             return empty();
         }
         let alt = if self.dialect == Dialect::Phpbb
-            || !self.fits(min_text_len(items) / PLAIN_MAX_SHRINK)
+            || !self.fits(min_stringify_len(items) / PLAIN_MAX_SHRINK)
         {
             String::new()
         } else {
@@ -556,7 +555,6 @@ fn percent_width(attr: &Attr) -> Option<&str> {
         .then_some(width.as_str())
 }
 
-/// `PLAIN` writes one byte for the three bytes of a quotation mark.
-const PLAIN_MAX_SHRINK: usize = 3;
+const PLAIN_MAX_SHRINK: usize = "’".len() / "'".len();
 
 static PLAIN: Escapes = Escapes::new("‘'\n’'\n“\"\n”\"\n…...\n–--\n—---");

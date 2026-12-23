@@ -343,7 +343,6 @@ impl Renderer<'_> {
         })
     }
 
-    /// Writes each nonempty code span of `items` on its own line of an example.
     fn example<'a>(&mut self, items: impl Iterator<Item = &'a Inline>) -> Doc {
         let lines = items.filter_map(|inline| match inline {
             Inline::Code(b) if !b.1.is_empty() => Some(literal(self.escape(&b.1))),
