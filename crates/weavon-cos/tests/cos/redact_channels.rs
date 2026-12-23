@@ -319,12 +319,19 @@ fn an_image_loses_its_metadata_and_keeps_its_scan() {
     assert_eq!(unchecked, 1);
 }
 
+fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+    [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+}
+
+fn with_jpeg_2000(data: &[u8]) -> Vec<u8> {
+    let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
+    pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), data);
+    finish(pdf)
+}
+
 /// A JPEG 2000 file with `text` in an XML box, in the main header and in the
 /// header of the second tile-part (ISO/IEC 15444-1, Annex A and Annex I).
 fn jpeg_2000(text: &str) -> [Vec<u8>; 2] {
-    let boxed = |kind: &[u8], body: &[u8]| {
-        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
-    };
     let len = (text.len() as u16 + 4).to_be_bytes();
     let comment = [b"\xFF\x64", &len[..], b"\x00\x01", text.as_bytes()].concat();
     let tile = |header: &[u8], len: u32| {
@@ -352,9 +359,7 @@ fn jpeg_2000(text: &str) -> [Vec<u8>; 2] {
 fn a_jpeg_2000_image_hides_no_term() {
     let files = jpeg_2000(TERM).into_iter();
     for (data, after) in files.zip(jpeg_2000(&" ".repeat(TERM.len()))) {
-        let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
-        pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), &data);
-        let base = finish(pdf);
+        let base = with_jpeg_2000(&data);
         let found = remaining(&base, &[]).texts;
         let places = data
             .windows(TERM.len())
@@ -369,6 +374,244 @@ fn a_jpeg_2000_image_hides_no_term() {
         assert_eq!(unchecked, 0);
         assert!(contains(&out, &after));
     }
+}
+
+fn codestream(tile_len: u32) -> Vec<u8> {
+    let head = b"\xFF\x4F\xFF\x51\x00\x04ab\xFF\x90\x00\x0A\0\0";
+    let data = b"\0\x01\xFF\x93\xFF\x91\x00\x04\xFF\xD9\xFF\x92data";
+    [&head[..], &tile_len.to_be_bytes(), data].concat()
+}
+
+#[test]
+fn a_jpeg_2000_image_hides_no_term_in_its_header_or_after_its_end() {
+    let end = b"\xFF\xD9";
+    let head = |inner: &[u8]| {
+        let inner = [&boxed(b"ihdr", b"\0\0\0\x01"), inner].concat();
+        [boxed(b"jP  ", b"\r\n\x87\n"), boxed(b"jp2h", &inner)].concat()
+    };
+    let whole = |len: u32| [&codestream(len)[..], end].concat();
+    let places = |text: &str, last: &[u8]| {
+        let text = text.as_bytes();
+        let tail = [&codestream(26), text, end].concat();
+        let to_the_end = [&b"\0\0\0\0jp2c"[..], &whole(0), last].concat();
+        vec![
+            ("a raw codestream", [&whole(0), text].concat()),
+            (
+                "a raw codestream with a length",
+                [&whole(26), text].concat(),
+            ),
+            (
+                "a codestream with a wrong length",
+                [&whole(4000), text].concat(),
+            ),
+            ("the space between two tile-parts", tail),
+            (
+                "a codestream in a box",
+                [head(b""), boxed(b"jp2c", &[&whole(0), text].concat())].concat(),
+            ),
+            (
+                "a box after a codestream with no length",
+                [head(b""), to_the_end].concat(),
+            ),
+            (
+                "an XML box of the header",
+                [head(&boxed(b"xml ", text)), boxed(b"jp2c", &whole(0))].concat(),
+            ),
+            (
+                "a UUID box of the header",
+                [head(&boxed(b"uuid", text)), boxed(b"jp2c", &whole(0))].concat(),
+            ),
+            (
+                "an unknown box of the header",
+                [head(&boxed(b"abcd", text)), boxed(b"jp2c", &whole(0))].concat(),
+            ),
+        ]
+    };
+    let before = places(TERM, &boxed(b"xml ", TERM.as_bytes()));
+    let after = places(&" ".repeat(TERM.len()), &[b' '; TERM.len() + 8]);
+    for ((place, data), (_, after)) in before.into_iter().zip(after) {
+        let base = with_jpeg_2000(&data);
+        let found = remaining(&base, &[]);
+        assert!(
+            found.texts.iter().any(|text| text.contains(TERM)),
+            "{place}"
+        );
+        assert!(found.unchecked.is_empty(), "{place}");
+        let (out, stats) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+        assert_eq!(stats.unchecked, 0, "{place}");
+        assert!(report(&out, &[TERM]).clean, "{place}");
+        assert!(contains(&out, &after), "{place}");
+        let (stripped, unchecked) = without_image_metadata(&base);
+        assert_eq!(unchecked, 0, "{place}");
+        assert!(contains(&stripped, &after), "{place}");
+    }
+}
+
+#[test]
+fn a_term_in_a_color_profile_or_a_marker_of_a_jpeg_2000_image_stays_and_is_counted() {
+    let profile = [b"\x02\0\0desc\0", TERM.as_bytes(), b"\0"].concat();
+    let code = [&codestream(0)[..], b"\xFF\xD9"].concat();
+    let boxes = [
+        boxed(b"jp2h", &boxed(b"colr", &profile)),
+        boxed(b"jp2c", &code),
+    ]
+    .concat();
+    let len = (TERM.len() as u16 + 2).to_be_bytes();
+    let mut marker = code.clone();
+    let segment = [b"\xFF\x5C", &len[..], TERM.as_bytes()].concat();
+    marker.splice(8..8, segment);
+    for data in [boxes, marker] {
+        let base = with_jpeg_2000(&data);
+        let found = remaining(&base, &[]).texts;
+        assert!(found.iter().any(|text| text.contains(TERM)));
+        for image_metadata in [false, true] {
+            let mut options = RedactOptions::default();
+            options.image_metadata = image_metadata;
+            let (out, stats) = redacted(&base, &[text_target(TERM)], &options);
+            assert_eq!(stats.unchecked, 1);
+            assert!(!report(&out, &[TERM]).clean);
+            assert!(remaining(&out, &[TERM]).holds_target);
+        }
+    }
+}
+
+#[test]
+fn a_segment_of_a_jpeg_image_with_a_wrong_length_hides_no_term() {
+    let start = b"\xFF\xC0\x00\x0B\x08\0\x01\0\x01\x01\x01\x11\0";
+    let at = |data: &[u8], part: &[u8]| {
+        let mut parts = data.windows(part.len());
+        parts.position(|found| found == part).unwrap()
+    };
+    let text = TERM.as_bytes();
+    let table = [&[0; 17][..], text].concat();
+    let header = |signature: &[u8]| [signature, &text[..14 - signature.len()]].concat();
+    let mut first = jpeg(0xDD, b"\0\0");
+    first.splice(6..20, header(b"JFIF\0"));
+    for (place, data) in [
+        ("a restart interval", jpeg(0xDD, &[b"\0\0", text].concat())),
+        ("a number of lines", jpeg(0xDC, text)),
+        ("a Huffman table", jpeg(0xC4, &table)),
+        ("a quantization table", jpeg(0xDB, text)),
+        ("an arithmetic table", jpeg(0xCC, &[text, b"abc"].concat())),
+        ("a second frame", jpeg(0xC1, text)),
+        ("a JFIF header", first),
+        ("an Adobe header", jpeg(0xEE, &header(b"Adobe")[..12])),
+    ] {
+        let term = match place {
+            "a JFIF header" => &TERM[..9],
+            "an Adobe header" => &TERM[..7],
+            _ => TERM,
+        };
+        let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
+        let filters = format!("{IMAGE} /Filter [/FlateDecode /DCTDecode]");
+        pdf.stream(9, &filters, &zlib(&data));
+        for base in [with_image(&data), finish(pdf)] {
+            assert!(remaining(&base, &[term]).holds_target, "{place}");
+            assert!(!report(&base, &[term]).clean, "{place}");
+            let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+            assert_eq!((stats.streams, stats.unchecked), (1, 0), "{place}");
+            assert!(report(&out, &[term]).clean, "{place}");
+            let image = jpegs(&out).remove(0);
+            assert_eq!(
+                image[at(&image, start)..],
+                data[at(&data, start)..],
+                "{place}"
+            );
+        }
+        let (out, unchecked) = without_image_metadata(&with_image(&data));
+        assert_eq!(unchecked, 0, "{place}");
+        assert!(!remaining(&out, &[term]).holds_target, "{place}");
+    }
+}
+
+#[test]
+fn an_inline_image_keeps_its_samples_when_they_hold_the_end_operator() {
+    let mut data = jpeg(0xFE, b"made by Ann");
+    let end = data.len() - 2;
+    data.splice(end..end, *b"a EI b\nEI\n");
+    let hexadecimal: String = data.iter().map(|byte| format!("{byte:02X}")).collect();
+    let content = format!(
+        "/Span <</Alt (kept)>> BDC BI /W 1 /H 1 /CS /G /BPC 8 /F [/AHx /DCT] ID {hexadecimal}>\nEI EMC"
+    );
+    let (out, unchecked) = without_image_metadata(&finish(page("", content.as_bytes(), "")));
+    assert_eq!(unchecked, 0);
+    let found = jpegs(&out);
+    assert_eq!(found.len(), 1);
+    assert!(found[0].ends_with(&data[data.len() - 30..]), "{found:?}");
+    assert!(!contains(&found[0], b"Ann"));
+    assert!(remaining(&out, &[]).texts.iter().any(|text| text == "kept"));
+}
+
+#[test]
+fn a_style_tag_hides_no_term_of_a_rich_text() {
+    let splits = [
+        "PAT_<span>SECRET</span><span title=\"a>b\">_101</span>",
+        "PAT_<span>SECRET</span><span title='a>b' id=\"'\">_101</span>",
+        "PAT_<SPAN>SECRET</SPAN><B>_101</B>",
+        "PAT_<mark>SECRET</mark><code>_1</code><small>0</small><kbd>1</kbd>",
+        "PAT_SECRET<i/>_101",
+        "PAT_SECRET<span/>_101",
+        "PAT_SECRET<X:Del id='1'>_101",
+        "PAT_SECRET<b title=\">_101",
+        "PAT_SECRET<SPAN title=\"&#62;\">&#95;1</SPAN>01",
+    ];
+    for split in splits {
+        let text = format!("<p>{split}</p>");
+        for base in [
+            with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", text.as_bytes()),
+            finish(page(&format!("/PieceInfo <</RV ({text})>>"), b"", "")),
+        ] {
+            let found = remaining(&base, &[]).texts;
+            assert!(found.iter().any(|text| text.contains(TERM)), "{split}");
+            assert!(remaining(&base, &[TERM]).holds_target, "{split}");
+            assert!(!report(&base, &[TERM]).clean, "{split}");
+            let (out, _) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+            assert!(report(&out, &[TERM]).clean, "{split}");
+            assert!(!remaining(&out, &[TERM]).holds_target, "{split}");
+            assert!(!contains(&out, b"SECRET"), "{split}");
+        }
+    }
+    let apart = "<p>PAT_SECRET</p><p>_101</p><name>PAT_SECRET</name><name>_101</name>";
+    let base = with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", apart.as_bytes());
+    assert!(!remaining(&base, &[TERM]).holds_target);
+    assert!(report(&base, &[TERM]).clean);
+}
+
+#[test]
+fn a_text_next_to_a_markup_is_also_a_word_of_the_remaining_text() {
+    let source = |text: &str| packet(&format!("<dc:source>{text}</dc:source>"));
+    let is_word = |bytes: &[u8]| {
+        let found = remaining(bytes, &[]).texts;
+        let mut words = found
+            .iter()
+            .flat_map(|text| text.split(char::is_whitespace));
+        words.any(|word| word == TERM)
+    };
+    for text in [
+        format!("caf\u{E9}<!--x-->{TERM}"),
+        format!("caf\u{E9}_<!--x-->{TERM}"),
+        format!("{TERM}<!--x-->caf\u{E9}"),
+        format!("{TERM}<?x y?>caf\u{E9}"),
+        format!("caf\u{E9}<?x y?>{TERM}"),
+    ] {
+        let dict = "/Type /Metadata /Subtype /XML";
+        let base = with_stream("/Metadata 9 0 R", dict, source(&text).as_bytes());
+        assert!(is_word(&base), "{text}");
+        let base = with_stream("/AcroForm <</XFA 9 0 R>>", "", text.as_bytes());
+        assert!(is_word(&base), "{text}");
+    }
+    let styled = format!("<p>caf\u{E9}<b>{TERM}</b>caf\u{E9}</p>");
+    let base = with_stream("/AcroForm <</XFA 9 0 R>>", "", styled.as_bytes());
+    assert!(is_word(&base));
+}
+
+#[test]
+fn a_document_type_with_no_end_is_read_in_time() {
+    let text = "<!DOCTYPE [>".repeat(120_000);
+    let bytes = with_stream("/AcroForm <</XFA 9 0 R>>", "", text.as_bytes());
+    let start = Instant::now();
+    assert!(!remaining(&bytes, &[TERM]).holds_target);
+    assert!(start.elapsed() < Duration::from_secs(10));
 }
 
 #[test]

@@ -408,6 +408,47 @@ fn with_catalog(from: &Path, to: &Path, change: impl FnOnce(&mut Dict, &mut Stri
     std::fs::write(to, out).unwrap();
 }
 
+fn with_streams(from: &Path, to: &Path, streams: &[(&str, Vec<u8>)], page: &str) {
+    let source = SliceSource(std::fs::read(from).unwrap());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    let mut references: Vec<String> = Vec::new();
+    let dict = |text: &str, references: &[String]| {
+        let numbered = references.iter().enumerate();
+        let text = numbered.fold(format!("<<{text}>>"), |text, (index, reference)| {
+            text.replace(&format!("@{index}"), reference)
+        });
+        let object = parse_object(text.as_bytes(), &CosLimits::default()).unwrap();
+        object.as_dict().unwrap().clone()
+    };
+    for (entries, data) in streams {
+        let r = edit.add_stream(dict(entries, &references), data.clone());
+        references.push(format!("{} 0 R", r.num));
+    }
+    let first = doc.pages().unwrap().remove(0);
+    let mut page_dict = first.materialized();
+    for (key, value) in dict(page, &references).iter() {
+        let old = page_dict
+            .get(key.as_bytes())
+            .map(|old| doc.resolve(old).unwrap());
+        let value = match (old.as_ref().and_then(Indirect::dict), value) {
+            (Some(old), Object::Dict(new)) => {
+                let mut all = old.clone();
+                for (key, value) in new.iter() {
+                    all.insert(key.clone(), value.clone());
+                }
+                Object::Dict(all)
+            }
+            _ => value.clone(),
+        };
+        page_dict.insert(key.clone(), value);
+    }
+    edit.set_object(first.r, Object::Dict(page_dict));
+    let mut out = Vec::new();
+    edit.write_to(&mut out).unwrap();
+    std::fs::write(to, out).unwrap();
+}
+
 fn claims(path: &Path) -> StandardClaims {
     let source = SliceSource(std::fs::read(path).unwrap());
     StandardClaims::of(&CosDoc::open(&source, CosLimits::default()).unwrap()).unwrap()

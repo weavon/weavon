@@ -1,6 +1,6 @@
 use super::*;
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Object, parse_object};
+use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect, ObjRef, Object, parse_object};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
 const IMAGE: &str =
@@ -140,6 +140,15 @@ fn the_pdfa_check_reads_each_image_and_form() {
         (IMAGE, "/Intent /Bogus", false),
         (IMAGE, "/Alternates []", false),
         (IMAGE, "/OPI <<>>", false),
+        (IMAGE, "/BitsPerComponent 3", false),
+        (IMAGE, "/Filter /RunLengthDecode", true),
+        (IMAGE, "/Filter /Crypt", true),
+        (IMAGE, "/Filter /Crypt /DecodeParms <</Name /Own>>", false),
+        (IMAGE, "/Filter /LZWDecode", false),
+        (IMAGE, "/Filter [/ASCIIHexDecode /LZWDecode]", false),
+        (IMAGE, "/F (x)", false),
+        (IMAGE, "/FFilter /FlateDecode", false),
+        (IMAGE, "/FDecodeParms <<>>", false),
         (FORM, "", true),
         (FORM, "/OPI <<>>", false),
         (FORM, "/PS (x)", false),
@@ -163,9 +172,135 @@ fn the_pdfa_check_reads_each_image_and_form() {
             false,
         ),
         ("BI /W 1 /H 1 /BPC 8 /CS /G /Intent /Bogus ID 0\nEI", false),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F /Fl ID 0\nEI", true),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F [/AHx /RL] ID 0\nEI", true),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /Filter /A85 ID 0\nEI", true),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F /LZW ID 0\nEI", false),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F [/AHx /LZW] ID 0\nEI", false),
+        (
+            "BI /W 1 /H 1 /BPC 8 /CS /G /Filter /LZWDecode ID 0\nEI",
+            false,
+        ),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F /Crypt ID 0\nEI", false),
+        ("BI /W 1 /H 1 /BPC 8 /CS /G /F /JPXDecode ID 0\nEI", false),
     ] {
         let new = with_graphics(&pdf, &[], "", content, "");
         assert_verdict(&new, is_permitted, content);
+    }
+}
+
+fn a_box(kind: &str, content: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(content.len() + 8).unwrap().to_be_bytes();
+    [&length, kind.as_bytes(), content].concat()
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same header, except for the CMYK
+/// color, which veraPDF permits with an output intent for CMYK.
+#[test]
+fn the_pdfa_check_reads_the_header_of_a_jpeg_2000_image() {
+    const RGB: &[u8] = &[1, 0, 0, 0, 0, 0, 16];
+    const BEST: &[u8] = &[1, 0, 1, 0, 0, 0, 16];
+    const CIE_JAB: &[u8] = &[1, 0, 0, 0, 0, 0, 19];
+    const CMYK: &[u8] = &[1, 0, 0, 0, 0, 0, 12];
+    const PROFILE: &[u8] = &[2, 0, 0, 9];
+    const VENDOR: &[u8] = &[4, 0, 0, 9];
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    for (channels, depth, colors, needs_color_space) in [
+        (3, 7, &[RGB][..], Some(false)),
+        (1, 37, &[PROFILE], Some(false)),
+        (4, 7, &[BEST, RGB], Some(false)),
+        (3, 7, &[], Some(true)),
+        (3, 7, &[RGB, RGB], Some(true)),
+        (3, 7, &[BEST, BEST], Some(true)),
+        (3, 7, &[CIE_JAB], Some(true)),
+        (3, 7, &[CMYK], Some(true)),
+        (3, 7, &[VENDOR], Some(true)),
+        (2, 7, &[RGB], None),
+        (5, 7, &[RGB], None),
+        (3, 38, &[RGB], None),
+        (3, 255, &[RGB], None),
+    ] {
+        let size = [0, 0, 0, 1, 0, 0, 0, 1, 0, channels, depth, 7, 0, 0];
+        let mut header = a_box("ihdr", &size);
+        for color in colors {
+            header.extend(a_box("colr", color));
+        }
+        let data = [a_box("jP  ", b"\r\n\x87\n"), a_box("jp2h", &header)].concat();
+        let hexadecimal: String = data.iter().map(|byte| format!("{byte:02X}")).collect();
+        for (entries, data, is_permitted) in [
+            (
+                "/Filter /JPXDecode",
+                &data[..],
+                needs_color_space == Some(false),
+            ),
+            (
+                "/Filter /JPXDecode /ColorSpace /DeviceRGB",
+                &data,
+                needs_color_space.is_some(),
+            ),
+            (
+                "/Filter [/ASCIIHexDecode /JPXDecode]",
+                hexadecimal.as_bytes(),
+                false,
+            ),
+        ] {
+            let source = format!("<</Type /XObject /Subtype /Image /Width 1 /Height 1 {entries}>>");
+            let mut writer = IncrementalWriter::new(&doc).unwrap();
+            let dict = parse(&source).as_dict().unwrap().clone();
+            let image = writer.add_stream(dict, data.to_vec());
+            let page = doc.pages().unwrap().remove(0);
+            let mut dict = page.materialized();
+            let resources = parse(&format!("<</XObject <</Image {} 0 R>>>>", image.num));
+            dict.insert("Resources", resources);
+            let content = b"/Artifact BMC /Image Do EMC".to_vec();
+            let content = writer.add_stream(Default::default(), content);
+            dict.insert("Contents", Object::Ref(content));
+            writer.set_object(page.r, Object::Dict(dict));
+            let mut out = Vec::new();
+            writer.write_to(&mut out).unwrap();
+            let case = format!("{channels} {depth} {colors:?} {entries}");
+            assert_verdict(&out, is_permitted, &case);
+        }
+    }
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same entry.
+#[test]
+fn the_pdfa_check_reads_the_entries_of_the_catalog_and_of_a_page() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let page = doc.pages().unwrap().remove(0);
+    for (r, key, value, is_permitted) in [
+        (doc.root().unwrap(), "NeedsRendering", "false", true),
+        (doc.root().unwrap(), "NeedsRendering", "true", false),
+        (doc.root().unwrap(), "AcroForm", "<</Fields []>>", true),
+        (
+            doc.root().unwrap(),
+            "AcroForm",
+            "<</Fields [] /XFA (x)>>",
+            false,
+        ),
+        (doc.root().unwrap(), "Perms", "<</Other 1>>", false),
+        (doc.root().unwrap(), "Requirements", "[]", false),
+        (
+            doc.root().unwrap(),
+            "Names",
+            "<</AlternatePresentations <<>>>>",
+            false,
+        ),
+        (page.r, "PresSteps", "<<>>", false),
+    ] {
+        let old = doc.get_object(r).unwrap();
+        let mut dict = old.dict().unwrap().clone();
+        dict.insert(key, parse(value));
+        let mut writer = IncrementalWriter::new(&doc).unwrap();
+        writer.set_object(r, Object::Dict(dict));
+        let mut out = Vec::new();
+        writer.write_to(&mut out).unwrap();
+        assert_verdict(&out, is_permitted, &format!("{key} {value}"));
     }
 }
 
@@ -306,5 +441,133 @@ fn the_pdfa_check_reads_the_metadata_of_an_image() {
         ];
         let new = with_graphics(&pdf, &streams, "/XObject <</Image @1>>", "/Image Do", "");
         assert_verdict(&new, is_permitted, &packet);
+    }
+}
+
+/// veraPDF 1.30.4 gives the same result for the same objects.
+#[test]
+fn the_pdfa_check_reads_the_metadata_of_each_object() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let rdf = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>";
+    let mut count = 0;
+    for num in 1..doc.size() {
+        let r = ObjRef::new(num, 0);
+        let old = doc.get_object(r).unwrap();
+        let Some(dict) = old.dict() else {
+            continue;
+        };
+        let is_of_the_file = dict.has_name(b"Type", b"ObjStm") || dict.has_name(b"Type", b"XRef");
+        if is_of_the_file || doc.root() == Some(r) {
+            continue;
+        }
+        count += 1;
+        for (packet, is_permitted) in [(rdf, true), ("<foo/>", false)] {
+            let mut writer = IncrementalWriter::new(&doc).unwrap();
+            let entries = parse("<</Type /Metadata /Subtype /XML>>");
+            let entries = entries.as_dict().unwrap().clone();
+            let metadata = writer.add_stream(entries, packet.into());
+            let mut dict = dict.clone();
+            dict.insert("Metadata", Object::Ref(metadata));
+            match &old {
+                Indirect::Stream(stream) => {
+                    dict.remove(b"Filter");
+                    dict.remove(b"DecodeParms");
+                    writer.set_stream(r, dict, doc.decode_stream(stream).unwrap());
+                }
+                _ => writer.set_object(r, Object::Dict(dict)),
+            }
+            let mut out = Vec::new();
+            writer.write_to(&mut out).unwrap();
+            assert_verdict(&out, is_permitted, &format!("{num} {packet}"));
+        }
+    }
+    assert!(count > 10, "{count}");
+
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    let metadata = writer.add_stream(Default::default(), b"<foo/>".to_vec());
+    writer.add_object(parse(&format!("[[<</Metadata {} 0 R>>]]", metadata.num)));
+    let mut out = Vec::new();
+    writer.write_to(&mut out).unwrap();
+    assert_verdict(&out, false, "an object that no object names");
+}
+
+#[test]
+fn the_pdfa_check_reports_too_many_large_objects_as_a_limit() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let large = Object::Array(vec![Object::Null; 1 << 18]);
+    for (count, is_permitted) in [(1, true), (10, false)] {
+        let mut writer = IncrementalWriter::new(&doc).unwrap();
+        for _ in 0..count {
+            writer.add_object(large.clone());
+        }
+        let mut out = Vec::new();
+        writer.write_to(&mut out).unwrap();
+        let report = check_pdf_compliance(&out, ComplianceStandard::PdfA2u);
+        let mut failed = report.checks.iter().filter(|check| !check.passed);
+        assert_eq!(report.passed, is_permitted);
+        assert!(failed.all(|check| check.id == "pdf.limits"));
+    }
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same catalog and structure tree.
+#[test]
+fn the_pdfua_check_reads_the_language_and_the_structure_types() {
+    let pdf = sample();
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let root = doc.root().unwrap();
+    let find = |key: &[u8], name: &[u8]| {
+        let mut objects = (1..doc.size()).map(|num| ObjRef::new(num, 0));
+        let found = objects.find(|r| {
+            let object = doc.get_object(*r).unwrap();
+            object.dict().is_some_and(|dict| dict.has_name(key, name))
+        });
+        found.unwrap()
+    };
+    let (tree, paragraph) = (find(b"Type", b"StructTreeRoot"), find(b"S", b"P"));
+    let text = |entries| [(root, entries), (root, "")];
+    let maps = |tag, entries| [(paragraph, tag), (tree, entries)];
+    for (changes, is_permitted) in [
+        (text("/Lang (e)"), true),
+        (text("/Lang (de-DE-1996)"), true),
+        (text("/Lang ()"), false),
+        (text("/Lang (12)"), false),
+        (text("/Lang (en-)"), false),
+        (text("/Lang (en_US)"), false),
+        (text("/Lang ( en )"), false),
+        (text("/Lang (abcdefghi)"), false),
+        (text("/MarkInfo <</Marked true /Suspects true>>"), false),
+        (maps("/S /BlockQuote", ""), true),
+        (maps("/S /Own", ""), false),
+        (maps("/S /Own", "/RoleMap <</Own /Other /Other /P>>"), true),
+        (
+            maps("/S /Own", "/RoleMap <</Own /Other /Other /Own>>"),
+            false,
+        ),
+        (maps("/S /P", "/RoleMap <</Own /Other /Other /Own>>"), true),
+        (maps("/S /P", "/RoleMap <</P /H1>>"), false),
+        (maps("/S /P", "/RoleMap <</P /P>>"), false),
+    ] {
+        let mut writer = IncrementalWriter::new(&doc).unwrap();
+        for (r, entries) in changes {
+            let old = doc.get_object(r).unwrap();
+            let mut dict = old.dict().unwrap().clone();
+            let entries = parse(&format!("<<{entries}>>"));
+            for (key, value) in entries.as_dict().unwrap().iter() {
+                dict.insert(key.clone(), value.clone());
+            }
+            if !entries.as_dict().unwrap().is_empty() {
+                writer.set_object(r, Object::Dict(dict));
+            }
+        }
+        let mut out = Vec::new();
+        writer.write_to(&mut out).unwrap();
+        let report = check_pdf_compliance(&out, ComplianceStandard::PdfUa1);
+        let text = report.format_human();
+        assert_eq!(report.passed, is_permitted, "{changes:?}\n{text}");
     }
 }

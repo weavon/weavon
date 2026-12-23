@@ -139,3 +139,113 @@ fn no_command_keeps_the_claim_of_a_file_with_metadata_that_pdfa_does_not_permit(
         assert_no_command_keeps_the_claim(&work, to);
     }
 }
+
+#[test]
+fn no_command_keeps_the_claim_of_a_file_with_a_stream_that_pdfa_does_not_permit() {
+    let work = Work::new("streams");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let path = |name: &str| work.0.join(name);
+    let image =
+        "/Artifact BMC q 9 0 0 9 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /F /LZW ID \u{1}\nEI Q EMC";
+    let metadata = "/Type /Metadata /Subtype /XML";
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Metadata @0";
+    let bad = || ("<foo/>".to_owned(), metadata);
+    for (case, streams, page) in [
+        (
+            "an inline image",
+            vec![(image.to_owned(), "")],
+            "/Contents @0",
+        ),
+        ("a page", vec![bad()], "/Metadata @0"),
+        (
+            "content",
+            vec![bad(), ("0 0 m n".to_owned(), "/Metadata @0")],
+            "/Contents @1",
+        ),
+        (
+            "a form",
+            vec![bad(), ("0 0 m n".to_owned(), form)],
+            "/Resources <</XObject <</Form @1>>>>",
+        ),
+    ] {
+        let streams: Vec<_> = streams
+            .iter()
+            .map(|(data, entries)| (*entries, data.clone().into_bytes()))
+            .collect();
+        with_streams(&path("a.pdf"), &path("in.pdf"), &streams, page);
+        assert_no_command_keeps_the_claim(&work, case);
+    }
+
+    let claims = [
+        ("pdfaid:part", "2"),
+        ("pdfaid:conformance", "U"),
+        ("pdfuaid:part", "1"),
+    ];
+    with_catalog(&path("a.pdf"), &path("in.pdf"), |_, packet| {
+        let mut attributes = String::from(
+            "xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+             xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"",
+        );
+        for (name, value) in claims {
+            *packet = packet.replace(&format!("<{name}>{value}</{name}>"), "");
+            attributes += &format!(" {name}=\"{value}\"");
+        }
+        let after = format!("</rdf:RDF><x:outer><x:inner {attributes}/></x:outer>");
+        *packet = packet.replace("</rdf:RDF>", &after);
+    });
+    assert_no_command_keeps_the_claim(&work, "a claim after the end of RDF");
+}
+
+#[test]
+fn only_a_tagged_file_keeps_a_claim_of_level_a() {
+    let work = Work::new("level-a");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let path = |name: &str| work.0.join(name);
+    let level_a = |packet: &mut String| {
+        let old = "<pdfaid:conformance>U<";
+        assert!(packet.contains(old), "{packet}");
+        *packet = packet.replace(old, "<pdfaid:conformance>A<");
+    };
+    let commands: [&[&str]; 4] = [
+        &["pdf", "merge", "in.pdf", "in.pdf"],
+        &["pdf", "set-info", "in.pdf", "Author", "Ann"],
+        &["pdf", "optimize", "in.pdf"],
+        &["pdf", "redact", "in.pdf", "--term=Desk"],
+    ];
+    let mark = |marked: &str| {
+        let object = parse_object(marked.as_bytes(), &CosLimits::default());
+        object.unwrap()
+    };
+    type Change<'c> = &'c dyn Fn(&mut Dict);
+    let changes: [(&str, bool, Change<'_>); 5] = [
+        ("a tagged file", true, &|_| {}),
+        ("no mark", false, &|catalog| {
+            catalog.remove(b"MarkInfo");
+        }),
+        ("a false mark", false, &|catalog| {
+            catalog.insert("MarkInfo", mark("<</Marked false>>"));
+        }),
+        ("a wrong language", false, &|catalog| {
+            catalog.insert("Lang", mark("(en_US)"));
+        }),
+        ("no structure", false, &|catalog| {
+            catalog.remove(b"StructTreeRoot");
+        }),
+    ];
+    for (case, is_tagged, change) in changes {
+        with_catalog(&path("a.pdf"), &path("in.pdf"), |catalog, packet| {
+            level_a(packet);
+            change(catalog);
+        });
+        for command in commands {
+            work.ok(".", &[command, &["-o", "out.pdf"]].concat());
+            let pdfa = claims(&path("out.pdf")).pdfa;
+            let level = pdfa.map(|claim| claim.conformance);
+            let expected = is_tagged.then(|| "A".to_owned());
+            assert_eq!(level, expected, "{case} {command:?}");
+            std::fs::remove_file(path("out.pdf")).unwrap();
+        }
+    }
+}

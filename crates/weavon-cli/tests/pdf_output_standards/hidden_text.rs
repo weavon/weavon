@@ -1,5 +1,8 @@
 use super::*;
 
+use weavon::redact::RedactOptions;
+use weavon_cli::subcommands::redact::verify_redacted_output;
+
 /// The places in a PDF that no page shows.
 const PLACES: [&str; 14] = [
     "name",
@@ -271,5 +274,174 @@ fn a_redaction_reads_the_metadata_with_and_without_its_comments() {
             &[&["pdf", "verify-redaction", "out.pdf"], &terms[..]].concat(),
         );
         std::fs::remove_file(work.0.join("out.pdf")).unwrap();
+    }
+}
+
+const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+    /ColorSpace /DeviceGray";
+const ADDRESS: &str = "alice@secret.example";
+
+fn hexadecimal(data: &[u8]) -> Vec<u8> {
+    let text: String = data.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!("{text}>").into_bytes()
+}
+
+fn assert_redacted(work: &Work, case: &str) {
+    for rule in [
+        &["--profile", "pii"][..],
+        &["--profile", "all", "--scrub-metadata"],
+    ] {
+        for verify in [&[][..], &["--verify"]] {
+            let command = ["redact", "in.pdf", "-o", "out.pdf"];
+            work.ok(".", &[&command[..], rule, verify].concat());
+            let path = work.0.join("out.pdf");
+            for part in searchable(std::fs::read(&path).unwrap()) {
+                let part = String::from_utf8_lossy(&part);
+                assert!(!part.contains("alice"), "{case} {rule:?} {part}");
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_redaction_reads_each_part_of_an_image() {
+    let work = Work::new("image-parts");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let boxed = |kind: &[u8], body: &[u8]| {
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+    };
+    let code = b"\xFF\x4F\xFF\x51\0\x04ab\xFF\x90\0\x0A\0\0\0\0\0\0\0\x01\xFF\x93data\xFF\xD9";
+    let text = ADDRESS.as_bytes();
+    let head = |inner: &[u8]| [boxed(b"jP  ", b"\r\n\x87\n"), boxed(b"jp2h", inner)].concat();
+    let to_the_end = [&b"\0\0\0\0jp2c"[..], code, &boxed(b"xml ", text)].concat();
+    let restart = jpeg(&[(0xDD, [b"\0\0", text].concat())]);
+    let flate = format!("{IMAGE} /Filter [/ASCIIHexDecode /DCTDecode]");
+    let (dct, jpx) = ("/Filter /DCTDecode", "/Filter /JPXDecode");
+    let (dct, jpx) = (format!("{IMAGE} {dct}"), format!("{IMAGE} {jpx}"));
+    for (case, entries, data) in [
+        ("a restart interval", &dct, restart.clone()),
+        ("a filter before the codec", &flate, hexadecimal(&restart)),
+        ("a clean image", &flate, hexadecimal(&jpeg(&[]))),
+        ("after a codestream", &jpx, [code, text].concat()),
+        (
+            "after a codestream in a box",
+            &jpx,
+            [head(b""), boxed(b"jp2c", &[code, text].concat())].concat(),
+        ),
+        (
+            "a box after a codestream",
+            &jpx,
+            [head(b""), to_the_end].concat(),
+        ),
+        (
+            "a box of the header",
+            &jpx,
+            [head(&boxed(b"xml ", text)), boxed(b"jp2c", code)].concat(),
+        ),
+    ] {
+        let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+        let draw = b"/Artifact BMC q 9 0 0 9 0 0 cm /Image Do Q EMC".to_vec();
+        let streams = [(entries.as_str(), data), ("", draw)];
+        let page = "/Contents @1 /Resources <</XObject <</Image @0>>>>";
+        with_streams(&from, &to, &streams, page);
+        assert_redacted(&work, case);
+    }
+
+    let profile = [&b"\x02\0\0desc\0"[..], text, b"\0"].concat();
+    let data = [head(&boxed(b"colr", &profile)), boxed(b"jp2c", code)].concat();
+    let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+    with_streams(&from, &to, &[(&jpx, data)], "/Own @0");
+    let command = ["redact", "in.pdf", "--profile", "pii", "-o", "out.pdf"];
+    let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(command)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!work.0.join("out.pdf").exists());
+}
+
+#[test]
+fn a_redaction_finds_an_address_that_a_markup_divides_or_follows() {
+    let work = Work::new("markup");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+    for text in [
+        "<p><span>alice</span><span title=\"a>b\">@secret.example</span></p>",
+        "<p><SPAN>alice</SPAN><B>@secret.example</B></p>",
+        "<p><mark>alice</mark><code>@secret</code><del>.example</del></p>",
+        "<p>alice<i/>@secret.example</p>",
+        "<p>caf\u{E9}<b>alice@secret.example</b></p>",
+    ] {
+        let streams = [("", text.as_bytes().to_vec())];
+        with_streams(&from, &to, &streams, "/PieceInfo <</Own @0>>");
+        assert_redacted(&work, text);
+        let text: String = text.chars().filter(char::is_ascii).collect();
+        with_streams(&from, &to, &[], &format!("/PieceInfo <</RV ({text})>>"));
+        assert_redacted(&work, &text);
+    }
+    for text in [
+        "caf\u{E9}<!--x-->alice@secret.example",
+        "caf\u{E9}_<!--x-->alice@secret.example",
+        "alice@secret.example<!--x-->caf\u{E9}",
+    ] {
+        with_catalog(&from, &to, |_, packet| {
+            let more = format!(
+                "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+                 <dc:source>{text}</dc:source></rdf:Description></rdf:RDF>"
+            );
+            *packet = packet.replace("</rdf:RDF>", &more);
+        });
+        assert_redacted(&work, text);
+    }
+}
+
+#[test]
+fn a_removal_of_the_metadata_leaves_no_author_in_a_page_a_form_or_an_image() {
+    let work = Work::new("authors");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+        xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+        xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:creator><rdf:Seq><rdf:li>Secret Author\
+        </rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let image = format!("{IMAGE} /Metadata @0");
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Metadata @0";
+    let packet = ("/Type /Metadata /Subtype /XML", packet.as_bytes().to_vec());
+    let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+    for (streams, page) in [
+        (vec![packet.clone()], "/Metadata @0"),
+        (
+            vec![packet.clone(), (form, b"0 0 m n".to_vec())],
+            "/Resources <</XObject <</Form @1>>>>",
+        ),
+        (
+            vec![packet.clone(), (&image, vec![0])],
+            "/Resources <</XObject <</Image @1>>>>",
+        ),
+        (vec![packet.clone()], "/PieceInfo <</Own @0>>"),
+    ] {
+        with_streams(&from, &to, &streams, page);
+        let options = RedactOptions {
+            scrub_metadata: true,
+            ..RedactOptions::default()
+        };
+        let pdf = std::fs::read(&to).unwrap();
+        let before = verify_redacted_output(&pdf, "pdf", &options, &[], &[]).unwrap();
+        let of_objects = before.leaks.iter().filter(|leak| {
+            leak.category == "PDF_METADATA" && !leak.location.starts_with("pdf:xmp")
+        });
+        assert!(of_objects.count() > 1, "{page} {:?}", before.leaks);
+        for verify in [&[][..], &["--verify"]] {
+            let command = ["redact", "in.pdf", "-o", "out.pdf", "--scrub-metadata"];
+            work.ok(".", &[&command[..], verify].concat());
+            let path = work.0.join("out.pdf");
+            assert!(!all_text(&path).contains("Secret Author"), "{page}");
+            check(&path, ComplianceStandard::PdfA2u);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

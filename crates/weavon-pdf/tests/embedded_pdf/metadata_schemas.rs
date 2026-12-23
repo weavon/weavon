@@ -513,3 +513,36 @@ fn the_pdfa_check_reads_each_field_of_an_extension_schema() {
         assert_eq!(passed, expected, "{schema} {used} {message}");
     }
 }
+
+#[test]
+fn a_claim_after_the_end_of_rdf_is_no_claim() {
+    let pdf = sample();
+    let claims = [
+        ("pdfaid:part", "2"),
+        ("pdfaid:conformance", "U"),
+        ("pdfuaid:part", "1"),
+    ];
+    let new = with_packet(&pdf, |mut packet| {
+        let mut attributes = String::from(
+            "xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+             xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"",
+        );
+        for (name, value) in claims {
+            let element = format!("<{name}>{value}</{name}>");
+            assert!(packet.contains(&element), "{packet}");
+            packet = packet.replace(&element, "");
+            attributes += &format!(" {name}=\"{value}\"");
+        }
+        let after = format!("</rdf:RDF><x:outer><x:inner {attributes}/></x:outer>");
+        packet.replace("</rdf:RDF>", &after)
+    });
+    let no_rdf = with_packet(&pdf, |_| "<foo/>".to_owned());
+    for standard in [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1] {
+        for pdf in [&new, &no_rdf] {
+            let report = check_pdf_compliance(pdf, standard);
+            let mut checks = report.checks.iter();
+            let check = checks.find(|check| check.id.ends_with("xmp_metadata"));
+            assert!(!check.unwrap().passed, "{}", report.format_human());
+        }
+    }
+}
