@@ -203,7 +203,10 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
         symlink("../outside.key", work.0.join("project/link.key")).unwrap();
         symlink("../missing.key", work.0.join("project/dangling.key")).unwrap();
         symlink("..", work.0.join("project/linked")).unwrap();
+        symlink("project/note.md", work.0.join("note-link.md")).unwrap();
+        fs::hard_link(work.0.join("project/note.md"), work.0.join("note-twin.md")).unwrap();
         keys.extend(["link.key", "dangling.key", "linked/outside.key"]);
+        keys.extend(["../note-link.md", "../note-twin.md"]);
     }
     let files = || {
         let names = fs::read_dir(&work.0).unwrap();
@@ -327,6 +330,19 @@ fn check_reads_no_default_data_folder_in_the_sandbox() {
         let (code, text) = work.run_with(&sandbox, &variables);
         assert_eq!(code, 0, "{name}: {text}");
     }
+    #[cfg(unix)]
+    {
+        let template = work.0.join("pandoc/templates/default.latex");
+        fs::rename(&template, work.0.join("project/bad.latex")).unwrap();
+        std::os::unix::fs::symlink("../../project/bad.latex", template).unwrap();
+        for (name, folder) in [("XDG_DATA_HOME", ""), ("PANDOC_DATA_DIRS", "pandoc")] {
+            let variables = [(name, work.0.join(folder))];
+            assert_eq!(work.run_with(&check, &variables).0, 5, "{name}");
+            let sandbox = [&check[..], &["--sandbox"]].concat();
+            let (code, text) = work.run_with(&sandbox, &variables);
+            assert_eq!(code, 0, "{name} with a link: {text}");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -373,6 +389,117 @@ fn check_runs_no_script_outside_the_current_folder() {
     let (code, text) = work.run(&[&audit[..], &["-t", "script.lua"]].concat());
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("RAN"), "{text}");
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn check_finds_no_script_in_a_default_data_folder() {
+    let work = Work::new("script-data");
+    let script = "function Reader() return pandoc.Pandoc({}) end\n\
+                  function Writer() io.stderr:write('RAN') return '' end\n";
+    fs::create_dir_all(work.0.join("pandoc/custom")).unwrap();
+    fs::create_dir_all(work.0.join("project/data/custom")).unwrap();
+    work.write("../pandoc/custom/elsewhere.lua", script);
+    work.write("data/custom/named.lua", script);
+    work.write("local.lua", script);
+    let mut names = vec!["absent.lua", "elsewhere.lua"];
+    #[cfg(unix)]
+    {
+        let link = work.0.join("pandoc/custom/bounce.lua");
+        std::os::unix::fs::symlink("../../project/local.lua", link).unwrap();
+        names.push("bounce.lua");
+    }
+    let audit = ["check", "note.md", "--checks", "audit"];
+    for (variable, folder) in [("XDG_DATA_HOME", ""), ("PANDOC_DATA_DIRS", "pandoc")] {
+        let variables = [(variable, work.0.join(folder))];
+        let run = |options: &[&str]| work.run_with(&[&audit[..], options].concat(), &variables);
+        let (code, text) = run(&["-t", "elsewhere.lua"]);
+        assert_eq!(code, 0, "{variable}: {text}");
+        assert!(text.contains("RAN"), "{variable}: {text}");
+        for data in [&[][..], &["--data-dir", "data"]] {
+            for name in &names {
+                for option in [&["-t", name][..], &["-t", "plain", "-f", name]] {
+                    let (code, text) = run(&[option, data, &["--sandbox"]].concat());
+                    let refusal = format!("error: cannot read {name}: no such file\n");
+                    assert_eq!((code, text), (1, refusal), "{variable} {option:?} {data:?}");
+                }
+            }
+        }
+        let (code, text) = run(&["-t", "named.lua", "--data-dir", "data", "--sandbox"]);
+        assert_eq!(code, 0, "{variable}: {text}");
+        assert!(text.contains("RAN"), "{variable}: {text}");
+    }
+}
+
+const SCANNED_PDF: &str = "%PDF-1.4
+1 0 obj
+<</Type/Catalog/Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type/Pages/Kids[3 0 R]/Count 1>>
+endobj
+3 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</XObject<</Im1 5 0 R>>>>/Contents 4 0 R>>
+endobj
+4 0 obj
+<</Length 31>>
+stream
+q 612 0 0 792 0 0 cm /Im1 Do Q
+endstream
+endobj
+5 0 obj
+<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>
+stream
+.
+endstream
+endobj
+trailer
+<</Root 1 0 R>>
+%%EOF
+";
+
+const PACK_REFUSAL: &str = "This build trusts no root key for signed packs.";
+
+#[test]
+fn the_sandbox_reads_no_installed_pack() {
+    let work = Work::new("packs");
+    fs::create_dir_all(work.0.join("pandoc/packs")).unwrap();
+    fs::create_dir_all(work.0.join("empty")).unwrap();
+    for name in ["own", "ocr"] {
+        work.write(&format!("../pandoc/packs/{name}.wvpk"), "KESTREL");
+    }
+    work.write("note.own", DOCUMENT);
+    work.write("scan.pdf", SCANNED_PDF);
+    let commands: [&[&str]; 9] = [
+        &["check", "note.own", "--checks", "fonts"],
+        &["check", "note.md", "-f", "own", "--checks", "fonts"],
+        &["check", "scan.pdf", "--checks", "lint"],
+        &["check", "scan.pdf", "--checks", "audit", "--to", "plain"],
+        &["check", "scan.pdf", "--citations"],
+        &["lint", "scan.pdf"],
+        &["diff", "scan.pdf", "other.md"],
+        &["diff", "--matrix", "scan.pdf", "other.md"],
+        &["scan.pdf", "-t", "plain"],
+    ];
+    let folders = [
+        ("XDG_DATA_HOME", work.0.clone(), work.0.join("empty")),
+        (
+            "WEAVON_PACK_PATH",
+            work.0.join("pandoc/packs"),
+            work.0.join("empty"),
+        ),
+    ];
+    for command in commands {
+        for (name, packs, empty) in &folders {
+            let (_, text) = work.run_with(command, &[(name, packs.clone())]);
+            assert!(text.contains(PACK_REFUSAL), "{name} {command:?}: {text}");
+            let sandbox = [command, &["--sandbox"]].concat();
+            let result = work.run_with(&sandbox, &[(name, packs.clone())]);
+            assert!(!result.1.contains(PACK_REFUSAL), "{name} {result:?}");
+            let without = work.run_with(&sandbox, &[(name, empty.clone())]);
+            assert_eq!(result, without, "{name} {command:?}");
+        }
+    }
 }
 
 #[test]
