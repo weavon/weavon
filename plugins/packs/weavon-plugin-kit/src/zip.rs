@@ -248,7 +248,7 @@ impl Location {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtherName {
     /// A name from a different place. The stored name does not agree with a
-    /// Unicode Path field, or two fields do not agree.
+    /// Unicode Path field, or the two headers or two fields do not agree.
     Different(String),
     /// The stored name in UTF-8. [`Entry::name`] is the stored name in code page
     /// 437.
@@ -282,6 +282,12 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Tells whether bit 11 of the flags is correct. It tells that the stored
+    /// name is UTF-8.
+    pub fn has_correct_name(&self) -> bool {
+        self.location.flags & UTF8_NAME == 0 || std::str::from_utf8(&self.raw_name).is_ok()
+    }
+
     /// Tells whether the entry is encrypted.
     pub fn is_encrypted(&self) -> bool {
         self.location.flags & ENCRYPTED != 0
@@ -306,6 +312,13 @@ impl Entry {
         let more = self.compressed_size().saturating_sub(self.size());
         more <= self.size() / DATA_PER_HEADER_BYTE + HEADERS
     }
+}
+
+/// The parts of a local header that the central directory can contradict.
+struct Local {
+    flags: u16,
+    /// The place of the extra fields. The data of the entry is after them.
+    extra: Range<u64>,
 }
 
 /// Decodes the name of an entry. Bit 11 of the flags tells that `raw` is UTF-8.
@@ -602,16 +615,26 @@ impl<'i> Archive<'i> {
     /// entry, and [`Failure::Limit`] when the budget is too small.
     pub fn other_names(&self, index: usize) -> Result<Vec<OtherName>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
-        let extra = self.local_extra(entry)?;
-        let len = extra.end - extra.start;
+        let local = self.local(entry)?;
+        let len = local.extra.end - local.extra.start;
         self.work.spend(len as usize, UNITS_PER_EXTRA_BYTE)?;
-        let extra = read(self.input, extra.start, len, len)?;
+        let extra = read(self.input, local.extra.start, len, len)?;
         let name = entry.name.as_bytes();
         let mut paths = unicode_paths(&entry.raw_name, &extra);
+        let has_other_flag = (local.flags ^ entry.location.flags) & UTF8_NAME != 0;
+        let local_name = if has_other_flag {
+            self.work
+                .spend(entry.raw_name.len(), UNITS_PER_WRONG_BYTE)?;
+            Some(entry_name(&entry.raw_name, local.flags, &paths)?)
+        } else {
+            None
+        };
         paths.extend(entry.unicode_paths.iter().map(Vec::as_slice));
         let others = paths.iter().filter(|path| **path != name);
         let others = others.map(|path| utf8(path, &self.work).map(OtherName::Different));
         let mut names = others.collect::<Result<Vec<_>, _>>()?;
+        let local_name = local_name.filter(|local| *local != entry.name);
+        names.extend(local_name.map(OtherName::Different));
         if entry.location.flags & UTF8_NAME == 0 {
             names.extend(self.other_reading(entry, !paths.is_empty())?);
         }
@@ -620,42 +643,51 @@ impl<'i> Archive<'i> {
 
     /// The name that a program with no regard to Unicode Path fields, or with a
     /// different encoding, reads for `entry`. Bit 11 is not set. A stored name that
-    /// is not UTF-8 has a different reading only when the entry `has_path`.
+    /// is not UTF-8 has a different reading only when the entry `has_path`, and
+    /// the path is not the stored name in code page 437.
     fn other_reading(&self, entry: &Entry, has_path: bool) -> Result<Option<OtherName>, Failure> {
         let raw = entry.raw_name.as_slice();
         let is_name = raw == entry.name.as_bytes();
-        let is_old = !has_path && std::str::from_utf8(raw).is_err();
+        let is_utf8 = std::str::from_utf8(raw).is_ok();
+        let is_old = !has_path && !is_utf8;
         if is_old || (is_name && raw.is_ascii()) {
             return Ok(None);
         }
         self.work.spend(raw.len(), UNITS_PER_WRONG_BYTE)?;
         let old = cp437(raw)?;
-        Ok(Some(if is_name {
-            OtherName::Cp437(old)
-        } else if old == entry.name {
-            OtherName::Utf8(utf8(raw, &self.work)?)
+        Ok(if is_name {
+            Some(OtherName::Cp437(old))
+        } else if old != entry.name {
+            Some(OtherName::Different(utf8(raw, &self.work)?))
+        } else if is_utf8 {
+            Some(OtherName::Utf8(utf8(raw, &self.work)?))
         } else {
-            OtherName::Different(utf8(raw, &self.work)?)
-        }))
+            None
+        })
     }
 
     fn data_start(&self, entry: &Entry) -> Result<u64, Failure> {
-        self.local_extra(entry).map(|extra| extra.end)
+        self.local(entry).map(|local| local.extra.end)
     }
 
-    fn local_extra(&self, entry: &Entry) -> Result<Range<u64>, Failure> {
+    fn local(&self, entry: &Entry) -> Result<Local, Failure> {
         let name = entry.raw_name.as_slice();
         let header_len = LOCAL_LEN + name.len() as u64;
         let header = read(self.input, entry.location.offset, header_len, header_len)?;
         let mut local = Record { bytes: &header };
         local.signature(*LOCAL)?;
-        local.take(22)?;
+        local.take(2)?;
+        let flags = local.u16()?;
+        local.take(18)?;
         let (name_len, extra_len) = (local.u16()?, local.u16()?);
         if local.take(name_len.into())? != name {
             return Err(Failure::Malformed);
         }
         let start = entry.location.offset.saturating_add(header_len);
-        Ok(start..start.saturating_add(extra_len.into()))
+        Ok(Local {
+            flags,
+            extra: start..start.saturating_add(extra_len.into()),
+        })
     }
 }
 

@@ -22,7 +22,7 @@ const USUAL_RATIO: usize = 32;
 const UNITS_PER_LOCAL_HEADER: u64 = 2_500;
 /// The measured fuel to check an entry, and to check a byte of its path.
 const UNITS_PER_ITEM: u64 = 4_000;
-const UNITS_PER_PATH_BYTE: u64 = 130;
+pub(super) const UNITS_PER_PATH_BYTE: u64 = 130;
 /// The measured fuel to read a small entry of a ZIP archive. The digest of a
 /// file has this fuel in its padding ([`Budget::take`]).
 const UNITS_PER_READ: u64 = 20_000;
@@ -31,6 +31,8 @@ const UNITS_PER_TEXT_BYTE: u64 = 25;
 const UNITS_PER_TRAILING_BYTE: u64 = 16;
 /// The measured fuel to get one byte of a compressed archive from the host.
 const UNITS_PER_INPUT_BYTE: u64 = 2;
+
+pub(super) const NOT_UTF8: &str = "The path is not UTF-8.";
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
@@ -82,9 +84,12 @@ pub(super) struct Item {
     pub(super) len: u64,
     /// The index of a ZIP entry, or the offset of a file in a tar archive.
     pub(super) at: u64,
-    /// The names that a different program can read, or `None` for an entry with a
-    /// damaged header.
-    pub(super) other_names: Option<Vec<OtherName>>,
+    pub(super) name_problem: Option<&'static str>,
+    /// The names that a different program can read.
+    pub(super) other_names: Vec<OtherName>,
+    /// The path in a tar header, when a different record has the full path. A
+    /// program that does not know the record reads this path.
+    pub(super) header_path: Option<String>,
 }
 
 #[derive(Default)]
@@ -143,13 +148,16 @@ fn gunzip(input: &Input, work: &Work) -> Result<Vec<u8>, Failure> {
     }
 }
 
+fn goes_out(path: &str) -> bool {
+    path.starts_with(['/', '\\', '~'])
+        || path.split(['/', '\\']).any(|part| part == "..")
+        || path.as_bytes().get(1) == Some(&b':')
+}
+
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
     if path.contains('\0') {
         Some("The path has a zero byte.")
-    } else if path.starts_with(['/', '\\', '~'])
-        || path.split(['/', '\\']).any(|part| part == "..")
-        || path.as_bytes().get(1) == Some(&b':')
-    {
+    } else if goes_out(path) {
         Some("The path goes out of the bag.")
     } else if path.contains('\\') {
         Some("The path has a backslash.")
@@ -220,10 +228,11 @@ fn other_program(path: &str, base: &str) -> String {
 }
 
 fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
-    let Some(others) = &item.other_names else {
-        findings.error(name, "The entry has a damaged header.");
+    if let Some(problem) = item.name_problem {
+        findings.error(name, problem);
         return;
-    };
+    }
+    let others = &item.other_names;
     let is_different = |other: &&OtherName| matches!(other, OtherName::Different(_));
     if let Some(other) = others.iter().find(is_different) {
         findings.error(name, other_program(other.as_str(), base));
@@ -236,34 +245,67 @@ fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
     }
 }
 
+/// Tells whether `short` is `path` with some characters removed. A program that
+/// writes a path in a tar header removes its end, its middle, or each letter
+/// that is not ASCII, or puts a question mark in the place of the letter. A
+/// part of a letter is the replacement character.
+fn is_short_form(short: &str, path: &str) -> bool {
+    let mut letters = path.chars();
+    short.chars().all(|short| {
+        letters.any(|letter| {
+            letter == short || (!letter.is_ascii() && matches!(short, '?' | '\u{FFFD}'))
+        })
+    })
+}
+
 /// A path that selects a file on a disk, with the entry that has it.
 struct Placed<'i> {
     place: String,
     item: &'i Item,
-    /// The path, when only a program with a different encoding reads it.
-    reading: Option<&'i str>,
+    reading: Reading<'i>,
 }
 
-/// The places of the entries, in an order that puts a folder before its files.
+/// The programs that read a path.
+enum Reading<'i> {
+    /// Usual programs read [`Item::path`].
+    Usual,
+    /// A program with a different encoding reads this path.
+    Encoding(&'i str),
+    /// A program that reads only the header of a tar entry reads this path.
+    Header(&'i str),
+}
+
+/// The places of the entries, in an order that puts a folder before its files,
+/// and a path of a header after each other path with its place.
 fn places(items: &[Item]) -> Vec<Placed<'_>> {
     let mut places = Vec::with_capacity(items.len());
     for item in items {
         places.push(Placed {
             place: place(&item.path),
             item,
-            reading: None,
+            reading: Reading::Usual,
         });
-        for name in item.other_names.iter().flatten() {
+        for name in &item.other_names {
             if let OtherName::Utf8(path) | OtherName::Cp437(path) = name {
                 places.push(Placed {
                     place: place(path),
                     item,
-                    reading: Some(path),
+                    reading: Reading::Encoding(path),
                 });
             }
         }
+        let header_path = item.header_path.as_deref();
+        places.extend(header_path.map(|path| Placed {
+            place: place(path),
+            item,
+            reading: Reading::Header(path),
+        }));
     }
-    places.sort_by(|a, b| compare(a.place.as_bytes(), b.place.as_bytes()));
+    places.sort_by(|a, b| {
+        let is_header = |placed: &Placed| matches!(placed.reading, Reading::Header(_));
+        compare(a.place.as_bytes(), b.place.as_bytes())
+            .then_with(|| is_header(a).cmp(&is_header(b)))
+    });
     places
 }
 
@@ -284,21 +326,52 @@ fn clash(previous: &Placed, next: &Placed) -> Option<&'static str> {
     }
 }
 
+/// Adds a finding for a tar header whose path is not a short form of the full
+/// path. `previous` is before `header` in the order of [`places`].
+fn check_header_path(
+    header: &Placed,
+    path: &str,
+    previous: Option<&Placed>,
+    base: &str,
+    findings: &mut Findings,
+) {
+    let item = header.item;
+    let is_other_file = previous.is_some_and(|previous| {
+        previous.place == header.place
+            && previous.item.kind != Kind::Folder
+            && !std::ptr::eq(previous.item, item)
+    });
+    let name = shown(&item.path, base);
+    if is_other_file || goes_out(shown(path, base)) {
+        findings.error(name, other_program(path, base));
+    } else if !is_short_form(&header.place, &place(&item.path)) {
+        findings.warning(name, other_program(path, base));
+    }
+}
+
 /// Adds a finding for each entry that a bag cannot have. `items` has the full
 /// path of each entry of the archive.
 fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
     // The name of the folder of the bag can start with `~`, for example `~bag/`.
-    let base_problem = path_problem(folder_path(base).trim_start_matches('~'));
+    let folder = folder_path(base);
+    let base_problem = path_problem(match folder.trim_start_matches('~') {
+        "" => folder,
+        name => name,
+    });
     let mut others = 0;
     let mut previous: Option<&Placed> = None;
     for placed in &places(items) {
+        let item = placed.item;
+        if let Reading::Header(path) = placed.reading {
+            check_header_path(placed, path, previous, base, findings);
+            continue;
+        }
         let clashing = previous.replace(placed);
         let problem = clashing.and_then(|previous| clash(previous, placed));
-        let item = placed.item;
-        if let Some(reading) = placed.reading {
+        if let Reading::Encoding(path) = placed.reading {
             if problem.is_some() {
                 let name = shown(&item.path, base);
-                findings.error(name, other_program(reading, base));
+                findings.error(name, other_program(path, base));
             }
             continue;
         }
@@ -355,12 +428,15 @@ impl<'i> Source<'i> {
             work.spend(entries.len(), UNITS_PER_LOCAL_HEADER)?;
             let mut items = Vec::with_capacity(entries.len());
             for (index, entry) in entries.iter().enumerate() {
-                let other_names = match archive.other_names(index) {
-                    Ok(names) => Some(names),
-                    Err(Failure::Malformed) => None,
+                let (name_problem, other_names) = match archive.other_names(index) {
+                    Ok(names) if entry.has_correct_name() => (None, names),
+                    Ok(names) => (Some(NOT_UTF8), names),
+                    Err(Failure::Malformed) => {
+                        (Some("The entry has a damaged header."), Vec::new())
+                    }
                     Err(failure) => return Err(failure),
                 };
-                for name in other_names.iter().flatten() {
+                for name in &other_names {
                     work.spend(name.as_str().len(), UNITS_PER_PATH_BYTE)?;
                 }
                 items.push(Item {
@@ -368,7 +444,9 @@ impl<'i> Source<'i> {
                     kind: zip_kind(entry),
                     len: entry.size(),
                     at: index as u64,
+                    name_problem,
                     other_names,
+                    header_path: None,
                 });
             }
             let units = (left - work.left()) / items.len().max(1) as u64;

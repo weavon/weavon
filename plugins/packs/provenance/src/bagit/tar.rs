@@ -2,9 +2,10 @@
 //! pax `path` and `size` records).
 
 use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::zip::OtherName;
 use weavon_plugin_sdk::Failure;
 
-use super::source::{Bytes, Item, Kind, MAX_ITEMS};
+use super::source::{Bytes, Item, Kind, MAX_ITEMS, NOT_UTF8, UNITS_PER_PATH_BYTE};
 
 const BLOCK: u64 = 512;
 const MAX_META_BYTES: u64 = 64 << 10;
@@ -13,6 +14,10 @@ const MAX_META_BYTES: u64 = 64 << 10;
 pub(super) const UNITS_PER_HEADER: u64 = 8_000;
 /// The measured fuel of a byte of the shortest pax record.
 const UNITS_PER_META_BYTE: usize = 45;
+/// The measured fuel to compare one byte of a path with the path of the header.
+const UNITS_PER_COMPARED_BYTE: u64 = 40;
+/// The measured fuel to decode one byte of a path that is not UTF-8.
+const UNITS_PER_WRONG_BYTE: u64 = 300;
 
 pub(crate) fn is_tar(head: &[u8]) -> bool {
     let header = head.first_chunk::<512>();
@@ -40,10 +45,16 @@ fn number(field: &[u8]) -> Option<u64> {
     u64::from_str_radix(text.trim_matches([' ', '\0']), 8).ok()
 }
 
-fn field(bytes: &[u8]) -> String {
+fn field(bytes: &[u8]) -> &[u8] {
     let end = bytes.iter().position(|&byte| byte == 0);
-    let text = bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default();
-    String::from_utf8_lossy(text).into_owned()
+    bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default()
+}
+
+fn text(path: &[u8], work: &Work) -> Result<String, Failure> {
+    if std::str::from_utf8(path).is_err() {
+        work.spend(path.len(), UNITS_PER_WRONG_BYTE)?;
+    }
+    Ok(String::from_utf8_lossy(path).into_owned())
 }
 
 /// Each pax record is `LENGTH KEY=VALUE` and a line end, and `LENGTH` counts
@@ -54,7 +65,7 @@ fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
         let len = std::str::from_utf8(data.get(..space)?).ok()?.parse().ok()?;
         let record = data.get(space + 1..len)?.strip_suffix(b"\n")?;
         if let Some(path) = record.strip_prefix(b"path=") {
-            next.set_path(String::from_utf8_lossy(path).into_owned())?;
+            next.set_path(path)?;
         } else if let Some(size) = record.strip_prefix(b"size=") {
             next.size = Some(std::str::from_utf8(size).ok()?.parse().ok()?);
         } else if record.starts_with(b"GNU.sparse.") {
@@ -67,15 +78,15 @@ fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
 
 #[derive(Default)]
 struct Next {
-    path: Option<String>,
+    path: Option<Vec<u8>>,
     size: Option<u64>,
     /// GNU tar takes the path of a sparse file from its own records.
     is_sparse: bool,
 }
 
 impl Next {
-    fn set_path(&mut self, path: String) -> Option<()> {
-        self.path.replace(path).is_none().then_some(())
+    fn set_path(&mut self, path: &[u8]) -> Option<()> {
+        self.path.replace(path.to_vec()).is_none().then_some(())
     }
 }
 
@@ -148,8 +159,23 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                 if items.len() == MAX_ITEMS {
                     return Err(Failure::Limit);
                 }
+                let paths = HeaderPaths::of(header);
+                let (path, header_path) = match path {
+                    Some(path) => {
+                        work.spend(path.len(), UNITS_PER_COMPARED_BYTE)?;
+                        let is_other = path != paths.path;
+                        (path, is_other.then_some(paths.path))
+                    }
+                    None => (paths.path, None),
+                };
+                let is_utf8 = std::str::from_utf8(&path).is_ok();
+                let other = |path: Vec<u8>| {
+                    work.spend(path.len(), UNITS_PER_PATH_BYTE)?;
+                    text(&path, work)
+                };
+                let prefixed = paths.other.map(other).transpose()?;
                 items.push(Item {
-                    path: path.unwrap_or_else(|| header_path(header)),
+                    path: text(&path, work)?,
                     kind: if is_sparse {
                         Kind::Other
                     } else {
@@ -157,7 +183,9 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     },
                     len: size,
                     at: offset,
-                    other_names: Some(Vec::new()),
+                    name_problem: (!is_utf8).then_some(NOT_UTF8),
+                    other_names: prefixed.map(OtherName::Different).into_iter().collect(),
+                    header_path: header_path.map(other).transpose()?,
                 });
             }
         }
@@ -169,16 +197,34 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
     Ok(items)
 }
 
-/// Only a POSIX header has a prefix field.
-fn header_path(header: &[u8; 512]) -> String {
-    let name = field(&header[..100]);
-    let prefix = if header[257..263] == *b"ustar\0" {
-        field(&header[345..500])
-    } else {
-        String::new()
-    };
-    match prefix.as_str() {
-        "" => name,
-        prefix => format!("{prefix}/{name}"),
+/// The paths of the name field and the prefix field of a header.
+struct HeaderPaths {
+    path: Vec<u8>,
+    /// The path with the prefix, when the header does not have the POSIX magic.
+    /// Only some programs read the prefix of such a header.
+    other: Option<Vec<u8>>,
+}
+
+impl HeaderPaths {
+    fn of(header: &[u8; 512]) -> HeaderPaths {
+        let name = field(&header[..100]);
+        let prefix = field(&header[345..500]);
+        let full = [prefix, b"/", name].concat();
+        if prefix.is_empty() {
+            HeaderPaths {
+                path: name.to_vec(),
+                other: None,
+            }
+        } else if header[257..263] == *b"ustar\0" {
+            HeaderPaths {
+                path: full,
+                other: None,
+            }
+        } else {
+            HeaderPaths {
+                path: name.to_vec(),
+                other: Some(full),
+            }
+        }
     }
 }
