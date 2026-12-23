@@ -184,32 +184,86 @@ fn check_each_annotation(
     )
 }
 
+/// The annotation types that PDF/A-2 permits (ISO 19005-2, 6.3.1).
+const ANNOTATION_TYPES: &str = "Text Link FreeText Line Square Circle Polygon PolyLine Highlight \
+    Underline Squiggly StrikeOut Stamp Caret Ink Popup FileAttachment Widget PrinterMark TrapNet \
+    Watermark Redact";
+
 /// Checks the types, the flags and the appearances of the annotations (ISO
 /// 19005-2, 6.3.1 to 6.3.3).
 pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
-        let mut entry = |dict: &Dict, key| doc.lookup(dict, key).unwrap_or(Object::Null);
-        if matches!(subtype, "3D" | "Sound" | "Screen" | "Movie") {
+        if !ANNOTATION_TYPES.split(' ').any(|known| known == subtype) {
             return "has a type that PDF/A-2 does not permit";
         }
-        let flags = entry(annot, "F").as_i64();
+        let flags = doc.lookup(annot, "F").unwrap_or(Object::Null).as_i64();
         if flags.map_or(subtype != "Popup", |flags| {
             flags & (PRINT | UNSEEN) != PRINT
         }) {
             return "has no Print flag or is hidden";
         }
-        let appearance = entry(annot, "AP");
-        let appearance = appearance.as_dict();
-        let has_appearance = appearance.is_some_and(|states| !entry(states, "N").is_null());
-        let rect = entry(annot, "Rect");
+        let appearance = doc.lookup(annot, "AP").unwrap_or(Object::Null);
+        if let Some(appearance) = appearance.as_dict() {
+            return appearance_defect(doc, annot, subtype, appearance);
+        }
+        let rect = doc.lookup(annot, "Rect").unwrap_or(Object::Null);
         let is_point = matches!(rect.as_array(), Some([x0, y0, x1, y1])
             if x0.as_f64() == x1.as_f64() && y0.as_f64() == y1.as_f64());
-        if has_appearance || is_point || matches!(subtype, "Popup" | "Link") {
+        if is_point || matches!(subtype, "Popup" | "Link") {
             ""
         } else {
             "has no appearance"
         }
     })
+}
+
+fn appearance_defect(
+    doc: &mut Document<'_>,
+    annot: &Dict,
+    subtype: &str,
+    appearance: &Dict,
+) -> &'static str {
+    let mut entries = appearance.iter().filter(|(_, value)| !value.is_null());
+    let is_only_normal =
+        entries.next().is_some_and(|(key, _)| key == "N") && entries.next().is_none();
+    if !is_only_normal {
+        return "has an /AP entry that is not only /N";
+    }
+    let normal = doc.lookup(appearance, "N").unwrap_or(Object::Null);
+    if subtype == "Widget" && is_button(doc, annot) {
+        let Object::Dict(states) = &normal else {
+            return "is a button and has an /N appearance that is not a dictionary of states";
+        };
+        if doc.visit(states.len()) && states.values().any(|state| is_stream(doc.resolve(state))) {
+            ""
+        } else {
+            "is a button and has no state with an appearance"
+        }
+    } else if is_stream(Ok(normal)) {
+        ""
+    } else {
+        "has an /N appearance that is not a stream"
+    }
+}
+
+fn is_stream(object: crate::PdfResult<Object>) -> bool {
+    matches!(object, Ok(Object::Stream(_)))
+}
+
+/// A field inherits its type (ISO 32000-1, 12.7.3.1).
+fn is_button(doc: &mut Document<'_>, widget: &Dict) -> bool {
+    let mut parent: Option<Rc<Dict>> = None;
+    loop {
+        let field = parent.as_deref().unwrap_or(widget);
+        match doc.lookup(field, "FT") {
+            Ok(Object::Null) => {}
+            kind => return kind.is_ok_and(|kind| kind.as_name() == Some("Btn")),
+        }
+        parent = match doc.lookup(field, "Parent") {
+            Ok(Object::Dict(next)) if doc.visit(1) => Some(next),
+            _ => return false,
+        };
+    }
 }
 
 pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
