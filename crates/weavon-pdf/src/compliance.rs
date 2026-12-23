@@ -40,7 +40,10 @@ use structure::{
     check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
 };
-use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
+use xmp::{
+    check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, decode_xmp_text, extract_stream_xmp,
+    extract_xmp,
+};
 
 /// Maximum number of structure-tree nodes traversed during compliance checks.
 const MAX_STRUCT_NODES: usize = 100_000;

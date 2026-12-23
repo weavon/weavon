@@ -318,7 +318,9 @@ fn pdf_decrypt_audit_reports_a_jpeg_that_does_not_decrypt() {
     let clear = audit("/Filter [/Crypt /DCTDecode] /DecodeParms [<< /Name /Identity >> null]");
     assert_eq!(clear.embedded_jpegs.len(), 1);
     assert_eq!(clear.embedded_jpegs[0].1, [0u8; 17]);
-    assert_eq!(clear.incomplete_reasons, Vec::<String>::new());
+    let reasons = clear.incomplete_reasons.join("\n");
+    assert!(!reasons.contains("Im1"), "{reasons}");
+    assert!(reasons.contains("encrypted"), "{reasons}");
     for filter in ["/Filter /DCTDecode", "/Filter [5 0 R]"] {
         let bad = audit(filter);
         assert!(bad.embedded_jpegs.is_empty(), "{filter}");

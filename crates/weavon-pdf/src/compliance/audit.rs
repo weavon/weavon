@@ -1,5 +1,7 @@
 use super::*;
 use weavon_ast::join_text;
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosError, CosLimits, PdfAudit, audit_text};
 
 /// Extracted text, metadata, annotations, structure-tree strings, and embedded
 /// images from a PDF, used by `weavon redact --verify` to audit that zero
@@ -24,8 +26,11 @@ pub struct PdfAuditSurface {
     pub extra_xmp: Vec<(String, String)>,
     /// Link annotation `/URI` and `/Contents` entries `(location, value)`.
     pub link_uris: Vec<(String, String)>,
-    /// Raw embedded JPEG streams `(location, bytes)` found in page and nested Form XObjects.
+    /// Raw embedded JPEG streams `(location, bytes)` found in each image stream and inline image.
     pub embedded_jpegs: Vec<(String, Vec<u8>)>,
+    /// Each text of the file that [`weavon_cos::audit_text`] finds, such as the strings, the names,
+    /// the comments, the scripts, the XFA form and the attached files.
+    pub hidden_texts: Vec<String>,
     /// Non-empty whenever any part of the PDF audit was truncated, undecodable, or hit a budget/limit.
     pub incomplete_reasons: Vec<String>,
 }
@@ -407,11 +412,11 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     match doc.lookup(&catalog, "Metadata") {
         Ok(Object::Null) => {}
         Ok(Object::Stream(stream)) => match doc.decode_stream(&stream) {
-            Ok(Ok(decoded)) => match String::from_utf8(decoded) {
-                Ok(xml) => surface.xmp_metadata = Some(xml),
-                Err(_) => surface
-                    .incomplete_reasons
-                    .push("pdf:xmp: catalog /Metadata stream is not valid UTF-8".to_owned()),
+            Ok(Ok(decoded)) => match decode_xmp_text(&decoded) {
+                Some(xml) => surface.xmp_metadata = Some(xml),
+                None => surface.incomplete_reasons.push(
+                    "pdf:xmp: catalog /Metadata stream is not valid UTF-8 or UTF-16".to_owned(),
+                ),
             },
             Ok(Err(msg)) => surface.incomplete_reasons.push(join_text!(
                 "pdf:xmp: catalog /Metadata decode failed: ",
@@ -590,5 +595,46 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         }
     }
 
+    match hidden_audit(bytes) {
+        Ok(audit) => add_hidden(&mut surface, audit),
+        Err(error) => surface.incomplete_reasons.push(join_text!(
+            "pdf:hidden: the objects of the file could not be read: ",
+            error
+        )),
+    }
     Ok(surface)
+}
+
+fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {
+    let source = SliceSource(bytes);
+    audit_text(&CosDoc::open(&source, CosLimits::default())?)
+}
+
+fn add_hidden(surface: &mut PdfAuditSurface, audit: PdfAudit) {
+    let known: HashSet<&[u8]> = surface
+        .embedded_jpegs
+        .iter()
+        .map(|(_, jpeg)| jpeg.as_slice())
+        .collect();
+    let new: Vec<_> = audit
+        .jpegs
+        .into_iter()
+        .filter(|(_, jpeg)| !known.contains(jpeg.as_slice()))
+        .map(|(r, jpeg)| (join_text!("pdf:object-", r.num, ":image"), jpeg))
+        .collect();
+    surface.embedded_jpegs.extend(new);
+    let text = audit.text;
+    surface.hidden_texts = text.texts;
+    for (objects, reason) in [
+        (text.unchecked, "does not decode or parse"),
+        (
+            text.binary_files,
+            "is an attached file that is not text, so its content is not checked",
+        ),
+    ] {
+        for r in objects {
+            let reason = join_text!("pdf:hidden: object ", r.num, " ", reason);
+            surface.incomplete_reasons.push(reason);
+        }
+    }
 }
