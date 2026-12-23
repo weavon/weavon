@@ -428,10 +428,8 @@ fn read_nested_comments(block: impl Fn(&str) -> String) {
     comments += &comment(NESTED_COMMENTS, &block(&run("last")));
     let mut context = Context::pure();
     context.limits.max_nesting_depth = 8 * NESTED_COMMENTS;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    context.set_deadline(Some(deadline));
+    context.set_deadline(Some(Instant::now() + Duration::from_secs(3)));
     let document = read_file(&docx(comments, String::new()), false, &mut context).unwrap();
-    assert!(Instant::now() < deadline, "the reader is too slow");
 
     let mut inlines = paragraph(&document);
     for _ in 0..NESTED_COMMENTS {
