@@ -8,7 +8,8 @@ fn ids(html: &str) -> Vec<&'static str> {
     epub3().page(html).ids()
 }
 
-/// Ace 1.4 finds the same controls, but for the `placeholder`.
+/// Ace 1.4.6 also finds each of these controls, but it accepts a `placeholder`
+/// as a label.
 #[test]
 fn epub_a11y_finds_form_controls_without_a_label() {
     for html in [

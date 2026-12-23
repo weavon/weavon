@@ -5,6 +5,7 @@ use super::*;
 const CONTRAST: &str = "epub-a11y-color-contrast";
 
 fn styled(css: &str, html: &str) -> Files {
+    let css = css.replace('&', "&amp;");
     let style = format!("</title><style>{css}</style>");
     epub3().page(html).edit(PAGE, "</title>", &style)
 }
@@ -15,15 +16,12 @@ fn is_low(css: &str, html: &str) -> bool {
     !ids.is_empty()
 }
 
-/// A paragraph with the inline style.
 fn is_low_inline(style: &str) -> bool {
     is_low("", &format!("<p style=\"{style}\">Some words</p>"))
 }
 
 #[test]
 fn epub_a11y_measures_the_contrast_of_wcag() {
-    // The published limit pairs on white: #767676 has 4.54 to 1 and #777777
-    // has 4.48 to 1. #949494 has 3.03 to 1 and #959595 has 2.99 to 1.
     for (color, size, low) in [
         ("#767676", "16px", false),
         ("#777777", "16px", true),
@@ -85,6 +83,7 @@ fn epub_a11y_needs_both_colors_from_the_book() {
         "<div style=\"background-color:#fff\"><p style=\"color:#eee;position:absolute\">Words</p></div>",
         "<p style=\"color:#eee;background-color:#fff\"> *** <img src=\"a.png\" alt=\"A cat\"/></p>",
         "<p><button disabled=\"disabled\" style=\"color:#eee;background-color:#fff\">Go</button></p>",
+        "<div style=\"background:url(a.png)\"><p style=\"color:#eee;background:inherit;background-color:#fff\">Words</p></div>",
         "<table bgcolor=\"#000000\" style=\"color:#eee\"><tr><td>Words</td></tr></table>",
         "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"color:#eee;background:#fff\"><text>Words</text></svg>",
     ] {
@@ -146,7 +145,10 @@ fn epub_a11y_reads_each_form_of_a_color() {
             "{color}"
         );
     }
-    // A program ignores a value that is not a color.
+}
+
+#[test]
+fn epub_a11y_ignores_a_value_that_is_not_a_color() {
     for color in ["#ee", "#eeeee", "#ggg", "", "rgb(1,2)", "12px"] {
         let style = format!("color:#000;background:#fff;color:{color}");
         assert!(!is_low_inline(&style), "{color}");
@@ -219,10 +221,12 @@ fn epub_a11y_applies_the_cascade() {
     assert!(is_low(&css.replace("#eee", "#eee !important"), &inline));
 }
 
-/// A rule that the check cannot decide can only remove a finding.
 #[test]
 fn epub_a11y_does_not_guess_the_colors_of_a_rule() {
     let html = "<div class=\"box\"><p class=\"note\">Some words</p></div>";
+    // A program ignores the rule, because the first selector is not correct.
+    let css = "p::before b, .note { color: #eee; background: #fff }";
+    assert!(!is_low(css, html));
     let low = "p { color: #eee; background-color: #fff }";
     for css in [
         "p:first-child { color: #000 }",
@@ -238,6 +242,7 @@ fn epub_a11y_does_not_guess_the_colors_of_a_rule() {
         "@import 'other.css';",
         "div { p { color: #000 } }",
         ".box { & p { color: #000 } }",
+        "p, h1:unknown { color: #000 }",
     ] {
         assert!(!is_low(&format!("{css} {low} {css}"), html), "{css}");
     }
@@ -248,6 +253,7 @@ fn epub_a11y_does_not_guess_the_colors_of_a_rule() {
         "h1:first-child { color: #000 }",
         "p.x[class] { color: #000 }",
         "p:first-child { margin: 0 }",
+        "a:hover b, .x::before { color: #000 }",
     ] {
         assert!(is_low(&format!("{low} {css}"), html), "{css}");
     }
@@ -268,11 +274,9 @@ fn epub_a11y_reads_the_style_files_of_the_book() {
     assert_eq!(book(low, &print).findings(), []);
     let alternate = link.replace("\"stylesheet", "\"alternate stylesheet");
     assert_eq!(book(low, &alternate).findings(), []);
-    // The later style wins.
     let style = "<style>p { color: #000 }</style>";
     assert_eq!(book(low, &format!("{link}{style}")).findings(), []);
     assert_eq!(book(low, &format!("{style}{link}")).ids(), [CONTRAST]);
-    // A style file that the check cannot read can change each color.
     for href in ["../styles/b.css", "https://example.com/a.css"] {
         let gone = link.replace("../styles/a.css", href);
         assert_eq!(book(low, &format!("{link}{gone}")).findings(), [], "{href}");
@@ -330,12 +334,19 @@ fn epub_a11y_reads_incorrect_styles() {
     ] {
         assert!(!is_low(&css.replace('\u{0}', ""), html), "{css}");
     }
-    // The rule after a rule that is not correct still applies.
+}
+
+#[test]
+fn epub_a11y_reads_the_rule_after_an_incorrect_rule() {
+    let html = "<p class=\"a\">Some words</p>";
     let low = "p { color: #eee; background: #fff }";
     for css in [
-        "}",
+        "-->",
         "p { color }",
         ", { }",
+        "p, 1p { color: #000 }",
+        "p, .1p { color: #000 }",
+        "p { color: #000 #111; background: #000 #111 }",
         "@x;",
         "@x { a { b } }",
         "p { ; : ; }",
@@ -344,8 +355,6 @@ fn epub_a11y_reads_incorrect_styles() {
     }
 }
 
-/// Each input is 4 times larger than the input before. A check with quadratic
-/// work needs 16 times the time, and some minutes for the last input.
 #[test]
 fn epub_a11y_contrast_check_has_bounds() {
     let words = |count: usize| "<p class=\"a b\">x</p>".repeat(count);

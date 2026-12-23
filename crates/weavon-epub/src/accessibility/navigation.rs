@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use weavon_archive::xml::XmlElement;
 
 use super::page::PageBreak;
-use super::{OPS, Report, Rule, descendants, has_word, metadata, quoted};
+use super::{OPS, Report, Rule, descendants_last_first, has_word, metadata, quoted};
 use crate::path;
 
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl Navigation {
         let links = |name| {
             ncx.child_local(name)
                 .into_iter()
-                .flat_map(descendants)
+                .flat_map(descendants_last_first)
                 .filter(|element| element.name.local == "content")
                 .filter_map(|content| content.attr_unqualified("src"))
         };

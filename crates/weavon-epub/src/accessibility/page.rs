@@ -1,10 +1,13 @@
+mod controls;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
 
+use self::controls::Controls;
 use super::metadata::{not_a_language, number};
-use super::{MAX_QUOTED_CHARS, OPS, Report, Rule, XML, descendants, has_word, quoted};
+use super::{MAX_QUOTED_CHARS, OPS, Report, Rule, XML, descendants_last_first, has_word, quoted};
 use crate::writer::language_tag;
 
 const STRUCTURES_WITH_ROLE: &str = "abstract acknowledgments afterword appendix bibliography biblioref chapter \
@@ -40,6 +43,7 @@ struct Open<'a> {
     children: std::slice::Iter<'a, XmlNode>,
     text_start: usize,
     hidden: bool,
+    controls: controls::Start,
 }
 
 #[derive(Default)]
@@ -58,6 +62,7 @@ struct Walk<'a> {
     text: String,
     last_level: u32,
     tables: Vec<Table>,
+    controls: Controls<'a>,
 }
 
 impl Pages {
@@ -90,6 +95,7 @@ impl Pages {
             text: String::new(),
             last_level: 0,
             tables: Vec::new(),
+            controls: Controls::default(),
         };
         let mut stack = vec![walk.enter(body, false)];
         while let Some(open) = stack.last_mut() {
@@ -107,6 +113,7 @@ impl Pages {
                 }
             }
         }
+        walk.report_controls();
     }
 }
 
@@ -155,8 +162,12 @@ struct OpenLabel<'a> {
 
 impl<'a> Labels<'a> {
     fn of(html: &'a XmlElement) -> Self {
-        let named: HashSet<&str> = descendants(html)
-            .filter_map(|element| element.attr_unqualified("aria-labelledby"))
+        let named: HashSet<&str> = descendants_last_first(html)
+            .flat_map(|element| {
+                ["aria-labelledby", "aria-describedby", "aria-details"]
+                    .into_iter()
+                    .filter_map(|name| element.attr_unqualified(name))
+            })
             .flat_map(str::split_whitespace)
             .collect();
         let mut labels = Self::default();
@@ -328,7 +339,7 @@ fn level(element: &XmlElement) -> Option<u32> {
     is_heading.then(|| given.or(native).unwrap_or(2))
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
     fn label(&self, element: &XmlElement) -> Option<String> {
         let mut text = String::new();
         let ids = filled(element, "aria-labelledby").unwrap_or_default();
@@ -343,7 +354,7 @@ impl Walk<'_> {
             .or_else(|| filled(element, "aria-label").map(Into::into))
     }
 
-    fn enter<'a>(&mut self, element: &'a XmlElement, hidden: bool) -> Open<'a> {
+    fn enter(&mut self, element: &'a XmlElement, hidden: bool) -> Open<'a> {
         let name = element.name.local.as_str();
         let hidden = hidden || is_code(element) || is_hidden(element);
         if is_block(element) {
@@ -360,6 +371,7 @@ impl Walk<'_> {
             children: element.children.iter(),
             text_start,
             hidden,
+            controls: self.controls.start(element, hidden),
         }
     }
 
@@ -386,7 +398,7 @@ impl Walk<'_> {
         let has_alt = match name {
             "img" => true,
             "area" if element.attr_unqualified("href").is_some() => true,
-            "input" if element.attr_unqualified("type") == Some("image") => true,
+            "input" if controls::has_type(element, "image") => true,
             _ if drawing || name == "svg" => false,
             _ => return,
         };
@@ -488,7 +500,7 @@ impl Walk<'_> {
         }
     }
 
-    fn leave(&mut self, open: &Open<'_>) {
+    fn leave(&mut self, open: &Open<'a>) {
         let Open {
             element,
             text_start: start,
@@ -499,6 +511,7 @@ impl Walk<'_> {
         }
         let name = element.name.local.as_str();
         self.image(element, name, start);
+        self.control(open, name);
         if let Some(level) = level(element) {
             self.heading(element, level, start);
         }

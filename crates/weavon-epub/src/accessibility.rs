@@ -17,10 +17,13 @@
 //! assert!(check(b"not a book", &mut context).is_err());
 //! ```
 
+mod color;
+mod contrast;
 mod metadata;
 mod navigation;
 mod page;
 mod rules;
+mod style;
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +31,7 @@ use weavon_archive::xml::{XmlElement, XmlError, XmlOptions, XmlParseError, decod
 use weavon_archive::zip::Archive;
 use weavon_core::{Context, Diagnostic, Severity};
 
+use self::contrast::Contrast;
 use self::navigation::Navigation;
 use self::page::Pages;
 pub use self::rules::Rule;
@@ -119,6 +123,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
         dir: path::parent(&opf),
         read: HashSet::new(),
     };
+    let mut contrast = Contrast::default();
     let modern = !is_epub2(&root);
     let mut pages = Pages::new(modern);
     let mut navigation = Navigation::default();
@@ -129,6 +134,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
         {
             navigation.read_page(&page, &path);
             pages.check(&page, &path, &mut report);
+            contrast.check(&page, &path, &mut book.archive, &mut report, context)?;
         }
     } else {
         let spine = root.child_local("spine");
@@ -158,6 +164,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
             && let Some((path, page)) = book.read_once(item.href, &mut report)?
         {
             pages.check(&page, &path, &mut report);
+            contrast.check(&page, &path, &mut book.archive, &mut report, context)?;
         }
     }
     navigation.check(&root, &opf, &pages.breaks, &mut report);
@@ -260,7 +267,7 @@ fn quoted(text: &str) -> String {
     out
 }
 
-fn descendants(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
+fn descendants_last_first(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
     let mut stack = vec![element];
     std::iter::from_fn(move || {
         let element = stack.pop()?;
