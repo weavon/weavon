@@ -307,7 +307,7 @@ pub fn redact_pdf(
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
     let mut run = Run {
-        redactor: Redactor::new(&patterns),
+        redactor: Redactor::new(&patterns, doc.limits()),
         patterns: &patterns,
         options,
         label,
@@ -410,7 +410,7 @@ impl Run<'_> {
         let mut outcome =
             self.redactor
                 .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
-        let renamed = self.redactor.names.clean_items(&mut outcome.items);
+        let renamed = self.redactor.names.clean_items(&mut outcome.items)?;
         if outcome.changed || stale || renamed || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
             self.redactor.redacted.insert(r);
@@ -551,7 +551,7 @@ impl Run<'_> {
 
     fn sweep(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         if let Some(info @ Object::Dict(_)) = overlay.info().cloned()
-            && let Some(clean) = self.redactor.names.clean(&info)
+            && let Some(clean) = self.redactor.names.clean(&info)?
         {
             overlay.set_info(Some(clean));
         }
@@ -563,13 +563,13 @@ impl Run<'_> {
             overlay.limits().check()?;
             match overlay.get(r)? {
                 Node::Object(object) => {
-                    if let Some(clean) = self.redactor.names.clean(&object) {
+                    if let Some(clean) = self.redactor.names.clean(&object)? {
                         overlay.set_object(r, clean);
                     }
                 }
                 Node::Stream(mut stream) => {
                     let mut changed = false;
-                    if let Some(clean) = self.redactor.names.clean_dict(&stream.dict) {
+                    if let Some(clean) = self.redactor.names.clean_dict(&stream.dict)? {
                         stream.dict = clean;
                         changed = true;
                     }
@@ -599,7 +599,7 @@ impl Run<'_> {
         let root = overlay.root()?;
         let catalog = overlay.dict_at(root)?;
         if let Some(dests) = overlay.dict(catalog.get(b"Dests"))? {
-            let renamed = self.redactor.names.rename_destinations(&dests);
+            let renamed = self.redactor.names.rename_destinations(&dests)?;
             if renamed != dests {
                 overlay.set_entry(root, "Dests", Object::Dict(renamed))?;
             }

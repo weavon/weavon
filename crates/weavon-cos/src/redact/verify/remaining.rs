@@ -90,7 +90,7 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
         }
     }
     let overlay = Overlay::new(doc);
-    let mut names = Names::new(&patterns);
+    let mut names = Names::new(&patterns, doc.limits());
     let reachable = names.read(&overlay)?;
     let mut check = Check {
         patterns: &patterns,

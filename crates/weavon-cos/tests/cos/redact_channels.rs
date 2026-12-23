@@ -150,20 +150,12 @@ fn channels() -> Vec<(&'static str, Vec<u8>)> {
         ),
         (
             "an XFA stream",
-            with_stream(
-                "/AcroForm <</Fields [] /XFA 9 0 R>>",
-                "",
-                form.as_bytes(),
-            ),
+            with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", form.as_bytes()),
         ),
         ("an XFA array", finish(parts)),
         (
             "an XFA value with references",
-            with_stream(
-                "/AcroForm <</Fields [] /XFA 9 0 R>>",
-                "",
-                entity.as_bytes(),
-            ),
+            with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", entity.as_bytes()),
         ),
         ("an attached file", finish(attached)),
         (
@@ -297,7 +289,11 @@ fn a_comment_or_a_character_data_section_hides_no_term_of_the_metadata() {
     let source = |text: &str| format!("<dc:source>{text}</dc:source>");
     for (text, term, after) in [
         ("a SECRET_<!--x-->TOKEN_88 b", "SECRET_TOKEN_88", "a  b"),
-        ("a SECRET_<!--x--><!--y-->TOKEN_88 b", "SECRET_TOKEN_88", "a  b"),
+        (
+            "a SECRET_<!--x--><!--y-->TOKEN_88 b",
+            "SECRET_TOKEN_88",
+            "a  b",
+        ),
         ("a SEC&#82;ET_<!--x-->TOKEN_88 b", "SECRET_TOKEN_88", "a  b"),
         ("a <!-- SECRET_TOKEN_88 --> b", "SECRET_TOKEN_88", "a  b"),
         (
@@ -346,5 +342,9 @@ fn many_names_with_the_same_clean_text_get_their_new_names_in_time() {
         let name = format!("/~{number}");
         assert!(contains(&out, name.as_bytes()), "{name}");
     }
-    assert!(verify_redaction(&SliceSource(&out[..]), &targets, no_repair()).unwrap().clean);
+    assert!(
+        verify_redaction(&SliceSource(&out[..]), &targets, no_repair())
+            .unwrap()
+            .clean
+    );
 }

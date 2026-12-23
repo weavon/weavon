@@ -5,7 +5,7 @@ use crate::content::{self, Item};
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::limits::{FormWork, Limit};
+use crate::limits::{CosLimits, FormWork, Limit};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
@@ -102,7 +102,7 @@ pub(crate) struct Redactor<'p> {
 const PATH_OPERATORS: &str = "m l c v y h re W W* S s f F f* B B* b b* n";
 
 impl<'p> Redactor<'p> {
-    pub(crate) fn new(patterns: &'p [Pattern]) -> Self {
+    pub(crate) fn new(patterns: &'p [Pattern], limits: &'p CosLimits) -> Self {
         Redactor {
             patterns,
             fonts: Fonts::default(),
@@ -111,7 +111,7 @@ impl<'p> Redactor<'p> {
             stack: Vec::new(),
             page: None,
             work: FormWork::default(),
-            names: Names::new(patterns),
+            names: Names::new(patterns, limits),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
             walked: BTreeSet::new(),
@@ -455,7 +455,7 @@ impl<'p> Redactor<'p> {
             ops: self.work.ops - before.ops,
             glyphs: self.work.glyphs - before.glyphs,
         };
-        let renamed = self.names.clean_items(&mut outcome.items);
+        let renamed = self.names.clean_items(&mut outcome.items)?;
         let result = if outcome.changed || renamed || source.holds {
             let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {

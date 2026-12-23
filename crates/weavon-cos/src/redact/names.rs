@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::Item;
 use crate::error::Result;
+use crate::limits::CosLimits;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::redact::pattern::{self, Pattern};
@@ -95,6 +96,7 @@ pub(crate) fn is_shown_text(operator: &[u8], operand: &Object) -> bool {
 
 pub(crate) struct Names<'p> {
     pub(crate) patterns: &'p [Pattern],
+    limits: &'p CosLimits,
     renamed: BTreeMap<Name, Option<Name>>,
     destinations: BTreeSet<Name>,
     /// The glyph names and the names of the encodings. A font program or a
@@ -102,17 +104,21 @@ pub(crate) struct Names<'p> {
     fixed: BTreeSet<Name>,
     /// Names of the file that can be equal to a new name.
     taken: BTreeSet<Name>,
+    /// The last number after each clean text.
+    numbers: BTreeMap<String, u64>,
     pub(crate) cleaned: u64,
 }
 
 impl<'p> Names<'p> {
-    pub(crate) fn new(patterns: &'p [Pattern]) -> Self {
+    pub(crate) fn new(patterns: &'p [Pattern], limits: &'p CosLimits) -> Self {
         Names {
             patterns,
+            limits,
             renamed: BTreeMap::new(),
             destinations: BTreeSet::new(),
             fixed: BTreeSet::new(),
             taken: BTreeSet::new(),
+            numbers: BTreeMap::new(),
             cleaned: 0,
         }
     }
@@ -142,14 +148,14 @@ impl<'p> Names<'p> {
         }
     }
 
-    pub(crate) fn rename_destinations(&mut self, dests: &Dict) -> Dict {
+    pub(crate) fn rename_destinations(&mut self, dests: &Dict) -> Result<Dict> {
         let names = dests.iter().map(|(name, _)| name.clone());
         self.destinations = insert_all(names);
         dests
             .iter()
             .map(|(name, dest)| {
-                let new = self.destination(name).unwrap_or_else(|| name.clone());
-                (new, dest.clone())
+                let new = self.destination(name)?.unwrap_or_else(|| name.clone());
+                Ok((new, dest.clone()))
             })
             .collect()
     }
@@ -168,42 +174,52 @@ impl<'p> Names<'p> {
         bytes.len() < 3 || self.fixed.contains(name) || is_one_of(bytes, SYNTAX)
     }
 
-    fn escaped(&mut self, name: &Name) -> Option<Name> {
+    fn escaped(&mut self, name: &Name) -> Result<Option<Name>> {
         let new = self.rename(name)?;
-        (!self.is_syntax(name)).then_some(new)
+        Ok(new.filter(|_| !self.is_syntax(name)))
     }
 
-    fn destination(&mut self, name: &Name) -> Option<Name> {
+    fn destination(&mut self, name: &Name) -> Result<Option<Name>> {
         match self.destinations.contains(name) {
             true => self.rename(name),
             false => self.escaped(name),
         }
     }
 
-    fn rename(&mut self, name: &Name) -> Option<Name> {
+    fn rename(&mut self, name: &Name) -> Result<Option<Name>> {
         if let Some(new) = self.renamed.get(name) {
-            return new.clone();
+            return Ok(new.clone());
         }
         let holds = self.holds_text(name);
         let clean = holds.then(|| pattern::scrub(self.patterns, &pattern::name_text(name)));
-        let new = clean.flatten().and_then(|clean| {
-            (1u64..)
-                .map(|number| Name::from(format!("{clean}~{number}").as_str()))
-                .find(|new| !self.taken.contains(new))
-        });
-        self.taken.extend(new.clone());
+        let new = match clean.flatten() {
+            Some(clean) => Some(self.fresh(clean)?),
+            None => None,
+        };
         self.renamed.insert(name.clone(), new.clone());
-        new
+        Ok(new)
     }
 
-    pub(crate) fn clean_items(&mut self, items: &mut [Item]) -> bool {
+    fn fresh(&mut self, clean: String) -> Result<Name> {
+        let number = self.numbers.entry(clean.clone()).or_default();
+        loop {
+            self.limits.check()?;
+            *number += 1;
+            let new = Name::from(format!("{clean}~{number}").as_str());
+            if self.taken.insert(new.clone()) {
+                return Ok(new);
+            }
+        }
+    }
+
+    pub(crate) fn clean_items(&mut self, items: &mut [Item]) -> Result<bool> {
         let mut changed = false;
         for item in items {
             match item {
                 Item::Op { operands, operator } => {
                     for operand in operands {
                         if !is_shown_text(operator, operand)
-                            && let Some(new) = self.clean(operand)
+                            && let Some(new) = self.clean(operand)?
                         {
                             *operand = new;
                             changed = true;
@@ -211,49 +227,49 @@ impl<'p> Names<'p> {
                     }
                 }
                 Item::Image { dict, .. } => {
-                    if let Some(new) = self.clean_dict(dict) {
+                    if let Some(new) = self.clean_dict(dict)? {
                         *dict = new;
                         changed = true;
                     }
                 }
             }
         }
-        changed
+        Ok(changed)
     }
 
-    pub(crate) fn clean(&mut self, object: &Object) -> Option<Object> {
+    pub(crate) fn clean(&mut self, object: &Object) -> Result<Option<Object>> {
         let clean = match object {
-            Object::Name(name) => Object::Name(self.escaped(name)?),
+            Object::Name(name) => self.escaped(name)?.map(Object::Name),
             Object::String(string) => {
-                let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes))?;
-                Object::String(text::text_string(&clean))
+                let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes));
+                clean.map(|clean| Object::String(text::text_string(&clean)))
             }
             Object::Array(items) => {
                 let mut new = None;
                 for (index, item) in items.iter().enumerate() {
-                    if let Some(item) = self.clean(item) {
+                    if let Some(item) = self.clean(item)? {
                         new.get_or_insert_with(|| items.clone())[index] = item;
                     }
                 }
-                return new.map(Object::Array);
+                return Ok(new.map(Object::Array));
             }
-            Object::Dict(dict) => return self.clean_dict(dict).map(Object::Dict),
-            _ => return None,
+            Object::Dict(dict) => return Ok(self.clean_dict(dict)?.map(Object::Dict)),
+            _ => None,
         };
-        self.cleaned += 1;
-        Some(clean)
+        self.cleaned += u64::from(clean.is_some());
+        Ok(clean)
     }
 
-    pub(crate) fn clean_dict(&mut self, dict: &Dict) -> Option<Dict> {
+    pub(crate) fn clean_dict(&mut self, dict: &Dict) -> Result<Option<Dict>> {
         let mut changed = false;
         let mut new = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
-            let new_key = self.escaped(key);
+            let new_key = self.escaped(key)?;
             let new_value = match value {
                 Object::Name(dest) if is_one_of(key.as_bytes(), "Dest D") => {
-                    self.destination(dest).map(Object::Name)
+                    self.destination(dest)?.map(Object::Name)
                 }
-                _ => self.clean(value),
+                _ => self.clean(value)?,
             };
             changed |= new_key.is_some() || new_value.is_some();
             if matches!(new_value, Some(Object::String(_)))
@@ -266,6 +282,39 @@ impl<'p> Names<'p> {
                 new_value.unwrap_or_else(|| value.clone()),
             ));
         }
-        changed.then(|| new.into_iter().collect())
+        Ok(changed.then(|| new.into_iter().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use weavon_core::CancelToken;
+
+    use super::*;
+    use crate::error::CosError;
+
+    #[test]
+    fn the_search_for_a_new_name_stops_with_the_read() {
+        let patterns = [Pattern::new("secret", true).unwrap()];
+        let token = CancelToken::new();
+        let limits = CosLimits {
+            cancel: Some(token.clone()),
+            ..CosLimits::default()
+        };
+        let mut names = Names::new(&patterns, &limits);
+        names.taken.insert(Name::from("a~1"));
+        assert_eq!(
+            names.rename(&Name::from("aSecret")).unwrap(),
+            Some(Name::from("a~2"))
+        );
+        assert_eq!(
+            names.rename(&Name::from("SECRETa")).unwrap(),
+            Some(Name::from("a~3"))
+        );
+        token.cancel();
+        assert!(matches!(
+            names.rename(&Name::from("asecret")),
+            Err(CosError::Cancelled)
+        ));
     }
 }
