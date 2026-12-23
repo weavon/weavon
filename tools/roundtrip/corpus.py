@@ -32,6 +32,7 @@ FORMATS = {"docx": "docx", "odt": "odt", "epub": "epub", "html": "html", "latex"
 FIXTURE_GLOBS = ("conformance/fixtures/**/*", "crates/*/tests/**/*", "crates/*/fuzz/seeds/**/*")
 CASE_KEYS_WITH_SIDE_INPUT = {"reader_error", "args", "files", "input_file", "cmd"}
 REFUSED_FIXTURES = {"conformance/fixtures/reader-baseline/epub-external-entity.epub"}
+TEX_MACRO_TESTS = "crates/weavon-tex/tests/"
 HEADER = "# Written by tools/roundtrip/corpus.py. Run it to write this file again.\n"
 
 
@@ -42,7 +43,7 @@ def fixture_files(root: Path, fmt: str) -> list[str]:
         for path in root.glob(f"{pattern}.{FORMATS[fmt]}")
         if path.is_file() and not path.name.startswith("._")
     } - REFUSED_FIXTURES
-    return sorted(paths)
+    return sorted(path for path in paths if not path.startswith(TEX_MACRO_TESTS))
 
 
 def refused_cases(root: Path, case_file: Path) -> set[str]:
