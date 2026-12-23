@@ -239,60 +239,12 @@ pub fn escape_code_cow<'a>(
         return input;
     }
     buf.clear();
-    let mut chars = input.chars();
-    loop {
-        if !prefer_ascii {
-            let rest = chars.as_str();
-            let bytes = rest.as_bytes();
-            let mut plain = 0;
-            while plain < bytes.len()
-                && bytes[plain] != b' '
-                && PLAIN_TEXT_RUN[usize::from(bytes[plain])]
-            {
-                plain += 1;
-            }
-            if plain > 0 {
-                buf.push_str(rest.at(..plain));
-                chars = rest.at(plain..).chars();
-            }
-        }
-        let Some(c) = chars.next() else { break };
-        if c == ' ' {
+    for (index, part) in input.split(' ').enumerate() {
+        if index > 0 {
             buf.push_str("\\ ");
-            continue;
         }
-        let next = chars.clone().next();
-        let command_next = || next;
-        match c {
-            '{' | '}' | '$' | '%' | '&' | '_' | '#' => {
-                buf.push('\\');
-                buf.push(c);
-            }
-            '-' => {
-                buf.push('-');
-                if next == Some('-') {
-                    buf.push_str("\\/");
-                }
-            }
-            '~' => command(buf, "\\textasciitilde", command_next(), true),
-            '^' => buf.push_str("\\^{}"),
-            '\\' => command(buf, "\\textbackslash", command_next(), true),
-            '|' => command(buf, "\\textbar", command_next(), true),
-            '<' => command(buf, "\\textless", command_next(), true),
-            '>' => command(buf, "\\textgreater", command_next(), true),
-            '[' => buf.push_str("{[}"),
-            ']' => buf.push_str("{]}"),
-            '\'' => command(buf, "\\textquotesingle", command_next(), true),
-            '`' => buf.push_str("\\textasciigrave{}"),
-            '\u{a0}' => buf.push('~'),
-            '\u{200b}' => buf.push_str("\\hspace{0pt}"),
-            '\u{202f}' => buf.push_str("\\,"),
-            '\u{ad}' => buf.push_str("\\-"),
-            _ if prefer_ascii && !c.is_ascii() => escape_ascii(buf, c, command_next, true),
-            _ => buf.push(c),
-        }
+        escape_into(StringContext::Code, part, ligatures, prefer_ascii, buf);
     }
-    let _ = ligatures;
     buf.as_str()
 }
 
