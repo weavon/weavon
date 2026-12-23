@@ -17,9 +17,9 @@ pub fn is_special(byte: u8) -> bool {
 }
 
 /// Returns a word with the high bit set in each byte of `word` that is
-/// below 0x20 or equal to `"` or `\`. A byte from 0x80 never matches. A
-/// bit above the first match can be set without a match, so a caller uses
-/// the word only to find a group with a match.
+/// below 0x20 or equal to `"` or `\`. A byte from 0x80 never matches. The
+/// lowest set bit is always a match. A bit above it can be set without a
+/// match.
 #[inline(always)]
 pub fn special_bits(word: u64) -> u64 {
     let below_space = word.wrapping_sub(ONES * 0x20);
