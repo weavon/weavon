@@ -5437,12 +5437,6 @@
       "reason": "earlier release behaviour or provenance"
     },
     {
-      "path": "crates/weavon-cli/src/subcommands/output_record.rs",
-      "text": "/// True when the folder has the marker of Weavon 0.3.0 and no record.",
-      "class": "history",
-      "reason": "earlier release behaviour or provenance"
-    },
-    {
       "path": "crates/weavon-cli/tests/first_five_minutes.rs",
       "text": "// 1. Book mode: `--clean` deletes and rebuilds outputs (v0.3.0 parity) with deprecation warning.",
       "class": "history",

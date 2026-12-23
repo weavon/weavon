@@ -32,7 +32,7 @@ pub(super) const RECORD_FILE: &str = ".weavon-generated";
 const PENDING_FILE: &str = ".weavon-generated.pending";
 pub(super) const MARKER_FILE: &str = ".weavon-output";
 pub(super) const MARKER_TEXT: &str = "weavon-output .weavon-generated\n";
-const MARKER_TEXT_OF_0_3: &str = "weavon-output\n";
+const OLD_MARKER_TEXT: &str = "weavon-output\n";
 const MAX_RECORD_BYTES: u64 = 16 << 20;
 const LISTED_NAMES: usize = 5;
 
@@ -126,14 +126,14 @@ impl OutputRecord {
         self.found
     }
 
-    /// True when the folder has no record and the marker of Weavon 0.3.0,
-    /// which made no record. A later marker tells that the record is lost.
-    fn is_legacy_folder(&self) -> bool {
+    /// The last versions with the old marker also wrote a record. So this is
+    /// true for a folder of these versions that lost its record.
+    fn has_old_marker_and_no_record(&self) -> bool {
         let marker = self.root.join(MARKER_FILE);
         !self.found
             && std::fs::symlink_metadata(&marker)
-                .is_ok_and(|meta| meta.is_file() && meta.len() == MARKER_TEXT_OF_0_3.len() as u64)
-            && std::fs::read_to_string(&marker).is_ok_and(|text| text == MARKER_TEXT_OF_0_3)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == OLD_MARKER_TEXT.len() as u64)
+            && std::fs::read_to_string(&marker).is_ok_and(|text| text == OLD_MARKER_TEXT)
     }
 
     /// Returns the state of `path`, which must be in the output folder.
@@ -185,7 +185,7 @@ impl OutputRecord {
                 .unwrap_or_else(|_| input.clone())
                 .starts_with(&self.root)
         });
-        let can_adopt_legacy = !holds_source && self.is_legacy_folder();
+        let can_adopt_legacy = !holds_source && self.has_old_marker_and_no_record();
         let mut adopted = false;
         let mut refused: Vec<(&Path, Existing)> = Vec::new();
         for path in planned {
@@ -445,8 +445,7 @@ pub(super) struct Journal {
 
 impl Journal {
     /// Records the hash of `path` directly after its write. The line is
-    /// synced before the build continues. After an error, the record of the
-    /// build still gets the hash.
+    /// synced before the build continues.
     pub(super) fn written(
         &self,
         path: &Path,
@@ -501,20 +500,25 @@ impl Journal {
     }
 }
 
-/// Some network folders have no sync operation.
 fn sync(file: &std::fs::File) -> std::io::Result<()> {
-    use std::io::ErrorKind;
     match file.sync_data() {
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::Unsupported | ErrorKind::InvalidInput
-            ) =>
-        {
-            Ok(())
-        }
+        Err(error) if has_no_sync(&error) => Ok(()),
         result => result,
     }
+}
+
+/// Some network folders have no sync operation. macOS then gives `ENOTSUP`,
+/// which has no [`std::io::ErrorKind`].
+fn has_no_sync(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(nix::errno::Errno::ENOTSUP as i32) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        ErrorKind::Unsupported | ErrorKind::InvalidInput
+    )
 }
 
 /// Returns the path of `path` below `root`, with `/` between the parts, or
@@ -777,6 +781,15 @@ mod tests {
             Existing::Changed
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_no_sync_operation_is_no_error() {
+        use nix::errno::Errno;
+        let is_ignored = |code: Errno| super::has_no_sync(&std::io::Error::from(code));
+        assert!([Errno::ENOTSUP, Errno::EINVAL].into_iter().all(is_ignored));
+        assert!(![Errno::EIO, Errno::ENOSPC].into_iter().any(is_ignored));
     }
 
     #[test]
