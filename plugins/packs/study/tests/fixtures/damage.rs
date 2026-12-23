@@ -3,8 +3,8 @@ use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::{
-    NEW, OLD, QUIZ, ZSTD_BLOCK, ZstdBlock, compressed, entry, heavy, raw_blocks, zip, zstd,
-    zstd_frame,
+    NEW, OLD, QUIZ, ZSTD_BLOCK, ZstdBlock, compressed, entry, heavy, long_quiz, raw_blocks, zip,
+    zstd, zstd_frame,
 };
 
 pub(super) const SUCCESS: i32 = 0;
@@ -39,6 +39,7 @@ pub(crate) fn cases() -> Vec<Case> {
         row_cases(),
         text_cases(),
         quiz_cases(),
+        long_quiz::cases(),
     ]
     .concat()
 }

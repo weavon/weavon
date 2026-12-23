@@ -8,6 +8,7 @@
 pub(crate) mod compressed;
 pub(crate) mod damage;
 pub(crate) mod heavy;
+pub(crate) mod long_quiz;
 
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
