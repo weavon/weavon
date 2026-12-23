@@ -2527,6 +2527,12 @@
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
+      "path": "crates/weavon-pdf/src/assembly.rs",
+      "text": "/// pixels for each side, 32 MiB of decoded data for each PNG image, 256 MiB",
+      "class": "not-a-fact",
+      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
+    },
+    {
       "path": "crates/weavon-pdf/src/embedded.rs",
       "text": "/// Maximum byte budget (64 MiB) allowed for external prepended/appended PDFs and standalone compliance checks.",
       "class": "not-a-fact",

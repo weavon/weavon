@@ -4,14 +4,15 @@ use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
-    crop_pages, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf, reorder_pages,
-    repair_document, rotate_pages, set_info, stamp_pages,
+    crop_pages, drawn_text, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
+    reorder_pages, repair_document, rotate_pages, set_info, stamp_pages,
 };
 
 use super::MAX_BYTES;
 use super::flags::{Flags, bad, usage};
 use super::forms::{self, Setting};
-use super::redact;
+use super::{claims, redact};
+use crate::subcommands::document::note;
 use crate::subcommands::publish::{Destination, Wording, read};
 
 pub(super) enum Edit<'a> {
@@ -284,11 +285,21 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
+    let broken_claims = claims::settle(&mut bytes)?;
+    let added_revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);
     let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
         let result = SliceSource(saved);
         let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
-        super::verify::verify(&job.op, &docs, &output, &sources, &result.0).map_err(explain)?;
+        super::verify::verify(
+            &job.op,
+            &docs,
+            &output,
+            &sources,
+            &result.0,
+            added_revisions,
+        )
+        .map_err(explain)?;
         for (file, source) in job.files.iter().zip(&sources) {
             if read(Path::new(file), source.0.len())? != source.0 {
                 return Err(failed("An input file changed during the edit."));
@@ -296,13 +307,15 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         }
         Ok(())
     })?;
+    if let Some(messages) = broken_claims {
+        note(&messages);
+    }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
-        let note = weavon::ast::join_text!(
+        note(&weavon::ast::join_text!(
             "The undo copy ",
             undo.display(),
-            " keeps the removed text.\n"
-        );
-        let _ = crate::stderr::text(&note);
+            " keeps the removed text."
+        ));
     }
     Ok(0)
 }
@@ -324,12 +337,9 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
             } else {
                 FillOptions::default()
             };
-            let text = forms::drawn_text(doc, &values)?;
-            let font = match text.is_ascii() {
-                true => None,
-                false => super::font::covering(&text)?,
-            };
-            let no_font = font.is_none() && !text.is_ascii();
+            let text = drawn_text(doc, &values).map_err(failed)?;
+            let font = super::font::covering(&text)?;
+            let no_font = font.is_none();
             if let Some(font) = font {
                 options = options.with_font(font);
             }

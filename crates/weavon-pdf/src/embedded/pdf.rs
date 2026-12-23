@@ -511,8 +511,10 @@ pub(super) fn assemble(
             tree.root
         ),
     )?;
-    let proves_ua =
-        profile.ua && conformance::proves_ua(&file, rendered, images, info, stamps, &tree.kept);
+    let proves_ua = profile.ua
+        && conformance::proves_ua(
+            &file, rendered, images, info, &lang_code, stamps, &tree.kept,
+        );
     Ok(Assembled {
         bytes: file.finish(catalog, info_id, &stamp.salt, threads)?,
         proves_ua,

@@ -166,6 +166,8 @@ and `weavon-pdf` writes them as PDF. The engine has four main parts.
 4. In `weavon-pdf`, `embedded.rs` and `embedded/presets.rs` read the settings (`papersize`,
    `margin`, `fontsize`, `pagestyle`, and preset styles) from template
    variables and document metadata.
+5. `assembly.rs` joins the structure trees of the merged files with
+   `merge_tags` of `weavon-cos`, and it settles the PDF/UA-1 claim.
 
 A long document uses up to eight threads (`EmbeddedPdfOptions::threads`).
 While the layout draws a paragraph, workers break the next paragraphs of prose

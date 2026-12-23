@@ -1,4 +1,4 @@
-use super::structure::{incomplete, walk_struct_tree};
+use super::structure::{RoleMap, incomplete, walk_struct_tree};
 use super::*;
 
 pub(super) const MAX_STEPS: usize = 20_000_000;
@@ -10,12 +10,12 @@ pub(super) fn check_table_regularity(doc: &mut Document<'_>, catalog: &Dict) -> 
     let mut tables = 0usize;
     let mut issues: Vec<String> = Vec::new();
     let mut budget = MAX_STEPS;
-    let walk = walk_struct_tree(doc, catalog, AUDIT, |doc, root, tag, table| {
+    let walk = walk_struct_tree(doc, catalog, AUDIT, |doc, root, role_map, tag, table| {
         if tag != "Table" {
             return;
         }
         tables += 1;
-        if let Some(issue) = irregularity(doc, root, table, &mut budget) {
+        if let Some(issue) = irregularity(doc, root, role_map, table, &mut budget) {
             list(
                 &mut issues,
                 weavon_ast::join_text!("table ", tables, " ", issue),
@@ -54,19 +54,20 @@ struct Span {
 fn irregularity(
     doc: &mut Document<'_>,
     root: &Dict,
+    role_map: &mut RoleMap,
     table: &Dict,
     budget: &mut usize,
 ) -> Option<String> {
     let mut rows = Vec::new();
-    for (tag, dict) in children(doc, root, table, budget) {
-        match tag.as_str() {
+    for (tag, dict) in children(doc, role_map, table, budget) {
+        match tag {
             "TR" => rows.push(dict),
             "THead" | "TBody" | "TFoot" => {
-                let group = children(doc, root, &dict, budget);
+                let group = children(doc, role_map, &dict, budget);
                 rows.extend(
                     group
                         .into_iter()
-                        .filter(|(tag, _)| tag == "TR")
+                        .filter(|(tag, _)| *tag == "TR")
                         .map(|(_, row)| row),
                 );
             }
@@ -77,7 +78,7 @@ fn irregularity(
     let mut above: Vec<Span> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         let mut cells = Vec::new();
-        for (tag, cell) in children(doc, root, row, budget) {
+        for (tag, cell) in children(doc, role_map, row, budget) {
             if tag == "TH" || tag == "TD" {
                 cells.push(spans(doc, root, &cell));
             }
@@ -145,14 +146,13 @@ fn place(cells: &[(u64, u64)], above: Vec<Span>) -> Option<(u64, Vec<Span>)> {
     Some((covered, below))
 }
 
-/// The child elements of `parent` with their roles.
+/// The child elements of `parent` that have a standard type, with that type.
 pub(super) fn children(
     doc: &mut Document<'_>,
-    root: &Dict,
+    role_map: &mut RoleMap,
     parent: &Dict,
     budget: &mut usize,
-) -> Vec<(String, Rc<Dict>)> {
-    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+) -> Vec<(&'static str, Rc<Dict>)> {
     let kids = match doc.lookup(parent, "K") {
         Ok(Object::Array(kids)) => kids.to_vec(),
         Ok(kid) => vec![kid],
@@ -165,9 +165,10 @@ pub(super) fn children(
             continue;
         };
         if let Some(dict) = kid.shared_dict()
-            && let Some(tag) = dict.get("S").and_then(Object::as_name)
+            && let Ok(Object::Name(tag)) = doc.lookup(dict, "S")
+            && let Some(role) = role_map.role(&tag)
         {
-            found.push((resolve_role(&role_map, tag).to_owned(), Rc::clone(dict)));
+            found.push((role, Rc::clone(dict)));
         }
     }
     found

@@ -4,8 +4,13 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use weavon_core::shared::IntoText;
+mod assembly;
 pub mod compliance;
 mod driver;
+#[expect(
+    unreachable_pub,
+    reason = "assembly.rs wraps three functions of the engine"
+)]
 mod embedded;
 mod media;
 mod plan;
@@ -42,6 +47,10 @@ use weavon_core::{Context, Error, Output, Reader, Result, Text, Writer, WriterOp
 pub(crate) use weavon_core::error::BoxError;
 pub(crate) use weavon_typeset::{PdfResult, pdf_err};
 
+pub use assembly::{
+    write_embedded_pdf, write_embedded_pdf_from_writer_options,
+    write_embedded_pdf_from_writer_options_with_assembly,
+};
 pub use compliance::{
     ComplianceCheck, ComplianceReport, ComplianceStandard, PdfAuditSurface, check_pdf_compliance,
     extract_pdf_audit_surface, pdf_page_count,
@@ -51,8 +60,7 @@ pub use embedded::{
     FRAGMENT_ENGINES, HtmlCoverage, MAX_ASSEMBLY_BYTES, MAX_EMBEDDED_MAX_PAGES,
     PDF_FALLBACK_DOCUMENT_CODE, PageSize, PdfFallbackMode, PdfPreset, PdfStandard,
     embedded_font_meta_text, embedded_font_pack_paths, embedded_font_path, system_font_covering,
-    visit_embedded_html, write_embedded_pdf, write_embedded_pdf_from_writer_options,
-    write_embedded_pdf_from_writer_options_with_assembly,
+    visit_embedded_html,
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};
 pub use reader::{

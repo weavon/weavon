@@ -126,7 +126,7 @@ impl Config {
     fn into_dict(self) -> Dict {
         let mut dict = self.plain;
         if self.kind == Kind::Alternate {
-            dict.insert("BaseState", Object::Name(Name::from("Unchanged")));
+            dict.insert_name("BaseState", "Unchanged");
         }
         match self.intents.as_slice() {
             [] => {}

@@ -1,15 +1,16 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use super::claims::PDFA_ID;
 use super::report::{CheckFinding, CheckSeverity, Findings, Place, is_conforming};
 use super::rules::rule_ids;
-use super::xml::{Event, QName, Xmp, read};
+use super::xml::{Event, Grammar, QName, decode, read};
+use super::xmp::Xmp;
 use super::{dict_of, follow, list_of, show, text_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 
-const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 const CII: &str = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100";
 const LEVELS: [&str; 6] = [
     "MINIMUM",
@@ -360,10 +361,12 @@ impl Check<'_, '_> {
             return Ok(());
         };
         let mut root: Option<QName> = None;
-        let result = read(&bytes, self.doc.limits(), &mut |event| {
-            if let Event::Open(name, _) = event {
-                root.get_or_insert_with(|| name.clone());
-            }
+        let result = decode(&bytes).and_then(|text| {
+            read(&text, Grammar::Document, self.doc.limits(), &mut |event| {
+                if let Event::Open(name, ..) = event {
+                    root.get_or_insert_with(|| name.clone());
+                }
+            })
         });
         match result {
             Ok(()) => {}

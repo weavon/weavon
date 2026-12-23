@@ -8,7 +8,7 @@ use weavon_core::shared::Sha256Hasher;
 use crate::error::{CosError, Result};
 use crate::filters::flate_encode;
 use crate::limits::{CosLimits, Limit};
-use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::serialize::{write_dict, write_object};
 use crate::xref::Version;
 
@@ -219,14 +219,14 @@ fn object_stream<'s>(chunk: &[(u32, &[u8])]) -> Result<Body<'s>> {
     data.extend_from_slice(&body);
     let data = flate_encode(&data)?;
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("ObjStm")));
+    dict.insert_name("Type", "ObjStm");
     dict.insert("N", Object::Int(chunk.len() as i64));
     dict.insert("First", Object::Int(first as i64));
     Ok(stream_body(dict, data))
 }
 
 fn stream_body<'s>(mut dict: Dict, data: Vec<u8>) -> Body<'s> {
-    dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+    dict.insert_name("Filter", "FlateDecode");
     dict.insert("Length", Object::Int(data.len() as i64));
     let mut bytes = Vec::new();
     write_dict(&dict, &mut bytes);
@@ -261,7 +261,7 @@ fn xref_stream<'s>(
         }
     }
     let mut dict = trailer_dict(trailer, size as usize, id);
-    dict.insert("Type", Object::Name(Name::from("XRef")));
+    dict.insert_name("Type", "XRef");
     dict.insert(
         "W",
         Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).collect()),

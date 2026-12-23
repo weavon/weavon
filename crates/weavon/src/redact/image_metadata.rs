@@ -2,24 +2,83 @@
 
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
 
+fn is_full(mut body: &[u8], table_len: impl Fn(&[u8]) -> Option<usize>) -> bool {
+    while !body.is_empty() {
+        let Some(rest) = table_len(body).and_then(|len| body.get(len..)) else {
+            return false;
+        };
+        body = rest;
+    }
+    true
+}
+
+fn is_jpeg_frame(marker: u8) -> bool {
+    matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
+}
+
+/// A segment that a decoder needs has no other bytes (ISO/IEC 10918-1, Annex B).
 /// The JFIF header and the Adobe header set how a decoder shows the colors.
 fn is_allowed_jpeg_segment(marker: u8, payload: &[u8]) -> bool {
     match marker {
-        0xc8 | 0xde | 0xdf => false,
-        0xcc => {
-            let (pairs, rest) = payload.as_chunks::<2>();
-            rest.is_empty() && pairs.iter().all(|[table, _]| table & !0x13 == 0)
-        }
+        0xc4 => is_full(payload, |table| {
+            let counts = table.get(1..17)?.iter();
+            let values = counts.map(|&count| usize::from(count)).sum::<usize>();
+            (table.first()? & !0x13 == 0 && values <= 256).then_some(17 + values)
+        }),
+        0xcc => is_full(payload, |table| (table.first()? & !0x13 == 0).then_some(2)),
+        0xdb => is_full(payload, |table| match table.first()? {
+            0..=3 => Some(65),
+            0x10..=0x13 => Some(129),
+            _ => None,
+        }),
         0xdc | 0xdd => payload.len() == 2,
+        0xda => {
+            let Some((&count @ 1..=4, fields)) = payload.split_first() else {
+                return false;
+            };
+            let Some((selectors, &[start, end, bits])) = fields.split_last_chunk() else {
+                return false;
+            };
+            let (pairs, rest) = selectors.as_chunks::<2>();
+            rest.is_empty()
+                && pairs.len() == usize::from(count)
+                && pairs.iter().all(|[_, tables]| tables & !0x33 == 0)
+                && start <= 63
+                && end <= 63
+                && (end == 0 || start <= end)
+                && bits >> 4 <= 13
+                && bits & 0xf <= 13
+        }
+        _ if is_jpeg_frame(marker) => {
+            let &[precision, _, _, x1, x2, count, ref fields @ ..] = payload else {
+                return false;
+            };
+            let is_precision = match marker {
+                0xc0 => precision == 8,
+                0xc3 | 0xc7 | 0xcb | 0xcf => (2..=16).contains(&precision),
+                _ => matches!(precision, 8 | 12),
+            };
+            let (components, rest) = fields.as_chunks::<3>();
+            let is_factor = |factor| (1..=4).contains(&factor);
+            is_precision
+                && x1 | x2 != 0
+                && count != 0
+                && rest.is_empty()
+                && components.len() == usize::from(count)
+                && components.iter().all(|&[_, factors, table]| {
+                    is_factor(factors >> 4) && is_factor(factors & 0xf) && table <= 3
+                })
+        }
         0xe0 => matches!(
             payload.strip_prefix(b"JFIF\0"),
-            Some([1, 0..=2, 0..=2, x1, x2, y1, y2, 0, 0]) if x1 | x2 != 0 && y1 | y2 != 0
+            Some([1, 0..=2, 0..=2, x1 @ ..b' ', x2, y1 @ ..b' ', y2, 0, 0])
+                if x1 | x2 != 0 && y1 | y2 != 0
         ),
         0xee => matches!(
             payload.strip_prefix(b"Adobe"),
             Some([0, 100 | 101, 0 | 0x40 | 0x80 | 0xc0, 0, 0, 0, 0..=2])
         ),
-        _ => marker < 0xe0,
+        _ => false,
     }
 }
 
@@ -34,7 +93,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
     let strict = leaks.is_none();
     let mut pos = 2;
     let mut scanned = false;
-    let mut frame_components = 0;
+    let mut frame_components = 0_u8;
     let mut entropy = false;
     let mut headers = 0_u16;
     let mut removed = Vec::new();
@@ -86,34 +145,29 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
         if size < 2 {
             return None;
         }
-        if strict {
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-                frame_components = usize::from(*segment.get(7)?);
-                if frame_components == 0 || size != 8 + 3 * frame_components {
-                    return None;
-                }
-            }
-            entropy = marker == 0xda;
-            if entropy {
-                let components = usize::from(*segment.get(2)?);
-                if !(1..=frame_components.min(4)).contains(&components)
-                    || size != 6 + 2 * components
-                {
-                    return None;
-                }
-                scanned = true;
-            }
-        } else {
-            entropy = marker == 0xda;
-        }
         pos += size;
         let payload = segment.get(2..).unwrap_or(&[]);
+        let is_allowed = is_allowed_jpeg_segment(marker, payload);
+        entropy = marker == 0xda;
+        if strict {
+            let is_frame = is_jpeg_frame(marker);
+            if (is_frame || entropy) && !is_allowed {
+                return None;
+            }
+            if is_frame {
+                frame_components = *payload.get(5)?;
+            }
+            if entropy && *payload.first()? > frame_components {
+                return None;
+            }
+            scanned |= entropy;
+        }
         let header = if marker < 0xe0 {
             0
         } else {
             1 << (marker & 0x0f)
         };
-        if is_allowed_jpeg_segment(marker, payload) && headers & header == 0 {
+        if is_allowed && headers & header == 0 {
             headers |= header;
         } else if let Some(out) = leaks.as_deref_mut() {
             if marker < 0xe0 {
@@ -585,6 +639,14 @@ mod tests {
             (0xdd, b""),
             (0xde, b"FALCON"),
             (0xdf, b"FALCON"),
+            (0xdb, &[&b"FALCON"[..], &[1; 123]].concat()),
+            (0xdb, &[&b"\x04FALCON"[..], &[1; 58]].concat()),
+            (0xdb, &[&[0][..], &[1; 64], b"FALCON"].concat()),
+            (0xdb, &[&[0][..], &[1; 63]].concat()),
+            (0xc4, &[&b"\x20\x06"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\x04\x06"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\0\x05"[..], &[0; 15], b"FALCON"].concat()),
+            (0xc4, &[&b"\0\xff\xff"[..], &[0; 14], &[1; 510]].concat()),
         ] {
             assert_removed(
                 &head,
@@ -592,6 +654,68 @@ mod tests {
                 &tail,
                 "JPEG invalid segment",
             );
+        }
+    }
+
+    #[test]
+    fn jpeg_reports_a_frame_or_a_scan_with_a_wrong_shape() {
+        let head = [b"\xff\xd8", JFIF].concat();
+        let tail = scans(0xc0);
+        for (marker, payload) in [
+            (0xc1, b"\x08\0\x01\0\x01\x01FALCON".as_slice()),
+            (0xc1, b"\x08\0\x01\0\x01\x02FALCON"),
+            (0xda, b"\x01FALCON"),
+            (0xda, b"\x02FALCON!"),
+            (0xc1, &[&b"SECRET"[..], &[1, 0x11, 0].repeat(84)].concat()),
+            (0xc0, b"\x0c\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc2, b"\x10\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc3, b"\x01\0\x01\0\x01\x01\x01\x11\0"),
+            (0xc0, b"\x08\0\x01\0\0\x01\x01\x11\0"),
+            (0xda, b"\x01\x01\0ABC"),
+            (0xda, b"\x01\x01\0\x02\x01\0"),
+            (0xda, b"\x01\x01\0\0\x40\0"),
+            (0xda, b"\x01\x01\0\x01\x3f\xe0"),
+            (0xda, b"\x01\x01\0\x01\x3f\x0e"),
+        ] {
+            let image = [&head, segment(marker, payload).as_slice(), &tail].concat();
+            assert_eq!(image_metadata_leaks(&image), ["JPEG invalid segment"]);
+        }
+    }
+
+    #[test]
+    fn jpeg_keeps_each_valid_table() {
+        let quantization = [&[0x03][..], &[7; 64], &[0x12], &[1; 128]].concat();
+        let huffman = [
+            &b"\x13\0\x02"[..],
+            &[0; 14],
+            b"\x01\x02\0\x01",
+            &[0; 15],
+            b"\0",
+        ]
+        .concat();
+        let image = [
+            &[b"\xff\xd8", JFIF].concat()[..],
+            &segment(0xdb, &quantization),
+            &segment(0xc4, &huffman),
+            &scans(0xc2),
+        ];
+        assert_clean(&image.concat());
+    }
+
+    #[test]
+    fn jpeg_keeps_each_valid_frame_and_scan() {
+        for (frame, precision, range) in [
+            (0xc0, 8, [0, 63, 0]),
+            (0xc1, 8, [0, 63, 0]),
+            (0xc1, 12, [0, 63, 0]),
+            (0xc2, 12, [1, 5, 0x21]),
+            (0xc2, 8, [0, 0, 0xd]),
+            (0xc3, 2, [1, 0, 0]),
+            (0xc3, 16, [7, 0, 3]),
+        ] {
+            let sof = segment(frame, &[precision, 0, 0, 0, 8, 1, 1, 0x11, 0]);
+            let sos = segment(0xda, &[&[1, 1, 0][..], &range].concat());
+            assert_clean(&[b"\xff\xd8", JFIF, &sof, &sos, b"\x12\xff\xd9"].concat());
         }
     }
 
@@ -631,6 +755,11 @@ mod tests {
             (
                 0xe0,
                 b"JFIF\0\x01\x02\x01\0\x48\0\0\0\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\0FALC\0\0",
                 "JPEG APP0 metadata segment",
             ),
             (

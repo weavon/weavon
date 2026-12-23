@@ -1,4 +1,4 @@
-use super::xml::Xmp;
+use super::xmp::Xmp;
 use super::{
     Check, Generation, PdfXProfile, PdfXRuleId, Place, dict_of, follow, list_of, show, text_of,
     value_of,

@@ -7,24 +7,24 @@
 //! other file the caller runs the checks.
 
 use super::*;
+use crate::compliance::{MAX_CONTENT_TOKENS, MAX_STRUCT_NODES, is_language};
 use weavon_typeset::font::Codes;
 use weavon_typeset::tags::{Attributes, DOCUMENT, Elem, Kid};
 
 const MAX_BYTES: usize = 24 << 20;
 const XREF_ENTRY_BYTES: usize = 20;
 const MAX_FIXED_END_BYTES: usize = 256;
-const MAX_PAGE_BYTES: usize = 2_000_000;
 const MAX_KEPT_COST: usize = 1 << 19;
 const MAX_COST: usize = 1 << 20;
 const MAX_RESOURCES: usize = 1 << 20;
 const MAX_PAGES: usize = 10_000;
-const MAX_TREE_NODES: usize = 100_000;
 
 pub(super) fn proves_ua(
     file: &PdfFile,
     rendered: &Rendered,
     images: &[Image],
     info: &DocInfo,
+    lang: &str,
     stamps: &PageStamps,
     kept: &[bool],
 ) -> bool {
@@ -35,9 +35,10 @@ pub(super) fn proves_ua(
     let pages = || rendered.pages.iter().chain(&stamps.overlays);
     is_within_check_limits(file, rendered, images)
         && info.title.as_deref().is_some_and(is_visible)
+        && is_language(lang)
         && has_font_maps(&rendered.fonts)
         && images.iter().all(|image| image.form.is_none())
-        && pages().all(|page| page.marking().is_complete() && page.byte_len() <= MAX_PAGE_BYTES)
+        && pages().all(|page| page.marking().is_complete() && page.byte_len() <= MAX_CONTENT_TOKENS)
         && stamps
             .overlays
             .iter()
@@ -140,7 +141,7 @@ impl<'a> Tree<'a> {
                     .all(|kid| weavon_ast::is_name!(kid.tag, "TOC" | "TOCI" | "Caption")),
                 _ => true,
             };
-            if !regular || nodes > MAX_TREE_NODES {
+            if !regular || nodes > MAX_STRUCT_NODES {
                 return false;
             }
             stack.extend(self.children(elem).rev());

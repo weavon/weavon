@@ -44,8 +44,10 @@ pub struct FillOptions {
     /// content breaks the signature.
     pub flatten_signatures: bool,
     /// The font of a value that neither the font of the field nor
-    /// Helvetica in WinAnsiEncoding can show, such as CJK text. It goes
-    /// into the file only when a value needs it.
+    /// Helvetica in WinAnsiEncoding can show, such as CJK text. PDF/A and
+    /// PDF/UA need each font in the file, so in a file that claims one of
+    /// them this font also shows a value whose field font is not whole in
+    /// the file. It goes into the file only when a value needs it.
     pub font: Option<EmbeddedFont>,
 }
 
@@ -70,7 +72,6 @@ impl FillOptions {
 /// and Table 230).
 const READ_ONLY: u32 = 1;
 const MULTILINE: u32 = 13;
-const PASSWORD: u32 = 14;
 const NO_TOGGLE_TO_OFF: u32 = 15;
 const COMBO: u32 = 18;
 const EDIT: u32 = 19;
@@ -88,8 +89,11 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// A text field gets a new normal appearance in the font of its `/DA`, so
 /// a viewer shows the value without `/NeedAppearances`. A value that the
 /// font cannot encode shows in Helvetica in WinAnsiEncoding, or else in
-/// [`FillOptions::font`]. A check box and a
-/// radio group get the new `/V` and the `/AS` of each widget. A password
+/// [`FillOptions::font`]. In a file that claims PDF/A or PDF/UA,
+/// [`FillOptions::font`] comes before a font that is not whole in the file.
+/// A check box and a radio group get the new `/V` and the `/AS` of each
+/// widget. In a tagged file, a flatten puts the content of each widget in
+/// its structure element, and a hidden widget leaves the tree. A password
 /// field takes a value only with [`FillOptions::flatten`], because its
 /// text must not go into the file (ISO 32000-1, Table 228). The page then
 /// shows one `*` for each character, and the file has no `/V` of the text.
@@ -117,7 +121,7 @@ pub fn fill_form(
 ) -> Result<()> {
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
-    let mut fallback = Fallback::new(options.font.as_ref());
+    let mut fallback = Fallback::new(&overlay, options.font.as_ref())?;
     let mut named = BTreeSet::new();
     let mut drawn = BTreeSet::new();
     for (name, value) in values {
@@ -194,7 +198,7 @@ fn fill_field(
                     "the text is longer than the /MaxLen of the field",
                 ));
             }
-            if field.flag(PASSWORD) {
+            if field.is_password() {
                 if !flatten {
                     return Err(CosError::Invalid(
                         "a password field takes a value only with a flatten",
@@ -202,9 +206,7 @@ fn fill_field(
                 }
                 return draw(overlay, tree, field, std::slice::from_ref(text), fallback);
             }
-            update(overlay, field.r, |dict| {
-                dict.insert("V", Object::String(text_string(text)));
-            })?;
+            overlay.set_entry(field.r, "V", Object::String(text_string(text)))?;
             refresh(overlay, tree, field, fallback)
         }
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(false)) => {
@@ -213,9 +215,7 @@ fn fill_field(
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(true)) => {
             let mut states = BTreeSet::new();
             for &widget in &field.widgets {
-                let dict = overlay
-                    .dict(Some(&Object::Ref(widget)))?
-                    .unwrap_or_default();
+                let dict = overlay.dict_at(widget)?;
                 states.insert(on_state(overlay, &dict)?.unwrap_or_else(|| "Yes".to_owned()));
             }
             match states.len() {
@@ -270,9 +270,7 @@ fn set_state(
     }
     let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
-        let dict = overlay
-            .dict(Some(&Object::Ref(widget)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(widget)?;
         let own = match on_state(overlay, &dict)? {
             Some(own) => own,
             None => add_check_appearances(overlay, widget, &dict)?,
@@ -294,13 +292,11 @@ fn set_state(
     for (widget, own, on) in buttons {
         let shown = if on { own } else { "Off".to_owned() };
         update(overlay, widget, |dict| {
-            dict.insert("AS", Object::Name(Name::from(shown.as_str())));
+            dict.insert_name("AS", shown.as_str());
         })?;
     }
     let value = Name::from(state.as_deref().unwrap_or("Off"));
-    update(overlay, field.r, |dict| {
-        dict.insert("V", Object::Name(value));
-    })
+    overlay.set_entry(field.r, "V", Object::Name(value))
 }
 
 fn add_check_appearances(
@@ -320,9 +316,7 @@ fn add_check_appearances(
     states.insert("Off", Object::Ref(off));
     let mut appearances = Dict::new();
     appearances.insert("N", Object::Dict(states));
-    update(overlay, widget, |dict| {
-        dict.insert("AP", Object::Dict(appearances));
-    })?;
+    overlay.set_entry(widget, "AP", Object::Dict(appearances))?;
     Ok("Yes".to_owned())
 }
 
@@ -388,9 +382,7 @@ pub(crate) fn refresh(
     field: &TerminalField,
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
-    let own = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let own = overlay.dict_at(field.r)?;
     let value = overlay
         .object(own.get(b"V"))?
         .or_else(|| field.inherited.get(b"V").cloned());
@@ -416,7 +408,7 @@ fn draw(
     let shown = match field.kind {
         FieldKind::Text => {
             let mut text = texts.concat().replace("\r\n", "\n").replace('\r', "\n");
-            if field.flag(PASSWORD) {
+            if field.is_password() {
                 text = "*".repeat(text.chars().count());
             }
             match field.inherited.get_int(b"MaxLen") {
@@ -451,9 +443,7 @@ fn draw(
                 .filter(|(_, option)| texts.contains(&option.export))
                 .map(|(index, _)| index)
                 .collect();
-            let own = overlay
-                .dict(Some(&Object::Ref(field.r)))?
-                .unwrap_or_default();
+            let own = overlay.dict_at(field.r)?;
             let top = own
                 .get_int(b"TI")
                 .and_then(|top| usize::try_from(top).ok())
@@ -469,9 +459,7 @@ fn draw(
     };
     for &widget in &field.widgets {
         overlay.limits().check()?;
-        let dict = overlay
-            .dict(Some(&Object::Ref(widget)))?
-            .unwrap_or_default();
+        let dict = overlay.dict_at(widget)?;
         let stream = text_appearance(overlay, tree, field, &dict, &shown, fallback)?;
         let normal = overlay.add(Node::Stream(stream))?;
         let mut appearances = Dict::new();

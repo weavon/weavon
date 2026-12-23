@@ -90,7 +90,7 @@ mod xref;
 
 #[cfg(feature = "document")]
 pub use {
-    assemble::{extract_pages, merge_documents, repair_document},
+    assemble::{TagSources, extract_pages, merge_documents, merge_tags, repair_document},
     doc::CosDoc,
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,
@@ -100,8 +100,8 @@ pub use {
     filters::{DataEnd, Filter, FilterParms, flate_len},
     font::StandardFont,
     forms::{
-        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
-        list_form_fields,
+        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, drawn_text,
+        fill_form, list_form_fields,
     },
     incremental::IncrementalWriter,
     limits::{CosLimits, Limit},
@@ -111,12 +111,13 @@ pub use {
     pages::Page,
     parser::parse_object,
     pdfx::{
-        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
-        PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
+        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfAClaim,
+        PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, Xmp, check_facturx,
+        check_pdfx, check_pdfx_source, remove_claims, unshared_claims,
     },
     redact::{
-        LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
-        redact_pdf, verify_redaction,
+        LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
+        RedactionReport, RemainingText, audit_text, redact_pdf, remaining_text, verify_redaction,
     },
     repair::object_header,
     revision::{Anomaly, AnomalyKind},

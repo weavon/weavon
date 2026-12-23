@@ -542,8 +542,14 @@ fn css_display_none_geometry_landscape_invalid_papersize_assembly_warning_and_sc
         codes(&bad_ctx)
     );
 
-    // 3. `--pdf-prepend` without explicit `ua-1` preserves body /Info /Title and emits W_PDF_ASSEMBLY_UNTAGGED.
-    let cover = render(&doc(&[], vec![para("Cover Page")]));
+    // 3. `--pdf-prepend` without explicit `ua-1` preserves body /Info /Title and emits
+    // W_PDF_ASSEMBLY_UNTAGGED for a cover without the PDF/UA-1 claim.
+    let no_claim = EmbeddedPdfOptions {
+        standards: Some(Vec::new()),
+        ..EmbeddedPdfOptions::default()
+    };
+    let cover = doc(&[], vec![para("Cover Page")]);
+    let cover = write_embedded_pdf(&cover, &no_claim, &mut Context::pure()).unwrap();
     let body_doc = doc(
         &[(
             "title",

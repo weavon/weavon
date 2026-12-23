@@ -4,6 +4,8 @@ use weavon::{Error, Result};
 use weavon_cos::Version;
 
 #[cfg(feature = "pdf-edit")]
+mod claims;
+#[cfg(feature = "pdf-edit")]
 mod edit;
 #[cfg(feature = "pdf-edit")]
 mod flags;

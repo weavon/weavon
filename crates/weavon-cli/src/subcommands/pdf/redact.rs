@@ -1,15 +1,17 @@
 use std::path::Path;
 
+use weavon::ast::{Block, Inline, Pandoc};
 use weavon::byte_source::{ByteSource, SliceSource};
-use weavon::{Error, Result};
+use weavon::redact::{RedactOptions as Rule, RedactOutcome, redact_document_with_tokens};
+use weavon::{Error, MediaBag, Result};
 use weavon_cos::{
-    CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
-    RedactTarget, RedactionReport, redact_pdf, verify_redaction,
+    CosDoc, CosError, LeakPlace, ObjRef, Rect, RedactOptions, RedactTarget, RedactionReport,
+    redact_pdf, remaining_text, verify_redaction,
 };
 
-use super::MAX_BYTES;
 use super::edit::{failed, limits};
 use super::flags::{Flags, usage};
+use super::{MAX_BYTES, claims};
 use crate::subcommands::publish::read;
 
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
@@ -62,66 +64,86 @@ fn damaged(error: CosError) -> Error {
     }
 }
 
-/// Removes each term from the pages and the strings of a PDF and keeps the
-/// layout, the images and the form fields. With `scrub_metadata`, the
-/// document information and the XMP metadata of the catalog go too.
+fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
+    let terms = terms.iter().filter(|term| !term.trim().is_empty());
+    terms
+        .map(|text| RedactTarget::Text {
+            text: text.clone(),
+            ignore_case,
+        })
+        .collect()
+}
+
+pub(crate) fn add_hidden_matches(
+    input: &[u8],
+    rule: &Rule,
+    outcome: &mut RedactOutcome,
+) -> Result<()> {
+    let source = SliceSource(input);
+    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
+    let known = text_targets(&outcome.redacted_tokens, rule.case_insensitive);
+    let texts = remaining_text(&doc, &known).map_err(failed)?.texts;
+    let block = |text: String| Block::Plain(vec![Inline::Str(text.into())]);
+    let mut hidden = Pandoc {
+        blocks: texts.into_iter().map(block).collect(),
+        ..Pandoc::default()
+    };
+    let found = redact_document_with_tokens(&mut hidden, &mut MediaBag::default(), rule)?;
+    outcome.redacted_tokens.extend(found.redacted_tokens);
+    for (name, count) in found.report.counts {
+        *outcome.report.counts.entry(name).or_default() += count;
+    }
+    Ok(())
+}
+
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
     ignore_case: bool,
     scrub_metadata: bool,
-) -> Result<Vec<u8>> {
-    let mut source = SliceSource(input);
-    if scrub_metadata {
-        let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
-        let bytes = without_metadata(&doc).map_err(failed)?;
-        source = SliceSource(bytes);
-    }
+) -> Result<(Vec<u8>, Option<String>)> {
+    let source = SliceSource(input);
     let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
-    let targets: Vec<RedactTarget> = terms
-        .iter()
-        .filter(|term| !term.trim().is_empty())
-        .map(|term| RedactTarget::Text {
-            text: term.clone(),
-            ignore_case,
-        })
-        .collect();
+    let targets = text_targets(terms, ignore_case);
     let mut out = Vec::new();
-    let stats = redact_pdf(&doc, &targets, &RedactOptions::default(), &mut out).map_err(failed)?;
+    let mut options = RedactOptions::default();
+    options.image_metadata = true;
+    options.strip_metadata = scrub_metadata;
+    let stats = redact_pdf(&doc, &targets, &options, &mut out).map_err(failed)?;
     if stats.unchecked != 0 {
         return Err(failed(
             "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
         ));
     }
-    Ok(out)
-}
-
-fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> {
-    let mut writer = IncrementalWriter::new(doc)?;
-    match doc.trailer().get(b"Info") {
-        Some(Object::Ref(r)) => writer.set_object(*r, Object::Dict(Dict::new())),
-        Some(_) => {
-            let r = writer.add_object(Object::Dict(Dict::new()));
-            writer.set_info_ref(r);
-        }
-        None => {}
+    let mut messages = claims::settle(&mut out)?;
+    let source = [SliceSource(out)];
+    let new = CosDoc::open(&source[0], limits(false)).map_err(failed)?;
+    let rest = remaining_text(&new, &targets).map_err(failed)?;
+    if rest.holds_target {
+        return Err(failed(
+            "A match remains in the PDF after the redaction. Nothing was written.",
+        ));
     }
-    if let Some(Object::Ref(root)) = doc.trailer().get(b"Root")
-        && let Some(mut catalog) = doc
-            .get_object(*root)?
-            .as_object()
-            .and_then(Object::as_dict)
-            .cloned()
-        && let Some(metadata) = catalog.remove(b"Metadata")
-    {
-        if let Object::Ref(r) = metadata {
-            writer.free_object(r);
-        }
-        writer.set_object(*root, Object::Dict(catalog));
+    if let Some(r) = rest.unchecked.first() {
+        return Err(failed(format_args!(
+            "The redaction could not read object {} of the new PDF, so a match can remain in the file. Nothing was written.",
+            object_name(r)
+        )));
     }
-    let mut out = Vec::new();
-    writer.write_to(&mut out)?;
-    Ok(out)
+    if !rest.binary_files.is_empty() {
+        let files: Vec<String> = rest.binary_files.iter().map(object_name).collect();
+        let note = weavon::ast::join_text!(
+            "The PDF has attached files that are not text, in the objects ",
+            files.join(", "),
+            ". The redaction does not read the content of such a file, so check each file."
+        );
+        messages = Some(match messages {
+            Some(messages) => weavon::ast::join_text!(messages, "\n", note),
+            None => note,
+        });
+    }
+    let [SliceSource(out)] = source;
+    Ok((out, messages))
 }
 
 pub(super) fn check(args: &[String]) -> Result<i32> {
@@ -167,8 +189,11 @@ pub(super) fn findings(
     Ok(Some(lines_by_number(&report, targets)))
 }
 
+fn object_name(r: &ObjRef) -> String {
+    weavon::ast::join_text!(r.num, " ", r.generation)
+}
+
 fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String {
-    let object = |r: &ObjRef| weavon::ast::join_text!(r.num, " ", r.generation);
     let number = |index: usize| {
         let kind = std::mem::discriminant(&targets[index]);
         targets[..=index]
@@ -192,10 +217,16 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
                     weavon::ast::join_text!("Term ", n, " remains at byte offset ", offset, ".")
                 }
                 LeakPlace::Object(r) => {
-                    format!("Term {n} remains in a string of object {}.", object(&r))
+                    format!(
+                        "Term {n} remains in a string of object {}.",
+                        object_name(&r)
+                    )
                 }
                 LeakPlace::Stream(r) => {
-                    format!("Term {n} remains in the data of stream {}.", object(&r))
+                    format!(
+                        "Term {n} remains in the data of stream {}.",
+                        object_name(&r)
+                    )
                 }
                 _ => weavon::ast::join_text!("Term ", n, " remains in the file."),
             }
@@ -205,7 +236,7 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
         report
             .unchecked
             .iter()
-            .map(|r| weavon::ast::join_text!("Object ", object(r), " could not be checked.")),
+            .map(|r| weavon::ast::join_text!("Object ", object_name(r), " could not be checked.")),
     );
     if lines.is_empty() {
         lines.push("The check did not finish.".into());

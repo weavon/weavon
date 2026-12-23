@@ -216,6 +216,25 @@ fn a_pdf_claims_pdfua1_only_when_it_passes_the_checks() {
 }
 
 #[test]
+fn a_pdf_claims_pdfua1_only_for_a_language_tag() {
+    use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+
+    for (lang, passes) in [("nb-NO", true), ("norwegian", false), ("1-en", false)] {
+        let source = doc(
+            &[("lang", meta_text(lang))],
+            vec![header(1, "a", "A"), para("Text.")],
+        );
+        let mut context = Context::pure();
+        let pdf =
+            write_embedded_pdf(&source, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+        let claims = text(&pdf).contains("<pdfuaid:part>1</pdfuaid:part>");
+        let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);
+        assert_eq!(claims, report.passed, "{lang}: {}", report.format_human());
+        assert_eq!(claims, passes, "{lang}");
+    }
+}
+
+#[test]
 fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
     let png_bytes = png(
         2,

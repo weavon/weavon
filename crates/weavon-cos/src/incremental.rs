@@ -9,7 +9,7 @@ use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
-use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::serialize::{write_dict, write_object};
 use crate::xref::{self, XrefEntry, XrefKind};
 
@@ -390,7 +390,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             })
             .collect();
         let mut dict = self.trailer(size, id);
-        dict.insert("Type", Object::Name(Name::from("XRef")));
+        dict.insert_name("Type", "XRef");
         dict.insert("Index", Object::Array(index));
         dict.insert(
             "W",
