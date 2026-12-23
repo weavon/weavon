@@ -99,9 +99,11 @@ fn write(
     context: &mut Context,
     beamer: bool,
 ) -> Result<Text> {
-    // The digest of the body needs a layout without a width, and a second
-    // run must find the media of the first run.
+    // The digest of the body needs a layout without a width, a second run
+    // must find the media of the first run, and a deadline needs the layout
+    // that checks it.
     let live = options.template.is_some()
+        && context.layout_stop().is_none()
         && context.media.is_empty()
         && context
             .host()
@@ -114,8 +116,9 @@ fn write(
 }
 
 /// Writes the document. When `live` is `true`, the body of a template is
-/// laid out while the writer writes it. The result is then `None` for a
-/// template that does not start a new line for the body.
+/// laid out while the writer writes it. The result is then `None` when the
+/// template does not start a new line for the body, when the body does not
+/// start and end in text, or when the body exceeds the output limit.
 fn write_document(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -181,10 +184,9 @@ fn write_document(
             0
         };
         let (start, rest) = blocks.split_at(start);
-        if !start.is_empty() {
-            writer.write_live(width, |writer| write(writer, start))?;
-        }
-        if start.is_empty() || !rest.is_empty() {
+        let laid_out = start.is_empty()
+            || writer.write_live(width, output_limit(context), |writer| write(writer, start))?;
+        if laid_out && (start.is_empty() || !rest.is_empty()) {
             write(&mut writer, rest)?;
         }
         Ok(fields)
@@ -219,8 +221,13 @@ fn write_document(
     Ok(Some(text.into_text()))
 }
 
+fn output_limit(context: &Context) -> usize {
+    usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)
+}
+
 /// Renders a template with a body that is already laid out. Returns `None`
-/// when the text of the template before the body does not end in a newline.
+/// for an empty body, for fields that set the body, and when the text of the template before the body does
+/// not end in a newline.
 fn render_after_newline(
     context: &Context,
     template: &Template,
@@ -228,7 +235,10 @@ fn render_after_newline(
     mut body: Tape,
     width: Option<usize>,
 ) -> Result<Option<String>> {
-    let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    if fields.get("body").is_some() {
+        return Ok(None);
+    }
+    let limit = output_limit(context);
     let around = template.render_around_until(&mut fields, "body", limit.saturating_mul(4), || {
         context.check_deadline().is_err()
     });
@@ -256,37 +266,31 @@ fn render_after_newline(
     })
 }
 
-/// The number of blocks at the start of a body that can be laid out before
-/// the rest. The last of them ends in text, because a template removes a
-/// line break at the end of a body.
+/// The number of blocks at the start of a body to lay out before the rest.
+/// Code and raw text can end in a line break, and [`LatexWriter::write_live`]
+/// needs an end in text.
 fn live_blocks(blocks: &[&Block], beamer: bool) -> usize {
+    let ends_in_text = |block: &&Block| {
+        let mut last = *block;
+        while let Block::Div(b) = last
+            && let Some(inner) = b.1.last()
+        {
+            last = inner;
+        }
+        !matches!(last, Block::CodeBlock(..) | Block::RawBlock(..))
+    };
+    // A slide ends in text, also when its last block is code.
     if beamer {
-        // Each slide and each section heading ends in text. A div can end in
-        // a block with no frame, and a deep heading is a list of inlines.
-        let framed = blocks.iter().all(|block| match block {
-            Block::Div(_) => false,
-            Block::Header(b) => b.0 <= 5,
-            _ => true,
-        });
-        return if framed { blocks.len() } else { 0 };
+        return blocks.len();
     }
     // A heading with a language can hold the blocks after it.
-    if blocks.iter().any(
-        |block| matches!(block, Block::Header(b) if b.1.get("lang").or(b.1.get("dir")).is_some()),
-    ) {
+    if !blocks.last().is_some_and(ends_in_text)
+        && blocks.iter().any(
+            |block| matches!(block, Block::Header(b) if b.1.get("lang").or(b.1.get("dir")).is_some()),
+        )
+    {
         return 0;
     }
-    let ends_in_text = |block: &&Block| match block {
-        Block::Plain(inlines) | Block::Para(inlines) => matches!(
-            inlines.last(),
-            Some(Inline::Str(text)) if text.ends_with(|c: char| c == '.' || c.is_ascii_alphanumeric())
-        ),
-        Block::BulletList(items) => !items.is_empty(),
-        Block::OrderedList(b) => !b.1.is_empty(),
-        Block::DefinitionList(items) => !items.is_empty(),
-        Block::BlockQuote(_) | Block::Table(_) | Block::HorizontalRule => true,
-        _ => false,
-    };
     blocks
         .iter()
         .rposition(ends_in_text)
@@ -502,20 +506,34 @@ impl<'a> LatexWriter<'a> {
         })
     }
 
-    /// Lays out the output of `render` at once and sends the lines to `self.out`.
+    /// Lays out the output of `render` at once and sends the lines to
+    /// `self.out`. Sends nothing and returns `false` when the output does not
+    /// start and end in text or needs more than `limit` bytes. A template
+    /// joins a line break at each end of a body with its own line breaks.
     fn write_live(
         &mut self,
         width: Option<usize>,
+        limit: usize,
         render: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // The text of the template before the body, up to its last newline.
         const BEFORE: &str = "x\n";
-        let outer = std::mem::replace(&mut self.out, LatexSink::new(width, usize::MAX));
+        // A text without a width shows a break at the end of the output.
+        const END: &str = "\0";
+        let outer = std::mem::replace(&mut self.out, LatexSink::new(width, limit));
         self.out.text(BEFORE);
         render(self)?;
+        self.out.text_sized(END, 0);
         let text = std::mem::replace(&mut self.out, outer).finish();
-        let lines = text.as_deref().and_then(|text| text.strip_prefix(BEFORE));
-        let mut last = lines.unwrap_or_default();
+        let Some(mut last) = text
+            .as_deref()
+            .and_then(|text| text.strip_prefix(BEFORE)?.strip_suffix(END))
+            .filter(|lines| {
+                !lines.is_empty() && !lines.starts_with('\n') && !lines.ends_with(['\n', ' '])
+            })
+        else {
+            return Ok(false);
+        };
         if let Some((finished, rest)) = last.rsplit_once('\n') {
             // A forced line break follows, so the width has no effect.
             self.out.text_sized(finished, 0);
@@ -523,7 +541,7 @@ impl<'a> LatexWriter<'a> {
             last = rest;
         }
         self.out.text(last);
-        Ok(())
+        Ok(true)
     }
 
     /// Records the output of `render` into a [`Tape`].
