@@ -1,12 +1,20 @@
-//! The graphics states, the images and the forms that PDF/A-2 does not permit
-//! (ISO 19005-2, 6.2.5 to 6.2.10).
+use weavon_ast::join_text;
 
 use super::xmp::metadata_defect;
 use super::*;
+use crate::PdfResult;
+use crate::reader::parser::Stream;
+
+mod jpx;
+mod objects;
 
 const BLEND_MODES: &str = "Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge \
     ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity";
 const INTENTS: &str = "RelativeColorimetric AbsoluteColorimetric Perceptual Saturation";
+/// The filters of an inline image, with their short names (ISO 32000-1, Table 94). PDF/A-2
+/// does not permit LZW (ISO 19005-2, 6.1.10).
+const INLINE_FILTERS: &str = "ASCIIHexDecode AHx ASCII85Decode A85 FlateDecode Fl \
+    RunLengthDecode RL CCITTFaxDecode CCF DCTDecode DCT";
 const PROCESS_COLORANTS: &str = "Cyan Magenta Yellow Black";
 
 fn is_one_of(name: &str, names: &str) -> bool {
@@ -26,12 +34,12 @@ enum Kind {
 struct Node {
     kind: Kind,
     object: Object,
-    page: usize,
+    page: Option<usize>,
 }
 
 struct Walk<'w, 'd> {
     doc: &'w mut Document<'d>,
-    page: usize,
+    page: Option<usize>,
     nodes: Vec<Node>,
     visited: HashSet<(Kind, u32)>,
     defects: Vec<String>,
@@ -40,13 +48,15 @@ struct Walk<'w, 'd> {
 pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     let mut walk = Walk {
         doc,
-        page: 0,
+        page: None,
         nodes: Vec::new(),
         visited: HashSet::new(),
         defects: Vec::new(),
     };
+    walk.catalog();
+    walk.each_object();
     for (index, page) in pages.iter().enumerate() {
-        walk.page = index + 1;
+        walk.page = Some(index + 1);
         walk.page(page);
         while let Some(node) = walk.nodes.pop() {
             walk.page = node.page;
@@ -54,19 +64,25 @@ pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, S
         }
     }
     if walk.defects.is_empty() {
-        let message = "Each graphics state, image and form satisfies the rules.";
+        let message = "Each graphics state, image, form and object satisfies the rules.";
         return (true, message.to_owned());
     }
     let defects = shown(&walk.defects, "; ");
-    let message = weavon_ast::join_text!("Graphics not permitted: ", defects, ".");
+    let message = join_text!("PDF/A-2 does not permit the content: ", defects, ".");
     (false, message)
 }
 
 impl Walk<'_, '_> {
+    fn refuse(&mut self, defect: &str) {
+        self.add(match self.page {
+            None => join_text!("the document ", defect),
+            Some(page) => join_text!("page ", page, " ", defect),
+        });
+    }
+
     #[cold]
     #[inline(never)]
-    fn refuse(&mut self, defect: &str) {
-        let defect = weavon_ast::join_text!("page ", self.page, " ", defect);
+    fn add(&mut self, defect: String) {
         if !self.defects.contains(&defect) {
             list(&mut self.defects, defect);
         }
@@ -114,7 +130,7 @@ impl Walk<'_, '_> {
             Ok(content) => self.content(&content),
             Err(_) => self.refuse("has content that cannot be read"),
         }
-        self.metadata(&page.dict);
+        self.forbid(&page.dict, "PresSteps", "has /PresSteps");
         self.resources(&page.resources);
         let annots = self.entry(&page.dict, "Annots");
         for annot in annots.as_array().unwrap_or_default() {
@@ -240,7 +256,6 @@ impl Walk<'_, '_> {
     }
 
     fn x_object(&mut self, object: &Object, dict: &Dict) {
-        self.metadata(dict);
         self.forbid(dict, "OPI", "has an image or a form with /OPI");
         let subtype = self.entry(dict, "Subtype");
         match subtype.as_name() {
@@ -248,6 +263,13 @@ impl Walk<'_, '_> {
                 self.forbid(dict, "Alternates", "has an image with /Alternates");
                 if matches!(self.entry(dict, "Interpolate"), Object::Bool(true)) {
                     self.refuse("has an image with /Interpolate true");
+                }
+                let depth = self.entry(dict, "BitsPerComponent");
+                if !depth.is_null() && !matches!(depth.as_i64(), Some(1 | 2 | 4 | 8 | 16)) {
+                    self.refuse("has an image with a /BitsPerComponent that PDF does not define");
+                }
+                if let Object::Stream(image) = object {
+                    self.jpeg_2000(image);
                 }
                 self.intent(dict, "Intent");
                 for key in ["SMask", "Mask"] {
@@ -289,52 +311,71 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn metadata(&mut self, dict: &Dict) {
-        if let Some(defect) = metadata_defect(self.doc, dict) {
-            self.refuse(&weavon_ast::join_text!(
-                "has XMP metadata with a defect, ",
-                defect
-            ));
+    fn inline_image(&mut self, parser: &mut Parser<'_>) -> PdfResult<()> {
+        let mut key: Option<String> = None;
+        while let Some(token) = parser.lexer.next()? {
+            match (token, key.take()) {
+                (Token::Keyword(b"ID"), _) => {
+                    skip_inline_image_data(&mut parser.lexer);
+                    return Ok(());
+                }
+                (Token::Name(name), None) => key = Some(name),
+                (token, key) => {
+                    let value = parser.object_from(token, 0)?;
+                    self.inline_entry(key.as_deref().unwrap_or_default(), &value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn inline_entry(&mut self, key: &str, value: &Object) {
+        let is_one_of = |names| value.as_name().is_some_and(|name| is_one_of(name, names));
+        match key {
+            "Intent" if !is_one_of(INTENTS) => {
+                self.refuse("has a rendering intent that PDF does not define");
+            }
+            "I" | "Interpolate" if matches!(value, Object::Bool(true)) => {
+                self.refuse("has an image with /Interpolate true");
+            }
+            "F" | "Filter" => match value.as_array() {
+                Some(filters) => filters
+                    .iter()
+                    .for_each(|filter| self.inline_entry(key, filter)),
+                None if !is_one_of(INLINE_FILTERS) => {
+                    self.refuse("has an inline image with a filter that PDF/A-2 does not permit");
+                }
+                None => {}
+            },
+            _ => {}
         }
     }
 
     fn content(&mut self, content: &[u8]) {
-        let mut lexer = Lexer::new(content, 0);
-        lexer.max_tokens = 2_000_000;
-        let mut is_image = false;
-        let mut previous: Option<String> = None;
+        let mut parser = Parser::new(content, 0, self.doc.max_depth());
+        parser.lexer.max_tokens = 2_000_000;
+        let mut intent: Option<String> = None;
         loop {
-            let token = match lexer.next() {
-                Ok(Some(token)) => token,
-                Ok(None) => return,
-                Err(_) => {
-                    self.doc.limited |= lexer.at_token_limit();
-                    return self.refuse("has content that cannot be read");
+            let read = match parser.lexer.next() {
+                Ok(Some(Token::Keyword(b"BI"))) => self.inline_image(&mut parser),
+                Ok(Some(Token::Name(name))) => {
+                    intent = Some(name);
+                    continue;
                 }
-            };
-            let last = previous.take();
-            let last = last.as_deref();
-            match token {
-                Token::Name(name) => {
-                    if is_image && last == Some("Intent") && !is_one_of(&name, INTENTS) {
+                Ok(Some(Token::Keyword(b"ri"))) => {
+                    if intent.is_some_and(|name| !is_one_of(&name, INTENTS)) {
                         self.refuse("has a rendering intent that PDF does not define");
                     }
-                    previous = Some(name);
+                    Ok(())
                 }
-                Token::Keyword(b"true") if is_image => {
-                    if matches!(last, Some("I" | "Interpolate")) {
-                        self.refuse("has an image with /Interpolate true");
-                    }
-                }
-                Token::Keyword(b"ID") if is_image => {
-                    is_image = false;
-                    skip_inline_image_data(&mut lexer);
-                }
-                Token::Keyword(b"BI") => is_image = true,
-                Token::Keyword(b"ri") if last.is_some_and(|name| !is_one_of(name, INTENTS)) => {
-                    self.refuse("has a rendering intent that PDF does not define");
-                }
-                _ => {}
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => return,
+                Err(error) => Err(error),
+            };
+            intent = None;
+            if read.is_err() {
+                self.doc.limited |= parser.lexer.at_token_limit();
+                return self.refuse("has content that cannot be read");
             }
         }
     }
