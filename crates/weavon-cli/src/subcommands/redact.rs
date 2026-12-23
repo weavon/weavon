@@ -152,15 +152,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     load_images(&mut doc, &input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
-    let format = to
+    let from_name = output
         .as_deref()
-        .or_else(|| {
-            output
-                .as_deref()
-                .and_then(crate::convert::format_from_extension)
-        })
-        .unwrap_or("markdown");
-    let spec = FormatSpec::parse(format);
+        .and_then(crate::convert::format_from_extension);
+    let spec = FormatSpec::parse(to.as_deref().or(from_name).unwrap_or("markdown"));
     let is_pdf_edit =
         spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
     #[cfg(feature = "pdf-edit")]
