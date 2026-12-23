@@ -107,8 +107,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return self.conditional_in_input(name, value, depth);
         }
         let rest = self.rest_of_pending();
-        if !rest.ends_outer() {
-            return self.conditional_into_input(name, value, depth, rest);
+        if let Some(open) = rest.open() {
+            return if rest.divides_outer() {
+                Ok(false)
+            } else {
+                self.conditional_into_input(name, value, depth, open)
+            };
         }
         self.check_branch_depth(name, depth)?;
         let Some((else_at, fi_at)) = self.branches_ahead() else {
@@ -149,25 +153,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
-    /// A conditional of an expansion whose `\fi` is in the input, as for a
-    /// macro with the body `\iftrue`. The rest of the expansion and the
-    /// input up to `\else` or `\fi` are the first branch. Returns false,
-    /// and consumes nothing, for a form that this rule does not read: an
-    /// `\else` in the rest of the expansion, a first branch that ends in a
-    /// `\verb` token, or no `\fi`.
     fn conditional_into_input(
         &mut self,
         name: &str,
         value: bool,
         depth: u32,
-        below: Nesting,
+        open_in_pending: usize,
     ) -> R<bool> {
-        if below.divides_outer() {
-            return Ok(false);
-        }
         let parser = self.as_ref();
         let marks = parser.conditional_marks();
-        let found = parser.branches_after(marks, self.raw_position(), below.open() + 1);
+        let found = parser.branches_after(marks, self.raw_position(), open_in_pending + 1);
         let Some((else_mark, fi_mark)) = found else {
             return Ok(false);
         };
@@ -268,8 +263,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
-    /// Goes on in the branch of the input that `value` selects. The parser
-    /// consumed the word of the conditional, which is in the branch `parent`.
     fn enter_input_branch(
         &mut self,
         value: bool,
@@ -389,9 +382,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         None
     }
 
-    /// How the conditional words of `pending` below its top nest. It updates the
-    /// profile of the tokens pushed since the last call, so that repeated
-    /// conditionals without `\fi` take linear time.
     fn rest_of_pending(&mut self) -> Nesting {
         let mut profile = std::mem::take(&mut self.fi_profile);
         if plain_scans() {
@@ -497,7 +487,7 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
         if let Kind::Verb { trim_start, .. } = tok.kind()
             && trim_start > 0
         {
-            scan.marks.has_verb = true;
+            scan.marks.depends_on_open = true;
             if scan.open > 0 {
                 in_verb_comment = scan.add_verb(index, tok.text(input, pool));
                 continue;
@@ -537,7 +527,7 @@ impl Cold<'_, '_, '_> {
         let words = self.changed_words.split_off(marks.changes_read);
         let size = self.tokens.len();
         let is_old = self.macros_open && !marks.has_all_words
-            || marks.has_verb && words.iter().any(|word| marks.uses_word(word));
+            || marks.depends_on_open && words.iter().any(|word| marks.uses_word(word));
         if is_old && self.may_do_flag_work(size) {
             self.changed_words.extend(words);
             self.forget_evaluated_closes(size);
@@ -574,10 +564,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
 
     pub(super) fn after_conditional_word(&self, index: usize) -> Option<usize> {
         let marks = self.conditional_marks();
-        // The parser consumed a word before `position` in another way, for
-        // example in the body of a definition.
         let start = marks.start_of(index).unwrap_or(index);
-        if start < self.position {
+        let is_consumed = start < self.position;
+        if is_consumed {
             return None;
         }
         let (else_mark, fi_mark) = marks.branches(start)?;

@@ -499,7 +499,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(Some(self.finish_inlines(inlines)))
     }
 
-    /// True when a conditional ends before the next token that is not blank.
     fn branch_ends_ahead(&self) -> bool {
         let blank = [KindTag::Space, KindTag::Newline, KindTag::Comment];
         self.ahead()

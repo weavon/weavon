@@ -20,14 +20,11 @@ pub enum Role {
     Starts,
     Divides,
     Ends,
-    /// The word starts a conditional only while a flag or a macro makes it one.
     None,
 }
 
 const FAR: i32 = i32::MAX / 2;
 
-/// How the words of a range nest. `sum` is the number of conditionals that the
-/// range opens minus the number that it ends.
 #[derive(Clone, Copy)]
 pub struct Nesting {
     sum: i32,
@@ -70,30 +67,23 @@ impl Nesting {
         }
     }
 
-    /// The number of conditionals from before the range that it ends.
     fn outer_ends(self) -> usize {
         usize::try_from(-self.least).unwrap_or(0)
     }
 
-    /// True when a `\fi` of the range ends a conditional from before it.
-    pub fn ends_outer(self) -> bool {
-        self.outer_ends() > 0
-    }
-
-    /// True when an `\else` of the range divides a conditional from before it.
     pub fn divides_outer(self) -> bool {
         self.least_at_else <= 0
     }
 
-    /// The number of conditionals that a range without a `\fi` for an earlier
-    /// conditional leaves open.
-    pub fn open(self) -> usize {
-        usize::try_from(self.sum).unwrap_or(0)
+    /// The number of open conditionals at the end of the range, or `None` when
+    /// a `\fi` of the range ends a conditional from before it.
+    pub fn open(self) -> Option<usize> {
+        usize::try_from(self.sum)
+            .ok()
+            .filter(|_| self.outer_ends() == 0)
     }
 }
 
-/// A binary tree of [`Nesting`]s. The root is at 1, and the children of `node`
-/// are at `2 * node` and `2 * node + 1`.
 #[derive(Default)]
 struct Tree {
     ranges: Vec<Nesting>,
@@ -215,12 +205,23 @@ impl Tree {
     }
 }
 
-/// The places of one word that is not a conditional of TeX.
+struct Use {
+    word: usize,
+    newif_before: Option<usize>,
+}
+
 #[derive(Default)]
 struct Uses {
     starts: bool,
-    /// The place, and the index of the `\newif` before it.
-    words: Vec<(usize, Option<usize>)>,
+    places: Vec<Use>,
+}
+
+/// The end of the outermost conditional that is open at the start of a range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchEnd {
+    Found(CondMark),
+    /// The number of conditionals that stay open.
+    StillOpen(usize),
 }
 
 #[derive(Default)]
@@ -229,14 +230,9 @@ pub struct ConditionalMarks {
     roles: Vec<Role>,
     tree: Tree,
     uses: HashMap<Box<str>, Uses>,
-    /// The number of entries of `Parser::changed_words` that the marks know.
     pub changes_read: usize,
-    /// The marks hold each control word, because a macro can make each one a
-    /// conditional.
     pub has_all_words: bool,
-    /// The words depend on the conditionals at the start of the match, because a
-    /// `\verb` token counts only in a conditional.
-    pub has_verb: bool,
+    pub depends_on_open: bool,
 }
 
 impl ConditionalMarks {
@@ -245,14 +241,20 @@ impl ConditionalMarks {
         self.roles.push(role);
     }
 
-    /// Adds a word that is not a conditional of TeX.
-    pub fn push_use(&mut self, mark: CondMark, word: &str, starts: bool, newif: Option<usize>) {
+    pub fn push_use(
+        &mut self,
+        mark: CondMark,
+        word: &str,
+        starts: bool,
+        newif_before: Option<usize>,
+    ) {
         if !self.uses.contains_key(word) {
             self.uses.insert(word.into(), Uses::default());
         }
         if let Some(uses) = self.uses.get_mut(word) {
             uses.starts = starts;
-            uses.words.push((self.words.len(), newif));
+            let word = self.words.len();
+            uses.places.push(Use { word, newif_before });
         }
         let role = if starts { Role::Starts } else { Role::None };
         self.push(mark, role);
@@ -266,24 +268,19 @@ impl ConditionalMarks {
         self.uses.contains_key(word)
     }
 
-    /// The number of places that change when `word` starts or stops to be a
-    /// conditional.
     pub fn count_changes(&self, word: &str, starts: bool) -> usize {
         self.uses
             .get(word)
             .filter(|uses| uses.starts != starts)
-            .map_or(0, |uses| uses.words.len())
+            .map_or(0, |uses| uses.places.len())
     }
 
-    /// Gives the places of `word` their new role. The parser read each `\newif`
-    /// before `position`, so the name after it is no conditional. Returns the
-    /// index of the last token that the change can concern.
     pub fn set_word(&mut self, word: &str, starts: bool, position: usize) -> Option<usize> {
         let uses = self.uses.get_mut(word)?;
         uses.starts = starts;
         let mut last = None;
-        for &(word, newif) in &uses.words {
-            let starts = starts && newif.is_none_or(|newif| newif >= position);
+        for &Use { word, newif_before } in &uses.places {
+            let starts = starts && newif_before.is_none_or(|newif| newif >= position);
             let role = if starts { Role::Starts } else { Role::None };
             let Some(old) = self.roles.get_mut(word).filter(|old| **old != role) else {
                 continue;
@@ -306,8 +303,6 @@ impl ConditionalMarks {
         (mark.index == index && mark.verb_tail.is_none()).then_some(word)
     }
 
-    /// The `\else` and the `\fi`, from `word` on, of the conditional that is
-    /// open there.
     fn marks_from(&self, word: usize) -> Option<(Option<usize>, usize)> {
         let end = self.tree.first(word, -1, |range| range.least)?;
         let divides = self.tree.first(word, 0, |range| range.least_at_else);
@@ -330,14 +325,7 @@ impl ConditionalMarks {
         self.found(self.marks_from(start + 1)?)
     }
 
-    /// The `\else` and the `\fi` in the input tokens `range` of the outermost of
-    /// `open` conditionals that start before it. The error is the number of them
-    /// that stay open.
-    pub fn branches_in(
-        &self,
-        range: Range<usize>,
-        open: usize,
-    ) -> (Option<CondMark>, Result<CondMark, usize>) {
+    pub fn branches_in(&self, range: Range<usize>, open: usize) -> (Option<CondMark>, BranchEnd) {
         let word_from = |index: usize| self.words.partition_point(|mark| mark.index < index);
         let (mut from, mut to) = (word_from(range.start), word_from(range.end));
         let ended = self.tree.between(from..to).outer_ends();
@@ -347,7 +335,7 @@ impl ConditionalMarks {
         };
         let end = end_of(from, open).filter(|_| ended >= open);
         if ended + 1 < open {
-            return (None, Err(open - ended));
+            return (None, BranchEnd::StillOpen(open - ended));
         }
         if open > 1 {
             from = end_of(from, open - 1).map_or(to, |(end, _)| end + 1);
@@ -357,7 +345,7 @@ impl ConditionalMarks {
         let divides = divides.filter(|&word| word < to);
         (
             divides.and_then(|word| self.words.get(word).copied()),
-            end.map(|(_, mark)| mark).ok_or(1),
+            end.map_or(BranchEnd::StillOpen(1), |(_, mark)| BranchEnd::Found(mark)),
         )
     }
 
@@ -411,16 +399,14 @@ mod tests {
             .collect()
     }
 
-    /// The result of [`ConditionalMarks::branches_in`] from one conditional at a
-    /// time.
     fn branches_one_by_one(
         marks: &ConditionalMarks,
         mut range: Range<usize>,
         mut open: usize,
-    ) -> (Option<CondMark>, Result<CondMark, usize>) {
+    ) -> (Option<CondMark>, BranchEnd) {
         while open > 1 {
-            let Ok(end) = marks.branches_in(range.clone(), 1).1 else {
-                return (None, Err(open));
+            let BranchEnd::Found(end) = marks.branches_in(range.clone(), 1).1 else {
+                return (None, BranchEnd::StillOpen(open));
             };
             range.start = end.index + 1;
             open -= 1;

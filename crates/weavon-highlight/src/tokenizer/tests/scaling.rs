@@ -282,8 +282,6 @@ fn regex_budget_keeps_scans_linear() {
     assert!(linear, "{small:?} {large:?}");
 }
 
-/// The set search costs more after its first steps on a line. A pattern with a
-/// capture in it has the same cost as the pattern with the text of the capture.
 #[test]
 fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
     let tokens = |rule: &str| {

@@ -14,14 +14,14 @@ pub mod stream;
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
-pub use conditional_marks::{CondMark, ConditionalMarks, Nesting, Role};
+pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, Nesting, Role};
 pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
 pub use options::{flag_word, is_tex_conditional};
-pub use places::{Ahead, ByIndex, Closes, ClosesTables, Conditionals, Skips};
+pub use places::{Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
@@ -486,7 +486,6 @@ pub struct ColdHooks {
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
-    /// Applies the new [`Parser::changed_words`] to [`Parser::conditionals`].
     pub read_changed_words: for<'a, 'c> fn(&mut Parser<'a, 'c>),
     pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
@@ -623,8 +622,6 @@ pub struct Parser<'a, 'c> {
     /// A macro of the document has a conditional word in its body.
     pub macros_open: bool,
     pub flags: Scoped<bool>,
-    /// Each word that started or stopped to be a conditional because of a flag
-    /// or a macro, in the order of the changes.
     pub changed_words: Vec<Text>,
     pub flag_work: usize,
     pub flag_changes: usize,

@@ -213,8 +213,6 @@ impl<V> Scoped<V> {
         self.end_groups_with(level, |_, _, _| {})
     }
 
-    /// As [`Scoped::end_groups`]. It gives each name whose value ends to
-    /// `ended`, with that value and the value before it.
     #[inline]
     pub fn end_groups_with(
         &mut self,

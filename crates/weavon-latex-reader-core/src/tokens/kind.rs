@@ -122,7 +122,6 @@ pub struct Tok {
     pub(super) tag: KindTag,
     /// A control sequence copied by `\let` before it had a macro definition.
     pub frozen: bool,
-    /// A conditional that the parser read ends before this token.
     pub follows_branch: bool,
 }
 

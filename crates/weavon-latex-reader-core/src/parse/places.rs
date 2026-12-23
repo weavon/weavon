@@ -17,6 +17,13 @@ pub struct Skip {
     pub bumps: usize,
 }
 
+/// The number of changes so far that a conditional can depend on.
+#[derive(Clone, Copy)]
+pub struct ConditionalState {
+    flag_changes: usize,
+    changed_words: usize,
+}
+
 /// Values by the index of an input token, in the order of the indexes.
 pub struct ByIndex<T>(Vec<(usize, T)>);
 
@@ -302,10 +309,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes.truncate(kept);
     }
 
-    /// The number of changes of the flags so far, and of the words that start
-    /// a conditional.
-    pub fn conditional_state(&self) -> (usize, usize) {
-        (self.flag_changes, self.changed_words.len())
+    pub fn conditional_state(&self) -> ConditionalState {
+        ConditionalState {
+            flag_changes: self.flag_changes,
+            changed_words: self.changed_words.len(),
+        }
     }
 
     pub fn define_flag(&mut self, name: Text, value: bool, global: bool) {
@@ -318,30 +326,23 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.forget_conditionals_of(before);
     }
 
-    /// Forgets what the lookaheads found before the flags or the macros
-    /// changed. `before` is the value of [`Parser::conditional_state`] at that
-    /// time.
-    pub fn forget_conditionals_of(&mut self, before: (usize, usize)) {
-        let (changes, words) = self.conditional_state();
-        if words != before.1 {
+    pub fn forget_conditionals_of(&mut self, before: ConditionalState) {
+        if self.changed_words.len() != before.changed_words {
             (self.cold.read_changed_words)(self);
         }
-        if changes != before.0 {
+        if self.flag_changes != before.flag_changes {
             self.forget_flag_closes();
         }
     }
 
-    /// Gives the flags the values and the names of an earlier time. `before` is
-    /// the value of [`Parser::conditional_state`] at that time.
-    pub fn restore_flags(&mut self, flags: Scoped<bool>, before: (usize, usize)) {
+    pub fn restore_flags(&mut self, flags: Scoped<bool>, before: ConditionalState) {
         self.flags = flags;
         self.revert_conditionals(before);
     }
 
-    /// Applies the words that changed since `before` again, after the flags or
-    /// the macros got the values of an earlier time.
-    pub fn revert_conditionals(&mut self, before: (usize, usize)) {
-        self.changed_words.extend_from_within(before.1..);
+    pub fn revert_conditionals(&mut self, before: ConditionalState) {
+        self.changed_words
+            .extend_from_within(before.changed_words..);
         self.forget_conditionals_of(before);
     }
 
@@ -385,8 +386,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         position
     }
 
-    /// The `\else` and the `\fi` in the live input from the token `at` on of
-    /// the outermost of `open` conditionals that start before it.
     pub fn branches_after(
         &self,
         marks: &ConditionalMarks,
@@ -405,8 +404,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let (else_mark, end) = marks.branches_in(at..jump, open);
             divides = divides.or(else_mark);
             match end {
-                Ok(end) => return Some((divides, end)),
-                Err(left) => (at, open) = (jump, left),
+                BranchEnd::Found(end) => return Some((divides, end)),
+                BranchEnd::StillOpen(left) => (at, open) = (jump, left),
             }
         }
         None

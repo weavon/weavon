@@ -203,8 +203,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The tokens that Pandoc reads from `tokens` on, after those before the
-    /// place `end`. So it knows the branches that hold that place.
     pub fn chosen_after<'p>(
         &'p self,
         tokens: &Ahead<'p, 'a, 'c>,
@@ -215,9 +213,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         chosen
     }
 
-    /// True for a conditional of TeX, a flag of `\newif`, and a macro that
-    /// stands for a conditional of TeX. Each one needs a `\fi`. Pandoc reads
-    /// `\ifthenelse` and `\ifpdf` as other commands.
+    /// Pandoc reads `\ifthenelse` and `\ifpdf` as other commands.
     pub fn starts_conditional(&self, word: &str) -> bool {
         word.strip_prefix("if")
             .is_some_and(|name| is_tex_conditional(name) || self.flags.contains_key(name))
@@ -283,7 +279,6 @@ pub(super) fn is_conditional_word(word: &str) -> bool {
     matches!(word, "else" | "fi") || word.starts_with("if")
 }
 
-/// The word `\ifNAME` that starts a conditional of the flag `name`.
 pub fn flag_word(name: &str) -> Text {
     let mut word = Text::with_capacity(2 + name.len());
     word.push_str("if");
@@ -329,9 +324,7 @@ struct OpenOption {
 
 #[derive(Clone, Copy)]
 struct OpenBranch {
-    /// The index of the input token where the conditional starts.
     start: usize,
-    /// True after the `\else` of the conditional.
     divided: bool,
 }
 
@@ -342,8 +335,7 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     read: usize,
     count: usize,
     conditionals: Conditionals,
-    /// The open conditionals of `pending` and of macros. The value is `None` for
-    /// a conditional that Pandoc does not evaluate.
+    /// The value is `None` for a conditional that Pandoc does not evaluate.
     open: Vec<Option<OpenBranch>>,
     /// The number of false conditionals that no `\fi` ends. Pandoc reads them
     /// as other commands.
@@ -376,9 +368,6 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
         self.open.push(Some(OpenBranch { start, divided }));
     }
 
-    /// Moves `tokens` over the `\fi` that ends the innermost open branch, or
-    /// from its `\else` to the token after its `\fi`. Returns false, and moves
-    /// nothing, when another token is next.
     pub fn pass_branch_end(&mut self, tokens: &mut Ahead<'p, 'a, 'c>) -> bool {
         let Some(&Some(branch)) = self.open.last() else {
             return false;

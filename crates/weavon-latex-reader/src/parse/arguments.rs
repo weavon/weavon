@@ -65,11 +65,8 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         }
     }
 
-    /// Skips the blanks after an option and the end of each branch that the end
-    /// of the option is in. `tokens` starts after the `]`, and `options` at the
-    /// `[` of the first option. As in Pandoc, only the first line end is a blank, and with
-    /// `comment_lines` also each line end after a comment. Returns true when one
-    /// more line end makes a blank line.
+    /// As in Pandoc, the first line end after an option is a blank. With
+    /// `comment_lines`, a line end after a comment is one too (I-LTXR-78).
     pub(super) fn skip_gap_after_option(
         &self,
         tokens: &mut Ahead<'p, 'a, 'c>,

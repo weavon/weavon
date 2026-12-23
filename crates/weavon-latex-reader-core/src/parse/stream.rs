@@ -410,9 +410,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// Adds the chosen branch of the input tokens from `start` up to
-    /// `branch.end`. A longer branch from the same token holds it, and then
-    /// keeps only the tokens after it.
     pub fn insert_branch(&mut self, start: usize, mut branch: Branch) {
         if start >= branch.end {
             return;

@@ -271,10 +271,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.may_rescan()
     }
 
-    /// Counts the tokens that a lookahead read again. `scanned` is the value of
-    /// [`Parser::scanned`] before it.
-    pub fn charge_rescan(&self, scanned: usize) {
-        let rescans = self.rescans.get() + self.scanned.get() - scanned;
+    pub fn charge_rescan(&self, scanned_before: usize) {
+        let rescans = self.rescans.get() + self.scanned.get() - scanned_before;
         self.rescans.set(rescans);
     }
 
