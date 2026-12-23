@@ -17,6 +17,10 @@ use crate::tags::DOCUMENT;
 /// The narrowest column of a story, in points.
 const MIN_COLUMN: f64 = 12.0;
 
+/// The lines at one height of a story, each with its left edge, width and
+/// alignment.
+type StoryRow = Vec<(f64, f64, Align, Line)>;
+
 struct StoryPage {
     geom: PageGeom,
     number: String,
@@ -323,7 +327,7 @@ impl Layout<'_, '_> {
         first: f64,
         size: f64,
         align: Align,
-    ) -> Result<Vec<Vec<(f64, f64, Align, Line)>>> {
+    ) -> Result<Vec<StoryRow>> {
         let pieces = segments.first().map(|segment| segment.pieces.as_slice());
         let pieces = pieces.unwrap_or_default();
         if pieces.is_empty() {
@@ -355,7 +359,7 @@ impl Layout<'_, '_> {
         column: Column,
         first: f64,
         size: f64,
-    ) -> Result<Vec<Vec<(f64, f64, Align, Line)>>> {
+    ) -> Result<Vec<StoryRow>> {
         let format = &para.format;
         let end = column.w - format.end;
         let mut cursor = format.start + first;
@@ -439,13 +443,7 @@ impl Layout<'_, '_> {
         }
     }
 
-    fn place_lines(
-        &self,
-        rows: Vec<Vec<(f64, f64, Align, Line)>>,
-        format: &BlockFormat,
-        size: f64,
-        out: &mut Laid,
-    ) {
+    fn place_lines(&self, rows: Vec<StoryRow>, format: &BlockFormat, size: f64, out: &mut Laid) {
         let exact = matches!(format.line, LineRule::Exact(_));
         let lh = format.line_height_at(size);
         for row in rows {
