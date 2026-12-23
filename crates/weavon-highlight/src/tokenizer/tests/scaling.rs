@@ -282,24 +282,45 @@ fn regex_budget_keeps_scans_linear() {
     assert!(linear, "{small:?} {large:?}");
 }
 
+/// The tokens and the regular expression steps of `y` and `count` letters `x`,
+/// where `rule` reads the letters and `%1` is `y`.
+fn after_y(rule: &str, count: usize) -> (Result<Lines, String>, usize) {
+    let contexts = format!(
+        r##"{NORMAL}<RegExpr String="(y)" attribute="Keyword" context="In"/></context>
+        <context name="In" attribute="Normal Text">{rule}</context>"##
+    );
+    let text = format!("y{}", "x".repeat(count));
+    let reg = registry("", &contexts).expect("the syntax");
+    let syntax = reg.get("Tiny").expect("the syntax");
+    let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, &text, 64).expect("");
+    (tk.run(&text), tk.regex_steps)
+}
+
 #[test]
 fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
-    let tokens = |rule: &str| {
-        let contexts = format!(
-            r##"{NORMAL}<RegExpr String="(y)" attribute="Keyword" context="In"/></context>
-            <context name="In" attribute="Normal Text">{rule}</context>"##
-        );
-        let text = format!("y{}", "x".repeat(4_000));
-        let reg = registry("", &contexts).expect("the syntax");
-        let syntax = reg.get("Tiny").expect("the syntax");
-        let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, &text, 64).expect("");
-        (tk.run(&text), tk.regex_steps)
-    };
-    let (fixed, limit) = tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)y|x" attribute="Alert"/>"#);
-    let (dynamic, steps) =
-        tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)%1|x" dynamic="true" attribute="Alert"/>"#);
-    assert_eq!(dynamic, fixed);
-    assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
+    for (fixed, dynamic) in [
+        ("(?&gt;(?:x|xx)+)y|x", "(?&gt;(?:x|xx)+)%1|x"),
+        ("(?:x|xx)+y|x", "(?:x|xx)+%1|x"),
+    ] {
+        let fixed = format!(r#"<RegExpr String="{fixed}" attribute="Alert"/>"#);
+        let dynamic = format!(r#"<RegExpr String="{dynamic}" dynamic="true" attribute="Alert"/>"#);
+        let (fixed_tokens, limit) = after_y(&fixed, 4_000);
+        let (tokens, steps) = after_y(&dynamic, 4_000);
+        assert_eq!(tokens, fixed_tokens);
+        assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
+    }
+}
+
+/// Pandoc gives the same tokens for 1,000 letters.
+#[test]
+fn a_dynamic_pattern_reads_all_of_a_long_line_in_linear_time() {
+    let rule = r#"<RegExpr String="(?:x|xx)+%1|x" dynamic="true" attribute="Alert"/>"#;
+    for count in [1_000, 4_096, 8_192] {
+        let (tokens, steps) = after_y(rule, count);
+        let letters = "x".repeat(count);
+        assert_eq!(tokens, Ok(vec![line(&[(Kw, "y"), (Alert, &letters)])]));
+        assert!(steps <= 100 * count, "{steps} steps for {count} letters");
+    }
 }
 
 #[test]
