@@ -21,9 +21,9 @@ pub(super) fn write(
         options,
         names: Vec::new(),
         strikeout: false,
-        link_label: false,
+        in_argument: false,
         output_left: Some(usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)),
-        text_limit: usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX),
+        text_limit: usize::try_from(super::output_limit(context)).unwrap_or(usize::MAX),
     };
 
     let mut nodes = Vec::new();
@@ -310,19 +310,11 @@ fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
 
 static TEXT: Escapes = Escapes::new("\u{a0}@ \n’'\n—---\n–--\n…@dots{}\n@@@\n{@{\n}@}");
 
-fn escape(text: &str) -> String {
-    TEXT.apply(text)
-}
-
-fn argument(text: &str) -> String {
-    text.replace(',', "@comma{}")
-}
-
 struct Renderer<'a> {
     options: &'a WriterOptions,
     names: Vec<(String, String)>,
     strikeout: bool,
-    link_label: bool,
+    in_argument: bool,
     output_left: Option<usize>,
     text_limit: usize,
 }
@@ -333,6 +325,31 @@ impl Renderer<'_> {
             Some(_) => Ok(()),
             None => Err(super::output_limit_error().into()),
         }
+    }
+
+    fn escape(&mut self, text: &str) -> String {
+        TEXT.apply_within(text, self.text_limit).unwrap_or_else(|| {
+            self.output_left = None;
+            String::new()
+        })
+    }
+
+    fn escaped_text(&mut self, value: &str) -> Doc {
+        let value = self.escape(value);
+        text(if self.in_argument {
+            value.replace(',', "@comma{}")
+        } else {
+            value
+        })
+    }
+
+    /// Writes each nonempty code span of `items` on its own line of an example.
+    fn example<'a>(&mut self, items: impl Iterator<Item = &'a Inline>) -> Doc {
+        let lines = items.filter_map(|inline| match inline {
+            Inline::Code(b) if !b.1.is_empty() => Some(literal(self.escape(&b.1))),
+            _ => None,
+        });
+        pattern("@example\n{}\n@end example", [vcat(lines)])
     }
 
     fn document_blocks(&mut self, blocks: &[Block]) -> (Doc, bool) {
@@ -369,7 +386,7 @@ impl Renderer<'_> {
     /// such a paragraph.
     fn deep_header_or_inlines(&mut self, level: i64, items: &[Inline]) -> Doc {
         if !(1..=4).contains(&level) && is_example(items) {
-            example(items.iter())
+            self.example(items.iter())
         } else {
             self.inlines(items)
         }
@@ -378,10 +395,10 @@ impl Renderer<'_> {
     fn block(&mut self, block: &Block) -> (Doc, bool) {
         let body = match block {
             Block::Plain(items) => self.inlines(items) + cr(),
-            Block::Para(items) if is_example(items) => example(items.iter()) + blankline(),
+            Block::Para(items) if is_example(items) => self.example(items.iter()) + blankline(),
             Block::Para(items) => self.inlines(items) + blankline(),
             Block::LineBlock(lines) if lines.iter().all(|line| is_example(line)) => {
-                example(lines.iter().flatten()) + cr()
+                self.example(lines.iter().flatten()) + cr()
             }
             Block::LineBlock(lines) => {
                 vcat(lines.iter().enumerate().map(|(index, line)| {
@@ -596,17 +613,7 @@ impl Renderer<'_> {
 
     fn inline(&mut self, inline: &Inline) -> Doc {
         match inline {
-            Inline::Str(value) => {
-                let Some(value) = TEXT.apply_within(value, self.text_limit) else {
-                    self.output_left = None;
-                    return Doc::default();
-                };
-                text(if self.link_label {
-                    argument(&value)
-                } else {
-                    value
-                })
-            }
+            Inline::Str(value) => self.escaped_text(value),
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
             Inline::SoftBreak => space(),
@@ -638,12 +645,7 @@ impl Renderer<'_> {
             }
             Inline::Code(b) => {
                 let (attr, code) = &**b;
-                let code = escape(code);
-                let body = text(if self.link_label {
-                    argument(&code)
-                } else {
-                    code
-                });
+                let body = self.escaped_text(code);
                 command(
                     "code",
                     if attr.has_class("variable") {
@@ -667,18 +669,17 @@ impl Renderer<'_> {
             Inline::Note(blocks) => command("footnote", self.inner_blocks(blocks).0),
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
-                let previous = std::mem::replace(&mut self.link_label, true);
+                let previous = std::mem::replace(&mut self.in_argument, true);
                 let label = self.inlines(items);
-                self.link_label = previous;
-                let url = escape(&target.url);
+                self.in_argument = previous;
                 if let Some(id) = target.url.strip_prefix('#') {
-                    let name = self
-                        .names
-                        .iter()
-                        .rfind(|(k, _)| k == id)
-                        .map_or(url.as_str(), |(_, v)| v.as_str());
-                    command("ref", text(weavon_data::concat2(name, ",,")) + label)
-                } else if label.render(None) == url {
+                    let name = self.names.iter().rfind(|(k, _)| k == id);
+                    let name = name.map(|(_, name)| name.clone());
+                    let name = name.unwrap_or_else(|| self.escape(&target.url));
+                    return command("ref", text(weavon_data::concat2(&name, ",,")) + label);
+                }
+                let url = self.escape(&target.url);
+                if label.render(None) == url {
                     command("url", text(url))
                 } else {
                     command("uref", text(weavon_data::concat2(&url, ",")) + label)
@@ -697,31 +698,22 @@ impl Renderer<'_> {
                         .and_then(|value| super::context::dimension(value, self.options.dpi))
                         .unwrap_or_default()
                 };
-                let mut alt = items.to_vec();
-                weavon_ast::walk::walk_inlines_mut(&mut alt, |item| {
-                    if let Inline::Str(text) = item
-                        && text.contains(',')
-                    {
-                        *item = Inline::raw_inline(
-                            weavon_ast::Format(weavon_core::shared::text_from("texinfo")),
-                            argument(&escape(text)).into(),
-                        );
-                    }
-                });
-                let alt = self.inlines(&alt);
+                let previous = std::mem::replace(&mut self.in_argument, true);
+                let alt = self.inlines(items);
+                self.in_argument = previous;
                 let width = dimension("width");
                 let height = dimension("height");
                 command(
                     "image",
                     text(weavon_data::concat_slices(&[
-                        &escape(base),
+                        &self.escape(base),
                         ",",
                         &width,
                         ",",
                         &height,
                         ",",
                     ])) + alt
-                        + text(weavon_data::concat2(",", &(escape(ext)))),
+                        + text(weavon_data::concat2(",", &self.escape(ext))),
                 )
             }
         }
@@ -733,15 +725,6 @@ fn is_example(items: &[Inline]) -> bool {
     items
         .iter()
         .all(|item| matches!(item, Inline::Code(..) | Inline::LineBreak))
-}
-
-/// Writes each nonempty code span of `items` on its own line of an example.
-fn example<'a>(items: impl Iterator<Item = &'a Inline>) -> Doc {
-    let lines = items.filter_map(|inline| match inline {
-        Inline::Code(b) if !b.1.is_empty() => Some(literal(escape(&b.1))),
-        _ => None,
-    });
-    pattern("@example\n{}\n@end example", [vcat(lines)])
 }
 
 fn tex(raw: &str) -> Doc {

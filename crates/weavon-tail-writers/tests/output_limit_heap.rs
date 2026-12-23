@@ -185,13 +185,13 @@ fn cases() -> Vec<(&'static str, &'static str, usize, Block)> {
         (
             "texinfo",
             "image address",
-            1,
+            3,
             para(image(small(), text("@"), small())),
         ),
         (
             "texinfo",
             "image text",
-            2,
+            1,
             para(image(text(","), small(), small())),
         ),
     ]
