@@ -193,6 +193,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             // because the memory of the line holds addresses of patterns.
             let mut memory = regex::LineMemory {
                 deadline: self.memory.deadline,
+                set_steps: self.memory.set_steps,
                 ..regex::LineMemory::default()
             };
             let search = regex::Search {
@@ -204,6 +205,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 base: 0,
             };
             let (m, steps) = (self.hooks.match_budgeted)(&sub.groups, &sub.re, rest, search);
+            self.memory.set_steps = memory.set_steps;
             (regex::FastMatch::from_option(m), steps)
         } else {
             let result = if precompiled.is_some() {
