@@ -630,6 +630,9 @@ impl Frame {
             high => (high - 128) << 8 | usize::from(bytes.byte()?),
         };
         if count == 0 {
+            if !bytes.0.is_empty() {
+                return Err(Failure::Malformed);
+            }
             return self.end_block(0, &self.literals, out);
         }
         out.work.spend(1, UNITS_PER_TABLES)?;
