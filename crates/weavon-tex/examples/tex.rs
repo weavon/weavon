@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, Limits};
+use weavon_tex::{Config, Encoding, Engine};
 
 #[allow(dead_code, reason = "this example uses only the text of a page")]
 #[path = "case.rs"]
@@ -96,10 +96,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let config = Config {
         encoding: Encoding::Bytes,
-        limits: Limits {
-            steps: 2_000_000_000,
-            ..Limits::default()
-        },
         ..Config::default()
     };
     let mut engine = match format_file {

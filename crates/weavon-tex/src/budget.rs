@@ -15,9 +15,12 @@ use crate::error::{Halt, Limit};
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// The largest number of steps. One step reads one token, one input
-    /// character or one word of a token list. The default is sufficient for a
-    /// document, but not for the source of the LaTeX kernel, which takes
-    /// approximately 654,000,000 steps.
+    /// character or one word of a token list. The default is sufficient for the
+    /// source of the LaTeX kernel, which takes approximately 654,000,000 steps,
+    /// and for 100 papers from arXiv, which take 732,565,317 steps or less. A
+    /// macro that calls itself forever reaches the default in seconds. Use
+    /// [`deadline`](Limits::deadline) or [`Config::cancel`](crate::Config::cancel)
+    /// to stop a run after a time.
     pub steps: u64,
     /// The largest nesting depth of expansions that wait for a different
     /// expansion, for example `\csname` in `\csname`, and of the groups in a
@@ -55,7 +58,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            steps: 200_000_000,
+            steps: 1_000_000_000,
             nesting: 400,
             input_depth: 10_000,
             pending_tokens: 4_000_000,

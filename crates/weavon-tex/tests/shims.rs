@@ -8,9 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{
-    Config, Diagnostic, Encoding, Engine, Item, Limits, Point, Problem, Scaled, Segment,
-};
+use weavon_tex::{Config, Diagnostic, Encoding, Engine, Item, Point, Problem, Scaled, Segment};
 
 type Tested<T> = Result<T, Box<dyn Error>>;
 
@@ -496,10 +494,6 @@ fn each_document_runs_with_latex() -> Tested<()> {
     }
     let config = Config {
         encoding: Encoding::Bytes,
-        limits: Limits {
-            steps: 2_000_000_000,
-            ..Limits::default()
-        },
         ..Config::default()
     };
     let format = {

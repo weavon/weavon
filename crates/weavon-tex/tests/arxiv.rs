@@ -75,7 +75,6 @@ fn each_paper_ends_with_no_panic() {
         .collect();
     paths.sort();
     let limits = Limits {
-        steps: 50_000_000,
         problems: 100_000,
         ..Limits::default()
     };
