@@ -331,20 +331,16 @@ fn block_shape(block: &Block) -> Shape {
 
 pub(super) fn inline_text(text: &str) -> Flow {
     let mut out = Flow::new();
+    push_text(&mut out, text);
+    out
+}
+
+pub(super) fn push_text(out: &mut Flow, text: &str) {
     let mut start = 0;
     let mut space = false;
     for (end, c) in text.char_indices() {
-        if c.is_whitespace()
-            && c != '\u{a0}'
-            && c != '\u{200a}'
-            && c != '\u{2000}'
-            && c != '\u{2001}'
-        {
-            if start < end {
-                out.push(Item::Inline(Inline::Str(weavon_core::shared::text_from(
-                    weavon_core::shared::str_range(text, start, end),
-                ))));
-            }
+        if c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{200a}' | '\u{2000}' | '\u{2001}') {
+            push_str(out, weavon_core::shared::str_range(text, start, end));
             if !space {
                 out.push(Item::Inline(Inline::Space));
             }
@@ -354,12 +350,15 @@ pub(super) fn inline_text(text: &str) -> Flow {
             space = false;
         }
     }
-    if start < text.len() {
+    push_str(out, weavon_core::shared::str_from(text, start));
+}
+
+fn push_str(out: &mut Flow, text: &str) {
+    if !text.is_empty() {
         out.push(Item::Inline(Inline::Str(weavon_core::shared::text_from(
-            weavon_core::shared::str_from(text, start),
+            text,
         ))));
     }
-    out
 }
 
 pub(super) fn finish(flow: Flow) -> Vec<Block> {
@@ -367,7 +366,7 @@ pub(super) fn finish(flow: Flow) -> Vec<Block> {
     let mut content = Vec::new();
     for item in flow.items {
         match item {
-            Item::Inline(inline) => content.push(inline),
+            Item::Inline(inline) => push_merged(&mut content, inline, true),
             Item::Paragraph => flush(&mut blocks, &mut content),
             Item::Block(block) => {
                 flush(&mut blocks, &mut content);
@@ -380,50 +379,70 @@ pub(super) fn finish(flow: Flow) -> Vec<Block> {
 }
 
 fn flush(blocks: &mut Vec<Block>, inlines: &mut Vec<Inline>) {
-    let text = normalize(std::mem::take(inlines), true);
-    if !text.is_empty() {
-        blocks.push(Block::Para(text));
+    trim_end(inlines);
+    if !inlines.is_empty() {
+        blocks.push(Block::Para(std::mem::take(inlines)));
     }
 }
 
 pub(super) fn inlines(flow: Flow, trim: bool) -> Vec<Inline> {
-    normalize(
-        flow.items
-            .into_iter()
-            .flat_map(|item| match item {
-                Item::Inline(inline) => vec![inline],
-                Item::Paragraph => vec![Inline::Space],
-                Item::Block(Block::Plain(inlines) | Block::Para(inlines)) => inlines,
-                Item::Block(Block::Header(b)) => b.2,
-                Item::Block(_) => Vec::new(),
-            })
-            .collect(),
-        trim,
-    )
-}
-
-fn normalize(inlines: Vec<Inline>, trim: bool) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for i in inlines {
-        match (out.last_mut(), i) {
-            (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
-            (Some(Inline::Space), Inline::Space) => {}
-            (None, Inline::Space | Inline::SoftBreak) if trim => {}
-            (Some(Inline::Emph(last)), Inline::Emph(more))
-            | (Some(Inline::Underline(last)), Inline::Underline(more))
-            | (Some(Inline::Strong(last)), Inline::Strong(more))
-            | (Some(Inline::Subscript(last)), Inline::Subscript(more))
-            | (Some(Inline::Superscript(last)), Inline::Superscript(more))
-            | (Some(Inline::Strikeout(last)), Inline::Strikeout(more)) => last.extend(more),
-            (_, i) => out.push(i),
+    let mut out = Vec::with_capacity(flow.items.len());
+    for item in flow.items {
+        let more = match item {
+            Item::Inline(inline) => {
+                push_merged(&mut out, inline, trim);
+                continue;
+            }
+            Item::Paragraph => {
+                push_merged(&mut out, Inline::Space, trim);
+                continue;
+            }
+            Item::Block(Block::Plain(inlines) | Block::Para(inlines)) => inlines,
+            Item::Block(Block::Header(b)) => b.2,
+            Item::Block(_) => continue,
+        };
+        for inline in more {
+            push_merged(&mut out, inline, trim);
         }
     }
     if trim {
-        while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
-            out.pop();
-        }
+        trim_end(&mut out);
     }
     out
+}
+
+/// Adds an inline and joins it to an inline of the same kind before it. With
+/// `trim`, no space goes to the start.
+fn push_merged(out: &mut Vec<Inline>, inline: Inline, trim: bool) {
+    match (out.last_mut(), inline) {
+        (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
+        (Some(Inline::Space), Inline::Space) => {}
+        (None, Inline::Space | Inline::SoftBreak) if trim => {}
+        (Some(Inline::Emph(last)), Inline::Emph(more))
+        | (Some(Inline::Underline(last)), Inline::Underline(more))
+        | (Some(Inline::Strong(last)), Inline::Strong(more))
+        | (Some(Inline::Subscript(last)), Inline::Subscript(more))
+        | (Some(Inline::Superscript(last)), Inline::Superscript(more))
+        | (Some(Inline::Strikeout(last)), Inline::Strikeout(more)) => last.extend(more),
+        (_, inline) => out.push(inline),
+    }
+}
+
+fn normalize(inlines: Vec<Inline>, trim: bool) -> Vec<Inline> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        push_merged(&mut out, inline, trim);
+    }
+    if trim {
+        trim_end(&mut out);
+    }
+    out
+}
+
+fn trim_end(inlines: &mut Vec<Inline>) {
+    while matches!(inlines.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        inlines.pop();
+    }
 }
 
 pub(super) fn wrap(flow: Flow, mut wrapper: impl FnMut(Vec<Inline>) -> Inline) -> Flow {

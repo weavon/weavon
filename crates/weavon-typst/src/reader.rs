@@ -51,20 +51,23 @@ pub(super) fn read(
             Block::Div(b) => &b.0.id,
             _ => return,
         };
-        if !id.is_empty() && !labels.contains(id) {
+        if !id.is_empty() {
             labels.push(id.clone());
         }
     });
-    weavon_ast::walk::query_inlines(&doc, |inline| {
-        if let Inline::Span(b) = inline
-            && !b.0.id.is_empty()
-            && !labels.contains(&b.0.id)
-        {
-            labels.push(b.0.id.clone());
+    let mut has_references = false;
+    weavon_ast::walk::query_inlines(&doc, |inline| match inline {
+        Inline::Span(b) if !b.0.id.is_empty() => labels.push(b.0.id.clone()),
+        Inline::Link(_) | Inline::Cite(_) => {
+            has_references |= is_reference(inline) || matches!(inline, Inline::Cite(_));
         }
+        _ => {}
     });
     labels.sort_cold();
-    weavon_ast::walk::walk_mut(&mut doc, &mut References(&labels));
+    labels.dedup();
+    if has_references {
+        weavon_ast::walk::walk_mut(&mut doc, &mut References(&labels));
+    }
     if options.extensions.contains(Extension::AutoIdentifiers) {
         let mut pandoc = IdentifierSet::new();
         let mut gfm =
@@ -88,12 +91,16 @@ pub(super) fn read(
     Ok(doc)
 }
 
+fn is_reference(inline: &Inline) -> bool {
+    matches!(inline, Inline::Link(b) if b.0.has_class("typst-ref"))
+}
+
 struct References<'a>(&'a [weavon_ast::Text]);
 
 impl weavon_ast::walk::VisitorMut for References<'_> {
     fn inline(&mut self, inline: &mut Inline) {
-        if let Inline::Link(b) = inline
-            && b.0.has_class("typst-ref")
+        if is_reference(inline)
+            && let Inline::Link(b) = inline
         {
             let (attr, _, target) = &mut **b;
             let id = target.url.trim_start_matches('#');
@@ -106,6 +113,10 @@ impl weavon_ast::walk::VisitorMut for References<'_> {
     }
 
     fn inlines(&mut self, inlines: &mut Vec<Inline>) {
+        let cites = inlines.iter().filter(|x| matches!(x, Inline::Cite(_)));
+        if cites.count() < 2 {
+            return;
+        }
         let mut merged = Vec::with_capacity(inlines.len());
         let mut adjacent = false;
         let mut whitespace = Vec::new();

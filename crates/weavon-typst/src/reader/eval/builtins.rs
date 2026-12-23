@@ -667,7 +667,16 @@ fn range(args: &[Value<'_>], named: &Scope<'_>, len: usize) -> Range<usize> {
 }
 
 pub(super) fn builtin(name: &str) -> bool {
-    weavon_data::cold::contains_line(weavon_data::cold::TYPST_BUILTINS, name)
+    static NAMES: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            let table = weavon_data::cold::get(weavon_data::cold::TYPST_BUILTINS);
+            let mut names: Vec<_> = table.lines().collect();
+            names.sort_cold();
+            names
+        })
+        .binary_search(&name)
+        .is_ok()
         || weavon_ast::is_name!(
             name,
             "type" | "bool" | "array" | "dictionary" | "content" | "length" | "symbol"
