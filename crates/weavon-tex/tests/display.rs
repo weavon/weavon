@@ -101,8 +101,6 @@ fn two_runs_of_a_document_give_the_same_pages() -> Tested<()> {
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\/=12
     \font\f=wvtext \f ";
 
-/// Runs the program with each page in a box that has its reference point at
-/// (0, 0).
 fn pages(bodies: &[&str]) -> Tested<Vec<DisplayPage>> {
     let ship = |body: &&str| format!(r"\setbox9\hbox{{{body}}}\ht9=0pt \dp9=0pt \shipout\box9 ");
     let bodies: String = bodies.iter().map(ship).collect();

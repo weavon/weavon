@@ -9,11 +9,12 @@
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
 //! positions of each page in the form of `tools/dvi.py`. `--display` writes the
-//! display pages in a similar form, with their links, and then `--pages` and
-//! `--svg` have no pages. `--svg` writes the first page as SVG. `--written` puts
-//! the files of `\write` in a directory, so a second run can read them. `--dump`
-//! saves the state after the last file, and `--load` starts with a saved state.
-//! `SOURCE_DATE_EPOCH` gives the time of the run, in seconds.
+//! display pages in a similar form, with their links. With `--display`, the
+//! options `--pages` and `--svg` get no pages. `--svg` writes the first page as
+//! SVG. `--written` puts the files of `\write` in a directory, so a second run
+//! can read them. `--dump` saves the state after the last file, and `--load`
+//! starts with a saved state. `SOURCE_DATE_EPOCH` gives the time of the run, in
+//! seconds.
 
 use std::collections::HashMap;
 use std::io;

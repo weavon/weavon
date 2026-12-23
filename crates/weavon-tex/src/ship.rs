@@ -52,12 +52,11 @@ pub enum Item {
         /// The text.
         text: Rc<str>,
     },
-    /// A part that has no font of TeX.
+    /// A part that has no TeX font.
     Graphic(Graphic),
 }
 
 impl Item {
-    /// Returns `true` for two glyphs with one font on one baseline.
     pub(crate) fn is_in_run_with(&self, next: &Item) -> bool {
         let line = |item: &Item| match item {
             Item::Glyph { font, at, .. } => Some((*font, at.y)),

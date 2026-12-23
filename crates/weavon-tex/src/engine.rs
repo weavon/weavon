@@ -42,8 +42,8 @@ pub struct Config {
     pub encoding: Encoding,
     /// The limits of the run.
     pub limits: Limits,
-    /// Stops the run with [`Halt::Cancelled`] when a different thread cancels
-    /// the token.
+    /// A token that stops the run with [`Halt::Cancelled`]. Any thread can
+    /// cancel it.
     pub cancel: Option<CancelToken>,
 }
 

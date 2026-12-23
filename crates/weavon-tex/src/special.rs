@@ -1,9 +1,9 @@
 //! The specials that describe the paper, a link or a destination.
 //!
 //! - `papersize=WIDTH,HEIGHT` is a special of dvips.
-//! - `ps:SDict begin ... end` with `H.S`, `H.L`, `H.A`, `H.R` or an operation
-//!   `pdfmark` comes from hyperref in the DVI mode. The specials of hyperref
-//!   define these names as PostScript procedures.
+//! - `ps:SDict begin ... end` is a special of hyperref in the DVI mode. It has
+//!   an operation `pdfmark` or a PostScript procedure of hyperref, which is
+//!   `H.S`, `H.L`, `H.A` or `H.R`.
 //! - `pdf:bann`, `pdf:eann`, `pdf:ann` and `pdf:dest` are specials of dvipdfmx.
 
 use std::rc::Rc;
@@ -47,17 +47,18 @@ pub(crate) struct LinkForm {
     pub(crate) border: Option<Border>,
 }
 
-/// A size here is in points of TeX.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Mark {
     Paper(Paper),
-    /// `H.S`: the current point is the lower left corner of the next link and
-    /// the left side of the next destination.
+    /// `H.S` puts the lower left corner of the next link and the left side of
+    /// the next destination at the current point.
     Start,
-    /// `H.R`: the current point is the upper right corner and the upper side.
+    /// `H.R` puts the upper right corner of the link and the upper side of the
+    /// destination at the current point.
     End,
-    /// `H.L` and `H.A`: the corner and the side are at this height above the
-    /// current point.
+    /// `H.L` and `H.A` put the upper right corner of the link at this height
+    /// above the current point. `H.A` also puts the upper side of the
+    /// destination there.
     EndAbove {
         height: f64,
         moves_destination: bool,
@@ -66,7 +67,6 @@ pub(crate) enum Mark {
     Destination(Rc<str>),
     OpenLink(LinkForm),
     CloseLink,
-    /// A link with its own size at the current point.
     LinkBox {
         form: LinkForm,
         width: Scaled,
@@ -76,18 +76,16 @@ pub(crate) enum Mark {
     DestinationHere(Rc<str>),
 }
 
-/// The longest special that can have a meaning here. It limits the memory for
-/// the values of one special.
-const MAX_LENGTH: usize = 1 << 16;
+/// It limits the memory for the values of one special.
+const MAX_SPECIAL_BYTES: usize = 1 << 16;
 
-/// Returns `None` for a special that has no meaning here.
 pub(crate) fn read_mark(text: &str) -> Option<Mark> {
-    if text.len() > MAX_LENGTH {
+    if text.len() > MAX_SPECIAL_BYTES {
         return None;
     }
     if let Some(sizes) = text.strip_prefix("papersize=") {
         let (width, height) = sizes.split_once(',')?;
-        let [width, height] = [size_of(width)?, size_of(height)?];
+        let [width, height] = [read_size(width)?, read_size(height)?];
         let is_paper = width.min(height) > Scaled::ZERO;
         return is_paper.then_some(Mark::Paper(Paper { width, height }));
     }
@@ -148,7 +146,7 @@ fn pdf_mark(operation: &str) -> Option<Mark> {
             {
                 let after = after.trim_ascii_start();
                 let end = after.find([' ', '<']).unwrap_or(after.len());
-                sizes[place] = size_of(&after[..end])?;
+                sizes[place] = read_size(&after[..end])?;
                 rest = &after[end..];
             }
             let [width, height, depth] = sizes;
@@ -168,8 +166,7 @@ fn pdf_mark(operation: &str) -> Option<Mark> {
     }
 }
 
-/// Reads a size such as `8.5in` or `614.295pt`.
-fn size_of(text: &str) -> Option<Scaled> {
+fn read_size(text: &str) -> Option<Scaled> {
     let text = text.trim_ascii();
     let (number, unit) = text.split_at(text.find(|ch: char| ch.is_ascii_alphabetic())?);
     let unit = unit.strip_prefix("true").unwrap_or(unit).trim_ascii();
@@ -185,7 +182,6 @@ fn size_of(text: &str) -> Option<Scaled> {
     is_size.then(|| rounded(size))
 }
 
-/// A value of PDF or PostScript.
 #[derive(Debug, Clone, PartialEq)]
 enum Value<'a> {
     Name(&'a str),
@@ -193,7 +189,6 @@ enum Value<'a> {
     Number(f64),
     List(Vec<Value<'a>>),
     Dictionary(Vec<Value<'a>>),
-    /// A value that has no meaning here, for example `true`.
     Other,
 }
 
@@ -277,7 +272,6 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Reads the values before `end`. An empty `end` is the end of the text.
     fn values(&mut self, end: &str, depth: usize) -> Option<Vec<Value<'a>>> {
         let depth = depth.checked_sub(1)?;
         let mut values = Vec::new();
@@ -297,7 +291,6 @@ impl<'a> Reader<'a> {
         rest.is_some()
     }
 
-    /// Returns no value for a PostScript operator.
     fn value(&mut self, depth: usize) -> Option<Option<Value<'a>>> {
         let value = if self.skips("<<") {
             Value::Dictionary(self.values(">>", depth)?)
@@ -334,7 +327,6 @@ impl<'a> Reader<'a> {
         word
     }
 
-    /// Reads a string after its first parenthesis.
     fn string(&mut self) -> Option<String> {
         let mut text = Vec::new();
         let mut depth = 1;
@@ -365,8 +357,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Returns the byte of an escape without its backslash, and the size of the
-/// escape.
 fn escape(bytes: &[u8]) -> Option<(Option<u8>, usize)> {
     let digits = bytes.iter().take(3);
     let digits = digits.take_while(|byte| matches!(byte, b'0'..=b'7'));
@@ -399,7 +389,6 @@ fn hexadecimal(digits: &str) -> Option<String> {
     Some(text_of(bytes.collect()))
 }
 
-/// A text that is not UTF-8 has one character for each byte.
 fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|error| {
         error
@@ -524,6 +513,6 @@ mod tests {
         assert!(nested(10_000).is_none());
         let name = |size: usize| read_mark(&format!("pdf:dest ({})", "a".repeat(size)));
         assert!(name(1_000).is_some());
-        assert!(name(MAX_LENGTH).is_none());
+        assert!(name(MAX_SPECIAL_BYTES).is_none());
     }
 }

@@ -1,6 +1,3 @@
-//! Writes a display page as text. The part before the links has the form of
-//! `case::page_text`.
-
 use std::fmt::{Result, Write};
 
 use weavon_tex::{Area, DisplayItem, DisplayPage, Graphic, Scaled, Target};

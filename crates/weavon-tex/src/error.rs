@@ -39,7 +39,7 @@ pub enum Halt {
     /// The run reached a command that only writes a PDF file, for example
     /// `\pdfximage`. pdfTeX also stops here when `\pdfoutput` is zero.
     PdfMode,
-    /// A different thread cancelled [`Config::cancel`](crate::Config::cancel).
+    /// A thread cancelled the token of [`Config::cancel`](crate::Config::cancel).
     Cancelled,
 }
 

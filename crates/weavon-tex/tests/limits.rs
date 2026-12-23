@@ -347,10 +347,10 @@ fn a_short_run_reads_the_deadline() {
     assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
 }
 
-/// Defines `\work`, which compares two macros and takes 2,000,000 steps in a
-/// short time.
+const WORK_STEPS: usize = 2_000_000;
+
 fn work() -> String {
-    let text = "x".repeat(2_000_000);
+    let text = "x".repeat(WORK_STEPS);
     format!(r"\def\b{{{text}}}\def\c{{{text}}}\def\work{{\ifx\b\c\else x\fi}}")
 }
 

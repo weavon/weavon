@@ -18,7 +18,6 @@ impl Matrix {
         values: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
     };
 
-    /// Returns the map that applies `inner` first and then `self`.
     pub(crate) fn after(&self, inner: &Matrix) -> Matrix {
         let [a, b, c, d, e, f] = self.values;
         let [a2, b2, c2, d2, e2, f2] = inner.values;
@@ -50,8 +49,8 @@ impl Matrix {
     }
 }
 
-/// A part of a page or of a tile that has no font of TeX, in the order in
-/// which a program has to paint it.
+/// A part of a page or of a tile that has no TeX font. The parts are in
+/// painting order.
 ///
 /// Each [`Graphic::Restore`] ends the last [`Graphic::Save`] that is open, and
 /// a page and a tile have the same number of both. The ink is black at the
@@ -78,7 +77,7 @@ pub enum Graphic {
         /// The size up.
         height: Scaled,
     },
-    /// The ink of the glyphs and rules until the next change. An
+    /// The ink of the glyphs and rules until the next change. A
     /// [`Graphic::Restore`] does not change it.
     Ink(Ink),
     /// The start of a scope.
@@ -88,7 +87,7 @@ pub enum Graphic {
     /// Changes the places of all items that follow. The map of an earlier
     /// `Transform` applies after this one.
     Transform(Rc<Matrix>),
-    /// Hides each part of the items that follow that is not in the path.
+    /// Limits the items that follow to the inside of the path.
     Clip {
         /// The path. An open part has a straight line to its start.
         path: Rc<[Segment]>,

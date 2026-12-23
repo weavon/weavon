@@ -1,5 +1,5 @@
-//! The pages in the form that a painter needs: runs of glyphs with their font,
-//! drawings, links and destinations.
+//! The pages in the form that a painter needs. A page has runs of glyphs with
+//! their font, drawings, links and destinations.
 
 use std::rc::Rc;
 
@@ -14,8 +14,9 @@ use crate::special::{Border, LinkForm, Mark, Paper, Target, read_mark};
 /// A page with all data that a painter needs. It does not need the
 /// [`Engine`] or a different page.
 ///
-/// The positions are the positions of [`Point`], and
-/// [`to_points`](DisplayPage::to_points) gives the map to the paper.
+/// Each position is a [`Point`], and [`to_points`](DisplayPage::to_points)
+/// gives the map to the paper. A [`Graphic::Transform`] changes the places of the
+/// items after it. The links and the destinations already have this change.
 #[derive(Debug)]
 pub struct DisplayPage {
     /// The width of the box of the page.
@@ -28,8 +29,7 @@ pub struct DisplayPage {
     pub magnification: i32,
     /// The values of `\count0` to `\count9`.
     pub counts: [i32; 10],
-    /// The parts of the page, in the order in which a program has to paint
-    /// them.
+    /// The parts of the page, in painting order.
     pub items: Vec<DisplayItem>,
     /// The links, in the order of their ends.
     pub links: Vec<Link>,
@@ -43,9 +43,9 @@ pub struct DisplayPage {
 pub enum DisplayItem {
     /// Glyphs with one font on one baseline.
     Text(TextRun),
-    /// A part that has no font of TeX.
+    /// A part that has no TeX font.
     Graphic(Graphic),
-    /// The text of a `\special` that the engine does not know.
+    /// A `\special` that the engine does not use.
     Special {
         /// The current point of TeX at the command.
         at: Point,
@@ -109,10 +109,10 @@ pub struct Destination {
 }
 
 impl DisplayPage {
-    /// Returns the numbers `a` to `f` of the map from the point (x, y), in
-    /// scaled points, to the point (a x + c y + e, b x + d y + f) of a PDF
-    /// page with this height of the paper. The unit there is 1/72 inch, and
-    /// the point (0, 0) is the lower left corner.
+    /// Returns the numbers `a` to `f` of the map to a PDF page with this height
+    /// of the paper. The map moves the point (x, y), in scaled points, to the
+    /// point (a x + c y + e, b x + d y + f). The unit on the PDF page is
+    /// 1/72 inch, and the point (0, 0) is the lower left corner.
     pub fn to_points(&self, paper_height: Scaled) -> [f64; 6] {
         const INCH: f64 = 72.0;
         const SCALED_POINT: f64 = INCH / (72.27 * 65_536.0);
@@ -123,7 +123,6 @@ impl DisplayPage {
 }
 
 impl Area {
-    /// The smallest area that has both points.
     fn between(one: Point, two: Point) -> Area {
         let (left, bottom) = (one.x.min(two.x), one.y.max(two.y));
         let distance = |end: Scaled, start: Scaled| Scaled(end.0.saturating_sub(start.0));
@@ -141,7 +140,6 @@ impl Area {
         }
     }
 
-    /// The smallest area that has both areas.
     fn with(&self, other: &Area) -> Area {
         let (one, two) = (self.upper_right(), other.upper_right());
         let lower_left = Area::between(self.at, other.at);
@@ -149,7 +147,6 @@ impl Area {
         Area::between(lower_left.at, upper_right)
     }
 
-    /// The smallest area that has the four corners on the page.
     fn mapped(&self, map: &Matrix) -> Area {
         let (start, end) = (self.at, self.upper_right());
         let at = |x, y| map.apply(Point { x, y });
@@ -162,8 +159,8 @@ impl Area {
     }
 }
 
-/// The corners from `H.S` and `H.R`. As in PostScript, they keep their values
-/// until the next special.
+/// The corners that `H.S`, `H.R`, `H.L` and `H.A` set. As in PostScript, they
+/// keep their values until a special changes them.
 #[derive(Debug, Clone, Copy)]
 struct Corners {
     start: Point,
@@ -171,12 +168,11 @@ struct Corners {
     destination: Point,
 }
 
-/// The pages of a run as [`DisplayPage`]s. [`Engine::display_pages`] makes it.
+/// The iterator that [`Engine::display_pages`] returns.
 pub struct DisplayPages<'e, 'h> {
     engine: &'e mut Engine<'h>,
     paper: Option<Paper>,
     corners: Option<Corners>,
-    /// The form of a link that has no end. It continues on the next page.
     open: Option<LinkForm>,
     ended: bool,
 }
@@ -231,13 +227,10 @@ impl Iterator for DisplayPages<'_, '_> {
     }
 }
 
-/// A page that is not complete.
 #[derive(Debug)]
 struct Builder {
     page: DisplayPage,
-    /// The last map applies to the next item. Each open scope has one more.
     maps: Vec<Matrix>,
-    /// A link that has no end yet.
     open: Option<Link>,
 }
 
@@ -256,12 +249,12 @@ impl Builder {
                     *current = map.after(inner);
                 }
             }
-            Graphic::Character { size, at, .. } => self.cover(Area {
+            Graphic::Character { size, at, .. } => self.extend_open_link(Area {
                 at: *at,
                 width: *size,
                 height: *size,
             }),
-            Graphic::Rule { at, width, height } => self.cover(Area {
+            Graphic::Rule { at, width, height } => self.extend_open_link(Area {
                 at: *at,
                 width: *width,
                 height: *height,
@@ -272,8 +265,7 @@ impl Builder {
         self.page.items.push(item);
     }
 
-    /// Adds the area of an item to the link that is open.
-    fn cover(&mut self, area: Area) {
+    fn extend_open_link(&mut self, area: Area) {
         let map = self.map();
         let Some(link) = &mut self.open else {
             return;
@@ -318,8 +310,7 @@ impl Link {
 
 impl DisplayPages<'_, '_> {
     fn display(&mut self, page: Page) -> Run<DisplayPage> {
-        // An item gives at most one value of each of these types.
-        const BYTES_PER_ITEM: usize = size_of::<DisplayItem>()
+        const MAX_BYTES_PER_ITEM: usize = size_of::<DisplayItem>()
             + size_of::<PlacedGlyph>()
             + size_of::<Matrix>()
             + size_of::<Link>()
@@ -332,7 +323,7 @@ impl DisplayPages<'_, '_> {
         });
         let text: usize = text.sum();
         self.engine.charge(items.len() + text)?;
-        let size = items.len().saturating_mul(BYTES_PER_ITEM) + text;
+        let size = items.len().saturating_mul(MAX_BYTES_PER_ITEM) + text;
         let mut builder = Builder {
             page: DisplayPage {
                 width: page.width,
@@ -381,7 +372,7 @@ impl DisplayPages<'_, '_> {
         for (code, x, info) in glyphs {
             let width = info.width - font.spacing;
             run.push(PlacedGlyph { code, x, width });
-            builder.cover(Area {
+            builder.extend_open_link(Area {
                 at: Point {
                     x,
                     y: baseline + info.depth,
@@ -397,7 +388,6 @@ impl DisplayPages<'_, '_> {
         }));
     }
 
-    /// Returns `false` for the end of a link that has no start.
     fn add_mark(&mut self, builder: &mut Builder, at: Point, mark: Mark) -> bool {
         let magnification = f64::from(builder.page.magnification);
         let points = |size: f64| rounded(size * 65_536.0 * 1000.0 / magnification);

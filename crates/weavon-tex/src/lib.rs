@@ -31,9 +31,9 @@
 //!   stops the run with [`Halt::PdfMode`], as in pdfTeX when `\pdfoutput` is
 //!   zero.
 //! - [`Engine::display_pages`] gives each page as a [`DisplayPage`] for a
-//!   painter. It has a [`TextRun`] for the glyphs with one font on one baseline.
-//!   It also has a [`Link`] and a [`Destination`] for the specials of hyperref
-//!   and of dvipdfmx.
+//!   painter. The page has a [`TextRun`] for the glyphs with one font on one
+//!   baseline. It also has a [`Link`] and a [`Destination`] for the specials of
+//!   hyperref and of dvipdfmx.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!

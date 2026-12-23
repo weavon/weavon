@@ -530,7 +530,7 @@ FAULTS = [
         "T70",
         "a special of any length can have a meaning",
         "special.rs",
-        "if text.len() > MAX_LENGTH {",
+        "if text.len() > MAX_SPECIAL_BYTES {",
         "if false {",
     ),
 ]
