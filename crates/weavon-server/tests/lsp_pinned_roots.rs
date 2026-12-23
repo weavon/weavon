@@ -342,3 +342,106 @@ fn a_rename_needs_a_folder_that_appeared_after_the_client_named_it() {
         assert!(renamed["error"].is_object(), "{with_root}: {renamed}");
     }
 }
+
+const CITATION: &str = "---\nbibliography: refs.bib\n---\n\n@key\n";
+const BOOK: &str = "@book{key, title={T}}\n";
+
+fn point(link: &Path, target: Option<&Path>) {
+    if link.is_symlink() {
+        std::fs::remove_file(link).unwrap();
+    }
+    if let Some(target) = target {
+        symlink(target, link).unwrap();
+    }
+}
+
+fn assert_moved(renamed: &Value) {
+    let message = "a folder of the workspace was moved or replaced";
+    let error = json!({"code": -32803, "message": message});
+    assert_eq!(renamed["error"], error, "{renamed}");
+}
+
+fn symbol_uris(client: &mut Client) -> Vec<Value> {
+    let found = client.request("workspace/symbol", json!({"query": "key"}));
+    let found = found.as_array().unwrap().iter();
+    found
+        .map(|symbol| symbol["location"]["uri"].clone())
+        .collect()
+}
+
+#[test]
+fn a_rename_needs_the_folder_that_the_link_of_a_root_named() {
+    for (below, root) in [("work", "link"), ("", "link/work")] {
+        for absolute in [false, true] {
+            let folder = Folder::new(&format!("lsp-root-link-{}-{absolute}", root.len()));
+            for name in ["real", "other"] {
+                folder.write(&format!("{name}/work/refs.bib"), BOOK);
+            }
+            let book = folder.0.join("real/work/refs.bib");
+            let text = match absolute {
+                true => CITATION.replace("refs.bib", book.to_str().unwrap()),
+                false => CITATION.to_owned(),
+            };
+            let [real, other] = ["real", "other"].map(|name| folder.0.join(name).join(below));
+            let link = folder.0.join("link");
+            point(&link, Some(&real));
+            let root = folder.0.join(root);
+            let page = uri(&root.join("page.md"));
+            let mut client = Client::start(Some(&root), json!({}));
+            client.open(&page, "markdown", &text);
+            let place = position(&text, "key");
+            let all = ["page.md", "refs.bib"];
+            assert_eq!(changed_files(&client.rename(&page, &place, "new")), all);
+            assert_eq!(symbol_uris(&mut client), [uri(&root.join("refs.bib"))]);
+
+            for target in [Some(other.as_path()), None] {
+                point(&link, target);
+                assert_moved(&client.rename(&page, &place, "new"));
+                assert_eq!(symbol_uris(&mut client), [] as [Value; 0], "{target:?}");
+            }
+            point(&link, Some(&real));
+            assert_eq!(changed_files(&client.rename(&page, &place, "new")), all);
+        }
+    }
+}
+
+#[test]
+fn a_rename_needs_the_folder_that_the_link_of_each_open_document_named() {
+    let folder = Folder::new("lsp-document-link");
+    for name in ["real/a.bib", "other/a.bib", "b/b.bib"] {
+        folder.write(name, BOOK);
+    }
+    let [real, other, link] = ["real", "other", "link"].map(|name| folder.0.join(name));
+    point(&link, Some(&real));
+    let mut client = Client::start(None, json!({}));
+    let text = CITATION.replace("refs", "b");
+    let page = uri(&folder.0.join("b/b.md"));
+    client.open(&page, "markdown", &text);
+    let linked = uri(&link.join("a.md"));
+    client.open(&linked, "markdown", &CITATION.replace("refs", "a"));
+    let mut rename = || client.rename(&page, &position(&text, "key"), "new");
+    let all = ["a.bib", "a.md", "b.bib", "b.md"];
+    assert_eq!(changed_files(&rename()), all);
+
+    for target in [Some(other.as_path()), None] {
+        point(&link, target);
+        assert_moved(&rename());
+    }
+    point(&link, Some(&real));
+    assert_eq!(changed_files(&rename()), all);
+}
+
+#[test]
+fn a_root_link_that_moves_keeps_the_files_of_a_different_root() {
+    let folder = Folder::new("lsp-two-roots");
+    let book = folder.write("real/refs.bib", BOOK);
+    folder.write("other/refs.bib", BOOK);
+    let [real, other, link] = ["real", "other", "link"].map(|name| folder.0.join(name));
+    point(&link, Some(&real));
+    let roots = [&link, &real].map(|root| json!({"uri": uri(root), "name": "w"}));
+    let mut client = Client::start_with(json!({"workspaceFolders": roots}));
+    assert_eq!(symbol_uris(&mut client), [uri(&link.join("refs.bib"))]);
+
+    point(&link, Some(&other));
+    assert_eq!(symbol_uris(&mut client), [book]);
+}
