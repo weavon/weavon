@@ -263,7 +263,8 @@ fn is_real(text: &str) -> bool {
 }
 
 /// Returns `true` for a date of XMP (ISO 16684-1, 8.2.1.2), such as
-/// `2026-05-01T10:30:00+02:00`.
+/// `2026-05-01T10:30:00+02:00`. The time and the zone can also be an hour with no
+/// minutes, because veraPDF accepts them.
 fn is_date(text: &str) -> bool {
     let digit = |c: char| if c.is_ascii_digit() { '0' } else { c };
     let shape: String = text.chars().map(digit).collect();
@@ -273,11 +274,11 @@ fn is_date(text: &str) -> bool {
     let (time, zone) = time.split_at(time.find(['Z', '+', '-']).unwrap_or(time.len()));
     let is_time = match time.split_once('.') {
         Some((time, fraction)) => time == "00:00:00" && is_digits(fraction),
-        None => is_one_of(time.as_bytes(), "00:00 00:00:00"),
+        None => is_one_of(time.as_bytes(), "00 00:00 00:00:00"),
     };
     day == "0000-00-00"
         && is_time
-        && (zone.is_empty() || is_one_of(zone.as_bytes(), "Z +00:00 -00:00"))
+        && (zone.is_empty() || is_one_of(zone.as_bytes(), "Z +00:00 -00:00 +0000 -0000 +00 -00"))
 }
 
 fn is_mime_type(text: &str) -> bool {
