@@ -130,7 +130,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn has_tex_length_ahead(&self, skip: usize, allow_options: bool) -> bool {
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         if allow_options {
             let mut look = tokens.clone();
             let mut gap = 0usize;

@@ -216,7 +216,9 @@ impl FastRun<'_> {
                 scan += 1;
             }
         }
-        let Some(end) = raw_fast::raw_options_end(tokens, scan, &mut suffix_extra) else {
+        let Some(end) =
+            raw_fast::raw_options_end(tokens, scan, (self.input, self.pool), &mut suffix_extra)
+        else {
             return ControlFlow::Break(());
         };
         scan = end;

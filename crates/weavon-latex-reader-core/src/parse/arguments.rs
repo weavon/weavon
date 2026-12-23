@@ -57,8 +57,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 .is_some_and(|tok| tok.tag() == KindTag::Close);
         }
         let mut tokens = self
-            .scan()
-            .skip(skip)
+            .ahead_from(skip)
             .skip_while(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline));
         if tokens.next().is_none_or(|tok| tok.tag() != KindTag::Open) {
             return false;
@@ -102,7 +101,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             usize::MAX
         };
         let mut nesting = 0usize;
-        for tok in self.scan().take(scanned) {
+        for tok in self.ahead().take(scanned) {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close if nesting == 1 => return false,
@@ -157,8 +156,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Pandoc keeps a starred `\label` as a label span in the text, also in
     /// a float.
     pub fn starred_label_at(&self, skip: usize) -> bool {
-        self.scan()
-            .skip(skip)
+        self.ahead_from(skip)
             .find(|tok| tok.tag() != KindTag::Space)
             .is_some_and(|tok| tok.kind() == Kind::Other('*'))
     }
@@ -638,7 +636,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Stop::Unexpected(Text::default());
         };
         let shown = if let Some(name) = self.tok_word(tok) {
-            let spelling = self.diagnostic_spelling(tok, self.scan().nth(1));
+            let spelling = self.diagnostic_spelling(tok, self.ahead().nth(1));
             format!(
                 "(CtrlSeq \"{name}\") {}",
                 weavon_ast::json::show_string(&spelling)
@@ -858,10 +856,7 @@ pub fn tokens_text_in(tokens: &[Tok], input: &str, pool: &TextPool) -> Text {
     out
 }
 
-pub fn skip_option_gap<'t>(
-    tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Tok>>,
-    line_ends: usize,
-) -> (usize, bool) {
+pub fn skip_option_gap(tokens: &mut Ahead, line_ends: usize) -> (usize, bool) {
     let mut seen = 0;
     let mut skip = 0;
     while let Some(tok) = tokens.next_if(|tok| match tok.kind() {

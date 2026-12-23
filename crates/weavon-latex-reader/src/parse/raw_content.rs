@@ -131,7 +131,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn expanded_verb(&mut self, out: &mut Inlines) -> R<bool> {
         self.split_text_runs();
-        let mut tokens = self.scan();
+        let mut tokens = self.ahead();
         let Some(Kind::Other(delimiter)) = tokens.next().map(|tok| tok.kind()) else {
             return Ok(false);
         };
@@ -246,6 +246,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let snapshot = self.snapshot();
         let origins = self.pending_origins.clone();
         let flags = self.flags.clone();
+        let flag_state = self.flag_state();
         let toggles = self.toggles.clone();
         loop {
             let first = consumed.len();
@@ -288,6 +289,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
         self.flags = flags;
+        self.forget_flags_since(flag_state);
         if self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);
@@ -331,7 +333,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// follows after spaces, or a command such as `\startdata`, or a block
     /// command.
     fn raw_blocks_end_ahead(&self) -> bool {
-        let mut ahead = self.scan().skip_while(|tok| tok.tag() == KindTag::Space);
+        let mut ahead = self.ahead().skip_while(|tok| tok.tag() == KindTag::Space);
         ahead.next().is_some_and(|tok| match tok.kind() {
             Kind::Par | Kind::Newline => true,
             Kind::Word => self.tok_word(tok).is_some_and(|name| {

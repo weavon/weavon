@@ -492,7 +492,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn key_group_ahead(&self) -> bool {
-        let mut tokens = self.scan().peekable();
+        let mut tokens = self.ahead();
         skip_option_gap(&mut tokens, usize::MAX);
         for _ in 0..3 {
             match tokens.next().map(|tok| tok.kind()) {

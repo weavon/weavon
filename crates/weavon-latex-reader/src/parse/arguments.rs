@@ -79,7 +79,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if self.in_preamble && grammar.required == ArgumentRule::Group {
             return Ok(());
         }
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         let blank = |tok: &&Tok| {
             matches!(tok.tag(), KindTag::Space)
                 || (!grammar.spaces_only
@@ -139,7 +139,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     return Err(self.error_at(open, "unexpected ["));
                 }
                 if grammar.options == ArgumentOptions::Graphics && self.expansion_call.is_none() {
-                    self.check_graphics_option(tokens.clone())?;
+                    let option = self.chosen(&tokens, usize::MAX, Conditionals::Evaluated);
+                    self.check_graphics_option(option.map(|(_, tok)| tok))?;
                 }
                 let Some(end) = self.option_end_of(&tokens) else {
                     return self.ends_inside(grammar.in_option);
@@ -242,7 +243,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if self.in_preamble {
             return Ok(());
         }
-        let mut tokens = self.scan().peekable();
+        let mut tokens = self.ahead();
         if allow_gap {
             let blank = |tok: &&Tok| {
                 matches!(tok.tag(), KindTag::Space)

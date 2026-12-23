@@ -16,7 +16,7 @@ pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
-pub use places::{Closes, Skips};
+pub use places::{Ahead, ByIndex, Closes, ClosesTables, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
@@ -53,8 +53,11 @@ pub const BASE_COPIES: usize = 50_000;
 pub const EXPANSION_SCANS_PER_TOKEN: usize = 16;
 /// Base budget for the scans of [`Parser::group_close_in_expansion`].
 pub const BASE_EXPANSION_SCANS: usize = 1 << 20;
-pub const MATH_SCANS_PER_TOKEN: usize = 4;
-pub const BASE_MATH_SCANS: usize = 1 << 16;
+pub const RESCANS_PER_TOKEN: usize = 4;
+pub const BASE_RESCANS: usize = 1 << 16;
+/// The number of new flags for which the parser finds the conditionals again.
+/// After the next such flag, each word that starts with `if` is a conditional.
+pub const MAX_FLAG_RESCANS: usize = 32;
 
 /// Why the parser stopped before the end of the input.
 #[derive(Debug, Clone, PartialEq)]
@@ -274,6 +277,16 @@ pub struct CondMark {
     pub verb_tail: Option<usize>,
 }
 
+#[derive(Default)]
+pub struct ConditionalMarks {
+    /// The `\else` and the `\fi`, by the index of the word that starts the
+    /// conditional.
+    pub branches: HashMap<usize, (Option<CondMark>, CondMark)>,
+    /// The index of the word that starts the conditional, by the index of its
+    /// `\else` and of its `\fi`.
+    pub starts: HashMap<usize, usize>,
+}
+
 /// The state of a figure or a table environment.
 #[derive(Debug, Default)]
 pub struct Float {
@@ -490,6 +503,9 @@ pub struct ColdHooks {
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
+    pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
+    pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
+    pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
@@ -601,10 +617,7 @@ pub struct Parser<'a, 'c> {
     pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
-    /// The [`Closes`] of the places of the input, from the end on.
-    pub input_closes: std::cell::RefCell<Vec<Closes>>,
-    /// The [`Closes`] of the places of `pending`.
-    pub pending_closes: std::cell::RefCell<Vec<Closes>>,
+    pub closes: ClosesTables,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
     pub failed_arguments: Option<(usize, usize, usize)>,
@@ -623,12 +636,14 @@ pub struct Parser<'a, 'c> {
     pub package_end: Option<SourcePos>,
     pub file_contents: HashMap<Text, Text>,
     pub flags: Scoped<bool>,
+    pub flag_rescans: usize,
+    pub flag_changes: usize,
     pub toggles: Scoped<bool>,
-    pub conditionals: std::cell::OnceCell<HashMap<usize, (Option<CondMark>, CondMark)>>,
+    pub conditionals: std::cell::OnceCell<ConditionalMarks>,
     pub skips: Skips,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
-    pub branches: std::collections::BTreeMap<usize, Branch>,
+    pub branches: ByIndex<Branch>,
     /// The start of the body of the innermost environment. See [`Body`].
     pub body: Option<Body>,
     pub quote_kinds: Vec<QuoteType>,
@@ -638,7 +653,9 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
-    pub math_scans: std::cell::Cell<usize>,
+    /// The number of tokens that the lookaheads for the end of math read, plus
+    /// the number of closes that a new value of a flag removed.
+    pub rescans: std::cell::Cell<usize>,
     /// True while the parse error of `$` math has no handler yet.
     pub math_failed: bool,
 }
@@ -741,8 +758,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             closed_begins: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
-            input_closes: std::cell::RefCell::default(),
-            pending_closes: std::cell::RefCell::default(),
+            closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),
             failed_arguments: None,
             failed_delimiters: HashMap::new(),
@@ -757,16 +773,18 @@ impl<'a, 'c> Parser<'a, 'c> {
             file_contents: HashMap::new(),
             scanned: std::cell::Cell::new(0),
             expansion_scans: std::cell::Cell::new(0),
-            math_scans: std::cell::Cell::new(0),
+            rescans: std::cell::Cell::new(0),
             math_failed: false,
             quote_kinds: Vec::new(),
             titlecase_exclusions: HashSet::new(),
             case_depth: 0,
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
+            flag_rescans: 0,
+            flag_changes: 0,
             toggles: Scoped::default(),
             skips: Skips::default(),
-            branches: std::collections::BTreeMap::new(),
+            branches: ByIndex::default(),
             body: None,
             conditionals: std::cell::OnceCell::new(),
         })
@@ -860,7 +878,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn unexpected_word(&self) -> Stop {
         self.peek_raw()
             .map_or(Stop::Unexpected(Text::default()), |tok| {
-                let spelling = self.diagnostic_spelling(tok, self.scan().nth(1));
+                let spelling = self.diagnostic_spelling(tok, self.ahead().nth(1));
                 self.error_at(tok, &weavon_ast::join_text!("unexpected ", spelling))
             })
     }
@@ -902,7 +920,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.input.at(s..s + letters.span.len()),
             ));
         }
-        name_in_cow(self.ahead().skip(1).take(64), self.input, &self.pool)
+        name_in_cow(self.ahead_from(1).take(64), self.input, &self.pool)
     }
 
     pub fn environment_name_ahead(&self) -> Option<Text> {

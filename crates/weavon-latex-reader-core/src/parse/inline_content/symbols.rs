@@ -267,10 +267,13 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// in it that has a brace of the group in one branch only.
     pub fn count_math_scan(&self) -> bool {
         self.scanned.set(self.scanned.get() + 1);
-        let scans = self.math_scans.get() + 1;
-        self.math_scans.set(scans);
+        self.rescans.set(self.rescans.get() + 1);
+        self.may_rescan()
+    }
+
+    pub fn may_rescan(&self) -> bool {
         let tokens = self.input_tokens + self.expanded;
-        plain_scans() || scans <= MATH_SCANS_PER_TOKEN * tokens + BASE_MATH_SCANS
+        plain_scans() || self.rescans.get() <= RESCANS_PER_TOKEN * tokens + BASE_RESCANS
     }
 
     /// `start` is the position of the first token after the opening `$` or

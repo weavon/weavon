@@ -3,7 +3,7 @@
 //! token at `index` is `tokens.len() - index`, and the tokens of `pending`
 //! have the places above `tokens.len()`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::num::NonZeroU32;
 
 use super::*;
@@ -17,10 +17,54 @@ pub struct Skip {
     pub bumps: usize,
 }
 
+/// Values by the index of an input token, in the order of the indexes.
+pub struct ByIndex<T>(Vec<(usize, T)>);
+
+impl<T> Default for ByIndex<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> ByIndex<T> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn count_before(&self, index: usize) -> usize {
+        self.0.partition_point(|&(at, _)| at < index)
+    }
+
+    pub fn insert(&mut self, index: usize, value: T) {
+        let at = self.count_before(index);
+        match self.0.get_mut(at) {
+            Some(entry) if entry.0 == index => entry.1 = value,
+            _ => self.0.insert(at, (index, value)),
+        }
+    }
+
+    pub fn get(&self, index: usize) -> Option<&T> {
+        self.last_to(index)
+            .filter(|(at, _)| *at == index)
+            .map(|(_, value)| value)
+    }
+
+    /// The last value at `index` or before.
+    pub fn last_to(&self, index: usize) -> Option<&(usize, T)> {
+        let last = self.count_before(index + 1).checked_sub(1)?;
+        self.0.get(last)
+    }
+
+    /// Removes the values from `index` on.
+    pub fn split_off(&mut self, index: usize) -> Vec<(usize, T)> {
+        self.0.split_off(self.count_before(index))
+    }
+}
+
 /// The jumps, by the index of the first token that each one passes over.
 #[derive(Default)]
 pub struct Skips {
-    jumps: BTreeMap<usize, Skip>,
+    jumps: ByIndex<Skip>,
     /// An index, and the index of the first jump from there on.
     last_lookup: Cell<Option<(usize, usize)>>,
 }
@@ -36,11 +80,6 @@ impl Skips {
         self.jumps.insert(from, skip);
     }
 
-    fn remove(&mut self, from: usize) {
-        self.last_lookup.set(None);
-        self.jumps.remove(&from);
-    }
-
     /// The index of the first jump from `index` on, or `usize::MAX`.
     #[inline]
     pub fn next_from(&self, index: usize) -> usize {
@@ -52,15 +91,15 @@ impl Skips {
 
     #[inline(never)]
     fn find_next(&self, index: usize) -> usize {
-        let next = self.jumps.range(index..).next();
-        let next = next.map_or(usize::MAX, |(&from, _)| from);
+        let next = self.jumps.0.get(self.jumps.count_before(index));
+        let next = next.map_or(usize::MAX, |&(from, _)| from);
         self.last_lookup.set(Some((index, next)));
         next
     }
 
     /// Gives each index its new value after a change of the tokens.
     pub fn move_indexes(&mut self, moved: impl Fn(usize) -> usize) {
-        for (from, skip) in std::mem::take(self).jumps {
+        for (from, skip) in std::mem::take(self).jumps.0 {
             let to = moved(skip.to);
             self.insert(moved(from), Skip { to, ..skip });
         }
@@ -71,8 +110,7 @@ impl Skips {
 /// no `}` closes is plain text.
 #[derive(Clone, Copy, Default)]
 pub struct Closes {
-    /// The number of tokens from the place to the end, without the tokens
-    /// of a skipped branch.
+    /// The number of tokens that [`Ahead`] gives from the place on.
     pub live: u32,
     pub bracket: Option<NonZeroU32>,
     pub brace: Option<NonZeroU32>,
@@ -98,7 +136,121 @@ impl Closes {
     }
 }
 
+/// How a lookahead reads a conditional that the parser did not read yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Conditionals {
+    /// Only the chosen branch counts. Pandoc reads options this way.
+    Evaluated,
+    /// Each token counts. Pandoc reads the options of a macro and of a
+    /// definition this way.
+    Source,
+}
+
+#[derive(Default)]
+struct ClosesTable {
+    input: RefCell<Vec<Closes>>,
+    pending: RefCell<Vec<Closes>>,
+    first_flag: Cell<Option<usize>>,
+}
+
+impl ClosesTable {
+    fn truncate(&mut self, kept: usize) -> usize {
+        self.pending.get_mut().clear();
+        let input = self.input.get_mut();
+        let removed = input.len().saturating_sub(kept);
+        input.truncate(kept);
+        self.first_flag
+            .set(self.first_flag.get().filter(|&first| first < kept));
+        removed
+    }
+}
+
+#[derive(Default)]
+pub struct ClosesTables {
+    evaluated: ClosesTable,
+    source: ClosesTable,
+}
+
+impl ClosesTables {
+    fn of(&self, conditionals: Conditionals) -> &ClosesTable {
+        match conditionals {
+            Conditionals::Evaluated => &self.evaluated,
+            Conditionals::Source => &self.source,
+        }
+    }
+
+    pub fn is_empty(&self, conditionals: Conditionals) -> bool {
+        self.of(conditionals).input.borrow().is_empty()
+    }
+
+    /// Keeps the input places below `kept`, and removes the places of
+    /// `pending`.
+    pub fn truncate(&mut self, kept: usize) {
+        self.evaluated.truncate(kept);
+        self.source.truncate(kept);
+    }
+
+    pub fn truncate_pending(&mut self, len: usize) {
+        self.evaluated.pending.get_mut().truncate(len);
+        self.source.pending.get_mut().truncate(len);
+    }
+
+    /// Records that the evaluated closes of `place` depend on a flag.
+    pub fn note_flag(&self, place: usize) {
+        let first = &self.evaluated.first_flag;
+        first.set(Some(first.get().map_or(place, |first| first.min(place))));
+    }
+}
+
+/// The tokens from a place on, without macro expansion. Each one counts as
+/// the work of a lookahead.
+#[derive(Clone)]
+pub struct Ahead<'p, 'a, 'c> {
+    parser: &'p Parser<'a, 'c>,
+    /// The place of the next token.
+    pub place: usize,
+}
+
+impl<'p> Ahead<'p, '_, '_> {
+    pub fn peek(&self) -> Option<&'p Tok> {
+        self.parser.tok_at(self.place)
+    }
+
+    pub fn next_if(&mut self, test: impl FnOnce(&&'p Tok) -> bool) -> Option<&'p Tok> {
+        if self.peek().is_some_and(|tok| test(&tok)) {
+            return self.next();
+        }
+        None
+    }
+}
+
+impl<'p> Iterator for Ahead<'p, '_, '_> {
+    type Item = &'p Tok;
+
+    fn next(&mut self) -> Option<&'p Tok> {
+        let tok = self.peek()?;
+        self.parser.scanned.set(self.parser.scanned.get() + 1);
+        self.place = self.parser.place_after(self.place);
+        Some(tok)
+    }
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
+    /// The tokens from the next one on.
+    pub fn ahead(&self) -> Ahead<'_, 'a, 'c> {
+        Ahead {
+            parser: self,
+            place: self.next_place(),
+        }
+    }
+
+    /// The tokens after the next `skip` tokens.
+    pub fn ahead_from(&self, skip: usize) -> Ahead<'_, 'a, 'c> {
+        let mut ahead = self.ahead();
+        ahead.by_ref().take(skip).for_each(drop);
+        ahead
+    }
+
     pub fn skip_input(&mut self, from: usize, to: usize) {
         let bumps = self.bumps;
         self.skips.insert(from, Skip { to, bumps });
@@ -108,33 +260,73 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Removes the conditionals that the parser read after [`Parser::bumps`]
     /// had the value `bumps`. The jump of an earlier conditional stays.
     pub fn forget_conditionals_since(&mut self, bumps: usize) {
-        let later: Vec<usize> = self
-            .skips
-            .jumps
-            .range(self.position..)
-            .filter_map(|(&from, skip)| (skip.bumps > bumps).then_some(from))
-            .collect();
-        if !later.is_empty() {
-            self.failed_delimiters.clear();
+        self.skips.last_lookup.set(None);
+        for (from, skip) in self.skips.jumps.split_off(self.position) {
+            if skip.bumps > bumps {
+                self.failed_delimiters.clear();
+                self.forget_closes_before(from);
+            } else {
+                self.skips.jumps.0.push((from, skip));
+            }
         }
-        for from in later {
-            self.skips.remove(from);
-            self.forget_closes_before(from);
-        }
-        self.branches.split_off(&(self.position + 1));
+        self.branches.split_off(self.position + 1);
     }
 
     fn forget_closes_before(&mut self, index: usize) {
         let kept = self.tokens.len().saturating_sub(index);
-        self.input_closes.get_mut().truncate(kept);
-        self.pending_closes.get_mut().clear();
+        self.closes.truncate(kept);
+    }
+
+    /// The number of changes of the flags so far, and the number of flags.
+    pub fn flag_state(&self) -> (usize, usize) {
+        (self.flag_changes, self.flags.len())
+    }
+
+    pub fn define_flag(&mut self, name: Text, value: bool, global: bool) {
+        let before = self.flag_state();
+        self.flags.define(name, value, self.group_level, global);
+        self.flag_changes += 1;
+        self.forget_flags_since(before);
+    }
+
+    /// Forgets what the lookaheads found before the flags changed. `before`
+    /// is the value of [`Parser::flag_state`] at that time.
+    pub fn forget_flags_since(&mut self, before: (usize, usize)) {
+        let (changes, flags) = self.flag_state();
+        if flags != before.1 {
+            self.forget_conditional_words();
+        }
+        if changes != before.0 {
+            self.forget_flag_closes();
+        }
+    }
+
+    /// Forgets the conditionals that the parser found, for a new set of flag
+    /// names. It keeps them after more than [`MAX_FLAG_RESCANS`] rescans.
+    fn forget_conditional_words(&mut self) {
+        let found = self.conditionals.get().is_some() || !self.fi_profile.is_empty();
+        if found && self.flag_rescans <= MAX_FLAG_RESCANS {
+            self.flag_rescans += 1;
+            self.conditionals = OnceCell::new();
+            self.fi_profile.clear();
+            self.closes.evaluated.truncate(0);
+        }
+    }
+
+    /// Removes the closes that depend on a flag of `\newif`, after a flag got
+    /// a new value.
+    fn forget_flag_closes(&mut self) {
+        if let Some(first) = self.closes.evaluated.first_flag.get() {
+            let removed = self.closes.evaluated.truncate(first);
+            self.rescans.set(self.rescans.get() + removed);
+        }
     }
 
     /// The position after the jumps that start at `position`.
     #[inline]
     pub fn live_position(&self, mut position: usize) -> usize {
         while self.skips.next_from(position) == position
-            && let Some(skip) = self.skips.jumps.get(&position)
+            && let Some(skip) = self.skips.jumps.get(position)
         {
             position = skip.to;
         }
@@ -168,23 +360,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The place of `tok`, which must be a reference into `tokens` or
-    /// `pending`, because its address gives the place.
-    pub fn place_of(&self, tok: &Tok) -> Option<usize> {
-        let index_in = |tokens: &[Tok]| {
-            let bytes = std::ptr::from_ref(tok)
-                .addr()
-                .checked_sub(tokens.as_ptr().addr())?;
-            Some(bytes / size_of::<Tok>()).filter(|&index| index < tokens.len())
-        };
-        let inputs = self.tokens.len();
-        index_in(&self.pending)
-            .map(|index| inputs + index + 1)
-            .or_else(|| index_in(&self.tokens).map(|index| inputs - index))
-    }
-
     pub fn group_close(&self, open: usize) -> Option<usize> {
-        let closes = self.closes_at(self.place_after(open));
+        let closes = self.closes_at(self.place_after(open), Conditionals::Evaluated);
         closes.brace.map(|place| place.get() as usize)
     }
 
@@ -208,17 +385,27 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// The closes from `place` on, from a table that grows from the end of
     /// the input as far as the lookups need it.
-    pub fn closes_at(&self, place: usize) -> Closes {
+    pub fn closes_at(&self, place: usize, conditionals: Conditionals) -> Closes {
+        let table = self.closes.of(conditionals);
         let inputs = self.tokens.len();
         let first_input = self.input_place(self.raw_position());
-        let mut input = self.input_closes.borrow_mut();
+        let mut input = table.input.borrow_mut();
         let wanted = if place > inputs { first_input } else { place };
         for at in input.len()..=wanted {
             self.scanned.set(self.scanned.get() + 1);
             let index = inputs - at;
-            let closes = match (self.skips.jumps.get(&index), self.tokens.get(index)) {
+            let closes = match (self.skips.jumps.get(index), self.tokens.get(index)) {
                 (Some(skip), _) => input.copy_at(inputs - skip.to),
-                (None, Some(tok)) => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+                (None, Some(tok)) => match (conditionals == Conditionals::Evaluated)
+                    .then(|| self.after_conditional_word(index, tok))
+                    .flatten()
+                {
+                    Some(next) => Closes {
+                        live: input.copy_at(at - 1).live + 1,
+                        ..input.copy_at(inputs - next)
+                    },
+                    None => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+                },
                 (None, None) => Closes::default(),
             };
             input.push(closes);
@@ -226,7 +413,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if place <= inputs {
             return input.copy_at(place);
         }
-        let mut pending = self.pending_closes.borrow_mut();
+        let mut pending = table.pending.borrow_mut();
         for index in pending.len()..place - inputs {
             self.scanned.set(self.scanned.get() + 1);
             let at = inputs + index + 1;
@@ -240,5 +427,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending.push(closes);
         }
         pending.copy_at(place - inputs - 1)
+    }
+
+    /// The index of the token that Pandoc reads after `tok`, a word of a
+    /// conditional at `index` of the input. `None` for each other token and for
+    /// a conditional that Pandoc does not evaluate. `None` also when a `\verb`
+    /// token divides or ends the conditional, or when [`Parser::may_rescan`]
+    /// stops the evaluation.
+    pub fn after_conditional_word(&self, index: usize, tok: &Tok) -> Option<usize> {
+        self.conditional_word(tok)?;
+        (self.cold.after_conditional_word)(self, index)
     }
 }

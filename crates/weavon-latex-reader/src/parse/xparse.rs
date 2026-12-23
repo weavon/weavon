@@ -361,7 +361,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Definition::CopyCommand | Definition::CopyEnvironment => 2,
         };
         let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Open | Kind::Word | Kind::Symbol(_));
-        self.scan().find(|tok| !blank(tok)).is_some_and(is_name)
+        self.ahead().find(|tok| !blank(tok)).is_some_and(is_name)
             && self.count_arguments(0, arguments).0
     }
 
@@ -630,7 +630,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn marker_gap(&self, marker: &TokenPattern, adjacent: bool) -> Option<usize> {
         let max = if adjacent { 1 } else { MAX_OPTION_TOKENS };
-        self.scan()
+        self.ahead()
             .take(max)
             .enumerate()
             .find(|(_, tok)| {
@@ -859,8 +859,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn expand_document_utility(&mut self, name: &str, depth: u32) -> R<bool> {
         if matches!(name, "UseName" | "ExpandArgs")
             && !self
-                .scan()
-                .skip(1)
+                .ahead_from(1)
                 .find(|tok| !blank(tok))
                 .is_some_and(|tok| tok.tag() == KindTag::Open)
         {

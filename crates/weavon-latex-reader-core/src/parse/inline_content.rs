@@ -475,7 +475,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         let budget = EXPANSION_SCANS_PER_TOKEN * self.input_tokens + BASE_EXPANSION_SCANS;
         let mut bodies: Vec<std::slice::Iter<'_, Tok>> = Vec::new();
-        let mut input = self.scan();
+        let mut input = self.ahead();
         let mut nesting = 0usize;
         let mut declaration = false;
         loop {
@@ -526,7 +526,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// reads on past the group word that closes the group.
     fn group_holds_declaration(&self) -> bool {
         let mut nesting = 0usize;
-        for tok in self.scan().skip(1) {
+        for tok in self.ahead_from(1) {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close if nesting == 0 => return false,

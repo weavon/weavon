@@ -72,7 +72,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     origin,
                     &weavon_ast::join_text!(
                         "unexpected ",
-                        self.diagnostic_spelling(tok, self.scan().nth(1))
+                        self.diagnostic_spelling(tok, self.ahead().nth(1))
                     ),
                 )),
                 Some(_) => Err(self.unexpected_word()),
@@ -358,11 +358,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn parameter_specification(&mut self) -> (usize, Option<Vec<Tok>>) {
         self.skip_spaces();
         let count = self
-            .bracket_tokens()
+            .source_bracket_tokens()
             .and_then(|tokens| parameter_count(self.tokens_text(&tokens).trim()))
             .unwrap_or(0);
         self.skip_spaces();
-        let default = self.bracket_tokens();
+        let default = self.source_bracket_tokens();
         (count, default)
     }
 

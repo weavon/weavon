@@ -538,7 +538,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn div_body(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         if name == "minipage" {
             let comments = self
-                .scan()
+                .ahead()
                 .take_while(|tok| {
                     matches!(
                         tok.tag(),
@@ -606,7 +606,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_spaces();
         if name == "enumerate"
             && self
-                .scan()
+                .ahead()
                 .find(|tok| {
                     !matches!(
                         tok.tag(),
@@ -682,7 +682,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.scope(|parser| parser.bracket_inlines())?
             };
             if name == "description" && term.is_none() && in_item {
-                let mut gap = self.scan().peekable();
+                let mut gap = self.ahead();
                 skip_option_gap(&mut gap, usize::MAX);
                 if gap.peek().is_some_and(|tok| tok.tag() == KindTag::Par) {
                     return Err(Stop::Unexpected("Expected description term".into_text()));
@@ -963,12 +963,12 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
                 return match ends.get(&base) {
                     Some(&end) => (next_block as usize) < end,
-                    None if self.native_features => self.tokens_hold_block(self.scan()),
+                    None if self.native_features => self.tokens_hold_block(self.ahead()),
                     None => next_block != u32::MAX,
                 };
             }
         }
-        self.tokens_hold_block(self.scan())
+        self.tokens_hold_block(self.ahead())
     }
 
     /// For each input token, the index of the first token at or after it
@@ -1027,7 +1027,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     }
 
     pub(super) fn color_holds_block(&self) -> bool {
-        let mut tokens = self.scan().skip(1).peekable();
+        let mut tokens = self.ahead_from(1);
         skip_option_gap(&mut tokens, usize::MAX);
         while tokens
             .next_if(|tok| tok.kind() == Kind::Other('['))

@@ -9,8 +9,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn flag_command(&mut self, name: &str) -> bool {
         if name == "newif" {
             let flag = self
-                .ahead()
-                .skip(1)
+                .ahead_from(1)
                 .find(|tok| tok.tag() != KindTag::Space)
                 .and_then(|tok| self.tok_word(tok))
                 .and_then(|word| word.strip_prefix("if"))
@@ -22,8 +21,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             self.bump();
             self.skip_word_spaces();
-            let level = self.group_level;
-            self.flags.define(flag, false, level, false);
+            self.define_flag(flag, false, false);
             return true;
         }
         if self.flags.is_empty() {
@@ -32,8 +30,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         match self.flag_setting(name) {
             Some((flag, value)) if self.flags.contains_key(flag) => {
                 let global = std::mem::take(&mut self.global);
-                let level = self.group_level;
-                self.flags.define(text_from(flag), value, level, global);
+                self.define_flag(text_from(flag), value, global);
                 self.bump();
                 self.skip_word_spaces();
                 true
@@ -153,10 +150,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// conditional word in the rest of the expansion, or no `\fi`.
     fn conditional_into_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let rest = self.pending.len().saturating_sub(1);
-        let (input, pool) = (self.input, &self.pool);
         if self.pending.at(..rest).iter().any(|tok| {
-            tok.word(input, pool)
-                .is_some_and(|word| word == "fi" || word == "else" || word.starts_with("if"))
+            self.tok_word(tok)
+                .is_some_and(|word| word == "fi" || word == "else" || self.starts_conditional(word))
         }) {
             return Ok(false);
         }
@@ -224,9 +220,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// a conditional which starts before `from`. A conditional of the input
     /// in between is passed over with its own `\fi`.
     fn input_branches_after(&self, from: usize) -> Option<(Option<usize>, usize)> {
-        let conditionals = self
-            .conditionals
-            .get_or_init(|| match_conditionals(&self.tokens, self.input, &self.pool));
+        let parser = self.as_ref();
+        let conditionals = parser.conditional_marks();
         let mut else_at = None;
         let mut at = from;
         let mut scanned = 0usize;
@@ -242,14 +237,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             ) {
                 break None;
             }
-            if let Some((_, fi)) = conditionals.get(&at) {
+            if let Some((_, fi)) = conditionals.branches.get(&at) {
                 at = fi.index + 1;
                 continue;
             }
             match tok.word(self.input, &self.pool) {
                 Some("fi") => break Some((else_at, at)),
                 Some("else") if else_at.is_none() => else_at = Some(at),
-                Some(word) if word.starts_with("if") => break None,
+                Some(word) if self.starts_conditional(word) => break None,
                 _ => {}
             }
             at += 1;
@@ -266,15 +261,31 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
+    pub(super) fn read_conditional(&mut self) -> bool {
+        let Some(name) = self
+            .peek_raw()
+            .and_then(|tok| self.tok_word(tok))
+            .map(Text::from)
+        else {
+            return false;
+        };
+        let depth = self.next_depth();
+        self.as_ref()
+            .evaluated_condition(&name)
+            .is_some_and(|value| {
+                self.unrecorded(|parser| Cold(parser).conditional(&name, value, depth))
+                    .unwrap_or(false)
+            })
+    }
+
     /// A conditional of the input itself: the branches stay in place, and a
     /// jump in `skips` passes over the branch that is not chosen. So nested
     /// conditionals copy no tokens.
     fn conditional_in_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let at = self.raw_position();
-        let conditionals = self
-            .conditionals
-            .get_or_init(|| match_conditionals(&self.tokens, self.input, &self.pool));
-        let Some(&(else_mark, fi_mark)) = conditionals.get(&at) else {
+        let parser = self.as_ref();
+        let conditionals = parser.conditional_marks();
+        let Some(&(else_mark, fi_mark)) = conditionals.branches.get(&at) else {
             return Ok(false);
         };
         let mut after_fi = fi_mark.index + 1;
@@ -376,13 +387,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// The offsets of the `\else` and the `\fi` of the conditional at the
-    /// next token, counted from it, inside the expanded tokens. Each word
-    /// that starts with `if` nests.
+    /// next token, counted from it, inside the expanded tokens.
     fn branches_ahead(&self) -> Option<(Option<usize>, usize)> {
         let mut nesting = 0usize;
         let mut else_at = None;
         let expanded = self.pending.len();
-        for (offset, tok) in self.scan().enumerate().take(expanded).skip(1) {
+        for (offset, tok) in self.ahead().enumerate().take(expanded).skip(1) {
             let Some(word) = self.tok_word(tok) else {
                 continue;
             };
@@ -390,7 +400,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 "fi" if nesting == 0 => return Some((else_at, offset)),
                 "fi" => nesting -= 1,
                 "else" if nesting == 0 && else_at.is_none() => else_at = Some(offset),
-                _ if word.starts_with("if") => nesting += 1,
+                _ if self.starts_conditional(word) => nesting += 1,
                 _ => {}
             }
         }
@@ -401,12 +411,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// It updates the profile of the tokens pushed since the last call, so
     /// that repeated conditionals without `\fi` take linear time.
     fn fi_in_pending(&mut self) -> bool {
-        let p = &mut *self.0;
-        let input = p.input;
-        let pool = &p.pool;
-        let weight = |tok: &Tok| match tok.word(input, pool) {
+        let mut profile = std::mem::take(&mut self.fi_profile);
+        let p = &*self.0;
+        let weight = |tok: &Tok| match p.tok_word(tok) {
             Some("fi") => 1,
-            Some(word) if word.starts_with("if") => -1,
+            Some(word) if p.starts_conditional(word) => -1,
             _ => 0,
         };
         if plain_scans() {
@@ -417,10 +426,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 count > 0
             });
         }
-        for index in p.fi_profile.len()..p.pending.len() {
+        for index in profile.len()..p.pending.len() {
             let entry = match index
                 .checked_sub(1)
-                .and_then(|below| Some((p.fi_profile.get(below)?, p.pending.get(below)?)))
+                .and_then(|below| Some((profile.get(below)?, p.pending.get(below)?)))
             {
                 Some((&(count, minimum), tok)) => {
                     let count = count + weight(tok);
@@ -428,8 +437,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
                 None => (0, 0),
             };
-            p.fi_profile.push(entry);
+            profile.push(entry);
         }
+        self.fi_profile = profile;
         let Some(top) = self.pending.len().checked_sub(1) else {
             return false;
         };
@@ -444,16 +454,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-/// The `\else` and the `\fi` of each word that starts with `if`, in one
-/// pass with a stack.
-pub(super) fn match_conditionals(
-    tokens: &[Tok],
-    input: &str,
-    pool: &TextPool,
-) -> HashMap<usize, (Option<CondMark>, CondMark)> {
+fn match_conditionals(parser: &Parser) -> ConditionalMarks {
+    let (tokens, input, pool) = (&parser.tokens, parser.input, &parser.pool);
     let mut open: Vec<(usize, Option<CondMark>)> = Vec::new();
     let mut matches = HashMap::new();
     let mut in_verb_comment = false;
+    let mut names_a_flag = false;
     for (index, tok) in tokens.iter().enumerate() {
         if in_verb_comment {
             if matches!(tok.tag(), KindTag::Newline | KindTag::Par) {
@@ -512,7 +518,9 @@ pub(super) fn match_conditionals(
                                     });
                                 }
                             }
-                            _ if word.starts_with("if") => open.push((usize::MAX, None)),
+                            _ if parser.starts_conditional(word) => {
+                                open.push((usize::MAX, None));
+                            }
                             _ => {}
                         }
                     }
@@ -522,9 +530,14 @@ pub(super) fn match_conditionals(
             continue;
         }
         let Some(word) = tok.word(input, pool) else {
+            names_a_flag &= tok.tag() == KindTag::Space;
             continue;
         };
+        if std::mem::take(&mut names_a_flag) {
+            continue;
+        }
         match word {
+            "newif" => names_a_flag = index < parser.position,
             "fi" => {
                 if let Some((start, else_at)) = open.pop()
                     && start != usize::MAX
@@ -549,14 +562,60 @@ pub(super) fn match_conditionals(
                     });
                 }
             }
-            _ if word.starts_with("if") => open.push((index, None)),
+            _ if parser.starts_conditional(word) => open.push((index, None)),
             _ => {}
         }
     }
-    matches
+    let starts = matches
+        .iter()
+        .flat_map(|(&start, &(else_mark, fi_mark))| {
+            [else_mark, Some(fi_mark)]
+                .into_iter()
+                .flatten()
+                .map(move |mark: CondMark| (mark.index, start))
+        })
+        .collect();
+    ConditionalMarks {
+        branches: matches,
+        starts,
+    }
 }
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    fn conditional_marks(&self) -> &ConditionalMarks {
+        self.0.conditionals.get_or_init(|| {
+            self.scanned.set(self.scanned.get() + self.tokens.len());
+            match_conditionals(self)
+        })
+    }
+
+    pub(super) fn evaluated_condition(&self, name: &str) -> Option<bool> {
+        self.condition_value(name, self.extensions.contains(Extension::LatexMacros))
+    }
+
+    pub(super) fn after_conditional_word(&self, index: usize) -> Option<usize> {
+        let marks = self.conditional_marks();
+        let start = marks.starts.get(&index).copied().unwrap_or(index);
+        let &(else_mark, fi_mark) = marks.branches.get(&start)?;
+        if fi_mark.verb_tail.is_some() || else_mark.is_some_and(|mark| mark.verb_tail.is_some()) {
+            return None;
+        }
+        let name = self.tok_word(self.tokens.get(start)?)?;
+        if !matches!(name, "iftrue" | "iffalse") {
+            if !self.may_rescan() {
+                return None;
+            }
+            self.closes.note_flag(self.tokens.len() - index);
+        }
+        let value = self.evaluated_condition(name)?;
+        let last = match (start == index, value) {
+            (true, true) => index,
+            (true, false) => else_mark.unwrap_or(fi_mark).index,
+            (false, _) => fi_mark.index,
+        };
+        Some(last + 1)
+    }
+
     /// The value of a TeX conditional: `\iftrue`, `\iffalse`, and with
     /// `latex_macros` a conditional of `\newif`. Other `\if` words are not
     /// conditionals for Pandoc.

@@ -53,7 +53,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .is_some_and(|tok| tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\'))
         {
             let blank = |tok: &Tok| tok.tag() == KindTag::Par || is_option_space(tok.tag());
-            let next = self.scan().find(|tok| !blank(tok));
+            let next = self.ahead().find(|tok| !blank(tok));
             if !next.is_some_and(|tok| self.is_accent_argument(tok)) {
                 return Ok(false);
             }

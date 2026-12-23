@@ -6,6 +6,7 @@
 - The LaTeX reader pairs the braces of `$` math only, and reads a `$$` without its end in the same group as empty math, as Pandoc does.
 - Read LaTeX options in less time, and read an option of each length in `\cites`, as Pandoc does.
 - The LaTeX reader looks for the end of an option, a group and a formula only in the branch that a conditional chooses, as Pandoc does.
+- The LaTeX reader ends a conditional at its `\fi` when a command such as `\ifthenelse` or `\ifpdf` comes before the `\fi`, as Pandoc does.
 - The LaTeX reader reads a `(...)` note of `\cites` as inlines without a length limit, and gives the source text of a citation without repeated letters, as Pandoc does.
 - The LaTeX reader keeps an open `[` after `\begin{otherlanguage}` as text, and does not expand a macro with an optional argument before an open `[`, as Pandoc does.
 - The LaTeX reader reports a `}` without its `{` in `$` math, as Pandoc does. In a figure it leaves out the figure and reads the text after it. It also reads a `$$` without its end before a macro as empty math.

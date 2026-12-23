@@ -25,10 +25,10 @@ impl<V> Default for Store<V> {
 
 impl<V> Store<V> {
     #[inline]
-    fn is_empty(&self) -> bool {
+    fn len(&self) -> usize {
         match self {
-            Self::Small(entries) => entries.is_empty(),
-            Self::Map(map) => map.is_empty(),
+            Self::Small(entries) => entries.len(),
+            Self::Map(map) => map.len(),
         }
     }
 
@@ -170,6 +170,11 @@ impl<V> Scoped<V> {
     }
 
     #[inline]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    #[inline]
     pub fn contains_key(&self, name: &str) -> bool {
         self.has_entries && self.values.contains_key(name)
     }
@@ -202,11 +207,11 @@ impl<V> Scoped<V> {
 
     /// Ends each group deeper than `level`: each local definition there
     /// gives back the value before it. A value that a global definition
-    /// set stays.
+    /// set stays. It gives true when a local definition ended.
     #[inline]
-    pub fn end_groups(&mut self, level: u32) {
+    pub fn end_groups(&mut self, level: u32) -> bool {
         if self.saved.is_empty() {
-            return;
+            return false;
         }
         let mut popped = false;
         while self.saved.last().is_some_and(|saved| saved.level > level) {
@@ -227,11 +232,12 @@ impl<V> Scoped<V> {
             }
         }
         if popped {
-            self.has_entries = !self.values.is_empty();
+            self.has_entries = self.values.len() > 0;
             if !self.has_entries {
                 self.first_bytes = 0;
             }
         }
+        popped
     }
 }
 

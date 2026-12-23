@@ -415,7 +415,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             "presentation",
             "article",
         ];
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         let mut spaces = 0;
         if after_word {
             while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {

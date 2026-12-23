@@ -110,7 +110,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// True when a `$` after the next one comes before `\begin{document}`.
     fn math_closes_before_document(&self) -> bool {
-        let mut tokens = self.scan().skip(1);
+        let mut tokens = self.ahead_from(1);
         while let Some(tok) = tokens.next() {
             match tok.kind() {
                 Kind::Dollar => return true,
@@ -230,14 +230,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let stops_document = self.peek_raw().is_some_and(|tok| match tok.kind() {
                 Kind::Word => !document_definition && word.is_some_and(is_definition),
                 Kind::Dollar => self
-                    .scan()
+                    .ahead()
                     .nth(1)
                     .is_none_or(|next| next.tag() != KindTag::Dollar),
                 _ => false,
             });
             // Pandoc skips an xparse definition that fails. When its name is
             // not in braces, the item that fails starts at the name.
-            let start = match self.scan().skip(1).find(|tok| tok.tag() != KindTag::Space) {
+            let start = match self.ahead_from(1).find(|tok| tok.tag() != KindTag::Space) {
                 Some(name)
                     if document_definition
                         && matches!(name.kind(), Kind::Word | Kind::Symbol(_)) =>

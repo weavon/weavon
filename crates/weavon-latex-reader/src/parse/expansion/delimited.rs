@@ -53,7 +53,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn match_delimited(&self, delimiters: &[Delimiter]) -> Result<DelimitedMatch, DelimiterMiss> {
-        let mut tokens = self.scan().skip(1).peekable();
+        let mut tokens = self.ahead_from(1);
         let mut used = 0usize;
         while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
             used += 1;
@@ -70,7 +70,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut carry: Option<Tok> = None;
         let mut arguments = Vec::new();
-        let mut from = Some(self.next_place());
+        let mut from = self.next_place();
         for delimiter in rest {
             let mut argument = Vec::new();
             if delimiter.tokens.is_empty() {
@@ -91,11 +91,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         let mut nesting = 0usize;
                         loop {
                             used += 1;
+                            let place = tokens.place;
                             let inner = tokens.next().ok_or(DelimiterMiss::Mismatch)?;
                             match inner.literal_kind() {
                                 Kind::Open => nesting += 1,
                                 Kind::Close if nesting == 0 => {
-                                    from = self.place_of(inner);
+                                    from = place;
                                     break;
                                 }
                                 Kind::Close => nesting -= 1,
@@ -140,10 +141,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let mut matched = 0;
                 loop {
                     used += 1;
-                    let failed = |end: usize| {
-                        let from = from.filter(|_| !in_group);
-                        DelimiterMiss::End(from.map(|from| end + 1..=from))
-                    };
+                    let place = tokens.place;
+                    let failed =
+                        |end: usize| DelimiterMiss::End((!in_group).then(|| end + 1..=from));
                     let Some(tok) = tokens.next() else {
                         return Err(failed(0));
                     };
@@ -154,8 +154,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         in_group = true;
                         matched = 0;
                     } else if !found && nesting == 0 && self.ends_note(tok) {
-                        let end = self.place_of(tok).ok_or(DelimiterMiss::Mismatch)?;
-                        return Err(failed(end));
+                        return Err(failed(place));
                     }
                     match tok.literal_kind() {
                         Kind::Open => nesting += 1,
@@ -166,7 +165,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     argument.push(*tok);
                     if matched == delimiter.tokens.len() {
                         if in_group {
-                            from = self.place_of(tok);
+                            from = place;
                         }
                         if paragraph && self.restricted_inlines {
                             return Err(DelimiterMiss::Paragraph);
@@ -241,8 +240,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> (bool, usize, usize) {
         let examined = std::cell::Cell::new(1usize);
         let mut tokens = self
-            .scan()
-            .skip(skip)
+            .ahead_from(skip)
             .inspect(|_| examined.set(examined.get() + 1));
         let mut found = 0usize;
         while found < count {

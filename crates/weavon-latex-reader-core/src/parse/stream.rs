@@ -185,7 +185,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline]
     pub fn truncate_pending_tables(&mut self, len: usize) {
         self.fi_profile.truncate(len);
-        self.pending_closes.get_mut().truncate(len);
+        self.closes.truncate_pending(len);
     }
 
     #[inline]
@@ -306,14 +306,14 @@ impl<'a, 'c> Parser<'a, 'c> {
             None => index,
         };
         self.skips.move_indexes(moved);
-        for (start, mut branch) in std::mem::take(&mut self.branches) {
+        for (start, mut branch) in self.branches.split_off(0) {
             branch.parent = branch.parent.map(moved);
             branch.end = moved(branch.end);
             self.branches.insert(moved(start), branch);
         }
         self.group_ends = std::cell::OnceCell::new();
         self.group_depths = std::cell::OnceCell::new();
-        self.input_closes.get_mut().clear();
+        self.closes.truncate(0);
         self.truncate_pending_tables(0);
         self.next_block_tokens = std::cell::OnceCell::new();
         self.closed_begins = std::cell::OnceCell::new();
@@ -370,21 +370,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(Tok::new(kind, span))
     }
 
-    /// The tokens from the next one on, without macro expansion.
-    pub fn ahead(&self) -> impl Iterator<Item = &Tok> + Clone + '_ {
-        let run = |from: usize| {
-            let from = self.live_position(from);
-            from..self.skips.next_from(from).min(self.tokens.len())
-        };
-        let runs = std::iter::successors(Some(run(self.position)), move |last| {
-            (last.end < self.tokens.len()).then(|| run(last.end))
-        });
-        self.pending
-            .iter()
-            .rev()
-            .chain(runs.flat_map(|run| self.tokens.get(run).unwrap_or_default()))
-    }
-
     /// Marks the body of the innermost environment as committed when a
     /// rule that reads it starts the next element after a consumed token.
     #[inline]
@@ -424,14 +409,16 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// The innermost chosen branch that holds the input token at `at`.
     pub fn branch_at(&self, at: usize) -> Option<(usize, Branch)> {
-        let mut found = self.branches.range(..=at).next_back();
-        while let Some((&start, &branch)) = found {
+        let mut found = self.branches.last_to(at);
+        while let Some(&(start, branch)) = found {
             if at < branch.end {
                 return Some((start, branch));
             }
-            found = branch
-                .parent
-                .and_then(|parent| self.branches.get_key_value(&parent));
+            found = branch.parent.and_then(|parent| {
+                self.branches
+                    .last_to(parent)
+                    .filter(|found| found.0 == parent)
+            });
         }
         None
     }
@@ -443,12 +430,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             return self.position;
         }
         self.live_position(self.position)
-    }
-
-    /// The tokens from the next one on, counted as the work of a lookahead rule.
-    pub fn scan(&self) -> impl Iterator<Item = &Tok> + Clone + '_ {
-        self.ahead()
-            .inspect(|_| self.scanned.set(self.scanned.get() + 1))
     }
 
     /// Runs a nested rule in a TeX group.
@@ -465,7 +446,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.group_level = level;
         self.macros.end_groups(level);
         self.environments.end_groups(level);
-        self.flags.end_groups(level);
+        let flags = self.flag_state();
+        if self.flags.end_groups(level) {
+            self.flag_changes += 1;
+            self.forget_flags_since(flags);
+        }
         self.toggles.end_groups(level);
         result
     }
@@ -524,8 +509,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_begins = std::mem::take(&mut parser.closed_begins);
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
-            let saved_input_closes = std::mem::take(&mut parser.input_closes);
-            let saved_pending_closes = std::mem::take(&mut parser.pending_closes);
+            let saved_closes = std::mem::take(&mut parser.closes);
+            let saved_flags = parser.flag_state();
             let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
             let saved_failed = parser.failed_arguments.take();
             let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
@@ -538,8 +523,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.closed_begins = saved_begins;
             parser.group_ends = saved_groups;
             parser.group_depths = saved_depths;
-            parser.input_closes = saved_input_closes;
-            parser.pending_closes = saved_pending_closes;
+            parser.closes = saved_closes;
             parser.next_block_tokens = saved_block_tokens;
             parser.failed_arguments = saved_failed;
             parser.failed_delimiters = saved_delimiters;
@@ -552,6 +536,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.expansion_call = saved_expansion_call;
             parser.fi_profile = saved_profile;
             parser.finished = saved_finished;
+            parser.forget_flags_since(saved_flags);
             result
         })
     }

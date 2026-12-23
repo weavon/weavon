@@ -21,7 +21,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// True when the `\begin` at the cursor starts an environment that an
     /// inline group cannot hold.
     fn block_environment_ahead(&self) -> bool {
-        name_in_cow(self.ahead().skip(1).take(64), self.input, &self.pool)
+        name_in_cow(self.ahead_from(1).take(64), self.input, &self.pool)
             .is_none_or(|environment| !(self.cold.is_inline_environment)(&environment))
     }
 
@@ -324,7 +324,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             .is_some_and(|tok| tok.tag() == KindTag::Open)
         {
             let mut depth = self.depth;
-            for tok in self.scan() {
+            for tok in self.ahead() {
                 match tok.kind() {
                     Kind::Open => {
                         depth += 1;
