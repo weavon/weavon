@@ -154,10 +154,9 @@ fn glue_does_not_change_its_direction_at_the_largest_excess() {
             -1_073_741_826 + 1_000_000_000,
         ),
         (
-            format!(
-                r"\shipout\vbox{{\halign to -1073741823sp{{#\tabskip=0pt minus 1000000000sp&#&#\tabskip=0pt minus 147483648sp&#\tabskip=0pt\cr &&&\cr
-                  \omit\hskip0pt minus 1000sp{RULE}\span\omit\span\omit\span\omit\cr}}}}"
-            ),
+            r"\shipout\vbox{\halign to -1073741823sp{#\tabskip=0pt minus 1000000000sp&#&#&#\tabskip=0pt\cr &&&\cr
+                  \omit\hskip0pt minus 1000sp\vrule height 1sp width 1000000000sp\span\omit\span\omit\span\omit\cr}}"
+                .to_owned(),
             -1000,
         ),
     ] {
@@ -246,6 +245,8 @@ fn a_page_with_a_size_that_is_not_in_the_range_is_a_problem() {
           \shipout\hbox{\kern-1073741823sp\kern-1sp}",
         r"\voffset=1073741823sp \advance\voffset by 1073741823sp
           \setbox1\hbox{}\ht1=1073741823sp \dp1=1073741823sp \shipout\box1",
+        r"\voffset=1073741823sp \setbox1\hbox{}\dp1=1sp \shipout\box1",
+        r"\hoffset=-1073741823sp \shipout\hbox{\kern1073741823sp\kern1sp}",
         r"\voffset=-1073741823sp \setbox1\hbox{\vrule width 1sp}
           \ht1=1073741823sp \dp1=1073741823sp \shipout\box1",
         r"\voffset=1073741823sp \setbox1\hbox{}

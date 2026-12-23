@@ -386,10 +386,10 @@ FAULTS = [
     ),
     (
         "T50",
-        "the sum of the height, the depth and the offset has 32 bits",
+        "a page can have a lower edge that is too large",
         "ship.rs",
-        "down + height + depth, right,",
-        "i64::from((down + height + depth) as i32), right,",
+        "            down + height + depth,\n",
+        "",
     ),
     (
         "T51",
@@ -445,8 +445,8 @@ FAULTS = [
         "T58",
         "an offset hides the baseline of a page",
         "ship.rs",
-        "[down, down + height, down",
-        "[down, down",
+        "            down + height,\n",
+        "",
     ),
     (
         "T59",

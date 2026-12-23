@@ -475,6 +475,8 @@ fn a_box_of_a_format_with_a_size_that_is_not_in_the_range_is_not_a_page() {
         [-FAR, -FAR, FAR],
         [-FAR, FAR, -FAR],
         [i32::MIN, 0, i32::MIN],
+        [FAR + 1, -FAR, -FAR],
+        [-FAR, FAR + 1, 0],
     ] {
         let huge = Ok((vec![], vec![Problem::HugePage]));
         assert_eq!(shipped(sizes), huge, "{sizes:?}");
