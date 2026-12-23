@@ -5,10 +5,10 @@ mod office_deck;
 
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
-    Attach, Band, Bands, Border, Breaks, CellPos, CellRange, CellValue, ColIx, ColorRef,
-    ColumnWidth, DocSettings, Family, Fill, GridIndex as _, Length, Orientation, PageOrder,
-    PageSetup, RowHeight, RowIx, SceneBuilder, Section, SectionKind, SheetCell, SheetGrid,
-    SheetScaling, SheetSection, SheetStyle, Span,
+    Attach, Band, Bands, Border, BorderStyle, Breaks, CellPos, CellRange, CellValue, ColIx,
+    ColorRef, ColumnWidth, DocSettings, Family, Fill, GridIndex as _, Length, Orientation,
+    PageOrder, PageSetup, Paragraph, RowHeight, RowIx, Run, RunKind, SceneBuilder, Section,
+    SectionKind, SheetCell, SheetGrid, SheetScaling, SheetSection, SheetStyle, Span,
 };
 
 fn svg_pdf(svg: &str) -> (Vec<u8>, Context) {
@@ -611,6 +611,92 @@ fn xlsx_to_pdf_joins_the_fills_of_each_column_before_the_deadline() {
         .map(|page| page.matches(" re").count())
         .collect();
     assert_eq!(fills, [1_000; 4]);
+}
+
+fn checked(scene: &mut SceneBuilder, rows: u32, columns: u32, areas: usize) -> SheetSection {
+    let mut sheet = with_tiny_cells(on_one_page([(0, 0)].into_iter()));
+    sheet.columns = striped_columns(scene, columns);
+    let color = weavon_scene::Color::rgb(0, 0, 255);
+    let mut style = SheetStyle::new(scene.current_defaults().run);
+    style.fill = Some(Fill::solid(ColorRef::Rgb { color }));
+    let style = scene.sheet_style(style).unwrap();
+    let bands = (0..rows).step_by(2).map(|row| {
+        let row = RowIx::new(row).unwrap();
+        let mut band = Band::new(Span::new(row, row), RowHeight::default());
+        band.style = Some(style);
+        band
+    });
+    sheet.rows = Bands::from_source(bands.collect());
+    sheet.print_areas = vec![CellRange::new(place(0, 0), place(rows - 1, columns - 1)); areas];
+    sheet
+}
+
+#[test]
+fn xlsx_to_pdf_limits_the_fills_of_all_pages_together() {
+    let pdf = limited_pdf(60, 1, |scene| checked(scene, 10, 20, 3));
+    let pages = content_streams(&pdf.unwrap());
+    let fills = pages.iter().map(|page| page.matches(" re").count());
+    assert_eq!(fills.collect::<Vec<_>>(), [5 + 5 * 20; 3]);
+
+    for (sheets, rows, columns, areas) in
+        [(1, 100, 1_000, 10), (10, 100, 1_000, 1), (1, 40, 60, 1_000)]
+    {
+        let pdf = limited_pdf(60, sheets, |scene| checked(scene, rows, columns, areas));
+        assert_too_many_cells(pdf);
+    }
+}
+
+fn assert_too_many_cells(pdf: Result<Vec<u8>, String>) {
+    let error = pdf.map(|pdf| page_count(&pdf)).unwrap_err();
+    assert!(error.contains("too many cells on its pages"), "{error}");
+}
+
+#[test]
+fn xlsx_to_pdf_limits_the_dots_of_all_borders_together() {
+    let dotted = |pages: usize| {
+        limited_pdf(60, 1, |scene| {
+            let mut sheet = on_one_page([(0, 0)].into_iter());
+            let mut style = SheetStyle::new(scene.current_defaults().run);
+            let mut border = Border::default();
+            border.style = BorderStyle::Dotted;
+            border.width = Length::hundredth_points(20);
+            style.borders.start = Some(border);
+            let style = scene.sheet_style(style).unwrap();
+            let all = Span::new(ColIx::default(), ColIx::new(99).unwrap());
+            let mut band = Band::new(
+                all,
+                ColumnWidth::Abs {
+                    length: Length::points(4),
+                },
+            );
+            band.style = Some(style);
+            sheet.columns = Bands::from_source(vec![band]);
+            sheet.print_areas = vec![CellRange::new(place(0, 0), place(39, 99)); pages];
+            sheet
+        })
+    };
+    assert_eq!(dotted(2).map(|pdf| page_count(&pdf)), Ok(2));
+    assert_too_many_cells(dotted(20));
+}
+
+#[test]
+fn xlsx_to_pdf_limits_the_header_text_of_all_pages_together() {
+    let header = |pages: usize| {
+        limited_pdf(60, 1, |scene| {
+            let mut sheet = on_one_page([(0, 0)].into_iter());
+            let format = scene.current_defaults();
+            let mut para = Paragraph::new(format.para, format.run);
+            let text = || RunKind::Text { text: "x".into() };
+            para.runs = (0..2_000).map(|_| Run::new(text(), format.run)).collect();
+            let story = scene.header().unwrap();
+            scene.para(story, para).unwrap();
+            sheet.page.headers.center.default = Some(story);
+            sheet.print_areas = vec![CellRange::new(place(0, 0), place(0, 0)); pages];
+            sheet
+        })
+    };
+    assert_eq!(header(2).map(|pdf| page_count(&pdf)), Ok(2));
+    assert_too_many_cells(header(100));
 }
 
 fn bordered(scene: &mut SceneBuilder, width: u16) -> weavon_scene::SheetStyleId {
