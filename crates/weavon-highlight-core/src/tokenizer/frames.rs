@@ -160,4 +160,5 @@ impl<'s, 'l> FrameStack<'s, 'l> {
 pub(super) struct Dynamic {
     pub(super) re: regex::Regex,
     pub(super) groups: HashMap<usize, regex::Regex>,
+    pub(super) program: regex::ProgramCell,
 }

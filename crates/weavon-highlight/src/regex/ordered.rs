@@ -383,6 +383,8 @@ impl Node {
 
 #[derive(Debug)]
 pub(super) struct Program {
+    /// No other program of the process has this number.
+    pub(super) number: u64,
     root: Node,
     lookback: usize,
     reads: Vec<usize>,
@@ -400,6 +402,7 @@ impl Program {
         let (root, _) = build_or_doubt(re, 0, &mut plan)?;
         let mut reads = Vec::new();
         Some(Program {
+            number,
             lookback: root.lookback(&mut reads),
             root,
             reads,

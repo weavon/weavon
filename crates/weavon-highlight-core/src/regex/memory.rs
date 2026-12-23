@@ -47,6 +47,9 @@ pub struct LineMemory {
     pub deadline: Option<Instant>,
     pub probe: HashSet<(usize, usize)>,
     pub slow: HashSet<usize>,
+    /// The numbers of the programs of the ordered matcher that stopped on this
+    /// line.
+    pub stopped: HashSet<u64>,
     pub long_tries: usize,
     /// The steps of the set search on this line.
     pub set_steps: usize,
@@ -135,6 +138,9 @@ impl LineMemory {
         }
         if !self.slow.is_empty() {
             self.slow.clear();
+        }
+        if !self.stopped.is_empty() {
+            self.stopped.clear();
         }
         // A clear of a large table costs its capacity, also for one entry.
         if self.entries.capacity() > MAX_KEPT_CAPACITY {

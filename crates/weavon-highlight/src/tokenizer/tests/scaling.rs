@@ -282,18 +282,17 @@ fn regex_budget_keeps_scans_linear() {
     assert!(linear, "{small:?} {large:?}");
 }
 
-/// The tokens and the regular expression steps of `y` and `count` letters `x`,
-/// where `rule` reads the letters and `%1` is `y`.
-fn after_y(rule: &str, count: usize) -> (Result<Lines, String>, usize) {
+/// The tokens and the regular expression steps of `text`. `rules` start after a
+/// `y` or a `z`, which is `%1`.
+fn run_after_letter(rules: &str, text: &str) -> (Result<Lines, String>, usize) {
     let contexts = format!(
-        r##"{NORMAL}<RegExpr String="(y)" attribute="Keyword" context="In"/></context>
-        <context name="In" attribute="Normal Text">{rule}</context>"##
+        r##"{NORMAL}<RegExpr String="(y|z)" attribute="Keyword" context="In"/></context>
+        <context name="In" attribute="Normal Text">{rules}</context>"##
     );
-    let text = format!("y{}", "x".repeat(count));
     let reg = registry("", &contexts).expect("the syntax");
     let syntax = reg.get("Tiny").expect("the syntax");
-    let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, &text, 64).expect("");
-    (tk.run(&text), tk.regex_steps)
+    let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, text, 64).expect("");
+    (tk.run(text), tk.regex_steps)
 }
 
 #[test]
@@ -301,11 +300,13 @@ fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
     for (fixed, dynamic) in [
         ("(?&gt;(?:x|xx)+)y|x", "(?&gt;(?:x|xx)+)%1|x"),
         ("(?:x|xx)+y|x", "(?:x|xx)+%1|x"),
+        ("(x+?){1,3}|y", "(x+?){1,3}|%1"),
     ] {
         let fixed = format!(r#"<RegExpr String="{fixed}" attribute="Alert"/>"#);
         let dynamic = format!(r#"<RegExpr String="{dynamic}" dynamic="true" attribute="Alert"/>"#);
-        let (fixed_tokens, limit) = after_y(&fixed, 4_000);
-        let (tokens, steps) = after_y(&dynamic, 4_000);
+        let text = format!("y{}", "x".repeat(4_000));
+        let (fixed_tokens, limit) = run_after_letter(&fixed, &text);
+        let (tokens, steps) = run_after_letter(&dynamic, &text);
         assert_eq!(tokens, fixed_tokens);
         assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
     }
@@ -316,11 +317,27 @@ fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
 fn a_dynamic_pattern_reads_all_of_a_long_line_in_linear_time() {
     let rule = r#"<RegExpr String="(?:x|xx)+%1|x" dynamic="true" attribute="Alert"/>"#;
     for count in [1_000, 4_096, 8_192] {
-        let (tokens, steps) = after_y(rule, count);
         let letters = "x".repeat(count);
+        let (tokens, steps) = run_after_letter(rule, &format!("y{letters}"));
         assert_eq!(tokens, Ok(vec![line(&[(Kw, "y"), (Alert, &letters)])]));
         assert!(steps <= 100 * count, "{steps} steps for {count} letters");
     }
+}
+
+/// The pattern with `y` learns that no letter gives a match. The pattern with
+/// `z` then matches the same letters.
+#[test]
+fn dynamic_patterns_of_one_line_do_not_share_what_they_learn() {
+    let rules = r##"<RegExpr String="(?:x|xx)+%1" dynamic="true" attribute="Alert"/>
+          <DetectChar char="x" attribute="String" context="#pop!Next"/>
+        </context>
+        <context name="Next" attribute="Normal Text">
+          <RegExpr String="x+(z)" lookAhead="true" context="#pop!In"/>"##;
+    let letters = "x".repeat(100);
+    let (tokens, _) = run_after_letter(rules, &format!("yx{letters}z"));
+    let rest = format!("{letters}z");
+    let expected = line(&[(Kw, "y"), (Str, "x"), (Alert, &rest)]);
+    assert_eq!(tokens, Ok(vec![expected]));
 }
 
 #[test]
