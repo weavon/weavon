@@ -112,20 +112,40 @@ pub(crate) fn redact_in_place(
     let doc = CosDoc::open(source, limits(false)).map_err(damaged)?;
     let targets = text_targets(terms, ignore_case);
     let mut out = Vec::new();
-    let stats = redact_pdf(&doc, &targets, &RedactOptions::default(), &mut out).map_err(failed)?;
+    let mut options = RedactOptions::default();
+    options.image_metadata = true;
+    let stats = redact_pdf(&doc, &targets, &options, &mut out).map_err(failed)?;
     if stats.unchecked != 0 {
         return Err(failed(
             "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
         ));
     }
-    let messages = claims::settle(&mut out)?;
+    let mut messages = claims::settle(&mut out)?;
     let source = [SliceSource(out)];
     let new = CosDoc::open(&source[0], limits(false)).map_err(failed)?;
     let rest = remaining_text(&new, &targets).map_err(failed)?;
-    if rest.holds_target || !rest.unchecked.is_empty() {
+    if rest.holds_target {
         return Err(failed(
             "A match remains in the PDF after the redaction. Nothing was written.",
         ));
+    }
+    if let Some(r) = rest.unchecked.first() {
+        return Err(failed(format_args!(
+            "The redaction could not read object {} of the new PDF, so a match can remain in the file. Nothing was written.",
+            object_name(r)
+        )));
+    }
+    if !rest.binary_files.is_empty() {
+        let files: Vec<String> = rest.binary_files.iter().map(object_name).collect();
+        let note = weavon::ast::join_text!(
+            "The PDF has attached files that are not text, in the objects ",
+            files.join(", "),
+            ". The redaction does not read the content of such a file, so check each file."
+        );
+        messages = Some(match messages {
+            Some(messages) => weavon::ast::join_text!(messages, "\n", note),
+            None => note,
+        });
     }
     let [SliceSource(out)] = source;
     Ok((out, messages))
@@ -210,8 +230,11 @@ pub(super) fn findings(
     Ok(Some(lines_by_number(&report, targets)))
 }
 
+fn object_name(r: &ObjRef) -> String {
+    weavon::ast::join_text!(r.num, " ", r.generation)
+}
+
 fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String {
-    let object = |r: &ObjRef| weavon::ast::join_text!(r.num, " ", r.generation);
     let number = |index: usize| {
         let kind = std::mem::discriminant(&targets[index]);
         targets[..=index]
@@ -235,10 +258,16 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
                     weavon::ast::join_text!("Term ", n, " remains at byte offset ", offset, ".")
                 }
                 LeakPlace::Object(r) => {
-                    format!("Term {n} remains in a string of object {}.", object(&r))
+                    format!(
+                        "Term {n} remains in a string of object {}.",
+                        object_name(&r)
+                    )
                 }
                 LeakPlace::Stream(r) => {
-                    format!("Term {n} remains in the data of stream {}.", object(&r))
+                    format!(
+                        "Term {n} remains in the data of stream {}.",
+                        object_name(&r)
+                    )
                 }
                 _ => weavon::ast::join_text!("Term ", n, " remains in the file."),
             }
@@ -248,7 +277,7 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
         report
             .unchecked
             .iter()
-            .map(|r| weavon::ast::join_text!("Object ", object(r), " could not be checked.")),
+            .map(|r| weavon::ast::join_text!("Object ", object_name(r), " could not be checked.")),
     );
     if lines.is_empty() {
         lines.push("The check did not finish.".into());

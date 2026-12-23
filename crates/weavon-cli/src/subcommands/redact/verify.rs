@@ -162,6 +162,10 @@ fn verify_pdf(
     for (loc, xmp) in &surface.extra_xmp {
         scan_xmp_metadata(loc, xmp, false, verifier, leaks);
     }
+    push_check(checks, "pdf", ".hidden_text");
+    for text in &surface.hidden_texts {
+        verifier.scan_text("pdf:hidden", text, leaks);
+    }
     push_check(checks, "pdf", ".embedded_images");
     for (loc, img_bytes) in &surface.embedded_jpegs {
         image_leaks(loc, img_bytes, leaks);
