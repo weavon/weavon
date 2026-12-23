@@ -1,4 +1,4 @@
-//! Built-in structural compliance validation for PDF/A-2u (ISO 19005-2) and
+//! Built-in structural compliance validation for PDF/A-2 (ISO 19005-2) and
 //! PDF/UA-1 (ISO 14289-1), plus PDF redaction audit extraction.
 //!
 //! All parsing reuses the bounded [`crate::reader`] parser and stream decoder
@@ -24,21 +24,23 @@ mod color;
 mod figures;
 mod fonts;
 mod graphics;
+mod private_use;
 mod structure;
 mod xmp;
 
 pub use audit::{PdfAuditSurface, extract_pdf_audit_surface, pdf_page_count};
 use catalog::{
-    check_annotations, check_catalog_lang, check_mark_info, check_no_forbidden_actions,
-    check_page_tabs, check_tagged_annotations, check_viewer_preferences,
+    check_annotations, check_archive_lang, check_archive_mark_info, check_catalog_lang,
+    check_mark_info, check_no_forbidden_actions, check_page_tabs, check_tagged_annotations,
+    check_viewer_preferences,
 };
 use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
 use graphics::check_graphics;
 use structure::{
-    RoleMap, check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
-    page_content_bytes, skip_inline_image_data,
+    RoleMap, check_archive_content, check_archive_structure, check_balanced_marked_content,
+    check_heading_hierarchy, check_struct_tree_root, page_content_bytes, skip_inline_image_data,
 };
 use xmp::{
     check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, decode_xmp_text, extract_stream_xmp,
@@ -110,7 +112,7 @@ impl ComplianceStandard {
 pub struct ComplianceCheck {
     /// Stable check identifier (for example `pdfa.output_intents` or `pdfua.lang`).
     pub id: String,
-    /// Standard the check belongs to (`pdfa-2u` or `pdfua-1`).
+    /// Standard the check belongs to (`pdfa-2b`, `pdfa-2u`, `pdfa-2a` or `pdfua-1`).
     pub standard: &'static str,
     /// `true` when the PDF satisfies this requirement.
     pub passed: bool,
@@ -223,7 +225,7 @@ fn push_check_str(
 /// Never panics on malformed, truncated, or encrypted input; parse failures
 /// are recorded as failed checks in the returned [`ComplianceReport`].
 pub fn check_pdf_compliance(bytes: &[u8], standard: ComplianceStandard) -> ComplianceReport {
-    run_checks(bytes, standard, &Context::pure())
+    report(bytes, standard, &Context::pure())
 }
 
 pub(crate) fn check_pdf_compliance_in(
@@ -231,37 +233,82 @@ pub(crate) fn check_pdf_compliance_in(
     standard: ComplianceStandard,
     context: &Context,
 ) -> Result<ComplianceReport> {
-    let report = run_checks(bytes, standard, context);
+    let report = report(bytes, standard, context);
     context.check_deadline().map(|()| report)
+}
+
+/// Validates PDF bytes against PDF/A-2a (ISO 19005-2, level A). The checks are
+/// the checks of PDF/A-2u and the checks that only level A has. The `standard`
+/// of each check is `pdfa-2a`. The file passes when each check passes.
+///
+/// PDF/UA-1 has stricter structure rules than level A. Level A permits a file
+/// with no `/Lang` or an empty `/Lang`, an empty structure tree,
+/// `/Suspects true`, a role for an unused structure type, and content with no
+/// tag. So the `pdfua.` checks of [`ComplianceStandard::All`] do not settle a
+/// claim of level A.
+///
+/// Never panics on malformed, truncated, or encrypted input. A parse failure is
+/// a failed check.
+pub fn check_pdfa_2a(bytes: &[u8]) -> Vec<ComplianceCheck> {
+    run_checks(bytes, Some(ArchiveLevel::A), false, &Context::pure())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveLevel {
+    B,
+    U,
+    A,
+}
+
+impl ArchiveLevel {
+    fn label(self) -> &'static str {
+        match self {
+            Self::B => "pdfa-2b",
+            Self::U => "pdfa-2u",
+            Self::A => "pdfa-2a",
+        }
+    }
+
+    /// The values of `pdfaid:conformance` that claim this level or a level
+    /// that contains it.
+    fn conformances(self) -> &'static [&'static str] {
+        match self {
+            Self::B => &["B", "U", "A"],
+            Self::U => &["U", "A"],
+            Self::A => &["A"],
+        }
+    }
+}
+
+fn report(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
+    let (level, run_ua1) = match standard {
+        ComplianceStandard::PdfA2b => (Some(ArchiveLevel::B), false),
+        ComplianceStandard::PdfA2u => (Some(ArchiveLevel::U), false),
+        ComplianceStandard::PdfUa1 => (None, true),
+        ComplianceStandard::All => (Some(ArchiveLevel::U), true),
+    };
+    let checks = run_checks(bytes, level, run_ua1, context);
+    ComplianceReport {
+        standard,
+        passed: checks.iter().all(|check| check.passed),
+        checks,
+    }
 }
 
 type PageCheck = fn(&mut Document<'_>, &[Page]) -> (bool, String);
 
-fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
-    let run_pdfa = matches!(
-        standard,
-        ComplianceStandard::PdfA2b | ComplianceStandard::PdfA2u | ComplianceStandard::All
-    );
-    let pdfa_level = if standard == ComplianceStandard::PdfA2b {
-        'B'
-    } else {
-        'U'
-    };
-    let pdfa_label = if standard == ComplianceStandard::PdfA2b {
-        "pdfa-2b"
-    } else {
-        "pdfa-2u"
-    };
-    let run_ua1 = matches!(
-        standard,
-        ComplianceStandard::PdfUa1 | ComplianceStandard::All
-    );
-    let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
+fn run_checks(
+    bytes: &[u8],
+    level: Option<ArchiveLevel>,
+    run_ua1: bool,
+    context: &Context,
+) -> Vec<ComplianceCheck> {
+    let std_label = level.map_or("pdfua-1", ArchiveLevel::label);
     let mut checks = Vec::new();
 
-    if run_pdfa {
+    if let Some(level) = level {
         let (ok, msg) = check_header_and_binary_comment(bytes);
-        push_check(&mut checks, "pdfa.header", pdfa_label, ok, msg);
+        push_check(&mut checks, "pdfa.header", level.label(), ok, msg);
     }
 
     let mut doc = match Document::open_raw(bytes, context) {
@@ -274,11 +321,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
                 false,
                 weavon_ast::join_text!("PDF structure could not be parsed: ", err),
             );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+            return checks;
         }
     };
 
@@ -286,7 +329,8 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     doc.start_part();
 
     let encrypted = doc.is_encrypted();
-    if run_pdfa {
+    if let Some(level) = level {
+        let pdfa_label = level.label();
         push_check_str(
             &mut checks,
             "pdfa.no_encryption",
@@ -303,7 +347,8 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     }
 
     if encrypted {
-        return encrypted_report(standard, checks, run_pdfa, run_ua1, pdfa_level, pdfa_label);
+        push_encrypted_checks(&mut checks, level, run_ua1);
+        return checks;
     }
 
     let catalog = match doc.catalog() {
@@ -316,11 +361,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
                 false,
                 weavon_ast::join_text!("Document catalog is invalid: ", err),
             );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+            return checks;
         }
     };
 
@@ -334,21 +375,18 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
                 false,
                 weavon_ast::join_text!("Page tree is invalid: ", err),
             );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+            return checks;
         }
     };
 
     doc.part_tokens = doc.tokens_left;
     doc.start_part();
     let xmp = extract_xmp(&mut doc, &catalog);
-    let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
+    let font_check = (level.is_some() || run_ua1).then(|| check_fonts(&mut doc, &pages));
 
-    if run_pdfa {
-        let (xmp_ok, xmp_msg) = check_pdfa_xmp(&xmp, pdfa_level);
+    if let Some(level) = level {
+        let pdfa_label = level.label();
+        let (xmp_ok, xmp_msg) = check_pdfa_xmp(&xmp, level);
         push_check(
             &mut checks,
             "pdfa.xmp_metadata",
@@ -375,7 +413,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
                 embed_ok,
                 embed_msg.clone(),
             );
-            if pdfa_level == 'U' {
+            if level != ArchiveLevel::B {
                 push_check(
                     &mut checks,
                     "pdfa.fonts_to_unicode",
@@ -405,6 +443,13 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             let (ok, message) = check(&mut doc, &pages);
             push_check(&mut checks, id, pdfa_label, ok, message);
         }
+        if level == ArchiveLevel::A {
+            for (id, check) in LEVEL_A_CHECKS {
+                doc.start_part();
+                let (ok, message) = check(&mut doc, &catalog, &pages);
+                push_check(&mut checks, id, pdfa_label, ok, message);
+            }
+        }
     }
 
     if run_ua1
@@ -430,24 +475,18 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         );
     }
 
-    let passed = checks.iter().all(|c| c.passed);
-    ComplianceReport {
-        standard,
-        passed,
-        checks,
-    }
+    checks
 }
 
-fn encrypted_report(
-    standard: ComplianceStandard,
-    mut checks: Vec<ComplianceCheck>,
-    run_pdfa: bool,
+fn push_encrypted_checks(
+    checks: &mut Vec<ComplianceCheck>,
+    level: Option<ArchiveLevel>,
     run_ua1: bool,
-    pdfa_level: char,
-    pdfa_label: &'static str,
-) -> ComplianceReport {
-    if run_pdfa {
-        for id in [
+) {
+    if let Some(level) = level {
+        let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
+        let level_a = level_a.filter(|_| level == ArchiveLevel::A);
+        let ids = [
             "pdfa.xmp_metadata",
             "pdfa.output_intents",
             "pdfa.fonts_embedded",
@@ -455,14 +494,15 @@ fn encrypted_report(
             "pdfa.no_forbidden_actions",
             "pdfa.annotations",
             "pdfa.graphics",
-        ] {
-            if id == "pdfa.fonts_to_unicode" && pdfa_level == 'B' {
+        ];
+        for id in ids.into_iter().chain(level_a) {
+            if id == "pdfa.fonts_to_unicode" && level == ArchiveLevel::B {
                 continue;
             }
             push_check_str(
-                &mut checks,
+                checks,
                 id,
-                pdfa_label,
+                level.label(),
                 false,
                 "Skipped because the PDF is encrypted.",
             );
@@ -470,21 +510,31 @@ fn encrypted_report(
     }
     if run_ua1 {
         push_check_str(
-            &mut checks,
+            checks,
             "pdfua.no_encryption",
             "pdfua-1",
             false,
             "PDF is encrypted and cannot be validated for PDF/UA-1.",
         );
     }
-    ComplianceReport {
-        standard,
-        passed: false,
-        checks,
-    }
 }
 
 type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> (bool, String);
+
+const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
+    ("pdfa.mark_info", |doc, catalog, _| {
+        check_archive_mark_info(doc, catalog)
+    }),
+    ("pdfa.struct_tree_root", |doc, catalog, _| {
+        check_archive_structure(doc, catalog)
+    }),
+    ("pdfa.lang", |doc, catalog, _| {
+        check_archive_lang(doc, catalog)
+    }),
+    ("pdfa.marked_content", |doc, _, pages| {
+        check_archive_content(doc, pages)
+    }),
+];
 
 fn run_pdfua_checks(
     checks: &mut Vec<ComplianceCheck>,
@@ -1672,7 +1722,8 @@ mod tests {
         let pdfua = packet(" pdfuaid:part='1'", "");
         let begin = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
         for start in ["", "\u{feff}", begin, &format!("\u{feff}{begin}")] {
-            let (pdfa_ok, pdfa_msg) = check_pdfa_xmp(&parse_xmp(&format!("{start}{pdfa}")), 'B');
+            let (pdfa_ok, pdfa_msg) =
+                check_pdfa_xmp(&parse_xmp(&format!("{start}{pdfa}")), ArchiveLevel::B);
             assert!(pdfa_ok, "{start:?} PDF/A XMP must pass: {pdfa_msg}");
             let (pdfua_ok, pdfua_msg) = check_pdfua_xmp(&parse_xmp(&format!("{start}{pdfua}")));
             assert!(pdfua_ok, "{start:?} PDF/UA XMP must pass: {pdfua_msg}");
@@ -1693,7 +1744,7 @@ mod tests {
         );
         let text = parse_xmp(&text);
         assert!(
-            !check_pdfa_xmp(&text, 'B').0,
+            !check_pdfa_xmp(&text, ArchiveLevel::B).0,
             "plain text mentioning pdfaid attributes must not satisfy PDF/A check"
         );
         assert!(

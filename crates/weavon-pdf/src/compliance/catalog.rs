@@ -1,3 +1,4 @@
+use super::structure::Rulebook;
 use super::*;
 
 /// Prohibited PDF/A-2 action `/S` subtypes per ISO 19005-2 §6.6.1.
@@ -288,6 +289,20 @@ pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, 
     }
 }
 
+/// Checks the mark of a tagged file (ISO 19005-2, 6.7.2.2). The rule permits
+/// `/Suspects`.
+pub(super) fn check_archive_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+    let mark_info = doc.lookup_dict(catalog, "MarkInfo").unwrap_or_default();
+    if matches!(doc.lookup(&mark_info, "Marked"), Ok(Object::Bool(true))) {
+        (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
+    } else {
+        (
+            false,
+            "Catalog /MarkInfo does not set /Marked true.".to_owned(),
+        )
+    }
+}
+
 pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     let Ok(vp) = doc.lookup(catalog, "ViewerPreferences") else {
         return (
@@ -337,6 +352,18 @@ pub(super) fn check_catalog_lang(doc: &mut Document<'_>, catalog: &Dict) -> (boo
             }
         }
         _ => (false, "Catalog is missing /Lang entry.".to_owned()),
+    }
+}
+
+/// Checks the optional default language of the file (ISO 19005-2, 6.7.4).
+pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+    if Rulebook::PdfA2a.has_wrong_language(doc, catalog) {
+        (false, "Catalog /Lang is not a language tag.".to_owned())
+    } else {
+        (
+            true,
+            "Catalog /Lang is a language tag, or the language is unknown.".to_owned(),
+        )
     }
 }
 

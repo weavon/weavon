@@ -1,8 +1,8 @@
 use super::graphics_rules::{FORM, assert_verdict, parse, sample, with_graphics};
 use super::*;
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Object, parse_object};
-use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect, ObjRef, Object, parse_object};
+use weavon_pdf::{ComplianceStandard, check_pdf_compliance, check_pdfa_2a};
 
 fn with_objects(pdf: &[u8], add: impl FnOnce(&mut IncrementalWriter<'_, '_>)) -> Vec<u8> {
     let source = SliceSource(pdf);
@@ -219,4 +219,270 @@ fn each_link_of_a_long_document_stays_a_link() {
     }
     assert!(targets.next().is_none());
     assert_eq!(file.matches("/Subtype /Link").count(), LINKS);
+}
+
+fn claims_level_a(pdf: &[u8]) -> Vec<u8> {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    let metadata = catalog.dict().unwrap().get_ref(b"Metadata").unwrap();
+    let Indirect::Stream(stream) = doc.get_object(metadata).unwrap() else {
+        panic!("no metadata");
+    };
+    let packet = String::from_utf8(doc.decode_stream(&stream).unwrap()).unwrap();
+    let packet = packet.replace("<pdfaid:conformance>U<", "<pdfaid:conformance>A<");
+    let mut dict = stream.dict.clone();
+    dict.remove(b"Filter");
+    with_objects(pdf, |writer| {
+        writer.set_stream(metadata, dict, packet.into_bytes());
+    })
+}
+
+fn failed_level_a_checks(pdf: &[u8]) -> Vec<String> {
+    let failed = check_pdfa_2a(pdf).into_iter().filter(|check| !check.passed);
+    failed.map(|check| check.id).collect()
+}
+
+/// Each result is the result of veraPDF 1.30.4 (`-f 2a`) for the same catalog and
+/// structure tree.
+#[test]
+fn the_pdfa_2a_check_reads_the_structure_of_the_file() {
+    let pdf = claims_level_a(&sample());
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let root = doc.root().unwrap();
+    let find = |key: &[u8], name: &[u8]| {
+        let mut objects = (1..doc.size()).map(|num| ObjRef::new(num, 0));
+        let found = objects.find(|r| {
+            let object = doc.get_object(*r).unwrap();
+            object.dict().is_some_and(|dict| dict.has_name(key, name))
+        });
+        found.unwrap()
+    };
+    let (tree, paragraph) = (find(b"Type", b"StructTreeRoot"), find(b"S", b"P"));
+    let changed = |changes: &[(ObjRef, &str)]| {
+        with_objects(&pdf, |writer| {
+            let paragraph_type = writer.add_object(parse("/P")).num;
+            for (r, entries) in changes {
+                let mut dict = doc.get_object(*r).unwrap().dict().unwrap().clone();
+                let entries = entries.replace("@P", &format!("{paragraph_type} 0 R"));
+                for (key, value) in parse(&format!("<<{entries}>>")).as_dict().unwrap().iter() {
+                    dict.insert(key.clone(), value.clone());
+                }
+                writer.set_object(*r, Object::Dict(dict));
+            }
+        })
+    };
+    let mut wrong = Vec::new();
+    let mut check = |changes: &[(ObjRef, &str)], failed_check: Option<&str>| {
+        let failed = failed_level_a_checks(&changed(changes));
+        if !failed.iter().map(String::as_str).eq(failed_check) {
+            wrong.push(format!("{changes:?} {failed:?}"));
+        }
+    };
+
+    check(&[], None);
+    let mark = Some("pdfa.mark_info");
+    for (value, failed_check) in [
+        ("null", mark),
+        ("<<>>", mark),
+        ("<</Marked false>>", mark),
+        ("<</Marked /true>>", mark),
+        ("<</Marked true /Suspects true>>", None),
+    ] {
+        check(&[(root, &format!("/MarkInfo {value}"))], failed_check);
+    }
+    for value in ["null", "9999 0 R", "[]", "3"] {
+        let entries = format!("/StructTreeRoot {value}");
+        check(&[(root, &entries)], Some("pdfa.struct_tree_root"));
+    }
+    check(&[(root, "/StructTreeRoot <</Type /StructTreeRoot>>")], None);
+    check(&[(root, "/ViewerPreferences null")], None);
+
+    let languages = [
+        ("null", true),
+        ("()", true),
+        ("<FEFF>", true),
+        ("/en_US", true),
+        ("(en)", true),
+        ("(en-US)", true),
+        ("(x-a)", true),
+        ("(e)", true),
+        ("(i-klingon)", true),
+        ("(de-DE-1996)", true),
+        ("(en-)", false),
+        ("(12)", false),
+        ("(en_US)", false),
+        ("(abcdefghi)", false),
+        ("(EN-us-toolongxx)", false),
+        ("( en )", false),
+        ("( )", false),
+        ("(not a lang)", false),
+    ];
+    for (lang, is_permitted) in languages {
+        let entries = format!("/Lang {lang}");
+        let failed = |id| (!is_permitted).then_some(id);
+        check(&[(root, &entries)], failed("pdfa.lang"));
+        check(&[(paragraph, &entries)], failed("pdfa.struct_tree_root"));
+    }
+
+    for (tag, map, is_permitted) in [
+        ("/THead", "", true),
+        ("/Annot", "", true),
+        ("/Private", "", true),
+        ("/NonStruct", "", true),
+        ("/WP", "", true),
+        ("@P", "", true),
+        ("/H6", "", true),
+        ("/Figure", "", true),
+        ("/Artifact", "", false),
+        ("/Title", "", false),
+        ("/Strong", "", false),
+        ("/Em", "", false),
+        ("/Sub", "", false),
+        ("/FENote", "", false),
+        ("/Aside", "", false),
+        ("/DocumentFragment", "", false),
+        ("/H7", "", false),
+        ("/Hn", "", false),
+        ("null", "", false),
+        ("(P)", "", false),
+        ("/P", "/P /H1", true),
+        ("/P", "/P /P", true),
+        ("/P", "/Warichu /P", true),
+        ("/P", "/X /Y /Y /X", true),
+        ("/P", "/X /Y", true),
+        ("/P", "/P /Own", false),
+        ("/P", "/P /Own /Own /P", false),
+        ("/Own", "", false),
+        ("/Own", "/Own /P", true),
+        ("/Own", "/Own @P", true),
+        ("/Own", "/Own /B2 /B2 /P", true),
+        ("/Own", "/Own /B2 /B2 /Own", false),
+        ("/Own", "/Own /Own", false),
+        ("/Own", "/Own (P)", false),
+        ("/Own", "/Own /Em", false),
+        ("/Own", "/Own /P /P /H1", true),
+        ("/Own", "/Own /P /P null", true),
+        ("/Own", "/Own /P /P (H1)", true),
+        ("/Own", "/Own /P /P /Own", false),
+        ("/Own", "/Own /P /P /Own2", false),
+    ] {
+        let changes = [
+            (paragraph, &*format!("/S {tag}")),
+            (tree, &*format!("/RoleMap <<{map}>>")),
+        ];
+        let failed_check = (!is_permitted).then_some("pdfa.struct_tree_root");
+        check(&changes, failed_check);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Each result is the result of veraPDF 1.30.4 (`-f 2a`) for the same content.
+#[test]
+fn the_pdfa_2a_check_reads_the_content_of_the_file() {
+    const SHOWS: &str = "BT /Own 9 Tf (a) Tj ET";
+    const INHERITS: &str = "BT (a) Tj ET";
+    let pdf = claims_level_a(&sample());
+    let font = |code: &str| {
+        let map = format!(
+            "begincmap 1 begincodespacerange <00> <FF> endcodespacerange \
+             2 beginbfchar <61> <{code}> <62> <0062> endbfchar endcmap"
+        );
+        let entries = "/Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [1 0 0 1 0 0] \
+                       /FirstChar 97 /LastChar 98 /Widths [9 9] /Resources <<>> \
+                       /Encoding <</Differences [97 /a /b]>> /CharProcs <</a @0 /b @0>> \
+                       /ToUnicode @1";
+        (map, format!("/Font <</Own <<{entries}>>>>"))
+    };
+    let replaced = |text: &str| format!("/Span <</ActualText {text}>> BDC {SHOWS} EMC");
+    let failed = ["pdfa.marked_content"];
+    let none: [&str; 0] = [];
+    let check = |code: &str, form: &str, content: &str, is_permitted: bool| {
+        let (map, fonts) = font(code);
+        let streams = [
+            (String::new(), "9 0 d0 0 0 1 1 re f"),
+            (String::new(), &*map),
+            (format!("{FORM} /Resources <<{fonts}>>"), form),
+        ];
+        let resources = format!(
+            "{fonts} /XObject <</Form @2>> /Properties <</Good <</ActualText (x)>> /Bad <<>>>>"
+        );
+        let new = with_graphics(&pdf, &streams, &resources, content, "");
+        let expected = if is_permitted { &none[..] } else { &failed };
+        assert_eq!(
+            failed_level_a_checks(&new),
+            expected,
+            "{code} {form} {content}"
+        );
+    };
+    for (content, is_permitted) in [
+        ("0 0 1 1 re f", true),
+        ("EMC", true),
+        ("/Artifact BMC", true),
+        ("/Span <</Lang (en)>> BDC EMC", true),
+        ("/Span <</Lang ()>> BDC EMC", true),
+        ("/Span <</Lang (en_US)>> BDC EMC", false),
+        ("BT /Own 9 Tf (b) Tj ET", true),
+        (SHOWS, false),
+        ("BT /Own 9 Tf [(b) -20 (a)] TJ ET", false),
+        ("BT /Own 9 Tf (a) ' ET", false),
+        ("BT 3 Tr /Own 9 Tf (a) Tj ET", false),
+        ("BT /Own 9 Tf ET q Q BT (a) Tj ET", false),
+        (&format!("/Artifact BMC {SHOWS} EMC"), false),
+        (&replaced("(x)"), true),
+        (&replaced("()"), true),
+        (&replaced("null"), false),
+        (&replaced("/x"), false),
+        (&format!("{} {SHOWS}", replaced("(x)")), false),
+        (&format!("/Span <</Alt (x)>> BDC {SHOWS} EMC"), false),
+        (&format!("/Span /Good BDC {SHOWS} EMC"), true),
+        (&format!("/Span /Bad BDC {SHOWS} EMC"), false),
+        (
+            &format!("/Span /Good BDC /Span <</Lang (en)>> BDC {SHOWS} EMC EMC"),
+            true,
+        ),
+    ] {
+        check("E000", "", content, is_permitted);
+    }
+    for (code, is_permitted) in [
+        ("0061", true),
+        ("D7FF", true),
+        ("F900", true),
+        ("F8FF", false),
+        ("DBFFDFFD", false),
+        ("0061E000", false),
+    ] {
+        check(code, "", SHOWS, is_permitted);
+    }
+    for (form, content, is_permitted) in [
+        (SHOWS, "/Form Do", false),
+        (&*replaced("(x)"), "/Form Do", true),
+        (SHOWS, "/Span /Good BDC /Form Do EMC", false),
+        (INHERITS, "/Form Do BT /Own 9 Tf ET /Form Do", false),
+    ] {
+        check("E000", form, content, is_permitted);
+    }
+}
+
+#[test]
+fn the_pdfa_2a_check_has_each_rule_of_pdfa_2u() {
+    let pdf = sample();
+    assert_eq!(failed_level_a_checks(&pdf), ["pdfa.xmp_metadata"]);
+    let pdf = claims_level_a(&pdf);
+    let checks = check_pdfa_2a(&pdf);
+    assert!(
+        checks
+            .iter()
+            .all(|check| check.passed && check.standard == "pdfa-2a")
+    );
+    let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfA2u);
+    for check in &report.checks {
+        assert!(
+            checks.iter().any(|other| other.id == check.id),
+            "{}",
+            check.id
+        );
+    }
+    assert!(!check_pdfa_2a(b"no file").iter().all(|check| check.passed));
 }
