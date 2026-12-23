@@ -238,8 +238,8 @@ fn render(
 }
 
 /// Pandoc's default template writes a `text:table-of-content` that ODF 1.3
-/// does not permit, so native mode adds the name and the body. A template of
-/// the user stays as it is.
+/// does not permit. Native mode adds the name and the body that the schema
+/// requires. The caller can give the default template as a template option.
 fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
     let source = weavon_data::default_template("opendocument");
     let native = context.compat_mode().is_native();

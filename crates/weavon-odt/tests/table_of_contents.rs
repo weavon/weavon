@@ -1,9 +1,8 @@
 //! Checks the table of contents that the default OpenDocument template writes.
 
 #![allow(
-    clippy::disallowed_methods,
     clippy::unwrap_used,
-    reason = "a test starts xmllint, and a failed step stops the test with a panic"
+    reason = "a failed step stops the test with a panic"
 )]
 
 use std::io::Write;
@@ -15,11 +14,14 @@ use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{CompatMode, Context, Output, WriterOptions};
 use weavon_templates::Template;
 
-const DEFAULT: Option<&str> = Some("the default template, as the program gives it to the writer");
+#[derive(Debug, Clone, Copy)]
+enum TemplateFrom {
+    Writer,
+    Program,
+    User(&'static str),
+}
 
-/// Writes a document with a table of contents. The template of a writer with
-/// no `template` is the default template.
-fn write(format: &str, mode: CompatMode, template: Option<&str>) -> String {
+fn write(format: &str, mode: CompatMode, template: TemplateFrom) -> String {
     let words = |text: &str| vec![Inline::Str(text.into())];
     let doc = Pandoc {
         blocks: vec![
@@ -34,12 +36,12 @@ fn write(format: &str, mode: CompatMode, template: Option<&str>) -> String {
     };
     let mut options = WriterOptions::default();
     options.table_of_contents = true;
-    options.template = template.map(|template| {
-        let source = if Some(template) == DEFAULT {
-            weavon_data::default_template("opendocument").unwrap()
-        } else {
-            template
-        };
+    let source = match template {
+        TemplateFrom::Writer => None,
+        TemplateFrom::Program => weavon_data::default_template("opendocument"),
+        TemplateFrom::User(source) => Some(source),
+    };
+    options.template = source.map(|source| {
         Template::compile("test", source, 128, &mut |path| Err(path.to_owned())).unwrap()
     });
     let mut context = Context::pure();
@@ -54,12 +56,12 @@ fn write(format: &str, mode: CompatMode, template: Option<&str>) -> String {
     }
 }
 
-const DEFAULTS: [(&str, Option<&str>); 5] = [
-    ("opendocument", DEFAULT),
-    ("odt", None),
-    ("odt", DEFAULT),
-    ("fodt", None),
-    ("fodt", DEFAULT),
+const DEFAULTS: [(&str, TemplateFrom); 5] = [
+    ("opendocument", TemplateFrom::Program),
+    ("odt", TemplateFrom::Writer),
+    ("odt", TemplateFrom::Program),
+    ("fodt", TemplateFrom::Writer),
+    ("fodt", TemplateFrom::Program),
 ];
 
 fn table_of_contents(xml: &str) -> XmlElement {
@@ -108,14 +110,16 @@ fn compat_mode_keeps_the_table_of_contents_of_pandoc() {
 #[test]
 fn a_template_of_the_user_stays_as_it_is() {
     let template = "$if(toc)$<text:table-of-content></text:table-of-content>$endif$";
-    let xml = write("opendocument", CompatMode::Native, Some(template));
+    let xml = write(
+        "opendocument",
+        CompatMode::Native,
+        TemplateFrom::User(template),
+    );
     assert_eq!(xml, "<text:table-of-content></text:table-of-content>");
 }
 
-/// Set `WEAVON_ODF_SCHEMA` to the path of `OpenDocument-v1.3-schema.rng` from
-/// docs.oasis-open.org. The test needs `xmllint` of libxml2.
 #[test]
-#[ignore = "needs xmllint and the ODF 1.3 schema of OASIS"]
+#[ignore = "needs xmllint, and the path of OpenDocument-v1.3-schema.rng from docs.oasis-open.org in WEAVON_ODF_SCHEMA"]
 fn a_native_table_of_contents_is_valid_for_the_odf_schema() {
     let schema = std::env::var_os("WEAVON_ODF_SCHEMA").unwrap();
     let is_valid = |xml: &str| {
