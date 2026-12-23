@@ -2,24 +2,67 @@
 
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
 
+fn is_full(mut body: &[u8], table_len: impl Fn(&[u8]) -> Option<usize>) -> bool {
+    while !body.is_empty() {
+        let Some(rest) = table_len(body).and_then(|len| body.get(len..)) else {
+            return false;
+        };
+        body = rest;
+    }
+    true
+}
+
+fn is_jpeg_frame(marker: u8) -> bool {
+    matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
+}
+
+/// A segment that a decoder needs has no other bytes (ISO/IEC 10918-1, Annex B).
 /// The JFIF header and the Adobe header set how a decoder shows the colors.
 fn is_allowed_jpeg_segment(marker: u8, payload: &[u8]) -> bool {
     match marker {
-        0xc8 | 0xde | 0xdf => false,
-        0xcc => {
-            let (pairs, rest) = payload.as_chunks::<2>();
-            rest.is_empty() && pairs.iter().all(|[table, _]| table & !0x13 == 0)
-        }
+        0xc4 => is_full(payload, |table| {
+            let counts = table.get(1..17)?.iter();
+            let values = counts.map(|&count| usize::from(count)).sum::<usize>();
+            (table.first()? & !0x13 == 0 && values <= 256).then_some(17 + values)
+        }),
+        0xcc => is_full(payload, |table| (table.first()? & !0x13 == 0).then_some(2)),
+        0xdb => is_full(payload, |table| match table.first()? {
+            0..=3 => Some(65),
+            0x10..=0x13 => Some(129),
+            _ => None,
+        }),
         0xdc | 0xdd => payload.len() == 2,
+        0xda => {
+            let Some((&count @ 1..=4, fields)) = payload.split_first() else {
+                return false;
+            };
+            let (selectors, _) = fields.as_chunks::<2>();
+            let mut selectors = selectors.iter().take(count.into());
+            fields.len() == 3 + 2 * usize::from(count)
+                && selectors.all(|[_, tables]| tables & !0x33 == 0)
+        }
+        _ if is_jpeg_frame(marker) => {
+            let Some(&[count @ 1..=u8::MAX, ref fields @ ..]) = payload.get(5..) else {
+                return false;
+            };
+            let (components, rest) = fields.as_chunks::<3>();
+            let is_factor = |factor| (1..=4).contains(&factor);
+            rest.is_empty()
+                && components.len() == usize::from(count)
+                && components.iter().all(|&[_, factors, table]| {
+                    is_factor(factors >> 4) && is_factor(factors & 0xf) && table <= 3
+                })
+        }
         0xe0 => matches!(
             payload.strip_prefix(b"JFIF\0"),
-            Some([1, 0..=2, 0..=2, x1, x2, y1, y2, 0, 0]) if x1 | x2 != 0 && y1 | y2 != 0
+            Some([1, 0..=2, 0..=2, x1 @ ..b' ', x2, y1 @ ..b' ', y2, 0, 0])
+                if x1 | x2 != 0 && y1 | y2 != 0
         ),
         0xee => matches!(
             payload.strip_prefix(b"Adobe"),
             Some([0, 100 | 101, 0 | 0x40 | 0x80 | 0xc0, 0, 0, 0, 0..=2])
         ),
-        _ => marker < 0xe0,
+        _ => false,
     }
 }
 
@@ -34,7 +77,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
     let strict = leaks.is_none();
     let mut pos = 2;
     let mut scanned = false;
-    let mut frame_components = 0;
+    let mut frame_components = 0_u8;
     let mut entropy = false;
     let mut headers = 0_u16;
     let mut removed = Vec::new();
@@ -86,34 +129,29 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
         if size < 2 {
             return None;
         }
-        if strict {
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-                frame_components = usize::from(*segment.get(7)?);
-                if frame_components == 0 || size != 8 + 3 * frame_components {
-                    return None;
-                }
-            }
-            entropy = marker == 0xda;
-            if entropy {
-                let components = usize::from(*segment.get(2)?);
-                if !(1..=frame_components.min(4)).contains(&components)
-                    || size != 6 + 2 * components
-                {
-                    return None;
-                }
-                scanned = true;
-            }
-        } else {
-            entropy = marker == 0xda;
-        }
         pos += size;
         let payload = segment.get(2..).unwrap_or(&[]);
+        let is_allowed = is_allowed_jpeg_segment(marker, payload);
+        entropy = marker == 0xda;
+        if strict {
+            let is_frame = is_jpeg_frame(marker);
+            if (is_frame || entropy) && !is_allowed {
+                return None;
+            }
+            if is_frame {
+                frame_components = *payload.get(5)?;
+            }
+            if entropy && *payload.first()? > frame_components {
+                return None;
+            }
+            scanned |= entropy;
+        }
         let header = if marker < 0xe0 {
             0
         } else {
             1 << (marker & 0x0f)
         };
-        if is_allowed_jpeg_segment(marker, payload) && headers & header == 0 {
+        if is_allowed && headers & header == 0 {
             headers |= header;
         } else if let Some(out) = leaks.as_deref_mut() {
             if marker < 0xe0 {

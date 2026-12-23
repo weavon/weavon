@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use super::{Part, Reader};
 
+const START: &[u8] = b"\xFF\x4F";
 const COMMENT: u8 = 0x64;
 const TILE_PART: u8 = 0x90;
 const PACKET_START: u8 = 0x91;
@@ -10,37 +11,45 @@ const TILE_DATA: u8 = 0x93;
 const END: u8 = 0xD9;
 /// The marker, the length and the encoding of a comment.
 const COMMENT_HEAD: usize = 6;
+const TILE_PART_LEN: usize = 10;
 /// The boxes of the file and of its header that a decoder needs (ISO/IEC
 /// 15444-1, Annex I).
-const NEEDED: [&[u8]; 9] = [
-    b"jP  ", b"ftyp", b"ihdr", b"bpcc", b"colr", b"pclr", b"cmap", b"cdef", b"res ",
+const NEEDED: [&[u8]; 10] = [
+    b"jP  ", b"ftyp", b"ihdr", b"bpcc", b"colr", b"pclr", b"cmap", b"cdef", b"resc", b"resd",
 ];
 
 /// The parts of a JPEG 2000 file (ISO/IEC 15444-1, Annex A and Annex I). The file has
 /// the lengths of its boxes and tile-parts, so spaces replace the text.
 pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
     let mut parts = Vec::new();
-    if data.starts_with(b"\xFF\x4F") {
+    if data.starts_with(START) {
         codestream(data, 0, &mut parts)?;
         return Some(parts);
     }
     let mut at = 0;
-    while at < data.len() {
+    let mut open_box_ends = vec![data.len()];
+    while let Some(&limit) = open_box_ends.last() {
+        if at == limit {
+            open_box_ends.pop();
+            continue;
+        }
         let mut reader = Reader { data, at };
         let len = reader.number(4)?;
         let kind = reader.take(4)?;
         let end = match len {
-            0 => data.len(),
+            0 => limit,
             1 => at.checked_add(reader.number(8)?)?,
             len => at.checked_add(len)?,
         };
-        if end < reader.at || end > data.len() {
+        if end < reader.at || end > limit {
             return None;
         }
         at = end;
         match kind {
-            // The boxes of the header follow.
-            b"jp2h" => at = reader.at,
+            b"jp2h" | b"res " => {
+                open_box_ends.push(end);
+                at = reader.at;
+            }
             b"jp2c" => codestream(data.get(..end)?, reader.at, &mut parts)?,
             _ if NEEDED.contains(&kind) => parts.push(needed(reader.at..end)),
             _ => parts.push(removed(reader.at..end)),
@@ -65,11 +74,11 @@ fn removed(text: Range<usize>) -> Part {
 }
 
 fn codestream(data: &[u8], start: usize, parts: &mut Vec<Part>) -> Option<()> {
-    let mut reader = Reader {
-        data,
-        at: start + 2,
-    };
-    let mut declared_end = 0;
+    let mut reader = Reader { data, at: start };
+    if reader.take(2)? != START {
+        return None;
+    }
+    let mut tile_part = None;
     while reader.at < data.len() {
         let at = reader.at;
         let &[0xFF, marker] = reader.take(2)? else {
@@ -80,12 +89,20 @@ fn codestream(data: &[u8], start: usize, parts: &mut Vec<Part>) -> Option<()> {
             break;
         }
         if marker == TILE_DATA {
-            if declared_end < reader.at {
+            let tile_end = next_marker(data, reader.at);
+            // Each tile-part has a header of its own (ISO/IEC 15444-1, A.4.2). The length 0
+            // means that the tile-part is the last one.
+            let end = match tile_part.take()? {
+                (_, 0) => tile_end,
+                (start, len) => usize::checked_add(start, len)?,
+            };
+            if end < reader.at {
                 return None;
             }
-            let tile_end = next_marker(data, reader.at);
-            if declared_end < tile_end {
-                parts.push(removed(declared_end..tile_end));
+            if end < tile_end {
+                parts.push(removed(end..tile_end));
+            } else if end > tile_end {
+                parts.push(needed(reader.at..tile_end));
             }
             reader.at = tile_end;
             continue;
@@ -99,11 +116,10 @@ fn codestream(data: &[u8], start: usize, parts: &mut Vec<Part>) -> Option<()> {
         }
         parts.push(needed(body..reader.at));
         if marker == TILE_PART {
-            let len = Reader { data, at: body + 2 }.number(4)?;
-            declared_end = match len {
-                0 => data.len(),
-                len => at.checked_add(len)?,
-            };
+            if len != TILE_PART_LEN {
+                return None;
+            }
+            tile_part = Some((at, Reader { data, at: body + 2 }.number(4)?));
         }
     }
     Some(())

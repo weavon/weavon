@@ -87,20 +87,36 @@ fn is_exact_decoder_segment(marker: u8, body: &[u8]) -> bool {
     match marker {
         HUFFMAN_TABLES => is_full(body, |table| {
             let counts = table.get(1..17)?.iter();
-            Some(17 + counts.map(|&count| usize::from(count)).sum::<usize>())
+            let values = counts.map(|&count| usize::from(count)).sum::<usize>();
+            (table.first()? & !0x13 == 0 && values <= 256).then_some(17 + values)
         }),
-        ARITHMETIC_CONDITIONS => is_full(body, |_| Some(2)),
-        QUANTIZATION_TABLES => {
-            is_full(body, |table| Some(1 + (64 << (table.first()? >> 4).min(1))))
-        }
+        ARITHMETIC_CONDITIONS => is_full(body, |table| (table.first()? & !0x13 == 0).then_some(2)),
+        QUANTIZATION_TABLES => is_full(body, |table| match table.first()? {
+            0..=3 => Some(65),
+            0x10..=0x13 => Some(129),
+            _ => None,
+        }),
         LINE_COUNT | RESTART_INTERVAL => body.len() == 2,
         SCAN => {
-            let count = body.first().copied().unwrap_or_default();
-            (1..=4).contains(&count) && body.len() == 4 + 2 * usize::from(count)
+            let Some((&count @ 1..=4, fields)) = body.split_first() else {
+                return false;
+            };
+            let (selectors, _) = fields.as_chunks::<2>();
+            let mut selectors = selectors.iter().take(count.into());
+            fields.len() == 3 + 2 * usize::from(count)
+                && selectors.all(|[_, tables]| tables & !0x33 == 0)
         }
         0xC0..=0xCF if marker != RESERVED => {
-            let count = body.get(5).copied().unwrap_or_default();
-            count != 0 && body.len() == 6 + 3 * usize::from(count)
+            let Some(&[count @ 1..=u8::MAX, ref fields @ ..]) = body.get(5..) else {
+                return false;
+            };
+            let (components, rest) = fields.as_chunks::<3>();
+            let is_factor = |factor| (1..=4).contains(&factor);
+            rest.is_empty()
+                && components.len() == usize::from(count)
+                && components.iter().all(|&[_, factors, table]| {
+                    is_factor(factors >> 4) && is_factor(factors & 0xF) && table <= 3
+                })
         }
         _ => false,
     }
@@ -136,7 +152,9 @@ fn header(marker: u8, body: &[u8]) -> Option<Vec<u8>> {
     match (marker, body) {
         (JFIF, [b'J', b'F', b'I', b'F', 0, fields @ ..]) if fields.len() == 9 => {
             Some(match fields {
-                [1, 0..=2, 0..=2, x1, x2, y1, y2, 0, 0] if x1 | x2 != 0 && y1 | y2 != 0 => {
+                [1, 0..=2, 0..=2, x1 @ ..b' ', x2, y1 @ ..b' ', y2, 0, 0]
+                    if x1 | x2 != 0 && y1 | y2 != 0 =>
+                {
                     body.to_vec()
                 }
                 _ => b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0".to_vec(),
