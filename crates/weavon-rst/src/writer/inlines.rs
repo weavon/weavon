@@ -1,14 +1,42 @@
 use crate::CrateResult as Result;
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
-use weavon_layout::{Doc, blankline, cr, hang, literal, nest, nowrap, space};
 
-use super::nesting::{flatten, inlines_nest_within};
+use super::nesting::{flatten, inlines_nest_within, is_flat};
+use super::page::{Lead, Page, Position};
 use super::{Image, Note, Writer};
 
+const PLAIN: u8 = 0;
+/// A character that [`escape`] can change.
+const MARK: u8 = 1;
+/// An ASCII character that [`escape_smart`] can change.
+const SMART: u8 = 2;
+/// A character that is not printable ASCII.
+const WIDE: u8 = 4;
+
+static CLASSES: [u8; 256] = {
+    let mut classes = [WIDE; 256];
+    let mut byte = 0;
+    while byte < 0x80 {
+        classes[byte as usize] = match byte {
+            b'\\' | b'*' | b'`' | b'_' | b'|' => MARK,
+            b'-' | b'.' | b'"' | b'\'' => SMART,
+            b' '..=b'~' => PLAIN,
+            _ => WIDE,
+        };
+        byte += 1;
+    }
+    classes
+};
+
+fn class(byte: u8) -> u8 {
+    CLASSES.copy_at(usize::from(byte))
+}
+
 fn escape(text: &str) -> Cow<'_, str> {
-    if !text.contains(['\\', '*', '`', '_', '|']) {
+    if !text.bytes().any(|byte| class(byte) == MARK) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
@@ -75,53 +103,61 @@ fn escape_smart(mut text: &str) -> Option<String> {
     Some(out)
 }
 
-fn wrap(start: &str, body: Doc, end: &str) -> Doc {
-    literal(start) + body + literal(end)
-}
-
 impl Writer<'_> {
-    pub(super) fn inlines(&mut self, text: &[Inline], depth: usize) -> Result<Doc> {
+    pub(super) fn inlines(&mut self, out: &mut Page, text: &[Inline], depth: usize) -> Result<()> {
         self.check_limits(depth)?;
-        let plain = |inline: &Inline| {
-            matches!(
-                inline,
-                Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak
-            )
-        };
-        if text.iter().all(plain) {
-            return self.inline_list(text, depth);
+        if is_flat(text, self.max_depth() - depth) {
+            return self.inline_list(out, text, depth);
         }
         if !inlines_nest_within(text, self.max_depth() - depth) {
             return Err(super::too_deep());
         }
         let text = flatten(text, self.context, &mut self.repeat_bytes_left)?;
-        self.inline_list(&text, depth)
+        self.inline_list(out, &text, depth)
     }
 
-    fn inline_list(&mut self, text: &[Inline], depth: usize) -> Result<Doc> {
+    fn inline_list(&mut self, out: &mut Page, text: &[Inline], depth: usize) -> Result<()> {
         self.check_limits(depth)?;
-        let mut out = Doc::default();
         for inline in text {
-            out += self.inline(inline, depth + 1)?;
+            match inline {
+                Inline::Str(text) => self.text(out, text),
+                Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => out.cr(),
+                Inline::Space | Inline::SoftBreak => out.space(),
+                Inline::LineBreak => out.cr(),
+                _ => self.inline(out, inline, depth + 1)?,
+            }
         }
-        Ok(out)
+        Ok(())
     }
 
-    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<Doc> {
+    fn text(&self, out: &mut Page, text: &str) {
+        let classes = text.bytes().fold(PLAIN, |all, byte| all | class(byte));
+        if classes == PLAIN {
+            if !text.is_empty() {
+                out.ascii(text);
+            }
+            return;
+        }
+        let text = if classes & MARK == 0 {
+            Cow::Borrowed(text)
+        } else {
+            escape(text)
+        };
+        let smart =
+            classes & (SMART | WIDE) != 0 && self.options.extensions.contains(Extension::Smart);
+        match smart.then(|| escape_smart(&text)).flatten() {
+            Some(smart) => out.text(&smart),
+            None => out.text(&text),
+        }
+    }
+
+    /// Writes an inline that is not text, a space or a line break.
+    fn inline(&mut self, out: &mut Page, inline: &Inline, depth: usize) -> Result<()> {
         let smart = self.options.extensions.contains(Extension::Smart);
         let (start, content, end) = match inline {
-            Inline::Str(s) => {
-                let text = escape(s);
-                return Ok(match smart.then(|| escape_smart(&text)).flatten() {
-                    Some(smart) => literal(smart),
-                    None => literal(text),
-                });
+            Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak => {
+                return Ok(());
             }
-            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => {
-                return Ok(cr());
-            }
-            Inline::Space | Inline::SoftBreak => return Ok(space()),
-            Inline::LineBreak => return Ok(cr()),
             Inline::Emph(content) | Inline::Underline(content) => ("*", content, "*"),
             Inline::Strong(content) => ("**", content, "**"),
             Inline::Strikeout(content) => ("[STRIKEOUT:", content, "]"),
@@ -135,37 +171,51 @@ impl Writer<'_> {
             Inline::Quoted(QuoteType::DoubleQuote, content) if smart => ("\"", content, "\""),
             Inline::Quoted(QuoteType::SingleQuote, content) => ("‘", content, "’"),
             Inline::Quoted(QuoteType::DoubleQuote, content) => ("“", content, "”"),
-            Inline::Code(b) => return Ok(code(&b.0, &b.1)),
+            Inline::Code(b) => {
+                code(out, &b.0, &b.1);
+                return Ok(());
+            }
             Inline::Math(MathType::InlineMath, s) => {
-                return Ok(literal(crate::concat_slices(&[":math:`", s, "`"])));
+                out.parts(&[":math:`", s, "`"]);
+                return Ok(());
             }
             Inline::Math(MathType::DisplayMath, s) => {
-                let math = if s.contains('\n') {
-                    literal(".. math::") + blankline() + nest(3, literal(s))
+                out.blankline();
+                if s.contains('\n') {
+                    out.ascii(".. math::");
+                    out.blankline();
+                    let nest = out.open_nest(3);
+                    out.text(s);
+                    out.close(nest);
                 } else {
-                    literal(crate::concat_slices(&[".. math:: ", s]))
-                };
-                return Ok(blankline() + math + blankline());
+                    out.parts(&[".. math:: ", s]);
+                }
+                out.blankline();
+                return Ok(());
             }
-            Inline::RawInline(b) if b.0 == FormatId::Rst => return Ok(literal(&b.1)),
+            Inline::RawInline(b) if b.0 == FormatId::Rst => {
+                out.text(&b.1);
+                return Ok(());
+            }
             Inline::RawInline(b) if is_tex(&b.0) => {
                 self.raw_tex = true;
-                return Ok(literal(crate::concat_slices(&[":raw-latex:`", &b.1, "`"])));
+                out.parts(&[":raw-latex:`", &b.1, "`"]);
+                return Ok(());
             }
             Inline::RawInline(..) => {
                 let text =
                     weavon_native::show_inline(inline, self.context.limits.max_nesting_depth);
                 self.context.report(LogMessage::InlineNotRendered(text));
-                return Ok(Doc::default());
+                return Ok(());
             }
             Inline::Link(b) => {
                 return if let [Inline::Image(image)] = b.1.as_slice() {
-                    self.image(image, Some(&b.2.url), depth)
+                    self.image(out, image, Some(&b.2.url), depth)
                 } else {
-                    self.link(&b.1, &b.2, depth)
+                    self.link(out, &b.1, &b.2, depth)
                 };
             }
-            Inline::Image(b) => return self.image(b, None, depth),
+            Inline::Image(b) => return self.image(out, b, None, depth),
             Inline::Note(blocks) => {
                 self.check_limits(depth)?;
                 self.notes.push(Note {
@@ -174,18 +224,30 @@ impl Writer<'_> {
                     table_level: self.table_level,
                 });
                 let number = crate::usize_str(self.notes.len());
-                return Ok(literal(crate::concat_slices(&[" [", &number, "]_"])));
+                out.parts(&[" [", &number, "]_"]);
+                return Ok(());
             }
         };
-        Ok(wrap(start, self.inline_list(content, depth)?, end))
+        out.text(start);
+        self.inline_list(out, content, depth)?;
+        out.text(end);
+        Ok(())
     }
 
-    fn link(&mut self, label: &[Inline], target: &Target, depth: usize) -> Result<Doc> {
+    fn link(
+        &mut self,
+        out: &mut Page,
+        label: &[Inline],
+        target: &Target,
+        depth: usize,
+    ) -> Result<()> {
         let url = &target.url;
         if let Some(text) = super::uri::bare_link(label, url) {
-            return Ok(literal(text));
+            out.text(text);
+            return Ok(());
         }
-        let text = self.inline_list(label, depth)?;
+        out.ascii("`");
+        self.inline_list(out, label, depth)?;
         if self.options.reference_links {
             let indices = self.link_labels.indices(label);
             let mut known = indices.iter().filter_map(|index| self.links.get(*index));
@@ -195,26 +257,42 @@ impl Writer<'_> {
                     indices.push(self.links.len());
                     self.links.push((label.to_vec(), target.clone()));
                 }
-                return Ok(wrap("`", text, "`_"));
+                out.ascii("`_");
+                return Ok(());
             }
         }
-        Ok(wrap("`", text, &crate::concat_slices(&[" <", url, ">`__"])))
+        out.parts(&[" <", url, ">`__"]);
+        Ok(())
     }
 
-    pub(super) fn link_definition(&mut self, label: &[Inline], url: &str) -> Result<Doc> {
-        let mut name = nowrap(self.inline_list(label, 0)?);
-        if name.render(None).contains(':') {
-            name = wrap("`", name, "`");
-        }
-        Ok(wrap(".. _", name, &crate::concat_slices(&[": ", url])))
+    pub(super) fn link_definition(
+        &mut self,
+        out: &mut Page,
+        label: &[Inline],
+        url: &str,
+    ) -> Result<()> {
+        let name =
+            out.record(|out| self.unbroken(out, |out, writer| writer.inline_list(out, label, 0)))?;
+        let name = name.tape;
+        let quote = if name.render(None).contains(':') {
+            "`"
+        } else {
+            ""
+        };
+        out.parts(&[".. _", quote]);
+        out.append(&name);
+        out.recycle(name);
+        out.parts(&[quote, ": ", url]);
+        Ok(())
     }
 
     fn image(
         &mut self,
+        out: &mut Page,
         (attr, label, Target { url, title }): &(Attr, Vec<Inline>, Target),
         target: Option<&weavon_ast::Text>,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let mut image = Image {
             label: label.clone(),
             attr: attr.clone(),
@@ -238,16 +316,67 @@ impl Writer<'_> {
             indices.push(self.images.len());
             self.images.push(image.clone());
         }
-        Ok(wrap("|", self.inline_list(&image.label, depth)?, "|"))
+        out.ascii("|");
+        self.inline_list(out, &image.label, depth)?;
+        out.ascii("|");
+        Ok(())
     }
 
-    pub(super) fn image_definition(&mut self, image: &Image) -> Result<Doc> {
-        let label = nowrap(self.inline_list(&image.label, 0)?);
-        let end = crate::concat_slices(&["| image:: ", &image.url]);
-        let options = image_options(&image.attr, None, image.target.as_deref());
+    pub(super) fn image_definition(&mut self, out: &mut Page, image: &Image) -> Result<()> {
+        out.ascii(".. |");
+        self.unbroken(out, |out, writer| writer.inline_list(out, &image.label, 0))?;
+        out.parts(&["| image:: ", &image.url]);
         // A template removes the last line end of a body, but not inside `nest`.
         // Pandoc keeps that line end here.
-        Ok(wrap(".. |", label, &end) + nest(0, cr() + options))
+        let nest = out.open_nest(0);
+        out.cr();
+        let start = out.position();
+        let aligns = ["align-top", "align-middle", "align-bottom"];
+        image_options(out, start, &image.attr, aligns, "   :class: ");
+        if let Some(target) = &image.target {
+            out.line_below(start);
+            out.parts(&["   :target: ", target]);
+        }
+        out.close(nest);
+        Ok(())
+    }
+
+    pub(super) fn figure_options(
+        &mut self,
+        out: &mut Page,
+        image: &Attr,
+        figure: &Attr,
+        (label, target): (&[Inline], &Target),
+        depth: usize,
+    ) -> Result<()> {
+        let above = out.position();
+        out.lead(Lead::Line);
+        let start = out.position();
+        if !figure.id.is_empty() {
+            out.ascii("   name:");
+            let nest = out.open_nest(3);
+            out.space();
+            out.text(&figure.id);
+            out.close(nest);
+            out.cr();
+        }
+        let alt = out.position();
+        out.lead(Lead::Text("   :alt:"));
+        let nest = out.open_nest(3);
+        out.lead(Lead::Space);
+        if label.is_empty() {
+            out.text(&target.title);
+        } else {
+            self.inlines(out, label, depth)?;
+        }
+        if out.wrote_since(alt) {
+            out.close(nest);
+            out.cr();
+        }
+        let aligns = ["align-left", "align-center", "align-right"];
+        image_options(out, start, image, aligns, "   :figclass: ");
+        out.wrote_since(above);
+        Ok(())
     }
 }
 
@@ -257,47 +386,36 @@ fn is_mark(attr: &Attr) -> bool {
         && matches!(attr.classes.as_slice(), [class] if class == "mark")
 }
 
-fn code(attr: &Attr, text: &str) -> Doc {
+fn code(out: &mut Page, attr: &Attr, text: &str) {
     if let Some(role) = attr
         .get("role")
         .filter(|_| attr.has_class("interpreted-text"))
     {
-        return literal(crate::concat_slices(&[":", role, ":`", text, "`"]));
+        out.parts(&[":", role, ":`", text, "`"]);
+        return;
     }
     let text = text.trim_matches([' ', '\t', '\n', '\r']);
-    literal(if text.contains('`') {
-        crate::concat_slices(&[":literal:`", &escape(text), "`"])
+    if text.contains('`') {
+        out.parts(&[":literal:`", &escape(text), "`"]);
     } else {
-        crate::concat_slices(&["``", text, "``"])
-    })
+        out.parts(&["``", text, "``"]);
+    }
 }
 
-pub(super) fn image_options(
+/// Writes the options after the content that follows `start`.
+fn image_options(
+    out: &mut Page,
+    start: Position,
     attr: &Attr,
-    figure: Option<(&Attr, Doc)>,
-    target: Option<&str>,
-) -> Doc {
-    let mut out = Doc::default();
-    let field = |parts: &[&str]| literal(crate::concat_slices(parts));
-    let (aligns, class_field) = if let Some((figure, title)) = figure {
-        if !figure.id.is_empty() {
-            out += hang(3, literal("   name:"), space() + literal(&figure.id)) + cr();
-        }
-        if !title.is_empty() {
-            out += hang(3, literal("   :alt:"), space() + title) + cr();
-        }
-        (
-            ["align-left", "align-center", "align-right"],
-            "   :figclass: ",
-        )
-    } else {
-        (["align-top", "align-middle", "align-bottom"], "   :class: ")
-    };
+    aligns: [&str; 3],
+    class_field: &str,
+) {
     match attr.classes.as_slice() {
         [] => {}
         [class] if aligns.contains(&class.as_str()) => {
             let align = class.strip_prefix("align-").unwrap_or(class);
-            out += field(&["   :align: ", align]) + cr();
+            out.parts(&["   :align: ", align]);
+            out.cr();
         }
         // A figure class has no use for an image in text.
         [class]
@@ -305,24 +423,25 @@ pub(super) fn image_options(
                 class.as_str(),
                 "align-left" | "align-center" | "align-right"
             ) => {}
-        classes => out += field(&[class_field, &classes.join(" ")]) + cr(),
+        classes => {
+            out.parts(&[class_field, &classes.join(" ")]);
+            out.cr();
+        }
     }
     if !attr.id.is_empty() {
-        out = out.above(field(&["   :name: ", &attr.id]));
+        out.line_below(start);
+        out.parts(&["   :name: ", &attr.id]);
     }
     for name in ["width", "height"] {
         if let Some(value) = attr.get(name) {
             let percent = value.strip_suffix('%').and_then(|v| v.parse::<f64>().ok());
             let value = percent.map_or_else(|| value.to_owned(), |number| format!("{number:?}%"));
-            out = out.above(field(&["   :", name, ": ", &value]));
+            out.line_below(start);
+            out.parts(&["   :", name, ": ", &value]);
         }
     }
-    if let Some(target) = target {
-        out = out.above(field(&["   :target: ", target]));
-    }
-    out
 }
 
-pub(super) fn is_tex(format: &Format) -> bool {
+fn is_tex(format: &Format) -> bool {
     format.0 == "tex" || format.0 == FormatId::Latex
 }

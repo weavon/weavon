@@ -1,6 +1,7 @@
 mod blocks;
 mod inlines;
 mod nesting;
+mod page;
 mod standalone;
 mod tables;
 mod uri;
@@ -10,7 +11,8 @@ use weavon_ast::align::{NoteBodies, key};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{Context, Error, WrapOption, WriterOptions};
-use weavon_layout::{Parts, Stream, literal, nest, vcat, vsep};
+
+use page::{Lead, Page, Position};
 
 /// Pandoc ends markup at each link in it, and emphasis at each strong text in
 /// it. Then it starts the markup again.
@@ -96,34 +98,45 @@ impl Writer<'_> {
             .flatten()
     }
 
-    fn document(
-        &mut self,
-        blocks: &[Block],
-        compact_headings: bool,
-        out: &mut dyn Parts,
-    ) -> Result<()> {
-        self.blocks_into(blocks, 0, compact_headings, out)?;
-        let mut notes = Vec::new();
-        while let Some(note) = self.notes.get_mut(notes.len()) {
+    fn document(&mut self, out: &mut Page, blocks: &[Block], compact_headings: bool) -> Result<()> {
+        let start = out.position();
+        self.sections(out, blocks, 0, compact_headings)?;
+        let mut index = 0;
+        while let Some(note) = self.notes.get_mut(index) {
             let note = std::mem::take(note);
+            index += 1;
             self.table_level = note.table_level;
-            let body = self.blocks(&note.blocks, note.depth)?;
-            let number = crate::usize_str(notes.len() + 1);
-            let label = literal(crate::concat_slices(&[".. [", &number, "]"]));
-            notes.push(label.above(nest(3, body)));
+            if out.wrote_since(start) {
+                out.blankline();
+            }
+            out.parts(&[".. [", &crate::usize_str(index), "]"]);
+            let above = out.position();
+            out.lead(Lead::Line);
+            let nest = out.open_nest(3);
+            self.blocks(out, &note.blocks, note.depth)?;
+            out.close(nest);
+            out.wrote_since(above);
         }
-        out.push_below_blank(vsep(notes));
-        let mut links = Vec::new();
-        while let Some((label, target)) = self.links.get(links.len()).cloned() {
-            links.push(self.link_definition(&label, &target.url)?);
+        let mut index = 0;
+        while let Some((label, target)) = self.links.get(index).cloned() {
+            list_break(out, start, index);
+            index += 1;
+            self.link_definition(out, &label, &target.url)?;
         }
-        out.push_below_blank(vcat(links));
-        let mut images = Vec::new();
-        for image in self.images.clone() {
-            images.push(self.image_definition(&image)?);
+        for (index, image) in self.images.clone().iter().enumerate() {
+            list_break(out, start, index);
+            self.image_definition(out, image)?;
         }
-        out.push_below_blank(vcat(images));
         Ok(())
+    }
+}
+
+/// Ends the item before the item at `index` of a list of definitions.
+fn list_break(out: &mut Page, start: Position, index: usize) {
+    if index > 0 {
+        out.cr();
+    } else if out.wrote_since(start) {
+        out.blankline();
     }
 }
 
@@ -150,9 +163,9 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     if options.template.is_some() {
         return writer.standalone(doc, titleblock).map(Text::from);
     }
-    let mut out = Stream::limited(writer.width(), limit).with_stop(writer.context.layout_stop());
-    writer.document(&doc.blocks, false, &mut out)?;
-    let text = out.finish_limited();
+    let mut out = Page::new(writer.width(), limit, writer.context.layout_stop());
+    writer.document(&mut out, &doc.blocks, false)?;
+    let text = out.finish();
     writer.context.check_deadline()?;
     (text.map(weavon_core::shared::text_owned)).ok_or_else(too_long)
 }

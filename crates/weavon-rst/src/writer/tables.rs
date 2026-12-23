@@ -6,10 +6,11 @@ use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{ColSpec, ColWidth, Row, Table};
 use weavon_core::shared::blocks_to_inlines;
 use weavon_core::{Context, Error, WrapOption};
-use weavon_layout::{Doc, blankline, chomp, cr, hang, literal, nest, real_length, vcat};
+use weavon_layout::{Doc, Tape, chomp, cr, hang, literal, real_length, tape_to_doc, vcat};
 
 use super::Writer;
 use super::nesting::{EXTRA_TABLE_LEVELS, nests_within};
+use super::page::{Page, Part};
 
 /// Pandoc writes the cells of a wide table and the caption of a list table two
 /// times, so their notes and images get new numbers. This limit on the tables
@@ -34,17 +35,17 @@ impl OutputBudget<'_> {
         Ok(())
     }
 
-    fn render(&self, doc: &Doc, width: Option<usize>, already_taken: usize) -> Result<String> {
+    fn render(&self, tape: &Tape, width: Option<usize>, already_taken: usize) -> Result<String> {
         let stop = self.context.layout_stop();
         let left = self.bytes_left.saturating_add(already_taken);
-        let text = doc.render_limited_with_stop(width, left, stop);
+        let text = tape.render_limited_with_stop(width, left, stop);
         self.context.check_deadline()?;
         text.ok_or_else(super::too_long)
     }
 }
 
 struct Slot {
-    doc: Doc,
+    part: Part,
     start: usize,
     end: usize,
     kind: Kind,
@@ -72,55 +73,66 @@ struct Layout {
 }
 
 impl Writer<'_> {
-    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
+    pub(super) fn table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         self.table_level += 1;
-        let doc = self.any_table(table, depth);
+        let result = self.any_table(out, table, depth);
         self.table_level -= 1;
-        doc
+        result
     }
 
-    fn any_table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
+    fn any_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         let limit = self.max_depth();
         if !nests_within(&table.caption.long, limit) {
             return Err(super::too_deep());
         }
         let text = blocks_to_inlines(&table.caption.long, limit).ok_or_else(super::too_deep)?;
-        let mut caption = self.inlines(&text, depth)?;
-        if self.options.list_tables {
-            if self.table_level <= MAX_REPEATS {
-                caption = self.inlines(&text, depth)?;
+        if !self.options.list_tables {
+            if text.is_empty() {
+                out.text(&self.table_body(table, depth)?);
+                return Ok(());
             }
-            let mut layout = self.layout(table, depth, table.col_specs.len())?;
-            let mut header = table.head.rows.first();
-            if header.is_some_and(|row| is_empty_row(row, table.col_specs.len())) {
-                layout.rows.remove_at(0);
-                header = None;
-            }
-            let mut head = literal(".. list-table::");
-            if !caption.is_empty() {
-                head = head + literal(" ") + caption;
-            }
-            if layout.fractions.iter().any(|width| *width > 0.0) {
-                let columns = self.options.columns.max(1) as f64;
-                let widths = layout.fractions.iter();
-                let widths = widths.map(|width| format!(" {}", (width * columns).round()));
-                let widths = widths.collect::<String>();
-                head = head.above(literal(crate::concat_slices(&["   :widths:", &widths])));
-            }
-            if header.is_some() {
-                head = head.above(literal("   :header-rows: 1"));
-            }
-            return Ok(head + blankline() + nest(3, layout.list()));
+            out.ascii(".. table:: ");
+            self.inlines(out, &text, depth)?;
+            out.blankline();
+            let nest = out.open_nest(3);
+            out.text(&self.table_body(table, depth)?);
+            out.close(nest);
+            return Ok(());
         }
-        let body = self.table_body(table, depth)?;
-        Ok(if text.is_empty() {
-            body
-        } else {
-            literal(".. table:: ") + caption + blankline() + nest(3, body)
-        })
+        let mut caption = out.record(|out| self.inlines(out, &text, depth))?.tape;
+        if self.table_level <= MAX_REPEATS {
+            caption = out.record(|out| self.inlines(out, &text, depth))?.tape;
+        }
+        let mut layout = self.layout(table, depth, table.col_specs.len())?;
+        let mut header = table.head.rows.first();
+        if header.is_some_and(|row| is_empty_row(row, table.col_specs.len())) {
+            layout.rows.remove_at(0);
+            header = None;
+        }
+        out.ascii(".. list-table::");
+        if !caption.is_empty() {
+            out.ascii(" ");
+            out.append(&caption);
+        }
+        if layout.fractions.iter().any(|width| *width > 0.0) {
+            let columns = self.options.columns.max(1) as f64;
+            let widths = layout.fractions.iter();
+            let widths = widths.map(|width| format!(" {}", (width * columns).round()));
+            out.cr();
+            out.parts(&["   :widths:", &widths.collect::<String>()]);
+        }
+        if header.is_some() {
+            out.cr();
+            out.ascii("   :header-rows: 1");
+        }
+        out.blankline();
+        let nest = out.open_nest(3);
+        out.doc(&layout.list());
+        out.close(nest);
+        Ok(())
     }
 
-    fn table_body(&mut self, table: &Table, depth: usize) -> Result<Doc> {
+    fn table_body(&mut self, table: &Table, depth: usize) -> Result<String> {
         let columns = self
             .width()
             .unwrap_or_else(|| usize::try_from(self.options.columns).unwrap_or(72))
@@ -180,6 +192,7 @@ impl Writer<'_> {
         self.full_output_budget()
             .take_lines(count - table.head.rows.len(), 0)?;
         let depth = depth + EXTRA_TABLE_LEVELS;
+        let mut cells_page = Page::recorder();
         let mut rows = Vec::with_capacity(count);
         for section in sections(table) {
             let mut above = vec![Above::default(); columns];
@@ -190,7 +203,7 @@ impl Writer<'_> {
                 let mut start = 0;
                 while let Some(&Above { bottom, end }) = above.get(start) {
                     let (mut end, mut kind) = (end, Kind::Continued);
-                    let mut doc = Doc::default();
+                    let mut part = Part::default();
                     if bottom <= index {
                         (end, kind) = (start + 1, Kind::Missing);
                         if let Some(cell) = cells.next() {
@@ -201,15 +214,17 @@ impl Writer<'_> {
                             let bottom = index.saturating_add(cell.row_span.max(1) as usize);
                             let covered = above.iter_mut().take(end).skip(start);
                             covered.for_each(|above| *above = Above { bottom, end });
-                            doc = if self.options.list_tables {
-                                self.item("- ".to_owned(), &cell.content, depth)?
-                            } else {
-                                self.blocks(&cell.content, depth)?
-                            };
+                            part = cells_page.record(|out| {
+                                if self.options.list_tables {
+                                    self.item(out, ["-", " "], &cell.content, depth)
+                                } else {
+                                    self.blocks(out, &cell.content, depth)
+                                }
+                            })?;
                         }
                     }
                     row.push(Slot {
-                        doc,
+                        part,
                         start,
                         end,
                         kind,
@@ -283,24 +298,25 @@ impl Layout {
             let mut cells = Vec::new();
             for cell in row {
                 let empty = cell.end - cell.start - usize::from(cell.kind == Kind::Cell);
-                cells.push(cell.doc);
+                cells.push(tape_to_doc(&cell.part.tape));
                 cells.extend((0..empty).map(|_| literal("- ") + cr()));
             }
             hang(2, literal("* "), chomp(vcat(cells))) + cr()
         }))
     }
 
-    fn simple(&mut self, columns: usize, mut budget: OutputBudget) -> Result<Option<Doc>> {
+    fn simple(&mut self, columns: usize, mut budget: OutputBudget) -> Result<Option<String>> {
         let empty = if self.empty_head { self.head } else { 0 };
         let mut widths = vec![0; self.fractions.len()];
         for cell in self.cells() {
             let width = widths.at_mut(cell.start);
-            *width = (*width).max(cell.doc.offset());
+            *width = (*width).max(cell.part.width);
         }
         // The first cell of a simple table and of its body cannot be empty.
         let blank = [empty, self.head].map(|index| {
             let first = self.rows.get(index).and_then(|row| row.first());
-            let blank = first.is_some_and(|cell| cell.kind == Kind::Cell && cell.doc.is_empty());
+            let blank =
+                first.is_some_and(|cell| cell.kind == Kind::Cell && cell.part.tape.is_empty());
             blank.then_some(index)
         });
         let blank = blank.into_iter().flatten().collect::<Vec<_>>();
@@ -316,30 +332,30 @@ impl Layout {
         }
         for index in blank {
             let first = self.rows.get_mut(index).and_then(|row| row.first_mut());
-            first.into_iter().for_each(|cell| cell.doc = literal("\\ "));
+            if let Some(cell) = first {
+                let mut tape = Tape::default();
+                tape.text("\\ ");
+                (cell.part.tape, cell.part.width) = (tape, 2);
+            }
         }
         self.rows.drain(..empty);
         self.head -= empty;
-        let rule = |mark: &str, spans: &mut dyn Iterator<Item = (usize, usize)>| {
-            let marks = spans.filter_map(|(start, end)| {
-                let width = widths.get(start..end)?.iter().sum::<usize>() + end - start - 1;
-                (width > 0 || mark == "-").then(|| mark.repeat(width))
-            });
-            literal(marks.collect::<Vec<_>>().join(" "))
-        };
-        let edge = || rule("=", &mut (0..widths.len()).map(|start| (start, start + 1)));
-        let mut out = edge();
+        let mut out = String::new();
+        let columns = || (0..widths.len()).map(|start| (start, start + 1));
+        push_simple_rule(&mut out, "=", &widths, &mut columns());
         for (index, row) in self.rows.iter().enumerate() {
             let cells = row.iter().filter(|cell| cell.kind == Kind::Cell);
-            out = out.above(simple_row(cells.clone(), &widths, &mut budget)?);
+            simple_row(&mut out, cells.clone(), &widths, &mut budget)?;
             if cells.clone().any(|cell| cell.end > cell.start + 1) {
-                out = out.above(rule("-", &mut cells.map(|cell| (cell.start, cell.end))));
+                let mut spans = cells.map(|cell| (cell.start, cell.end));
+                push_simple_rule(&mut out, "-", &widths, &mut spans);
             }
             if index + 1 == self.head {
-                out = out.above(edge());
+                push_simple_rule(&mut out, "=", &widths, &mut columns());
             }
         }
-        Ok(Some(out.above(edge())))
+        push_simple_rule(&mut out, "=", &widths, &mut columns());
+        Ok(Some(out))
     }
 
     fn grid_widths(&self, columns: usize, unwrapped: bool) -> Vec<usize> {
@@ -359,11 +375,11 @@ impl Layout {
         let cells = self.rows.iter().flatten();
         for cell in cells.filter(|cell| cell.kind != Kind::Continued) {
             let given = part(self.fractions.at(cell.start..cell.end));
-            let whole = cell.doc.offset();
+            let whole = cell.part.width;
             let word = if unwrapped {
                 whole.max(1)
             } else {
-                cell.doc.min_offset()
+                cell.part.word
             };
             widen(&mut least, cell, word);
             if given > 0 {
@@ -381,11 +397,11 @@ impl Layout {
         fixed.iter().zip(least).map(|(a, b)| (*a).max(b)).collect()
     }
 
-    fn grid(&self, widths: &[usize], mut budget: OutputBudget) -> Result<Doc> {
+    fn grid(&self, widths: &[usize], mut budget: OutputBudget) -> Result<String> {
         let count = self.rows.len();
         if widths.is_empty() || count == 0 {
             budget.take_lines(count, "|  |".len())?;
-            return Ok(literal(vec!["|  |"; count].join("\n")));
+            return Ok(vec!["|  |"; count].join("\n"));
         }
         let line = widths.iter().sum::<usize>() + 3 * widths.len() + 1;
         budget.take_lines(2 * count + 1, line)?;
@@ -397,7 +413,10 @@ impl Layout {
             for cell in row {
                 let width = widths.at(cell.start..cell.end).iter().sum::<usize>()
                     + 3 * (cell.end - cell.start - 1);
-                cells.push((width, budget.render(&cell.doc, Some(width), line + 1)?));
+                cells.push((
+                    width,
+                    budget.render(&cell.part.tape, Some(width), line + 1)?,
+                ));
             }
             let (height, mut cells) = lines_of_cells(&cells);
             budget.take_lines(height.max(1) - 1, line)?;
@@ -413,7 +432,7 @@ impl Layout {
             }
         }
         self.push_grid_rule(count, widths, &mut out);
-        Ok(literal(out))
+        Ok(out)
     }
 
     fn push_grid_rule(&self, index: usize, widths: &[usize], out: &mut String) {
@@ -476,11 +495,49 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     }
 }
 
+/// Adds a line that `write` makes, unless it is empty.
+fn push_line(out: &mut String, write: impl FnOnce(&mut String)) -> usize {
+    let end = out.len();
+    if end > 0 {
+        out.push('\n');
+    }
+    let start = out.len();
+    write(out);
+    let len = out.len() - start;
+    if len == 0 {
+        out.truncate(end);
+    }
+    len
+}
+
+fn push_simple_rule(
+    out: &mut String,
+    mark: &str,
+    widths: &[usize],
+    spans: &mut dyn Iterator<Item = (usize, usize)>,
+) {
+    push_line(out, |out| {
+        let mut separator = "";
+        for (start, end) in spans {
+            let Some(columns) = widths.get(start..end) else {
+                continue;
+            };
+            let width = columns.iter().sum::<usize>() + end - start - 1;
+            if width > 0 || mark == "-" {
+                out.push_str(separator);
+                out.extend(std::iter::repeat_n(mark, width));
+                separator = " ";
+            }
+        }
+    });
+}
+
 fn simple_row<'c>(
+    out: &mut String,
     cells: impl Iterator<Item = &'c Slot>,
     widths: &[usize],
     budget: &mut OutputBudget,
-) -> Result<Doc> {
+) -> Result<()> {
     let mut cells = cells.peekable();
     let mut texts = Vec::new();
     while let Some(cell) = cells.next() {
@@ -488,20 +545,23 @@ fn simple_row<'c>(
         let padded = widths.get(cell.start..cell.end - usize::from(last));
         let padded = padded.unwrap_or_default();
         let width = padded.iter().sum::<usize>() + padded.len();
-        let least = if last || cell.doc.is_empty() { 0 } else { 2 };
-        texts.push((width.max(least), budget.render(&cell.doc, None, 0)?));
+        let least = if last || cell.part.tape.is_empty() {
+            0
+        } else {
+            2
+        };
+        texts.push((width.max(least), budget.render(&cell.part.tape, None, 0)?));
     }
     let (height, mut texts) = lines_of_cells(&texts);
-    let mut rows = Vec::new();
     for _ in 0..height {
-        let mut out = String::new();
-        for (width, lines) in &mut texts {
-            push_padded(&mut out, lines.next().unwrap_or_default(), *width);
-        }
-        budget.take_lines(1, out.len())?;
-        rows.push(literal(out));
+        let len = push_line(out, |out| {
+            for (width, lines) in &mut texts {
+                push_padded(out, lines.next().unwrap_or_default(), *width);
+            }
+        });
+        budget.take_lines(1, len)?;
     }
-    Ok(vcat(rows))
+    Ok(())
 }
 
 fn lines_of_cells(cells: &[(usize, String)]) -> (usize, Vec<(usize, Split<'_, char>)>) {
@@ -517,5 +577,6 @@ fn lines_of_cells(cells: &[(usize, String)]) -> (usize, Vec<(usize, Split<'_, ch
 
 fn push_padded(out: &mut String, text: &str, width: usize) {
     out.push_str(text);
-    out.push_str(&" ".repeat(width.saturating_sub(real_length(text))));
+    let fill = width.saturating_sub(real_length(text));
+    out.extend(std::iter::repeat_n(" ", fill));
 }

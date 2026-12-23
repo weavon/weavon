@@ -2,13 +2,10 @@ use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
 use weavon_core::shared::auto_identifier;
 use weavon_core::{Extension, FormatId};
-use weavon_layout::{
-    Doc, Parts, blankline, cr, hang, literal, nest, nestle, nowrap, prefixed, space, split_edges,
-    vcat, vsep,
-};
+use weavon_layout::{split_edges, tape_to_doc};
 
 use super::Writer;
-use super::inlines::image_options;
+use super::page::{Lead, Page};
 
 const ADMONITIONS: &[&str] = &[
     "attention",
@@ -23,26 +20,29 @@ const ADMONITIONS: &[&str] = &[
     "admonition",
 ];
 
+/// The longest marker is a 64-bit number between parentheses.
+const MARKER_FILL: &str = "                                ";
+
 /// A comment that keeps a block quote out of the block before it.
-fn comment() -> Doc {
-    literal("..") + blankline()
+fn comment(out: &mut Page) {
+    out.ascii("..");
+    out.blankline();
 }
 
 impl Writer<'_> {
-    pub(super) fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
-        let mut out = Doc::default();
-        self.blocks_into(blocks, depth, false, &mut out)?;
-        Ok(out)
+    pub(super) fn blocks(&mut self, out: &mut Page, blocks: &[Block], depth: usize) -> Result<()> {
+        self.sections(out, blocks, depth, false)
     }
 
-    pub(super) fn blocks_into(
+    pub(super) fn sections(
         &mut self,
+        out: &mut Page,
         blocks: &[Block],
         depth: usize,
         compact_headings: bool,
-        out: &mut dyn Parts,
     ) -> Result<()> {
         self.check_limits(depth)?;
+        let start = out.position();
         let mut indented = false;
         let mut section_levels = Vec::new();
         for block in blocks {
@@ -57,135 +57,223 @@ impl Writer<'_> {
             };
             let separate = indented && matches!(block, Block::BlockQuote(_));
             if separate {
-                out.push_below(comment());
+                out.line_below(start);
+                comment(out);
             }
-            out.push_below(self.block(block, depth + 1, level)?);
+            let above = out.line_below(start);
+            self.block(out, block, depth + 1, level)?;
+            out.wrote_since(above);
             indented = !separate && takes_indent(block);
         }
         Ok(())
     }
 
-    fn block(&mut self, block: &Block, depth: usize, heading_level: Option<i64>) -> Result<Doc> {
-        Ok(match block {
-            Block::Plain(text) => self.inlines(text, depth)?,
+    fn block(
+        &mut self,
+        out: &mut Page,
+        block: &Block,
+        depth: usize,
+        heading_level: Option<i64>,
+    ) -> Result<()> {
+        match block {
+            Block::Plain(text) => self.inlines(out, text, depth)?,
             Block::Para(text) if text.iter().any(|i| matches!(i, Inline::LineBreak)) => {
                 let lines = text.split(|i| matches!(i, Inline::LineBreak)).enumerate();
                 let lines = lines.filter(|(index, line)| *index == 0 || !line.is_empty());
-                self.line_block(&mut lines.map(|(_, line)| line), depth)?
+                self.line_block(out, &mut lines.map(|(_, line)| line), depth)?;
             }
-            Block::Para(text) => self.inlines(text, depth)? + blankline(),
+            Block::Para(text) => {
+                self.inlines(out, text, depth)?;
+                out.blankline();
+            }
             Block::LineBlock(lines) => {
-                self.line_block(&mut lines.iter().map(Vec::as_slice), depth)?
+                self.line_block(out, &mut lines.iter().map(Vec::as_slice), depth)?;
             }
-            Block::Header(b) => self.header(b, depth, heading_level)?,
-            Block::HorizontalRule => blankline() + literal("--------------") + blankline(),
-            Block::BlockQuote(blocks) => nest(3, self.blocks(blocks, depth)?) + blankline(),
-            Block::CodeBlock(b) => self.code(&b.0, &b.1),
-            Block::RawBlock(b) if b.0 == FormatId::Rst => literal(&b.1),
+            Block::Header(b) => self.header(out, b, depth, heading_level)?,
+            Block::HorizontalRule => {
+                out.blankline();
+                out.ascii("--------------");
+                out.blankline();
+            }
+            Block::BlockQuote(blocks) => {
+                let nest = out.open_nest(3);
+                self.blocks(out, blocks, depth)?;
+                out.close(nest);
+                out.blankline();
+            }
+            Block::CodeBlock(b) => self.code(out, &b.0, &b.1),
+            Block::RawBlock(b) if b.0 == FormatId::Rst => out.text(&b.1),
             Block::RawBlock(b) => {
                 let format = if b.0 == "tex" { "latex" } else { b.0.as_str() };
-                directive(
-                    literal(crate::concat_slices(&[".. raw:: ", format])),
-                    literal(&b.1),
-                )
+                out.blankline();
+                out.parts(&[".. raw:: ", format]);
+                body_text(out, &b.1);
             }
-            Block::BulletList(items) => {
-                self.list(items, vec!["-".to_owned(); items.len()], depth)?
-            }
+            Block::BulletList(items) => self.list(out, items, &[], depth)?,
             Block::OrderedList(b) => {
                 let markers = (0..b.1.len()).map(|index| number_marker(b.0, index));
-                self.list(&b.1, markers.collect(), depth)?
+                self.list(out, &b.1, &markers.collect::<Vec<_>>(), depth)?;
             }
             Block::DefinitionList(items) => {
-                let mut out = blankline();
+                out.blankline();
                 for (term, definitions) in items {
-                    let term = nowrap(self.inlines(term, depth)?);
-                    let mut body = Doc::default();
-                    for (index, blocks) in definitions.iter().enumerate() {
-                        body.push_below(if index == 0 {
-                            self.indented_blocks(blocks, depth)?
-                        } else {
-                            self.blocks(blocks, depth)?
-                        });
-                    }
-                    let end = if is_tight(definitions) {
-                        cr()
-                    } else {
-                        blankline()
-                    };
-                    out += term.above(nest(3, nestle(body))) + end;
+                    self.definition(out, term, definitions, depth)?;
                 }
-                out + blankline()
+                out.blankline();
             }
             Block::Div(b) => {
                 let (attr, mut content) = (&b.0, b.1.as_slice());
                 let name = attr.classes.first().map_or("", |class| class.as_str());
-                let head = if ADMONITIONS.contains(&name) {
+                out.blankline();
+                if ADMONITIONS.contains(&name) {
                     if let Some((Block::Div(title), rest)) = content.split_first()
                         && title.0.has_class("title")
                     {
                         content = rest;
                     }
-                    literal(crate::concat_slices(&[".. ", name, "::"]))
+                    out.parts(&[".. ", name, "::"]);
                 } else {
-                    literal(".. container::") + space() + literal(classes(attr))
-                };
-                let body = self.indented_blocks(content, depth)?;
-                directive(head.above(name_field(&attr.id)), body)
+                    out.ascii(".. container::");
+                    out.space();
+                    out.text(&classes(attr));
+                }
+                name_field(out, &attr.id);
+                out.blankline();
+                let nest = out.open_nest(3);
+                self.indented_blocks(out, content, depth)?;
+                out.close(nest);
+                out.blankline();
             }
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
                 if let Some((image, label, target)) = figure_image(blocks) {
-                    let title = if label.is_empty() {
-                        literal(&target.title)
-                    } else {
-                        self.inlines(label, depth)?
-                    };
-                    let head = hang(3, literal(".. figure::"), space() + literal(&target.url))
-                        .above(image_options(image, Some((attr, title)), None));
-                    let caption = split_edges(self.blocks(&caption.long, depth)?).1;
-                    head.above_blank(nest(3, caption)) + blankline()
+                    out.ascii(".. figure::");
+                    let nest = out.open_nest(3);
+                    out.space();
+                    out.text(&target.url);
+                    out.close(nest);
+                    self.figure_options(out, image, attr, (label, target), depth)?;
+                    let caption = out.record(|out| self.blocks(out, &caption.long, depth))?;
+                    let caption = split_edges(tape_to_doc(&caption.tape)).1;
+                    let below = out.position();
+                    out.lead(Lead::Blank);
+                    let nest = out.open_nest(3);
+                    out.doc(&caption);
+                    out.close(nest);
+                    out.wrote_since(below);
+                    out.blankline();
                 } else {
-                    let head = literal(".. container:: float") + space() + literal(classes(attr));
-                    let body = self.blocks(blocks, depth)?;
-                    directive(head.above(name_field(&attr.id)), body)
+                    out.blankline();
+                    out.ascii(".. container:: float");
+                    out.space();
+                    out.text(&classes(attr));
+                    name_field(out, &attr.id);
+                    out.blankline();
+                    let nest = out.open_nest(3);
+                    self.blocks(out, blocks, depth)?;
+                    out.close(nest);
+                    out.blankline();
                 }
             }
-            Block::Table(table) => blankline() + self.table(table, depth)? + blankline(),
-        })
+            Block::Table(table) => {
+                out.blankline();
+                self.table(out, table, depth)?;
+                out.blankline();
+            }
+        }
+        Ok(())
+    }
+
+    fn definition(
+        &mut self,
+        out: &mut Page,
+        term: &[Inline],
+        definitions: &[Vec<Block>],
+        depth: usize,
+    ) -> Result<()> {
+        let start = out.position();
+        self.unbroken(out, |out, writer| writer.inlines(out, term, depth))?;
+        let above = out.line_below(start);
+        let nest = out.open_nest(3);
+        let body = out.position();
+        let outer = out.open_nestle();
+        for (index, blocks) in definitions.iter().enumerate() {
+            let below = out.line_below(body);
+            if index == 0 {
+                self.indented_blocks(out, blocks, depth)?;
+            } else {
+                self.blocks(out, blocks, depth)?;
+            }
+            out.wrote_since(below);
+        }
+        out.close_nestle(body, outer);
+        out.close(nest);
+        out.wrote_since(above);
+        if is_tight(definitions) {
+            out.cr();
+        } else {
+            out.blankline();
+        }
+        Ok(())
+    }
+
+    /// Writes content without a break at a space.
+    pub(super) fn unbroken(
+        &mut self,
+        out: &mut Page,
+        write: impl FnOnce(&mut Page, &mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let outer = std::mem::replace(&mut out.nowrap, true);
+        write(out, self)?;
+        out.nowrap = outer;
+        Ok(())
     }
 
     fn line_block(
         &mut self,
+        out: &mut Page,
         lines: &mut dyn Iterator<Item = &[Inline]>,
         depth: usize,
-    ) -> Result<Doc> {
-        let mut out = Doc::default();
+    ) -> Result<()> {
+        let start = out.position();
         for line in lines {
-            out.push_below(hang(2, literal("| "), self.inlines(line, depth)?));
+            out.line_below(start);
+            out.ascii("| ");
+            let nest = out.open_nest(2);
+            self.inlines(out, line, depth)?;
+            out.close(nest);
         }
-        Ok(out + blankline())
+        out.blankline();
+        Ok(())
     }
 
     fn header(
         &mut self,
+        out: &mut Page,
         (level, attr, text): &(i64, Attr, Vec<Inline>),
         depth: usize,
         compact_level: Option<i64>,
-    ) -> Result<Doc> {
-        let title = nowrap(self.inlines(text, depth)?);
+    ) -> Result<()> {
         if depth > 1 {
-            let mut body = literal("rubric:: ") + title;
+            out.ascii(".. ");
+            let nest = out.open_nest(3);
+            out.ascii("rubric:: ");
+            self.unbroken(out, |out, writer| writer.inlines(out, text, depth))?;
             for (name, value) in [
                 (":name: ", &*attr.id),
                 (":class: ", &attr.classes.join(" ")),
             ] {
                 if !value.is_empty() {
-                    body = body.above(literal(crate::concat_slices(&[name, value])));
+                    out.cr();
+                    out.parts(&[name, value]);
                 }
             }
-            return Ok(hang(3, literal(".. "), body) + blankline());
+            out.close(nest);
+            out.blankline();
+            return Ok(());
         }
+        let title =
+            out.record(|out| self.unbroken(out, |out, writer| writer.inlines(out, text, depth)))?;
         let mark = match compact_level.unwrap_or(*level) {
             1 => "=",
             2 => "-",
@@ -194,81 +282,123 @@ impl Writer<'_> {
             5 => "'",
             _ => " ",
         };
-        let mut out = Doc::default();
-        let auto = auto_identifier(text, self.options.extensions);
-        let auto = if auto.is_empty() { "section" } else { &auto };
-        if !attr.id.is_empty() && attr.id != auto {
-            out = literal(crate::concat_slices(&[".. _", &attr.id, ":"])) + blankline();
+        if !attr.id.is_empty() {
+            let auto = auto_identifier(text, self.options.extensions);
+            if attr.id != if auto.is_empty() { "section" } else { &auto } {
+                out.parts(&[".. _", &attr.id, ":"]);
+                out.blankline();
+            }
         }
-        let under = literal(mark.repeat(title.offset()));
-        Ok(out + title.above(under) + blankline())
+        let start = out.position();
+        out.append(&title.tape);
+        let above = out.line_below(start);
+        out.text(&mark.repeat(title.width));
+        out.wrote_since(above);
+        out.recycle(title.tape);
+        out.blankline();
+        Ok(())
     }
 
-    fn code(&self, attr: &Attr, body: &str) -> Doc {
+    fn code(&self, out: &mut Page, attr: &Attr, body: &str) {
         if self.options.extensions.contains(Extension::LiterateHaskell)
             && attr.has_class("haskell")
             && attr.has_class("literate")
         {
-            return prefixed("> ", literal(body)) + blankline();
+            let start = out.position();
+            out.lead(Lead::Prefix("> "));
+            out.text(body);
+            out.close(start);
+            out.blankline();
+            return;
         }
-        let Some(language) = code_language(attr) else {
-            return literal("::") + blankline() + nest(3, literal(body)) + blankline();
-        };
-        let mut head = literal(crate::concat_slices(&[".. code:: ", language]));
-        if attr.has_class("numberLines") {
-            let start = attr.get("startFrom");
-            let start = start.map_or_else(String::new, |start| crate::concat_slices(&[" ", start]));
-            head = head.above(literal(crate::concat_slices(&[
-                "   :number-lines:",
-                &start,
-            ])));
-        }
-        directive(head, literal(body))
-    }
-
-    pub(super) fn indented_blocks(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
-        let body = self.blocks(blocks, depth)?;
-        Ok(if matches!(blocks.first(), Some(Block::BlockQuote(_))) {
-            comment() + body
+        if let Some(language) = code_language(attr) {
+            out.blankline();
+            out.parts(&[".. code:: ", language]);
+            if attr.has_class("numberLines") {
+                out.cr();
+                out.ascii("   :number-lines:");
+                if let Some(start) = attr.get("startFrom") {
+                    out.parts(&[" ", start]);
+                }
+            }
         } else {
-            body
-        })
-    }
-
-    pub(super) fn item(&mut self, marker: String, item: &[Block], depth: usize) -> Result<Doc> {
-        let body = hang(
-            marker.len(),
-            literal(marker),
-            self.indented_blocks(item, depth)?,
-        );
-        let tight = item.is_empty() || ends_plain(item);
-        Ok(body + if tight { cr() } else { blankline() })
-    }
-
-    fn list(&mut self, items: &[Vec<Block>], markers: Vec<String>, depth: usize) -> Result<Doc> {
-        let width = markers.iter().map(String::len).max().unwrap_or(0) + 1;
-        let mut docs = Vec::with_capacity(items.len());
-        for (item, marker) in items.iter().zip(markers) {
-            docs.push(self.item(format!("{marker:<width$}"), item, depth)?);
+            out.ascii("::");
         }
-        let items = if is_tight(items) {
-            vcat(docs)
+        body_text(out, body);
+    }
+
+    pub(super) fn indented_blocks(
+        &mut self,
+        out: &mut Page,
+        blocks: &[Block],
+        depth: usize,
+    ) -> Result<()> {
+        if matches!(blocks.first(), Some(Block::BlockQuote(_))) {
+            comment(out);
+        }
+        self.blocks(out, blocks, depth)
+    }
+
+    /// Writes an item with a marker that `spaces` fills up to the indent.
+    pub(super) fn item(
+        &mut self,
+        out: &mut Page,
+        [marker, spaces]: [&str; 2],
+        item: &[Block],
+        depth: usize,
+    ) -> Result<()> {
+        out.parts(&[marker, spaces]);
+        let nest = out.open_nest(marker.len() + spaces.len());
+        self.indented_blocks(out, item, depth)?;
+        out.close(nest);
+        if item.is_empty() || ends_plain(item) {
+            out.cr();
         } else {
-            vsep(docs)
-        };
-        Ok(blankline() + items + blankline())
+            out.blankline();
+        }
+        Ok(())
+    }
+
+    /// Writes a bullet list when `markers` is empty.
+    fn list(
+        &mut self,
+        out: &mut Page,
+        items: &[Vec<Block>],
+        markers: &[String],
+        depth: usize,
+    ) -> Result<()> {
+        let width = markers.iter().map(String::len).max().unwrap_or(1) + 1;
+        let tight = is_tight(items);
+        out.blankline();
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 && tight {
+                out.cr();
+            } else if index > 0 {
+                out.blankline();
+            }
+            let marker = markers.get(index).map_or("-", String::as_str);
+            let fill = MARKER_FILL.get(..width - marker.len());
+            self.item(out, [marker, fill.unwrap_or_default()], item, depth)?;
+        }
+        out.blankline();
+        Ok(())
     }
 }
 
-fn directive(head: Doc, body: Doc) -> Doc {
-    blankline() + head + blankline() + nest(3, body) + blankline()
+/// Writes the text of a directive after its head.
+fn body_text(out: &mut Page, text: &str) {
+    out.blankline();
+    let nest = out.open_nest(3);
+    out.text(text);
+    out.close(nest);
+    out.blankline();
 }
 
-fn name_field(id: &str) -> Doc {
-    if id.is_empty() {
-        return Doc::default();
+fn name_field(out: &mut Page, id: &str) {
+    if !id.is_empty() {
+        out.cr();
+        out.parts(&["   :name: ", id]);
     }
-    literal(crate::concat_slices(&["   :name: ", id]))
 }
 
 fn classes(attr: &Attr) -> String {

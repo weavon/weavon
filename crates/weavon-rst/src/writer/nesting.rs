@@ -13,6 +13,66 @@ const FREE_NEW_INLINES: usize = 8;
 
 pub(super) const EXTRA_TABLE_LEVELS: usize = 1;
 
+/// Tells whether [`flatten`] keeps `inlines` as they are. The answer is also
+/// `false` for some rare inlines that it keeps, and for inlines that do not
+/// nest within `depth`.
+pub(super) fn is_flat(inlines: &[Inline], depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    let mut last: Option<&Inline> = None;
+    let mut last_is_plain = true;
+    inlines.iter().all(|inline| {
+        let before = last.replace(inline);
+        let is_plain = match inline {
+            Inline::Str(text) => !text.is_empty(),
+            other => is_space(other),
+        };
+        if std::mem::replace(&mut last_is_plain, is_plain) && is_plain {
+            return true;
+        }
+        let is_joined = before.is_none_or(|before| {
+            (!is_markup(before) || can_follow(inline))
+                && (!is_markup(inline) || can_precede(before))
+                && !(is_display_math(before) && matches!(inline, Inline::Space))
+        });
+        is_joined && (is_plain || is_flat_inline(inline, depth))
+    })
+}
+
+fn is_flat_inline(inline: &Inline, depth: usize) -> bool {
+    match inline {
+        Inline::Str(_) => return false,
+        Inline::Note(blocks) => {
+            return blocks.iter().all(|block| {
+                matches!(block, Block::Plain(text) | Block::Para(text)
+                    if is_flat(text, depth.saturating_sub(1)))
+            });
+        }
+        Inline::Cite(b) => {
+            let mut hidden = b.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
+            if !hidden.all(|text| is_flat(text, depth)) {
+                return false;
+            }
+        }
+        _ => {}
+    }
+    let Some(inner) = content(inline) else {
+        return true;
+    };
+    let is_whole = |child: &Inline| {
+        !holds_text_only(child) || matches!((inline, child), (Inline::Link(_), Inline::Image(_)))
+    };
+    let is_edge =
+        |child: Option<&Inline>| !matches!(child, None | Some(Inline::Space | Inline::SoftBreak));
+    if inner.is_empty() {
+        return matches!(inline, Inline::Link(_) | Inline::Image(_));
+    }
+    (!holds_text_only(inline) || inner.iter().all(is_whole))
+        && (!is_markup(inline) || is_edge(inner.first()) && is_edge(inner.last()))
+        && is_flat(inner, depth)
+}
+
 pub(super) fn flatten(
     inlines: &[Inline],
     context: &Context,
@@ -231,6 +291,7 @@ pub(super) fn inlines_nest_within(inlines: &[Inline], depth: usize) -> bool {
         return false;
     };
     inlines.iter().all(|inline| match inline {
+        Inline::Str(_) | Inline::Space => true,
         Inline::Note(blocks) => nests_within(blocks, depth),
         Inline::Cite(b) => {
             let mut parts = b.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
