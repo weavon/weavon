@@ -1,9 +1,8 @@
 //! The values of the properties of a packet, as RDF gives them (ISO
 //! 16684-1, 7).
 
-use std::collections::BTreeSet;
-
 use crate::pdfx::xml::{Attribute, QName, RDF, XML, XMLNS};
+use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
 
 pub(super) enum Value {
@@ -16,6 +15,14 @@ pub(super) enum Value {
 pub(super) struct Item {
     pub(super) value: Value,
     pub(super) has_language: bool,
+}
+
+/// Returns a name that occurs two times or more.
+pub(super) fn repeated(names: Vec<&QName>) -> Option<&QName> {
+    let names = sorted_by(names, |a, b| a.key().cmp(&b.key()));
+    let next = names.iter().skip(1);
+    let mut pairs = names.iter().zip(next);
+    pairs.find_map(|(name, next)| (name.key() == next.key()).then_some(*name))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -201,9 +208,7 @@ impl Builder {
     /// A node with a `rdf:value` is that value with qualifiers (ISO 16684-1,
     /// 7.8).
     fn structure(&mut self, mut fields: Vec<(QName, Value)>) -> Value {
-        let mut names = BTreeSet::new();
-        let mut keys = fields.iter().map(|(name, _)| name.key());
-        if !keys.all(|key| names.insert(key)) {
+        if repeated(fields.iter().map(|(name, _)| name).collect()).is_some() {
             self.refuse("a structure has the same field two times");
         }
         match fields.iter().position(|(name, _)| name.is(RDF, "value")) {

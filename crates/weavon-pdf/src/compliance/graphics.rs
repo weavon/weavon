@@ -79,6 +79,12 @@ impl Walk<'_, '_> {
         })
     }
 
+    fn forbid(&mut self, dict: &Dict, key: &str, defect: &str) {
+        if !self.entry(dict, key).is_null() {
+            self.refuse(defect);
+        }
+    }
+
     fn push(&mut self, kind: Kind, object: Option<&Object>) {
         let Some(object) = object else {
             return;
@@ -161,16 +167,12 @@ impl Walk<'_, '_> {
     }
 
     fn state(&mut self, dict: &Dict) {
-        if !self.entry(dict, "TR").is_null() {
-            self.refuse("has a graphics state with /TR");
-        }
+        self.forbid(dict, "TR", "has a graphics state with /TR");
         let transfer = self.entry(dict, "TR2");
         if !transfer.is_null() && transfer.as_name() != Some("Default") {
             self.refuse("has a graphics state with a /TR2 that is not /Default");
         }
-        if !self.entry(dict, "HTP").is_null() {
-            self.refuse("has a graphics state with /HTP");
-        }
+        self.forbid(dict, "HTP", "has a graphics state with /HTP");
         let blend = self.entry(dict, "BM");
         let is_known = match blend.as_array() {
             Some(modes) => modes.iter().all(|mode| self.is_blend_mode(mode)),
@@ -202,9 +204,7 @@ impl Walk<'_, '_> {
     /// Checks a halftone, or the halftone of `colorant` in a halftone of type
     /// 5 (ISO 19005-2, 6.2.5).
     fn halftone(&mut self, dict: &Dict, colorant: Option<&str>) {
-        if !self.entry(dict, "HalftoneName").is_null() {
-            self.refuse("has a halftone with /HalftoneName");
-        }
+        self.forbid(dict, "HalftoneName", "has a halftone with /HalftoneName");
         let has_transfer = !self.entry(dict, "TransferFunction").is_null();
         let needs_transfer = match colorant {
             Some("Default") => has_transfer,
@@ -241,15 +241,11 @@ impl Walk<'_, '_> {
 
     fn x_object(&mut self, object: &Object, dict: &Dict) {
         self.metadata(dict);
-        if !self.entry(dict, "OPI").is_null() {
-            self.refuse("has an image or a form with /OPI");
-        }
+        self.forbid(dict, "OPI", "has an image or a form with /OPI");
         let subtype = self.entry(dict, "Subtype");
         match subtype.as_name() {
             Some("Image") => {
-                if !self.entry(dict, "Alternates").is_null() {
-                    self.refuse("has an image with /Alternates");
-                }
+                self.forbid(dict, "Alternates", "has an image with /Alternates");
                 if matches!(self.entry(dict, "Interpolate"), Object::Bool(true)) {
                     self.refuse("has an image with /Interpolate true");
                 }
@@ -260,13 +256,11 @@ impl Walk<'_, '_> {
             }
             Some("PS") => self.refuse("has a PostScript object"),
             _ => {
-                let is_postscript = self.entry(dict, "Subtype2").as_name() == Some("PS");
-                if is_postscript || !self.entry(dict, "PS").is_null() {
+                if self.entry(dict, "Subtype2").as_name() == Some("PS") {
                     self.refuse("has a form with PostScript");
                 }
-                if !self.entry(dict, "Ref").is_null() {
-                    self.refuse("has a form with /Ref");
-                }
+                self.forbid(dict, "PS", "has a form with PostScript");
+                self.forbid(dict, "Ref", "has a form with /Ref");
                 self.stream_content(object, dict);
             }
         }

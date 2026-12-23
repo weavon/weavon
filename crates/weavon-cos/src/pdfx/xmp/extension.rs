@@ -12,14 +12,6 @@ const PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
 const TYPE: &str = "http://www.aiim.org/pdfa/ns/type#";
 const FIELD: &str = "http://www.aiim.org/pdfa/ns/field#";
 
-pub(super) struct Schema {
-    pub(super) properties: BTreeMap<String, String>,
-    pub(super) structures: Structures,
-}
-
-/// For two schemas of one namespace, the last one applies, as in veraPDF.
-pub(super) type Schemas = BTreeMap<String, Schema>;
-
 struct Description<'v> {
     texts: [&'v str; 4],
     list: &'v [Item],
@@ -67,20 +59,22 @@ fn description<'v>(
 }
 
 /// Reads the value of `pdfaExtension:schemas`. Returns `None` when a
-/// description does not have the fields of ISO 19005-2, Tables 5 to 9.
-pub(super) fn read(value: &Value) -> Option<Schemas> {
+/// description does not have the fields of ISO 19005-2, Tables 5 to 9. The key
+/// of a schema is its namespace.
+pub(super) fn read(value: &Value) -> Option<Structures> {
     let Value::Array(b'B', items) = value else {
         return None;
     };
-    let mut schemas = Schemas::new();
+    let mut schemas = Structures::new();
     for item in items {
-        let (namespace, schema) = schema(&item.value)?;
-        schemas.insert(namespace, schema);
+        let schema = schema(&item.value)?;
+        // For two schemas of one namespace, the last one applies, as in veraPDF.
+        schemas.insert(schema.namespace.clone(), schema);
     }
     Some(schemas)
 }
 
-fn schema(value: &Value) -> Option<(String, Schema)> {
+fn schema(value: &Value) -> Option<Structure> {
     let texts = "namespaceURI schema prefix";
     let found = description(value, SCHEMA, texts, "property", "valueType")?;
     let [namespace, ..] = found.texts;
@@ -94,6 +88,7 @@ fn schema(value: &Value) -> Option<(String, Schema)> {
         structure.or_insert_with(|| Structure {
             namespace: namespace.to_owned(),
             fields: BTreeMap::new(),
+            types: Structures::new(),
         });
         lists.push((name, found.list));
     }
@@ -121,9 +116,9 @@ fn schema(value: &Value) -> Option<(String, Schema)> {
         let property = properties.entry(name.to_owned());
         property.or_insert(value_type);
     }
-    let schema = Schema {
-        properties,
-        structures,
-    };
-    Some((namespace.to_owned(), schema))
+    Some(Structure {
+        namespace: namespace.to_owned(),
+        fields: properties,
+        types: structures,
+    })
 }

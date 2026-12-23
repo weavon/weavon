@@ -165,10 +165,13 @@ pub(super) fn type_of(name: &QName) -> Option<&'static str> {
     type_in(schema[2], &name.local)
 }
 
+/// A structure, or an extension schema with its properties as the fields.
 pub(super) struct Structure {
     pub(super) namespace: String,
     /// Each field with its type. A structure with no field is text.
     pub(super) fields: BTreeMap<String, String>,
+    /// The value types that an extension schema defines.
+    pub(super) types: Structures,
 }
 
 pub(super) type Structures = BTreeMap<String, Structure>;
@@ -334,6 +337,7 @@ mod tests {
         let structure = Structure {
             namespace: String::new(),
             fields: BTreeMap::new(),
+            types: Structures::new(),
         };
         let own = Structures::from([("My".to_owned(), structure)]);
         for (text, expected) in [

@@ -6,7 +6,6 @@ mod value;
 
 use std::ops::Range;
 
-use self::extension::Schemas;
 use self::types::Structures;
 use self::value::{Builder, Value};
 use super::claims::{PDFA_ID, PDFUA_ID};
@@ -16,7 +15,6 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
-use crate::sort::sorted_by;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
@@ -310,10 +308,8 @@ impl Xmp {
         if let Some(defect) = self.rdf_defect {
             return Some(defect.to_owned());
         }
-        let names: Vec<&QName> = self.properties.iter().map(|item| &item.name).collect();
-        let names = sorted_by(names, |a, b| a.key().cmp(&b.key()));
-        let pair = names.windows(2).find(|pair| pair[0].key() == pair[1].key());
-        pair.map(|pair| format!("the property {} occurs two times", pair[0].local))
+        let name = value::repeated(self.properties.iter().map(|item| &item.name).collect())?;
+        Some(format!("the property {} occurs two times", name.local))
     }
 
     /// Returns the first reason why PDF/A-2 does not permit the packet (ISO
@@ -327,7 +323,7 @@ impl Xmp {
             return Some(defect);
         }
         let defect = |name: &QName, reason| Some(format!("the property {} {reason}", name.local));
-        let mut extensions = Schemas::new();
+        let mut extensions = Structures::new();
         let mut schemas = self.properties.iter();
         if let Some(schemas) = schemas.find(|property| property.name.is(EXTENSION, "schemas")) {
             match schemas.value.as_ref().and_then(extension::read) {
@@ -343,9 +339,9 @@ impl Xmp {
             }
             let extension = extensions.get(&*name.namespace);
             let declared =
-                extension.and_then(|schema| Some((schema.properties.get(&name.local)?, schema)));
+                extension.and_then(|schema| Some((schema.fields.get(&name.local)?, schema)));
             let (code, structures) = match (declared, types::type_of(name)) {
-                (Some((code, schema)), _) => (&**code, &schema.structures),
+                (Some((code, schema)), _) => (&**code, &schema.types),
                 (None, Some(code)) if !code.is_empty() => (code, &own),
                 _ => return defect(name, "belongs to no schema"),
             };
