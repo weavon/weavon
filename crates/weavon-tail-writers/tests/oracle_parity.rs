@@ -528,6 +528,13 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
             r#"[Plain [Str "a b"],Plain [Str ""],Plain [Str "a\tb"],Plain [Str "a\160b"],Plain [Str "a\nb"]]"#,
         ),
         (
+            "adjacent strings",
+            "native",
+            "xml",
+            false,
+            r#"[Para [Str "a",Str "b",Str "c",Str "d"],Para [Str "a",Str "",Str "b",Space,Str "c",Str "d"],Para [Emph [Str "a",Str "b"],Str "c",Str "d'\"&",SoftBreak,Str "e",Str "f"]]"#,
+        ),
+        (
             "attribute order",
             "native",
             "xml",

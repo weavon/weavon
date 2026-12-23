@@ -154,11 +154,18 @@ mod tests {
     static SAMPLE: Escapes = Escapes::new("’'\n{\\{\n\u{1}\n\u{ffff}\n…\\ldots{}");
 
     fn check(text: &str, expected: &str) {
-        assert_eq!(SAMPLE.apply(text), expected);
         let len = expected.len();
+        let applied = SAMPLE.apply(text);
+        assert_eq!((applied.as_str(), applied.capacity()), (expected, len));
         assert_eq!(SAMPLE.applied_len_within(text, usize::MAX), Some(len));
         assert_eq!(SAMPLE.applied_len_within(text, len), Some(len));
-        assert_eq!(SAMPLE.apply_within(text, len).as_deref(), Some(expected));
+        for limit in [len, usize::MAX] {
+            let applied = SAMPLE.apply_within(text, limit);
+            let applied = applied
+                .as_ref()
+                .map(|text| (text.as_str(), text.capacity()));
+            assert_eq!(applied, Some((expected, len)), "{limit}");
+        }
         for limit in 0..len {
             assert_eq!(SAMPLE.applied_len_within(text, limit), None, "{limit}");
             assert_eq!(SAMPLE.apply_within(text, limit), None, "{limit}");
@@ -171,6 +178,7 @@ mod tests {
         check("plain text\n", "plain text\n");
         check("{it’s…}", "\\{it's\\ldots{}}");
         check("\u{1}a\u{ffff}\u{1}", "a");
+        check(&"’".repeat(100), &"'".repeat(100));
     }
 
     #[test]
