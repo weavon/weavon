@@ -734,7 +734,7 @@ fn is_heading_up_to(block: &Block, level: i64) -> bool {
     matches!(block, Block::Header(b) if b.0 <= level)
 }
 
-fn is_pause(inlines: &[Inline]) -> bool {
+pub(crate) fn is_pause(inlines: &[Inline]) -> bool {
     let dot = |inline: &Inline| matches!(inline, Inline::Str(text) if text == ".");
     matches!(inlines, [a, Inline::Space, b, Inline::Space, c] if dot(a) && dot(b) && dot(c))
 }

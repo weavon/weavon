@@ -4,6 +4,7 @@ use weavon_ast::{Alignment, Block, Cell, ColWidth, Inline, Row, Table};
 use weavon_core::{CaptionPosition, Result};
 
 use crate::LatexWriter;
+use crate::blocks::is_pause;
 
 /// The nesting levels that one table counts.
 const TABLE_LEVELS: usize = 3;
@@ -222,7 +223,7 @@ impl LatexWriter<'_> {
             .iter()
             .any(|c| c.explicit && c.width.is_some_and(|w| w > 0.0));
         if !any_sized
-            && !self.beamer
+            && !(self.beamer && rows.iter().flat_map(|row| &row.cells).any(is_pause_cell))
             && !self.options.prefer_ascii
             && !self
                 .options
@@ -450,6 +451,10 @@ impl LatexWriter<'_> {
         }
         Ok(())
     }
+}
+
+fn is_pause_cell(cell: &Cell) -> bool {
+    matches!(cell.content.as_slice(), [Block::Para(inlines)] if is_pause(inlines))
 }
 
 fn columns(table: &Table, boxing: bool) -> Vec<Column> {
