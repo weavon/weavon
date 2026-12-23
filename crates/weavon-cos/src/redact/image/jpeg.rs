@@ -101,18 +101,34 @@ fn is_exact_decoder_segment(marker: u8, body: &[u8]) -> bool {
             let Some((&count @ 1..=4, fields)) = body.split_first() else {
                 return false;
             };
-            let (selectors, _) = fields.as_chunks::<2>();
-            let mut selectors = selectors.iter().take(count.into());
-            fields.len() == 3 + 2 * usize::from(count)
-                && selectors.all(|[_, tables]| tables & !0x33 == 0)
+            let Some((selectors, &[start, end, bits])) = fields.split_last_chunk() else {
+                return false;
+            };
+            let (pairs, rest) = selectors.as_chunks::<2>();
+            rest.is_empty()
+                && pairs.len() == usize::from(count)
+                && pairs.iter().all(|[_, tables]| tables & !0x33 == 0)
+                && start <= 63
+                && end <= 63
+                && (end == 0 || start <= end)
+                && bits >> 4 <= 13
+                && bits & 0xF <= 13
         }
         0xC0..=0xCF if marker != RESERVED => {
-            let Some(&[count @ 1..=u8::MAX, ref fields @ ..]) = body.get(5..) else {
+            let &[precision, _, _, x1, x2, count, ref fields @ ..] = body else {
                 return false;
+            };
+            let is_precision = match marker {
+                0xC0 => precision == 8,
+                0xC3 | 0xC7 | 0xCB | 0xCF => (2..=16).contains(&precision),
+                _ => matches!(precision, 8 | 12),
             };
             let (components, rest) = fields.as_chunks::<3>();
             let is_factor = |factor| (1..=4).contains(&factor);
-            rest.is_empty()
+            is_precision
+                && x1 | x2 != 0
+                && count != 0
+                && rest.is_empty()
                 && components.len() == usize::from(count)
                 && components.iter().all(|&[_, factors, table]| {
                     is_factor(factors >> 4) && is_factor(factors & 0xF) && table <= 3
