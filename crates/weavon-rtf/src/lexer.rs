@@ -1,14 +1,17 @@
 mod windows;
+mod words;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Error, SourceSpan};
 
+pub(crate) use words::Word;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Token<'a> {
     Open(usize),
     Close,
-    Word(&'a str, Option<i64>),
+    Word(Word, Option<i64>),
     Text(&'a str),
     Hex(u8),
     Binary(&'a str),
@@ -23,6 +26,7 @@ pub(crate) fn tokenize<'a>(
     let mut tokens = Vec::new();
     let mut groups = Vec::new();
     let mut skipped_depth = None;
+    let mut recent = words::Recent::new();
     let mut pos = 0;
     let bytes = input.as_bytes();
     while let Some(&byte) = bytes.get(pos) {
@@ -49,41 +53,37 @@ pub(crate) fn tokenize<'a>(
             }
             b'\r' | b'\n' => continue,
             b'\\' if bytes.get(pos).is_some_and(u8::is_ascii_alphabetic) => {
-                let name_start = pos;
-                while bytes.get(pos).is_some_and(u8::is_ascii_alphabetic) {
-                    pos += 1;
-                }
-                let name = weavon_core::shared::str_range(input, name_start, pos);
+                let name;
+                (name, pos) = recent.word(input, pos);
+                let negative = bytes.get(pos) == Some(&b'-')
+                    && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit);
+                pos += usize::from(negative);
                 let number_start = pos;
-                if bytes.get(pos) == Some(&b'-')
-                    && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit)
-                {
+                let mut value = 0u64;
+                while let Some(digit) = bytes.get(pos).filter(|byte| byte.is_ascii_digit()) {
+                    value = value.wrapping_mul(10).wrapping_add(u64::from(digit - b'0'));
                     pos += 1;
                 }
-                while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
-                    pos += 1;
-                }
+                let sign = if negative { -1 } else { 1 };
                 let number = (number_start != pos).then(|| {
-                    let digits = weavon_core::shared::str_range(input, number_start, pos);
-                    if name == "u" {
-                        let (sign, digits) =
-                            digits.strip_prefix('-').map_or((1, digits), |n| (-1, n));
-                        let unit = digits.bytes().fold(0u16, |value, byte| {
-                            value.wrapping_mul(10).wrapping_add(u16::from(byte - b'0'))
-                        });
-                        sign * i64::from(unit)
-                    } else {
-                        weavon_data::parse_i64(digits).unwrap_or(if digits.starts_with('-') {
+                    if name == Word::U {
+                        sign * i64::from(value as u16)
+                    } else if pos - number_start > 18 {
+                        let start = number_start - usize::from(negative);
+                        let digits = weavon_core::shared::str_range(input, start, pos);
+                        weavon_data::parse_i64(digits).unwrap_or(if negative {
                             i64::MIN
                         } else {
                             i64::MAX
                         })
+                    } else {
+                        sign * value as i64
                     }
                 });
                 if bytes.get(pos) == Some(&b' ') {
                     pos += 1;
                 }
-                if name == "bin" {
+                if name == Word::Bin {
                     let count = number.unwrap_or(0);
                     let count = usize::try_from(count).unwrap_or_default();
                     if count > input.len() - pos {
@@ -126,22 +126,24 @@ pub(crate) fn tokenize<'a>(
                 Token::Symbol(symbol)
             }
             _ => {
-                while bytes
-                    .get(pos)
-                    .is_some_and(|b| !matches!(b, b'{' | b'}' | b'\\' | b'\r' | b'\n'))
-                {
-                    pos += 1;
-                }
+                pos = text_end(bytes, pos);
                 Token::Text(weavon_core::shared::str_range(input, start, pos))
             }
         };
         if skipped_depth.is_some() {
             continue;
         }
-        if matches!(
-            token,
-            Token::Word("datafield" | "themedata" | "colorschememapping", _)
-        ) && let Some(&open) = groups.last()
+        let range = || SourceSpan::from_range(start..pos).unwrap_or_default();
+        if let (Token::Word(Word::Other, _), Some(Token::Word(Word::Other, _))) =
+            (token, tokens.last())
+        {
+            if let Some(last) = ranges.as_mut().and_then(|ranges| ranges.last_mut()) {
+                *last = range();
+            }
+            continue;
+        }
+        if let Token::Word(Word::Opaque, _) = token
+            && let Some(&open) = groups.last()
             && matches!(
                 tokens.get(open + 1..).unwrap_or_default(),
                 [Token::Symbol('*')]
@@ -152,13 +154,37 @@ pub(crate) fn tokenize<'a>(
         }
         tokens.push(token);
         if let Some(ranges) = &mut ranges {
-            ranges.push(SourceSpan::from_range(start..pos).unwrap_or_default());
+            ranges.push(range());
         }
     }
     if !groups.is_empty() {
         return Err(parse_error(input, input.len()));
     }
     Ok(tokens)
+}
+
+/// Returns the end of the text that starts at `pos`. It reads 8 bytes at a time.
+fn text_end(bytes: &[u8], mut pos: usize) -> usize {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    let rest = bytes.get(pos..).unwrap_or_default();
+    for chunk in rest.as_chunks::<8>().0 {
+        let word = u64::from_le_bytes(*chunk);
+        let ends = b"{}\\\r\n".iter().fold(0, |ends, &byte| {
+            let same = word ^ (ONES * u64::from(byte));
+            ends | same.wrapping_sub(ONES) & !same
+        }) & HIGHS;
+        if ends != 0 {
+            return pos + ends.trailing_zeros() as usize / 8;
+        }
+        pos += 8;
+    }
+    while let Some(byte) = bytes.get(pos)
+        && !matches!(byte, b'{' | b'}' | b'\\' | b'\r' | b'\n')
+    {
+        pos += 1;
+    }
+    pos
 }
 
 #[cold]
@@ -281,7 +307,7 @@ const PCA: [u16; 128] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{CodePage, Token, tokenize};
+    use super::{CodePage, Token, Word, tokenize};
 
     #[test]
     fn validates_opaque_destinations_without_retaining_their_payload() {
@@ -296,7 +322,7 @@ mod tests {
             [
                 Token::Open(5),
                 Token::Symbol('*'),
-                Token::Word("datafield", None),
+                Token::Word(Word::Opaque, None),
                 Token::Close,
                 Token::Text("X")
             ]
