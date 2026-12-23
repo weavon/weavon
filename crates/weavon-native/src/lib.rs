@@ -122,7 +122,7 @@ mod tests {
     use weavon_ast::sort::SortCold;
 
     use super::*;
-    use weavon_ast::{Attr, Format, MetaValue, Target, json};
+    use weavon_ast::{Format, MetaValue, json};
     use weavon_core::WrapOption;
 
     fn read_text(text: &str) -> Result<Pandoc> {
@@ -429,6 +429,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_part_that_is_too_deep_stops_the_writer() {
+        use weavon_ast::{Attr, Target};
+
         let seconds = |doc: &Pandoc, max_depth: usize| {
             (0..5)
                 .map(|_| {

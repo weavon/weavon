@@ -364,6 +364,7 @@ fn the_sandbox_reads_a_trust_file_only_in_the_current_folder() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("\"trusted\":true"), "{stdout}");
     let absolute = work.0.join("ca.der");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["../ca.der", "../missing.der", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {

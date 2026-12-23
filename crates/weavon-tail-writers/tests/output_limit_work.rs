@@ -1,6 +1,6 @@
 //! Checks the CPU time and the thread stack that a writer uses.
 
-use weavon_ast::{Attr, Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, WriterOptions};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -27,6 +27,8 @@ fn write(format: &str, doc: &Pandoc, limit: u64) -> TestResult<weavon_core::Resu
 
 #[cfg(unix)]
 mod time {
+    use weavon_ast::Attr;
+
     use super::*;
 
     const NO_LIMIT: u64 = 1 << 40;

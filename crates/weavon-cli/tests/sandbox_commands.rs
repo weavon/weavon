@@ -99,6 +99,7 @@ fn the_sandbox_includes_no_file() {
 fn a_file_outside_the_current_folder_stays_unread() {
     let work = Work::new("outside");
     let absolute = work.0.join("secret.md");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["../secret.md", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {
@@ -123,6 +124,7 @@ fn a_file_outside_the_current_folder_stays_unread() {
 fn check_reads_no_input_outside_the_current_folder() {
     let work = Work::new("check-outside");
     let absolute = work.0.join("secret.md");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["../secret.md", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {
@@ -192,6 +194,7 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
     work.write("../outside.key", &"a1".repeat(32));
     work.write("../short.key", SECRET);
     let absolute = work.0.join("outside.key");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut keys = vec![
         "../outside.key",
         "../short.key",
@@ -429,6 +432,7 @@ fn check_signs_with_a_key_in_the_current_folder() {
     let work = Work::new("key-inside");
     work.write("inside.key", &"a1".repeat(32));
     let absolute = work.0.join("project/inside.key");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut keys = vec![
         "inside.key",
         "notes/../inside.key",
@@ -458,6 +462,7 @@ fn check_signs_with_a_key_in_the_current_folder() {
 #[test]
 fn a_missing_file_outside_the_current_folder_gives_the_same_error_as_a_file() {
     let work = Work::new("missing-outside");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["../secret.md", "../secrets.md", "../nowhere/secret.md"];
     #[cfg(unix)]
     {
@@ -568,6 +573,7 @@ fn check_runs_no_script_outside_the_current_folder() {
     work.write("../script.lua", script);
     work.write("script.lua", script);
     let audit = ["check", "note.md", "--sandbox", "--checks", "audit"];
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["../script.lua", "../nowhere.lua"];
     #[cfg(unix)]
     {
@@ -601,6 +607,7 @@ fn check_finds_no_script_in_a_default_data_folder() {
     work.write("../pandoc/custom/elsewhere.lua", script);
     work.write("data/custom/named.lua", script);
     work.write("local.lua", script);
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut names = vec!["absent.lua", "elsewhere.lua"];
     #[cfg(unix)]
     {
@@ -711,6 +718,7 @@ fn the_sandbox_reads_no_installed_pack() {
 fn a_file_in_the_current_folder_stays_readable() {
     let work = Work::new("inside");
     let absolute = work.0.join("project/notes/source.md");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds links"))]
     let mut paths = vec!["notes/source.md", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {
