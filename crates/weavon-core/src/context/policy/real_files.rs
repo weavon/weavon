@@ -56,9 +56,10 @@ impl Place {
     #[cfg(not(target_os = "linux"))]
     fn access(&self, path: &str) -> io::Result<EntryAccess> {
         let entry = || self.entry()?.ok_or_else(|| not_found(path));
-        let volume = |kind| match self {
-            Place::In(folder, name) if kind == PathKind::Directory => {
-                open_volume(folder.open_folder(name)?)
+        let volume = |before: Entry| match self {
+            Place::In(folder, name) if before.kind() == PathKind::Directory => {
+                let same = folder.open_same_folder(name, before)?;
+                open_volume(same.ok_or_else(|| changed(path))?)
             }
             Place::Root(folder) | Place::In(folder, _) => open_volume(folder),
         };

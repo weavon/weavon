@@ -203,13 +203,18 @@ mod unix {
         // the open file itself.
         let path = weavon_ast::join_text!("/proc/self/fd/", file.as_raw_fd());
         facts(Entry::of_open(file)?, &open_volume(file)?, |group| {
-            acl_writers(&path, group).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => io::Error::other(
-                    "Weavon reads the access control list of an open file through /proc, which this system does not show",
-                ),
-                _ => error,
-            })
+            acl_writers(&path, group).map_err(name_proc)
         })
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn name_proc(error: io::Error) -> io::Error {
+        match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other(
+                "Weavon reads the access control list of an open file through /proc, which this system does not show",
+            ),
+            _ => error,
+        }
     }
 
     /// Calls `entry` before and after the read, and returns `None` when its
@@ -217,10 +222,10 @@ mod unix {
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn unmoved_entry_access(
         entry: impl Fn() -> io::Result<Entry>,
-        volume: impl FnOnce(PathKind) -> io::Result<Volume>,
+        volume: impl FnOnce(Entry) -> io::Result<Volume>,
     ) -> io::Result<Option<EntryAccess>> {
         let before = entry()?;
-        let access = access_by_number(before, || volume(before.kind()));
+        let access = access_by_number(before, || volume(before));
         // APFS and HFS+ give an inode number to a second file only after
         // they used each other number, so an equal number is the same file.
         if entry()?.is_unchanged_from(before) {
@@ -241,8 +246,7 @@ mod unix {
         if entry.kind() == PathKind::SymbolicLink {
             return facts(entry, &volume()?, |_| Ok(Vec::new()));
         }
-        let stat = entry.stat();
-        let path = weavon_ast::join_text!("/.vol/", stat.st_dev, "/", stat.st_ino);
+        let path = number_path(entry.stat());
         match volume_of(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let volume = volume()?;
@@ -258,6 +262,11 @@ mod unix {
             }
             volume => facts(entry, &volume?, |group| acl_writers(&path, group)),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn number_path(stat: &nix::sys::stat::FileStat) -> String {
+        weavon_ast::join_text!("/.vol/", stat.st_dev, "/", stat.st_ino)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -434,27 +443,78 @@ mod unix {
 
     #[cfg(target_os = "linux")]
     fn xattr(path: &str, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let none = |error: rustix::io::Errno| {
-            let error = io::Error::from(error);
-            if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error())
-                || no_acl_support(&error)
+        let value = read_value(
+            || rustix::fs::getxattr_query(path, name),
+            |bytes| rustix::fs::getxattr(path, name, bytes),
+        );
+        match value.map_err(io::Error::from) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error)
+                if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error())
+                    || no_acl_support(&error) =>
             {
                 Ok(None)
-            } else {
-                Err(error)
             }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn read_value(
+        size: impl Fn() -> rustix::io::Result<usize>,
+        read: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
+    ) -> rustix::io::Result<Vec<u8>> {
+        let mut bytes = vec![0; size()?];
+        let length = read(&mut bytes)?;
+        bytes.truncate(length);
+        Ok(bytes)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_value_that_grows_after_the_query_of_its_size_is_read_again() {
+        use rustix::io::Errno;
+        use std::cell::Cell;
+        let read_with_growths = |growths: usize| {
+            let (length, growths) = (Cell::new(4), Cell::new(growths));
+            let size = || {
+                let size = length.get();
+                if growths.get() > 0 {
+                    growths.set(growths.get() - 1);
+                    length.set(size + 8);
+                }
+                Ok(size)
+            };
+            let read = |bytes: &mut [u8]| {
+                let value = bytes.get_mut(..length.get()).ok_or(Errno::RANGE)?;
+                value.fill(1);
+                Ok(value.len())
+            };
+            read_value(size, read)
         };
-        let size = match rustix::fs::getxattr_query(path, name) {
-            Ok(size) => size,
-            Err(error) => return none(error),
-        };
-        let mut bytes = vec![0; size];
-        let size = match rustix::fs::getxattr(path, name, &mut bytes[..]) {
-            Ok(size) => size,
-            Err(error) => return none(error),
-        };
-        bytes.truncate(size);
-        Ok(Some(bytes))
+        assert_eq!(read_with_growths(0), Ok(vec![1; 4]));
+        assert_eq!(read_with_growths(1), Ok(vec![1; 12]));
+        assert_eq!(read_with_growths(3), Ok(vec![1; 28]));
+        assert_eq!(read_with_growths(usize::MAX), Err(Errno::RANGE));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_missing_and_a_closed_proc_folder_give_an_error_that_names_it() {
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let error = name_proc(kind.into()).to_string();
+            assert!(error.contains("/proc"), "{kind:?}: {error}");
+        }
+        let other = name_proc(io::ErrorKind::InvalidData.into());
+        assert_eq!(other.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    #[test]
+    fn a_device_number_with_the_high_bit_has_no_sign_in_its_path() {
+        let mut stat = nix::sys::stat::lstat("/").expect("the root has facts");
+        (stat.st_dev, stat.st_ino) = (-2, 5);
+        assert_eq!(number_path(&stat), "/.vol/4294967294/5");
     }
 
     /// A Unix system with no ACL support in this build gives an error, so

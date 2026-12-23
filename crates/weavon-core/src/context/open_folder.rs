@@ -197,6 +197,17 @@ mod unix {
             })
         }
 
+        /// Opens the folder `name`, or gives `None` when it is not the folder
+        /// `before`.
+        #[cfg(not(target_os = "linux"))]
+        pub(in crate::context) fn open_same_folder(
+            &self,
+            name: &OsStr,
+            _before: Entry,
+        ) -> io::Result<Option<Self>> {
+            Ok(Some(self.open_folder(name)?))
+        }
+
         pub(in crate::context) fn identity(&self) -> io::Result<[u64; 2]> {
             let meta = self.folder.metadata()?;
             Ok([meta.dev(), meta.ino()])
@@ -388,6 +399,16 @@ mod unix {
 
     fn bits(mode: u32) -> Mode {
         Mode::from_bits_truncate(mode as nix::libc::mode_t)
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    #[test]
+    fn an_entry_with_a_different_generation_number_is_not_the_same_entry() {
+        let before = Entry::at_path("/").unwrap();
+        let mut later = before;
+        assert!(later.is_unchanged_from(before));
+        later.0.st_gen += 1;
+        assert!(!later.is_unchanged_from(before));
     }
 }
 

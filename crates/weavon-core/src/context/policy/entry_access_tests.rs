@@ -41,7 +41,9 @@ fn host(root: &Path) -> PolicyHost<NativeHost> {
     PolicyHost::new(NativeHost, policy)
 }
 
-fn facts(host: &mut dyn Host, path: &Path) -> std::result::Result<EntryAccess, String> {
+type Facts = std::result::Result<EntryAccess, String>;
+
+fn facts(host: &mut dyn Host, path: &Path) -> Facts {
     host.entry_access(&[&text(path)])
         .map(|mut facts| facts.remove(0))
         .map_err(|error| error.to_string())
@@ -52,6 +54,32 @@ fn writers(facts: &EntryAccess) -> &[Principal] {
         EntryAccess::Unix(entry) => &entry.acl_writers,
         EntryAccess::Windows(_) => &[],
     }
+}
+
+/// The results of four readers of `path` for one second.
+fn read_during_swaps<H: Host + Send>(
+    hosts: [H; 4],
+    path: &Path,
+    swap: impl Fn() + Sync,
+) -> Vec<Facts> {
+    let read_for_one_second = |mut host: H| {
+        let start = Instant::now();
+        let mut found = Vec::new();
+        while start.elapsed() < Duration::from_secs(1) {
+            found.push(facts(&mut host, path));
+        }
+        found
+    };
+    let mut found = Vec::new();
+    during_swaps(swap, || {
+        std::thread::scope(|scope| {
+            let readers = hosts.map(|host| scope.spawn(move || read_for_one_second(host)));
+            for reader in readers {
+                found.extend(reader.join().unwrap());
+            }
+        });
+    });
+    found
 }
 
 #[test]
@@ -77,35 +105,72 @@ fn a_swap_gives_no_access_control_list_of_an_outside_file_with_the_same_owner_an
     };
     assert_eq!(without_list(&inside), without_list(&outside));
 
-    let read_for_one_second = |mut host: PolicyHost<NativeHost>| {
-        let start = Instant::now();
-        let mut found = Vec::new();
-        while start.elapsed() < Duration::from_secs(1) {
-            found.extend(facts(&mut host, &file));
-        }
-        found
-    };
     let hosts = [(); 4].map(|()| host(&above.join("root")));
-    let mut found = Vec::new();
-    during_swaps(
-        || exchange(&above, &other),
-        || {
-            std::thread::scope(|scope| {
-                let readers = hosts.map(|host| scope.spawn(move || read_for_one_second(host)));
-                found.extend(
-                    readers
-                        .into_iter()
-                        .flat_map(|reader| reader.join().unwrap()),
-                );
-            });
-        },
-    );
+    let results = read_during_swaps(hosts, &file, || exchange(&above, &other));
+    let found: Vec<_> = results.into_iter().flatten().collect();
     let wrong = found.iter().filter(|&facts| *facts == outside).count();
     println!("{} results, {wrong} of the outside file", found.len());
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(!found.is_empty());
     assert_eq!(wrong, 0, "results of the outside file");
     assert!(found.iter().all(|facts| *facts == inside));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_swap_of_an_entry_gives_the_native_host_the_facts_of_one_entry() {
+    let dir = scratch("native-acl-race");
+    let [file, target, link] = ["file", "target", "link"].map(|name| dir.join(name));
+    for (path, mode, id) in [(&file, 0o644, 1), (&target, 0o600, 4)] {
+        std::fs::write(path, "a").unwrap();
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+        let_write(path, id);
+    }
+    std::os::unix::fs::symlink("target", &link).unwrap();
+    let mut failures = Vec::new();
+    for other in [&link, &target] {
+        let entries = [&file, other].map(|path| facts(&mut NativeHost, path));
+        assert!(
+            entries.iter().all(std::result::Result::is_ok),
+            "{entries:?}"
+        );
+        assert_ne!(entries[0], entries[1]);
+        let hosts = [(); 4].map(|()| NativeHost);
+        let found = read_during_swaps(hosts, &file, || exchange(&file, other));
+        let wrong: Vec<_> = found.iter().filter(|&f| !entries.contains(f)).collect();
+        println!(
+            "{}: {} results, {} wrong",
+            other.display(),
+            found.len(),
+            wrong.len()
+        );
+        assert!(entries.iter().all(|entry| found.contains(entry)));
+        failures.extend(wrong.first().map(|&facts| facts.clone()));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_folder_that_took_the_name_of_a_different_folder_is_not_the_same_folder() {
+    let dir = scratch("same-folder");
+    let (one, other) = (dir.join("one"), dir.join("other"));
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let folder = crate::OpenFolder::open(&dir).unwrap();
+    let before = folder.entry("one".as_ref()).unwrap().unwrap();
+    let is_same = || {
+        folder
+            .open_same_folder("one".as_ref(), before)
+            .unwrap()
+            .is_some()
+    };
+    let is_same_before = is_same();
+    exchange(&one, &other);
+    let is_same_after = is_same();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((is_same_before, is_same_after), (true, false));
 }
 
 #[test]
