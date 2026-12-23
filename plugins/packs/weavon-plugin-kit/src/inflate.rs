@@ -15,6 +15,7 @@ pub(crate) const UNITS_PER_BYTE: u64 = 3_100;
 pub const UNITS_PER_BLOCK: u64 = 160_000;
 /// The measured fuel of a block that is shorter than one byte.
 const MIN_UNITS: u64 = 1_000;
+const UNITS_PER_HEADER_BYTE: u64 = 20;
 
 /// The result of [`Inflater::step`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,8 +28,8 @@ pub struct Step {
     pub is_end: bool,
 }
 
-/// Decompresses one deflate stream or one gzip member. Each step after the
-/// first one spends from a [`Work`].
+/// Decompresses one deflate stream or one gzip member. Each step spends from a
+/// [`Work`]. The caller spends the fuel of a first block that has data.
 pub struct Inflater {
     state: Inflate,
     work: Work,
@@ -71,6 +72,13 @@ impl Inflater {
         } else {
             InflateFlush::Block
         };
+        // The header of a gzip member can be as long as the data, so a step reads
+        // only the part of the header that the budget permits.
+        let most = (self.work.left() / UNITS_PER_HEADER_BYTE).max(1);
+        let input = match input.get(..most as usize) {
+            Some(first) if self.is_first => first,
+            _ => input,
+        };
         let (read, wrote) = (self.state.total_in(), self.state.total_out());
         let status = self.state.decompress(input, output, flush);
         let status = status.map_err(|_| Failure::Malformed)?;
@@ -82,11 +90,18 @@ impl Inflater {
         if input.is_empty() && step.written == 0 && !step.is_end {
             return Err(Failure::Malformed);
         }
-        if !std::mem::take(&mut self.is_first) {
-            let units = step.taken as u64 * UNITS_PER_BYTE;
-            self.work
-                .spend(1, units.clamp(MIN_UNITS, UNITS_PER_BLOCK))?;
-        }
+        // The step that ends the header stops there.
+        let is_first = self.is_first;
+        self.is_first = is_first && step.written == 0 && step.taken == input.len();
+        let taken = step.taken as u64;
+        self.work.spend(
+            1,
+            match (is_first, step.written) {
+                (true, 0) => taken * UNITS_PER_HEADER_BYTE,
+                (true, _) => 0,
+                (false, _) => (taken * UNITS_PER_BYTE).clamp(MIN_UNITS, UNITS_PER_BLOCK),
+            },
+        )?;
         Ok(step)
     }
 }
