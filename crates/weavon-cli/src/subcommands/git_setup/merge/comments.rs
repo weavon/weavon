@@ -76,7 +76,8 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
                     inlines.push(inline);
                     continue;
                 };
-                let text = std::mem::take(&mut span.1);
+                let mut text = std::mem::take(&mut span.1);
+                walk_mut(&mut text, &mut Unstyle);
                 let mut attributes = std::mem::take(&mut span.0.attributes);
                 attributes.retain(|(key, _)| key != ID);
                 set_id(&mut inline, id.clone());
@@ -94,6 +95,40 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
     let mut take = Take(Comments::new());
     walk_mut(doc, &mut take);
     take.0
+}
+
+/// Replaces a span that only names a Word style with its content, because the
+/// file that a merge writes has its own styles in its comments.
+struct Unstyle;
+
+impl VisitorMut for Unstyle {
+    fn inlines(&mut self, inlines: &mut Vec<Inline>) {
+        if !inlines.iter().any(names_only_a_style) {
+            return;
+        }
+        for inline in std::mem::take(inlines) {
+            let parts = match inline {
+                Inline::Span(span) if names_only_a_style(&inline) => span.1,
+                inline => vec![inline],
+            };
+            for part in parts {
+                match (inlines.last_mut(), part) {
+                    (Some(Inline::Str(last)), Inline::Str(next)) => last.push_str(&next),
+                    (_, part) => inlines.push(part),
+                }
+            }
+        }
+    }
+}
+
+fn names_only_a_style(inline: &Inline) -> bool {
+    let Inline::Span(span) = inline else {
+        return false;
+    };
+    let (attr, _) = &**span;
+    attr.id.is_empty()
+        && attr.classes.is_empty()
+        && matches!(attr.attributes.as_slice(), [(key, _)] if key == "custom-style")
 }
 
 pub(super) fn put(doc: &mut Pandoc, comments: &Comments) {

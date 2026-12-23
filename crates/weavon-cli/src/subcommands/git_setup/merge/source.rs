@@ -13,7 +13,7 @@ use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::shared::stringify;
 use weavon::{
     BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions, Result,
-    SourcePackage, TrackChanges, default_extensions, formats, hash_block,
+    SourcePackage, TrackChanges, formats, hash_block,
 };
 use weavon_archive::media::sha1_hex;
 use weavon_archive::ooxml::{Dialect, RunPiece, extract_run_text};
@@ -65,10 +65,6 @@ impl Side {
             walk_mut(doc, &mut NameMedia { from, names });
             *comments = comments::take(doc);
         });
-        if !side.comments.is_empty() {
-            let comments = comments_with_styled_paragraphs(&side.bytes, names)?;
-            side.comments.extend(comments);
-        }
         Ok(side)
     }
 
@@ -165,15 +161,6 @@ impl Side {
         });
         blocks.collect()
     }
-}
-
-/// The read with `Extension::Styles` drops these paragraphs.
-fn comments_with_styled_paragraphs(bytes: &[u8], names: &mut MediaNames) -> Result<Comments> {
-    let mut context = run_context(true);
-    let mut doc = read_docx(bytes, default_extensions("docx"), &mut context)?;
-    let from = &context.media;
-    walk_mut(&mut doc, &mut NameMedia { from, names });
-    Ok(comments::take(&mut doc))
 }
 
 fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Result<Pandoc> {
