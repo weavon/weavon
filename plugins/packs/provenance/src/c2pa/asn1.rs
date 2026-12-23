@@ -30,9 +30,8 @@ pub(super) const SET: u8 = 0x31;
 /// The largest number of levels of values in [`Elements::any`].
 const MAX_DEPTH: usize = 32;
 /// The most bytes of a value with no values in it, of a name, and of the value of
-/// an extension. A key or a signature of the post-quantum algorithm ML-DSA-87
-/// (FIPS 204) has 4,627 bytes or less, and an RSA signature of 16,384 bits has
-/// 2,048 bytes.
+/// an extension. The keys and signatures of the post-quantum algorithm ML-DSA-87
+/// (FIPS 204) and of RSA with 16,384 bits are shorter.
 pub(super) const MAX_VALUE: usize = 8 << 10;
 /// The measured fuel to read a value and to check a short content.
 const UNITS_PER_VALUE: u64 = 280;
