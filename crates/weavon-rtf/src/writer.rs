@@ -160,18 +160,20 @@ impl Renderer<'_> {
 
     fn paragraph_prefix(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
         let alignment = match p.align {
-            Alignment::AlignCenter => "qc",
-            Alignment::AlignRight => "qr",
-            _ => "ql",
+            Alignment::AlignCenter => " \\qc \\f0 \\fs",
+            Alignment::AlignRight => " \\qr \\f0 \\fs",
+            _ => " \\ql \\f0 \\fs",
         };
-        let spacing = if plain { 0 } else { 180 };
+        let spacing = if plain {
+            " \\sa0 \\li"
+        } else {
+            " \\sa180 \\li"
+        };
         out.push_str("{\\pard");
         self.in_table(out);
-        out.push_str(" \\");
-        out.push_str(alignment);
-        weavon_data::push_wrap_u64(out, " \\f0 \\fs", p.size as u64, " \\sa");
-        weavon_data::push_i64(out, spacing);
-        weavon_data::push_wrap_u64(out, " \\li", p.indent as u64, " ");
+        weavon_data::push_wrap_u64(out, alignment, p.size as u64, spacing);
+        weavon_data::push_usize(out, p.indent);
+        out.push(' ');
     }
 
     fn base_paragraph(&self) -> Paragraph<'static> {
@@ -774,38 +776,53 @@ impl Renderer<'_> {
             weavon_data::push_i64(out, goal_h.round_ties_even() as i64);
             (out).push(' ');
         }
-        for &byte in bytes {
+        for chunk in bytes.chunks(512) {
             const HEX: &[u8; 16] = b"0123456789abcdef";
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 15)]));
+            let mut digits = [[0; 2]; 512];
+            for (pair, byte) in digits.iter_mut().zip(chunk) {
+                *pair = [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]];
+            }
+            let digits = digits.as_flattened().get(..2 * chunk.len());
+            out.push_str(std::str::from_utf8(digits.unwrap_or_default()).unwrap_or_default());
         }
         out.push('}');
         Ok(())
     }
 }
 
-pub(crate) fn escape(out: &mut String, text: &str) {
-    for unit in text.encode_utf16() {
-        match unit {
-            92 | 123 | 125 => {
+pub(crate) fn escape(out: &mut String, mut text: &str) {
+    loop {
+        let end = text
+            .bytes()
+            .position(|byte| byte >= 128 || matches!(byte, b'\t' | b'\n' | b'\\' | b'{' | b'}'));
+        let (run, rest) = text.split_at(end.unwrap_or(text.len()));
+        out.push_str(run);
+        let mut rest = rest.chars();
+        let Some(character) = rest.next() else {
+            return;
+        };
+        text = rest.as_str();
+        let fallback = match character {
+            '\t' => {
+                out.push_str("\\tab ");
+                continue;
+            }
+            '\n' => {
+                out.push_str("\\line\n");
+                continue;
+            }
+            '\\' | '{' | '}' => {
                 out.push('\\');
-                out.push(char::from(unit as u8));
+                out.push(character);
+                continue;
             }
-            9 => out.push_str("\\tab "),
-            10 => out.push_str("\\line\n"),
-            8216 | 8217 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "'");
-            }
-            8220 | 8221 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "\"");
-            }
-            8211 | 8212 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "-");
-            }
-            0..=127 => out.push(char::from(unit as u8)),
-            _ => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), " ?");
-            }
+            '‘' | '’' => "'",
+            '“' | '”' => "\"",
+            '–' | '—' => "-",
+            _ => " ?",
+        };
+        for unit in character.encode_utf16(&mut [0; 2]) {
+            weavon_data::push_wrap_u64(out, "\\u", u64::from(*unit), fallback);
         }
     }
 }
