@@ -282,6 +282,7 @@ pub fn fast_plain_latex_run<'a>(
         idx: *i,
         prev: *previous,
         after_brk: *after_break,
+        escaped: None,
         res: FastLatexResult::default(),
     };
     while cur.idx < len {
@@ -305,6 +306,8 @@ struct RunCursor<'a> {
     idx: usize,
     prev: Option<&'a Inline>,
     after_brk: bool,
+    /// The index of the word whose escaped form the scratch buffer holds.
+    escaped: Option<usize>,
     res: FastLatexResult,
 }
 
@@ -454,6 +457,7 @@ fn fast_line_str<'a>(
             false,
             escape_buf,
         );
+        cur.escaped = Some(cur.idx);
         if escape_buf.is_empty() {
             cur.res.saw_non_empty = true;
             cur.step(inlines);
@@ -521,14 +525,16 @@ fn slow_inline_step<'a>(
                 }
                 sink.text_sized(text, text.len());
             } else {
-                escape_buf.clear();
-                escape::escape_into(
-                    escape::StringContext::Text,
-                    text,
-                    cfg.smart,
-                    false,
-                    escape_buf,
-                );
+                if cur.escaped != Some(cur.idx) {
+                    escape_buf.clear();
+                    escape::escape_into(
+                        escape::StringContext::Text,
+                        text,
+                        cfg.smart,
+                        false,
+                        escape_buf,
+                    );
+                }
                 if !escape_buf.is_empty() {
                     if escape_buf.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
                         if let Some(next @ (Inline::Space | Inline::SoftBreak)) =

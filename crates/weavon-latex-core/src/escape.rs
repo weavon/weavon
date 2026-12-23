@@ -16,8 +16,9 @@ pub enum StringContext {
     Url,
 }
 
-/// Lookup table of ASCII bytes that never need escaping in [`StringContext::Text`]
-/// when `prefer_ascii` is `false`.
+/// Lookup table of the bytes of characters that never need escaping in
+/// [`StringContext::Text`] when `prefer_ascii` is `false`. Each character
+/// above ASCII that has an escape starts with the byte 0xC2 or 0xE2.
 const PLAIN_TEXT_RUN: [bool; 256] = {
     let mut table = [false; 256];
     let mut b = b'0';
@@ -40,6 +41,11 @@ const PLAIN_TEXT_RUN: [bool; 256] = {
     while i < extra.len() {
         table[extra[i] as usize] = true;
         i += 1;
+    }
+    let mut b = 0x80;
+    while b < 256 {
+        table[b] = b != 0xC2 && b != 0xE2;
+        b += 1;
     }
     table
 };
@@ -80,8 +86,8 @@ pub fn escape_into(
     let mut chars = input.chars();
     let code = context == StringContext::Code;
     loop {
-        // A plain ASCII byte needs an escape only before an accent in
-        // `prefer_ascii` mode, so a run of them is copied as is.
+        // Without `prefer_ascii`, a plain character needs no escape in any
+        // position, so a run of them is copied as is.
         if !prefer_ascii {
             let rest = chars.as_str();
             let bytes = rest.as_bytes();
