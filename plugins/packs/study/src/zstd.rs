@@ -498,10 +498,10 @@ impl Content {
         Ok(())
     }
 
-    /// The bytes with room for the longest block after them, but not after the
-    /// end of the frame.
-    fn with_room(&mut self) -> Result<&mut [u8]> {
-        let room = MAX_BLOCK.min(self.expected.saturating_sub(self.len()));
+    /// The bytes with room for a block of `max_block` after them, but not after
+    /// the end of the frame.
+    fn with_room(&mut self, max_block: usize) -> Result<&mut [u8]> {
+        let room = max_block.min(self.expected.saturating_sub(self.len()));
         self.reserve(room)?;
         self.bytes.resize(self.len() + room, 0);
         Ok(&mut self.bytes)
@@ -511,6 +511,10 @@ impl Content {
 struct Frame {
     /// The output before the frame, which its matches cannot use.
     start: usize,
+    /// The largest distance of a match.
+    window: usize,
+    /// The largest content of a block.
+    max_block: usize,
     huffman: Option<Huffman>,
     tables: [Option<Fse>; 3],
     offsets: [usize; 3],
@@ -547,9 +551,11 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
     if descriptor & 8 != 0 {
         return Err(Failure::Malformed);
     }
-    if !is_single {
-        bytes.take(1)?;
-    }
+    let window = if is_single {
+        None
+    } else {
+        Some(window_len(bytes.byte()?))
+    };
     let dictionary = bytes.number([0, 1, 2, 4][usize::from(descriptor & 3)])?;
     if dictionary != 0 {
         return Err(Failure::Malformed);
@@ -570,8 +576,11 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
     out.expected = out.len() + size.unwrap_or(left);
     let trusted = bytes.0.len().saturating_mul(TRUSTED_RATIO);
     grow(&mut out.bytes, size.unwrap_or(0).min(trusted), 0)?;
+    let window = window.or(size).unwrap_or(usize::MAX);
     let mut frame = Frame {
         start: out.len(),
+        window,
+        max_block: window.min(MAX_BLOCK),
         huffman: None,
         tables: [None, None, None],
         offsets: [1, 4, 8],
@@ -585,6 +594,7 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
             return Err(Failure::Malformed);
         }
         match head >> 1 & 3 {
+            0 | 1 if len > frame.max_block => return Err(Failure::Malformed),
             0 => out.extend(bytes.take(len)?)?,
             1 => out.repeat(bytes.byte()?, len)?,
             2 => frame.block(Bytes(bytes.take(len)?), out)?,
@@ -603,6 +613,14 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
     Ok(())
 }
 
+/// The length of the window in the header of a frame (RFC 8878, section
+/// 3.1.1.1.2).
+fn window_len(descriptor: u8) -> usize {
+    let base = 1_u64 << (10 + (descriptor >> 3));
+    let len = base + base / 8 * u64::from(descriptor & 7);
+    usize::try_from(len).unwrap_or(usize::MAX)
+}
+
 impl Frame {
     fn block(&mut self, mut bytes: Bytes<'_>, out: &mut Content) -> Result<()> {
         self.read_literals(&mut bytes, out)?;
@@ -612,11 +630,14 @@ impl Frame {
             high => (high - 128) << 8 | usize::from(bytes.byte()?),
         };
         if count == 0 {
-            return out.extend(&self.literals);
+            return self.end_block(0, &self.literals, out);
         }
         out.work.spend(1, UNITS_PER_TABLES)?;
         out.work.spend(count, UNITS_PER_SEQUENCE)?;
         let modes = bytes.byte()?;
+        if modes & 3 != 0 {
+            return Err(Failure::Malformed);
+        }
         let [lengths, offsets, matches] = &mut self.tables;
         let lengths = LITERAL_LENGTHS.table(modes >> 6, &mut bytes, lengths)?;
         let offsets = OFFSETS.table(modes >> 4 & 3, &mut bytes, offsets)?;
@@ -629,13 +650,14 @@ impl Frame {
         let mut literals = Bytes(&self.literals);
         let mut last_offsets = self.offsets;
         let mut parts = 0;
-        let mut at = out.len();
-        let too_long = if out.expected == out.cap && out.cap - at < MAX_BLOCK {
+        let start = out.len();
+        let mut at = start;
+        let too_long = if out.expected == out.cap && out.cap - at < self.max_block {
             Failure::Limit
         } else {
             Failure::Malformed
         };
-        let room = out.with_room()?;
+        let room = out.with_room(self.max_block)?;
         let [lengths, offsets, matches] =
             [lengths, offsets, matches].map(|table| &table.states[..]);
         for left in (0..count).rev() {
@@ -664,7 +686,7 @@ impl Frame {
                 None => return Err(too_long),
             }
             at += literal_len;
-            if offset > at - self.start {
+            if offset > self.window.min(at - self.start) {
                 return Err(Failure::Malformed);
             }
             parts += copy_match(room, at, offset, match_len);
@@ -674,7 +696,15 @@ impl Frame {
         out.work.spend(parts - count, UNITS_PER_REPEAT)?;
         self.offsets = last_offsets;
         bits.check_end()?;
-        out.extend(literals.0)
+        self.end_block(at - start, literals.0, out)
+    }
+
+    /// Writes the last literals of a block that has `len` bytes before them.
+    fn end_block(&self, len: usize, literals: &[u8], out: &mut Content) -> Result<()> {
+        if literals.len() > self.max_block - len {
+            return Err(Failure::Malformed);
+        }
+        out.extend(literals)
     }
 
     fn reserve_literals(&mut self, len: usize) -> Result<()> {
