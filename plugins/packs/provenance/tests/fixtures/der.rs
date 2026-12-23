@@ -36,6 +36,17 @@ fn algorithm() -> Vec<u8> {
     algorithm_with(b"")
 }
 
+/// The parameters of RSASSA-PSS (RFC 4055, section 3.1) with SHA-256.
+pub(crate) fn rsassa_pss() -> Vec<u8> {
+    let digest = algorithm_with(&[5, 0]);
+    let mask = sequence(&[&object_id(b"\x2A\x86\x48\x86\xF7\x0D\x01\x01\x08"), &digest]);
+    sequence(&[
+        &element(0xA0, &digest),
+        &element(0xA1, &mask),
+        &element(0xA2, &integer(32)),
+    ])
+}
+
 /// Extensions (RFC 5280, section 4.2) with one value.
 pub(crate) fn extensions(value: &[u8]) -> Vec<u8> {
     sequence(&[&sequence(&[
@@ -94,6 +105,7 @@ pub(crate) fn stamp_info(time: &[u8], more: &[u8]) -> Vec<u8> {
 #[derive(Default)]
 pub(crate) struct StampParts<'b> {
     pub(crate) digest_parameter: &'b [u8],
+    pub(crate) signature_parameters: &'b [u8],
     pub(crate) revocations: &'b [u8],
     pub(crate) attributes: &'b [u8],
     pub(crate) more: &'b [u8],
@@ -107,7 +119,7 @@ pub(crate) fn stamp_from(info: &[u8], parts: &StampParts) -> Vec<u8> {
         &integer(1),
         &sequence(&[&sequence(&[]), &integer(1)]),
         &algorithm(),
-        &algorithm(),
+        &algorithm_with(parts.signature_parameters),
         &element(4, &[7; 8]),
         parts.attributes,
     ]);

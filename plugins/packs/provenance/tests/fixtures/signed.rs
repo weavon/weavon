@@ -5,8 +5,8 @@ use super::credential::sized;
 use super::der::{
     GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_with, certificate_with_fields,
     element, extensions, ocsp_response, ocsp_response_with, ocsp_response_with_data,
-    ocsp_response_with_fields, revocation_list, sequence, stamp, stamp_from, stamp_info,
-    stamp_response, stamp_with,
+    ocsp_response_with_fields, revocation_list, rsassa_pss, sequence, stamp, stamp_from,
+    stamp_info, stamp_response, stamp_with,
 };
 use super::tampered::{FORGED, signed_with, signed_with_parts};
 
@@ -202,6 +202,13 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
                 ..StampParts::default()
             }),
         ),
+        (
+            "a time stamp with two parameters of the algorithm of its signature",
+            from(StampParts {
+                signature_parameters: &[5, 0, 0x30, 0],
+                ..StampParts::default()
+            }),
+        ),
     ]
 }
 
@@ -222,6 +229,7 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
     let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, &extensions)]);
     let parts = StampParts {
         digest_parameter: &[5, 0],
+        signature_parameters: &rsassa_pss(),
         revocations: &element(0xA1, &revocation_list(&extensions)),
         attributes: &element(0xA1, &attribute),
         more: b"",
