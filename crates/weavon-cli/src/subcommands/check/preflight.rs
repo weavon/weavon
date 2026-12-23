@@ -8,7 +8,8 @@ use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::super::document::{StagedOutputs, check_output_file};
 use super::{
-    Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
+    Conversion, FailOn, Settings, convert, is_stdin, native_context, read_bytes, read_input,
+    refuse_output_over_input,
 };
 
 mod inspect;
@@ -121,7 +122,7 @@ pub(crate) fn png(mut settings: Settings, mut inputs: Vec<String>) -> Result<i32
         return Err(opt_err("PNG output needs one input and a PNG target."));
     }
     let input = inputs.pop().unwrap_or_else(|| "-".to_owned());
-    let findings = run(settings, input, Some(path), false)?;
+    let findings = run(settings, input, None, Some(path), false)?;
     for f in findings {
         if f.diagnostic.code == UNSUPPORTED {
             super::super::document::note(&format!(
@@ -159,7 +160,10 @@ pub(super) fn check(
         )));
     }
     settings.native.overlay = overlay.is_some();
-    let findings = run(settings, input, overlay, true)?;
+    let snapshot = (settings.sandbox && !is_stdin(Some(&input)))
+        .then(|| read_input(&input, true))
+        .transpose()?;
+    let findings = run(settings, input, snapshot, overlay, true)?;
     if format == DiagnosticFormat::Json {
         let failed = findings
             .iter()
@@ -192,6 +196,7 @@ pub(super) fn check(
 fn run(
     mut settings: Settings,
     input: String,
+    snapshot: Option<Vec<u8>>,
     output: Option<String>,
     check: bool,
 ) -> CliResult<Vec<Finding>> {
@@ -207,13 +212,17 @@ fn run(
     let sheet = settings.native.contact_sheet;
     let overlay = settings.native.overlay;
     let mut conversion = if pdf {
+        let bytes = match snapshot {
+            Some(bytes) => bytes,
+            None => read_bytes(Some(&input), &mut context)?,
+        };
         Conversion {
-            output: Some(read_bytes(Some(&input), &mut context)?),
+            output: Some(bytes),
             ..Conversion::default()
         }
     } else {
         settings.to = Some(FormatId::Pdf.as_str().to_owned());
-        convert(settings, input.clone(), None)?
+        convert(settings, input.clone(), snapshot)?
     };
     let bytes = conversion
         .output

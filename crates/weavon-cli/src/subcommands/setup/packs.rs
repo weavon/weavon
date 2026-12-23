@@ -11,7 +11,9 @@ use weavon::pack::{
 
 const MAX_ROOT_KEY_BYTES: usize = 4096;
 
-const OFFICIAL_PACK_URL: Option<&str> = None;
+/// A `releases/latest/download` address does not work, because it has two
+/// redirects and `open_download` accepts one.
+const OFFICIAL_PACK_URL: &str = "https://github.com/weavon/weavon/releases/download/packs";
 const PACK_URL_VARIABLE: &str = "WEAVON_PACK_URL";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,17 +108,8 @@ impl PackSource<'_> {
     }
 }
 
-const NO_ADDRESS: &str = "this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL";
-
-/// Returns the pack address, or `None` when the build and the environment
-/// give none.
-fn network_url() -> Result<Option<String>> {
-    let Some(url) = std::env::var(PACK_URL_VARIABLE)
-        .ok()
-        .or_else(|| OFFICIAL_PACK_URL.map(str::to_owned))
-    else {
-        return Ok(None);
-    };
+fn network_url() -> Result<String> {
+    let url = std::env::var(PACK_URL_VARIABLE).unwrap_or_else(|_| OFFICIAL_PACK_URL.to_owned());
     let has_host = url.strip_prefix("https://").is_some_and(|rest| {
         let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
         let host = authority.rsplit('@').next().unwrap_or_default();
@@ -125,7 +118,7 @@ fn network_url() -> Result<Option<String>> {
     if !has_host {
         return Err(failed(&url, &"a pack download needs an https URL"));
     }
-    Ok(Some(url.trim_end_matches('/').to_owned()))
+    Ok(url.trim_end_matches('/').to_owned())
 }
 
 struct PackReader<'r, 's> {
@@ -181,21 +174,25 @@ pub(super) fn run(
     let mut host;
     let source = match from {
         Some(folder) => PackSource::Folder(folder),
-        None => match network_url()? {
-            None if packs.is_list() => {
-                let why = "this build has no download address for packs, so the list shows only the installed plugins. Use --from DIR, or set WEAVON_PACK_URL to an https URL, to list the plugins of an index";
+        None => {
+            let url = network_url()?;
+            let only_installed = if !packs.is_list() {
+                None
+            } else if crate::native::offline_from_env() {
+                Some("WEAVON_OFFLINE is set, so the list shows only the installed plugins")
+            } else if root_key.is_none() && !pack_loader::has_root_key() {
+                Some(
+                    "this build trusts no root key for signed packs, so the list shows only the installed plugins. Use --root-key FILE, or set WEAVON_PACK_ROOT_KEY to the root public key, to list the plugins of the index",
+                )
+            } else {
+                None
+            };
+            if let Some(why) = only_installed {
                 return Ok(installed_list(packs, &packs_dir, why));
             }
-            None => return Err(usage_error(NO_ADDRESS)),
-            Some(_) if packs.is_list() && crate::native::offline_from_env() => {
-                let why = "WEAVON_OFFLINE is set, so the list shows only the installed plugins";
-                return Ok(installed_list(packs, &packs_dir, why));
-            }
-            Some(url) => {
-                host = network_host();
-                PackSource::Network(url, host.as_dyn())
-            }
-        },
+            host = network_host();
+            PackSource::Network(url, host.as_dyn())
+        }
     };
     let roots = match root_key {
         Some(path) => read_root_keys(path)?,
@@ -357,8 +354,8 @@ pub(super) fn status(out: &mut String) {
         }
         None if refused.is_empty() => {
             let install = match network_url() {
-                Ok(Some(_)) => "weavon setup ocr",
-                _ => "weavon setup ocr --from DIR",
+                Ok(_) => "weavon setup ocr",
+                Err(_) => "weavon setup ocr --from DIR",
             };
             super::row(out, "Install OCR", install);
         }

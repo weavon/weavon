@@ -172,23 +172,22 @@ pub(super) fn read_metadata_file(
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
-    let root = weavon_yaml::parse(&text, limits)
+    let documents = weavon_yaml::parse_all(&text, limits)
         .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
     let mut meta = Meta::default();
-    match &root.kind {
-        Kind::Mapping(entries) => {
+    match documents.as_slice() {
+        [] => {}
+        [only] if only.is_null() => {}
+        [first, ..] => {
+            let Kind::Mapping(entries) = &first.kind else {
+                return Err(crate::parse_err_fmt(format_args!(
+                    "Error at \"{path}\" (line 1, column 1):\nexpected YAML object"
+                )));
+            };
             for (key, value) in entries {
                 let value = yaml_to_meta(value, options, context)?;
                 meta.insert(key.as_str().unwrap_or_default().to_owned(), value);
             }
-        }
-        _ if root.is_null() => {}
-        _ => {
-            let mark = root.mark;
-            return Err(crate::parse_err_fmt(format_args!(
-                "Error at \"{path}\" (line {}, column {}):\nexpected YAML object",
-                mark.line, mark.column
-            )));
         }
     }
     Ok(meta)

@@ -12,7 +12,7 @@ mod chunk;
 mod completions;
 mod diff;
 mod doctor;
-mod document;
+pub(crate) mod document;
 #[cfg(feature = "office-edit")]
 mod edit;
 #[cfg(not(feature = "office-edit"))]
@@ -84,7 +84,7 @@ pub enum Subcommand {
     Extract,
     /// `weavon redact`: deterministic PII, secret and metadata redaction.
     Redact,
-    /// `weavon git-setup`: configure Git textconv diffs for binary documents.
+    /// `weavon git-setup`: configure Git diffs and merges of documents.
     GitSetup,
     /// `weavon merge`: data-driven batch document generation and mail merge.
     Merge,
@@ -240,15 +240,28 @@ impl Subcommand {
             Subcommand::Read => index::usage(index::Job::Read),
             Subcommand::Edit => edit::USAGE,
         };
-        match index::options(self) {
+        let place = match self {
+            Subcommand::Setup => "\nOptions:",
+            _ => "  -h, --help",
+        };
+        match self.more_options() {
             "" => text.into(),
             more => text
-                .replacen(
-                    "  -h, --help",
-                    &weavon_data::concat2(more, "  -h, --help"),
-                    1,
-                )
+                .replacen(place, &weavon_data::concat2(more, place), 1)
                 .into(),
+        }
+    }
+
+    /// Returns the help lines of the options that a subcommand keeps next to
+    /// its code.
+    fn more_options(self) -> &'static str {
+        match self {
+            Subcommand::Check => check::OPTIONS,
+            Subcommand::Diff => diff::OPTIONS,
+            Subcommand::Lint => lint::OPTIONS,
+            Subcommand::GitSetup => git_setup::OPTIONS,
+            Subcommand::Setup => git_setup::SETUP_COMMAND,
+            _ => index::options(self),
         }
     }
 }
@@ -264,6 +277,14 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
     run_with_mode(command, arguments, crate::JsonMode::Off)
 }
 
+fn excerpt(text: &str) -> String {
+    let text = crate::terminal::line_text(text);
+    match text.char_indices().nth(60) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text,
+    }
+}
+
 /// Returns whether `-h` or `--help` comes before `--`.
 pub(crate) fn asks_help(arguments: &[String]) -> bool {
     arguments
@@ -277,6 +298,13 @@ pub(crate) fn run_with_mode(
     arguments: &[String],
     json: crate::JsonMode,
 ) -> Result<i32> {
+    if command == Subcommand::Setup
+        && let Some(("git", rest)) = arguments
+            .split_first()
+            .map(|(word, rest)| (word.as_str(), rest))
+    {
+        return run_with_mode(Subcommand::GitSetup, rest, json);
+    }
     let job = index::option_job(command, arguments);
     if asks_help(arguments) {
         if json == crate::JsonMode::Output {

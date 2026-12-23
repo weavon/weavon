@@ -4,6 +4,8 @@
 //! content sniffing. The native steps of the conversion run after the
 //! reader: `x_include`, `x_crossref`, and the clean tree of `--clean`.
 
+use std::path::{Component, Path, PathBuf};
+
 use weavon::ast::Pandoc;
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::include::{IncludeOptions, expand_includes};
@@ -15,6 +17,8 @@ use weavon::{
 };
 
 use crate::convert::decode;
+
+const MAX_LINKS: u8 = 40;
 
 /// How to read a document.
 #[derive(Debug, Clone, Default)]
@@ -56,6 +60,18 @@ pub(super) fn native_context() -> Context {
     context
 }
 
+pub(super) fn run_context(sandbox: bool) -> Context {
+    if !sandbox {
+        return native_context();
+    }
+    let mut host = weavon::PureHost::sandboxed();
+    host.time = native_context().host().current_time();
+    let mut context = Context::new(host.boxed());
+    context.set_compat_mode(CompatMode::Native);
+    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
+    context
+}
+
 /// Returns `true` for standard input: no path or `-`.
 pub(super) fn is_stdin(path: Option<&str>) -> bool {
     path.is_none_or(|path| path == "-")
@@ -81,6 +97,193 @@ pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Ve
             .map_err(|error| crate::native::hints::native_io_error(path, &error)),
         None => crate::convert::read_stdin_limited(context.limits.max_input_size),
     }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
+    let mut context = native_context();
+    match sandbox && !is_stdin(Some(path)) {
+        true => read_in_folder(path, context.limits.max_input_size),
+        false => read_bytes(Some(path), &mut context),
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
+    match read_beneath_current_folder(path, limit) {
+        Ok(CurrentFolder::Inside(bytes)) => Ok(bytes),
+        Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+    }
+}
+
+pub(crate) enum CurrentFolder<T> {
+    Inside(T),
+    Outside,
+}
+
+pub(crate) fn read_beneath_current_folder(
+    path: &str,
+    limit: u64,
+) -> std::io::Result<CurrentFolder<Vec<u8>>> {
+    let CurrentFolder::Inside(below) = path_beneath_current_folder(path)? else {
+        return Ok(CurrentFolder::Outside);
+    };
+    #[cfg(unix)]
+    let file = open_beneath(nix::fcntl::AT_FDCWD, &below)?;
+    #[cfg(not(unix))]
+    let file = weavon::open_regular_nofollow(&below)?;
+    read_regular(file, limit).map(CurrentFolder::Inside)
+}
+
+pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
+    match path_beneath_current_folder(path) {
+        Ok(CurrentFolder::Inside(_)) => Ok(()),
+        Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+    }
+}
+
+pub(crate) fn is_in_current_folder(path: &str) -> bool {
+    matches!(
+        path_beneath_current_folder(path),
+        Ok(CurrentFolder::Inside(_))
+    )
+}
+
+/// A path that leaves the folder and comes back is outside, because the result
+/// would show the names and the links of other folders.
+fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<PathBuf>> {
+    let folder = std::env::current_dir()?.canonicalize()?;
+    let mut links = MAX_LINKS;
+    let below = follow_beneath(&folder, PathBuf::new(), Path::new(path), &mut links);
+    let Some(below) = below else {
+        return Ok(CurrentFolder::Outside);
+    };
+    let start = path.strip_suffix('.').unwrap_or(path);
+    let names_folder = start.ends_with(std::path::is_separator);
+    let found = || folder.join(&below).symlink_metadata();
+    if names_folder && found().is_ok_and(|found| !found.is_dir()) {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    Ok(CurrentFolder::Inside(below))
+}
+
+fn follow_beneath(folder: &Path, below: PathBuf, path: &Path, links: &mut u8) -> Option<PathBuf> {
+    let (below, rest) = match path.is_absolute() {
+        true => (PathBuf::new(), strip_current_folder(folder, path)?),
+        false => (below, path),
+    };
+    rest.components()
+        .try_fold(below, |mut below, part| match part {
+            Component::CurDir => Some(below),
+            Component::ParentDir => below.pop().then_some(below),
+            Component::Prefix(_) | Component::RootDir => None,
+            Component::Normal(name) => {
+                below.push(name);
+                let target = folder.join(&below).read_link();
+                let Some(target) = target.ok().filter(|_| *links > 0) else {
+                    return Some(below);
+                };
+                *links -= 1;
+                below.pop();
+                follow_beneath(folder, below, &target, links)
+            }
+        })
+}
+
+/// The shell keeps the name of a folder with its links in `PWD`. A link
+/// directly below the root is a system link, for example `/tmp` on macOS.
+fn strip_current_folder<'a>(folder: &Path, path: &'a Path) -> Option<&'a Path> {
+    let mut parts = path.components();
+    let mut prefix = PathBuf::new();
+    let mut has_link = false;
+    loop {
+        let part = parts.next()?;
+        if part == Component::ParentDir {
+            return None;
+        }
+        let is_below_root = prefix.has_root() && prefix.parent().is_none();
+        prefix.push(part);
+        if !prefix.is_absolute() {
+            continue;
+        }
+        has_link |= !is_below_root && prefix.is_symlink();
+        if prefix.canonicalize().is_ok_and(|real| real == folder) {
+            let is_shell_name = || std::env::var_os("PWD").is_some_and(|name| prefix == *name);
+            return (!has_link || is_shell_name()).then_some(parts.as_path());
+        }
+    }
+}
+
+fn outside_current_folder(path: &str) -> Error {
+    Error::file(
+        path,
+        weavon::error::FileFailure::Permission,
+        &std::io::ErrorKind::PermissionDenied.into(),
+        weavon::ast::join_text!(
+            "error: cannot read ",
+            path,
+            ": it is outside the current folder. --sandbox reads only files in that folder."
+        )
+        .into_text(),
+    )
+}
+
+fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind, Read as _};
+
+    let data = file.metadata()?;
+    if data.is_dir() {
+        return Err(ErrorKind::IsADirectory.into());
+    }
+    if !data.is_file() {
+        return Err(Error::other("it is not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
+
+/// `O_NOFOLLOW` refuses a link only in the last part of a path, and a path can
+/// change after its check.
+#[cfg(unix)]
+pub(super) fn open_beneath(
+    folder: std::os::fd::BorrowedFd<'_>,
+    path: &std::path::Path,
+) -> nix::Result<std::fs::File> {
+    use nix::errno::Errno;
+    use nix::fcntl::{OFlag, openat};
+    use nix::sys::stat::Mode;
+    use std::os::fd::{AsFd as _, OwnedFd};
+
+    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let mut opened: Option<OwnedFd> = None;
+    let mut parts = path.iter().peekable();
+    while let Some(part) = parts.next() {
+        let parent = opened.as_ref().map_or(folder, |folder| folder.as_fd());
+        let kind = match parts.peek() {
+            Some(_) => OFlag::O_DIRECTORY,
+            // The open of a pipe waits for a writer.
+            None => OFlag::O_NONBLOCK,
+        };
+        let open = || openat(parent, part, flags | kind, Mode::empty());
+        let mut next = open();
+        // The file system of macOS can give this error for a regular file.
+        for _ in 0..2 {
+            let again = matches!(next, Err(error) if error == Errno::from_raw(93));
+            if cfg!(target_os = "macos") && again {
+                next = open();
+            }
+        }
+        opened = Some(next?);
+    }
+    opened.map(std::fs::File::from).ok_or(Errno::EISDIR)
 }
 
 /// Reads a document from a file or from standard input.
@@ -160,7 +363,8 @@ pub(super) fn load_bytes(
             reader_options: reader_options.clone(),
             ..IncludeOptions::default()
         };
-        expand_includes(&mut doc, &include, context)?;
+        expand_includes(&mut doc, &include, context)
+            .map_err(|error| include_error(error, context))?;
     }
     if reader_options.extensions.contains(Extension::XCrossref) {
         let crossref = CrossrefOptions {
@@ -184,6 +388,23 @@ pub(super) fn load_bytes(
         extensions: reader_options.extensions,
         text,
     })
+}
+
+#[cold]
+#[inline(never)]
+fn include_error(error: Error, context: &mut Context) -> Error {
+    let note = match context.host().is_sandboxed() {
+        true => "\n  = help: --sandbox reads no included file",
+        false => "",
+    };
+    match (&error, context.diagnostics().last()) {
+        (Error::App(text), Some(diagnostic)) if *text == diagnostic.message => {
+            let one = std::slice::from_ref(diagnostic);
+            let text = weavon::render_human(one, context.source_map(), false);
+            Error::App(weavon_data::concat2(text.trim_end(), note).into_text())
+        }
+        _ => error,
+    }
 }
 
 /// Reads each sheet of an ODS file as a heading and a table.
@@ -406,6 +627,32 @@ pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_a_link_stays_closed() {
+        use std::os::fd::AsFd as _;
+        use std::os::unix::fs::symlink;
+
+        let folder = std::env::temp_dir().join(format!("weavon-beneath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("project/notes")).unwrap();
+        let project = folder.join("project");
+        std::fs::write(folder.join("secret.md"), "secret").unwrap();
+        std::fs::write(project.join("notes/a.md"), "text").unwrap();
+        symlink("../secret.md", project.join("file.md")).unwrap();
+        symlink("..", project.join("linked")).unwrap();
+        let root = std::fs::File::open(&project).unwrap();
+        let read = |path: &str| {
+            let file = open_beneath(root.as_fd(), std::path::Path::new(path));
+            file.map(|file| read_regular(file, 100).unwrap())
+        };
+        assert_eq!(read("notes/a.md").unwrap(), b"text");
+        for path in ["file.md", "linked/secret.md", ""] {
+            assert!(read(path).is_err(), "{path}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_native_context_refuses_private_and_metadata_addresses() {
