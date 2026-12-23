@@ -1,15 +1,36 @@
-use std::collections::BTreeMap;
+use std::collections::btree_map;
 
 use crate::CrateResult as Result;
 use weavon_archive::xml::{escape_xml_attr, escape_xml_text_quot};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::*;
 use weavon_core::{Context, WriterOptions};
 
-struct XmlWriter {
+enum Next<'a> {
+    End(&'static str),
+    EndLines(&'static str),
+    Line(&'static str, &'a [Inline]),
+    Lines(&'a [Vec<Inline>]),
+    Inlines(&'a [Inline], usize),
+    Blocks(&'a [Block]),
+    Items(&'static str, &'a [Vec<Block>]),
+    Definitions(&'a [(Vec<Inline>, Vec<Vec<Block>>)]),
+    Citations(&'a [Citation]),
+    Caption(&'a Caption),
+    Columns(&'a [ColSpec]),
+    Bodies(&'a [TableBody]),
+    Section(&'static str, Option<&'a Attr>, &'a [Row]),
+    Rows(&'a [Row]),
+    Cells(&'a [Cell]),
+    Metas(&'a [MetaValue]),
+    Entries(Box<btree_map::Iter<'a, Text, MetaValue>>),
+}
+
+struct XmlWriter<'a> {
     output: String,
     limit: u64,
     over_limit: bool,
-    open: Vec<&'static str>,
+    stack: Vec<Next<'a>>,
     in_tag: bool,
     level: usize,
 }
@@ -23,7 +44,7 @@ pub(crate) fn write(
         output: String::new(),
         limit: context.limits.max_input_size,
         over_limit: false,
-        open: Vec::new(),
+        stack: Vec::new(),
         in_tag: false,
         level: 0,
     };
@@ -34,14 +55,18 @@ pub(crate) fn write(
         writer.level = 1;
         writer.newline();
         writer.start("meta");
-        writer.end_with_entries(&doc.meta.0);
-        writer.newline();
-        writer.start("blocks");
-        writer.end_with_blocks(&doc.blocks);
-        writer.end_lines();
+        writer.entries("meta", &doc.meta.0);
+        let blocks = std::slice::from_ref(&doc.blocks);
+        writer.stack.push(Next::Items("blocks", blocks));
+        writer.stack.push(Next::EndLines("Pandoc"));
+        writer.run();
     } else {
         for block in &doc.blocks {
             writer.block(block);
+            writer.run();
+            if writer.over_limit {
+                break;
+            }
         }
     }
     if writer.over_limit {
@@ -52,7 +77,7 @@ pub(crate) fn write(
     Ok(writer.output)
 }
 
-impl XmlWriter {
+impl<'a> XmlWriter<'a> {
     fn fits(&mut self, bytes: usize) -> bool {
         self.over_limit |= self.output.len().saturating_add(bytes) as u64 > self.limit;
         !self.over_limit
@@ -65,6 +90,9 @@ impl XmlWriter {
     }
 
     fn escaped(&mut self, value: &str, attr: bool) {
+        if self.over_limit {
+            return;
+        }
         for part in value.split_inclusive(['&', '<', '>', '"', '\'']) {
             if !self.fits(part.len()) {
                 return;
@@ -98,12 +126,10 @@ impl XmlWriter {
         self.close_start_tag();
         self.push("<");
         self.push(name);
-        self.open.push(name);
         self.in_tag = true;
     }
 
-    fn end(&mut self) {
-        let name = self.open.pop().unwrap_or_default();
+    fn end(&mut self, name: &str) {
         if std::mem::take(&mut self.in_tag) {
             self.push(" />");
         } else {
@@ -113,12 +139,12 @@ impl XmlWriter {
         }
     }
 
-    fn end_lines(&mut self) {
+    fn end_lines(&mut self, name: &str) {
         self.level = self.level.saturating_sub(1);
         if !self.in_tag {
             self.newline();
         }
-        self.end();
+        self.end(name);
     }
 
     fn attr(&mut self, key: &str, value: &str) {
@@ -144,6 +170,9 @@ impl XmlWriter {
 
     fn pairs(&mut self, attr: &Attr) {
         for (key, value) in &attr.attributes {
+            if self.over_limit {
+                break;
+            }
             self.attr(key, value);
         }
     }
@@ -154,105 +183,199 @@ impl XmlWriter {
         self.pairs(attr);
     }
 
-    fn end_with_text(&mut self, text: &str) {
+    fn text(&mut self, name: &str, text: &str) {
         self.close_start_tag();
         self.escaped(text, false);
-        self.end();
+        self.end(name);
     }
 
-    fn mixed(&mut self, name: &'static str, items: &[Inline]) {
+    fn mixed(&mut self, name: &'static str, items: &'a [Inline]) {
         self.start(name);
-        self.end_with_inlines(items);
+        self.inlines(name, items);
     }
 
-    fn block_lines(&mut self, blocks: &[Block]) {
-        for block in blocks {
-            self.newline();
-            self.block(block);
-        }
+    fn inlines(&mut self, name: &'static str, items: &'a [Inline]) {
+        self.stack.push(Next::Inlines(items, 0));
+        self.stack.push(Next::End(name));
     }
 
-    fn end_with_blocks(&mut self, blocks: &[Block]) {
+    fn lines(&mut self, name: &'static str, content: Next<'a>) {
         self.level += 1;
-        self.block_lines(blocks);
-        self.end_lines();
+        self.stack.push(content);
+        self.stack.push(Next::EndLines(name));
     }
 
-    fn items(&mut self, name: &'static str, items: &[Vec<Block>]) {
-        for item in items {
-            self.newline();
-            self.start(name);
-            self.end_with_blocks(item);
+    fn entries(&mut self, name: &'static str, entries: &'a btree_map::BTreeMap<Text, MetaValue>) {
+        self.lines(name, Next::Entries(Box::new(entries.iter())));
+    }
+
+    fn run(&mut self) {
+        self.stack.reverse();
+        while !self.over_limit
+            && let Some(next) = self.stack.pop()
+        {
+            let rest = self.stack.len();
+            self.write(next);
+            self.stack.at_mut(rest..).reverse();
         }
     }
 
-    fn end_with_metas(&mut self, values: &[MetaValue]) {
-        self.level += 1;
-        for value in values {
-            self.newline();
-            self.meta(value);
+    fn write(&mut self, next: Next<'a>) {
+        match next {
+            Next::End(name) => self.end(name),
+            Next::EndLines(name) => self.end_lines(name),
+            Next::Line(name, items) => {
+                self.newline();
+                self.mixed(name, items);
+            }
+            Next::Lines([line, rest @ ..]) => {
+                self.newline();
+                self.mixed("line", line);
+                self.stack.push(Next::Lines(rest));
+            }
+            Next::Inlines(items, from) => self.inlines_until_nested(items, from),
+            Next::Blocks([block, rest @ ..]) => {
+                self.newline();
+                self.block(block);
+                self.stack.push(Next::Blocks(rest));
+            }
+            Next::Items(name, [item, rest @ ..]) => {
+                self.newline();
+                self.start(name);
+                self.lines(name, Next::Blocks(item));
+                self.stack.push(Next::Items(name, rest));
+            }
+            Next::Definitions([(term, definitions), rest @ ..]) => {
+                self.newline();
+                self.start("item");
+                self.level += 1;
+                self.stack.extend([
+                    Next::Line("term", term),
+                    Next::Items("def", definitions),
+                    Next::EndLines("item"),
+                    Next::Definitions(rest),
+                ]);
+            }
+            Next::Citations([citation, rest @ ..]) => {
+                self.newline();
+                self.start("Citation");
+                self.attr("id", &citation.id);
+                self.attr("mode", citation_mode_name(citation.mode));
+                self.number("note-num", citation.note_num);
+                self.number("hash", citation.hash);
+                self.level += 1;
+                for (name, items) in [("prefix", &citation.prefix), ("suffix", &citation.suffix)] {
+                    if !items.is_empty() {
+                        self.stack.push(Next::Line(name, items));
+                    }
+                }
+                self.stack.push(Next::EndLines("Citation"));
+                self.stack.push(Next::Citations(rest));
+            }
+            Next::Caption(caption) => {
+                self.newline();
+                self.start("Caption");
+                if let Some(short) = &caption.short {
+                    self.stack.push(Next::Line("ShortCaption", short));
+                }
+                self.lines("Caption", Next::Blocks(&caption.long));
+            }
+            Next::Columns(columns) => self.columns(columns),
+            Next::Bodies([body, rest @ ..]) => {
+                self.newline();
+                self.start("TableBody");
+                self.identity(&body.attr);
+                self.number("row-head-columns", body.row_head_columns);
+                self.pairs(&body.attr);
+                self.level += 1;
+                self.stack.extend([
+                    Next::Section("header", None, &body.head),
+                    Next::Section("body", None, &body.body),
+                    Next::EndLines("TableBody"),
+                    Next::Bodies(rest),
+                ]);
+            }
+            Next::Section(name, attr, rows) => {
+                self.newline();
+                self.start(name);
+                if let Some(attr) = attr {
+                    self.identity(attr);
+                    self.pairs(attr);
+                }
+                self.lines(name, Next::Rows(rows));
+            }
+            Next::Rows([row, rest @ ..]) => {
+                self.newline();
+                self.start_with("Row", &row.attr);
+                self.lines("Row", Next::Cells(&row.cells));
+                self.stack.push(Next::Rows(rest));
+            }
+            Next::Cells([cell, rest @ ..]) => {
+                self.newline();
+                self.cell(cell);
+                self.stack.push(Next::Cells(rest));
+            }
+            Next::Metas([value, rest @ ..]) => {
+                self.newline();
+                self.meta(value);
+                self.stack.push(Next::Metas(rest));
+            }
+            Next::Entries(mut entries) => {
+                if let Some((key, value)) = entries.next() {
+                    self.newline();
+                    self.start("entry");
+                    self.attr("key", key);
+                    self.lines("entry", Next::Metas(std::slice::from_ref(value)));
+                    self.stack.push(Next::Entries(entries));
+                }
+            }
+            Next::Lines([])
+            | Next::Blocks([])
+            | Next::Items(_, [])
+            | Next::Definitions([])
+            | Next::Citations([])
+            | Next::Bodies([])
+            | Next::Rows([])
+            | Next::Cells([])
+            | Next::Metas([]) => {}
         }
-        self.end_lines();
     }
 
-    fn end_with_entries(&mut self, entries: &BTreeMap<Text, MetaValue>) {
-        self.level += 1;
-        for (key, value) in entries {
-            self.newline();
-            self.start("entry");
-            self.attr("key", key);
-            self.end_with_metas(std::slice::from_ref(value));
-        }
-        self.end_lines();
-    }
-
-    fn meta(&mut self, value: &MetaValue) {
+    fn meta(&mut self, value: &'a MetaValue) {
         match value {
             MetaValue::MetaString(text) => {
                 self.start("MetaString");
-                self.end_with_text(text);
+                self.text("MetaString", text);
             }
             MetaValue::MetaBool(value) => {
                 self.start("MetaBool");
                 self.attr("value", if *value { "true" } else { "false" });
-                self.end();
+                self.end("MetaBool");
             }
             MetaValue::MetaInlines(items) => self.mixed("MetaInlines", items),
             MetaValue::MetaBlocks(blocks) => {
                 self.start("MetaBlocks");
-                self.end_with_blocks(blocks);
+                self.lines("MetaBlocks", Next::Blocks(blocks));
             }
             MetaValue::MetaList(items) => {
                 self.start("MetaList");
-                self.end_with_metas(items);
+                self.lines("MetaList", Next::Metas(items));
             }
             MetaValue::MetaMap(entries) => {
                 self.start("MetaMap");
-                self.end_with_entries(entries);
+                self.entries("MetaMap", entries);
             }
         }
     }
 
-    fn caption(&mut self, caption: &Caption) {
-        self.newline();
-        self.start("Caption");
-        self.level += 1;
-        if let Some(short) = &caption.short {
-            self.newline();
-            self.mixed("ShortCaption", short);
-        }
-        self.block_lines(&caption.long);
-        self.end_lines();
-    }
-
-    fn table(&mut self, table: &Table) {
-        self.start_with("Table", &table.attr);
-        self.level += 1;
-        self.caption(&table.caption);
+    fn columns(&mut self, columns: &[ColSpec]) {
         self.newline();
         self.start("colspecs");
         self.level += 1;
-        for col in &table.col_specs {
+        for col in columns {
+            if self.over_limit {
+                return;
+            }
             self.newline();
             self.start("ColSpec");
             self.attr("alignment", align_name(col.align));
@@ -261,43 +384,12 @@ impl XmlWriter {
                 ColWidth::ColWidthDefault => "0".into(),
             };
             self.attr("col-width", &width);
-            self.end();
+            self.end("ColSpec");
         }
-        self.end_lines();
-        self.rows("TableHead", &table.head.attr, &table.head.rows);
-        for body in &table.bodies {
-            self.newline();
-            self.start("TableBody");
-            self.identity(&body.attr);
-            self.number("row-head-columns", body.row_head_columns);
-            self.pairs(&body.attr);
-            self.level += 1;
-            self.rows("header", &Attr::default(), &body.head);
-            self.rows("body", &Attr::default(), &body.body);
-            self.end_lines();
-        }
-        self.rows("TableFoot", &table.foot.attr, &table.foot.rows);
-        self.end_lines();
+        self.end_lines("colspecs");
     }
 
-    fn rows(&mut self, name: &'static str, attr: &Attr, rows: &[Row]) {
-        self.newline();
-        self.start_with(name, attr);
-        self.level += 1;
-        for row in rows {
-            self.newline();
-            self.start_with("Row", &row.attr);
-            self.level += 1;
-            for cell in &row.cells {
-                self.newline();
-                self.cell(cell);
-            }
-            self.end_lines();
-        }
-        self.end_lines();
-    }
-
-    fn cell(&mut self, cell: &Cell) {
+    fn cell(&mut self, cell: &'a Cell) {
         self.start("Cell");
         self.identity(&cell.attr);
         for (key, span) in [("col-span", cell.col_span), ("row-span", cell.row_span)] {
@@ -307,83 +399,42 @@ impl XmlWriter {
         }
         self.attr("alignment", align_name(cell.align));
         self.pairs(&cell.attr);
-        self.end_with_blocks(&cell.content);
+        self.lines("Cell", Next::Blocks(&cell.content));
     }
 
-    fn definitions(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) {
-        for (term, definitions) in items {
-            self.newline();
-            self.start("item");
-            self.level += 1;
-            self.newline();
-            self.mixed("term", term);
-            self.items("def", definitions);
-            self.end_lines();
-        }
-    }
-
-    fn citations(&mut self, citations: &[Citation]) {
-        self.start("citations");
-        self.level += 1;
-        for citation in citations {
-            self.newline();
-            self.start("Citation");
-            self.attr("id", &citation.id);
-            self.attr("mode", citation_mode_name(citation.mode));
-            self.number("note-num", citation.note_num);
-            self.number("hash", citation.hash);
-            self.level += 1;
-            for (name, items) in [("prefix", &citation.prefix), ("suffix", &citation.suffix)] {
-                if !items.is_empty() {
-                    self.newline();
-                    self.mixed(name, items);
-                }
-            }
-            self.end_lines();
-        }
-        self.end_lines();
-    }
-
-    fn block(&mut self, block: &Block) {
+    fn block(&mut self, block: &'a Block) {
         match block {
             Block::Plain(items) => self.mixed("Plain", items),
             Block::Para(items) => self.mixed("Para", items),
             Block::Header(b) => {
                 self.start_with("Header", &b.1);
                 self.number("level", b.0);
-                self.end_with_inlines(&b.2);
+                self.inlines("Header", &b.2);
             }
             Block::LineBlock(lines) => {
                 self.start("LineBlock");
-                self.level += 1;
-                for line in lines {
-                    self.newline();
-                    self.mixed("line", line);
-                }
-                self.end_lines();
+                self.lines("LineBlock", Next::Lines(lines));
             }
             Block::CodeBlock(b) => {
                 self.start_with("CodeBlock", &b.0);
-                self.end_with_text(&b.1);
+                self.text("CodeBlock", &b.1);
             }
             Block::RawBlock(b) => {
                 self.start("RawBlock");
                 self.attr("format", &b.0.0);
-                self.end_with_text(&b.1);
+                self.text("RawBlock", &b.1);
             }
             Block::BlockQuote(blocks) => {
                 self.start("BlockQuote");
-                self.end_with_blocks(blocks);
+                self.lines("BlockQuote", Next::Blocks(blocks));
             }
             Block::Div(b) => {
                 self.start_with("Div", &b.0);
-                self.end_with_blocks(&b.1);
+                self.lines("Div", Next::Blocks(&b.1));
             }
             Block::BulletList(items) => {
                 self.start("BulletList");
-                self.level += 1;
-                self.items("item", items);
-                self.end_lines();
+                self.lines("BulletList", Next::Items("item", items));
             }
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
@@ -391,33 +442,40 @@ impl XmlWriter {
                 self.number("start", attr.start);
                 self.attr("number-style", list_style_name(attr.style));
                 self.attr("number-delim", list_delim_name(attr.delim));
-                self.level += 1;
-                self.items("item", items);
-                self.end_lines();
+                self.lines("OrderedList", Next::Items("item", items));
             }
             Block::DefinitionList(items) => {
                 self.start("DefinitionList");
-                self.level += 1;
-                self.definitions(items);
-                self.end_lines();
+                self.lines("DefinitionList", Next::Definitions(items));
             }
             Block::HorizontalRule => {
                 self.start("HorizontalRule");
-                self.end();
+                self.end("HorizontalRule");
             }
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
                 self.start_with("Figure", attr);
-                self.level += 1;
-                self.caption(caption);
-                self.block_lines(blocks);
-                self.end_lines();
+                self.stack.push(Next::Caption(caption));
+                self.lines("Figure", Next::Blocks(blocks));
             }
-            Block::Table(table) => self.table(table),
+            Block::Table(table) => {
+                self.start_with("Table", &table.attr);
+                self.level += 1;
+                let (head, foot) = (&table.head, &table.foot);
+                self.stack.extend([
+                    Next::Caption(&table.caption),
+                    Next::Columns(&table.col_specs),
+                    Next::Section("TableHead", Some(&head.attr), &head.rows),
+                    Next::Bodies(&table.bodies),
+                    Next::Section("TableFoot", Some(&foot.attr), &foot.rows),
+                    Next::EndLines("Table"),
+                ]);
+            }
         }
     }
 
-    fn end_with_inlines(&mut self, items: &[Inline]) {
+    fn inlines_until_nested(&mut self, items: &'a [Inline], from: usize) {
+        let open = self.stack.len();
         let is_space = |index| matches!(items.get(index), Some(Inline::Space));
         let text_whitespace = |index: usize| match items.get(index) {
             Some(Inline::SoftBreak) => true,
@@ -426,8 +484,10 @@ impl XmlWriter {
             }
             _ => false,
         };
-        let mut i = 0;
-        while let Some(item) = items.get(i) {
+        let mut i = from;
+        while !self.over_limit
+            && let Some(item) = items.get(i)
+        {
             let start = i;
             i += 1;
             while is_space(start) && is_space(i) {
@@ -439,6 +499,10 @@ impl XmlWriter {
                 Inline::SoftBreak if adjacent => "SoftBreak",
                 _ => {
                     self.inline(item);
+                    if self.stack.len() > open {
+                        self.stack.push(Next::Inlines(items, i));
+                        return;
+                    }
                     continue;
                 }
             };
@@ -446,19 +510,18 @@ impl XmlWriter {
             if i - start > 1 {
                 self.attr("count", &(i - start).to_string());
             }
-            self.end();
+            self.end(name);
         }
-        self.end();
     }
 
-    fn inline(&mut self, inline: &Inline) {
+    fn inline(&mut self, inline: &'a Inline) {
         match inline {
             Inline::Str(text) if text.is_empty() || text.contains(' ') => {
                 self.start("Str");
                 if !text.is_empty() {
                     self.attr("content", text);
                 }
-                self.end();
+                self.end("Str");
             }
             Inline::Str(text) => {
                 self.close_start_tag();
@@ -471,7 +534,7 @@ impl XmlWriter {
             Inline::SoftBreak => self.newline(),
             Inline::LineBreak => {
                 self.start("LineBreak");
-                self.end();
+                self.end("LineBreak");
             }
             Inline::Emph(items) => self.mixed("Emph", items),
             Inline::Strong(items) => self.mixed("Strong", items),
@@ -483,21 +546,21 @@ impl XmlWriter {
             Inline::Quoted(kind, items) => {
                 self.start("Quoted");
                 self.attr("quote-type", quote_name(*kind));
-                self.end_with_inlines(items);
+                self.inlines("Quoted", items);
             }
             Inline::Code(b) => {
                 self.start_with("Code", &b.0);
-                self.end_with_text(&b.1);
+                self.text("Code", &b.1);
             }
             Inline::Math(kind, text) => {
                 self.start("Math");
                 self.attr("math-type", math_name(*kind));
-                self.end_with_text(text);
+                self.text("Math", text);
             }
             Inline::RawInline(b) => {
                 self.start("RawInline");
                 self.attr("format", &b.0.0);
-                self.end_with_text(&b.1);
+                self.text("RawInline", &b.1);
             }
             Inline::Link(b) | Inline::Image(b) => {
                 let (attr, items, target) = &**b;
@@ -512,20 +575,21 @@ impl XmlWriter {
                         self.attr(key, value);
                     }
                 }
-                self.end_with_inlines(items);
+                self.inlines(name, items);
             }
             Inline::Span(b) => {
                 self.start_with("Span", &b.0);
-                self.end_with_inlines(&b.1);
+                self.inlines("Span", &b.1);
             }
             Inline::Note(blocks) => {
                 self.start("Note");
-                self.end_with_blocks(blocks);
+                self.lines("Note", Next::Blocks(blocks));
             }
             Inline::Cite(b) => {
                 self.start("Cite");
-                self.citations(&b.0);
-                self.end_with_inlines(&b.1);
+                self.start("citations");
+                self.lines("citations", Next::Citations(&b.0));
+                self.inlines("Cite", &b.1);
             }
         }
     }
