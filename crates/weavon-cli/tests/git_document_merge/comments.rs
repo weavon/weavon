@@ -659,12 +659,12 @@ fn a_comment_does_not_move_to_a_different_paragraph_with_the_same_text() {
         (
             "delete-paragraph",
             join(&["Middle.", &alpha("TODO")]),
-            vec!["", "TODO"],
+            vec!["EDIT", "", "TODO"],
         ),
         (
             "delete-and-add-paragraph",
             join(&["Middle.", plain, &alpha("TODO")]),
-            vec!["", "", "TODO"],
+            vec!["EDIT", "", "", "TODO"],
         ),
     ];
     for (name, theirs, expected) in cases {

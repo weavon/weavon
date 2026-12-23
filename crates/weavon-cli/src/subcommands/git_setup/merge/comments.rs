@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
 
 use weavon::ast::align::{
@@ -7,6 +7,7 @@ use weavon::ast::align::{
 };
 use weavon::ast::walk::{Visitor, VisitorMut, Walkable, query_inlines, walk_inlines_mut, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
+use weavon::{BlockHash, hash_block};
 use weavon_align::merge3;
 
 use super::source::Side;
@@ -21,6 +22,7 @@ const SEARCH: SearchLimits = SearchLimits {
 };
 
 const MAX_CANDIDATES_PER_UNIT: usize = 16;
+const MAX_ALIGNED_CELLS: usize = 1 << 20;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Comment {
@@ -115,6 +117,7 @@ struct Place {
 pub(super) struct Listed<'a> {
     pub(super) id: Text,
     comment: &'a Comment,
+    text_hash: BlockHash,
     start: Place,
     end: Option<Place>,
 }
@@ -126,20 +129,24 @@ struct Marked<'a> {
 }
 
 impl Marked<'_> {
-    fn by_unit(&self) -> HashMap<usize, Vec<usize>> {
-        let mut by_unit = HashMap::<_, Vec<_>>::new();
-        for (at, listed) in self.list.iter().enumerate() {
-            by_unit.entry(listed.start.unit).or_default().push(at);
+    fn comments_by_unit(&self) -> HashMap<usize, UnitComments<'_>> {
+        let mut by_unit = HashMap::<_, UnitComments<'_>>::new();
+        for listed in &self.list {
+            let place = (listed.start.offset, &*listed.comment.attributes);
+            let comments = by_unit.entry(listed.start.unit).or_default();
+            comments.places.insert(place);
+            comments.texts.insert((place, listed.text_hash));
         }
         by_unit
     }
+}
 
-    fn comments_at(&self, places: Option<&Vec<usize>>) -> Vec<(usize, &Comment)> {
-        let list = places.into_iter().flatten();
-        list.filter_map(|&at| self.list.get(at))
-            .map(|listed| (listed.start.offset, listed.comment))
-            .collect()
-    }
+type PlaceAndAttributes<'a> = (usize, &'a [(Text, Text)]);
+
+#[derive(Default, PartialEq)]
+struct UnitComments<'a> {
+    places: HashSet<PlaceAndAttributes<'a>>,
+    texts: HashSet<(PlaceAndAttributes<'a>, BlockHash)>,
 }
 
 pub(super) fn listed<'a>(doc: &Pandoc, comments: &'a Comments) -> Vec<Listed<'a>> {
@@ -184,6 +191,7 @@ fn marked<'a>(doc: &Pandoc, comments: &'a Comments) -> Marked<'a> {
                 list.push(Listed {
                     id,
                     comment,
+                    text_hash: hash_block(&Block::Plain(comment.text.clone())),
                     start: place,
                     end: None,
                 });
@@ -265,9 +273,15 @@ impl TextMap {
         Some(Self { new_len, kept })
     }
 
+    fn kept_around(&self, old: usize) -> [Option<&Kept>; 2] {
+        let before = self.kept.partition_point(|kept| kept.old < old);
+        let after = self.kept.partition_point(|kept| kept.old + kept.len <= old);
+        let before = before.checked_sub(1).and_then(|at| self.kept.get(at));
+        [before, self.kept.get(after)]
+    }
+
     fn possible_places(&self, old: usize) -> RangeInclusive<usize> {
-        let before = self.kept.iter().rev().find(|kept| kept.old < old);
-        let after = self.kept.iter().find(|kept| kept.old + kept.len > old);
+        let [before, after] = self.kept_around(old);
         let first = before.map_or(0, |kept| kept.new + (old - kept.old).min(kept.len));
         let last = after.map_or(self.new_len, |kept| kept.new + old.saturating_sub(kept.old));
         first..=last
@@ -276,10 +290,11 @@ impl TextMap {
     /// A comment stays on its words that are in the new text, and covers the
     /// text that takes the place of the other words.
     fn place(&self, kind: Marker, old: usize) -> usize {
-        let is_kept = self.kept.iter().any(|kept| match kind {
-            Marker::Start => (kept.old..kept.old + kept.len).contains(&old),
-            Marker::End => kept.old < old && old <= kept.old + kept.len,
-        });
+        let [before, after] = self.kept_around(old);
+        let is_kept = match kind {
+            Marker::Start => after.is_some_and(|kept| kept.old <= old),
+            Marker::End => before.is_some_and(|kept| old <= kept.old + kept.len),
+        };
         let places = self.possible_places(old);
         match (kind, is_kept) {
             (Marker::Start, true) | (Marker::End, false) => *places.end(),
@@ -336,41 +351,107 @@ struct UnitMap {
     text: TextMap,
 }
 
+type UnitPairs = Vec<(usize, usize)>;
+
+/// A repeated text has more than one possible partner. The unique texts in the
+/// same order in both documents limit the choice.
+fn same_units(old: &Marked<'_>, new: &Marked<'_>, unique: &HashMap<usize, usize>) -> UnitPairs {
+    let mut olds: Vec<_> = unique.iter().map(|(x, y)| (*x, *y)).collect();
+    olds.sort_unstable();
+    let mut news: Vec<_> = unique.values().collect();
+    news.sort_unstable();
+    let mut go = || true;
+    let mut budget = Budget::new(SEARCH.max_work, &mut go);
+    let is_pair = |x: usize, y: usize| olds.get(x).map(|(_, y)| y) == news.get(y).copied();
+    let edits = myers(olds.len(), news.len(), SEARCH, &mut budget, is_pair);
+    let mut rest = olds.iter().copied();
+    let sure = edits.into_iter().flatten().filter_map(|edit| {
+        let pair = (edit != Edit::New).then(|| rest.next()).flatten();
+        pair.filter(|_| edit == Edit::Same)
+    });
+    let same = |x: usize, y: usize| old.units.get(x) == new.units.get(y);
+    let [old_comments, new_comments] = [old, new].map(Marked::comments_by_unit);
+    let kept_comments = |x, y| match (old_comments.get(&x), new_comments.get(&y)) {
+        (old, new) if old == new => 2,
+        (Some(old), Some(new)) => usize::from(!old.places.is_disjoint(&new.places)),
+        _ => 0,
+    };
+    let mut found = Vec::new();
+    let mut start = (0, 0);
+    for (x, y) in sure.chain([(old.units.len(), new.units.len())]) {
+        found.extend(best_pairs([start.0..x, start.1..y], same, kept_comments));
+        found.push((x, y));
+        start = (x + 1, y + 1);
+    }
+    found.pop();
+    found
+}
+
+fn best_pairs(
+    [olds, news]: [Range<usize>; 2],
+    same: impl Fn(usize, usize) -> bool,
+    score: impl Fn(usize, usize) -> usize,
+) -> UnitPairs {
+    let width = news.len() + 1;
+    if olds.len() * width > MAX_ALIGNED_CELLS {
+        return Vec::new();
+    }
+    let mut best_from = vec![(0, 0); (olds.len() + 1) * width];
+    let place = |x: usize, y: usize| (x - olds.start) * width + y - news.start;
+    let value = |best: &[_], x, y| best.get(place(x, y)).copied().unwrap_or_default();
+    let with_pair = |best: &[_], x, y| {
+        let (pairs, sum) = value(best, x + 1, y + 1);
+        same(x, y).then(|| (pairs + 1, sum + score(x, y)))
+    };
+    for x in olds.clone().rev() {
+        for y in news.clone().rev() {
+            let without = value(&best_from, x + 1, y).max(value(&best_from, x, y + 1));
+            let found = with_pair(&best_from, x, y).map_or(without, |pair| pair.max(without));
+            if let Some(best) = best_from.get_mut(place(x, y)) {
+                *best = found;
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut x, mut y) = (olds.start, news.start);
+    while x < olds.end && y < news.end {
+        let now = Some(value(&best_from, x, y));
+        if with_pair(&best_from, x, y) == now {
+            pairs.push((x, y));
+            (x, y) = (x + 1, y + 1);
+        } else if Some(value(&best_from, x + 1, y)) == now {
+            x += 1;
+        } else {
+            y += 1;
+        }
+    }
+    pairs
+}
+
 fn unit_maps(old: &Marked<'_>, new: &Marked<'_>) -> HashMap<usize, UnitMap> {
-    let [old_comments, new_comments] = [old, new].map(Marked::by_unit);
-    let mut equal = HashMap::<&str, [Vec<usize>; 2]>::new();
-    for (at, text) in old.units.iter().enumerate() {
-        equal.entry(text).or_default()[0].push(at);
-    }
-    for (at, text) in new.units.iter().enumerate() {
-        equal.entry(text).or_default()[1].push(at);
-    }
+    let [old_places, new_places] = [old, new].map(|marked| {
+        let mut places = HashMap::new();
+        for (at, text) in marked.units.iter().enumerate() {
+            let place = places.entry(text);
+            place.and_modify(|at| *at = None).or_insert(Some(at));
+        }
+        places
+    });
+    let unique = old_places.into_iter();
+    let unique = unique.filter_map(|(text, at)| Some((at?, (*new_places.get(text)?)?)));
+    let unique: HashMap<_, _> = unique.collect();
     let places = old.list.iter().flat_map(|old| [Some(old.start), old.end]);
     let marked: HashSet<_> = places.flatten().map(|place| place.unit).collect();
-    let mut found = HashMap::new();
-    let mut rest = [Vec::new(), Vec::new()];
-    for [mut olds, mut news] in equal.into_values() {
-        if olds.len() != news.len() {
-            olds.retain(|at| {
-                let Some(places) = old_comments.get(at) else {
-                    return true;
-                };
-                let comments = old.comments_at(Some(places));
-                let same = |unit: &usize| new.comments_at(new_comments.get(unit)) == comments;
-                let unit = news.iter().position(same).map(|place| news.remove(place));
-                found.extend(unit.map(|unit| (*at, unit)));
-                unit.is_none()
-            });
-        }
-        let count = olds.len().min(news.len());
-        rest[0].extend(olds.drain(count..));
-        rest[1].extend(news.drain(count..));
-        found.extend(olds.into_iter().zip(news));
-    }
-    let [mut olds, mut news] = rest;
-    olds.sort_unstable();
-    news.sort_unstable();
-    found.extend(similar_units([(old, &olds), (new, &news)]));
+    let same = same_units(old, new, &unique);
+    // A text that occurs one time in each document keeps its pair when a branch
+    // moves it.
+    let mut found: HashMap<_, _> = same.iter().copied().chain(unique).collect();
+    let used: HashSet<_> = found.values().copied().collect();
+    let mut olds: Vec<_> = (0..old.units.len()).collect();
+    olds.retain(|at| !found.contains_key(at));
+    let mut news: Vec<_> = (0..new.units.len()).collect();
+    news.retain(|unit| !used.contains(unit));
+    found.extend(similar_units([(old, &olds), (new, &news)], &same));
     let used: HashSet<_> = found.values().copied().collect();
     news.retain(|unit| !used.contains(unit));
     olds.retain(|at| marked.contains(at) && !found.contains_key(at));
@@ -402,7 +483,7 @@ fn unit_maps(old: &Marked<'_>, new: &Marked<'_>) -> HashMap<usize, UnitMap> {
     maps.collect()
 }
 
-fn similar_units(units: [(&Marked<'_>, &[usize]); 2]) -> Vec<(usize, usize)> {
+fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &UnitPairs) -> UnitPairs {
     let [olds, news] = units.map(|(marked, units)| {
         let words = units.iter().filter_map(|&at| {
             let mut words = HashSet::new();
@@ -421,7 +502,8 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2]) -> Vec<(usize, usize)> {
     }
     let mut work = SEARCH.max_work;
     let mut similar = Vec::new();
-    for (place, (_, words)) in olds.iter().enumerate() {
+    for (place, (at, words)) in olds.iter().enumerate() {
+        let same_before = same.partition_point(|(old, _)| old < at);
         let mut common = vec![0; news.len()];
         work = work.saturating_sub(news.len());
         for places in words.iter().filter_map(|word| with_word.get(word)) {
@@ -436,7 +518,11 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2]) -> Vec<(usize, usize)> {
             break;
         }
         let near = common.iter().zip(&news).enumerate();
-        let near = near.filter_map(|(new_place, (common, (_, new_words)))| {
+        let near = near.filter_map(|(new_place, (common, (unit, new_words)))| {
+            let crosses_same = same.partition_point(|(_, new)| new < unit) != same_before;
+            if crosses_same {
+                return None;
+            }
             let percent = 200 * common / (words.len() + new_words.len()).max(1);
             let distance = place.abs_diff(new_place);
             let is_similar = percent >= MIN_SIMILARITY_PERCENT;
@@ -474,45 +560,57 @@ const ANY_FIT: [Fit; 3] = [
 /// a fitting place in each case.
 fn pairs(old: &Marked<'_>, new: &Marked<'_>, fits: &[Fit]) -> Vec<Option<usize>> {
     let maps = unit_maps(old, new);
-    let new_comments = new.by_unit();
-    let place_fits = |fit: Fit, old: &Listed<'_>, new: &Listed<'_>| {
-        let fits = |kind: Marker, old: Place, new: Place| {
-            maps.get(&old.unit).is_some_and(|map| {
-                map.unit == new.unit
-                    && match fit {
-                        Fit::NearPlaceAndSameComment => {
-                            map.text.possible_places(old.offset).contains(&new.offset)
-                        }
-                        Fit::SamePlaceAndComment | Fit::SamePlace => {
-                            map.text.place(kind, old.offset) == new.offset
-                        }
-                    }
-            })
-        };
-        let ends = match (old.end, new.end) {
-            (Some(old), Some(new)) => fits(Marker::End, old, new),
-            (old, new) => old.is_none() && new.is_none(),
-        };
-        ends && fits(Marker::Start, old.start, new.start)
-    };
     let mut places = vec![None; old.list.len()];
     let mut used = HashSet::new();
+    let mut work = SEARCH.max_work;
     for &fit in fits {
-        for (place, old) in places.iter_mut().zip(&old.list) {
-            if place.is_some() {
+        let looks = |listed: &Listed<'_>| (fit != Fit::SamePlace).then_some(listed.text_hash);
+        let mut free = HashMap::<_, BTreeSet<_>>::new();
+        let news = new.list.iter().enumerate();
+        for (at, new) in news.filter(|(at, _)| !used.contains(at)) {
+            let units = (new.start.unit, new.end.map(|end| end.unit));
+            let free = free.entry((units, &new.comment.attributes, looks(new)));
+            let end = new.end.map_or(0, |end| end.offset);
+            free.or_default().insert((new.start.offset, end, at));
+        }
+        let fitting = |kind: Marker, old: Place| {
+            let map = maps.get(&old.unit)?;
+            let offsets = match fit {
+                Fit::NearPlaceAndSameComment => map.text.possible_places(old.offset),
+                Fit::SamePlaceAndComment | Fit::SamePlace => {
+                    let offset = map.text.place(kind, old.offset);
+                    offset..=offset
+                }
+            };
+            Some((map.unit, offsets))
+        };
+        let olds = places.iter_mut().zip(&old.list);
+        for (place, old) in olds.filter(|(place, _)| place.is_none()) {
+            let Some((unit, starts)) = fitting(Marker::Start, old.start) else {
                 continue;
+            };
+            let end = old.end.map(|end| fitting(Marker::End, end));
+            let (end_unit, ends) = match end {
+                Some(Some((unit, ends))) => (Some(unit), ends),
+                Some(None) => continue,
+                None => (None, 0..=0),
+            };
+            let key = ((unit, end_unit), &old.comment.attributes, looks(old));
+            let Some(free) = free.get_mut(&key) else {
+                continue;
+            };
+            let first = (*starts.start(), *ends.start(), 0);
+            let last = (*starts.end(), *ends.end(), usize::MAX);
+            let mut looked_at = 0;
+            let near = free.range(first..=last).take(work);
+            let mut near = near.inspect(|_| looked_at += 1);
+            let found = near.find(|(_, end, _)| ends.contains(end)).copied();
+            work -= looked_at;
+            if let Some(found) = found {
+                free.remove(&found);
+                used.insert(found.2);
+                *place = Some(found.2);
             }
-            let unit = maps.get(&old.start.unit).map(|map| map.unit);
-            let near = unit.and_then(|unit| new_comments.get(&unit));
-            *place = near.into_iter().flatten().copied().find(|at| {
-                new.list.get(*at).is_some_and(|new| {
-                    !used.contains(at)
-                        && old.comment.attributes == new.comment.attributes
-                        && (fit == Fit::SamePlace || old.comment.text == new.comment.text)
-                        && place_fits(fit, old, new)
-                })
-            });
-            used.extend(*place);
         }
     }
     places
