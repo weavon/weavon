@@ -8,9 +8,10 @@
 //! diagnostics after each change. For a request about the workspace, the
 //! server also reads the files that no client opened.
 //!
-//! The server reads files only in the workspace roots of `initialize`, or
-//! without roots, in the folder of the document. On Unix, a different
-//! folder that later takes the path of such a folder gives no file.
+//! The server reads files only in the workspace roots of `initialize`. When
+//! `initialize` names no root, it reads files only in the folder that a
+//! document had when the client opened it. On Unix, a different folder that
+//! later takes the path of such a folder gives no file.
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
@@ -48,7 +49,7 @@ use document::{path_uri, token};
 use references::{BibEntry, BibReader};
 #[cfg(test)]
 use references::{bib_entries, headings};
-use workspace::{Found, Root};
+use workspace::{Found, Named, Root};
 
 /// The largest number of bytes of all bibliography files of a document, and of
 /// one file of the index.
@@ -111,6 +112,11 @@ fn scan(frame: &[u8]) -> (Option<String>, Vec<String>) {
 
 type Fail = (i64, String);
 
+enum Roots {
+    PerDocument,
+    Workspace(Vec<Named>),
+}
+
 struct Lsp<'p> {
     /// The documents that the client opened.
     docs: Vec<Doc>,
@@ -121,8 +127,7 @@ struct Lsp<'p> {
     utf8: bool,
     shutdown: bool,
     preview: Option<&'p PreviewHandle>,
-    /// The workspace roots of `initialize`.
-    roots: Vec<Rc<Root>>,
+    roots: Roots,
 }
 
 /// Serves LSP on a byte stream with `Content-Length` framing until `exit`
@@ -183,7 +188,7 @@ pub fn serve_lsp(
         utf8: false,
         shutdown: false,
         preview,
-        roots: Vec::new(),
+        roots: Roots::PerDocument,
     };
     let (state, ready) = &*shared;
     loop {
@@ -284,14 +289,19 @@ impl Lsp<'_> {
     /// Returns the folders in which the server reads files for a document:
     /// the workspace roots, or else the folder of the document.
     fn roots(&self, uri: &str) -> Vec<Rc<Root>> {
-        if self.roots.is_empty() {
-            return self
-                .doc(uri)
-                .and_then(Doc::pinned_folder)
-                .into_iter()
-                .collect();
+        match &self.roots {
+            Roots::PerDocument => {
+                let folder = self.doc(uri).and_then(|doc| doc.folder_at_open.as_ref());
+                folder
+                    .and_then(|folder| folder.root.clone())
+                    .into_iter()
+                    .collect()
+            }
+            Roots::Workspace(folders) => folders
+                .iter()
+                .filter_map(|folder| folder.root.clone())
+                .collect(),
         }
-        self.roots.clone()
     }
 
     /// Finds the regular file `name`, relative to the folder of the document
@@ -352,7 +362,7 @@ impl Lsp<'_> {
                             _ if uri.ends_with(".md") => Some("markdown"),
                             _ => None,
                         };
-                        let doc = Doc::new(uri, text.to_owned(), from);
+                        let doc = Doc::open(uri, text.to_owned(), from);
                         self.docs.retain(|doc| doc.uri != uri);
                         self.docs.push(doc);
                     },
@@ -549,13 +559,13 @@ mod tests {
 
     fn lsp_with(uri: &str, text: &str) -> Lsp<'static> {
         let mut lsp = Lsp {
-            docs: vec![Doc::new(uri, text.to_owned(), Some("markdown"))],
+            docs: vec![Doc::open(uri, text.to_owned(), Some("markdown"))],
             files: Vec::new(),
             partial: None,
             utf8: false,
             shutdown: false,
             preview: None,
-            roots: Vec::new(),
+            roots: Roots::PerDocument,
         };
         let mut cx = lsp.context(None, uri);
         lsp.docs[0].parse(&mut cx).unwrap();
@@ -599,7 +609,7 @@ mod tests {
         };
         assert_eq!(keys(&lsp), ["mine"]);
         // A workspace root above the document permits its files.
-        lsp.roots = vec![Root::new(base.join("work")).unwrap()];
+        lsp.roots = Roots::Workspace(vec![Named::new(base.join("work"))]);
         assert_eq!(keys(&lsp), ["mine", "shared"]);
         // A cancelled request reads no file.
         let cancelled = CancelToken::new();

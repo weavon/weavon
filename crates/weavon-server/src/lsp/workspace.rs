@@ -22,7 +22,7 @@ use super::folder::{Entry, Listed, Stamp, entries, open_child, regular_file};
 use super::references::bib_entries;
 use super::requests::include;
 use super::scan::{Kind, Mark, with_id};
-use super::{Fail, Lsp, MAX_BIB_BYTES, json_str};
+use super::{Fail, Lsp, MAX_BIB_BYTES, Roots, json_str};
 
 /// The largest number of files in the index, and of their bytes.
 const MAX_FILES: usize = 10_000;
@@ -34,6 +34,7 @@ const MAX_SYMBOLS: usize = 500;
 /// The LSP range of the start of a file.
 const TOP: &str = r#"{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}"#;
 const MOVED: &str = "a folder of the workspace was moved or replaced";
+const LATE: &str = "a folder did not exist when the client opened it";
 /// The LSP error code for a request with valid parameters that failed.
 const REQUEST_FAILED: i64 = -32803;
 
@@ -74,6 +75,28 @@ impl Root {
     fn uri(&self, path: &Path) -> String {
         let below = path.strip_prefix(self.pinned.path()).unwrap_or(path);
         path_uri(&self.shown.join(below))
+    }
+}
+
+/// A folder that the client named, and its root when the folder existed then.
+#[derive(Debug)]
+pub(super) struct Named {
+    path: PathBuf,
+    pub(super) root: Option<Rc<Root>>,
+}
+
+impl Named {
+    pub(super) fn new(path: PathBuf) -> Self {
+        let root = Root::new(path.clone());
+        Named { path, root }
+    }
+
+    /// Returns why the index does not have the files that the folder has now.
+    fn left_out(&self) -> Option<&'static str> {
+        match &self.root {
+            Some(root) => (!root.is_in_place()).then_some(MOVED),
+            None => Root::new(self.path.clone()).map(|_| LATE),
+        }
     }
 }
 
@@ -278,13 +301,23 @@ impl Lsp<'_> {
         })
     }
 
+    fn left_out_folder(&self) -> Option<&'static str> {
+        match &self.roots {
+            Roots::Workspace(folders) => folders.iter().find_map(Named::left_out),
+            Roots::PerDocument => self
+                .docs
+                .iter()
+                .find_map(|doc| doc.folder_at_open.as_ref()?.left_out()),
+        }
+    }
+
     /// Reads the files of the workspace that changed after the last call.
     /// Without workspace roots, the index has the folder of the document
     /// `uri`, and no folder below it.
     pub(super) fn refresh(&mut self, uri: &str, cancel: &CancelToken) {
         let mut found = Vec::new();
-        let roots = self.roots(uri);
-        let mut partial = walk(roots.clone(), !self.roots.is_empty(), cancel, &mut found);
+        let deep = matches!(self.roots, Roots::Workspace(_));
+        let partial = walk(self.roots(uri), deep, cancel, &mut found);
         if cancel.is_cancelled() {
             return;
         }
@@ -292,10 +325,7 @@ impl Lsp<'_> {
             let names = doc.parsed.bibliography.iter();
             found.extend(names.filter_map(|name| self.jail(&doc.uri, name)));
         }
-        if !roots.iter().all(|root| root.is_in_place()) {
-            partial = Some(MOVED);
-        }
-        self.partial = partial.map(str::to_owned);
+        self.partial = self.left_out_folder().or(partial).map(str::to_owned);
         found.sort_cold_by(|a, b| b.path.as_os_str().cmp(a.path.as_os_str()));
         let mut cx = self.context(Some(cancel), uri);
         cx.set_show_messages(false);
