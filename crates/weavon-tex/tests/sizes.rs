@@ -61,9 +61,6 @@ fn leaders_fill_the_largest_space() {
     }
 }
 
-/// The space of the leaders is from 1,500,000,000 sp to 2,500,000,000 sp, and
-/// the largest position is 2,147,483,647 sp. The space has room for three
-/// copies, but not each copy ends before the largest position.
 #[test]
 fn leaders_stop_at_the_largest_position() {
     const START: &str = r"\kern1000000000sp\kern500000000sp";
@@ -103,8 +100,6 @@ fn leaders_stop_at_the_largest_position() {
     }
 }
 
-/// The contents of each box are larger than the box by approximately
-/// 2,147,483,648 sp, which is the first size that does not fit in 32 bits.
 #[test]
 fn a_box_with_an_excess_that_does_not_fit_is_overfull() {
     const FAR: i32 = 1_073_741_823;
@@ -174,8 +169,8 @@ fn glue_does_not_change_its_direction_at_the_largest_excess() {
 }
 
 /// The first break gives a part that is 2,147,483,648 sp too large, and the
-/// last break gives a part with the correct size. TeX does not look for a break
-/// after a part that is too large.
+/// last break gives a part with the correct size. A part that is too large ends
+/// the search.
 #[test]
 fn a_break_with_the_largest_excess_is_too_late() {
     for (program, expected) in [
@@ -200,6 +195,25 @@ fn a_break_with_the_largest_excess_is_too_late() {
         engine.run_text().expect("the program is short");
         assert_eq!(engine.messages(), [expected]);
     }
+}
+
+/// The last line needs 2,147,483,657 sp more, which is 5 sp from the stretch of
+/// the line and the rest from `\parfillskip`.
+#[test]
+fn the_last_line_can_have_the_largest_shortfall() {
+    let mut host = PureHost::default();
+    let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+    let program = format!(
+        r"{CATEGORIES}\tolerance=10000 \lastlinefit=1000 \parfillskip=0pt plus 1fil
+          \hsize=1073741823sp \advance\hsize by 1073741823sp \advance\hsize by 1sp
+          \setbox1\vbox{{\noindent\vrule width 1073741823sp \vrule width 1073741814sp
+          \hskip0pt plus 10sp\vrule width 0sp \penalty-10000
+          \vrule width -10sp \hskip0pt plus 5sp\vrule width 0sp \par
+          \setbox2\lastbox \setbox3\hbox{{\unhbox2 \unskip\message{{\number\lastskip}}}}}}\end"
+    );
+    engine.push_text("test", program).expect("one level");
+    engine.run_text().expect("the program is short");
+    assert_eq!(engine.messages(), ["2147483642"]);
 }
 
 #[test]

@@ -391,13 +391,11 @@ fn a_font_has_its_own_name_in_a_format() {
     }
 }
 
-/// The changed value is the number of the name that ends a paragraph. It is
-/// before the first name, `\relax`.
 #[test]
 fn the_name_of_a_font_cannot_end_a_paragraph() {
-    const PAR: &[u8] = b"\x02\0\0\0\0\x05\0\0\0relax";
+    const PAR_AND_FIRST_NAME: &[u8] = b"\x02\0\0\0\0\x05\0\0\0relax";
     let format = saved(r"\font\f=wvtext \dump").expect("the run is complete");
-    let par = places_of(&format, PAR)[0];
+    let par = places_of(&format, PAR_AND_FIRST_NAME)[0];
     let font = places_of(&format, b"\x06\0\0\0wvtext")[0] + 10;
     let font: [u8; 4] = [format[font], format[font + 1], format[font + 2], 0];
     let load = |name: [u8; 4]| text_after_change(format.clone(), par, &name);
@@ -406,7 +404,7 @@ fn the_name_of_a_font_cannot_end_a_paragraph() {
 
     let program = r"\font\f=wvtext \f \expandafter\partokenname\the\font \dump";
     let format = saved(program).expect("the run is complete");
-    assert_eq!(places_of(&format, PAR).len(), 1);
+    assert_eq!(places_of(&format, PAR_AND_FIRST_NAME).len(), 1);
     assert_eq!(
         text_after(&format, Limits::default(), ""),
         Ok(String::new())
@@ -517,8 +515,6 @@ fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
     }
 }
 
-/// The line of the paragraph has the width 2,147,483,647 sp, and its contents
-/// have the width -2,147,483,648 sp.
 #[test]
 fn a_format_can_have_the_largest_ratio_of_glue() {
     let program = r"\catcode`\{=1 \catcode`\}=2 \hsize=1073741823sp
