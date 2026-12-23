@@ -48,6 +48,8 @@ impl EntityTable {
 }
 
 fn table() -> &'static EntityTable {
+    #[cfg(test)]
+    TABLE_USES.set(TABLE_USES.get() + 1);
     static TABLE: OnceLock<EntityTable> = OnceLock::new();
     TABLE.get_or_init(|| EntityTable::load().unwrap_or_default())
 }
@@ -186,6 +188,11 @@ pub fn numeric_entity(digits: &str, hex: bool) -> Option<char> {
 }
 
 #[cfg(test)]
+thread_local! {
+    static TABLE_USES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -246,6 +253,63 @@ mod tests {
         assert_eq!(named_entity("AMP"), Some("&"));
         assert_eq!(named_entity("zwnj;"), Some("\u{200C}"));
         assert_eq!(named_entity("zwnj;;"), None);
+    }
+
+    fn table_uses(run: impl FnOnce()) -> usize {
+        TABLE_USES.set(0);
+        run();
+        TABLE_USES.get()
+    }
+
+    #[test]
+    fn common_names_do_not_inflate_the_table() {
+        for name in [
+            "middot", "nbsp", "mdash", "ndash", "hellip", "copy", "reg", "trade", "times",
+            "divide", "plusmn", "deg", "laquo", "raquo", "lsquo", "rsquo", "ldquo", "rdquo",
+            "bull", "sect", "para", "euro", "pound", "yen", "cent", "rarr", "larr", "uarr", "darr",
+            "harr", "minus", "shy", "eacute",
+        ] {
+            let name = format!("{name};");
+            let uses = table_uses(|| assert!(named_entity(&name).is_some(), "{name}"));
+            assert_eq!(uses, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_names_do_not_inflate_the_table() {
+        for name in ["foo;", "x;", "p;", "b", "id", "utm;", "convert;", "", ";"] {
+            let uses = table_uses(|| assert_eq!(named_entity(name), None, "{name}"));
+            assert_eq!(uses, 0, "{name}");
+        }
+        assert_ne!(table_uses(|| assert!(named_entity("ngeqq;").is_some())), 0);
+    }
+
+    #[test]
+    fn each_name_near_an_entity_gives_the_row_of_the_table() {
+        let rows: std::collections::HashMap<_, _> = entries().collect();
+        for (name, _) in entries() {
+            let bare = name.trim_end_matches(';');
+            let mut names = Vec::new();
+            for bare in [
+                bare.to_owned(),
+                bare.to_lowercase(),
+                bare.to_uppercase(),
+                format!("{bare}x"),
+                bare[1..].to_owned(),
+                bare[..bare.len() - 1].to_owned(),
+            ] {
+                names.push(format!("{bare};"));
+                names.push(format!("&{bare};"));
+                names.push(bare);
+            }
+            for name in &names {
+                assert_eq!(
+                    named_entity(name),
+                    rows.get(name.as_str()).copied(),
+                    "{name}"
+                );
+            }
+        }
     }
 
     // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: `&#xD800;` and `&#1114112;` give U+FFFD.

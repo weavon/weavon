@@ -94,6 +94,8 @@ impl Tables {
 
 /// Returns the emoji tables. The first call inflates them.
 fn tables() -> &'static Tables {
+    #[cfg(test)]
+    TABLE_USES.set(TABLE_USES.get() + 1);
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
         crate::decompress_bwt(include_bytes!(concat!(env!("OUT_DIR"), "/emoji.bwt")))
@@ -199,6 +201,7 @@ fn longest_emoji(text: &str) -> Option<(usize, &'static str)> {
 
 #[cfg(test)]
 thread_local! {
+    static TABLE_USES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -293,6 +296,88 @@ mod tests {
         }
         assert_eq!(emoji_from_alias(""), None);
         assert_eq!(alias_from_emoji(""), None);
+    }
+
+    fn table_uses(run: impl FnOnce()) -> usize {
+        TABLE_USES.set(0);
+        run();
+        TABLE_USES.get()
+    }
+
+    #[test]
+    fn names_that_are_no_alias_do_not_inflate_the_tables() {
+        for name in [
+            "foo", "name", "io", "fs", "core", "https", "url", "std", "fmt", "ref", "fig", "",
+        ] {
+            let uses = table_uses(|| assert_eq!(emoji_from_alias(name), None));
+            assert_eq!(uses, 0, "{name}");
+        }
+        assert_ne!(
+            table_uses(|| assert!(emoji_from_alias("smile").is_some())),
+            0
+        );
+    }
+
+    #[test]
+    fn text_without_an_emoji_does_not_inflate_the_tables() {
+        let text = "It\u{2019}s \u{201C}a\u{201D} \u{2013} b \u{2014} caf\u{E9} \u{A9} \u{2122} \u{2192} \u{2713} \u{26A0} \u{4E2D}\u{6587} \u{420}\u{443}";
+        let uses = table_uses(|| assert_eq!(replace_emoji_with_aliases(text), text));
+        assert_eq!(uses, 0);
+        let uses = table_uses(|| {
+            assert_eq!(replace_emoji_with_aliases("\u{26A0}\u{FE0F}"), "warning");
+        });
+        assert_ne!(uses, 0);
+    }
+
+    #[test]
+    fn each_name_near_an_alias_gives_the_row_of_the_table() {
+        let rows: std::collections::HashMap<_, _> = by_alias().collect();
+        for (alias, _) in by_alias() {
+            let mut names = vec![
+                alias.to_uppercase(),
+                format!("{alias}s"),
+                format!(":{alias}"),
+            ];
+            names.extend((0..alias.len()).map(|at| [&alias[..at], &alias[at + 1..]].concat()));
+            for name in &names {
+                assert_eq!(emoji_from_alias(name), rows.get(name.as_str()).copied());
+            }
+        }
+    }
+
+    #[test]
+    fn each_character_starts_the_same_emoji_as_in_the_table() {
+        let mut alone = std::collections::HashMap::new();
+        let mut with_selector = std::collections::HashMap::new();
+        for (emoji, alias) in by_emoji() {
+            let mut chars = emoji.chars();
+            match (chars.next(), chars.next(), chars.next()) {
+                (Some(first), None, None) => alone.insert(first, alias),
+                (Some(first), Some('\u{FE0F}'), None) => with_selector.insert(first, alias),
+                _ => None,
+            };
+        }
+        for c in '\0'..=char::MAX {
+            let single = c.to_string();
+            let expected = alone.get(&c).map_or(single.as_str(), |alias| alias);
+            assert_eq!(replace_emoji_with_aliases(&single), expected, "{c:?}");
+            let expected = with_selector.get(&c).map_or_else(
+                || format!("{expected}\u{FE0F}"),
+                |alias| (*alias).to_owned(),
+            );
+            let pair = format!("{c}\u{FE0F}");
+            assert_eq!(replace_emoji_with_aliases(&pair), expected, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn each_emoji_between_other_characters_becomes_its_alias() {
+        for (emoji, alias) in by_emoji() {
+            assert_eq!(
+                replace_emoji_with_aliases(&format!("a{emoji}\u{2019}{emoji}")),
+                format!("a{alias}\u{2019}{alias}")
+            );
+        }
     }
 
     #[test]
