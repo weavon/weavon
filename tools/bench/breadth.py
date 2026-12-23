@@ -3,15 +3,15 @@
 
     breadth.py run --weavon BIN --pandoc BIN [--pandoc BIN ...] --out FILE
                    [--suite start,first-use,matrix,book,large,pdf] [--only REGEX]
-                   [--runs N] [--work DIR] [--pdf-engine BIN ...]
+                   [--runs N] [--timeout SECONDS] [--work DIR] [--pdf-engine BIN ...]
     breadth.py show FILE     print the ranked tables of a result as Markdown
-    breadth.py check FILE    exit with 1 when a row breaks a limit
+    breadth.py check FILE    exit with 1 when the result breaks a limit
 
 The suites are these.
 
 - start: `--version` against an empty C program, and an empty document.
 - first-use: a small document with one construct, against the same document without it.
-- matrix: each reader to JSON and each writer from JSON, for each format that all Pandoc versions list.
+- matrix: each reader to JSON and each writer from JSON, for each format except `pdf` that all Pandoc versions list.
 - book: one text of 830 sections in each input format.
 - large: one text of 10 MB of Markdown in each input format.
 - pdf: a book of 500 pages with the PDF engine of Weavon in native mode, and Pandoc with each `--pdf-engine`.
@@ -23,7 +23,9 @@ counts. Only macOS gives instruction counts. The count does not depend on the
 load of the machine, but the CPU time does.
 
 The result file holds the samples. `show` and `check` calculate each summary
-from the samples.
+from the samples. `check` prints each failure of Weavon, each row where Pandoc
+is faster, each first use that adds too many instructions, and each format
+whose cost grows faster than its text.
 """
 
 from __future__ import annotations
@@ -68,14 +70,16 @@ FIND_THE_LIMITER = 5.0
 FIRST_USE_LIMIT = 1_000_000
 GROWTH_LIMIT = 1.10
 SIZE_DIFFERENCE = 0.10
+CPU_RESOLUTION_MS = 1000 * bench_run.CPU_RESOLUTION
 
-MAIN_PART = {
-    "docx": "word/document.xml",
-    "odt": "content.xml",
-    "pptx": "ppt/slides/slide1.xml",
-    "epub": "EPUB/text/ch001.xhtml",
-    "epub2": "EPUB/text/ch001.xhtml",
-    "epub3": "EPUB/text/ch001.xhtml",
+EPUB_TEXT = re.compile(r"EPUB/text/ch\d+\.xhtml$")
+CONTENT_PARTS = {
+    "docx": re.compile(r"word/(document|footnotes)\.xml$"),
+    "odt": re.compile(r"content\.xml$"),
+    "pptx": re.compile(r"ppt/slides/slide\d+\.xml$"),
+    "epub": EPUB_TEXT,
+    "epub2": EPUB_TEXT,
+    "epub3": EPUB_TEXT,
 }
 
 
@@ -91,7 +95,7 @@ class Tool:
     heap: str = ""
 
     def env(self) -> dict[str, str]:
-        """Weavon converts in a second process when GHCRTS is set, so only Pandoc gets a heap limit."""
+        """In compat mode, Weavon converts in a second process when GHCRTS is set, and the counter does not see it."""
         env = bench_suite.clean_env() | {"SOURCE_DATE_EPOCH": breadth_inputs.INPUT_DATE}
         return env | {"GHCRTS": self.heap} if self.heap else env
 
@@ -113,18 +117,19 @@ def shared_formats(tools: Iterable[Tool], direction: str) -> list[str]:
     return [name for name in lists[0] if all(name in other for other in lists[1:])]
 
 
-def main_content(path: pathlib.Path, output_format: str) -> bytes:
-    """Read an output. A ZIP document has dates and styles of its own, so only its main part counts."""
-    if part := MAIN_PART.get(output_format):
+def content(path: pathlib.Path, output_format: str) -> bytes:
+    """The styles and the metadata of a ZIP document are different on purpose, so only its text parts count."""
+    if parts := CONTENT_PARTS.get(output_format):
         with zipfile.ZipFile(path) as archive:
-            return archive.read(part)
+            texts = [archive.read(name) for name in sorted(archive.namelist()) if parts.match(name)]
+        if not texts:
+            raise zipfile.BadZipFile("no text part")
+        return b"\0".join(texts)
     return path.read_bytes()
 
 
 @dataclasses.dataclass
 class Record:
-    """The samples of one tool on one job, or the error that ended them."""
-
     instructions: list[int] = dataclasses.field(default_factory=list)
     cpu_ms: list[float] = dataclasses.field(default_factory=list)
     wall_ms: list[float] = dataclasses.field(default_factory=list)
@@ -172,8 +177,8 @@ def run_job(job: Job, tools: list[Tool], source: pathlib.Path, runs: int, timeou
             if out.exists() and turn == 0:
                 record.output_bytes = out.stat().st_size
                 try:
-                    record.output_sha256 = hashlib.sha256(main_content(out, output_format)).hexdigest()
-                except (KeyError, zipfile.BadZipFile) as error:
+                    record.output_sha256 = hashlib.sha256(content(out, output_format)).hexdigest()
+                except zipfile.BadZipFile as error:
                     record.error = f"the output is not a valid {output_format} file: {error}"
                     continue
                 if job.output == "out.pdf":
@@ -237,13 +242,8 @@ def measure(args: argparse.Namespace, tools: list[Tool], scratch: pathlib.Path, 
     }
 
 
-# Summaries. Each one starts from the samples of a result file.
-
-
 @dataclasses.dataclass(frozen=True)
 class Row:
-    """One job, Weavon against one Pandoc."""
-
     id: str
     suite: str
     scale: int
@@ -290,7 +290,7 @@ def rows(result: dict) -> Iterator[Row]:
             counted = weavon.get("instructions") and other.get("instructions")
             cpu, rival_cpu = statistics.median(weavon["cpu_ms"]), statistics.median(other["cpu_ms"])
             yield Row(
-                job["id"], job["suite"], job["scale"], rival, cpu, rival_cpu, rival_cpu / max(cpu, 0.001),
+                job["id"], job["suite"], job["scale"], rival, cpu, rival_cpu, rival_cpu / max(cpu, CPU_RESOLUTION_MS),
                 statistics.median(other["instructions"]) / statistics.median(weavon["instructions"]) if counted else None,
                 max(spread(weavon["cpu_ms"]), spread(other["cpu_ms"])),
                 output_state(weavon, other),
@@ -302,15 +302,13 @@ def errors(result: dict) -> list[tuple[str, int, str, str]]:
 
 
 def weavon_failures(result: dict) -> list[str]:
-    """The jobs that Weavon cannot do and that at least one Pandoc can do."""
     return [
         f"{job['id']} x{job['scale']}: {job['tools'][WEAVON]['error']}" for job in result["jobs"]
-        if "error" in job["tools"][WEAVON] and any("error" not in t for key, t in job["tools"].items() if key != WEAVON)
+        if "error" in job["tools"][WEAVON] and any("error" not in t for key, t in job["tools"].items() if key not in (WEAVON, EMPTY))
     ]
 
 
 def first_use(result: dict) -> dict[str, dict[str, float]]:
-    """The added instructions of each construct for each tool: the document with it less the document without it."""
     medians = {
         job["id"]: {key: statistics.median(t["instructions"]) for key, t in job["tools"].items() if t.get("instructions") and "error" not in t}
         for job in result["jobs"] if job["suite"] == "first-use"
@@ -324,8 +322,8 @@ def first_use(result: dict) -> dict[str, dict[str, float]]:
 def growth(result: dict) -> dict[str, float]:
     """The growth exponent of Weavon for each format. 1 is linear and 2 is quadratic.
 
-    The scales 1, 2 and 4 give the cost F + C * scale ** E. The ratio of the
-    two differences is 2 ** E, so the fixed cost F has no effect.
+    Each scale is two times the one before, and the cost is F + C * scale ** E.
+    So the ratio of the two differences is 2 ** E, and the fixed cost F has no effect.
     """
     costs: dict[str, dict[int, float]] = {}
     for job in result["jobs"]:

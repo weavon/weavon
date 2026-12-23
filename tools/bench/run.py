@@ -74,11 +74,7 @@ class Benchmark:
 
 @dataclasses.dataclass(frozen=True)
 class Sample:
-    """The resource use of one run. Times are in seconds, memory in bytes.
-
-    `instructions` is None when the system does not count them, and when a
-    child process did part of the work, because the counter sees one process.
-    """
+    """The resource use of one run. Times are in seconds, memory in bytes."""
 
     cpu: float
     user: float
@@ -230,9 +226,9 @@ CHILD_USER_TIME, CHILD_SYSTEM_TIME, INSTRUCTIONS = 2 + 10, 2 + 11, 2 + 29
 def read_instructions(pid):
     """Return the instructions of a process that ended and that its parent did not reap.
 
-    Returns None when a child of the process used CPU time, because the count
-    has no child in it. Only macOS gives this count to each user, so other
-    systems return None.
+    The count has no child in it, so it is None when the process waited for a
+    child that used CPU time. A child that it did not wait for is not visible,
+    and then the count is too low. Only macOS gives this count to each user.
     """
     if sys.platform != "darwin":
         return None

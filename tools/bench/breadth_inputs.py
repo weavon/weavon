@@ -1,9 +1,9 @@
 """The documents and the job list of the breadth benchmark (breadth.py).
 
-Each document comes from one section of text, so all formats hold equal
-content. The declared Pandoc writes the document in each format that it can
-write. `RECORDS` holds a small text for each format that Pandoc can only read,
-and `workbook` writes the XLSX file.
+The Pandoc version that Weavon declares converts one Markdown text to each other
+input format. Without that version, the first Pandoc of the command line does it.
+A format in `RECORDS` has a text of its own, because Pandoc cannot write the
+format or cannot make it from that text. `workbook` writes the XLSX file.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import pathlib
 import subprocess
 import zipfile
 from collections.abc import Callable, Sequence
+from xml.sax.saxutils import escape
 
 import make_inputs
 
@@ -32,8 +33,6 @@ NOT_IN_MATRIX = frozenset({"pdf"})
 
 @dataclasses.dataclass(frozen=True)
 class Records:
-    """A document that repeats one record between a start and an end."""
-
     record: str
     start: str = ""
     between: str = ""
@@ -130,10 +129,7 @@ RECORDS = {
 
 @dataclasses.dataclass(frozen=True)
 class Job:
-    """One conversion that each tool runs. `source` is a format and a scale, or a file name of `trigger_texts`.
-
-    A native job runs Weavon without its compat mode.
-    """
+    """`source` is a format and a scale, or a file name of `trigger_texts`."""
 
     id: str
     suite: str
@@ -162,7 +158,7 @@ def pair_jobs(suite: str, pairs: Sequence[tuple[str, str]], scale: int) -> list[
 
 
 def matrix_jobs(readers: Sequence[str], writers: Sequence[str]) -> list[Job]:
-    """Each reader to JSON and each writer from JSON. Weavon also runs the middle scale, which gives the growth."""
+    """Only Weavon runs the middle scale, because only its growth is a result."""
     small, middle, large = MATRIX_SCALES
     jobs = []
     for scale in (small, middle, large):
@@ -240,8 +236,7 @@ def _readme(**marks: str) -> str:
 
 @dataclasses.dataclass(frozen=True)
 class Trigger:
-    """A construct, and the same document without it. The difference is the cost of the first use.
-    Only the document with the construct gets the `extra` options."""
+    """The cost of the first use is `text` with the options and `extra`, less `without` with the options."""
 
     text: str
     without: str
@@ -327,12 +322,11 @@ _WORKBOOK_PARTS = {
 
 
 def workbook(path: pathlib.Path, rows: Sequence[Sequence[str]]) -> None:
-    """Write one sheet of numbers and inline text. The cells must need no XML escape."""
     lines = []
     for number, row in enumerate(rows, 1):
         cells = (
             f'<c r="{chr(65 + column)}{number}"><v>{cell}</v></c>' if cell.isdigit()
-            else f'<c r="{chr(65 + column)}{number}" t="inlineStr"><is><t>{cell}</t></is></c>'
+            else f'<c r="{chr(65 + column)}{number}" t="inlineStr"><is><t>{escape(cell)}</t></is></c>'
             for column, cell in enumerate(row)
         )
         lines.append(f'<row r="{number}">{"".join(cells)}</row>')
@@ -343,8 +337,6 @@ def workbook(path: pathlib.Path, rows: Sequence[Sequence[str]]) -> None:
 
 
 class Inputs:
-    """Writes each document one time into a folder that belongs to this code and this Pandoc version."""
-
     def __init__(self, work: pathlib.Path, pandoc: pathlib.Path, version: str) -> None:
         code = b"".join(pathlib.Path(name).read_bytes() for name in (__file__, make_inputs.__file__))
         self.folder = work / hashlib.sha256(code + version.encode()).hexdigest()[:16]

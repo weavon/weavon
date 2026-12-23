@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Offline tests of breadth.py and breadth_inputs.py with fake weavon and Pandoc programs."""
-
 from __future__ import annotations
 
 import contextlib
@@ -140,6 +138,10 @@ class CommandLineTest(unittest.TestCase):
         self.assertNotIn("--compat=pandoc-3.14", breadth.argv_of(weavon, pdf, source, out))
         self.assertIn("--compat=pandoc-3.14", breadth.argv_of(weavon, empty, source, out))
 
+    def test_the_book_for_pdf_has_no_citations_because_typst_needs_a_bibliography(self):
+        (pdf,) = breadth_inputs.pdf_jobs()
+        self.assertIn("markdown-citations", pdf.options)
+
 
 class SummaryTest(unittest.TestCase):
     def test_the_ratio_is_the_smaller_one_of_time_and_instructions(self):
@@ -178,10 +180,26 @@ class SummaryTest(unittest.TestCase):
 
     def test_a_format_that_no_tool_can_do_is_not_a_failure_of_weavon(self):
         failed = {"error": "exit code 1"}
-        self.assertEqual(breadth.weavon_failures(result(job("read:a", weavon=failed, pandoc_3=copy.copy(failed)))), [])
+        self.assertEqual(breadth.weavon_failures(result(job("read:a", weavon=failed, pandoc_3=copy.copy(failed), empty_program=tool()))), [])
+
+    def test_the_content_of_a_presentation_has_each_slide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = []
+            for last in ("one", "two"):
+                path = pathlib.Path(tmp, f"{last}.pptx")
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("docProps/core.xml", last)
+                    archive.writestr("ppt/slides/slide1.xml", "same")
+                    archive.writestr("ppt/slides/slide2.xml", last)
+                contents.append(breadth.content(path, "pptx"))
+        self.assertEqual(contents, [b"same\0one", b"same\0two"])
 
 
 class InputTest(unittest.TestCase):
+    def test_each_scale_of_the_matrix_doubles_because_the_growth_needs_it(self):
+        small, middle, large = breadth_inputs.MATRIX_SCALES
+        self.assertEqual((middle, large), (2 * small, 4 * small))
+
     def test_the_xml_and_json_records_are_valid_at_each_scale(self):
         for scale in (1, 3):
             for name in ("bits", "endnotexml"):
