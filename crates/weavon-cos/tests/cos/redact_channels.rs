@@ -37,7 +37,7 @@ pub(crate) fn finish(mut pdf: Pdf) -> Vec<u8> {
     pdf.bytes
 }
 
-fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
+pub(crate) fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut pdf = page(catalog, b"0 0 m", "");
     pdf.stream(9, &format!("{dict} /Filter /FlateDecode"), &zlib(data));
     finish(pdf)
@@ -51,8 +51,8 @@ pub(crate) fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
 }
 
 /// The texts of the file as a reader shows them. In [`RemainingText::texts`], a zero width
-/// space stands where a markup or a reference divides a text.
-fn shown_texts(bytes: &[u8]) -> Vec<String> {
+/// space stands where a markup divides a text.
+pub(crate) fn shown_texts(bytes: &[u8]) -> Vec<String> {
     let texts = remaining(bytes, &[]).texts.into_iter();
     texts.map(|text| text.replace('\u{200B}', "")).collect()
 }
@@ -625,8 +625,8 @@ fn a_term_next_to_a_markup_is_in_one_text_of_the_file() {
         format!("<p>a<!--x-->{TERM}<?x y?>b</p>"),
         format!("caf\u{E9}<!--x-->{TERM}"),
         format!("<p>see <b>{TERM}</b>, or a<i>b</i></p>"),
-        format!("<p>&#97;{TERM}&#97; R&amp;D</p>"),
-        "<p>x<!--x-->PAT_<b>SECRET</b>&#95;101<br/>x</p>".to_owned(),
+        format!("<p>R&amp;D&#160;<i>a</i>{TERM} &lt;b&gt;</p>"),
+        "<p>x<!--x-->PAT_<b>SECRET</b>_101<br/>x</p>".to_owned(),
         format!("<![CDATA[a]]>{TERM}<![CDATA[<b>]]>"),
     ] {
         let info = format!("<dc:source>{split}</dc:source>")

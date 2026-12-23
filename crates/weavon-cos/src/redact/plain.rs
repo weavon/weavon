@@ -1,8 +1,9 @@
 //! The text of data that has no format of its own in PDF.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
-use super::markup::shown;
+use super::markup::{DIVIDER, shown};
 use super::pattern::Encoding;
 use crate::text;
 
@@ -23,7 +24,20 @@ pub(super) fn read(data: &[u8]) -> Plain {
     let mut texts = whole.as_deref().map(with_markup).unwrap_or_default();
     let is_utf8 = matches!(whole, Some(Cow::Borrowed(_)));
     if !is_utf8 {
-        texts.extend(runs(data));
+        let encoding = Encoding::of_xml(data);
+        let first_divider = match encoding {
+            Encoding::Utf8 => '\u{80}',
+            _ => AFTER_CYRILLIC,
+        };
+        let known = texts.iter().flat_map(|text| own_runs(text, first_divider));
+        let known: HashSet<&str> = known.collect();
+        let mut runs = runs(data, whole.is_some().then_some(encoding));
+        runs.retain(|run| {
+            let mut parts = run.split(|c| is_divider(c, first_divider));
+            !parts.all(|part| part.is_empty() || known.contains(part))
+        });
+        drop(known);
+        texts.extend(runs);
     }
     Plain {
         texts,
@@ -31,10 +45,33 @@ pub(super) fn read(data: &[u8]) -> Plain {
     }
 }
 
+fn is_divider(c: char, first_divider: char) -> bool {
+    c >= first_divider && c != DIVIDER
+}
+
+/// Divides `text` at each character from `first_divider`, as [`runs`] does. The result has
+/// only the runs that no letter or digit touches, because such a character can hide a match.
+fn own_runs(text: &str, first_divider: char) -> impl Iterator<Item = &str> {
+    let is_open = |edge: Option<char>, divider: Option<char>| {
+        edge.is_none_or(|c| c.is_whitespace() || c == DIVIDER)
+            || divider.is_none_or(|c| !c.is_alphanumeric())
+    };
+    let mut before = None;
+    text.split_inclusive(move |c| is_divider(c, first_divider))
+        .filter_map(move |part| {
+            let last = part.chars().next_back();
+            let after = last.filter(|&c| is_divider(c, first_divider));
+            let run = after.and_then(|c| part.strip_suffix(c)).unwrap_or(part);
+            let start = std::mem::replace(&mut before, after);
+            let is_own =
+                is_open(run.chars().next(), start) && is_open(run.chars().next_back(), after);
+            is_own.then_some(run)
+        })
+}
+
 pub(super) fn with_markup(text: &str) -> Vec<String> {
     let found = shown(text);
-    let mut texts = found.spaced;
-    texts.push(found.text.into_owned());
+    let mut texts = vec![found.text.into_owned()];
     texts.extend(found.markup.into_iter().map(str::to_owned));
     texts
 }
@@ -62,7 +99,7 @@ fn is_control(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\x0C')
 }
 
-fn runs(data: &[u8]) -> Vec<String> {
+fn runs(data: &[u8], known: Option<Encoding>) -> Vec<String> {
     let mut found = Vec::new();
     let mut add = |view: &str| {
         for text in with_markup(view) {
@@ -79,10 +116,18 @@ fn runs(data: &[u8]) -> Vec<String> {
         }
     }
     add(&view);
-    let units: [fn([u8; 2]) -> u16; 2] = [u16::from_be_bytes, u16::from_le_bytes];
     for start in 0..2 {
         let pairs = data.get(start..).unwrap_or_default().as_chunks().0;
-        for unit in units {
+        for encoding in [Encoding::Utf16Be, Encoding::Utf16Le] {
+            // With the other byte order and one byte later, the same text comes again.
+            let is_same = known.is_some_and(|known| known.is_utf16() && known != encoding);
+            if start == 1 && is_same {
+                continue;
+            }
+            let unit = match encoding {
+                Encoding::Utf16Le => u16::from_le_bytes,
+                _ => u16::from_be_bytes,
+            };
             view.clear();
             let character =
                 |&pair| char::from_u32(unit(pair).into()).filter(|&c| c < AFTER_CYRILLIC);
@@ -131,8 +176,9 @@ mod tests {
             let found = read(data);
             assert!(found.is_whole);
             let texts = &found.texts;
+            let mut texts_shown = texts.iter().map(|text| text.replace(DIVIDER, ""));
             assert!(
-                texts.iter().any(|text| text == "alice@secret.example"),
+                texts_shown.any(|text| text == "alice@secret.example"),
                 "{texts:?}"
             );
         }

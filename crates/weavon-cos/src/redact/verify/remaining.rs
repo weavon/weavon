@@ -7,7 +7,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Data, Node, Overlay, Stream};
 use crate::redact::names::{Names, is_shown_text};
-use crate::redact::pattern::{self, Pattern};
+use crate::redact::pattern::{self, Pattern, xml_units};
 use crate::redact::uses::{Uses, is_content};
 use crate::redact::{RedactTarget, cmap_text, image, packet, plain, walk};
 use crate::stream::Codec;
@@ -17,7 +17,10 @@ use crate::text;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RemainingText {
-    /// Each text of the file without the matches of the targets.
+    /// Each text of the file without the matches of the targets. A zero width space (U+200B)
+    /// stands where a markup divides a text, and a reader shows no space there. To count each
+    /// match one time, look for it in the text with the zero width spaces and in the text
+    /// without them, and join the matches that overlap.
     pub texts: Vec<String>,
     /// `true` when the file holds a match of a target.
     pub holds_target: bool,
@@ -85,12 +88,12 @@ impl Reader<'_> {
             Object::String(string) => {
                 let mut patterns = self.names.patterns.iter();
                 self.holds_target |= patterns.any(|one| pattern::in_bytes(one, &string.bytes));
-                let text = text::decode(&string.bytes);
                 // A string can be a rich text (ISO 32000-1, 12.7.3.4).
-                if text.contains(['<', '&']) {
-                    self.texts.extend(plain::with_markup(&text));
+                let text = text::decode(&string.bytes);
+                self.texts.extend(plain::with_markup(&text));
+                if has_joining_reference(&text) {
+                    self.texts.push(text);
                 }
-                self.texts.push(text);
             }
             Object::Array(items) => items.iter().for_each(|item| self.object(item)),
             Object::Dict(dict) => self.dict(dict),
@@ -104,6 +107,13 @@ impl Reader<'_> {
             self.object(value);
         }
     }
+}
+
+/// Returns `true` when a character reference of `text` can continue a word or a number. A
+/// string that is no XML shows such a reference as it is, so a match can end before it.
+fn has_joining_reference(text: &str) -> bool {
+    let continues = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | '_' | '+' | '@');
+    xml_units(text).any(|(c, unit)| unit.starts_with("&#") && continues(c))
 }
 
 /// Reads the text of the newest revision of `doc`. This is the text that the

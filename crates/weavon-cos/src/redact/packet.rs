@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::markup::{self, Bare};
+use super::markup::{self, Bare, DIVIDER};
 use super::pattern::{self, Encoding, Pattern};
 use super::plain;
 use crate::error::{Result, skip_damage};
@@ -30,7 +29,8 @@ pub(super) fn scrub(
 ) -> Result<Option<Vec<u8>>> {
     let encoding = Encoding::of_xml(data);
     let packet = encoding.decode(data);
-    let Bare { text, removed } = markup::bare(&packet, &|markup| !source_holds(patterns, markup));
+    let Bare { text, removed } =
+        markup::bare(&packet, "", &|markup| !source_holds(patterns, markup));
     let is_marked = removed.iter().any(|markup| source_holds(patterns, markup));
     let in_texts = |xmp: &Xmp| xmp.texts.iter().any(|text| holds(patterns, &text.value));
     let clean = match skip_damage(Xmp::parse(&text, limits))? {
@@ -52,31 +52,24 @@ pub(super) fn scrub(
 
 pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     let packet = Encoding::of_xml(data).decode(data);
-    let Bare { text, removed } = markup::bare(&packet, &|_| true);
+    let divider = DIVIDER.encode_utf8(&mut [0; 4]).to_owned();
+    let Bare { text, removed } = markup::bare(&packet, &divider, &|_| true);
     let Some(xmp) = skip_damage(Xmp::parse(&text, limits))? else {
         return Ok(plain::with_markup(&packet));
     };
-    let values = |xmp: Xmp| xmp.texts.into_iter().map(|text| text.value);
-    let mut texts: Vec<String> = values(xmp).collect();
-    let whole = match removed.is_empty() {
-        true => None,
-        false => skip_damage(Xmp::parse(&packet, limits))?,
-    };
-    if let Some(whole) = whole {
-        let known: BTreeSet<String> = texts.iter().cloned().collect();
-        texts.extend(values(whole).filter(|text| !known.contains(text)));
-    }
+    let mut texts: Vec<String> = xmp.texts.into_iter().map(|text| text.value).collect();
     texts.extend(removed.into_iter().map(str::to_owned));
     Ok(texts)
 }
 
 pub(crate) fn plain_packet(data: &[u8]) -> String {
-    markup::bare(&Encoding::of_xml(data).decode(data), &|_| true).text
+    markup::bare(&Encoding::of_xml(data).decode(data), "", &|_| true).text
 }
 
 pub(crate) fn names_in_packet(data: &[u8], name: &str) -> bool {
     let packet = Encoding::of_xml(data).decode(data);
-    packet.contains(name) || markup::shown(&packet).text.contains(name)
+    let shown = markup::shown(&packet).text.replace(DIVIDER, "");
+    packet.contains(name) || shown.contains(name)
 }
 
 pub(super) fn is_packet(data: &[u8]) -> bool {
