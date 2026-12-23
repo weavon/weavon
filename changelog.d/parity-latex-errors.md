@@ -11,3 +11,7 @@
 - The LaTeX reader keeps an open `[` after `\begin{otherlanguage}` as text, and does not expand a macro with an optional argument before an open `[`, as Pandoc does.
 - The LaTeX reader reports a `}` without its `{` in `$` math, as Pandoc does. In a figure it leaves out the figure and reads the text after it. It also reads a `$$` without its end before a macro as empty math.
 - The LaTeX reader reads a blank line after the option of `\\` as a part of the line break, as Pandoc does.
+- The LaTeX reader applies the conditional of a macro such as `\def\t{\iftrue}` in an option, as Pandoc does.
+- The LaTeX reader reads `\ifthenelse` and `\ifpdf` as commands also after many `\newif` definitions, as Pandoc does.
+- A character after an option that ends in a branch of a conditional is no longer a citation key, as in Pandoc.
+- The LaTeX reader looks for the end of `$` math in macros in less time, and stops at the time limit also inside a paragraph.
