@@ -193,12 +193,12 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> Rendered {
+    pub(crate) fn finish(mut self) -> Rendered {
         let (width, height) = self.sizes.first().copied().unwrap_or((612.0, 792.0));
         Rendered {
             width,
             height,
-            tree: self.tags.finish(self.pages.len()),
+            tree: self.tags.finish(&mut self.pages),
             page_sizes: self.sizes,
             pages: self.pages,
             annots: self.annots,

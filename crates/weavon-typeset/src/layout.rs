@@ -60,7 +60,7 @@ use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
 use super::page_size::{PageSize, parse_points};
 use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
-use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
+use super::tags::{Attributes, HEADINGS, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
 use super::workers::serve;
 use weavon_data::push_u64;

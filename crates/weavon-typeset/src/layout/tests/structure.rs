@@ -1,10 +1,10 @@
 //! The structure tree that a screen reader follows.
 
-use crate::display::TEST_CANVAS;
+use crate::display::{DrawOp, TEST_CANVAS};
 use crate::font::Fonts;
 use crate::graphics::NoGraphics;
-use crate::layout::{self, DocInfo, Settings};
-use crate::tags::{DOCUMENT, Kid, StructTree};
+use crate::layout::{self, DocInfo, NotePlacement, Rendered, Settings};
+use crate::tags::{DOCUMENT, Kid};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::Context;
 
@@ -16,7 +16,7 @@ fn header(level: i64, inlines: Vec<Inline>) -> Block {
     Block::header(level, Attr::default(), inlines)
 }
 
-fn structure(blocks: Vec<Block>) -> StructTree {
+fn structure(blocks: Vec<Block>) -> Rendered {
     let doc = Pandoc {
         blocks,
         ..Default::default()
@@ -24,19 +24,29 @@ fn structure(blocks: Vec<Block>) -> StructTree {
     layout::render(
         &doc,
         &DocInfo::default(),
-        &Settings::default(),
+        &Settings {
+            notes: NotePlacement::Footnotes,
+            ..Default::default()
+        },
         Fonts::core().unwrap(),
         TEST_CANVAS,
         &mut NoGraphics,
         &mut Context::pure(),
     )
     .unwrap()
-    .tree
 }
 
-/// Returns the types of the headings with content, in reading order.
+/// Returns the types of the headings with content, in reading order. The pages
+/// must use the same types.
 fn headings(blocks: Vec<Block>) -> Vec<&'static str> {
-    let tree = structure(blocks);
+    let Rendered { tree, pages, .. } = structure(blocks);
+    for (page, owners) in pages.iter().zip(&tree.parents) {
+        for (mcid, &owner) in owners.iter().enumerate() {
+            let tag = tree.elems[owner].tag;
+            let start = format!("{:?}\n", DrawOp::BeginTagged { tag, mcid });
+            assert!(page.drawn().text.contains(&start), "{start}");
+        }
+    }
     let mut found = Vec::new();
     let mut stack = vec![DOCUMENT];
     while let Some(id) = stack.pop() {

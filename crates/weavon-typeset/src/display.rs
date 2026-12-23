@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::font::{FontId, Rgb};
+use super::tags::HEADINGS;
 
 /// How the inline axis and the block axis of a page lie on the paper.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -495,6 +496,8 @@ pub struct DisplayList {
     canvas: Canvas,
     drawn: Drawn,
     marking: Marking,
+    /// The identifier and the output range of the start of each heading.
+    headings: Vec<(usize, Range<usize>)>,
     #[cfg(test)]
     ops: Vec<DrawOp>,
     /// The scale of text along the inline axis. 1 is the full width.
@@ -508,6 +511,7 @@ impl DisplayList {
             canvas,
             drawn: Drawn::default(),
             marking: Marking::default(),
+            headings: Vec::new(),
             #[cfg(test)]
             ops: Vec::new(),
             text_scale: 1.0,
@@ -563,9 +567,29 @@ impl DisplayList {
             self.text_scale = percent / 100.0;
         }
         self.marking.push(&op);
+        let start = self.drawn.text.len();
         (self.canvas.write)(&mut self.drawn, &op, self.canvas.mode);
+        if let DrawOp::BeginTagged { tag, mcid } = op
+            && HEADINGS.contains(&tag)
+        {
+            self.headings.push((mcid, start..self.drawn.text.len()));
+        }
         #[cfg(test)]
         self.ops.push(op);
+    }
+
+    /// Writes the start of each heading again with the type that `tag` gives
+    /// for its identifier. The types in [`HEADINGS`] have the same length, so
+    /// all other content keeps its place.
+    pub(crate) fn retag_headings(&mut self, tag: impl Fn(usize) -> Option<&'static str>) {
+        for (mcid, range) in &self.headings {
+            if let Some(tag) = tag(*mcid) {
+                let mut start = Drawn::default();
+                let op = DrawOp::BeginTagged { tag, mcid: *mcid };
+                (self.canvas.write)(&mut start, &op, self.canvas.mode);
+                self.drawn.text.replace_range(range.clone(), &start.text);
+            }
+        }
     }
 
     /// Adds the operations of a list, which can have its own axes, for example
@@ -574,11 +598,14 @@ impl DisplayList {
         #[cfg(test)]
         self.ops.extend(other.ops);
         self.marking.append(other.marking);
+        let start = self.drawn.text.len();
+        let headings = other.headings.into_iter();
+        self.headings
+            .extend(headings.map(|(mcid, range)| (mcid, range.start + start..range.end + start)));
         if self.is_empty() {
             self.drawn = other.drawn;
             return;
         }
-        let start = self.drawn.text.len();
         self.drawn.text.push_str(&other.drawn.text);
         let moved = other.drawn.runs.into_iter().map(|run| GlyphRun {
             range: run.range.start + start..run.range.end + start,

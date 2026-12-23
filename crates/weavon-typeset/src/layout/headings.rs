@@ -406,8 +406,7 @@ impl<'d> Layout<'d, '_> {
         // The outline and the anchor go to the page of the first line, so
         // the notes of that line must fit first. A note follows the open
         // heading element.
-        const TAGS: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
-        self.tags.begin(TAGS[index]);
+        self.tags.begin(HEADINGS[index]);
         while let Some(first) = lines.first() {
             let (above, below) = first.line_vertical_extra(size, lh, &self.ts);
             if self.admit_notes(first, lh + above.max(0.0) + below.max(0.0))? {

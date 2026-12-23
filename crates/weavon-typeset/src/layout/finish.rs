@@ -570,6 +570,7 @@ impl<'d> Layout<'d, '_> {
             .map(|(id, (page, x, y))| (id, page, x, y))
             .collect();
         named_dests.sort_cold_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let tree = self.tags.finish(&mut pages);
         Ok(Rendered {
             width,
             height,
@@ -578,7 +579,7 @@ impl<'d> Layout<'d, '_> {
             annots,
             outlines: self.outlines,
             named_dests,
-            tree: self.tags.finish(count),
+            tree,
             fonts: self.ts.fonts,
         })
     }
