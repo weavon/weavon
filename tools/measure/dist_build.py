@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -125,7 +126,9 @@ HOT_CRATES = (
 HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
-WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
+# Windows loads the network library at the first network call, not at each start.
+WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO", "/DELAYLOAD:ws2_32.dll", "delayimp.lib")
+C_RUNTIME_DLL = re.compile(r"(?:vcruntime|msvc[pr]|ucrtbase|api-ms-win-crt-).*", re.IGNORECASE)
 # The largest page size of Linux on arm64. The kernel starts a program only when
 # its LOAD segments align to the page size of the system.
 ARM64_LINUX_PAGE = 65536
@@ -170,6 +173,7 @@ def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
         # `musl-gcc` asks for a dynamic loader also in this static program.
         flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
     if target.endswith("-windows-msvc"):
+        flags.append("-Ctarget-feature=+crt-static")
         flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
         if environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
             flags.append("-Clink-arg=/DEBUG:NONE")
@@ -240,6 +244,46 @@ def load_alignments(program: bytes) -> list[int]:
     size, count = struct.unpack_from("<HH", program, 54)
     headers = [program[table + i * size:][:size] for i in range(count)]
     return [struct.unpack_from("<Q", header, 48)[0] for header in headers if struct.unpack_from("<I", header)[0] == 1]
+
+
+def windows_imports(program: bytes) -> tuple[list[str], list[str]]:
+    """The DLLs that a PE32+ program loads at its start, and the DLLs that it loads at their first call."""
+    pe = struct.unpack_from("<I", program, 0x3C)[0]
+    if program[pe:pe + 4] != b"PE\0\0" or program[pe + 24:pe + 26] != b"\x0b\x02":
+        raise ValueError("not a 64-bit Windows program")
+    count, options = struct.unpack_from("<H12xH", program, pe + 6)
+    sections = [struct.unpack_from("<4I", program, pe + 24 + options + 40 * i + 8) for i in range(count)]
+
+    def offset(rva: int) -> int:
+        for _, start, size, raw in sections:
+            if start <= rva < start + size:
+                return rva - start + raw
+        raise ValueError(f"no section holds the address {rva:#x}")
+
+    def names(directory: int, entry: int, name_at: int) -> list[str]:
+        table = struct.unpack_from("<I", program, pe + 24 + 112 + 8 * directory)[0]
+        found = []
+        while table and (name := struct.unpack_from("<I", program, offset(table) + name_at)[0]):
+            start = offset(name)
+            found.append(program[start:program.index(b"\0", start)].decode("ascii"))
+            table += entry
+        return found
+
+    return names(1, 20, 12), names(13, 32, 4)
+
+
+def import_faults(program: bytes) -> list[str]:
+    try:
+        at_start, delayed = windows_imports(program)
+    except (ValueError, struct.error) as error:
+        return [f"has no import tables that the check can read: {error}"]
+    faults = []
+    if runtime := [name for name in at_start + delayed if C_RUNTIME_DLL.match(name)]:
+        faults.append(f"imports the C runtime, which must be static: {', '.join(runtime)}")
+    if "ws2_32.dll" not in map(str.lower, delayed):
+        loaded = next((name for name in at_start if name.lower() == "ws2_32.dll"), None)
+        faults.append(f"loads {loaded} at each start" if loaded else "has no delayed import of ws2_32.dll")
+    return faults
 
 
 def build(target: str, features: str) -> int:
