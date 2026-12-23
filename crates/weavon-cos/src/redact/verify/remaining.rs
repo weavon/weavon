@@ -83,7 +83,12 @@ impl Reader<'_> {
             Object::String(string) => {
                 let mut patterns = self.names.patterns.iter();
                 self.holds_target |= patterns.any(|one| pattern::in_bytes(one, &string.bytes));
-                self.texts.push(text::decode(&string.bytes));
+                let text = text::decode(&string.bytes);
+                // A string can be a rich text (ISO 32000-1, 12.7.3.4).
+                if text.contains(['<', '&']) {
+                    self.texts.extend(plain::with_markup(&text));
+                }
+                self.texts.push(text);
             }
             Object::Array(items) => items.iter().for_each(|item| self.object(item)),
             Object::Dict(dict) => self.dict(dict),

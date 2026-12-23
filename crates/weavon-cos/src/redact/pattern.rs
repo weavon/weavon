@@ -105,7 +105,7 @@ fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> b
     }
     let mut before = ' ';
     let is_xml = chars.clone().any(|c| {
-        let is_markup = c == '&' || (before == '<' && matches!(c, '!' | '?'));
+        let is_markup = c == '&' || (before == '<' && matches!(c, '!' | '?' | '/'));
         before = c;
         is_markup
     });

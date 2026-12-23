@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use super::pattern::xml_units;
+use crate::syntax::is_one_of;
 
 enum Piece<'t> {
     /// The text, the tags and the references.
@@ -70,6 +71,33 @@ fn subset_len(body: &str) -> usize {
     }
 }
 
+/// The elements of a rich text that divide no words (ISO 32000-1, 12.7.3.4, and
+/// the rich text of XFA).
+const STYLES: &str = "a b em font i span strong sub sup u";
+
+/// Cuts the first tag of [`STYLES`] from `text`. The result has the text before the
+/// tag, the tag and the text after the tag.
+fn cut_style(text: &str) -> Option<(&str, &str, &str)> {
+    let is_style = |tag: &str| {
+        let name = tag.strip_prefix('/').unwrap_or(tag);
+        let end = name.find(|c: char| c == '/' || c.is_whitespace());
+        let name = &name[..end.unwrap_or(name.len())];
+        let local = name.split_once(':').map_or(name, |(_, local)| local);
+        !local.is_empty() && is_one_of(local.as_bytes(), STYLES)
+    };
+    let mut at = 0;
+    loop {
+        let start = at + text[at..].find('<')?;
+        let end = start + text[start..].find('>')?;
+        // A `<` that starts no tag can come before the tag.
+        let start = text[..end].rfind('<')?;
+        at = end + 1;
+        if is_style(&text[start + 1..end]) {
+            return Some((&text[..start], &text[start..at], &text[at..]));
+        }
+    }
+}
+
 /// Returns `text` as a reader shows it. The references are read, and the
 /// markup that can split a text is not in the result. The second value has
 /// the markup.
@@ -81,7 +109,14 @@ pub(super) fn shown(text: &str) -> (Cow<'_, str>, Vec<&str>) {
     let mut markup = Vec::new();
     for piece in pieces(text) {
         match piece {
-            Piece::Text(text) => out.extend(xml_units(text).map(|(c, _)| c)),
+            Piece::Text(mut text) => {
+                while let Some((before, tag, after)) = cut_style(text) {
+                    out.extend(xml_units(before).map(|(c, _)| c));
+                    markup.push(tag);
+                    text = after;
+                }
+                out.extend(xml_units(text).map(|(c, _)| c));
+            }
             Piece::Data(text) => out.push_str(text),
             Piece::Markup(text) => markup.push(text),
         }
@@ -143,9 +178,19 @@ mod tests {
         let (text, markup) = shown("a<!--x-->b<?y z?>&#99;<![CDATA[<d&]]><e f='g'/><!-- h");
         assert_eq!(text, "abc<d&<e f='g'/><!-- h");
         assert_eq!(markup, ["<!--x-->", "<?y z?>"]);
-        let (text, markup) = shown("<!DOCTYPE a [<!ENTITY b \"c>\">]><a/>");
-        assert_eq!(text, "<a/>");
+        let (text, markup) = shown("<!DOCTYPE d [<!ENTITY b \"c>\">]><d/>");
+        assert_eq!(text, "<d/>");
         assert_eq!(markup.len(), 1);
+    }
+
+    #[test]
+    fn the_shown_text_has_no_tag_of_a_style() {
+        let (text, markup) = shown("<p>a<b>b</b><x:span\ny='1'>c</x:span><i/>d</p> 1<2 <b>e< b>");
+        assert_eq!(text, "<p>abcd</p> 1<2 e< b>");
+        assert_eq!(
+            markup,
+            ["<b>", "</b>", "<x:span\ny='1'>", "</x:span>", "<i/>", "<b>"]
+        );
     }
 
     #[test]
