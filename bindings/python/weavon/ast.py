@@ -510,9 +510,9 @@ class Document:
         responsible for their own network, host-allowlist, SSRF, timeout, and
         redirect policies.
         """
-        from . import _parse_managed_document
+        from ._document import parse_document
 
-        return _parse_managed_document(
+        return parse_document(
             data,
             from_format,
             compat=compat,

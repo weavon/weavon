@@ -21,12 +21,15 @@ import {
   loadWeavon,
   version,
 } from "../index.mjs";
+import { getDefaultCore } from "../src/backend.mjs";
+import { latencyInputs } from "../../../crates/weavon-wasm/tests/backends.mjs";
 
 const DOC = "# Title\n\nSome text.\n\n- item\n";
 const DOC_SHA256 = createHash("sha256").update(DOC).digest("hex");
 const MAX_LATENCY_MS = 50;
 const CANCEL_DELAY_MS = 5;
 const TIMED_RUNS = 5;
+const TIMED_ROUNDS = 5;
 
 function revision(source, sha256 = DOC_SHA256) {
   return { source, source_sha256: sha256, analysis_id: `weavon-${version().version}/blocks` };
@@ -228,7 +231,7 @@ test("a sync call refuses timeoutMs and names its async call", () => {
   assert.throws(() => inspect(DOC, { from: "markdown", timeoutMs: 100 }), refused("inspectAsync"));
 });
 
-test("a WeavonClient method refuses timeoutMs with the message of its top-level function", async () => {
+test("a WeavonClient method refuses timeoutMs and names its async method", async () => {
   const client = await loadWeavon();
   const refused = (name) => (error) =>
     error instanceof WeavonError &&
@@ -236,7 +239,7 @@ test("a WeavonClient method refuses timeoutMs with the message of its top-level 
     error.message === `timeoutMs needs ${name}.`;
   const options = { input: DOC, from: "markdown", timeoutMs: 100 };
   for (const method of ["convert", "convertBytes", "convertWithLog", "convertBytesWithLog"]) {
-    assert.throws(() => client[method]({ ...options, to: "html" }), refused("convertAsync"), method);
+    assert.throws(() => client[method]({ ...options, to: "html" }), refused(`${method}Async`), method);
   }
   assert.throws(() => client.diff({ old: "a", new: "b", timeoutMs: 100 }), refused("diffAsync"));
   for (const method of ["chunk", "inspect", "extract", "check"]) {
@@ -263,16 +266,31 @@ test("a cancel stops each async call while it runs", async () => {
 test(
   `each async call returns within ${MAX_LATENCY_MS} ms of a cancel`,
   { skip: process.env.WEAVON_TIMING ? false : "set WEAVON_TIMING to measure the time" },
-  async () => {
-    for (const [name, call] of Object.entries(CALLS)) {
+  async (t) => {
+    const core = getDefaultCore();
+    const conversions = latencyInputs(core).map(([name, options]) => [
+      name,
+      (stop) => core.convertBytesAsync({ ...options, ...stop }),
+    ]);
+    const slow = [];
+    for (const [name, call] of [...Object.entries(CALLS), ...conversions]) {
+      await call({ cancelToken: new CancelToken() });
       const started = performance.now();
       await call({ cancelToken: new CancelToken() });
       const full = performance.now() - started;
-      let worst = 0;
-      for (let point = 1; point <= TIMED_RUNS; point += 1) {
-        worst = Math.max(worst, await cancelLatency(call, (full * point) / (TIMED_RUNS + 1)));
+      const latencies = [];
+      for (let round = 0; round < TIMED_ROUNDS; round += 1) {
+        for (let point = 1; point <= TIMED_RUNS; point += 1) {
+          latencies.push(await cancelLatency(call, (full * point) / (TIMED_RUNS + 1)));
+        }
       }
-      assert.ok(worst < MAX_LATENCY_MS, `${name} returned ${worst.toFixed(1)} ms after the cancel`);
+      latencies.sort((a, b) => a - b);
+      const [least, median, most] = [latencies[0], latencies[latencies.length >> 1], latencies.at(-1)].map((ms) => ms.toFixed(1));
+      t.diagnostic(`${name} (${full.toFixed(0)} ms): ${latencies.length} runs, median ${median} ms, range ${least} to ${most} ms`);
+      if (latencies.at(-1) >= MAX_LATENCY_MS) {
+        slow.push(name);
+      }
     }
+    assert.deepEqual(slow, []);
   },
 );

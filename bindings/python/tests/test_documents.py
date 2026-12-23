@@ -22,6 +22,9 @@ from weavon import (  # noqa: E402
 DOC = "# Title\n\nSome text.\n\n- item\n"
 DOC_SHA256 = hashlib.sha256(DOC.encode()).hexdigest()
 CANCEL_DELAY_S = 0.005
+MAX_LATENCY_MS = 50
+TIMED_POINTS = 5
+TIMED_ROUNDS = 5
 
 
 def revision(source: str, sha256: str = DOC_SHA256) -> dict:
@@ -187,6 +190,33 @@ def cancel_latency(call: Callable[[Any], Any], delay: float) -> float:
         delay /= 2
 
 
+def conversions() -> dict:
+    small = markdown_sections(200_000)
+    html = weavon.convert(LARGE, "html", "markdown")
+    docx = weavon.convert_bytes(small, "docx", "markdown")
+    pdf = weavon.convert_bytes(small, "pdf", "markdown")
+    document = weavon.Document.parse(small, "markdown")
+    calls = {
+        f"{source_format} to {to}": lambda token, source=source, source_format=source_format, to=to: (
+            weavon.convert_bytes(source, to, source_format, cancel_token=token)
+        )
+        for source, source_format, to in (
+            (LARGE, "markdown", "html"),
+            (LARGE, "markdown", "json"),
+            (LARGE, "markdown", "latex"),
+            (html, "html", "markdown"),
+            (small, "markdown", "docx"),
+            (docx, "docx", "markdown"),
+            (small, "markdown", "epub"),
+            (small, "markdown", "pdf"),
+            (pdf, "pdf", "markdown"),
+        )
+    }
+    calls["Document.parse"] = lambda token: weavon.Document.parse(LARGE, "markdown", cancel_token=token)
+    calls["Document.to_pdf"] = lambda token: document.to_pdf(cancel_token=token)
+    return calls
+
+
 class CancelTest(unittest.TestCase):
     CALLS: dict = {
         "inspect": lambda token: weavon.inspect(LARGE, "markdown", cancel_token=token),
@@ -227,6 +257,32 @@ class CancelTest(unittest.TestCase):
         for name, call in self.CALLS.items():
             with self.subTest(name):
                 cancel_latency(call, CANCEL_DELAY_S)
+
+    @unittest.skipUnless(weavon.backend() == "native", "the C library stops a call at its next check")
+    @unittest.skipUnless(os.environ.get("WEAVON_TIMING"), "set WEAVON_TIMING to measure the time")
+    def test_each_call_returns_soon_after_a_cancel(self) -> None:
+        calls = {**self.CALLS, **conversions()}
+        calls["edit"] = lambda token: weavon.edit(
+            LARGE, "Section 7\n", "x", from_format="markdown", cancel_token=token
+        )
+        slow = []
+        for name, call in calls.items():
+            call(weavon.CancelToken())
+            started = time.perf_counter()
+            call(weavon.CancelToken())
+            full = time.perf_counter() - started
+            latencies = sorted(
+                cancel_latency(call, full * point / (TIMED_POINTS + 1)) * 1000
+                for _ in range(TIMED_ROUNDS)
+                for point in range(1, TIMED_POINTS + 1)
+            )
+            print(
+                f"{name} ({full * 1000:.0f} ms): {len(latencies)} runs, "
+                f"median {latencies[len(latencies) // 2]:.1f} ms, range {latencies[0]:.1f} to {latencies[-1]:.1f} ms"
+            )
+            if latencies[-1] >= MAX_LATENCY_MS:
+                slow.append(name)
+        self.assertEqual(slow, [])
 
     def test_a_timeout_stops_inspect(self) -> None:
         with self.assertRaises(WeavonTimeoutError):

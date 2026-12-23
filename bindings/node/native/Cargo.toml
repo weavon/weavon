@@ -20,8 +20,8 @@ serde_json = "1"
 weavon = { path = "../../../crates/weavon", features = ["reader-pdf"] }
 weavon-ast = { path = "../../../crates/weavon-ast" }
 weavon-core = { path = "../../../crates/weavon-core" }
-weavon-data = { path = "../../../crates/weavon-data" }
 weavon-pdf = { path = "../../../crates/weavon-pdf" }
+weavon-wasm = { path = "../../../crates/weavon-wasm", features = ["all-formats", "lua"] }
 
 [build-dependencies]
 napi-build = "2.7.0"

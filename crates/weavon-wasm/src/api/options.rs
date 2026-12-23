@@ -338,7 +338,7 @@ fn positive_option(name: &str, value: Option<i64>) -> Result<Option<i64>, Failur
     }
 }
 
-fn compat_mode(value: Option<&str>) -> Result<CompatMode, Failure> {
+pub(super) fn compat_mode(value: Option<&str>) -> Result<CompatMode, Failure> {
     match value {
         None => Ok(CompatMode::Native),
         Some(value) => CompatMode::parse(value).ok_or_else(|| {

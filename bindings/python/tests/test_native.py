@@ -9,12 +9,20 @@ Run against ctypes fallback:
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
+import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 import unittest
+import zipfile
 from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -455,21 +463,298 @@ class CancelProgressAndVirtualHostTest(unittest.TestCase):
             self.assertIn(f"DOC {i}", html)
             self.assertTrue(pdf.startswith(b"%PDF-1.7"))
 
-    def test_direct_native_module_exports(self) -> None:
-        if weavon.backend() != "native":
-            self.skipTest("requires native extension")
-        from weavon import _native
 
-        self.assertEqual(_native.version(), weavon.version())
-        self.assertIn("<em>x</em>", _native.convert("*x*", "html", "markdown"))
-        self.assertIn("{~~a~>b~~}", _native.diff("a", "b"))
-        chunks = _native.chunk("# A\n\nbody", "markdown")
-        self.assertEqual(chunks[0]["heading_path"], ["A"])
-        findings = _native.lint("# A\n\n[x](#bad)", "markdown")
-        self.assertEqual(findings[0]["code"], "W005")
-        doc = _native.Document.parse("# Title", "markdown")
-        self.assertEqual(doc.blocks_len(), 1)
-        self.assertTrue(doc.to_pdf().startswith(b"%PDF-1.7"))
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+BIBLIOGRAPHY = b"@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}, publisher={Pub}}"
+TILDE_TO_STAR_FILTER = base64.b64decode(
+    "AGFzbQEAAAABDAJgAX8Bf2ACf38BfgMDAgABBQMBAEAHNAMGbWVtb3J5AgATd2Vhdm9uX2ZpbHRlcl9hbGxvYwAAEXdlYXZvbl9m"
+    "aWx0ZXJfcnVuAAEKRQIFAEGACAs9AQF/AkADQCACIAFPDQEgACACai0AAEH+AEYEQCAAIAJqQSo6AAALIAJBAWohAgwACwsgAK1C"
+    "IIYgAa2ECw=="
+)
+
+
+def large_markdown(parts: int) -> str:
+    return "".join(f"## Part {n}\n\nSome *text* with [a link](#p{n}).\n\n- one\n- two\n\n" for n in range(parts))
+
+
+@unittest.skipUnless(weavon.backend() == "native", "requires native extension")
+class NativeRequestTest(unittest.TestCase):
+    def test_the_engine_thread_has_room_for_a_deep_document(self) -> None:
+        for source, from_format in (("<div>" * 250 + "ok" + "</div>" * 250, "html"), ("> " * 250 + "ok\n", "markdown")):
+            for to in ("html", "latex", "docx", "pdf"):
+                with self.subTest(source=from_format, to=to):
+                    output = weavon.convert_bytes(source, to, from_format, timeout_ms=60_000)
+                    self.assertGreater(len(output), 0)
+
+    def test_standalone_document_output_has_the_metadata_also_without_a_template(self) -> None:
+        document = weavon.Document.parse("---\ntitle: Harbour\n---\n\na\n", "markdown")
+        for to in ("native", "xml", "llm-markdown"):
+            with self.subTest(to=to):
+                self.assertIn("Harbour", document.to_format(to, standalone=True))
+
+    def test_filters_run_in_order_with_citeproc(self) -> None:
+        def add_block(doc: Document) -> None:
+            doc.blocks.append(A.Block("Para", [A.Inline("Str", "added")]))
+
+        def upper(doc: Document) -> Document:
+            return A.walk(doc, inline=lambda node: A.Inline("Str", node.c.upper()) if node.t == "Str" else None)
+
+        self.assertEqual(
+            weavon.convert("one", "html", "markdown", filters=[add_block, upper, add_block]),
+            "<p>ONE</p>\n<p>ADDED</p>\n<p>added</p>\n",
+        )
+        options = {"bibliography": "refs.bib", "files": {"refs.bib": BIBLIOGRAPHY}}
+        cited = weavon.convert("[@doe99]", "html", "markdown", filters=["citeproc", upper], **options)
+        self.assertIn("(DOE 1999)", cited)
+        cited = weavon.convert("[@doe99]", "html", "markdown", filters=[upper], citeproc=True, **options)
+        self.assertIn("(Doe 1999)", cited)
+
+    def test_wasm_and_lua_filters(self) -> None:
+        self.assertEqual(
+            weavon.convert("a \\~ b", "html", "markdown", filters=[{"wasm": TILDE_TO_STAR_FILTER}]), "<p>a * b</p>\n"
+        )
+        strong = {"lua": "function Emph(e) return pandoc.Strong(e.content) end"}
+        self.assertEqual(weavon.convert("*a*", "html", "markdown", filters=[strong]), "<p><strong>a</strong></p>\n")
+        for source in ("os.execute('true')", "assert(io.open('/etc/hosts'))", "error('no')"):
+            with self.subTest(source=source), self.assertRaisesRegex(WeavonConvertError, "bad.lua"):
+                weavon.convert("a", "html", "markdown", filters=[{"lua": source, "name": "bad.lua"}])
+
+    def test_an_error_of_a_filter_is_the_cause(self) -> None:
+        def broken(doc: Document) -> None:
+            raise KeyError("no blocks")
+
+        with self.assertRaisesRegex(WeavonConvertError, "broken") as raised:
+            weavon.convert("a", "html", "markdown", filters=[broken])
+        self.assertIsInstance(raised.exception.__cause__, KeyError)
+        with self.assertRaisesRegex(WeavonConvertError, "must return a Document"):
+            weavon.convert("a", "html", "markdown", filters=[lambda doc: "text"])
+        with self.assertRaises(WeavonInvalidArgError):
+            weavon.convert("a", "html", "markdown", filters=["pandoc-crossref"])
+
+    def test_a_template_reads_its_partials_and_variables(self) -> None:
+        html = weavon.convert(
+            "---\ntitle: T\n---\n\nbody",
+            "html",
+            "markdown",
+            template="$title$|$for(tag)$$tag$;$endfor$|$end()$|$body$",
+            template_name="page.html",
+            files={"end.html": "partial $title$"},
+            variables={"tag": ["a", "b"]},
+        )
+        self.assertEqual(html, "T|a;b;|partial T|<p>body</p>")
+
+    def test_each_binary_argument_of_a_conversion(self) -> None:
+        reference = weavon.convert_bytes("ref", "docx", "markdown")
+        with zipfile.ZipFile(io.BytesIO(reference)) as old:
+            names = {name: old.read(name) for name in old.namelist()}
+        names["word/styles.xml"] = names["word/styles.xml"].replace(
+            b"</w:styles>", b'<w:style w:type="paragraph" w:styleId="Mine"><w:name w:val="Mine"/></w:style></w:styles>'
+        )
+        changed = io.BytesIO()
+        with zipfile.ZipFile(changed, "w") as new:
+            for name, data in names.items():
+                new.writestr(name, data)
+        for source in (changed.getvalue(), bytearray(changed.getvalue()), memoryview(changed.getvalue())):
+            output = weavon.convert_bytes(
+                "![](a.png)", "docx", "markdown", reference_doc=source, media={"a.png": PNG}
+            )
+            with zipfile.ZipFile(io.BytesIO(output)) as result:
+                self.assertIn(b"Mine", result.read("word/styles.xml"))
+                self.assertIn(PNG, [result.read(name) for name in result.namelist() if name.endswith(".png")])
+
+    def test_read_file_and_fetch_give_resources(self) -> None:
+        asked = []
+
+        def read_file(path: str) -> Optional[bytes]:
+            asked.append(path)
+            return PNG if path == "local.png" else None
+
+        def fetch(url: str) -> Tuple[bytes, str]:
+            asked.append(url)
+            return PNG, "image/png"
+
+        source = "![](local.png) ![](missing.png) ![](https://example.org/x)"
+        output = weavon.convert_bytes(source, "docx", "markdown", read_file=read_file, fetch=fetch)
+        with zipfile.ZipFile(io.BytesIO(output)) as result:
+            self.assertEqual([result.read(n) for n in result.namelist() if "media/" in n], [PNG, PNG])
+        self.assertEqual(asked, ["local.png", "missing.png", "https://example.org/x"])
+
+    def test_no_callback_means_no_access(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "secret.png"
+            image.write_bytes(PNG)
+            output = weavon.convert_bytes(f"![]({image}) ![](file://{image})", "docx", "markdown")
+        with zipfile.ZipFile(io.BytesIO(output)) as result:
+            self.assertEqual([name for name in result.namelist() if name.endswith(".png")], [])
+
+    def test_enable_include_needs_read_file_and_can_be_off(self) -> None:
+        options = {"read_file": lambda path: b"included"}
+        self.assertIn("<p>included</p>", weavon.convert("!include a.md", "html", "markdown", **options))
+        self.assertIn("!include", weavon.convert("!include a.md", "html", "markdown", enable_include=False, **options))
+        self.assertIn("!include", weavon.convert("!include a.md", "html", "markdown"))
+
+    def test_a_callback_error_that_is_not_an_exception_stops_the_call(self) -> None:
+        def interrupt(path: str) -> bytes:
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            weavon.convert_bytes("![](a.png)", "docx", "markdown", read_file=interrupt)
+
+    def test_a_failed_progress_callback_keeps_the_token_of_the_caller(self) -> None:
+        def broken(event: Dict[str, Any]) -> None:
+            raise ValueError("full")
+
+        filtered: List[Document] = []
+        token = CancelToken()
+        document = Document.parse("a", "markdown")
+        for call in (
+            lambda **stop: weavon.convert("a", "html", "markdown", filters=[filtered.append], **stop),
+            lambda **stop: Document.parse("a", "markdown", **stop),
+            lambda **stop: document.to_format("html", **stop),
+            lambda **stop: document.to_pdf(**stop),
+        ):
+            with self.assertRaisesRegex(WeavonConvertError, "progress callback failed: full"):
+                call(progress=broken, cancel_token=token)
+            self.assertFalse(token.is_cancelled())
+        self.assertEqual(filtered, [])
+
+    def test_a_timeout_keeps_the_token_of_the_caller(self) -> None:
+        token = CancelToken()
+        with self.assertRaises(weavon.WeavonTimeoutError):
+            weavon.convert("Some *text*.\n\n" * 200_000, "html", "markdown", cancel_token=token, timeout_ms=5)
+        self.assertFalse(token.is_cancelled())
+
+    def test_fetch_does_not_give_the_files_to_an_include(self) -> None:
+        asked: List[str] = []
+        options = {"files": {"note.txt": "harbour"}, "read_file": asked.append}
+        for source, reader in ((".. include:: note.txt\n", "rst"), ('#+INCLUDE: "note.txt"\n', "org")):
+            with self.subTest(reader=reader):
+                expected = weavon.convert(source, "html", reader, **options)
+                self.assertNotIn("harbour", expected)
+                self.assertEqual(weavon.convert(source, "html", reader, fetch=lambda url: None, **options), expected)
+        self.assertEqual(asked, [])
+
+    def test_the_files_must_be_a_mapping_with_safe_paths(self) -> None:
+        for name in ("files", "media"):
+            for value in (["a"], "a", 5, {"\0reference": b"a"}):
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(WeavonInvalidArgError, name + "|path"):
+                    weavon.convert("a", "html", "markdown", **{name: value})
+        with self.assertRaisesRegex(WeavonInvalidArgError, "filters"):
+            weavon.convert("a", "html", "markdown", filters=5)
+
+    @unittest.skipIf(sys.platform == "win32", "the resource module needs Unix")
+    def test_a_request_above_the_size_limit_is_an_error_before_a_copy_of_its_files(self) -> None:
+        script = """
+import resource, sys, weavon
+size = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+weavon.convert("a", "html", "markdown")
+text = "a" * (30 << 20)
+files = text, text.encode(), bytearray(text, "ascii")
+before = size()
+for file in files:
+    try:
+        weavon.convert("a", "html", "markdown", files={f"f{index}": file for index in range(6)})
+        sys.exit("no error")
+    except weavon.WeavonInvalidArgError:
+        pass
+print(size() - before)
+"""
+        environment = {**os.environ, "PYTHONPATH": str(Path(weavon.__file__).resolve().parent.parent)}
+        growth = subprocess.run(
+            [sys.executable, "-c", script], env=environment, stdout=subprocess.PIPE, check=True
+        ).stdout
+        self.assertLess(int(growth), 20 << 20)
+
+    def test_convert_with_log(self) -> None:
+        result = weavon.convert_with_log("a [@none]", "html", "markdown", citeproc=True)
+        self.assertIn("none?", result["output"])
+        self.assertEqual([entry["type"] for entry in result["log"]], ["CiteprocWarning"])
+        self.assertEqual(result["diagnostics"], [])
+        self.assertTrue(weavon.convert_with_log("a", "docx", "markdown")["output"].startswith(b"PK"))
+
+    def test_edit_and_read_use_the_same_addresses(self) -> None:
+        source = "# T\n\nold text\n\nmore old text\n"
+        edited = weavon.edit(source, "old", "new", from_format="markdown", source_name="n.md", address="b2")
+        self.assertEqual(edited["output"], "# T\n\nnew text\n\nmore old text\n")
+        self.assertEqual([change["address"] for change in edited["receipt"]["changes"]], ["n.md#b2"])
+        self.assertEqual(weavon.read(edited["output"], "markdown", address="b2")["text"].strip(), "new text")
+        with self.assertRaisesRegex(WeavonInvalidArgError, "2 times"):
+            weavon.edit(source, "old", "new", from_format="markdown")
+        with self.assertRaises(WeavonConvertError):
+            weavon.edit(source, "T", "U", from_format="markdown", expect_sha256="0" * 64)
+
+    def test_edit_of_a_docx_is_a_tracked_change(self) -> None:
+        source = weavon.convert_bytes("old text", "docx", "markdown")
+        author = {"author": "Ada", "date": "2024-05-01T00:00:00Z"}
+        edited = weavon.edit(source, "old", "new", from_format="docx", track_changes=author)
+        with zipfile.ZipFile(io.BytesIO(edited["output"])) as result:
+            document = result.read("word/document.xml")
+        self.assertIn(b'w:author="Ada"', document)
+        self.assertIn(b"<w:ins ", document)
+
+    def test_errors_do_not_change_later_calls(self) -> None:
+        bad: List[Dict[str, Any]] = [
+            {"source": "a", "to_format": "nope"},
+            {"source": b"PK\x03\x04\xff\xff", "to_format": "html", "from_format": "docx"},
+            {"source": b"\xff\xfe\x00", "to_format": "html", "from_format": "markdown"},
+            {"source": "{", "to_format": "html", "from_format": "json"},
+            {"source": "a", "to_format": "html", "template": "$if("},
+            {"source": "a", "to_format": "html", "filters": [{"wasm": b"\x00\x01"}]},
+        ]
+        expected = weavon.convert(SAMPLE_DOC, "html", "markdown", standalone=True)
+        for call in bad:
+            with self.subTest(call=call), self.assertRaises(WeavonError):
+                weavon.convert(**call)
+            self.assertEqual(weavon.convert(SAMPLE_DOC, "html", "markdown", standalone=True), expected)
+        with self.assertRaisesRegex(TypeError, "not_an_option"):
+            weavon.convert("a", "html", not_an_option=1)
+
+    def test_a_token_or_a_timeout_stops_each_call(self) -> None:
+        large = large_markdown(20_000)
+        doc = Document.parse(large, "markdown")
+        calls: Dict[str, Callable[..., Any]] = {
+            "convert": lambda **stop: weavon.convert(large, "html", "markdown", **stop),
+            "convert_with_log": lambda **stop: weavon.convert_with_log(large, "html", "markdown", **stop),
+            "parse": lambda **stop: weavon.parse(large, "markdown", **stop),
+            "chunk": lambda **stop: weavon.chunk(large, "markdown", **stop),
+            "diff": lambda **stop: weavon.diff(large, large + "end", old_format="markdown", **stop),
+            "lint": lambda **stop: weavon.lint(large, "markdown", **stop),
+            "inspect": lambda **stop: weavon.inspect(large, "markdown", **stop),
+            "extract": lambda **stop: weavon.extract(large, "markdown", **stop),
+            "check": lambda **stop: weavon.check(large, "markdown", **stop),
+            "edit": lambda **stop: weavon.edit(large, "Part 7\n", "x", from_format="markdown", **stop),
+        }
+        for name, call in calls.items():
+            with self.subTest(timeout=name), self.assertRaises(weavon.WeavonTimeoutError):
+                call(timeout_ms=1)
+        calls["Document.parse"] = lambda **stop: Document.parse(large, "markdown", **stop)
+        calls["Document.to_format"] = lambda **stop: doc.to_format("latex", **stop)
+        calls["Document.to_pdf"] = doc.to_pdf
+        calls["Document.chunks"] = doc.chunks
+        for name, call in calls.items():
+            with self.subTest(token=name):
+                token = CancelToken()
+                canceller = threading.Thread(target=token.cancel)
+                with self.assertRaises(weavon.WeavonCancelledError):
+                    canceller.start()
+                    call(cancel_token=token)
+                canceller.join()
+
+    def test_a_stopped_call_does_not_keep_the_document_busy(self) -> None:
+        doc = Document.parse(large_markdown(20_000), "markdown")
+        token = CancelToken()
+        threading.Timer(0.005, token.cancel).start()
+        with self.assertRaises(weavon.WeavonCancelledError):
+            doc.to_pdf(cancel_token=token)
+        self.assertEqual(doc.meta(), {})
+        doc.walk({"Header": lambda node: []})
+        self.assertNotIn("<h2", doc.to_format("html"))
+
+    def test_a_stop_does_not_wait_for_a_filter(self) -> None:
+        with self.assertRaises(weavon.WeavonTimeoutError):
+            weavon.convert("a", "html", "markdown", timeout_ms=10, filters=[lambda doc: time.sleep(0.05)])
 
 
 if __name__ == "__main__":

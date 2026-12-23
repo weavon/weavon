@@ -31,6 +31,13 @@ export declare class WeavonError extends Error {
   constructor(message: string, code: ResultCodeValue, options?: ErrorOptions);
 }
 
+/** A token that stops the calls that get it as `cancelToken`. */
+export declare class CancelToken {
+  /** Stops the calls. */
+  cancel(): void;
+  readonly isCancelled: boolean;
+}
+
 /** Binary data: the bytes of a `.docx` file, an image or another file. */
 export type BinaryInput = ArrayBuffer | ArrayBufferView;
 
@@ -40,6 +47,88 @@ export type WasmSource =
   | WebAssembly.Module
   | Response
   | PromiseLike<BinaryInput | WebAssembly.Module | Response>;
+
+/** One event of `progress`, at the start of a stage. */
+export interface ProgressEvent {
+  /** For example `read`, `include`, `filter`, `citeproc`, `layout` or `write`. */
+  stage: string;
+  fileIndex: number | undefined;
+  fileTotal: number | undefined;
+  /** More detail, for example a filter name. */
+  message: string | undefined;
+}
+
+/** The body and the media type of a remote file. */
+export interface FetchedBody {
+  body: string | BinaryInput;
+  contentType?: string;
+}
+
+/** The options that stop a call or watch it. */
+export interface CallOptions {
+  /** Gets an event at the start of each stage. An error in it stops the call. */
+  progress?: (event: ProgressEvent) => void;
+  /** Stops the call with the code `CANCELLED`. */
+  cancelToken?: Pick<CancelToken, "isCancelled">;
+  /** Stops the call. A synchronous call sees only an abort from before its start or from a callback. */
+  signal?: AbortSignal;
+  /**
+   * Stops the call with the code `TIMEOUT` after this number of milliseconds.
+   * A synchronous WebAssembly call looks at the time while it allocates memory,
+   * so it can pass the limit. A worker and the native addon stop at once.
+   */
+  timeoutMs?: number;
+}
+
+/**
+ * The options that give files to a call. Without them, the call reads no file
+ * and uses no network. A callback of a method whose name ends in Async can
+ * return a promise.
+ */
+export interface HostOptions extends CallOptions {
+  /**
+   * Gives a local file that the document, a template or a citation names.
+   * `null`, `undefined` and an `ENOENT` error mean that the file does not
+   * exist. A file larger than `maxBytes` is an error.
+   */
+  readFile?: (path: string, limits: { maxBytes: number }) => MaybePromise<string | BinaryInput | null | undefined>;
+  /** Gives the remote file at an `http` or `https` URL. */
+  fetch?: (
+    url: string,
+    limits: { maxBytes: number },
+  ) => MaybePromise<string | BinaryInput | FetchedBody | Response | null | undefined>;
+}
+
+/** A value, or a promise of it for a method whose name ends in Async. */
+export type MaybePromise<T> = T | PromiseLike<T>;
+
+/**
+ * Changes a document. `document` is the Pandoc JSON document. The function
+ * changes it in place or returns a new one.
+ */
+export type FilterFunction = (
+  document: any,
+  scope: { index: number; to: string },
+) => MaybePromise<object | null | undefined | void>;
+
+/**
+ * One filter: a function, the citation step, a WebAssembly module that reads
+ * and writes Pandoc JSON, or the text of a Lua filter. Lua filters need the
+ * native addon.
+ */
+export type Filter =
+  | FilterFunction
+  | "citeproc"
+  | { wasm: BinaryInput; name?: string }
+  | { lua: string; name?: string };
+
+/** The result of `formats`. */
+export interface FormatNames {
+  /** The names that `from` accepts. */
+  input: string[];
+  /** The names that `to` accepts. */
+  output: string[];
+}
 
 /** The result of `WeavonWasm.version`. */
 export interface WeavonVersion {
@@ -183,10 +272,10 @@ export interface ConvertWithLogResult<TOutput = string | Uint8Array> {
 }
 
 /** The options of `WeavonWasm.convert`, `convertBytes`, `convertWithLog`, and `convertBytesWithLog`. */
-export interface ConvertOptions {
+export interface ConvertOptions extends HostOptions {
   /**
    * The document: text, or bytes for a binary format such as PDF (or DOCX/EPUB
-   * in a custom build with the `office` or `epub` feature).
+   * in a build with the `office` or `epub` feature).
    */
   input?: string | BinaryInput;
   /** The document bytes as base64 text. Give `input` or `inputBase64`, not both. */
@@ -303,16 +392,43 @@ export interface ConvertOptions {
   figureCaptionPosition?: CaptionPosition;
   /** Table caption placement (`above` or `below`). */
   tableCaptionPosition?: CaptionPosition;
+  /** The text of a template. It implies `standalone: true`. */
+  template?: string;
+  /** The path of the template. Its folder and its extension give the paths of the partials. */
+  templateName?: string;
+  /** The bytes of a DOCX, ODT or PPTX file that gives the styles of the output. */
+  referenceDoc?: BinaryInput;
+  /**
+   * Files that the conversion can read, by path, for example a bibliography, a
+   * citation style or a partial. A string value is the text of the file.
+   */
+  files?: Record<string, string | BinaryInput>;
+  /** The filters, in the order in which they run. */
+  filters?: Filter | Filter[];
+  /** Runs the citation step after `filters`. */
+  citeproc?: boolean;
+  /** The paths of the bibliography files. */
+  bibliography?: string | string[];
+  /** The path of the citation style. */
+  csl?: string;
+  /** The path of the file with the journal abbreviations. */
+  citationAbbreviations?: string;
+  /** Replaces each include directive with its file. */
+  enableInclude?: boolean;
 }
 
 /** The options of `WeavonWasm.diff`. */
-export interface DiffOptions {
-  /** The old document. */
-  old: string;
-  /** The new document. */
-  new: string;
-  /** The input format of the two documents. The default finds it from the text. */
+export interface DiffOptions extends CallOptions {
+  /** The old document: text, or bytes for a binary format. */
+  old: string | BinaryInput;
+  /** The new document: text, or bytes for a binary format. */
+  new: string | BinaryInput;
+  /** The input format of the two documents. The default finds it from the bytes. */
   from?: string;
+  /** The input format of the old document. */
+  oldFormat?: string;
+  /** The input format of the new document. */
+  newFormat?: string;
   /**
    * The output format. The default is `criticmarkup`. `pdf` requires the `pdf`
    * feature; `docx` requires a build with the `office` feature or the native
@@ -328,7 +444,7 @@ export interface DiffOptions {
 }
 
 /** The options of `WeavonWasm.chunk`. */
-export interface ChunkOptions {
+export interface ChunkOptions extends CallOptions {
   /** The document: text, or bytes for a binary format. */
   input?: string | BinaryInput;
   /** The document bytes as base64 text. Give `input` or `inputBase64`, not both. */
@@ -368,10 +484,12 @@ export interface WeavonChunk {
 }
 
 /** The options of `WeavonWasm.lint`. */
-export interface LintOptions {
-  /** The document. */
-  input: string;
-  /** The input format. The default finds it from the text. */
+export interface LintOptions extends CallOptions {
+  /** The document: text, or bytes for a binary format. */
+  input?: string | BinaryInput;
+  /** The document bytes as base64 text. Give `input` or `inputBase64`, not both. */
+  inputBase64?: string;
+  /** The input format. The default finds it from the bytes. */
   from?: string;
   /** The output form. The default is `json`. */
   format?: "json" | "sarif" | "human";
@@ -398,7 +516,7 @@ export interface LintFinding {
 }
 
 /** The options of `WeavonWasm.inspect` and `WeavonWasm.check`. */
-export interface DocumentOptions {
+export interface DocumentOptions extends CallOptions {
   /** The document: text, or bytes for a binary format. */
   input?: string | BinaryInput;
   /** The document bytes as base64 text. Give `input` or `inputBase64`, not both. */
@@ -488,16 +606,127 @@ export interface CheckResult {
   revision: Revision;
 }
 
+/** The options of `edit`. */
+export interface EditOptions extends CallOptions {
+  /** The document: text, or the bytes of a DOCX file. */
+  input?: string | BinaryInput;
+  /** The document bytes as base64 text. Give `input` or `inputBase64`, not both. */
+  inputBase64?: string;
+  /** The input format. The default finds it from the bytes. */
+  from?: string;
+  /** The source name of the addresses and the revisions. The default is `-`. */
+  source?: string;
+  /** The text to find. It must occur one time, or give `replaceAll`. */
+  old: string;
+  /** The text to write. */
+  new: string;
+  replaceAll?: boolean;
+  /** The address of the block of a text document that has `old`. */
+  address?: string;
+  /** The SHA-256 of the document. A document with other bytes is an error. */
+  expectSha256?: string;
+  /** Makes the edit of a DOCX file a tracked change. `date` is an ISO 8601 time. */
+  trackChanges?: { author: string; date: string };
+}
+
+/** A source with the SHA-256 of its bytes, in the receipt of `edit`. */
+export interface ReceiptRevision {
+  source_id: string;
+  digest: string;
+  analysis: { segmentation_version: string; fingerprint?: string };
+}
+
+/** One changed block of `edit`, with the SHA-256 of its text before and after. */
+export interface EditChange {
+  change: "replace" | "insert" | "remove";
+  address: BlockAddress;
+  before?: string;
+  after?: string;
+}
+
+/** The result of `edit`. */
+export interface EditResult<TOutput = string | Uint8Array> {
+  /** The new document: text, or bytes for DOCX. */
+  output: TOutput;
+  receipt: {
+    schema: "weavon.receipt";
+    schema_version: string;
+    /** The document before the edit. */
+    base: ReceiptRevision;
+    /** The document after the edit. */
+    result: ReceiptRevision;
+    changes: EditChange[];
+    /** The blocks with a new address and the same text. */
+    moves: Array<{ old: BlockAddress; new: BlockAddress }>;
+  };
+}
+
+/** The methods whose name ends in Async. Each one takes the options of the method without Async. */
+export interface AsyncMethods {
+  convertAsync(options: ConvertOptions): Promise<string>;
+  convertBytesAsync(options: ConvertOptions): Promise<Uint8Array>;
+  convertWithLogAsync(options: ConvertOptions): Promise<ConvertWithLogResult>;
+  convertBytesWithLogAsync(options: ConvertOptions): Promise<ConvertWithLogResult<Uint8Array>>;
+  diffAsync(options: DiffOptions & { to: "pdf" | "docx" }): Promise<Uint8Array>;
+  diffAsync(options: DiffOptions): Promise<string>;
+  chunkAsync(options: ChunkOptions): Promise<WeavonChunk[]>;
+  lintAsync(options: LintOptions & { format: "human" }): Promise<string>;
+  lintAsync(options: LintOptions & { format: "sarif" }): Promise<Record<string, unknown>>;
+  lintAsync(options: LintOptions): Promise<LintFinding[]>;
+  inspectAsync(options: DocumentOptions): Promise<InspectResult>;
+  extractAsync(options: ExtractOptions): Promise<ExtractResult>;
+  readAsync(options: ExtractOptions): Promise<ExtractResult>;
+  checkAsync(options: DocumentOptions): Promise<CheckResult>;
+  editAsync(options: EditOptions): Promise<EditResult>;
+  formatsAsync(options?: FormatsOptions): Promise<FormatNames>;
+}
+
+/** The options of `formats`. */
+export interface FormatsOptions extends CallOptions {
+  /** The mode whose names the result has. The default is `native`. */
+  compat?: "native" | "pandoc-3.14" | "pandoc-3.13";
+}
+
 /** Loads the module and returns a `WeavonWasm` instance. */
 export declare function createWeavon(source: WasmSource): Promise<WeavonWasm>;
 
 /**
- * One loaded Weavon module. Each method runs in a sandbox with no files,
- * no network and no environment, and throws a `WeavonError` on failure.
- * After an internal error, the instance refuses later calls: make a new one.
+ * Starts a compiled module in a synchronous call. The main thread of some
+ * browsers refuses a large module here.
+ */
+export declare function createWeavonSync(module: WebAssembly.Module): WeavonWasm;
+
+/**
+ * Loads the module for worker threads. `spawn` returns a module worker whose
+ * script calls `serveWorker(self)`. The default makes it from a `blob:` URL.
+ */
+export declare function createWeavonWorker(
+  source: WasmSource,
+  options?: { spawn?: () => unknown },
+): Promise<WeavonWorker>;
+
+/**
+ * Returns a client that runs each call on `small`, and loads the complete
+ * module on the first call that needs a format or citations that `small` does
+ * not have.
+ */
+export declare function createWeavonOnDemand(
+  small: WeavonWasm | WeavonWorker,
+  loadComplete: () => Promise<WeavonWasm | WeavonWorker>,
+): Promise<WeavonOnDemand>;
+
+/** Runs the calls of a `WeavonWorker`. Call it in the script of the worker. */
+export declare function serveWorker(port: unknown): void;
+
+/**
+ * One loaded Weavon module. Each method reads files and uses the network only
+ * through the callbacks of its options, and throws a `WeavonError` on failure.
+ * After an internal error, the next call starts a new instance of the module.
  */
 export declare class WeavonWasm {
   private constructor();
+  /** The compiled module, for example for `createWeavonWorker`. */
+  readonly module: WebAssembly.Module | null;
   /** Returns the version, the Pandoc version and the Cargo features. */
   version(): WeavonVersion;
   /**
@@ -506,6 +735,8 @@ export declare class WeavonWasm {
    * to `"markdown"`).
    */
   sniffFormat(input: string | BinaryInput): string | null;
+  /** Returns the format names that `from` and `to` accept. */
+  formats(options?: FormatsOptions): FormatNames;
   /** Converts a document and returns the output text. Use `convertBytes` for binary output. */
   convert(options: ConvertOptions): string;
   /** Converts a document and returns the output bytes. */
@@ -535,6 +766,39 @@ export declare class WeavonWasm {
   inspect(options: DocumentOptions): InspectResult;
   /** Returns the text of the document, or of the part at `address`. */
   extract(options: ExtractOptions): ExtractResult;
+  /** Does the same as `extract`. The program and the MCP server use this name. */
+  read(options: ExtractOptions): ExtractResult;
   /** Checks a document and returns each finding with its block address. */
   check(options: DocumentOptions): CheckResult;
+  /** Replaces the text `old` with `new` in a text document or a DOCX file. */
+  edit(options: EditOptions): EditResult;
+  /**
+   * Starts a new instance of the module. Call it after an internal error on
+   * the main thread of a browser that refuses a large module in a synchronous
+   * call. The error message of the next call tells when this is necessary.
+   */
+  restart(): Promise<void>;
 }
+export interface WeavonWasm extends AsyncMethods {}
+
+/**
+ * The module in worker threads. A stop ends the thread, so it does not wait
+ * for the module.
+ */
+export declare class WeavonWorker implements AsyncMethods {
+  private constructor();
+  /** Ends the idle threads. A later call starts a new one. */
+  close(): Promise<void>;
+}
+export interface WeavonWorker extends AsyncMethods {}
+
+/**
+ * A small module, and a complete module that loads on the first call that
+ * needs it. Make it with `createWeavonOnDemand`.
+ */
+export declare class WeavonOnDemand {
+  private constructor();
+  /** Loads the complete module before a call needs it. */
+  load(): Promise<WeavonWasm | WeavonWorker>;
+}
+export interface WeavonOnDemand extends AsyncMethods {}

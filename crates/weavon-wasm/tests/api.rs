@@ -787,6 +787,20 @@ fn media_paths_must_be_safe_and_relative() {
 }
 
 #[test]
+fn a_file_path_with_a_nul_character_is_not_valid() {
+    for folder in ["files", "media"] {
+        for path in ["\u{0}reference", "a\u{0}b"] {
+            let mut value = json!({ "input": "a", "to": "html" });
+            value[folder] = json!({ path: base64(b"x") });
+            let message = error(&convert(value.clone()), CODE_INVALID_ARG);
+            assert!(message.contains("path"), "{message}");
+            value["reference_doc_base64"] = json!(base64(b"x"));
+            error(&convert(value), CODE_INVALID_ARG);
+        }
+    }
+}
+
+#[test]
 fn deep_input_does_not_overflow_the_stack() {
     // Match `build.rs`'s 8 MiB WebAssembly stack (`-zstack-size=8388608`), since
     // host debug test threads default to 2 MiB and have much larger unoptimized

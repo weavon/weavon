@@ -2,11 +2,16 @@
 
 This package converts, compares, chunks and checks documents in the Python process. It also gives a typed Pandoc AST for filters that you write in Python.
 
-The package uses the Weavon C library (`libweavon_c`) through `ctypes`. It starts no subprocess and needs no Python package outside the standard library. It replaces `pypandoc` and JSON filters that run as separate processes.
+The package starts no subprocess and needs no Python package outside the standard library. It replaces `pypandoc` and JSON filters that run as separate processes.
+
+It has two backends, and `weavon.backend()` gives the name of the active one.
+
+- `native` is the extension module `weavon._native`. It has each function and each option of this page.
+- `ctypes` loads the Weavon C library (`libweavon_c`). It is active when the extension module is not in the package. A call that needs the extension raises `CtypesUnsupportedOptionError`, and this page marks each of these functions and options as native only.
 
 ## Install
 
-Install the prebuilt wheel from PyPI. Wheels bundle `libweavon_c` for macOS, Linux, and Windows, so no Rust toolchain or `WEAVON_LIB_PATH` is needed.
+Install the prebuilt wheel from PyPI. The wheels for macOS, Linux and Windows have the native extension `weavon._native` and the C library `libweavon_c`, so you need no Rust toolchain and no `WEAVON_LIB_PATH`.
 
 ```sh
 pip install weavon
@@ -16,23 +21,23 @@ The Linux wheels are `manylinux_2_28` wheels. They work on glibc 2.28 or newer, 
 
 ### Build from source
 
-1. Build the C library with the `dist-lib` profile (which keeps `panic = "unwind"` for safe C ABI error boundaries).
+With a Rust toolchain, one command builds the native extension and installs the package.
 
-   ```sh
-   cargo build -p weavon-c --profile dist-lib
-   ```
+```sh
+pip install ./bindings/python
+```
 
-2. Install the local package.
+The build makes the extension when `bindings/python/weavon/` has no C library. Set the environment variable `WEAVON_PYTHON_NATIVE` to `1` to make it in each case, or to `0` to leave it out. The variables of Cargo also apply, for example `CARGO_BUILD_TARGET` and `RUSTFLAGS`. On macOS, `MACOSX_DEPLOYMENT_TARGET` sets the oldest system version for the extension, and its default is 13.0.
 
-   ```sh
-   pip install ./bindings/python
-   ```
+To use the `ctypes` backend, build the C library with the `dist-lib` profile. This profile keeps `panic = "unwind"`, so an internal error becomes an exception.
 
-3. Tell the package where the library is. Set `WEAVON_LIB_PATH` to the library file or to its directory.
+```sh
+cargo build -p weavon-c --profile dist-lib
+export WEAVON_LIB_PATH="$PWD/target/dist-lib/libweavon_c.dylib"
+WEAVON_PYTHON_NATIVE=0 pip install ./bindings/python
+```
 
-   ```sh
-   export WEAVON_LIB_PATH="$PWD/target/dist-lib/libweavon_c.dylib"
-   ```
+`WEAVON_LIB_PATH` names the library file or its directory. `WeavonClient` and `default_client` always use the C library.
 
 The package looks for the library in this order.
 
@@ -66,6 +71,69 @@ from weavon import CompatMode
 weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC_3_14)
 ```
 
+`weavon.formats()` gives the names of the input formats and the output formats. `weavon.formats("pandoc")` gives the names that Pandoc also has.
+
+### Options
+
+`convert`, `convert_bytes`, `parse`, `render` and `render_bytes` take the same keyword options. `weavon.ConvertOptions` lists them with their types, so an editor completes them and a type checker finds a wrong name. Most names are the long option names of the `weavon` program with `_` in place of `-`. The options from `read_file` to `slide_level` in that list are native only, but the `ctypes` backend also has `reference_doc`.
+
+```python
+html = weavon.convert(
+    text, "html", "markdown",
+    standalone=True, toc=True, number_sections=True, highlight_style="kate",
+    metadata={"title": "Report"},
+    template="$title$\n$body$",
+    citeproc=True, bibliography="refs.bib", files={"refs.bib": bibliography_bytes},
+)
+```
+
+`convert_with_log` (native only) also returns the messages of the conversion. Its result has `output`, `log` with the entries of the Pandoc `--log` file, and `diagnostics`.
+
+### Files and web resources
+
+A conversion reads no file and opens no network connection. The caller gives each resource. These options are native only.
+
+| Option | Use |
+|---|---|
+| `files` | The content of each text file by its path, for example a bibliography, a CSL style or a part of a template |
+| `media` | The bytes of each image by its path |
+| `read_file` | A function that gets a path and returns `bytes`, `str`, or `None` when there is no such file |
+| `fetch` | A function that gets a URL and returns the bytes, or a tuple of the bytes and the MIME type |
+
+```python
+from pathlib import Path
+
+folder = Path("report").resolve()
+
+def read_file(name):
+    path = (folder / name).resolve()
+    return path.read_bytes() if path.is_relative_to(folder) and path.is_file() else None
+
+docx = weavon.convert_bytes(text, "docx", "markdown", read_file=read_file)
+```
+
+The document chooses the path and the URL, so check both before you read the data. With `read_file`, a native-mode conversion also replaces each `!include FILE` line with that file. Set `enable_include=False` to keep the line. An include directive of reStructuredText, Org, AsciiDoc or Typst reads no file, also when you give a callback.
+
+### Filters
+
+`filters` is a list of steps between the reader and the writer (native only). A step has one of these forms.
+
+- A function that gets a `weavon.Document`. It changes the document in place, or it returns a new one.
+- `"citeproc"`, which makes the citations and the bibliography at this place in the list. `citeproc=True` does it after the last filter.
+- `{"lua": source}`, the text of a Pandoc Lua filter. It reads files only through `files` and `read_file`, and it starts no program.
+- `{"wasm": data}`, the bytes of a WebAssembly filter, as the `weavon` option `--filter FILE.wasm` takes it.
+
+```python
+from weavon import ast as A
+
+def shout(doc):
+    return A.walk(doc, inline=lambda node: A.Str(node.c.upper()) if node.t == "Str" else None)
+
+weavon.convert("*hello*", "html", "markdown", filters=[shout, {"lua": lua_source}])
+```
+
+An exception of a filter or of another callback is the `__cause__` of the `WeavonConvertError` that the call raises.
+
 ### Time limits and cancellation
 
 Give `timeout_ms` to stop a long conversion. A conversion that passes the time limit raises `WeavonTimeoutError`. The value 0, which is the default, means no time limit. The maximum supported value is `3_153_600_000_000` (100 years); larger values raise `WeavonInvalidArgError`.
@@ -79,11 +147,11 @@ except WeavonTimeoutError:
     html = None
 ```
 
-To cancel a conversion from another thread, pass a `weavon.CancelToken` as `cancel_token` and call its `cancel()` method. A cancelled conversion raises `WeavonCancelledError`. Both the PyO3 backend and the `ctypes` backend release the GIL during conversion and check the token mid-flight.
+To cancel a conversion from another thread, pass a `weavon.CancelToken` as `cancel_token` and call its `cancel()` method. A cancelled conversion raises `WeavonCancelledError`. Both backends release the global interpreter lock (GIL) during a conversion.
 
-`chunk`, `diff`, `inspect`, `extract` and `check` also take `cancel_token`. `inspect`, `extract` and `check` also take `timeout_ms`.
+Each function that reads or writes a document takes `cancel_token` and `timeout_ms`. A method of `Document` takes `cancel_token`. For `lint`, `timeout_ms` is native only.
 
-The time limit and the cancellation are cooperative. Weavon checks them between the steps of a conversion and at checkpoints inside the readers and writers, so a conversion can run a short time after the limit before it stops. `inspect`, `extract` and `check` see a cancel while they read the document. Their source span pass and the checks of `check` run to their end before the call stops.
+With the native backend, a call returns a few milliseconds after the cancel or the time limit. The work ends in its own thread at the next checkpoint of the reader or the writer. With the `ctypes` backend, the call returns at that checkpoint, so it can run a short time after the limit.
 
 ## Compare
 
@@ -109,9 +177,24 @@ sarif = weavon.lint(text, "markdown", format="sarif")       # a SARIF 2.1.0 log
 report = weavon.lint(text, "markdown", format="human")      # text
 ```
 
+## Edit
+
+`edit` replaces one text in the source of a document and keeps each other byte (native only). The old text must occur one time, or you set `replace_all=True`.
+
+```python
+result = weavon.edit(text, "old words", "new words", from_format="markdown", address="b2")
+result["output"]          # the changed source
+result["receipt"]         # the address of each change, and the SHA-256 of the text before and after
+
+redline = weavon.edit(docx, "30 days", "60 days", from_format="docx",
+                      track_changes={"author": "Ann", "date": "2026-01-15T00:00:00Z"})
+```
+
+`expect_sha256` refuses an input that another program changed. For a DOCX document, `track_changes` makes the edit a tracked change of Word, and `output` is `bytes`.
+
 ## Addresses
 
-`inspect`, `extract` and `check` name a part of a document with an address, `SOURCE#PART`. The Rust library, the C ABI, the Node.js package and the WebAssembly module give the same addresses. `source_name` sets SOURCE, and its default is `-`.
+`inspect`, `extract`, `check` and `edit` name a part of a document with an address, `SOURCE#PART`. The Rust library, the C ABI, the Node.js package and the WebAssembly module give the same addresses. `source_name` sets SOURCE, and its default is `-`.
 
 | Format | Address | Example |
 | --- | --- | --- |
@@ -132,7 +215,7 @@ cells = weavon.extract(book, address="Summary/A1:C4", source_name="book.xlsx")
 findings = weavon.check(text, "markdown", source_name="notes.md")["findings"]
 ```
 
-Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. With `envelope=True`, the text is in an untrusted-content envelope. The `block_start` of a chunk counts from 0, so `outline["parts"][block_start]` has the address of its first block.
+Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. `read` is another name of `extract`. With `envelope=True`, the text is in an untrusted-content envelope. The `block_start` of a chunk counts from 0, so `outline["parts"][block_start]` has the address of its first block.
 
 ## AI framework adapters
 
@@ -214,7 +297,15 @@ html = pypandoc.convert_text("# Hello", "html", format="md")
 pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")
 ```
 
-`convert_text`, `convert_file`, `get_pandoc_formats`, `get_pandoc_path`, and `get_pandoc_version` take the same arguments as in pypandoc, and the output matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX. `extra_args` accepts `-s`, `--standalone`, `--toc`, `--table-of-contents`, `--mathml`, `--mathjax`, `--katex`, `--math-svg`, `--reference-doc=FILE` for DOCX, ODT, or PPTX, and `--pdf-engine=embedded`. Any other CLI-only option raises `weavon.compat.CompatError`, which is a `RuntimeError` like the errors of pypandoc. When `convert_file` writes DOCX, PDF, or other packaged outputs, local images referenced from the input file are embedded from the input directory automatically.
+`convert_text`, `convert_file`, `get_pandoc_formats`, `get_pandoc_path`, and `get_pandoc_version` take the same arguments as in pypandoc, and the output matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX.
+
+`extra_args` takes the options of `weavon.compat.SUPPORTED_EXTRA_ARGS`, for example `--citeproc`, `--bibliography=FILE`, `--template=FILE`, `--reference-doc=FILE`, `--lua-filter=FILE`, `--resource-path=FOLDERS`, `-M KEY=VALUE`, `-V KEY=VALUE`, `--wrap=none` and `--number-sections`. `filters` takes Lua files with the extension `.lua` and Python functions. The `ctypes` backend has `--standalone`, `--toc`, the math options, `--reference-doc=FILE` and `--pdf-engine=embedded`.
+
+Any other option raises `weavon.compat.CompatError`, which is a `RuntimeError` like the errors of pypandoc. A filter program, for example `pandoc-crossref`, also raises `CompatError`, because the package starts no process.
+
+`convert_file` reads the images and the included files that the document names. It searches the folder of the input file and the folders of `--resource-path`. It does not follow a symbolic link or a path that leaves these folders. The `ctypes` backend reads only the images of DOCX, PDF and other packaged outputs.
+
+`--template=FILE` reads this file and the partials that it names, from the folder of the template. The document gets no other file of that folder.
 
 ## Errors
 
@@ -229,7 +320,7 @@ Each error is a `WeavonError` with a `status` attribute.
 | `WeavonCancelledError` | 5 | The `cancel_token` was cancelled. |
 | `WeavonTimeoutError` | 6 | The conversion passed its `timeout_ms` limit. |
 
-`WeavonCancelledError` and `WeavonTimeoutError` are subclasses of `WeavonConvertError`, so code that catches `WeavonConvertError` also catches them. Both backends, `ctypes` and PyO3, raise the same classes.
+`WeavonCancelledError` and `WeavonTimeoutError` are subclasses of `WeavonConvertError`, so code that catches `WeavonConvertError` also catches them. Both backends raise the same classes. `CtypesUnsupportedOptionError` is also a `NotImplementedError`.
 
 ## Run the tests
 

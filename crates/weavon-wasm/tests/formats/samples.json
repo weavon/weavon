@@ -1,0 +1,25 @@
+{
+  "document": "---\ntitle: Harbour report\nauthor: Ada Quill\ndate: 2024-05-01\nlang: en\nreferences:\n- id: quill2024\n  type: book\n  title: Lighthouse keeping\n  author:\n  - family: Quill\n    given: Ada\n  issued:\n    year: 2024\n---\n\n# Lighthouse\n\nThe *lighthouse* has a **bright** lamp, `code`, and [a link](https://example.org/).\n\n- first point\n- second point\n\n| Name  | Height |\n|:------|-------:|\n| North |     12 |\n| South |      9 |\n\n``` rust\nfn lamp() {}\n```\n\n> A quoted line.\n\nA note.[^1] The area is $a^2$.\n\n[^1]: The text of the note.\n",
+  "inputs": {
+    "bibtex": "@book{quill2024,\n  title = {Lighthouse keeping},\n  author = {Quill, Ada},\n  publisher = {Harbour Press},\n  year = {2024}\n}\n",
+    "biblatex": "@book{quill2024,\n  title = {Lighthouse keeping},\n  author = {Quill, Ada},\n  publisher = {Harbour Press},\n  date = {2024}\n}\n",
+    "csljson": "[{\"id\": \"quill2024\", \"type\": \"book\", \"title\": \"Lighthouse keeping\", \"author\": [{\"family\": \"Quill\", \"given\": \"Ada\"}], \"issued\": {\"date-parts\": [[2024]]}}]",
+    "ris": "TY  - BOOK\nID  - quill2024\nTI  - Lighthouse keeping\nAU  - Quill, Ada\nPY  - 2024\nER  - \n",
+    "endnotexml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xml><records><record><rec-number>1</rec-number><ref-type name=\"Book\">6</ref-type><contributors><authors><author>Quill, Ada</author></authors></contributors><titles><title>Lighthouse keeping</title></titles><dates><year>2024</year></dates></record></records></xml>",
+    "bits": "<?xml version=\"1.0\"?><book><book-meta><book-title-group><book-title>Harbour report</book-title></book-title-group></book-meta><book-body><book-part><body><sec><title>Lighthouse</title><p>The lighthouse has a lamp.</p></sec></body></book-part></book-body></book>",
+    "confluence": "<h1>Lighthouse</h1><p>The <strong>lighthouse</strong> has a lamp.</p>",
+    "creole": "= Lighthouse\n\nThe **lighthouse** has a lamp.\n",
+    "csv": "Name,Height\nLighthouse,12\nLamp,9\n",
+    "tsv": "Name\tHeight\nLighthouse\t12\nLamp\t9\n",
+    "mdoc": ".Dd May 1, 2024\n.Dt LIGHTHOUSE 1\n.Os\n.Sh NAME\n.Nm lighthouse\n.Nd keeps the lamp\n.Sh DESCRIPTION\nThe lighthouse has a lamp.\n",
+    "notion": "# Lighthouse\n\nThe **lighthouse** has a lamp.\n",
+    "obsidian": "# Lighthouse\n\nThe **lighthouse** has a [[lamp]].\n",
+    "pod": "=head1 Lighthouse\n\nThe B<lighthouse> has a lamp.\n\n=cut\n",
+    "tikiwiki": "! Lighthouse\n\nThe __lighthouse__ has a lamp.\n",
+    "twiki": "---+ Lighthouse\n\nThe *lighthouse* has a lamp.\n",
+    "vimwiki": "= Lighthouse =\n\nThe *lighthouse* has a lamp.\n"
+  },
+  "files": {
+    "xlsx": "conformance/fixtures/reader-baseline/xlsx-shared-strings.xlsx"
+  }
+}

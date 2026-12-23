@@ -403,12 +403,6 @@
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
-      "path": "bindings/node/index.mjs",
-      "text": "// WeavonClient, createWeavon, loadWeavon (100% backward compatible!)",
-      "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
-    },
-    {
       "path": "bindings/node/tests/test_native.mjs",
       "text": "// Oversized string exceeding the 32 MiB byte budget.",
       "class": "not-a-fact",
@@ -457,8 +451,8 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
-      "path": "bindings/python/weavon/__init__.py",
-      "text": "if compat_arg in (\"pandoc\", \"pandoc-3.14\", \"pandoc-3.13\"):",
+      "path": "bindings/python/weavon/_ffi.py",
+      "text": "_OLD_PANDOC_ALIAS = \"pandoc-3.13\"",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -3203,12 +3197,6 @@
       "text": "() => weavon.convert({ input: pdf, from: \"pdf\", to: \"markdown\", compat: \"pandoc-3.14\" }),",
       "class": "record",
       "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
-    },
-    {
-      "path": "crates/weavon-wasm/tests/smoke.mjs",
-      "text": "check(\"convert in compat mode matches Pandoc 3.14\", () => {",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
     },
     {
       "path": "crates/weavon-wasm/tests/smoke.mjs",
