@@ -131,7 +131,7 @@ fn check_reads_no_input_outside_the_current_folder() {
         symlink("../private", work.0.join("project/linked")).unwrap();
         paths.extend(["link.md", "linked/secret.md", "notes/../../secret.md"]);
     }
-    let options: [&[&str]; 9] = [
+    let mut options: Vec<&[&str]> = vec![
         &[],
         &["--checks", "lint"],
         &["--checks", "audit", "--to", "plain"],
@@ -139,11 +139,13 @@ fn check_reads_no_input_outside_the_current_folder() {
         &["--checks", "injection"],
         &["--citations", "--source", "k1=other.md"],
         &["--citations", "--evidence", "bundle.zip"],
-        &["--pdfx"],
         &["--preflight"],
     ];
+    if cfg!(feature = "pdf-edit") {
+        options.push(&["--pdfx"]);
+    }
     for path in paths {
-        for options in options {
+        for &options in &options {
             let check = ["check", path, "--sandbox", "--json"];
             let (code, text) = work.run(&[&check, options].concat());
             assert_eq!(code, 1, "{options:?} {path}: {text}");
