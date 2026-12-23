@@ -636,3 +636,90 @@ fn a_comment_on_two_paragraphs_keeps_the_changes_of_both_branches() {
     assert!(text.contains("Check this now."), "{text}");
     assert!(text.contains("by air"), "{text}");
 }
+
+#[test]
+fn a_comment_does_not_move_to_a_different_paragraph_with_the_same_text() {
+    let alpha = |text: &str| format!("{} beta.", commented("alpha", 0, "Alice", text));
+    let second = |text: &str| alpha(text).replace("id=\"0\"", "id=\"1\"");
+    let plain = "alpha beta.";
+    let join = |paragraphs: &[&str]| paragraphs.join("\n\n");
+    let base = join(&[&alpha("TODO"), "Middle.", plain]);
+    let ours = join(&[&alpha("EDIT"), "Middle.", plain]);
+    let cases = [
+        (
+            "both-edit",
+            join(&[&alpha("DONE"), "Middle.", &second("TODO"), plain]),
+            vec!["EDIT DONE", "", "TODO", ""],
+        ),
+        (
+            "delete-comment",
+            join(&[plain, "Middle.", &alpha("TODO"), plain]),
+            vec!["EDIT", "", "TODO", ""],
+        ),
+        (
+            "delete-paragraph",
+            join(&["Middle.", &alpha("TODO")]),
+            vec!["", "TODO"],
+        ),
+        (
+            "delete-and-add-paragraph",
+            join(&["Middle.", plain, &alpha("TODO")]),
+            vec!["", "", "TODO"],
+        ),
+    ];
+    for (name, theirs, expected) in cases {
+        for (side, ours, theirs) in [("ours", &ours, &theirs), ("theirs", &theirs, &ours)] {
+            let repository = Repository::new(&format!("comment-equal-text-{name}-{side}"));
+            repository.commit(&base);
+            let (_, stderr) = repository.merge(ours, theirs);
+            let text = repository.text_with_whole_comments();
+            let lines = text.lines().filter(|line| !line.is_empty());
+            let comments: Vec<_> = lines
+                .map(|line| {
+                    let words = ["EDIT", "DONE", "TODO"];
+                    words.map(|word| line.contains(word).then_some(word))
+                })
+                .map(|found| found.into_iter().flatten().collect::<Vec<_>>().join(" "))
+                .collect();
+            assert_eq!(comments, expected, "{name} {side}: {text}\n{stderr}");
+            let both = stderr.contains("Both sides changed a comment.");
+            assert_eq!(both, name == "both-edit", "{name} {side}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_comment_change_goes_to_the_paragraph_that_kept_the_comment() {
+    let alpha = |text: &str| format!("{} beta.", commented("alpha", 0, "Alice", text));
+    let plain = "alpha beta.";
+    let join = |paragraphs: &[&str]| paragraphs.join("\n\n");
+    for (name, base, ours, theirs, expected) in [
+        (
+            "copy-before",
+            join(&[&alpha("TODO"), "Last."]),
+            join(&[&alpha("EDIT"), "Last."]),
+            join(&[plain, &alpha("TODO"), "Last."]),
+            "alpha beta.\n\n{==alpha==}{>>EDIT<<} beta.\n\nLast.",
+        ),
+        (
+            "delete-before",
+            join(&["First.", plain, &alpha("TODO"), "Last."]),
+            join(&["First.", plain, &alpha("EDIT"), "Last."]),
+            join(&["First.", &alpha("TODO"), "Last."]),
+            "First.\n\n{==alpha==}{>>EDIT<<} beta.\n\nLast.",
+        ),
+        (
+            "move",
+            join(&[&alpha("TODO"), "Middle one.", "Last two."]),
+            join(&[&alpha("EDIT"), "Middle one.", "Last two."]),
+            join(&["Middle one.", "Last two.", &alpha("TODO")]),
+            "Middle one.\n\nLast two.\n\n{==alpha==}{>>EDIT<<} beta.",
+        ),
+    ] {
+        let repository = Repository::new(&format!("comment-kept-{name}"));
+        repository.commit(&base);
+        let (_, stderr) = repository.merge(&ours, &theirs);
+        let text = repository.text_with_whole_comments();
+        assert_eq!(text.trim_end(), expected, "{name}: {stderr}");
+    }
+}

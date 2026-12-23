@@ -551,9 +551,11 @@ mod tests {
                     weavon::Host::read_file(&mut host, path).is_ok(),
                     weavon::Host::read_regular_file(&mut host, path, None).is_ok(),
                     weavon::Host::open_regular_file(&mut host, path, u64::MAX).is_ok(),
+                    weavon::Host::file_exists(&mut host, path),
+                    weavon::Host::path_kind(&mut host, path, true).is_ok(),
                 ];
                 let readable = !current_folder_only || path == "Cargo.toml";
-                assert_eq!(reads, [readable; 3], "{path}");
+                assert_eq!(reads, [readable; 5], "{path}");
             }
         }
     }

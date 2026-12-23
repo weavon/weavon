@@ -38,9 +38,10 @@ impl Work {
     fn run_with(&self, args: &[&str], variables: &[(&str, PathBuf)]) -> (i32, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .args(args)
-            .envs(variables.iter().map(|(name, value)| (name, value)))
             .current_dir(self.0.join("project"))
             .env_remove("WEAVON_COMPAT")
+            .env_remove("XDG_DATA_HOME")
+            .envs(variables.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -236,6 +237,167 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
         assert_eq!(code, 1, "{text}");
         assert!(text.contains(OUTSIDE), "{key}: {text}");
     }
+}
+
+/// Each command that reads a file, with `@` for the name of the file.
+#[cfg(unix)]
+const READS: [&str; 13] = [
+    "check @",
+    "check @ --checks lint",
+    "check @ --preflight",
+    "check @ --evidence out.zip",
+    "check note.md --evidence out.zip --signing-key @",
+    "check note.md --citations --source k1=@",
+    "check note.md --data-dir @",
+    "check note.md --checks fonts -V mainfont=@",
+    "check note.md --checks fonts -M mainfont=@",
+    "lint @",
+    "diff @ other.md",
+    "diff other.md @",
+    "diff --matrix @ other.md",
+];
+
+#[cfg(unix)]
+#[test]
+fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("outside-names");
+    assert_eq!(work.run(&["note.md", "-o", "doc.pdf"]).0, 0);
+    work.write("inside.key", &"a1".repeat(32));
+    work.write(
+        "script.lua",
+        "function Writer() io.stderr:write('RAN') return '' end\n",
+    );
+    fs::create_dir(work.0.join("project/data")).unwrap();
+    symlink("project", work.0.join("way")).unwrap();
+    symlink("..", work.0.join("project/up")).unwrap();
+    symlink("../way/note.md", work.0.join("project/round.md")).unwrap();
+    symlink(work.0.join("way/note.md"), work.0.join("project/far.md")).unwrap();
+    let mut names = vec!["round.md".to_owned(), "far.md".to_owned()];
+    for file in ["note.md", "inside.key", "script.lua", "data", "doc.pdf"] {
+        symlink(format!("project/{file}"), work.0.join(format!("to-{file}"))).unwrap();
+        for file in [format!("to-{file}"), format!("way/{file}")] {
+            let absolute = work.0.join(&file).to_str().unwrap().to_owned();
+            names.extend([format!("../{file}"), format!("up/{file}"), absolute.clone()]);
+            names.extend([
+                format!("../{file}/"),
+                format!("{absolute}/"),
+                format!("{absolute}/."),
+            ]);
+        }
+    }
+    let missing = work.0.join("way/missing.key").to_str().unwrap().to_owned();
+    names.extend([
+        "../way/missing.key".to_owned(),
+        "up/way/missing.key".to_owned(),
+        missing,
+    ]);
+    for name in &names {
+        let mut commands = READS.to_vec();
+        if cfg!(feature = "pdf-edit") {
+            commands.push("check doc.pdf --signatures --trust @");
+        }
+        if cfg!(feature = "lua") && name.ends_with(".lua") {
+            commands.push("check note.md --checks audit -t @");
+            commands.push("check note.md --checks audit -t plain -f @");
+        }
+        for command in commands {
+            let args = command.split(' ').map(|part| part.replace('@', name));
+            let args: Vec<_> = args.chain(["--sandbox".to_owned()]).collect();
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
+            assert_eq!(work.run(&args), (1, refusal), "{args:?}");
+            assert!(!work.0.join("project/out.zip").exists(), "{args:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_with_a_slash_at_its_end_is_an_error() {
+    let work = Work::new("slash");
+    std::os::unix::fs::symlink("note.md", work.0.join("project/link.md")).unwrap();
+    for name in ["note.md/", "note.md/.", "link.md/"] {
+        for command in [
+            &["check", name][..],
+            &["lint", name],
+            &["diff", name, "other.md"],
+        ] {
+            let (code, text) = work.run(&[command, &["--sandbox"]].concat());
+            assert_eq!(code, 1, "{command:?}: {text}");
+            assert!(text.contains("not a directory"), "{command:?}: {text}");
+        }
+    }
+}
+
+/// The shell keeps the name of a folder with its links in `PWD`.
+#[cfg(unix)]
+#[test]
+fn the_name_of_the_current_folder_in_the_shell_is_a_name_of_that_folder() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("shell-name");
+    symlink("notes/source.md", work.0.join("project/link.md")).unwrap();
+    symlink("project", work.0.join("way")).unwrap();
+    let name = work.0.join("way/link.md");
+    let name = name.to_str().unwrap();
+    let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
+    for (folder, expected) in [
+        ("way", (0, "No findings (checked: lint).\n".to_owned())),
+        ("project", (1, refusal.clone())),
+        ("private", (1, refusal.clone())),
+        (".", (1, refusal.clone())),
+        ("private/../way", (1, refusal)),
+    ] {
+        let check = ["check", name, "--checks", "lint", "--sandbox"];
+        let variables = [("PWD", work.0.join(folder))];
+        assert_eq!(work.run_with(&check, &variables), expected, "{folder}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_below_a_link_of_the_system_is_in_the_current_folder() {
+    let folder = PathBuf::from(format!("/tmp/weavon-sandbox-{}", std::process::id()));
+    fs::create_dir_all(folder.join("project")).unwrap();
+    let work = Work(folder.clone());
+    work.write("note.md", DOCUMENT);
+    std::os::unix::fs::symlink("note.md", folder.join("project/link.md")).unwrap();
+    let results = ["note.md", "link.md"].map(|file| {
+        let names = ["/tmp", "/private/tmp"].map(|system| {
+            let below = folder
+                .strip_prefix("/tmp")
+                .unwrap()
+                .join("project")
+                .join(file);
+            format!("{system}/{}", below.display())
+        });
+        names.map(|name| {
+            work.run_with(&["check", &name, "--sandbox"], &[("PWD", "/".into())])
+                .0
+        })
+    });
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(results, [[0, 0], [0, 0]]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_format_name_is_no_name_of_a_file() {
+    let work = Work::new("format-name");
+    std::os::unix::fs::symlink("../secret.md", work.0.join("project/plain")).unwrap();
+    let check = [
+        "check",
+        "note.md",
+        "--checks",
+        "audit",
+        "-t",
+        "plain",
+        "--sandbox",
+    ];
+    let (code, text) = work.run(&check);
+    assert_eq!(code, 0, "{text}");
 }
 
 #[test]
@@ -476,19 +638,23 @@ const PACK_REFUSAL: &str = "This build trusts no root key for signed packs.";
 #[test]
 fn the_sandbox_reads_no_installed_pack() {
     let work = Work::new("packs");
-    fs::create_dir_all(work.0.join("pandoc/packs")).unwrap();
     fs::create_dir_all(work.0.join("empty")).unwrap();
-    for name in ["own", "ocr"] {
-        work.write(&format!("../pandoc/packs/{name}.wvpk"), "KESTREL");
+    for folder in ["pandoc", "home/.local/share/pandoc"] {
+        fs::create_dir_all(work.0.join(folder).join("packs")).unwrap();
+        for name in ["own", "ocr"] {
+            work.write(&format!("../{folder}/packs/{name}.wvpk"), "KESTREL");
+        }
     }
     work.write("note.own", DOCUMENT);
     work.write("scan.pdf", SCANNED_PDF);
-    let commands: [&[&str]; 9] = [
+    let commands: [&[&str]; 11] = [
         &["check", "note.own", "--checks", "fonts"],
         &["check", "note.md", "-f", "own", "--checks", "fonts"],
         &["check", "scan.pdf", "--checks", "lint"],
         &["check", "scan.pdf", "--checks", "audit", "--to", "plain"],
         &["check", "scan.pdf", "--citations"],
+        &["check", "note.md", "--citations", "--source", "k1=scan.pdf"],
+        &["audit", "--to", "plain", "scan.pdf"],
         &["lint", "scan.pdf"],
         &["diff", "scan.pdf", "other.md"],
         &["diff", "--matrix", "scan.pdf", "other.md"],
@@ -501,6 +667,8 @@ fn the_sandbox_reads_no_installed_pack() {
             work.0.join("pandoc/packs"),
             work.0.join("empty"),
         ),
+        #[cfg(unix)]
+        ("HOME", work.0.join("home"), work.0.join("empty")),
     ];
     for command in commands {
         for (name, packs, empty) in &folders {
@@ -522,8 +690,11 @@ fn a_file_in_the_current_folder_stays_readable() {
     let mut paths = vec!["notes/source.md", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink("notes/source.md", work.0.join("project/link.md")).unwrap();
-        paths.push("link.md");
+        use std::os::unix::fs::symlink;
+        symlink("notes/source.md", work.0.join("project/link.md")).unwrap();
+        symlink(&absolute, work.0.join("project/notes/full.md")).unwrap();
+        symlink("notes", work.0.join("project/folder")).unwrap();
+        paths.extend(["link.md", "notes/full.md", "folder/../link.md"]);
     }
     for path in paths {
         for (command, code, text) in work.run_each_command(path) {

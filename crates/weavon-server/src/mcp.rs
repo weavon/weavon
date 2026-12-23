@@ -553,6 +553,16 @@ mod tests {
     }
 
     #[test]
+    fn a_server_with_no_root_gives_each_tool_a_sandbox() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        assert!(server.root.is_none());
+        for name in ["convert", "edit", "extract", "lint"] {
+            let tool = tools::find(name).unwrap();
+            assert!(server.context(None, tool).is_sandboxed(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_session_gets_the_results_of_its_version() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let fmt = tool_call("fmt", json!({"input": "Title\n=====\n"}));
