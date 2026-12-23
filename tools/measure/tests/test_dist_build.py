@@ -156,7 +156,8 @@ class Published:
 
 
 def published(
-    run: str, target: str, program: bytes = elf(65536, 65536), *, caller: dict[str, str] | None = None, lld: bool = True
+    run: str, target: str, program: bytes | None = None, *, caller: dict[str, str] | None = None, lld: bool = True,
+    host: str = "x86_64-unknown-linux-gnu",
 ) -> Published:
     bash = shutil.which("bash")
     if bash is None:
@@ -173,9 +174,9 @@ def published(
         call_posix = to_bash_path(folder / "call")
         codesign_posix = to_bash_path(folder / "codesign")
         python_posix = to_bash_path(Path(sys.executable))
-        content = program if target.startswith("aarch64-unknown-linux-") else b"#!/bin/sh\n"
-        (folder / "program").write_bytes(content)
-        stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo "{sysroot_posix}"\n')
+        content = elf(65536, 65536) if target.startswith("aarch64-unknown-linux-") else b"#!/bin/sh\n"
+        (folder / "program").write_bytes(content if program is None else program)
+        stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: {host}" || echo "{sysroot_posix}"\n')
         stub(bin_dir, "cargo", (
             f'{{ printf "%s\\0" "$@"; printf "\\0"; env -0; }} > "{call_posix}"\n'
             'mkdir -p "target/$TARGET/dist"\n'
@@ -307,6 +308,27 @@ class PublishedBuild(unittest.TestCase):
                 self.assertEqual(crates, ["--config=profile.dist.package.weavon-cli"] if apple else [])
                 self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
                 self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="lto-inline-hints")))
+
+    def test_only_apple_silicon_finds_system_functions_at_their_first_call(self) -> None:
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                flags = shlex.split(dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+                linkers = [flag.removeprefix("-Clinker=") for flag in flags if flag.startswith("-Clinker=")]
+                apple = target == "aarch64-apple-darwin"
+                self.assertEqual("--cfg=weavon_lazy_imports" in flags, apple)
+                self.assertEqual(len(linkers), int(apple))
+                self.assertTrue(all(os.access(ROOT / linker, os.X_OK) for linker in linkers))
+                self.assertFalse(set(dist_build.LAZY_IMPORTS) & set(dist_build.rustflags(target, without="lazy-imports")))
+
+    @unittest.skipIf(os.name == "nt", "Windows does not start a shell script")
+    def test_the_build_fails_when_the_selftest_of_the_program_fails(self) -> None:
+        run, _ = build_step(".github/workflows/release.yml")
+        target = "aarch64-apple-darwin"
+        for status in (0, 1):
+            with self.subTest(status=status):
+                program = f'#!/bin/sh\n[ "$*" = selftest ] && exit {status}\nexit 2\n'.encode()
+                self.assertEqual(published(run, target, program, host=target).code, status)
 
     def test_the_program_crate_has_no_symbols_unless_the_caller_keeps_them(self) -> None:
         for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_STRIP": "false"}, False)):

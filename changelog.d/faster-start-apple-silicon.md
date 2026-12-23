@@ -1,0 +1,7 @@
+### Added
+
+- `weavon selftest` checks that macOS has each system function that the program for Apple silicon finds at its first call.
+
+### Changed
+
+- The program for Apple silicon starts faster. It finds most macOS functions at their first call and not at its start.

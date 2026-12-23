@@ -516,6 +516,13 @@ the standard library again without the code for stack traces. That step needs
 `RUSTC_BOOTSTRAP=1`, which the recipe sets for this program only. A plain
 `cargo build --profile dist` works with stable Rust and gives a larger program.
 
+The recipe links the program for Apple silicon with
+`tools/measure/lazy_link.py`. The program then finds most macOS functions at
+their first call and not at its start. `weavon selftest` looks up each of these
+functions, and the recipe fails when the build machine does not have one.
+[ADR 48](ADR.md#adr-48-the-program-for-apple-silicon-finds-macos-functions-at-their-first-call-2026-12-22)
+records this decision.
+
 ## Licence boundary
 
 Pandoc is GPL-2.0-or-later. Weavon is MIT OR Apache-2.0. Do not read Pandoc

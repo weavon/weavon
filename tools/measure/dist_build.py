@@ -94,6 +94,7 @@ LOOP_SETUP = (
 # has no "z" level. The default is a limit for speed. Conversions are slower with
 # the lower limit in the build of each crate, so only LTO has this limit.
 LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
+LAZY_IMPORTS = ("-Clinker=tools/measure/lazy_link.py", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
@@ -108,6 +109,7 @@ SIZE_STEPS = (
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
     SizeStep("loop-setup", "aarch64-apple-darwin", LOOP_SETUP),
     SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
+    SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
@@ -288,9 +290,11 @@ def load_alignments(program: bytes) -> list[int]:
 def build(target: str, features: str) -> int:
     env = command_env(ROOT, target, os.environ)
     code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
+    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
+    if code == 0 and target == host_triple() == "aarch64-apple-darwin":
+        return subprocess.run([str(program), "selftest"]).returncode
     if code != 0 or not target.startswith("aarch64-unknown-linux-"):
         return code
-    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
     alignments = load_alignments(program.read_bytes())
     if min(alignments, default=0) < ARM64_LINUX_PAGE:
         print(f"error: the LOAD segments of {program} align to {alignments}, not to {ARM64_LINUX_PAGE}", file=sys.stderr)
