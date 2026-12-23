@@ -486,3 +486,98 @@ fn a_new_text_in_a_comment_paragraph_with_a_style_is_in_the_file() {
     assert_parts(&text, &parts);
     assert!(!text.contains("Styled old"), "{stderr} {text}");
 }
+
+#[test]
+fn an_equal_new_comment_does_not_take_the_place_of_a_deleted_one() {
+    let todo = |words| commented(words, 0, "Alice", "TODO");
+    let note = |words| commented(words, 1, "Alice", "NOTE");
+    let [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map(todo);
+    let second = gamma.replace("id=\"0\"", "id=\"1\"");
+    let base = format!("{alpha} beta gamma delta.");
+    let moved = format!("alpha beta {gamma} delta.");
+    let both = format!("{alpha} beta {second}.");
+    let cases = [
+        (
+            "far-edit",
+            base.clone(),
+            format!("{alpha} BETA gamma delta."),
+            moved.clone(),
+            "alpha BETA {==gamma==}{>>TODO<<} delta.",
+        ),
+        (
+            "edit",
+            format!("{alpha} beta gamma."),
+            format!("{alpha} BETA gamma."),
+            format!("alpha beta {gamma}."),
+            "alpha BETA {==gamma==}{>>TODO<<}.",
+        ),
+        (
+            "other-comment",
+            base.clone(),
+            format!("{alpha} {} gamma delta.", note("beta")),
+            moved.clone(),
+            "alpha {==beta==}{>>NOTE<<} {==gamma==}{>>TODO<<} delta.",
+        ),
+        (
+            "equal-comment",
+            base.clone(),
+            format!(
+                "{alpha} {} gamma delta.",
+                beta.replace("id=\"0\"", "id=\"1\"")
+            ),
+            moved.clone(),
+            "alpha {==beta==}{>>TODO<<} {==gamma==}{>>TODO<<} delta.",
+        ),
+        (
+            "cross-delete",
+            both.clone(),
+            format!("alpha beta {gamma}!"),
+            format!("{alpha} beta gamma."),
+            "alpha beta gamma!",
+        ),
+        (
+            "paragraphs",
+            format!("{alpha} one.\n\nSecond gamma two."),
+            format!("{alpha} ONE.\n\nSecond gamma two."),
+            format!("alpha one.\n\nSecond {gamma} two."),
+            "alpha ONE.\n\nSecond {==gamma==}{>>TODO<<} two.",
+        ),
+        (
+            "changed-text",
+            format!("{alpha} one.\n\nSecond gamma two."),
+            format!(
+                "{} one.\n\nSecond gamma two.",
+                alpha.replace("TODO", "DONE")
+            ),
+            format!("alpha one.\n\nSecond {gamma} two."),
+            "{==alpha==}{>>DONE<<} one.\n\nSecond {==gamma==}{>>TODO<<} two.",
+        ),
+    ];
+    for (name, base, ours, theirs, expected) in cases {
+        for (side, ours, theirs) in [("ours", &ours, &theirs), ("theirs", &theirs, &ours)] {
+            let repository = Repository::new(&format!("comment-delete-equal-{name}-{side}"));
+            repository.commit(&base);
+            let (_, stderr) = repository.merge(ours, theirs);
+            assert!(!stderr.contains("conflict"), "{name} {side}: {stderr}");
+            let text = repository.text_with_whole_comments();
+            assert_eq!(text.trim_end(), expected, "{name} {side}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_comment_keeps_its_change_when_the_text_around_it_changes() {
+    let repository = Repository::new("comment-edit-around");
+    let base = CLAUSE.replace(
+        "the price",
+        &commented("the price", 0, "Bea", "Check this."),
+    );
+    repository.commit(&base);
+    let ours = base.replace("Check this.", "Check this now.");
+    let theirs = base.replace("The ", "Each ").replace("delivery", "order");
+    let (_, stderr) = repository.merge(&ours, &theirs);
+    let text = repository.text_with_whole_comments();
+    let expected =
+        "Each buyer pays {==the price==}{>>Check this now.<<} within 30 days of the order.";
+    assert_eq!(text.trim_end(), expected, "{stderr}");
+}
