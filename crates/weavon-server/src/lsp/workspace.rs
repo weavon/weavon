@@ -5,13 +5,16 @@
 //! each file with the index, and reads only the files that changed. So a
 //! client that sends no file events still gets current results.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon::{CancelToken, Context, FormatId, formats};
+use weavon::{CancelToken, Context, FormatId, PinnedRoot, formats};
+use weavon_core::OpenFolder;
 
 use super::document::{Doc, key_char, line_start, path_uri};
 use super::references::bib_entries;
@@ -32,11 +35,32 @@ const TOP: &str = r#"{"start":{"line":0,"character":0},"end":{"line":0,"characte
 const REQUEST_FAILED: i64 = -32803;
 
 /// A folder in which the server reads files.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub(super) struct Root {
-    pub(super) canonical: PathBuf,
+    pub(super) pinned: PinnedRoot,
     /// The path that the client uses for the folder.
-    pub(super) shown: PathBuf,
+    shown: PathBuf,
+}
+
+impl Root {
+    pub(super) fn new(shown: PathBuf) -> Option<Rc<Self>> {
+        let pinned = PinnedRoot::new(&shown).ok()?;
+        Some(Rc::new(Root { pinned, shown }))
+    }
+
+    pub(super) fn open_parent<'p>(&self, path: &'p Path) -> Option<(OpenFolder, &'p OsStr)> {
+        let folder = self.pinned.open_folder(path.parent()?).ok()?;
+        Some((folder, path.file_name()?))
+    }
+
+    fn is_in_place(&self) -> bool {
+        self.pinned.open_folder(self.pinned.path()).is_ok()
+    }
+
+    fn uri(&self, path: &Path) -> String {
+        let below = path.strip_prefix(self.pinned.path()).unwrap_or(path);
+        path_uri(&self.shown.join(below))
+    }
 }
 
 /// What a [`Target`] is.
@@ -64,17 +88,16 @@ type Place<'d> = (&'d Doc, &'d Mark);
 
 /// A file for the index that the server did not read yet.
 struct Found {
+    root: Rc<Root>,
     path: PathBuf,
-    /// The path that the client uses.
-    shown: PathBuf,
     stamp: Option<(SystemTime, u64)>,
 }
 
 impl Found {
-    fn new(path: PathBuf, shown: PathBuf) -> Self {
+    fn new(root: Rc<Root>, path: PathBuf) -> Self {
         let meta = std::fs::symlink_metadata(&path).ok();
         let stamp = meta.and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-        Found { path, shown, stamp }
+        Found { root, path, stamp }
     }
 }
 
@@ -102,16 +125,17 @@ fn indexed(name: &str) -> Option<&'static str> {
 /// Finds the files of the index in some folders, with no symbolic link. It
 /// reads a folder once, also when a root is equal to or in a different root.
 /// Returns `false` when it stops early.
-fn walk(mut folders: Vec<Root>, deep: bool, cancel: &CancelToken, out: &mut Vec<Found>) -> bool {
-    let (mut next, mut entries) = (0, 0);
+fn walk(roots: Vec<Rc<Root>>, deep: bool, cancel: &CancelToken, out: &mut Vec<Found>) -> bool {
+    let mut entries = 0;
     let mut seen = BTreeSet::new();
+    let start = |root: Rc<Root>| (root.pinned.path().to_path_buf(), root);
+    let mut folders: VecDeque<_> = roots.into_iter().map(start).collect();
     // The nearest folders come first, so a limit cuts the deepest files.
-    while let Some(folder) = folders.get_mut(next).map(std::mem::take) {
-        next += 1;
-        if !seen.insert(folder.canonical.clone()) {
+    while let Some((folder, root)) = folders.pop_front() {
+        if !seen.insert(folder.clone()) {
             continue;
         }
-        let Ok(list) = std::fs::read_dir(&folder.canonical) else {
+        let Ok(list) = std::fs::read_dir(&folder) else {
             continue;
         };
         for entry in list.flatten() {
@@ -126,14 +150,10 @@ fn walk(mut folders: Vec<Root>, deep: bool, cancel: &CancelToken, out: &mut Vec<
             if name.starts_with('.') || name == "node_modules" {
                 continue;
             }
-            let shown = folder.shown.join(name);
             if kind.is_dir() && deep {
-                folders.push(Root {
-                    canonical: entry.path(),
-                    shown,
-                });
+                folders.push_back((entry.path(), Rc::clone(&root)));
             } else if kind.is_file() && indexed(name).is_some() {
-                out.push(Found::new(entry.path(), shown));
+                out.push(Found::new(Rc::clone(&root), entry.path()));
             }
         }
     }
@@ -219,15 +239,23 @@ impl Lsp<'_> {
     /// `uri`, and no folder below it.
     pub(super) fn refresh(&mut self, uri: &str, cancel: &CancelToken) {
         let mut found = Vec::new();
-        let complete = walk(self.roots(uri), !self.roots.is_empty(), cancel, &mut found);
+        let mut roots = self.roots(uri);
+        let count = roots.len();
+        roots.retain(|root| root.is_in_place());
+        let moved = roots.len() < count;
+        let complete = walk(roots, !self.roots.is_empty(), cancel, &mut found);
         if cancel.is_cancelled() {
             return;
         }
-        self.partial = (!complete).then(|| "the workspace has too many files".to_owned());
+        self.partial = if moved {
+            Some("a folder of the workspace was moved or replaced".to_owned())
+        } else {
+            (!complete).then(|| "the workspace has too many files".to_owned())
+        };
         for doc in &self.docs {
             for name in &doc.parsed.bibliography {
-                if let Some((path, shown)) = self.jail(&doc.uri, name) {
-                    found.push(Found::new(path, shown));
+                if let Some((root, path)) = self.jail(&doc.uri, name) {
+                    found.push(Found::new(root, path));
                 }
             }
         }
@@ -262,7 +290,7 @@ impl Lsp<'_> {
                 None => {
                     self.partial = Some(weavon_data::concat2(
                         "the index does not have ",
-                        &path_uri(&file.shown),
+                        &file.root.uri(&file.path),
                     ));
                 }
             }
@@ -364,7 +392,7 @@ impl Lsp<'_> {
                 .doc(uri)
                 .map_or(&[][..], |doc| &doc.parsed.bibliography)
             {
-                let path = self.jail(uri, name).map(|(path, _)| path);
+                let path = self.jail(uri, name).map(|(_, path)| path);
                 let own = |place: &Place<'_>| {
                     path.is_some() && place.0.path() == path.as_deref().map(Path::as_os_str)
                 };
@@ -389,7 +417,7 @@ impl Lsp<'_> {
             let path = self.jail(uri, file);
             return path
                 .iter()
-                .map(|(_, shown)| location(&path_uri(shown), TOP))
+                .map(|(root, path)| location(&root.uri(path), TOP))
                 .collect();
         }
         let mut out = Vec::new();
@@ -605,24 +633,19 @@ fn location(uri: &str, range: &str) -> String {
     weavon_data::concat5("{\"uri\":", &json_str(uri), ",\"range\":", range, "}")
 }
 
-/// Reads a file of the workspace. The path check refuses a folder that
-/// became a symbolic link after the walk.
 fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
-    let path = std::fs::canonicalize(&file.path).ok()?;
-    if path.as_os_str() != file.path.as_os_str() {
-        return None;
-    }
-    let bytes = weavon_core::read_regular_nofollow_file(&path, Some(MAX_BIB_BYTES)).ok()?;
-    let from = indexed(path.file_name()?.to_str()?).unwrap_or(FormatId::Biblatex.as_str());
+    let (folder, name) = file.root.open_parent(&file.path)?;
+    let bytes = folder.read_file(name, MAX_BIB_BYTES).ok()?;
+    let from = indexed(name.to_str()?).unwrap_or(FormatId::Biblatex.as_str());
     let mut doc = Doc::new(
-        &path_uri(&file.shown),
+        &file.root.uri(&file.path),
         String::from_utf8(bytes).ok()?,
         Some(from),
     );
     // After a read error, the document has the marks of the text scan.
     let _ = doc.parse(cx);
     doc.parsed.nodes = Vec::new();
-    doc.path = Some(path);
+    doc.path = Some(file.path.clone());
     // A change can keep the length and the change time when the clock of the
     // file system is coarse. So a file that changed just now gets no stamp.
     let settled = SystemTime::now().checked_sub(Duration::from_secs(2));

@@ -1,9 +1,11 @@
 //! The documents of the language server: the text, its line index, and what
 //! the reader found in the text.
 
+use std::cell::OnceCell;
 use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::SystemTime;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -16,6 +18,7 @@ use weavon_core::shared::{stringify, stringify_meta};
 
 use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
+use super::workspace::Root;
 use super::{json_str, num_at};
 
 /// A document text with its line index, which [`Doc`] builds once for
@@ -192,6 +195,7 @@ pub(super) struct Doc {
     /// The change time and the length of a file of the workspace, when they
     /// are sufficient to find the next change.
     pub(super) stamp: Option<(SystemTime, u64)>,
+    folder: OnceCell<Rc<Root>>,
 }
 
 impl Doc {
@@ -206,7 +210,16 @@ impl Doc {
             parsed: Parsed::default(),
             marks: Vec::new(),
             stamp: None,
+            folder: OnceCell::new(),
         }
+    }
+
+    pub(super) fn pinned_folder(&self) -> Option<Rc<Root>> {
+        if self.folder.get().is_none() {
+            let folder = Root::new(uri_path(&self.uri)?.parent()?.to_path_buf())?;
+            let _ = self.folder.set(folder);
+        }
+        self.folder.get().cloned()
     }
 
     /// Returns the canonical path for a comparison by bytes.
