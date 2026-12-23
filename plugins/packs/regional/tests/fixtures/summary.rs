@@ -28,7 +28,68 @@ pub(crate) fn cases() -> Vec<Case> {
         let titles: Vec<_> = (0..count).map(|_| (2, Property::Codepage(1))).collect();
         property_set(&titles)
     };
+    let text = |text: &str, len: usize| text.repeat(len / text.len());
+    let title = |text: &str| property_set(&[(2, Property::Bytes(text.as_bytes()))]);
+    let words = text("a ", 100_000);
+    let half = &words[..words.len() / 2];
+    let two_texts = [2, 3].map(|id| (id, Property::Utf16(half)));
+    let damaged = {
+        let summary = vec![("\u{5}HwpSummaryInformation", title(&text("a ", 200_000)))];
+        hwp::file(0, hwp::info(), vec![0xFF; 16], summary)
+    };
+    let keywords = text("a,", 40_000);
+    let keywords = |id| property_set(&[(id, Property::Bytes(keywords.as_bytes()))]);
     vec![
+        (
+            "a summary with a title of ten thousand words",
+            in_hwp(title(&text("word ", 50_000))),
+            SUCCESS,
+        ),
+        (
+            "a summary with a title of too many words",
+            in_hwp(title(&words)),
+            LIMIT,
+        ),
+        (
+            "a summary with a title of two times too many words",
+            in_hwp(title(&text("a ", 200_000))),
+            LIMIT,
+        ),
+        (
+            "a summary with a title of too many words before a damaged section",
+            damaged,
+            LIMIT,
+        ),
+        (
+            "a summary with two texts of too many words",
+            in_hwp(property_set(&two_texts)),
+            LIMIT,
+        ),
+        (
+            "a JTD summary with a title of too many words",
+            in_jtd(title(&words)),
+            LIMIT,
+        ),
+        (
+            "a summary with a title of quotation marks",
+            in_hwp(title(&text("\"", 110_000))),
+            LIMIT,
+        ),
+        (
+            "a summary with a title of control characters",
+            in_jtd(title(&text("\u{1}", 100_000))),
+            LIMIT,
+        ),
+        (
+            "a summary with a title of commas and letters",
+            in_hwp(keywords(2)),
+            SUCCESS,
+        ),
+        (
+            "a summary with too many keywords",
+            in_hwp(keywords(5)),
+            LIMIT,
+        ),
         (
             "a summary with only commas",
             in_jtd(property_set(&[(5, Property::Bytes(&[b','; 500_000]))])),
