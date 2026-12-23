@@ -127,6 +127,11 @@ fn a_swap_of_an_entry_gives_the_native_host_the_facts_of_one_entry() {
         let_write(path, id);
     }
     std::os::unix::fs::symlink("target", &link).unwrap();
+    let Ok(EntryAccess::Unix(link_facts)) = facts(&mut NativeHost, &link) else {
+        panic!("the link has facts");
+    };
+    assert_eq!(link_facts.kind, PathKind::SymbolicLink);
+    assert_eq!(link_facts.acl_writers, []);
     let mut failures = Vec::new();
     for other in [&link, &target] {
         let entries = [&file, other].map(|path| facts(&mut NativeHost, path));

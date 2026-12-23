@@ -173,8 +173,10 @@ pub(super) fn accounts() -> std::io::Result<Accounts> {
 mod unix {
     use std::io;
 
+    #[cfg(target_os = "macos")]
+    use nix::sys::statfs::statfs;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    use nix::sys::statfs::{Statfs as Volume, fstatfs, statfs};
+    use nix::sys::statfs::{Statfs as Volume, fstatfs};
 
     use super::super::open_folder::Entry;
     use super::{Accounts, EntryAccess, PathKind, Principal, UnixAccounts, UnixEntry, UnixGroup};
@@ -186,6 +188,13 @@ mod unix {
         paths.iter().map(|path| entry(path)).collect()
     }
 
+    #[cfg(target_os = "linux")]
+    fn entry(path: &str) -> io::Result<EntryAccess> {
+        use std::os::fd::AsFd as _;
+        open_entry_access(super::super::open_folder::open_entry(path)?.as_fd())
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn entry(path: &str) -> io::Result<EntryAccess> {
         let entry = Entry::at_path(path)?;
         let volume = if entry.kind() == PathKind::SymbolicLink {
@@ -314,6 +323,7 @@ mod unix {
         }))
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn parent(path: &str) -> &str {
         match path.rfind('/') {
             Some(0) => "/",
@@ -322,7 +332,7 @@ mod unix {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     fn volume_of(path: &str) -> io::Result<Volume> {
         Ok(statfs(path)?)
     }

@@ -90,6 +90,8 @@ impl std::os::fd::AsFd for OpenFolder {
 
 #[cfg(unix)]
 pub(super) use unix::Entry;
+#[cfg(target_os = "linux")]
+pub(super) use unix::open_entry;
 
 #[cfg(unix)]
 mod unix {
@@ -104,7 +106,9 @@ mod unix {
 
     use nix::errno::Errno;
     use nix::fcntl::{AtFlags, OFlag, open, openat, readlinkat, renameat};
-    use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat, lstat, mkdirat};
+    #[cfg(not(target_os = "linux"))]
+    use nix::sys::stat::lstat;
+    use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat, mkdirat};
     use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
 
     use super::{OpenFolder, PathKind, single_name};
@@ -121,10 +125,23 @@ mod unix {
 
     const FOLDER: OFlag = SEARCH.union(OFlag::O_DIRECTORY).union(OFlag::O_CLOEXEC);
 
+    /// Opens an entry, also a link or an entry that permits no read. The file
+    /// gives the facts of the entry and not its contents.
+    #[cfg(target_os = "linux")]
+    const ENTRY: OFlag = OFlag::O_PATH
+        .union(OFlag::O_NOFOLLOW)
+        .union(OFlag::O_CLOEXEC);
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::context) fn open_entry(path: &str) -> io::Result<File> {
+        Ok(open(path, ENTRY, Mode::empty())?.into())
+    }
+
     #[derive(Debug, Clone, Copy)]
     pub(in crate::context) struct Entry(FileStat);
 
     impl Entry {
+        #[cfg(not(target_os = "linux"))]
         pub(in crate::context) fn at_path(path: &str) -> io::Result<Self> {
             Ok(Entry(lstat(path)?))
         }
@@ -240,12 +257,9 @@ mod unix {
             Ok(Entry(fstat(&self.folder)?))
         }
 
-        /// Opens the entry `name`, also a link or an entry that permits no
-        /// read. The file gives the facts of the entry and not its contents.
         #[cfg(target_os = "linux")]
         pub(in crate::context) fn open_entry(&self, name: &OsStr) -> io::Result<File> {
-            let flags = OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-            Ok(openat(&self.folder, single_name(name)?, flags, Mode::empty())?.into())
+            Ok(openat(&self.folder, single_name(name)?, ENTRY, Mode::empty())?.into())
         }
 
         pub(in crate::context) fn entry(&self, name: &OsStr) -> io::Result<Option<Entry>> {
