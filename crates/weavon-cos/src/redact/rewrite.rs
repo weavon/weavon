@@ -336,16 +336,19 @@ impl<'p> Redactor<'p> {
         });
         for (index, dict, data) in images {
             let Some((mut decoded, codec)) = inline_image(dict, data, doc)? else {
-                self.stats.unchecked += 1;
+                if self.holds_pattern(data) {
+                    held.push(index);
+                } else {
+                    self.stats.unchecked += 1;
+                }
                 continue;
             };
             let format = image::format(&codec);
+            let mut is_read = true;
             if let Some(format) = format.filter(|_| self.strips_images) {
-                let Some(clean) = format.without(&decoded, &|_| true) else {
-                    self.stats.unchecked += 1;
-                    continue;
-                };
-                if clean != decoded {
+                let clean = format.without(&decoded, &|_| true);
+                is_read = clean.is_some();
+                if let Some(clean) = clean.filter(|clean| *clean != decoded) {
                     for key in [&b"F"[..], b"DP", b"L"] {
                         dict.remove(key);
                     }
@@ -363,6 +366,8 @@ impl<'p> Redactor<'p> {
             }
             if image::holds(&decoded, format, &|data| self.holds_pattern(data)) {
                 held.push(index);
+            } else if !is_read {
+                self.stats.unchecked += 1;
             }
         }
         Ok((held, is_stripped))
