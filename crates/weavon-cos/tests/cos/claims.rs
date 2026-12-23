@@ -1,5 +1,7 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosLimits, Object, Xmp, merge_documents};
+use weavon_cos::{
+    CosDoc, CosLimits, ObjRef, Object, StandardClaims, Xmp, merge_documents, remove_claims,
+};
 
 use crate::common::{Pdf, no_repair};
 
@@ -111,4 +113,71 @@ fn an_xmp_property_reads_as_one_text_with_a_line_for_each_item() {
     assert_eq!(get("source"), Some("a & b"));
     assert_eq!(get("creator"), Some("Ann\nBo"));
     assert_eq!(get("title"), None);
+}
+
+fn with_packet(packet: &str) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Metadata 3 0 R>>")
+        .object(2, "<</Type /Pages /Count 0 /Kids []>>")
+        .stream(3, "/Type /Metadata /Subtype /XML", packet.as_bytes());
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+/// Returns the claims and the packet of `pdf`.
+fn claims_and_packet(pdf: &[u8]) -> (StandardClaims, String) {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let packet = doc.resolve(&Object::Ref(ObjRef::new(3, 0))).unwrap();
+    let packet = doc.decode_stream(packet.as_stream().unwrap()).unwrap();
+    let packet = String::from_utf8(packet).unwrap();
+    (StandardClaims::of(&doc).unwrap(), packet)
+}
+
+#[test]
+fn a_claim_that_a_reader_cannot_find_is_invalid_and_goes_away() {
+    let packet = |start: &str, body: &str| {
+        format!(
+            "{start}<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"><dc:format>application/pdf\
+             </dc:format>{body}</rdf:Description></rdf:RDF>"
+        )
+    };
+    let claim = pdfa("U");
+    let part = "<pdfaid:part>2</pdfaid:part>";
+    for (packet, keeps_format) in [
+        (packet("<!DOCTYPE rdf:RDF>", &claim), true),
+        (
+            packet("", &format!("{claim}<dc:source><![CDATA[a]]></dc:source>")),
+            true,
+        ),
+        (packet("", "<pdfaid:part><![CDATA[2]]></pdfaid:part>"), true),
+        (packet("", &format!("{claim}{part}")), true),
+        (
+            packet("", "<pdfaid:conformance>U</pdfaid:conformance>"),
+            true,
+        ),
+        (packet("", "<pdfaid:part>two</pdfaid:part>"), true),
+        (packet("", &format!("<dc:source>{part}</dc:source>")), false),
+        (packet("", &claim).replace("</rdf:RDF>", ""), false),
+        (packet("", &format!("{claim}&none;")), false),
+    ] {
+        let pdf = with_packet(&packet);
+        let (claims, _) = claims_and_packet(&pdf);
+        assert!(claims.invalid().pdfa.is_some(), "{packet}");
+
+        let source = SliceSource(&pdf[..]);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let mut out = Vec::new();
+        remove_claims(&doc, &claims.invalid(), &mut out).unwrap();
+        let (claims, clean) = claims_and_packet(&out);
+        assert_eq!(claims, StandardClaims::default(), "{clean}");
+        assert!(!clean.contains("<pdfaid:"), "{clean}");
+        assert_eq!(clean.contains("application/pdf"), keeps_format, "{clean}");
+        Xmp::parse(&clean, &CosLimits::default()).unwrap();
+    }
+    let (claims, _) = claims_and_packet(&with_packet(&packet("<!-- pdfaid -->", &claim)));
+    assert_eq!(claims.invalid(), StandardClaims::default());
+    assert_eq!(claims.pdfa.unwrap().part, "2");
 }

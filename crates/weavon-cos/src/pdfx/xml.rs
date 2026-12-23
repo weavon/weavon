@@ -15,9 +15,10 @@ pub(super) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 pub(super) const XML: &str = "http://www.w3.org/XML/1998/namespace";
 pub(super) const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub(super) struct QName {
     pub(super) namespace: Rc<str>,
+    pub(super) prefix: String,
     pub(super) local: String,
 }
 
@@ -25,13 +26,20 @@ impl QName {
     pub(super) fn is(&self, namespace: &str, local: &str) -> bool {
         *self.namespace == *namespace && self.local == local
     }
+
+    /// The parts that make two names equal.
+    pub(super) fn key(&self) -> (&str, &str) {
+        (&self.namespace, &self.local)
+    }
 }
 
 /// Each range is the place of the markup in the decoded text.
 pub(super) enum Event<'e> {
     Open(&'e QName, Vec<Attribute>, Range<usize>),
     Text(&'e str, Range<usize>),
-    Markup(&'e str, Range<usize>),
+    Comment(&'e str, Range<usize>),
+    /// A processing instruction or the XML declaration.
+    Instruction(&'e str, Range<usize>),
     Close(Range<usize>),
 }
 
@@ -55,7 +63,11 @@ fn bad(reason: &'static str) -> CosError {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let wide = |unit: fn([u8; 2]) -> u16| {
-        let units = bytes[2..].as_chunks().0.iter().map(|&pair| unit(pair));
+        let (pairs, rest) = bytes[2..].as_chunks();
+        if !rest.is_empty() {
+            return Err(bad("not UTF-16 text"));
+        }
+        let units = pairs.iter().map(|&pair| unit(pair));
         char::decode_utf16(units)
             .collect::<std::result::Result<String, _>>()
             .map(Cow::Owned)
@@ -99,6 +111,7 @@ impl Namespaces {
         };
         Ok(QName {
             namespace,
+            prefix: prefix.to_owned(),
             local: local.to_owned(),
         })
     }
@@ -109,7 +122,19 @@ struct Element<'t> {
     prefixes: Vec<&'t str>,
 }
 
-pub(super) fn read(text: &str, limits: &CosLimits, visit: &mut dyn FnMut(Event<'_>)) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grammar {
+    Document,
+    /// An XMP packet (ISO 16684-1, 7).
+    Packet,
+}
+
+pub(super) fn read(
+    text: &str,
+    grammar: Grammar,
+    limits: &CosLimits,
+    visit: &mut dyn FnMut(Event<'_>),
+) -> Result<()> {
     let text = text.trim_end_matches('\0');
     let slice = |range: Range<usize>| text.get(range).unwrap_or_default();
     let mut scanner = Scanner::new(text.as_bytes());
@@ -155,6 +180,11 @@ pub(super) fn read(text: &str, limits: &CosLimits, visit: &mut dyn FnMut(Event<'
                     return Err(bad("text occurs outside the root element"));
                 }
             }
+            Kind::CData | Kind::Doctype if grammar == Grammar::Packet => {
+                return Err(bad(
+                    "XMP does not permit character data sections and document types",
+                ));
+            }
             Kind::Text | Kind::CData => {
                 if !body.chars().all(is_valid_xml_char) || body.contains('&') {
                     return Err(bad("text has a character that XML does not permit"));
@@ -165,9 +195,9 @@ pub(super) fn read(text: &str, limits: &CosLimits, visit: &mut dyn FnMut(Event<'
                 let ch = reference(body)?;
                 visit(Event::Text(ch.encode_utf8(&mut [0; 4]), place));
             }
-            Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {
-                visit(Event::Markup(body, place));
-            }
+            Kind::Comment => visit(Event::Comment(body, place)),
+            Kind::Pi | Kind::Declaration => visit(Event::Instruction(body, place)),
+            Kind::Doctype => {}
             Kind::Eof => break,
         }
     }
@@ -240,6 +270,7 @@ fn open_element<'t>(
         attributes.push(Attribute {
             name: QName {
                 namespace: prefix.map_or("", |_| XMLNS).into(),
+                prefix: String::new(),
                 local: prefix.unwrap_or(attribute.name).to_owned(),
             },
             value,

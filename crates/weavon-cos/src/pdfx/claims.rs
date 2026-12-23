@@ -1,17 +1,22 @@
 use std::io::Write;
 
+use super::xml::decode;
 use super::xmp::Xmp;
 use crate::doc::CosDoc;
-use crate::error::Result;
+use crate::error::{Result, skip_damage};
 use crate::incremental::IncrementalWriter;
+use crate::limits::CosLimits;
 use crate::object::{Dict, ObjRef};
 use crate::overlay::Overlay;
+use crate::redact::{names_in_packet, plain_packet};
 use crate::syntax::is_one_of;
 
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 pub(super) const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 
-/// The standards that the XMP metadata of a PDF claims.
+/// The standards that the XMP metadata of a PDF claims. The part of a claim is
+/// empty when the metadata names the standard, but a reader cannot find one
+/// part. [`StandardClaims::invalid`] has such a claim.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StandardClaims {
@@ -22,7 +27,7 @@ pub struct StandardClaims {
 }
 
 /// A PDF/A claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PdfAClaim {
     /// The part of PDF/A, for example `2`.
@@ -49,36 +54,73 @@ impl PdfAClaim {
         if !is_one_of(part.as_bytes(), "1 2 3") || !is_one_of(conformance.as_bytes(), "A B U") {
             return None;
         }
-        Some(format!(
-            "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
-             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
-             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
-             <rdf:Description rdf:about=\"\" xmlns:pdfaid=\"{PDFA_ID}\">\
-             <pdfaid:part>{part}</pdfaid:part>\
-             <pdfaid:conformance>{conformance}</pdfaid:conformance>\
-             </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>"
-        ))
+        Some(new_packet(&format!(
+            "<pdfaid:part>{part}</pdfaid:part>\
+             <pdfaid:conformance>{conformance}</pdfaid:conformance>"
+        )))
     }
 }
 
+fn new_packet(claim: &str) -> String {
+    let binding = match claim {
+        "" => String::new(),
+        _ => format!(" xmlns:pdfaid=\"{PDFA_ID}\""),
+    };
+    format!(
+        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\"{binding}>{claim}\
+         </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>"
+    )
+}
+
 impl StandardClaims {
-    /// Reads the claims of `doc`. A packet that cannot be read makes no
-    /// claim.
+    /// Reads the claims of `doc`.
     ///
     /// # Errors
     ///
-    /// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]. A
-    /// stream with damaged data makes no claim.
+    /// The errors of [`CosDoc::get_object`], and a limit or a stop of the
+    /// read.
     pub fn of(doc: &CosDoc<'_>) -> Result<Self> {
-        let xmp = Xmp::of(doc, &doc.catalog()?)?.unwrap_or_default();
-        let text = |namespace, name| xmp.get(namespace, name).map(str::to_owned);
-        Ok(StandardClaims {
-            pdfa: text(PDFA_ID, "part").map(|part| PdfAClaim {
-                part,
-                conformance: text(PDFA_ID, "conformance").unwrap_or_default(),
+        let overlay = Overlay::new(doc);
+        let metadata = overlay.stream(doc.catalog()?.get(b"Metadata"))?;
+        let Some((_, packet)) = metadata else {
+            return Ok(StandardClaims::default());
+        };
+        match skip_damage(overlay.decode(&packet))? {
+            Some(data) => StandardClaims::in_packet(&data, doc.limits()),
+            None => Ok(StandardClaims {
+                pdfa: Some(PdfAClaim::default()),
+                pdfua: Some(String::new()),
             }),
-            pdfua: text(PDFUA_ID, "part"),
+        }
+    }
+
+    fn in_packet(data: &[u8], limits: &CosLimits) -> Result<Self> {
+        let xmp = decode(data).and_then(|text| Xmp::parse(&text, limits));
+        let xmp = skip_damage(xmp)?;
+        let part = |namespace| match &xmp {
+            Some(xmp) => xmp.claimed_part(namespace),
+            None => names_in_packet(data, namespace).then(String::new),
+        };
+        let conformance = xmp.as_ref().and_then(|xmp| xmp.get(PDFA_ID, "conformance"));
+        Ok(StandardClaims {
+            pdfa: part(PDFA_ID).map(|part| PdfAClaim {
+                part,
+                conformance: conformance.unwrap_or_default().to_owned(),
+            }),
+            pdfua: part(PDFUA_ID),
         })
+    }
+
+    /// Returns each claim whose part is not a part of the standard.
+    pub fn invalid(&self) -> StandardClaims {
+        let is_invalid = |part: &str, parts| !is_one_of(part.as_bytes(), parts);
+        StandardClaims {
+            pdfa: (self.pdfa.clone()).filter(|claim| is_invalid(&claim.part, "1 2 3 4")),
+            pdfua: (self.pdfua.clone()).filter(|part| is_invalid(part, "1 2")),
+        }
     }
 
     /// Returns `true` when the file claims PDF/UA-1.
@@ -94,14 +136,13 @@ impl StandardClaims {
 }
 
 /// Writes `doc` to `out` with an incremental update that removes each claim
-/// of `broken` from its XMP metadata. The other properties stay.
+/// of `broken` from its XMP metadata. The other properties stay when a reader
+/// can find them.
 ///
 /// # Errors
 ///
-/// [`CosError::Malformed`](crate::CosError::Malformed) when the metadata is
-/// not an XMP packet, and the errors of [`CosDoc::get_object`],
-/// [`CosDoc::decode_stream`], [`IncrementalWriter::new`] and
-/// [`IncrementalWriter::write_to`].
+/// The errors of [`CosDoc::get_object`], [`IncrementalWriter::new`] and
+/// [`IncrementalWriter::write_to`], and a limit or a stop of the read.
 pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
     if let Some((r, mut dict, text)) = packet_without(doc, broken)? {
@@ -127,9 +168,10 @@ pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> Result<StandardC
     let covers = |own: &PdfAClaim| {
         same_intent && claims.pdfa.as_ref().is_some_and(|other| other.covers(own))
     };
+    let invalid = own.invalid();
     Ok(StandardClaims {
-        pdfa: own.pdfa.filter(|own| !covers(own)),
-        pdfua: own.pdfua.filter(|own| claims.pdfua.as_ref() != Some(own)),
+        pdfa: (invalid.pdfa).or(own.pdfa.filter(|own| !covers(own))),
+        pdfua: (invalid.pdfua).or(own.pdfua.filter(|own| claims.pdfua.as_ref() != Some(own))),
     })
 }
 
@@ -162,8 +204,25 @@ fn packet_without(
     let Some((r, packet)) = overlay.stream(doc.catalog()?.get(b"Metadata"))? else {
         return Ok(None);
     };
-    let data = overlay.decode(&packet)?;
-    let text = Xmp::without(&data, &broken.namespaces(), doc.limits())?;
+    let data = skip_damage(overlay.decode(&packet))?.unwrap_or_default();
+    let clean = |text: &str| -> Result<Option<String>> {
+        let text = Xmp::without(text, &broken.namespaces(), doc.limits());
+        let Some(text) = skip_damage(text)? else {
+            return Ok(None);
+        };
+        let left = StandardClaims::in_packet(text.as_bytes(), doc.limits())?;
+        let is_clean = (left.pdfa.is_none() || broken.pdfa.is_none())
+            && (left.pdfua.is_none() || broken.pdfua.is_none());
+        Ok(is_clean.then_some(text))
+    };
+    let mut text = match decode(&data) {
+        Ok(text) => clean(&text)?,
+        Err(_) => None,
+    };
+    if text.is_none() {
+        text = clean(&plain_packet(&data))?;
+    }
+    let text = text.unwrap_or_else(|| new_packet(""));
     Ok(Some((r, packet.dict, text)))
 }
 

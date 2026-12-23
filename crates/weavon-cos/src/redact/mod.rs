@@ -15,6 +15,7 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
+pub(crate) use packet::{names_in_packet, plain_packet};
 pub use verify::{
     LeakPlace, PdfAudit, RedactionLeak, RedactionReport, RemainingText, audit_text, remaining_text,
     verify_redaction,

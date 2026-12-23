@@ -4,7 +4,7 @@ use std::fmt;
 use super::claims::PDFA_ID;
 use super::report::{CheckFinding, CheckSeverity, Findings, Place, is_conforming};
 use super::rules::rule_ids;
-use super::xml::{Event, QName, decode, read};
+use super::xml::{Event, Grammar, QName, decode, read};
 use super::xmp::Xmp;
 use super::{dict_of, follow, list_of, show, text_of, value_of};
 use crate::doc::CosDoc;
@@ -362,7 +362,7 @@ impl Check<'_, '_> {
         };
         let mut root: Option<QName> = None;
         let result = decode(&bytes).and_then(|text| {
-            read(&text, self.doc.limits(), &mut |event| {
+            read(&text, Grammar::Document, self.doc.limits(), &mut |event| {
                 if let Event::Open(name, ..) = event {
                     root.get_or_insert_with(|| name.clone());
                 }

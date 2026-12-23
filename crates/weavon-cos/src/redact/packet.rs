@@ -62,6 +62,17 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     Ok(texts)
 }
 
+/// Returns the packet without comments and character data sections.
+pub(crate) fn plain_packet(data: &[u8]) -> String {
+    markup::bare(&Encoding::of_xml(data).decode(data), &|_| true).text
+}
+
+/// Returns `true` when the source or the shown text of the packet has `name`.
+pub(crate) fn names_in_packet(data: &[u8], name: &str) -> bool {
+    let packet = Encoding::of_xml(data).decode(data);
+    packet.contains(name) || markup::shown(&packet).0.contains(name)
+}
+
 pub(super) fn is_packet(data: &[u8]) -> bool {
     let start = &data[..data.len().min(START)];
     markup::is_packet(&Encoding::of_xml(start).decode(start))
