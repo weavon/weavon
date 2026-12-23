@@ -27,13 +27,13 @@ use crate::display::Artifact;
 use crate::font::office::Metrics;
 use crate::layout::{Align, accepts_link};
 use crate::slides::stage::{Area, Stage, points, signed_points};
-use crate::slides::text::{self, Fit, Tagging, story_paras};
+use crate::slides::text::{self, Fit, Para, Piece, Tagging, story_paras};
 use contents::{Contents, indexes_of};
 use pane::Tags;
 use style::Styles;
 use table::{Axis, Table};
 use track::{Band, Bands, Track};
-use work::Work;
+use work::{TEXT, Work};
 
 const POINTS_PER_PIXEL: f64 = 0.75;
 const HEADING_SIZE: (f64, f64) = (27.0, 13.5);
@@ -163,7 +163,7 @@ pub(crate) fn plan<'a>(
         styles: &styles,
         text_heights,
         body,
-        work: Work::of_plan(&sheet.name, contents.work()),
+        work: Work::of_plan(&sheet.name, contents.work(), stage.scene.sections().len()),
     };
     let mut ranges = Vec::with_capacity(areas.len());
     let mut pages = 0;
@@ -443,7 +443,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
                 stage.outline(&sheet.name);
             }
             pane::draw_page(stage, plan, range, sheet_page, &mut tags, &mut work)?;
-            draw_headers(stage, plan, first_of_sheet)?;
+            draw_headers(stage, plan, first_of_sheet, &mut work)?;
             stage.close_page()?;
             stage.page_number += 1;
             first_of_sheet = false;
@@ -452,7 +452,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     Ok(())
 }
 
-fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> {
+fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool, work: &mut Work) -> Result<()> {
     let page = &plan.contents.sheet.page;
     let margins = page.setup.margins();
     let even = stage.page_number.is_multiple_of(2);
@@ -487,6 +487,7 @@ fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> 
                 let mut paras = story_paras(stage, story, Fit::NONE)?;
                 for para in &mut paras {
                     para.align = align;
+                    work.draw(stage.context, header_work(para))?;
                 }
                 let laid = text::lay_out(stage, &paras, plan.body.w, true);
                 let y = match artifact {
@@ -500,4 +501,12 @@ fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> 
         })?;
     }
     Ok(())
+}
+
+fn header_work(para: &Para) -> usize {
+    let pieces = para.pieces.iter().map(|piece| match piece {
+        Piece::Text(text, _) => TEXT + text.len(),
+        Piece::Break => 0,
+    });
+    pieces.sum()
 }

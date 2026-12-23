@@ -10,7 +10,7 @@ use super::strips::{MergeStyle, Strips};
 use super::style;
 use super::table::Indexes;
 use super::track::Track;
-use super::work::{LINE, Work};
+use super::work::{LINE, PATH, Work};
 use crate::PdfResult as Result;
 use crate::slides::stage::{Stage, points};
 
@@ -89,7 +89,7 @@ pub(super) fn draw(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()
         if pane.contents.sheet.page.black_and_white {
             border.color = ColorRef::Auto;
         }
-        work.charge(stage.context, line_work(&border, line, pane.scale))?;
+        work.draw(stage.context, line_work(&border, line, pane.scale))?;
         stage.border(&border, line, pane.scale);
         Ok(())
     };
@@ -203,11 +203,15 @@ fn diagonal_lines(
 }
 
 fn line_work(border: &Border, [x1, y1, x2, y2]: [f64; 4], scale: f64) -> usize {
-    let parts = match border.style.basic() {
-        BasicBorder::Solid | BasicBorder::Double => 0.0,
-        _ => (x2 - x1).hypot(y2 - y1) / (points(border.width) * scale).max(0.2),
+    let width = (points(border.width) * scale).clamp(0.2, 12.0);
+    let widths = (x2 - x1).hypot(y2 - y1) / width;
+    let lines = match border.style.basic() {
+        BasicBorder::Solid => 1.0,
+        BasicBorder::Double => 2.0,
+        BasicBorder::Dotted => widths / 2.0,
+        BasicBorder::Dashed => widths / 4.8,
     };
-    LINE + (parts.min(4000.0) / 8.0) as usize
+    PATH + LINE * lines.clamp(1.0, 2000.0).ceil() as usize
 }
 
 fn join_heavier(mut edges: Vec<Edge>, track: &Track) -> Vec<Edge> {

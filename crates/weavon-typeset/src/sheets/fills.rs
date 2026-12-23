@@ -10,7 +10,7 @@ use super::icon;
 use super::pane::Pane;
 use super::strips::{MergeStyle, Strips};
 use super::track::Track;
-use super::work::{TEXT, Work};
+use super::work::{PATH, TEXT, Work};
 use crate::PdfResult as Result;
 use crate::font::Rgb;
 use crate::slides::paint::fill_area;
@@ -78,7 +78,7 @@ pub(super) fn draw(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()
                 Some(fill) => {
                     for row in pane.rows.shown.each(&rows) {
                         for col in pane.cols.shown.each(&cols) {
-                            work.charge(stage.context, TEXT)?;
+                            work.draw(stage.context, TEXT)?;
                             if let Some(area) = pane.shown_area(&(row..row + 1), &(col..col + 1)) {
                                 fill_area(stage, area, fill)?;
                             }
@@ -97,20 +97,20 @@ pub(super) fn draw(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()
                 {
                     run.rows.start = patch.rows.start;
                 } else {
-                    fill(stage, pane, &patch);
+                    fill(stage, pane, &patch, work)?;
                 }
             }
         }
         for patch in above {
-            fill(stage, pane, &patch);
+            fill(stage, pane, &patch, work)?;
         }
         open = runs;
     }
     for patch in &open {
-        fill(stage, pane, patch);
+        fill(stage, pane, patch, work)?;
     }
     for (range, format) in formats {
-        work.charge(stage.context, TEXT)?;
+        work.draw(stage.context, TEXT)?;
         let area = pane.area_of(&indexes_of(range.rows), &indexes_of(range.cols));
         if let Some(bar) = &format.bar {
             draw_bar(stage, pane, area, bar)?;
@@ -126,10 +126,12 @@ fn touch(track: &Track, end: u32, start: u32) -> bool {
     (track.start(start) - track.start(end)).abs() < 0.01
 }
 
-fn fill(stage: &mut Stage, pane: &Pane, patch: &Patch) {
+fn fill(stage: &mut Stage, pane: &Pane, patch: &Patch, work: &mut Work) -> Result<()> {
     if let Some(area) = pane.shown_area(&patch.rows, &patch.cols) {
+        work.draw(stage.context, PATH)?;
         stage.fill(area, patch.color);
     }
+    Ok(())
 }
 
 fn draw_bar(stage: &mut Stage, pane: &Pane, cell: Area, bar: &DataBar) -> Result<()> {

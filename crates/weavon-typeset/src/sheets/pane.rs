@@ -13,7 +13,7 @@ use super::side::Side;
 use super::style::{self, Styles};
 use super::table::Table;
 use super::track::{Band, Track};
-use super::work::{LINE, TEXT, Work};
+use super::work::{LINE, PATH, TEXT, Work};
 use super::{HEADING_SIZE, RangePlan, SheetPage, SheetPlan, borders, fills};
 use crate::display::{Artifact, Pen};
 use crate::font::Rgb;
@@ -254,7 +254,7 @@ fn draw_gridlines(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()>
     let (right, bottom) = (pane.area.right(), pane.area.bottom());
     let (rows, cols) = (pane.rows.shown.bounds(), pane.cols.shown.bounds());
     let count = pane.rows.shown.len() as usize + pane.cols.shown.len() as usize;
-    work.charge(stage.context, LINE * count)?;
+    work.draw(stage.context, LINE * count)?;
     let mut lines = Vec::with_capacity(count + 2);
     let last_row = (!rows.is_empty()).then_some(rows.end);
     for row in pane.rows.shown.each(&rows).chain(last_row) {
@@ -271,7 +271,7 @@ fn draw_gridlines(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()>
     work.charge(stage.context, pane.contents.merge_work(&rows))?;
     for merge in pane.contents.merges_in(rows) {
         if let Some(area) = pane.range_area(merge).intersect(&pane.area) {
-            work.charge(stage.context, LINE)?;
+            work.draw(stage.context, PATH)?;
             let inner = Area::new(area.x + 0.2, area.y + 0.2, area.w - 0.4, area.h - 0.4);
             stage.fill(inner, WHITE);
         }
@@ -294,7 +294,7 @@ fn draw_headings(
     let mut labels: Vec<(Area, String)> = Vec::new();
     for pane in panes {
         if (pane.area.y - top - h).abs() < 0.01 {
-            work.charge(stage.context, TEXT * pane.cols.shown.len() as usize)?;
+            work.draw(stage.context, TEXT * pane.cols.shown.len() as usize)?;
             for col in pane.cols.shown.each(&pane.cols.shown.bounds()) {
                 let edges = pane.cols.edges(&(col..col + 1));
                 let area = pane.place(edges, (0.0, 0.0));
@@ -302,7 +302,7 @@ fn draw_headings(
             }
         }
         if (pane.start() - left - w).abs() < 0.01 {
-            work.charge(stage.context, TEXT * pane.rows.shown.len() as usize)?;
+            work.draw(stage.context, TEXT * pane.rows.shown.len() as usize)?;
             for row in pane.rows.shown.each(&pane.rows.shown.bounds()) {
                 let (from, to) = pane.rows.edges(&(row..row + 1));
                 let y = pane.y(from);
@@ -552,7 +552,7 @@ fn draw_cell(
     (cell, merge): (&SheetCell, Option<&CellRange>),
     work: &mut Work,
 ) -> Result<()> {
-    work.charge(stage.context, cells::text_work(cell))?;
+    work.draw(stage.context, cells::text_work(cell))?;
     let place = if merge.is_none() && is_across(stage.scene, pane.contents.sheet, cell) {
         across(stage, pane, cell, work)?
     } else {
@@ -578,7 +578,7 @@ fn draw_overflow(
         if to <= from || merges.covers(col) {
             continue;
         }
-        work.charge(stage.context, cells::text_work(cell))?;
+        work.draw(stage.context, cells::text_work(cell))?;
         stage.tags.begin_artifact(Artifact::Layout);
         let place = place(pane, texts, cell, None);
         let result = cells::draw(stage, styles, pane, cell, &place);
