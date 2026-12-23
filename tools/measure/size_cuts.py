@@ -2,11 +2,12 @@
 """The size map of an arm64 macOS weavon program: what each byte is, and where a cut is possible.
 
     size_cuts.py PROGRAM --map MAP [--json FILE] [--since OLD.json] [--goal BYTES]
-                 [--crates N] [--symbols N] [--rows N]
+                 [--crates N] [--symbols N] [--rows N] [--root DIR]
 
 PROGRAM and MAP come from `size_ledger.py --attribute DIR`. The report is
-Markdown. The first table gives each byte of the file to one crate and one
-kind, and the sum is equal to the file size.
+Markdown. The first table has a row for each crate and a column for each kind.
+The parts that belong to no crate have rows of their own. The sum is equal to
+the file size.
 
 Kinds of code:
 - own: code that the crate defines.
@@ -25,9 +26,11 @@ Kinds of data:
 - jumps: jump tables of `match`.
 - pointers: items with addresses, for example method tables, and writable data.
 
-The lists after the first table are the possible cuts. "Ceiling" is the most
-that a cut can save, before the code that it needs. The tool also finds the
-source line of each function. --json writes the full report, and --since
+The table "Ceilings" ranks the possible cuts, and the later tables show their
+parts. A ceiling is the most that a cut can save, before the code that it needs.
+For a generic function, it is the code that a larger copy has too, in runs of
+eight instructions or more. Each item of 512 bytes or more gets its source file
+or line from the checkout in --root. --json writes the full report, and --since
 compares it with an earlier one.
 """
 
@@ -39,6 +42,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zlib
@@ -60,7 +64,7 @@ KINDS = CODE_KINDS + DATA_KINDS
 CONTENT = ("text", "rodata", "data")
 LARGE_ITEM = 512
 DENSE = 0.93
-SENTENCE = 16
+WINDOW = 8
 UNNAMED = "unattributed"
 
 DEMANGLERS = (("xcrun", "llvm-cxxfilt", "-_"), ("llvm-cxxfilt", "-_"))
@@ -89,7 +93,6 @@ def demangle(symbols: list[str]) -> list[str]:
 
 
 def without_types(name: str) -> str:
-    """Remove the type arguments. Functions with the same result are copies of one generic function."""
     name, out, depth = LTO_SUFFIX.sub("", name), [], 0
     for index, char in enumerate(name):
         if char == "<" and index:
@@ -102,8 +105,8 @@ def without_types(name: str) -> str:
 
 
 def owner(name: str) -> str:
-    """The function that a reader looks for. The standard library runs the closure that fills a
-    static table, so for its functions this is the last function of another crate in the name."""
+    """The standard library runs the closure that fills a static table. Then the owner is the last
+    function of another crate in the name."""
     first = PATH_CRATE.search(name)
     if first and first.group(1) in size_breakdown.STANDARD_CRATES:
         found = [m for m in INITIALISER.finditer(name) if m.group(1) not in size_breakdown.STANDARD_CRATES]
@@ -131,6 +134,10 @@ def is_text(item: bytes) -> bool:
     except UnicodeDecodeError:
         return False
     return all(char.isprintable() or char in "\n\t\r\x1b" for char in text)
+
+
+def is_sentence(text: bytes) -> bool:
+    return len(text) >= 16 and text.count(b" ") >= 2
 
 
 def is_format_template(item: bytes) -> bool:
@@ -211,7 +218,7 @@ def piece_reader(executable: Executable, sections: Iterable[tuple[str, int, int]
 
 
 def impl_modules(symbol: str) -> tuple[str, ...]:
-    """The modules around the `impl` block of a method. A v0 symbol has them, but no demangler shows them."""
+    """A v0 symbol has the modules around the `impl` block of a method, but no demangler shows them."""
     found = IMPL_PATH.match(symbol)
     if not found:
         return ()
@@ -226,8 +233,6 @@ def impl_modules(symbol: str) -> tuple[str, ...]:
 
 
 class Sources:
-    """Finds the line of a function in `crates/`. The module path of the function selects the file."""
-
     def __init__(self, root: Path) -> None:
         self.root = root
 
@@ -266,7 +271,6 @@ def crate_rows(items: list[Item]) -> dict[str, dict[str, int]]:
 
 
 def file_rows(executable: Executable, file_bytes: int, items: list[Item]) -> dict[str, int]:
-    """The bytes that belong to no crate. They and the crate rows are the full file."""
     categories = size_breakdown.category_bytes(executable, file_bytes)
     rows = {name: categories[name] for name in ("unwind", "linkedit", "debug", "overhead")}
     content = sum(categories[name] for name in CONTENT)
@@ -276,20 +280,44 @@ def file_rows(executable: Executable, file_bytes: int, items: list[Item]) -> dic
     return rows
 
 
-def families(items: list[Item]) -> list[dict]:
-    """Generic functions with more than one copy. One copy always stays, so the largest one is not in the ceiling."""
+def operation(word: int) -> int:
+    """An arm64 instruction without its registers and addresses. They are different in copies of the same code."""
+    if (word >> 26) & 0x1F == 0b00101:
+        return word >> 26
+    if (word >> 24) & 0x1F == 0b10000:
+        return word & 0x9F000000
+    if (word >> 24) & 0x7E in (0x34, 0x36) or word >> 24 == 0x54:
+        return word >> 24
+    return word >> 21
+
+
+def repeated_bytes(copies: list[bytes]) -> int:
+    """The code that a larger copy has too, in runs of WINDOW instructions or more. Two functions that
+    are not copies share shorter runs by chance. The body of a closure is different in each copy."""
+    seen: set[tuple[int, ...]] = set()
+    repeated = 0
+    for copy in sorted(copies, key=lambda copy: (-len(copy), copy)):
+        code = [operation(word) for (word,) in struct.iter_unpack("<I", copy[: len(copy) & ~3])]
+        runs = [tuple(code[at : at + WINDOW]) for at in range(len(code) - WINDOW + 1)]
+        known = {at + step for at, run in enumerate(runs) if run in seen for step in range(WINDOW)}
+        seen.update(runs)
+        repeated += 4 * len(known)
+    return repeated
+
+
+def families(items: list[Item], read: Callable[[Piece], bytes]) -> list[dict]:
     groups: dict[str, list[Item]] = defaultdict(list)
     for item in items:
-        if item.kind in ("own", "library", "derived") and (family := without_types(item.name)) != LTO_SUFFIX.sub("", item.name):
+        if item.kind in ("own", "library", "drop", "derived") and (family := without_types(item.name)) != LTO_SUFFIX.sub("", item.name):
             groups[family].append(item)
     rows = []
     for family, copies in groups.items():
         if len(copies) > 1:
-            total, largest = sum(i.piece.size for i in copies), max(i.piece.size for i in copies)
             crates = Counter()
             for copy in copies:
                 crates[copy.crate] += copy.piece.size
-            rows.append({"family": family, "copies": len(copies), "bytes": total, "ceiling": total - largest,
+            rows.append({"family": family, "copies": len(copies), "bytes": sum(crates.values()),
+                         "ceiling": repeated_bytes([read(copy.piece) for copy in copies]),
                          "crates": [name for name, _ in crates.most_common(3)]})
     return sorted(rows, key=lambda row: (-row["ceiling"], row["family"]))
 
@@ -306,13 +334,12 @@ def table_rows(items: list[Item], read: Callable[[Piece], bytes]) -> list[dict]:
 
 
 def text_rows(items: list[Item], read: Callable[[Piece], bytes]) -> list[dict]:
-    """The strings of less than 512 bytes. A sentence has two spaces or more. One packed block
-    can hold all sentences of a crate, but a name must stay plain, because the code compares it."""
+    """One packed block can hold all sentences of a crate. A name must stay plain, because the code compares it."""
     strings = [(item.crate, read(item.piece)) for item in items if item.kind in ("text", "format") and item.piece.size < LARGE_ITEM]
     sentences: dict[str, list[bytes]] = defaultdict(list)
     names: Counter[str] = Counter()
     for crate, text in strings:
-        if len(text) >= SENTENCE and text.count(b" ") >= 2:
+        if is_sentence(text):
             sentences[crate].append(text)
         else:
             names[crate] += len(text)
@@ -345,7 +372,6 @@ def symbol_rows(items: list[Item], sources: Sources) -> list[dict]:
 
 
 def source_rows(symbols: list[dict]) -> list[dict]:
-    """The code of each source file in functions of 512 bytes or more."""
     files: dict[str, list[int]] = defaultdict(list)
     for row in symbols:
         if row["kind"] == "own" and row["source"]:
@@ -374,7 +400,7 @@ def build_report(label: str, data: bytes, map_text: str, sources: Sources, deman
         "panic_calls": panic_calls(executable, attributed, names, data),
         "symbols": symbols,
         "sources": source_rows(symbols),
-        "families": families(items),
+        "families": families(items, read),
         "tables": table_rows(items, read),
         "texts": text_rows(items, read),
     }
@@ -395,10 +421,9 @@ def short(name: str, width: int = 110) -> str:
 
 
 def rank_cuts(report: dict) -> list[tuple[str, int, str]]:
-    """The groups of possible cuts with their ceilings, largest first."""
     cuts = [
         ("Sentences and format templates in one packed block for each crate", sum(r["ceiling"] for r in report["texts"]), "the code that unpacks a sentence"),
-        ("Generic functions with one copy left", sum(r["ceiling"] for r in report["families"]), "the dynamic calls that replace the copies"),
+        ("Repeated code in the copies of generic functions", sum(r["ceiling"] for r in report["families"]), "the dynamic calls that replace the copies"),
         ("Items of 512 bytes or more in packed form", sum(r["ceiling"] for r in report["tables"]), "the unpack step at the first use"),
         ("Unwind tables", report["rest"]["unwind"], "the frames of the Lua binding"),
     ]
@@ -461,10 +486,11 @@ def render_change(old: dict, new: dict, rows: int) -> str:
         before, after = old["crates"].get(crate, {}), new["crates"].get(crate, {})
         if change := sum(after.values()) - sum(before.values()):
             kinds = sorted(((kind, after.get(kind, 0) - before.get(kind, 0)) for kind in KINDS), key=lambda k: -abs(k[1]))
-            changes.append([f"`{crate}`", f"{change:+,}", ", ".join(f"{kind} {value:+,}" for kind, value in kinds[:3] if value)])
-    changes.sort(key=lambda row: -abs(int(row[1].replace(",", ""))))
+            changes.append((change, crate, ", ".join(f"{kind} {value:+,}" for kind, value in kinds[:3] if value)))
+    changes.sort(key=lambda row: (-abs(row[0]), row[1]))
     size = new["file_bytes"] - old["file_bytes"]
-    return "\n".join(["", f"## Change of {size:+,} bytes since `{old['program']}`", "", *table(["Crate", "Change", "Largest parts"], changes[:rows])])
+    cells = ([f"`{crate}`", f"{change:+,}", parts] for change, crate, parts in changes[:rows])
+    return "\n".join(["", f"## Change of {size:+,} bytes since `{old['program']}`", "", *table(["Crate", "Change", "Largest parts"], cells)])
 
 
 def load_report(path: Path) -> dict:

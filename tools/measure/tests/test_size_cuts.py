@@ -116,9 +116,11 @@ class ReportTest(unittest.TestCase):
             "core": {"own": 8},
         })
 
-    def test_the_largest_copy_of_a_generic_function_is_not_in_the_ceiling(self):
+    def test_the_ceiling_of_a_generic_function_is_the_code_that_a_larger_copy_has_too(self):
+        first_instruction_of_the_small_copy = 4
         self.assertEqual(report()["families"], [{
-            "family": "<alloc::vec::Vec>::push", "copies": 2, "bytes": 320, "ceiling": 120, "crates": ["weavon_docx", "weavon_cos"],
+            "family": "<alloc::vec::Vec>::push", "copies": 2, "bytes": 320, "ceiling": 120 - first_instruction_of_the_small_copy,
+            "crates": ["weavon_docx", "weavon_cos"],
         }])
 
     def test_a_table_that_is_packed_already_has_no_ceiling(self):
@@ -139,6 +141,31 @@ class ReportTest(unittest.TestCase):
     def test_a_map_of_a_different_build_is_an_error(self):
         with self.assertRaisesRegex(BreakdownError, "The map is of a different build"):
             size_cuts.build_report("weavon", program(), linker_map(code=900), size_cuts.Sources(Path("/absent")), demangle)
+
+
+class RepeatedCodeTest(unittest.TestCase):
+    ADD, LOAD, STORE, COMPARE, CALL = 0x91000000, 0xF9400000, 0xF9000000, 0xF100001F, 0x94000000
+
+    @classmethod
+    def code(cls, *operations: int, register: int = 0, immediate: int = 0) -> bytes:
+        words = (op | immediate if op == cls.CALL else op | immediate << 10 | register << 5 for op in operations)
+        return b"".join(struct.pack("<I", word) for word in words)
+
+    def test_a_copy_with_other_registers_offsets_and_call_targets_is_repeated_code(self):
+        body = (self.LOAD, self.ADD, self.CALL, self.STORE) * 3
+        copies = [self.code(*body, register=1, immediate=8), self.code(*body, register=2, immediate=64)]
+        self.assertEqual(size_cuts.repeated_bytes(copies), 48)
+
+    def test_only_the_common_part_of_a_copy_counts_in_each_order(self):
+        common = (self.LOAD, self.ADD, self.STORE, self.COMPARE) * 2
+        copies = [self.code(*common, *(self.ADD,) * 12), self.code(*(self.STORE,) * 10, *common)]
+        self.assertEqual(size_cuts.repeated_bytes(copies), 32)
+        self.assertEqual(size_cuts.repeated_bytes(copies[::-1]), 32)
+
+    def test_a_short_common_run_is_chance_and_does_not_count(self):
+        common = (self.LOAD, self.ADD, self.STORE, self.COMPARE)
+        copies = [self.code(*common, *(self.ADD,) * 9), self.code(*common, *(self.STORE,) * 9)]
+        self.assertEqual(size_cuts.repeated_bytes(copies), 0)
 
 
 class NamesTest(unittest.TestCase):

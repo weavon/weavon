@@ -654,7 +654,6 @@ class AttributedMap(NamedTuple):
 
 
 def attribute_map(executable: Executable, data: bytes, map_text: str) -> AttributedMap:
-    """The pieces of the map with the crate of each one, for a map that fits the executable."""
     linker_map = parse_map(map_text)
     name = CODE_SECTION[executable.format]
     code = sum(s.size for s in executable.sections if s.name == name)
