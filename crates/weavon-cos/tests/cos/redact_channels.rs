@@ -9,11 +9,11 @@ use weavon_cos::{
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::redact::{redacted, report, text_target};
 
-pub const TERM: &str = "PAT_SECRET_101";
+pub(crate) const TERM: &str = "PAT_SECRET_101";
 const PAGE_TREE: &str = "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>";
 
 /// The last object that this function writes is 5.
-pub fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
+pub(crate) fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
     let mut pdf = Pdf::new();
     pdf.object(1, &format!("<</Type /Catalog /Pages 2 0 R {catalog}>>"))
         .object(2, PAGE_TREE)
@@ -32,7 +32,7 @@ pub fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
     pdf
 }
 
-pub fn finish(mut pdf: Pdf) -> Vec<u8> {
+pub(crate) fn finish(mut pdf: Pdf) -> Vec<u8> {
     pdf.xref_table("/Root 1 0 R");
     pdf.bytes
 }
@@ -43,14 +43,14 @@ fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     finish(pdf)
 }
 
-pub fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
+pub(crate) fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let targets: Vec<_> = terms.iter().map(|term| text_target(term)).collect();
     remaining_text(&doc, &targets).unwrap()
 }
 
-pub fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
     let mut data = b"\xFF\xD8\xFF\xE0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xFF".to_vec();
     data.push(marker);
     data.extend((body.len() as u16 + 2).to_be_bytes());
@@ -60,10 +60,10 @@ pub fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
     data
 }
 
-pub const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
+pub(crate) const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
     /ColorSpace /DeviceGray /BitsPerComponent 8";
 
-pub fn with_image(data: &[u8]) -> Vec<u8> {
+pub(crate) fn with_image(data: &[u8]) -> Vec<u8> {
     let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
     pdf.stream(9, &format!("{IMAGE} /Filter /DCTDecode"), data);
     finish(pdf)
@@ -254,14 +254,14 @@ fn a_redaction_leaves_no_term_in_a_hidden_place() {
     }
 }
 
-pub fn without_image_metadata(bytes: &[u8]) -> (Vec<u8>, u64) {
+pub(crate) fn without_image_metadata(bytes: &[u8]) -> (Vec<u8>, u64) {
     let mut options = RedactOptions::default();
     options.image_metadata = true;
     let (out, stats) = redacted(bytes, &[], &options);
     (out, stats.unchecked)
 }
 
-pub fn jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let found = audit_text(&doc).unwrap().jpegs;
@@ -319,11 +319,11 @@ fn an_image_loses_its_metadata_and_keeps_its_scan() {
     assert_eq!(unchecked, 1);
 }
 
-pub fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+pub(crate) fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
 }
 
-pub fn with_jpeg_2000(data: &[u8]) -> Vec<u8> {
+pub(crate) fn with_jpeg_2000(data: &[u8]) -> Vec<u8> {
     let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
     pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), data);
     finish(pdf)
@@ -376,7 +376,7 @@ fn a_jpeg_2000_image_hides_no_term() {
     }
 }
 
-pub fn codestream(tile_len: u32) -> Vec<u8> {
+pub(crate) fn codestream(tile_len: u32) -> Vec<u8> {
     let head = b"\xFF\x4F\xFF\x51\x00\x04ab\xFF\x90\x00\x0A\0\0";
     let data = b"\0\x01\xFF\x93\xFF\x91\x00\x04\xFF\xD9\xFF\x92data";
     [&head[..], &tile_len.to_be_bytes(), data].concat()

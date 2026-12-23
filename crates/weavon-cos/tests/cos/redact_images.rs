@@ -1,5 +1,3 @@
-//! The tests of the malformed parts of an image that can hide a text.
-
 use weavon_cos::RedactOptions;
 
 use crate::common::{contains, zlib};
@@ -15,8 +13,7 @@ fn padded(head: &[u8], text: &[u8], len: usize) -> Vec<u8> {
     body
 }
 
-/// Each segment has the length that its tables or its components need.
-fn wrong_segments() -> Vec<(&'static str, &'static str, Vec<u8>)> {
+fn segments_with_wrong_values() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     let text = TERM.as_bytes();
     let counts = |table: u8| [&[table][..], &[0; 15], &[20]].concat();
     let mut density = jpeg(0xDD, b"\0\0");
@@ -67,7 +64,7 @@ fn wrong_segments() -> Vec<(&'static str, &'static str, Vec<u8>)> {
 
 #[test]
 fn a_segment_of_a_jpeg_image_with_a_wrong_table_hides_no_term() {
-    for (place, term, data) in wrong_segments() {
+    for (place, term, data) in segments_with_wrong_values() {
         let samples = b"\xFF\xDA\x00\x08\x01\x01\0\0\x3F\0\x12\xFF\x00\x34\xFF\xD0\x56\xFF\xD9";
         let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
         let filters = format!("{IMAGE} /Filter [/FlateDecode /DCTDecode]");
@@ -94,7 +91,7 @@ fn a_segment_of_a_jpeg_image_with_a_wrong_table_hides_no_term() {
 #[test]
 fn an_inline_jpeg_image_with_a_wrong_table_or_no_scan_hides_no_term() {
     let no_scan = [b"\xFF\xD8", TERM.as_bytes()].concat();
-    let mut images = wrong_segments();
+    let mut images = segments_with_wrong_values();
     images.push(("no scan", TERM, no_scan));
     for (place, term, data) in images {
         let encoded: String = zlib(&data)

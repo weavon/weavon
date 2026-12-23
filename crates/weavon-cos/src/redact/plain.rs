@@ -6,6 +6,10 @@ use crate::text;
 
 /// A shorter run of characters in binary data is usually no text.
 const MIN_RUN: usize = 6;
+const NO_TEXT: char = '\0';
+/// Random units are often ideographs, so a run has only the Latin, Greek and
+/// Cyrillic scripts.
+const AFTER_CYRILLIC: char = '\u{530}';
 
 pub(super) struct Plain {
     pub(super) texts: Vec<String>,
@@ -58,30 +62,30 @@ fn is_control(c: char) -> bool {
 
 fn runs(data: &[u8]) -> Vec<String> {
     let mut found = Vec::new();
+    let mut add = |view: &str| {
+        for text in with_markup(view) {
+            let runs = text.split(is_control);
+            let runs = runs.filter(|run| run.chars().nth(MIN_RUN - 1).is_some());
+            found.extend(runs.map(str::to_owned));
+        }
+    };
+    let mut view = String::with_capacity(data.len());
     for chunk in data.utf8_chunks() {
-        for run in chunk.valid().split(is_control) {
-            if run.chars().nth(MIN_RUN - 1).is_some() {
-                found.push(run.to_owned());
-            }
+        view.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() {
+            view.push(NO_TEXT);
         }
     }
+    add(&view);
     let units: [fn([u8; 2]) -> u16; 2] = [u16::from_be_bytes, u16::from_le_bytes];
     for start in 0..2 {
         let pairs = data.get(start..).unwrap_or_default().as_chunks().0;
         for unit in units {
-            let mut run = String::new();
-            // The last unit ends the last run.
-            for unit in pairs.iter().map(|&pair| unit(pair)).chain([0]) {
-                // Random units are often ideographs, so a run has only the Latin,
-                // Greek and Cyrillic scripts.
-                match char::from_u32(unit.into()).filter(|&c| c < '\u{530}' && !is_control(c)) {
-                    Some(c) => run.push(c),
-                    None if run.chars().nth(MIN_RUN - 1).is_some() => {
-                        found.push(std::mem::take(&mut run));
-                    }
-                    None => run.clear(),
-                }
-            }
+            view.clear();
+            let character =
+                |&pair| char::from_u32(unit(pair).into()).filter(|&c| c < AFTER_CYRILLIC);
+            view.extend(pairs.iter().map(|pair| character(pair).unwrap_or(NO_TEXT)));
+            add(&view);
         }
     }
     found

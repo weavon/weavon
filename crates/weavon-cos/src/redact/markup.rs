@@ -73,19 +73,20 @@ fn subset_len(body: &str) -> Option<usize> {
     }
 }
 
-/// The elements of a rich text that divide no words (ISO 32000-1, 12.7.3.4, the
-/// rich text of XFA, and the text-level elements of HTML).
-const STYLES: &str = "a abbr acronym b bdi bdo big cite code del dfn em font i ins kbd mark nobr \
-    q s samp small span strike strong sub sup tt u var wbr";
+/// The elements in a line of text: the rich text of a PDF (ISO 32000-1, 12.7.3.4), the
+/// rich text of XFA, and HTML.
+const INLINE_ELEMENTS: &str = "a abbr acronym b bdi bdo big br cite code data del dfn em embed font i img \
+    input ins kbd mark nobr q rb rp rt rtc ruby s samp small span strike strong sub sup time tt u \
+    var wbr";
 
-fn style_len(text: &str) -> Option<usize> {
+fn inline_tag_len(text: &str) -> Option<usize> {
     let tag = text.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     let end = name.find(|c: char| matches!(c, '/' | '<' | '>') || c.is_whitespace())?;
     let name = cut(name, end).0;
     let local = name.split_once(':').map_or(name, |(_, local)| local);
-    let mut styles = STYLES.split_ascii_whitespace();
-    if !styles.any(|style| style.eq_ignore_ascii_case(local)) {
+    let mut names = INLINE_ELEMENTS.split_ascii_whitespace();
+    if !names.any(|known| known.eq_ignore_ascii_case(local)) {
         return None;
     }
     let mut quote = None;
@@ -105,11 +106,11 @@ fn style_len(text: &str) -> Option<usize> {
     end_after_quotes.or_else(|| closes(first_end()?))
 }
 
-/// Cuts the first tag of [`STYLES`] from `text`. The result has the text before the
+/// Cuts the first tag of [`INLINE_ELEMENTS`] from `text`. The result has the text before the
 /// tag, the tag and the text after the tag.
-fn cut_style(text: &str) -> Option<(&str, &str, &str)> {
+fn cut_inline_tag(text: &str) -> Option<(&str, &str, &str)> {
     let mut starts = text.match_indices('<').map(|(at, _)| at);
-    let (at, len) = starts.find_map(|at| Some((at, style_len(cut(text, at).1)?)))?;
+    let (at, len) = starts.find_map(|at| Some((at, inline_tag_len(cut(text, at).1)?)))?;
     let (before, rest) = cut(text, at);
     let (tag, after) = cut(rest, len);
     Some((before, tag, after))
@@ -145,7 +146,7 @@ pub(super) fn shown(text: &str) -> Shown<'_> {
     for piece in pieces(text) {
         match piece {
             Piece::Text(mut text) => {
-                while let Some((before, tag, after)) = cut_style(text) {
+                while let Some((before, tag, after)) = cut_inline_tag(text) {
                     add(&mut xml_units(before).map(|(c, _)| c));
                     markup.push(tag);
                     text = after;
