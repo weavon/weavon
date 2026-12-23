@@ -269,6 +269,18 @@ fn selftest_finds_each_deferred_function_unless_the_word_is_a_file() {
             result.stdout
         );
     }
+    let result = run(&work, &["--json", "selftest"], |_| {});
+    let report: serde_json::Value =
+        serde_json::from_str(&result.stdout).expect("the report is JSON");
+    assert!(report["deferred_functions"].is_u64(), "{report}");
+    assert_eq!(report["missing"], serde_json::json!([]));
+    let help = run(&work, &["help", "selftest"], |_| {});
+    assert_eq!(help.code, 0, "{}", help.stderr);
+    assert!(
+        help.stdout.starts_with("Usage: weavon selftest\n"),
+        "{}",
+        help.stdout
+    );
     std::fs::write(work.path("selftest"), "# Title").expect("the file is written");
     let result = run(&work, &["selftest", "-t", "plain"], |_| {});
     assert_eq!((result.code, result.stdout.trim()), (0, "Title"));

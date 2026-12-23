@@ -710,7 +710,7 @@ fn run_checked(
                     return Ok(0);
                 }
                 "licenses" | "licences" if is_word() => return licenses::run(arguments),
-                _ if selftest::requested(rest) => return selftest::run(),
+                _ if selftest::requested(rest) => return selftest::run(json),
                 _ => {}
             }
             if name == "convert" {

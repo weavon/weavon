@@ -1,6 +1,6 @@
 ### Added
 
-- `weavon selftest` checks that macOS has each system function that the program for Apple silicon finds at its first call.
+- `weavon selftest` checks that macOS has each system function that the program for Apple silicon finds at its first call. `weavon --json selftest` prints the result as JSON, and `weavon help selftest` describes the command.
 
 ### Changed
 
