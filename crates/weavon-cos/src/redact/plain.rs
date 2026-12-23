@@ -1,5 +1,7 @@
 //! The text of data that has no format of its own in PDF.
 
+use std::borrow::Cow;
+
 use super::markup::shown;
 use super::pattern::Encoding;
 use crate::text;
@@ -17,15 +19,15 @@ pub(super) struct Plain {
 }
 
 pub(super) fn read(data: &[u8]) -> Plain {
-    match whole(data) {
-        Some(text) => Plain {
-            texts: with_markup(&text),
-            is_whole: true,
-        },
-        None => Plain {
-            texts: runs(data),
-            is_whole: false,
-        },
+    let whole = whole(data);
+    let mut texts = whole.as_deref().map(with_markup).unwrap_or_default();
+    let is_utf8 = matches!(whole, Some(Cow::Borrowed(_)));
+    if !is_utf8 {
+        texts.extend(runs(data));
+    }
+    Plain {
+        texts,
+        is_whole: whole.is_some(),
     }
 }
 
@@ -37,10 +39,10 @@ pub(super) fn with_markup(text: &str) -> Vec<String> {
     texts
 }
 
-fn whole(data: &[u8]) -> Option<String> {
+fn whole(data: &[u8]) -> Option<Cow<'_, str>> {
     let text = match Encoding::of_xml(data) {
         Encoding::Utf8 => match std::str::from_utf8(data) {
-            Ok(text) => text.to_owned(),
+            Ok(text) => Cow::Borrowed(text),
             Err(_)
                 if data
                     .iter()
@@ -48,9 +50,9 @@ fn whole(data: &[u8]) -> Option<String> {
             {
                 return None;
             }
-            Err(_) => text::decode(data),
+            Err(_) => Cow::Owned(text::decode(data)),
         },
-        wide => wide.decode(data),
+        wide => Cow::Owned(wide.decode(data)),
     };
     let is_text = |c: char| !is_control(c) && c != char::REPLACEMENT_CHARACTER;
     text.chars().all(is_text).then_some(text)
