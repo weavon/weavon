@@ -6,6 +6,10 @@ use super::accessibility::{Finding, Rule, check};
 use super::native_tests::{heading, para, titled, write_with};
 
 #[cfg(test)]
+mod contrast;
+#[cfg(test)]
+mod controls;
+#[cfg(test)]
 mod entities;
 
 #[derive(Clone)]
