@@ -1,7 +1,7 @@
 //! The deadline, the cancel token and the output limit of a conversion.
 
-use std::time::Instant;
-use weavon_ast::{Attr, Block, Caption, Inline, Pandoc};
+use std::time::{Duration, Instant};
+use weavon_ast::{Attr, Block, Caption, Format, Inline, Pandoc};
 use weavon_core::{
     CancelToken, CompatMode, Context, Error, Reader, ReaderOptions, Sources, Writer, WriterOptions,
     default_extensions,
@@ -102,17 +102,19 @@ fn a_writer_keeps_the_output_limit() {
     }
 }
 
-fn figure(blocks: usize) -> Pandoc {
-    let paragraph = Block::Para(vec![Inline::Str("paragraph".into())]);
-    let caption = Caption::default();
+fn paragraph(text: &str) -> Block {
+    Block::Para(vec![Inline::Str(text.into())])
+}
+
+fn figure_of(blocks: Vec<Block>) -> Pandoc {
     Pandoc {
-        blocks: vec![Block::figure(
-            Attr::default(),
-            caption,
-            vec![paragraph; blocks],
-        )],
+        blocks: vec![Block::figure(Attr::default(), Caption::default(), blocks)],
         ..Pandoc::default()
     }
+}
+
+fn figure(blocks: usize) -> Pandoc {
+    figure_of(vec![paragraph("paragraph"); blocks])
 }
 
 #[test]
@@ -136,4 +138,41 @@ fn a_docbook_figure_keeps_the_output_limit() {
     };
     assert_eq!(size(1_000, &mut native), 1_000);
     assert_eq!(size(3, &mut Context::pure()), 9);
+}
+
+#[test]
+fn a_docbook_figure_with_blocks_that_give_no_text_ends_before_the_deadline() {
+    let Some(Writer::Text(writer)) = weavon_xmlformats::writer("docbook5") else {
+        unreachable!("no DocBook 5 writer");
+    };
+    let options = WriterOptions::default();
+    let raw = Block::raw_block(Format("html".into()), "<b>".into());
+    for silent in [Block::HorizontalRule, raw] {
+        let write = |blocks: Vec<Block>, limit| {
+            let mut context = Context::pure();
+            context.limits.max_output_size = limit;
+            context.set_deadline(Some(Instant::now() + Duration::from_secs(10)));
+            writer.write(&figure_of(blocks), &options, &mut context)
+        };
+        let mut blocks = vec![silent; 40_000];
+        assert_eq!(write(blocks.clone(), 1), Ok("".into()));
+        blocks.push(paragraph("x"));
+        let text = write(blocks, 4 << 20).map(|text| text.matches("<para>").count());
+        assert_eq!(text, Ok(40_001));
+    }
+}
+
+#[test]
+fn a_docbook_figure_does_not_copy_hidden_parts_past_the_output_limit() {
+    let Some(Writer::Text(writer)) = weavon_xmlformats::writer("docbook5") else {
+        unreachable!("no DocBook 5 writer");
+    };
+    let mut context = Context::pure();
+    context.limits.max_output_size = 65_536;
+    let mut spaces = vec![Inline::Space; 20_000];
+    spaces.push(Inline::Str("x".into()));
+    let mut blocks = vec![Block::Para(spaces)];
+    blocks.extend(vec![Block::HorizontalRule; 100]);
+    let result = writer.write(&figure_of(blocks), &WriterOptions::default(), &mut context);
+    assert!(result.is_err());
 }

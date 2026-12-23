@@ -1,7 +1,7 @@
 //! The deadline, the cancel token and the output limit of a conversion.
 
 use std::time::Instant;
-use weavon_ast::Pandoc;
+use weavon_ast::{MetaValue, Pandoc};
 use weavon_core::{
     CancelToken, Context, Error, Reader, ReaderOptions, Sources, Writer, WriterOptions,
     default_extensions,
@@ -63,9 +63,19 @@ fn a_writer_stops_at_the_deadline_and_at_the_cancel_token() {
         let Some(Writer::Text(writer)) = weavon_bibtex::writer(format) else {
             unreachable!("no text writer for {format}");
         };
-        for (mut context, error) in stopped() {
-            let result = writer.write(&references(), &WriterOptions::default(), &mut context);
-            assert_eq!(result.map(|_| ()), Err(error), "{format}");
+        let mut skipped = Pandoc::default();
+        let entries = vec![
+            MetaValue::MetaMap(Default::default()),
+            MetaValue::MetaBool(true),
+        ];
+        skipped
+            .meta
+            .insert("references", MetaValue::MetaList(entries));
+        for document in [references(), Pandoc::default(), skipped] {
+            for (mut context, error) in stopped() {
+                let result = writer.write(&document, &WriterOptions::default(), &mut context);
+                assert_eq!(result.map(|_| ()), Err(error), "{format}");
+            }
         }
     }
 }

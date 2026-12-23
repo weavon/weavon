@@ -1,7 +1,7 @@
 //! The deadline, the cancel token and the output limit of a conversion.
 
 use std::time::Instant;
-use weavon_ast::{Attr, Block, Inline, Pandoc};
+use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::{
     CancelToken, Context, Error, Reader, ReaderOptions, Sources, Writer, WriterOptions,
     default_extensions,
@@ -15,6 +15,10 @@ const READERS: &[(&str, &str)] = &[
     (
         "ipynb",
         r#"{"cells":[{"cell_type":"code","metadata":{},"execution_count":null,"outputs":[],"source":["a"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
+    ),
+    (
+        "ipynb",
+        r#"{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
     ),
 ];
 const WRITERS: &[&str] = &["ipynb"];
@@ -64,6 +68,13 @@ fn code_cell() -> Pandoc {
     }
 }
 
+fn metadata() -> Pandoc {
+    let mut document = Pandoc::default();
+    let fields = [("key".into(), MetaValue::MetaString("value".into()))].into();
+    document.meta.insert("jupyter", MetaValue::MetaMap(fields));
+    document
+}
+
 #[test]
 fn a_writer_stops_at_the_deadline_and_at_the_cancel_token() {
     for format in WRITERS {
@@ -71,7 +82,7 @@ fn a_writer_stops_at_the_deadline_and_at_the_cancel_token() {
             unreachable!("no text writer for {format}");
         };
         for (mut context, error) in stopped() {
-            for document in [document(), code_cell()] {
+            for document in [document(), code_cell(), Pandoc::default(), metadata()] {
                 let result = writer.write(&document, &WriterOptions::default(), &mut context);
                 assert_eq!(result.map(|_| ()), Err(error.clone()), "{format}");
             }
