@@ -6,6 +6,7 @@
 )]
 
 pub(crate) mod archive;
+pub(crate) mod compressed;
 pub(crate) mod credential;
 pub(crate) mod damage;
 pub(crate) mod der;

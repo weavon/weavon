@@ -4,6 +4,7 @@ use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
+use super::compressed;
 use super::credential::{change_box, range, sized, superbox};
 use super::der::certificate;
 use super::names::UTF8_NAME;
@@ -33,6 +34,7 @@ pub(crate) fn cases() -> Vec<Case> {
         text_cases(),
         bag_cases(),
         long_bag_cases(),
+        compressed::cases(),
         credential_cases(),
         long_credential_cases(),
     ]
@@ -129,17 +131,6 @@ fn long_bag_cases() -> Vec<Case> {
         files.extend((0..count).map(|at| (format!("bag/data/{at}/"), Vec::new())));
         zip(&borrowed(&files))
     };
-    let empty_blocks = |block: EmptyBlock, count: usize| {
-        let header = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
-        [&header[..], &block.repeat(count), &[0; 8]].concat()
-    };
-    let with_comment = |len: usize| {
-        const HAS_COMMENT: u8 = 1 << 4;
-        let mut header = vec![0x1F, 0x8B, 8, HAS_COMMENT, 0, 0, 0, 0, 0, 0xFF];
-        header.resize(header.len() + len, b'a');
-        header.push(0);
-        [&header[..], &EmptyBlock::Stored.repeat(0), &[0; 8]].concat()
-    };
     let mixed_payload = {
         let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
         let mut bytes: Vec<u8> = (0..95_000).map(|_| numbers.below(256) as u8).collect();
@@ -204,26 +195,6 @@ fn long_bag_cases() -> Vec<Case> {
         (
             "a compressed archive with a long file of zero bytes",
             gzip(&bag_tar(&[zeros(3 << 20)])),
-            LIMIT,
-        ),
-        (
-            "a compressed archive with stored blocks with no data",
-            empty_blocks(EmptyBlock::Stored, 100_000),
-            LIMIT,
-        ),
-        (
-            "a compressed archive with dynamic blocks with no data",
-            empty_blocks(EmptyBlock::Dynamic, 500),
-            LIMIT,
-        ),
-        (
-            "a compressed archive with a comment that is too long",
-            with_comment(3_900_000),
-            LIMIT,
-        ),
-        (
-            "a compressed archive with a long comment in each part",
-            with_comment(38_000).repeat(100),
             LIMIT,
         ),
         (
