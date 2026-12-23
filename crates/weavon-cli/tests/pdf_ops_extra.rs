@@ -958,6 +958,37 @@ fn verify_redaction_reports_only_the_requested_checks() {
 }
 
 #[test]
+fn verify_redaction_names_what_a_check_of_terms_cannot_see() {
+    let work = Work::new("verify-limits");
+    work.write("text.pdf", &clipped_pdf());
+    let content = b"q 9 0 0 9 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID a EI Q";
+    let image = build(&[
+        (1, "<</Type /Catalog /Pages 2 0 R>>", None),
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>", None),
+        (
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R>>",
+            None,
+        ),
+        (4, "", Some(&content[..])),
+    ]);
+    work.write("image.pdf", &image);
+    let warnings = |file: &str, targets: &[&str]| {
+        let args = [&["pdf", "verify-redaction", file][..], targets].concat();
+        let output = work.run(&args);
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        (stderr.contains("width"), stderr.contains("image"))
+    };
+    assert_eq!(warnings("text.pdf", &["--term", "Absent"]), (true, false));
+    assert_eq!(warnings("image.pdf", &["--term", "Absent"]), (false, true));
+    assert_eq!(
+        warnings("text.pdf", &["--rect", "1:0,0,50,50"]),
+        (false, false)
+    );
+}
+
+#[test]
 fn verify_redaction_finds_a_clipped_or_overlapping_glyph_in_a_rect() {
     let work = Work::new("area");
     let input = clipped_pdf();

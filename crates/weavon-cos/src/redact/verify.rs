@@ -52,6 +52,12 @@ pub struct RedactionReport {
     /// draws it, because the check cannot find its fonts. The catalog of an
     /// earlier revision is here when its page tree does not parse.
     pub unchecked: Vec<ObjRef>,
+    /// `true` when a page shows text. The space of a removed text can keep
+    /// its width, and the check does not look for such a space.
+    pub shows_text: bool,
+    /// `true` when a page draws an image. The check does not read the text
+    /// that the pixels of an image show.
+    pub draws_images: bool,
 }
 
 /// One place that holds a target of the list.
@@ -206,6 +212,8 @@ pub fn verify_redaction(
         clean: leaks.is_empty() && unchecked.is_empty(),
         leaks,
         unchecked,
+        shows_text: check.shows_text,
+        draws_images: check.draws_images,
     })
 }
 
@@ -258,6 +266,8 @@ struct Check<'p> {
     walked: BTreeSet<u64>,
     work: FormWork,
     forms: HashMap<ObjRef, Option<Form>>,
+    shows_text: bool,
+    draws_images: bool,
 }
 
 type Form = (Rc<[u8]>, Option<Dict>);
@@ -652,6 +662,8 @@ impl Check<'_> {
         self.operands(&items, &unused, data, owners);
         self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
+        self.shows_text |= !found.glyphs.is_empty();
+        self.draws_images |= (found.marks.values()).any(|mark| matches!(mark, Mark::Image(_)));
         if !stack.is_empty() {
             overlay
                 .limits()

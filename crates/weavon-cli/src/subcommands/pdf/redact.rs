@@ -12,6 +12,7 @@ use weavon_cos::{
 use super::edit::{failed, limits};
 use super::flags::{Flags, usage};
 use super::{MAX_BYTES, claims};
+use crate::subcommands::document::note;
 use crate::subcommands::publish::read;
 
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
@@ -153,9 +154,10 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     };
     let targets = targets(&flags)?;
     let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
-    let report = findings(&source, &targets)
+    let report = verify_redaction(&source, &targets, limits(false))
         .map_err(|e| failed(format_args!("cannot check {file} because {e}")))?;
-    if let Some(lines) = report {
+    if !report.clean {
+        let lines = lines_by_number(&report, &targets);
         let text = weavon::ast::join_text!("The file did not pass the redaction check.\n", lines);
         return Err(Error::App(text.into()));
     }
@@ -166,6 +168,14 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
         crate::write_stdout(
             b"The specified terms were not found in file bytes, object strings, decoded streams or page text.\n",
         )?;
+        if report.shows_text {
+            note(
+                "Warning: The space of a removed text can keep its width. The width can show which text it was.",
+            );
+        }
+        if report.draws_images {
+            note("Warning: The check does not read text in the pixels of an image.");
+        }
     }
     if targets
         .iter()
@@ -183,10 +193,7 @@ pub(super) fn findings(
     targets: &[RedactTarget],
 ) -> std::result::Result<Option<String>, CosError> {
     let report = verify_redaction(source, targets, limits(false))?;
-    if report.clean && report.unchecked.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(lines_by_number(&report, targets)))
+    Ok((!report.clean).then(|| lines_by_number(&report, targets)))
 }
 
 fn object_name(r: &ObjRef) -> String {

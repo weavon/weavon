@@ -14,3 +14,4 @@
 - `weavon redact` and `weavon pdf redact` read each part of a JPEG and of a JPEG 2000 image, also in an inline image. They write no file when a match remains in a JPEG 2000 image.
 - `weavon redact --scrub-metadata` also empties the metadata of each page, form, image and font of a PDF, and `--verify` reads them.
 - `weavon redact` and `weavon pdf redact` find a term that a comment or an inline element of HTML divides in rich text, metadata and binary data.
+- `weavon pdf verify-redaction` tells you that the space of a removed text can keep its width, and that the check does not read text in the pixels of an image.
