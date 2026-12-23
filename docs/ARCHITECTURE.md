@@ -451,13 +451,16 @@ These limits do not need a deadline. A used budget gives
 
 ## Python and Node bindings
 
-`bindings/python` loads `libweavon_c` with `ctypes`. `bindings/node` loads
-the WASM module. Each package also has an optional native addon that links
-the `weavon` crate. The PyO3 extension of `bindings/python/native` is
-`weavon._native`, and the Node-API addon of `bindings/node/native` is
-`weavon.node`. A package uses its addon when the addon is present, and
-otherwise uses `ctypes` or WASM. No package starts a subprocess. Each package gives the
-operations of the C ABI, a typed Pandoc AST, and a bottom-up `walk` for
+The WebAssembly module, the Node-API addon and the PyO3 extension run one
+request engine, `weavon_wasm::api`. A host gives a `Session` with its
+callbacks and its limits to `api::run`. The request is JSON, and each
+document goes next to it as bytes.
+
+The addon of `bindings/node/native` is `weavon.node`. Without the addon,
+the package loads the WASM module. The extension of `bindings/python/native`
+is `weavon._native`. Without the extension, the package loads `libweavon_c`
+with `ctypes`, which has fewer options and no callbacks. No package starts a
+subprocess. Each package gives a typed Pandoc AST, and a bottom-up `walk` for
 filters in the host language. Both packages map the C ABI status codes 5
 and 6 to their own errors. Python raises `WeavonCancelledError` and
 `WeavonTimeoutError`, and Node.js gives `ResultCode.CANCELLED` and

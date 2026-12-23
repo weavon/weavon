@@ -144,7 +144,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -204,7 +204,18 @@ jobs:
           cp third_party/licences/*.txt bindings/python/weavon/third_party/licences/
       - name: Build the platform wheel
         shell: bash
+        env:
+          # The wheel fails when the native extension does not build.
+          WEAVON_PYTHON_NATIVE: "1"
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
+          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=12.0
+          elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
           python - <<'PY'
           from pathlib import Path
 
@@ -238,7 +249,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     container: ${{ matrix.container }}
     strategy:
       fail-fast: false
@@ -290,6 +301,10 @@ jobs:
           cp third_party/licences/*.txt bindings/python/weavon/third_party/licences/
       - name: Build the manylinux_2_28 wheel
         shell: bash
+        env:
+          # The wheel fails when the native extension does not build.
+          WEAVON_PYTHON_NATIVE: "1"
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -413,7 +428,7 @@ jobs:
       - name: Build the WebAssembly module
         run: |
           export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
-          cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features pdf
+          cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features all-formats
           cp target/wasm32-unknown-unknown/dist/weavon_wasm.wasm bindings/node/
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/node/
           mkdir -p bindings/node/third_party/licences

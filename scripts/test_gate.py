@@ -2502,6 +2502,30 @@ class PackagePlantedFaultTests(GateTestCase):
                     archive.writestr(name, "x")
             self.assertIn("third_party/licences/lua.txt", self.assertFails(gate.check_python_wheel(ctx)))
 
+    @planted_fault("python-wheel")
+    def test_planted_fault_extension_that_is_missing_or_needs_another_library(self) -> None:
+        import zipfile
+
+        def ldd(argv: list[str], *_args, **_options) -> tuple[int, str]:
+            return 0, "libz.so.1 => /lib64/libz.so.1\n" if argv[1].endswith("_native.so") else "libc.so.6 => /lib64/libc.so.6\n"
+
+        glibc = subprocess.CompletedProcess(["ldd"], 0, stdout="ldd (GNU libc) 2.28\n", stderr="")
+        with tempfile.TemporaryDirectory(prefix="weavon-wheel-") as tmp, \
+                mock.patch.object(gate.subprocess, "run", return_value=glibc), \
+                mock.patch.object(gate, "run_cmd", side_effect=ldd):
+            root = Path(tmp)
+            self._seed(root)
+            ctx = gate.GateContext(root=root, profile="publish-wheel", target="x86_64-unknown-linux-gnu")
+            wheel = root / "dist/weavon-cp39-abi3-manylinux_2_28_x86_64.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                for name in ("weavon/libweavon_c.so", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md",
+                             "third_party/licences/lua.txt", "weavon/third_party/licences/lua.txt"):
+                    archive.writestr(name, "x")
+            self.assertIn("missing weavon/_native.so", self.assertFails(gate.check_python_wheel(ctx)))
+            with zipfile.ZipFile(wheel, "a") as archive:
+                archive.writestr("weavon/_native.so", "x")
+            self.assertIn("_native.so: libz.so.1", self.assertFails(gate.check_python_wheel(ctx)))
+
     @planted_fault("python-sdist")
     def test_planted_fault_upload_set_with_a_lost_wheel(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-sdist-") as tmp:

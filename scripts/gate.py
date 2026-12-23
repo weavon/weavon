@@ -2180,6 +2180,7 @@ def _missing_members(names: list[str], required: list[str]) -> list[str]:
 
 PYTHON_SMOKE = (
     "import weavon; from weavon import compat; assert weavon.__version__ == weavon.version(); "
+    "assert weavon.backend() == 'native', weavon.backend(); "
     "html = weavon.convert('**hello**', 'html', 'markdown'); "
     "assert html.strip() == '<p><strong>hello</strong></p>', repr(html); "
     "full = compat.convert_text('# Hi', 'html', extra_args=['--standalone']); "
@@ -2213,6 +2214,8 @@ def check_python_wheel(ctx: GateContext) -> Result:
     required = [f"weavon/{lib_name}", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"]
     for name in licences:
         required += [f"third_party/licences/{name}", f"weavon/third_party/licences/{name}"]
+    extension = "weavon/_native.pyd" if "windows" in target else "weavon/_native.so"
+    required.append(extension)
     if missing := _missing_members(names, required):
         return failed(f"{wheel.name} is missing {missing[0]}")
     library = ctx.root / "bindings/python/weavon" / lib_name
@@ -2224,14 +2227,18 @@ def check_python_wheel(ctx: GateContext) -> Result:
         tag = f"manylinux_{match.group(1)}_{match.group(2)}_{target.split('-')[0]}"
         if not wheel.name.endswith(f"-{tag}.whl"):
             return failed(f"{wheel.name} does not have the platform tag {tag} of this glibc")
-        code, out = run_cmd(["ldd", str(library)], ctx, capture=True)
-        if code != 0:
-            return failed(f"ldd {library} failed")
-        for line in filter(None, (raw.strip() for raw in out.splitlines())):
-            if "not found" in line:
-                return failed(f"missing shared library dependency: {line}")
-            if not PEP600_LIBRARY.match(os.path.basename(line.split()[0])):
-                return failed(f"non-PEP-600 shared library dependency in {library}: {line}")
+        with tempfile.TemporaryDirectory(prefix="weavon-extension-") as tmp:
+            with zipfile.ZipFile(wheel) as archive:
+                native = archive.extract(extension, tmp)
+            for path in (str(library), native):
+                code, out = run_cmd(["ldd", path], ctx, capture=True)
+                if code != 0:
+                    return failed(f"ldd {path} failed")
+                for line in filter(None, (raw.strip() for raw in out.splitlines())):
+                    if "not found" in line:
+                        return failed(f"missing shared library dependency: {line}")
+                    if not PEP600_LIBRARY.match(os.path.basename(line.split()[0])):
+                        return failed(f"non-PEP-600 shared library dependency in {path}: {line}")
     elif "-apple-darwin" in target:
         code, out = run_cmd(["otool", "-D", str(library)], ctx, capture=True)
         lines = out.strip().splitlines()

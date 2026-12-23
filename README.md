@@ -457,27 +457,23 @@ one.
   `weavon-fmt-write` run the `weavon` program on your PATH, so pre-commit
   installs no Python or Node environment for them.
 - **Python and pypandoc.** Install with `pip install weavon`. The prebuilt
-  wheels bundle `libweavon_c` for macOS, Windows, and Linux
+  wheels have the native extension and `libweavon_c` for macOS, Windows, and Linux
   (`manylinux_2_28`, which needs glibc 2.28 or newer), alongside a source
   distribution (`sdist`). The `weavon.compat`
   module provides pypandoc-style `convert_text`, `convert_file`,
   `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path`. Its
-  `extra_args` accepts `-s` or `--standalone` (for HTML and binary outputs
-  such as DOCX), `--toc`, `--mathml`, `--mathjax`, `--katex`, `--math-svg`,
-  `--reference-doc=FILE` for DOCX, ODT, or PPTX, and `--pdf-engine=embedded`. CLI-only Pandoc flags such as `--citeproc`,
-  templates, or custom Lua filters raise `CompatError` and should use the
-  `weavon` CLI (or `weavon.parse` and `weavon.render` for Python AST
-  filters). `timeout_ms` sets a time limit, and the package raises
-  `WeavonCancelledError` or `WeavonTimeoutError` when a conversion stops
-  early. You can also build the optional PyO3 extension in
-  [`bindings/python/native`](bindings/python/native/).
+  `extra_args` accepts the conversion options of Pandoc, for example
+  `--standalone`, `--citeproc`, `--template`, `--lua-filter`, and
+  `--reference-doc`. An option that writes files, or a filter program, raises
+  `CompatError` and needs the `weavon` CLI. `timeout_ms` sets a time limit, and
+  the package raises `WeavonCancelledError` or `WeavonTimeoutError` when a
+  conversion stops early.
 - **Vite, Rollup and Node.js.** Install with `npm install weavon` on Node.js 22
-  or later. The default WebAssembly build covers Markdown (including
-  CommonMark and GFM), HTML, JSON, plain text, and embedded PDF in the process
-  with no npm dependency and no subprocess, with TypeScript types and the
-  `weavon/ast` AST builders. A Worker thread can terminate a WebAssembly job,
-  while the optional Node-API addon in `bindings/node/native` supplies all <!-- fact:native_inputs -->56<!-- /fact -->
-  input and <!-- fact:native_outputs -->83<!-- /fact --> output formats and in-flight cancellation. The `weavon/vite`
+  or later. The WebAssembly module of the package reads <!-- fact:native_inputs -->56<!-- /fact -->
+  formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats in the process with
+  no npm dependency and no subprocess. The package has TypeScript types and the
+  `weavon/ast` AST builders. The optional Node-API addon in
+  `bindings/node/native` also runs Lua filters. The `weavon/vite`
   plugin turns each Markdown or HTML file that you import into an ES module
   with the HTML, the front matter, and the source text. See
   [`bindings/node`](bindings/node/README.md) for details.
