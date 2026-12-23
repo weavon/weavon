@@ -4,7 +4,6 @@ use provenance::bagit::{BagBuilder, Payload};
 use provenance::c2pa::Exclusion;
 use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
-use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
 use super::archive::{
     FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_attributes, with_unix_mode,
@@ -13,11 +12,11 @@ use super::archive::{
 use super::credential::{
     Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
 };
-use super::signed;
 use super::{
     LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, sidecar, signer,
     tiff, with_store,
 };
+use super::{names, signed};
 
 pub(crate) const FORGED: &str = "c2pa.forgery";
 const ACTIONS: &str = "c2pa.actions.v2";
@@ -33,7 +32,7 @@ pub(crate) fn cases() -> Vec<Tampered> {
     let mut cases = bags();
     cases.extend(bag_paths());
     cases.extend(bag_archives());
-    cases.extend(bag_names());
+    cases.extend(names::cases());
     cases.extend(bag_manifests());
     cases.extend(credentials());
     cases.extend(containers());
@@ -326,64 +325,6 @@ fn bag_archives() -> Vec<Tampered> {
             name: "a payload file in the second part of a compressed archive",
             file: [gzip(&all[..first_member]), gzip(&all[first_member..])].concat(),
             finding: "Error | data/b.txt | The SHA-256 manifest does not name the file.",
-        },
-    ]
-}
-
-const UTF8_NAME: u16 = 1 << 11;
-
-fn bag_with_two_names(
-    raw: &str,
-    other: &str,
-    change: impl FnOnce(&mut RawFile, Vec<u8>),
-) -> Vec<u8> {
-    let files = bag_files().into_iter();
-    let (payload, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| path == "bag/data/a.txt");
-    let files = files.into_iter();
-    let mut files: Vec<_> = files
-        .map(|(path, bytes)| RawFile::stored(path, &bytes))
-        .collect();
-    let mut file = RawFile::stored(raw, &payload[0].1);
-    let field = file.unicode_path(other);
-    change(&mut file, field);
-    files.push(file);
-    raw_zip(&files)
-}
-
-fn bag_names() -> Vec<Tampered> {
-    const OUTSIDE: &str = "bag/../../b.txt";
-    const PAYLOAD: &str = "bag/data/a.txt";
-    let in_directory = |file: &mut RawFile, field| file.extra = field;
-    let in_header = |file: &mut RawFile, field| file.local_extra = field;
-    let with_flag = |file: &mut RawFile, field| {
-        file.flags = UTF8_NAME;
-        file.extra = field;
-    };
-    vec![
-        Tampered {
-            name: "a path out of the bag with a second path in the directory",
-            file: bag_with_two_names(OUTSIDE, PAYLOAD, in_directory),
-            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
-        },
-        Tampered {
-            name: "a path out of the bag in UTF-8 with a second path in the directory",
-            file: bag_with_two_names(OUTSIDE, PAYLOAD, with_flag),
-            finding: "Error | ../../b.txt | The path goes out of the bag.",
-        },
-        Tampered {
-            name: "a path in UTF-8 with a second path out of the bag",
-            file: bag_with_two_names(PAYLOAD, OUTSIDE, with_flag),
-            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
-        },
-        Tampered {
-            name: "a second path out of the bag in the header of the file",
-            file: bag_with_two_names(PAYLOAD, OUTSIDE, in_header),
-            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
-        },
-        Tampered {
-            name: "a path with a different path in the directory",
-            file: bag_with_two_names("bag/data/b.txt", PAYLOAD, in_directory),
-            finding: "Error | data/a.txt | A different program can read the path data/b.txt for this entry.",
         },
     ]
 }

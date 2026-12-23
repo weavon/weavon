@@ -152,8 +152,8 @@ fn name_that_is_not_ascii_can_have_a_field_with_the_same_name_in_utf8() {
     let warning = "Warning | notes/caf\u{E9}.txt | A different program can read the path notes/caf\u{FFFD}.txt for this entry.";
     assert!(findings(&outlines[0]).contains(warning), "{}", outlines[0]);
     assert_eq!(outlines[1], expected);
-    let warning = "Warning | notes/caf\u{FFFD}.txt | A different program can read the path notes/caf\u{E9}.txt for this entry.";
-    assert!(findings(&outlines[2]).contains(warning), "{}", outlines[2]);
+    let error = "Error | notes/caf\u{FFFD}.txt | A different program can read the path notes/caf\u{E9}.txt for this entry.";
+    assert!(findings(&outlines[2]).contains(error), "{}", outlines[2]);
     assert!(!findings(&expected).contains("different program"));
 }
 
