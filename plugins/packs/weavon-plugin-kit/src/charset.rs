@@ -3,15 +3,16 @@ const CP437_HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ
 αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}";
 
 pub(crate) fn cp437(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|&byte| match byte {
-            0x80.. => CP437_HIGH
-                .chars()
-                .nth(usize::from(byte - 0x80))
-                .unwrap_or(char::REPLACEMENT_CHARACTER),
-            _ => char::from(byte),
-        })
+    if bytes.is_ascii() {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let high: Vec<char> = CP437_HIGH.chars().collect();
+    let chars = bytes.iter().map(|&byte| match byte {
+        0x80.. => high.get(usize::from(byte - 0x80)).copied(),
+        _ => Some(char::from(byte)),
+    });
+    chars
+        .map(|char| char.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
 }
 

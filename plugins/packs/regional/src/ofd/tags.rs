@@ -8,7 +8,7 @@ use weavon_plugin_sdk::Failure;
 
 use super::elements::{Element, Elements, id};
 use super::page::Drawing;
-use super::{Package, child_text, resolve};
+use super::{Package, child_text};
 use crate::Budget;
 
 #[derive(Debug, Default)]
@@ -34,11 +34,10 @@ pub(crate) fn read(
     };
     for tag in list.root().children_local("CustomTag") {
         if let Some(target) = child_text(tag, "FileLoc") {
-            package.elements(&resolve(path, &target), |elements| {
-                match elements.child()? {
-                    Some(root) => tags.element(root, elements, budget),
-                    None => Ok(()),
-                }
+            let path = package.resolve(path, &target)?;
+            package.elements(&path, |elements| match elements.child()? {
+                Some(root) => tags.element(root, elements, budget),
+                None => Ok(()),
             })?;
         }
     }

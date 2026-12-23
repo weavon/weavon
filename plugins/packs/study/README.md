@@ -157,7 +157,7 @@ The plugin cannot read the fuel limit of the host. So the steps that can give no
 | One note with two short fields and one bold word | approximately 40,000 | 600 notes | 1,200 notes |
 | One question with four choices | approximately 120,000 | 200 questions | 400 questions |
 
-Up to half of the fuel of a note is for the decompression of the collection. Media files use no fuel, because the plugin does not read them.
+Up to half of the fuel of a note is for the decompression of the collection. A media file uses approximately 200 fuel, because the plugin reads only its name in the package.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

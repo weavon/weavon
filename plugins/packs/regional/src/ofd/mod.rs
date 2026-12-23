@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue, Text};
+use weavon_plugin_kit::compare;
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::xml::{self, attr};
@@ -28,11 +29,18 @@ const MAX_WARNINGS: usize = 64;
 const UNITS_PER_BYTE: u64 = 32;
 /// The measured fuel to make a tree of one byte of small elements.
 const UNITS_PER_TREE_BYTE: u64 = 250;
-/// The measured fuel to open one entry of the archive, to compare its name with
-/// a path, and to write the warning of a path with no entry.
-const UNITS_PER_ENTRY: u64 = 2_800;
-const UNITS_PER_NAME: u64 = 30;
+/// The measured fuel to open one entry of the archive, and to put one byte of
+/// its name in the index.
+const UNITS_PER_ENTRY: u64 = 4_000;
+const UNITS_PER_NAME_BYTE: u64 = 30;
+/// The measured fuel to find a file and to read it, without its bytes.
+const UNITS_PER_FILE: u64 = 15_000;
+/// The measured fuel to join one byte of a path and to find the path.
+const UNITS_PER_PATH_BYTE: u64 = 60;
+/// The measured fuel to write the warning of a path with no entry, and to
+/// compare one byte of the path with a different warning.
 const UNITS_PER_WARNING: u64 = 19_000;
+const UNITS_PER_COMPARED_BYTE: u64 = 5;
 
 const LIMITS: Limits = Limits {
     entries: MAX_ENTRIES,
@@ -44,10 +52,67 @@ const LIMITS: Limits = Limits {
 
 struct Package<'i> {
     archive: Archive<'i>,
+    /// The names of the entries in lower case, in their order, with the index
+    /// of each entry.
+    names: Vec<(String, usize)>,
     warnings: Vec<String>,
 }
 
-impl Package<'_> {
+impl<'i> Package<'i> {
+    fn open(input: &'i Input) -> Result<Self, Failure> {
+        let work = Work::default();
+        let limits = Limits {
+            entries: MAX_ENTRIES.min((work.left() / UNITS_PER_ENTRY) as usize),
+            ..LIMITS
+        };
+        let archive = Archive::open_with(input, limits, &work)?;
+        let entries = archive.entries();
+        work.spend(entries.len(), UNITS_PER_ENTRY)?;
+        let name_bytes = entries.iter().map(|entry| entry.name.len());
+        work.spend(name_bytes.sum(), UNITS_PER_NAME_BYTE)?;
+        let names = entries.iter().enumerate();
+        let mut names: Vec<_> = names
+            .map(|(index, entry)| (entry.name.to_ascii_lowercase(), index))
+            .collect();
+        names.sort_by(|(a, _), (b, _)| compare(a.as_bytes(), b.as_bytes()));
+        Ok(Package {
+            archive,
+            names,
+            warnings: Vec::new(),
+        })
+    }
+
+    /// The first entry with the name `path`, with no regard to ASCII case.
+    fn find(&self, path: &str) -> Option<usize> {
+        let path = path.to_ascii_lowercase();
+        let is_before =
+            |name: &(String, usize)| compare(name.0.as_bytes(), path.as_bytes()).is_lt();
+        let at = self.names.partition_point(is_before);
+        let (name, index) = self.names.get(at)?;
+        (*name == path).then_some(*index)
+    }
+
+    /// The path of the file `target` that the file `base` names. A path that
+    /// starts with a slash starts at the root of the package.
+    fn resolve(&self, base: &str, target: &str) -> Result<String, Failure> {
+        let bytes = base.len() + target.len();
+        self.work().spend(bytes, UNITS_PER_PATH_BYTE)?;
+        let target = target.trim().replace('\\', "/");
+        let folder = base.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let base = if target.starts_with('/') { "" } else { folder };
+        let mut parts: Vec<&str> = Vec::new();
+        for part in base.split('/').chain(target.split('/')) {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                _ => parts.push(part),
+            }
+        }
+        Ok(parts.join("/"))
+    }
+
     fn work(&self) -> &Work {
         self.archive.work()
     }
@@ -83,16 +148,28 @@ impl Package<'_> {
         path: &str,
         read: impl FnOnce(&[u8]) -> Result<T, Failure>,
     ) -> Result<Option<T>, Failure> {
-        let work = self.archive.work();
-        work.spend(self.archive.entries().len(), UNITS_PER_NAME)?;
-        let Some(index) = self.archive.find(path) else {
+        // The fuel of the first block of a usual file, and of each byte.
+        const UNITS_OF_FIRST_BLOCK: u64 = 120_000;
+        const UNITS_PER_SMALL_BYTE: u64 = 30;
+        let work = self.work().clone();
+        work.spend(1, UNITS_PER_FILE)?;
+        let Some(index) = self.find(path) else {
             work.spend(1, UNITS_PER_WARNING)?;
+            let bytes = path.len() * self.warnings.len();
+            work.spend(bytes, UNITS_PER_COMPARED_BYTE)?;
             self.warn(format!("The file {path} is missing."));
             return Ok(None);
         };
-        let size = self.archive.entries().get(index).map_or(0, Entry::size);
-        work.spend(size as usize, UNITS_PER_BYTE)?;
+        let entry = self.archive.entries().get(index);
+        let size = entry.map_or(0, Entry::size);
+        let is_compact = entry.is_some_and(Entry::is_compact);
+        work.spend(1, size.saturating_mul(UNITS_PER_BYTE))?;
+        let left = work.left();
         let bytes = self.archive.read(index, xml::MAX_XML_BYTES)?;
+        if is_compact {
+            let usual = UNITS_OF_FIRST_BLOCK + size * UNITS_PER_SMALL_BYTE;
+            work.give_back(usual.min(left - work.left()));
+        }
         match read(&bytes) {
             Ok(content) => Ok(Some(content)),
             Err(Failure::Malformed) => {
@@ -102,25 +179,6 @@ impl Package<'_> {
             Err(failure) => Err(failure),
         }
     }
-}
-
-/// The path of the file `target` that the file `base` names. A path that
-/// starts with a slash starts at the root of the package.
-fn resolve(base: &str, target: &str) -> String {
-    let target = target.trim().replace('\\', "/");
-    let folder = base.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let base = if target.starts_with('/') { "" } else { folder };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in base.split('/').chain(target.split('/')) {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            _ => parts.push(part),
-        }
-    }
-    parts.join("/")
 }
 
 fn child_text(element: &XmlElement, local: &str) -> Option<String> {
@@ -137,17 +195,11 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(Failure::Limit);
     }
-    let archive = Archive::open(input, LIMITS)?;
-    let work = archive.work();
-    work.spend(archive.entries().len(), UNITS_PER_ENTRY)?;
-    let mut budget = Budget::new(work);
-    if archive.find(ROOT).is_none() {
+    let mut package = Package::open(input)?;
+    let mut budget = Budget::new(package.work());
+    if package.find(ROOT).is_none() {
         return Err(Failure::UnknownFormat);
     }
-    let mut package = Package {
-        archive,
-        warnings: Vec::new(),
-    };
     let root = package.tree(ROOT)?.ok_or(Failure::Malformed)?;
     let root = root.root();
     if root.name.local != "OFD" {
@@ -171,7 +223,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         }
         match child_text(body, "DocRoot") {
             Some(path) => {
-                let path = resolve("", &path);
+                let path = package.resolve("", &path)?;
                 document(&path, &mut package, &mut meta, &mut budget, &mut blocks)?;
             }
             None => package.warn("The element DocBody has no DocRoot."),
@@ -263,18 +315,22 @@ fn document(
     {
         package.warn("The document has no PageArea.");
     }
-    let entry = |element: &XmlElement| {
-        Some(PageEntry {
-            id: elements::id(attr(element, "ID"))?,
-            path: resolve(path, attr(element, "BaseLoc")?),
-        })
+    let entry = |package: &Package<'_>, element: &XmlElement| {
+        let id = elements::id(attr(element, "ID"));
+        let Some((id, target)) = id.zip(attr(element, "BaseLoc")) else {
+            return Ok(None);
+        };
+        let path = package.resolve(path, target)?;
+        Ok(Some(PageEntry { id, path }))
     };
     let mut templates = BTreeMap::new();
     for template in common
         .into_iter()
         .flat_map(|common| common.children_local("TemplatePage"))
-        .filter_map(entry)
     {
+        let Some(template) = entry(package, template)? else {
+            continue;
+        };
         let drawing = package.elements(&template.path, |elements| {
             let mut drawing = Drawing::default();
             drawing.read(elements, budget)?;
@@ -288,8 +344,8 @@ fn document(
     let pages: Vec<PageEntry> = pages
         .into_iter()
         .flat_map(|pages| pages.children_local("Page"))
-        .filter_map(entry)
-        .collect();
+        .filter_map(|page| entry(package, page).transpose())
+        .collect::<Result<_, _>>()?;
     if pages.is_empty() {
         package.warn("The document has no page.");
     }
@@ -299,7 +355,7 @@ fn document(
     let outline = document.child_local("Outlines");
     let outline = outline.map(layout::Outline::read).unwrap_or_default();
     let mut tags = match child_text(document, "CustomTags") {
-        Some(target) => tags::read(&resolve(path, &target), package, budget)?,
+        Some(target) => tags::read(&package.resolve(path, &target)?, package, budget)?,
         None => tags::Tags::default(),
     };
     for (number, entry) in (1..).zip(&pages) {

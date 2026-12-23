@@ -654,6 +654,20 @@ fn ofd_cases() -> Vec<Case> {
             .collect();
         zip_with_blocks(&files, EmptyBlock::Stored)
     };
+    let largest_size = || {
+        // The ZIP64 field with a size.
+        const EXTRA: [u8; 4] = [1, 0, 8, 0];
+        const END_LEN: usize = 22;
+        let root = (ofd::ROOT.into(), ofd::root(ofd::DOC_ID).into());
+        let mut zip = zip_with_blocks(&[root], EmptyBlock::Stored);
+        let end = zip.len() - END_LEN;
+        let header = end - ofd::ROOT.len() - 46;
+        zip[header + 24..header + 28].fill(0xFF);
+        zip[header + 30] = 12;
+        zip[end + 12] += 12;
+        zip.splice(end..end, [&EXTRA[..], &[0xFF; 8]].concat());
+        zip
+    };
     let grid: Vec<[f32; 4]> = (0..200)
         .flat_map(|line| {
             let at = 5.0 + line as f32;
@@ -780,6 +794,7 @@ fn ofd_cases() -> Vec<Case> {
             with_files(&long_folder, 200, 0, EmptyBlock::Stored),
             LIMIT,
         ),
+        ("a file with the largest size", largest_size(), LIMIT),
         ("an archive with long names", long_names(b'a'), LIMIT),
         (
             "an archive with long names of code page 437",

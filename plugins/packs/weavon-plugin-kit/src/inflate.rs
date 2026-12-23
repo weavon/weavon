@@ -10,7 +10,7 @@ const GZIP: u8 = 16;
 
 /// The measured fuel of a block that has its own codes and no data, for each of
 /// its bytes. No other type of block uses more.
-const UNITS_PER_BYTE: u64 = 3_100;
+pub(crate) const UNITS_PER_BYTE: u64 = 3_100;
 /// The measured fuel of a block with the largest codes.
 pub const UNITS_PER_BLOCK: u64 = 160_000;
 /// The measured fuel of a block that is shorter than one byte.

@@ -19,10 +19,8 @@ const MAX_TAR_IN_MEMORY_BYTES: u64 = 4 << 20;
 /// Data that expands more than this ratio does not count as output.
 const USUAL_RATIO: usize = 32;
 
-/// The measured fuel of an entry of the central directory of a ZIP archive,
-/// and of a byte of the directory.
+/// The measured fuel of an entry of the central directory of a ZIP archive.
 const UNITS_PER_ZIP_ENTRY: u64 = 3_500;
-const UNITS_PER_ZIP_BYTE: u64 = 80;
 /// The measured fuel to check an entry, and to check a byte of its path.
 const UNITS_PER_ITEM: u64 = 4_000;
 const UNITS_PER_PATH_BYTE: u64 = 100;
@@ -302,10 +300,9 @@ impl<'i> Source<'i> {
         let work = budget.work().clone();
         let mut is_tar_repeated = false;
         let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
-            let half = work.left() / 2;
+            let entries = work.left() / UNITS_PER_ZIP_ENTRY;
             let limits = zip::Limits {
-                entries: ZIP.entries.min((half / UNITS_PER_ZIP_ENTRY) as usize),
-                directory_bytes: ZIP.directory_bytes.min(half / UNITS_PER_ZIP_BYTE),
+                entries: ZIP.entries.min(entries as usize),
                 ..ZIP
             };
             let archive = Archive::open_with(input, limits, &work)?;
@@ -394,18 +391,30 @@ impl<'i> Source<'i> {
     }
 
     pub(super) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
-        // The measured fuel of the blocks of a usual entry, for each byte.
+        // The fuel of the blocks of a usual entry, for each byte.
         const UNITS_PER_BYTE: u64 = 12;
+        // The fuel of the first block of a small file, and of each byte. A
+        // small file uses more fuel for this block than for its digest.
+        const UNITS_OF_FIRST_BLOCK: u64 = 95_000;
+        const UNITS_PER_SMALL_BYTE: u64 = 90;
         let item = self.files.get(index).ok_or(Failure::Malformed)?;
         match &mut self.container {
             Container::Zip(archive) => {
                 let index = usize::try_from(item.at).map_err(|_| Failure::Malformed)?;
+                let is_compact = archive
+                    .entries()
+                    .get(index)
+                    .is_some_and(zip::Entry::is_compact);
                 let left = archive.work().left();
                 let bytes = archive.read(index, ZIP.entry_bytes)?;
                 // The caller takes the fuel of the bytes.
                 let blocks = left - archive.work().left();
-                let units = blocks.min(UNITS_PER_READ + bytes.len() as u64 * UNITS_PER_BYTE);
-                archive.work().give_back(units);
+                let len = bytes.len() as u64;
+                let mut usual = UNITS_PER_READ + len * UNITS_PER_BYTE;
+                if is_compact {
+                    usual += UNITS_OF_FIRST_BLOCK + len * UNITS_PER_SMALL_BYTE;
+                }
+                archive.work().give_back(blocks.min(usual));
                 Ok(bytes)
             }
             Container::Tar(bytes) => bytes.read(item.at, item.len),

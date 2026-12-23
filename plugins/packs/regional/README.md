@@ -124,7 +124,7 @@ These caps do not end the run. An equation with more groups in each other than `
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`.
 
-The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a stream, a record, and a block of compressed data. Each step takes its measured fuel from the budget, and a file that needs more ends with `Limit`.
+The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a stream, a record, an entry of a ZIP archive, and a block of compressed data. Each step takes its measured fuel from the budget, and a file that needs more ends with `Limit`.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

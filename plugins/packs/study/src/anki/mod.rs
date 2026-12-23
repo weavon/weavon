@@ -5,6 +5,7 @@ mod collection;
 pub(crate) mod field;
 mod page;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::{Archive, Limits, RATIO_MIN_BYTES};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -38,7 +39,8 @@ const COMMON_RATIO: u64 = 8;
 const UNITS_PER_REPEATED_BYTE: u64 = 20;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let mut archive = Archive::open(input, LIMITS)?;
+    let names = COLLECTIONS.map(|(name, _)| name);
+    let mut archive = Archive::open_files(input, LIMITS, &names, &Work::default())?;
     let mut names = COLLECTIONS.into_iter();
     let (entry, is_zstd) = names
         .find_map(|(name, is_zstd)| Some((archive.find(name)?, is_zstd)))

@@ -4,7 +4,7 @@ use flate2::Crc;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use crate::charset::cp437;
-use crate::inflate::Inflater;
+use crate::inflate::{Inflater, UNITS_PER_BLOCK, UNITS_PER_BYTE};
 use crate::work::Work;
 use crate::{compare, read, read_failure};
 
@@ -32,11 +32,20 @@ pub struct Limits {
     pub ratio: u64,
 }
 
+/// The usual length of a header of the central directory with its name.
+const USUAL_HEADER_LEN: u64 = 100;
+/// The measured fuel to read one byte of a longer header.
+const UNITS_PER_HEADER_BYTE: u64 = 120;
+/// The measured fuel to skip a header, and one of its bytes.
+const UNITS_PER_SKIPPED_HEADER: u64 = 200;
+const UNITS_PER_SKIPPED_BYTE: u64 = 2;
+
 const CENTRAL: [u8; 4] = *b"PK\x01\x02";
 const END: [u8; 4] = *b"PK\x05\x06";
 const ZIP64_END: [u8; 4] = *b"PK\x06\x06";
 const ZIP64_LOCATOR: [u8; 4] = *b"PK\x06\x07";
 const LOCAL_LEN: u64 = 30;
+const CENTRAL_LEN: usize = 46;
 const END_LEN: usize = 22;
 const ZIP64_END_LEN: u64 = 56;
 const ZIP64_END_HEAD: u64 = 12;
@@ -97,6 +106,12 @@ struct Directory {
 }
 
 fn directory(input: &Input, limits: &Limits) -> Result<Directory, Failure> {
+    let mut magic = [0; 4];
+    match input.read_exact_at(0, &mut magic) {
+        Ok(()) if magic == *LOCAL => {}
+        Ok(()) => return Err(Failure::UnknownFormat),
+        Err(error) => return Err(read_failure(error)),
+    }
     let len = input.len();
     let tail_len = len.min((END_LEN + MAX_COMMENT) as u64);
     let tail_start = len - tail_len;
@@ -247,6 +262,16 @@ impl Entry {
     pub fn compressed_size(&self) -> u64 {
         self.location.compressed
     }
+
+    /// Tells whether the entry is not longer than its data. A program that
+    /// writes an archive keeps the data as it is when compression does not make
+    /// the data shorter.
+    pub fn is_compact(&self) -> bool {
+        const HEADERS: u64 = 16;
+        const DATA_PER_HEADER_BYTE: u64 = 1 << 10;
+        let more = self.compressed_size().saturating_sub(self.size());
+        more <= self.size() / DATA_PER_HEADER_BYTE + HEADERS
+    }
 }
 
 /// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only
@@ -281,24 +306,37 @@ fn unicode_path(raw: &[u8], extra: &[u8]) -> Option<String> {
     None
 }
 
-fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
+/// The entries of `directory` whose names `is_wanted` accepts.
+fn entries(
+    directory: &[u8],
+    count: u64,
+    is_wanted: impl Fn(&[u8]) -> bool,
+) -> Result<Vec<Entry>, Failure> {
     let mut record = Record { bytes: directory };
     let mut names = Vec::new();
     let mut entries = Vec::new();
     for _ in 0..count {
         record.signature(CENTRAL)?;
-        record.take(4)?;
-        let (flags, method) = (record.u16()?, record.u16()?);
-        record.take(4)?;
-        let crc = record.u32()?;
-        let (compressed, size) = (record.u32()?, record.u32()?);
-        let (name_len, extra_len, comment_len) = (record.u16()?, record.u16()?, record.u16()?);
-        record.take(4)?;
-        let attributes = record.u32()?;
-        let offset = record.u32()?;
+        let mut fields = Record {
+            bytes: record.take(CENTRAL_LEN - CENTRAL.len())?,
+        };
+        let mut lens = Record {
+            bytes: fields.bytes.get(24..30).unwrap_or_default(),
+        };
+        let (name_len, extra_len, comment_len) = (lens.u16()?, lens.u16()?, lens.u16()?);
         let name = record.take(name_len.into())?;
         let extra = record.take(extra_len.into())?;
         record.take(comment_len.into())?;
+        if !is_wanted(name) {
+            continue;
+        }
+        fields.take(4)?;
+        let (flags, method) = (fields.u16()?, fields.u16()?);
+        fields.take(4)?;
+        let crc = fields.u32()?;
+        let (compressed, size) = (fields.u32()?, fields.u32()?);
+        fields.take(10)?;
+        let (attributes, offset) = (fields.u32()?, fields.u32()?);
         let location = Location {
             flags,
             method,
@@ -333,6 +371,8 @@ pub struct Archive<'i> {
     data_end: u64,
     inflated: u64,
     work: Work,
+    /// Tells whether the first block of each entry spends from `work`.
+    spends_first_block: bool,
 }
 
 impl<'i> Archive<'i> {
@@ -345,23 +385,59 @@ impl<'i> Archive<'i> {
     /// `limits`, and [`Failure::Malformed`] for a directory that breaks the
     /// format.
     pub fn open(input: &'i Input, limits: Limits) -> Result<Self, Failure> {
-        Self::open_with(input, limits, &Work::default())
+        let directory = directory(input, &limits)?;
+        Self::read_directory(input, limits, &directory, &Work::default(), |_| true)
     }
 
     /// Reads the central directory of `input` as [`Archive::open`] does. The
-    /// decompression of the entries uses `work`.
+    /// long names and the decompression of each entry spend from `work`. The
+    /// caller spends the fuel of the entries.
     ///
     /// # Errors
     ///
-    /// The failures of [`Archive::open`].
+    /// The failures of [`Archive::open`], and [`Failure::Limit`] when the
+    /// budget is too small.
     pub fn open_with(input: &'i Input, limits: Limits, work: &Work) -> Result<Self, Failure> {
-        let mut magic = [0; 4];
-        match input.read_exact_at(0, &mut magic) {
-            Ok(()) if magic == *LOCAL => {}
-            Ok(()) => return Err(Failure::UnknownFormat),
-            Err(error) => return Err(read_failure(error)),
-        }
         let directory = directory(input, &limits)?;
+        let usual = directory.count * USUAL_HEADER_LEN;
+        let more = directory.size.saturating_sub(usual);
+        work.spend(1, more * UNITS_PER_HEADER_BYTE)?;
+        let archive = Self::read_directory(input, limits, &directory, work, |_| true)?;
+        Ok(Archive {
+            spends_first_block: true,
+            ..archive
+        })
+    }
+
+    /// Reads only the entries with one of `names`, with no regard to ASCII
+    /// case. This uses much less fuel for an archive with many files.
+    ///
+    /// # Errors
+    ///
+    /// The failures of [`Archive::open_with`].
+    pub fn open_files(
+        input: &'i Input,
+        limits: Limits,
+        names: &[&str],
+        work: &Work,
+    ) -> Result<Self, Failure> {
+        let directory = directory(input, &limits)?;
+        work.spend(1, directory.count * UNITS_PER_SKIPPED_HEADER)?;
+        work.spend(1, directory.size * UNITS_PER_SKIPPED_BYTE)?;
+        let is_wanted = |name: &[u8]| {
+            let mut names = names.iter();
+            names.any(|known| known.as_bytes().eq_ignore_ascii_case(name))
+        };
+        Self::read_directory(input, limits, &directory, work, is_wanted)
+    }
+
+    fn read_directory(
+        input: &'i Input,
+        limits: Limits,
+        directory: &Directory,
+        work: &Work,
+        is_wanted: impl Fn(&[u8]) -> bool,
+    ) -> Result<Self, Failure> {
         let bytes = read(
             input,
             directory.offset,
@@ -371,10 +447,11 @@ impl<'i> Archive<'i> {
         Ok(Archive {
             input,
             limits,
-            entries: entries(&bytes, directory.count)?,
+            entries: entries(&bytes, directory.count, is_wanted)?,
             data_end: directory.offset,
             inflated: 0,
             work: work.clone(),
+            spends_first_block: false,
         })
     }
 
@@ -432,6 +509,9 @@ impl<'i> Archive<'i> {
             }
             read(self.input, start, location.size, cap)?
         } else {
+            if self.spends_first_block {
+                self.spend_first_block(start, location.compressed)?;
+            }
             inflate(self.input, start, end, location.size, &self.work)?
         };
         let mut crc = Crc::new();
@@ -441,6 +521,17 @@ impl<'i> Archive<'i> {
         }
         self.inflated += location.size;
         Ok(data)
+    }
+
+    /// A block with its own codes can use much fuel and give no data.
+    fn spend_first_block(&self, start: u64, compressed: u64) -> Result<(), Failure> {
+        const OWN_CODES: u8 = 2;
+        let head = read(self.input, start, compressed.min(1), 1)?;
+        if head.first().is_some_and(|byte| byte >> 1 & 3 == OWN_CODES) {
+            let units = compressed.saturating_mul(UNITS_PER_BYTE);
+            self.work.spend(1, units.min(UNITS_PER_BLOCK))?;
+        }
+        Ok(())
     }
 
     fn data_start(&self, entry: &Entry) -> Result<u64, Failure> {
