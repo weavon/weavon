@@ -118,7 +118,7 @@ impl Builder {
     }
 
     fn enter(&mut self) -> bool {
-        let open = self.depth < self.max_depth;
+        let open = !self.too_deep && self.depth < self.max_depth;
         if open {
             self.depth += 1;
         } else {
@@ -161,13 +161,20 @@ impl Builder {
     fn each<T>(&mut self, items: &[T], push: fn(&mut Self, &T)) {
         let from = self.stack.len();
         for item in items {
+            if self.too_deep {
+                break;
+            }
             push(self, item);
         }
         self.list(from);
     }
 
     fn text(&mut self, text: &Text) {
-        let shown = show_string(text).into();
+        let shown = if self.too_deep {
+            Text::default()
+        } else {
+            show_string(text).into()
+        };
         self.stack.push(Value::Con(shown, Vec::new()));
     }
 
@@ -226,6 +233,9 @@ impl Builder {
     fn meta_map(&mut self, map: &BTreeMap<Text, MetaValue>) {
         let from = self.stack.len();
         for (key, value) in map {
+            if self.too_deep {
+                break;
+            }
             self.text(key);
             self.meta_value(value);
             self.tuple(2);
