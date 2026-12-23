@@ -79,14 +79,14 @@ fn codestream(data: &[u8], start: usize, parts: &mut Vec<Part>) -> Option<()> {
         return None;
     }
     let mut tile_part = None;
-    while reader.at < data.len() {
+    loop {
         let at = reader.at;
         let &[0xFF, marker] = reader.take(2)? else {
             return None;
         };
         if marker == END {
             parts.push(removed(reader.at..data.len()));
-            break;
+            return Some(());
         }
         if marker == TILE_DATA {
             let tile_end = next_marker(data, reader.at);
@@ -122,7 +122,6 @@ fn codestream(data: &[u8], start: usize, parts: &mut Vec<Part>) -> Option<()> {
             tile_part = Some((at, Reader { data, at: body + 2 }.number(4)?));
         }
     }
-    Some(())
 }
 
 /// Apart from the two packet markers, the packets have no bytes from `FF90` to `FFFF`
@@ -133,11 +132,11 @@ fn next_marker(data: &[u8], mut at: usize) -> usize {
         .and_then(|rest| rest.iter().position(|&byte| byte == 0xFF))
     {
         at += next;
-        at += match data.get(at + 1) {
-            // The marker, the length and the number of the packet.
-            Some(&PACKET_START) => 6,
-            Some(&PACKET_HEADER_END) => 2,
-            None | Some(0x00..=0x8F) => 1,
+        at += match data.get(at + 1..).unwrap_or_default() {
+            // The marker, the length 4 and the number of the packet.
+            [PACKET_START, 0, 4, ..] => 6,
+            [PACKET_HEADER_END, ..] => 2,
+            [] | [0x00..=0x8F, ..] => 1,
             _ => return at,
         };
     }
