@@ -77,10 +77,10 @@ pub struct RedactOptions {
     pub label: Option<String>,
     /// Also removes the text from the XMP metadata streams.
     pub metadata: bool,
-    /// Also removes each application segment, comment and other part that
-    /// can hold text from the JPEG and JPEG 2000 images. The color space of
-    /// the image dictionary stays, so an ICC profile in the image data goes
-    /// too.
+    /// Also removes each comment and each other part that can hold text from
+    /// the JPEG and JPEG 2000 images. The ICC profile of a JPEG image goes too,
+    /// because the image dictionary has the color space. The ICC profile of a
+    /// JPEG 2000 image stays.
     pub image_metadata: bool,
 }
 
@@ -665,7 +665,7 @@ impl Run<'_> {
             return Ok(None);
         }
         self.stats.streams += 1;
-        // Only a comment of a calculator function can hold text (ISO
+        // A calculator function can hold text only in a comment (ISO
         // 32000-1, 7.10.5).
         let mut clean = Vec::new();
         if dict.get_int(b"FunctionType") == Some(4) {
@@ -688,7 +688,7 @@ impl Run<'_> {
             Some(format) if self.options.image_metadata => format.without_metadata(data),
             Some(format) => format.text_parts(data).map(|mut parts| {
                 parts.retain(|part| holds(&data[part.clone()]));
-                image::without(data, &parts)
+                format.without(data, &parts)
             }),
             None => Some(data.to_vec()),
         };

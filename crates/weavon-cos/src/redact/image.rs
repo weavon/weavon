@@ -51,11 +51,35 @@ impl Format {
         }
     }
 
-    /// Returns the image without each part that can hold text.
+    /// Returns the image without the text in each part of [`Self::text_parts`].
     pub(crate) fn without_metadata(self, data: &[u8]) -> Option<Vec<u8>> {
         match self {
             Format::Jpeg => jpeg::without_metadata(data),
-            Format::Jpeg2000 => Some(without(data, &jpx::text_parts(data)?)),
+            Format::Jpeg2000 => Some(self.without(data, &jpx::text_parts(data)?)),
+        }
+    }
+
+    /// Removes the text of `parts`. A JPEG 2000 file has the lengths of its
+    /// boxes and tile-parts, so spaces replace the text.
+    pub(crate) fn without(self, data: &[u8], parts: &[Range<usize>]) -> Vec<u8> {
+        match self {
+            Format::Jpeg => {
+                let mut clean = Vec::with_capacity(data.len());
+                let mut at = 0;
+                for part in parts {
+                    clean.extend_from_slice(&data[at..part.start]);
+                    at = part.end;
+                }
+                clean.extend_from_slice(&data[at..]);
+                clean
+            }
+            Format::Jpeg2000 => {
+                let mut clean = data.to_vec();
+                for part in parts {
+                    clean[part.clone()].fill(b' ');
+                }
+                clean
+            }
         }
     }
 
@@ -74,8 +98,8 @@ impl Format {
     }
 }
 
-/// Returns `true` when the image holds a match in a part that can hold text.
-/// The check reads each byte of a format with no known parts.
+/// Returns `true` when the image holds a match. Only the samples of a JPEG image
+/// are not read, because each other format can hold text that no part names.
 pub(crate) fn holds(data: &[u8], format: Option<Format>, is_match: &dyn Fn(&[u8]) -> bool) -> bool {
     match format {
         Some(Format::Jpeg) => jpeg::text_parts(data).map_or_else(
@@ -107,15 +131,4 @@ pub(crate) fn with_codec(dict: &Dict, codec: &Codec) -> Dict {
         dict.insert("DecodeParms", Object::Array(parms));
     }
     dict
-}
-
-pub(crate) fn without(data: &[u8], parts: &[Range<usize>]) -> Vec<u8> {
-    let mut clean = Vec::with_capacity(data.len());
-    let mut at = 0;
-    for part in parts {
-        clean.extend_from_slice(&data[at..part.start]);
-        at = part.end;
-    }
-    clean.extend_from_slice(&data[at..]);
-    clean
 }

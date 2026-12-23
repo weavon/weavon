@@ -83,18 +83,13 @@ fn scan_end(data: &[u8], mut at: usize) -> usize {
     data.len()
 }
 
-/// Returns the parts of a JPEG file that can hold text. These are the
-/// application and comment segments, each segment of an unknown kind, and
-/// the bytes that belong to no segment.
 pub(super) fn text_parts(data: &[u8]) -> Option<Vec<Range<usize>>> {
     let parts = parts(data)?.into_iter();
     let texts = parts.filter(|(part, _)| matches!(part, Part::Text));
     Some(texts.map(|(_, place)| place).collect())
 }
 
-/// Returns the image with a plain JFIF header, a plain Adobe header and no
-/// other application segment, comment or unknown byte. Returns `None` for a
-/// file with no scan.
+/// Returns `None` for a file with no scan.
 pub(super) fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
     let mut clean = Vec::with_capacity(data.len());
     clean.extend_from_slice(b"\xFF\xD8");
@@ -120,8 +115,7 @@ pub(super) fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
     has_scan.then_some(clean)
 }
 
-/// The header with no thumbnail and no unknown value. The transform of the
-/// Adobe header sets the color space of the image.
+/// The transform of the Adobe header sets the color space of the image.
 fn header(marker: u8, body: &[u8]) -> Vec<u8> {
     match (marker, body) {
         (JFIF, [.., 1, 0..=2, 0..=2, x1, x2, y1, y2, 0, 0]) if x1 | x2 != 0 && y1 | y2 != 0 => {
