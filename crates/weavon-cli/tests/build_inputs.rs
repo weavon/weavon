@@ -81,7 +81,7 @@ impl Work {
         let mut all = vec!["build"];
         all.extend(args);
         all.extend(["-t", "html", "--wrap=none", "-o", "-"]);
-        self.run(&all)
+        self.run(&all).replace("\r\n", "\n")
     }
 }
 
