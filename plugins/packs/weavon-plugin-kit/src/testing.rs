@@ -81,6 +81,8 @@ pub struct RawFile {
     pub name: Vec<u8>,
     /// The flags. Bit 11 tells that the name is UTF-8.
     pub flags: u16,
+    /// The flags in the local header, or `None` for the same flags.
+    pub local_flags: Option<u16>,
     /// The extra fields in the central directory.
     pub extra: Vec<u8>,
     /// The extra fields in the local header.
@@ -99,6 +101,7 @@ impl RawFile {
         RawFile {
             name: name.into(),
             flags: 0,
+            local_flags: None,
             extra: Vec::new(),
             local_extra: Vec::new(),
             is_deflated: false,
@@ -152,22 +155,23 @@ pub fn raw_zip(files: &[RawFile]) -> Vec<u8> {
     let (mut archive, mut directory) = (Vec::new(), Vec::new());
     for file in files {
         let method = if file.is_deflated { 8 } else { 0 };
-        let header = [
-            &[20, 0][..],
-            &file.flags.to_le_bytes(),
-            &[method, 0],
+        let fields = [
+            &[method, 0][..],
             &[0; 4],
             &file.crc.to_le_bytes(),
             &le32(file.data.len()),
             &le32(file.len),
             &le16(file.name.len()),
         ];
-        let header = header.concat();
+        let fields = fields.concat();
+        let local_flags = file.local_flags.unwrap_or(file.flags);
         directory.extend(
             [
                 b"PK\x01\x02",
                 &[20, 0][..],
-                &header,
+                &[20, 0],
+                &file.flags.to_le_bytes(),
+                &fields,
                 &le16(file.extra.len()),
                 &[0; 10],
                 &le32(archive.len()),
@@ -181,7 +185,9 @@ pub fn raw_zip(files: &[RawFile]) -> Vec<u8> {
         archive.extend(
             [
                 LOCAL,
-                &header[..],
+                &[20, 0][..],
+                &local_flags.to_le_bytes(),
+                &fields,
                 &extra_len,
                 &file.name,
                 extra,

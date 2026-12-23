@@ -1,9 +1,10 @@
-//! Bags in a ZIP archive with an entry that has more than one name.
+//! Bags with an entry that has more than one name, or a wrong name.
 
 use provenance::digest::Algorithm;
 use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
-use super::tampered::{Tampered, bag_files};
+use super::archive::{FILE, GNU_LONG_NAME, PAX, pax, raw_pax, tar, tar_entry, with_header};
+use super::tampered::{Tampered, bag_files, bag_tar, borrowed};
 
 pub(crate) const UTF8_NAME: u16 = 1 << 11;
 
@@ -215,6 +216,195 @@ fn encodings() -> Vec<Tampered> {
             ),
             finding: "Error | data/caf\u{251C}\u{2310}.txt | The archive has more than one entry with this path.",
         },
+        Tampered {
+            name: "a path in UTF-8 whose local header has no flag for UTF-8",
+            file: bag("bag/", (MANIFEST, None), &files, {
+                let mut file = named(CAFE, UTF8_NAME, None, GOOD);
+                file.local_flags = Some(0);
+                vec![file, named(CAFE_437, UTF8_NAME, None, EVIL)]
+            }),
+            finding: "Error | data/caf\u{E9}.txt | A different program can read the path data/caf\u{251C}\u{2310}.txt for this entry.",
+        },
+        Tampered {
+            name: "a path in code page 437 whose local header has the flag for UTF-8",
+            file: bag("bag/", (MANIFEST, None), &[(CAFE_437, GOOD)], {
+                let mut file = named(CAFE, 0, None, GOOD);
+                file.local_flags = Some(UTF8_NAME);
+                vec![file]
+            }),
+            finding: "Error | data/caf\u{251C}\u{2310}.txt | A different program can read the path data/caf\u{E9}.txt for this entry.",
+        },
+    ]
+}
+
+/// The manifest has the path with the replacement character of the wrong byte.
+fn names_that_are_not_utf8() -> Vec<Tampered> {
+    const RAW: &[u8] = b"bag/data/\xFF.txt";
+    const REPLACED: &str = "bag/data/\u{FFFD}.txt";
+    const FINDING: &str = "Error | data/\u{FFFD}.txt | The path is not UTF-8.";
+    let files = [(REPLACED, GOOD)];
+    let manifest = |file: (String, Vec<u8>)| {
+        let (path, bytes) = file;
+        let line = format!("{}  data/\u{FFFD}.txt\n", Algorithm::Sha256.digest(GOOD));
+        let is_manifest = path == MANIFEST;
+        (
+            path,
+            if is_manifest {
+                line.into_bytes()
+            } else {
+                bytes
+            },
+        )
+    };
+    let start = |more: &[Vec<u8>]| {
+        let files = bag_files().into_iter();
+        let files = files.filter(|(path, _)| path == "bag/bagit.txt" || path == MANIFEST);
+        let files: Vec<_> = files.map(manifest).collect();
+        tar(&borrowed(&files), more)
+    };
+    let short = tar_entry(FILE, "bag/data/x.txt", GOOD.len(), GOOD);
+    let (prefix, name) = RAW.split_at(8);
+    let in_prefix = tar_entry(FILE, "x.txt", GOOD.len(), GOOD);
+    vec![
+        Tampered {
+            name: "a path that is not UTF-8 with the flag for UTF-8",
+            file: bag(
+                "bag/",
+                (MANIFEST, None),
+                &files,
+                vec![named(RAW, UTF8_NAME, None, GOOD)],
+            ),
+            finding: FINDING,
+        },
+        Tampered {
+            name: "a path that is not UTF-8 in a tar header",
+            file: start(&[with_header(short.clone(), 0, RAW)]),
+            finding: FINDING,
+        },
+        Tampered {
+            name: "a prefix that is not UTF-8 in a tar header",
+            file: start(&[with_header(
+                with_header(in_prefix, 0, &name[1..]),
+                345,
+                prefix,
+            )]),
+            finding: FINDING,
+        },
+        Tampered {
+            name: "a path that is not UTF-8 in a pax record",
+            file: start(&[raw_pax(PAX, &[b"path=", RAW].concat()), short.clone()]),
+            finding: FINDING,
+        },
+        Tampered {
+            name: "a long GNU path that is not UTF-8",
+            file: start(&[tar_entry(GNU_LONG_NAME, "x", RAW.len(), RAW), short]),
+            finding: FINDING,
+        },
+    ]
+}
+
+/// The entry `path` with a prefix. The first five bytes of `magic` are `ustar`,
+/// or the header is older than the prefix.
+fn with_prefix(magic: &[u8; 8], prefix: &str, path: &str) -> Vec<u8> {
+    let entry = tar_entry(FILE, path, EVIL.len(), EVIL);
+    with_header(with_header(entry, 257, magic), 345, prefix.as_bytes())
+}
+
+/// Some programs read the prefix of each header, and other programs read it only
+/// in a header with the POSIX magic.
+fn prefixes() -> Vec<Tampered> {
+    const GNU: &[u8; 8] = b"ustar  \0";
+    const OLD: &[u8; 8] = &[0; 8];
+    let mut root = bag_files();
+    for (path, _) in &mut root {
+        *path = path.replacen("bag/", "", 1);
+    }
+    let in_root = |more| tar(&borrowed(&root), &[more]);
+    vec![
+        Tampered {
+            name: "a GNU header whose prefix gives the path of a payload file",
+            file: in_root(with_prefix(GNU, "data", "a.txt")),
+            finding: "Error | a.txt | A different program can read the path data/a.txt for this entry.",
+        },
+        Tampered {
+            name: "a GNU header whose prefix goes out of the bag",
+            file: bag_tar(&[with_prefix(GNU, "../..", "b.txt")]),
+            finding: "Error | b.txt | A different program can read the path ../../b.txt for this entry.",
+        },
+        Tampered {
+            name: "an old header whose prefix gives the path of a payload file",
+            file: in_root(with_prefix(OLD, "data", "a.txt")),
+            finding: "Error | a.txt | A different program can read the path data/a.txt for this entry.",
+        },
+        Tampered {
+            name: "a long GNU path and a header with a prefix",
+            file: bag_tar(&[
+                tar_entry(GNU_LONG_NAME, "x", 5, b"b.txt"),
+                with_prefix(GNU, "../..", "b.txt"),
+            ]),
+            finding: "Error | b.txt | A different program can read the path ../../b.txt for this entry.",
+        },
+    ]
+}
+
+/// A program that does not know pax records or long GNU names reads the path of
+/// the header.
+fn header_paths() -> Vec<Tampered> {
+    let long = |kind: u8, header: &str| {
+        let mut files = bag_files();
+        let good = Algorithm::Sha256.digest(GOOD);
+        for (path, bytes) in &mut files {
+            if path == MANIFEST {
+                bytes.extend(format!("{good}  data/good.txt\n").into_bytes());
+            }
+        }
+        files.retain(|(path, _)| path != "bag/bag-info.txt");
+        let name = "bag/data/good.txt";
+        let first = match kind {
+            PAX => pax(PAX, &format!("path={name}")),
+            _ => tar_entry(kind, "x", name.len(), name.as_bytes()),
+        };
+        tar(
+            &borrowed(&files),
+            &[first, tar_entry(FILE, header, GOOD.len(), GOOD)],
+        )
+    };
+    vec![
+        Tampered {
+            name: "a pax path and a header path out of the bag",
+            file: long(PAX, "../../evil.txt"),
+            finding: "Error | data/good.txt | A different program can read the path ../../evil.txt for this entry.",
+        },
+        Tampered {
+            name: "a pax path and an absolute header path",
+            file: long(PAX, "/evil.txt"),
+            finding: "Error | data/good.txt | A different program can read the path /evil.txt for this entry.",
+        },
+        Tampered {
+            name: "a pax path and the header path of a payload file",
+            file: long(PAX, "bag/data/a.txt"),
+            finding: "Error | data/good.txt | A different program can read the path data/a.txt for this entry.",
+        },
+        Tampered {
+            name: "a pax path and a different spelling of the path of a payload file",
+            file: long(PAX, "./bag//data/a.txt"),
+            finding: "Error | data/good.txt | A different program can read the path ./bag//data/a.txt for this entry.",
+        },
+        Tampered {
+            name: "a pax path and the header path of the manifest",
+            file: long(PAX, MANIFEST),
+            finding: "Error | data/good.txt | A different program can read the path manifest-sha256.txt for this entry.",
+        },
+        Tampered {
+            name: "a long GNU path and a header path out of the bag",
+            file: long(GNU_LONG_NAME, "../../evil.txt"),
+            finding: "Error | data/good.txt | A different program can read the path ../../evil.txt for this entry.",
+        },
+        Tampered {
+            name: "a long GNU path and the header path of a payload file",
+            file: long(GNU_LONG_NAME, "bag/data/a.txt"),
+            finding: "Error | data/good.txt | A different program can read the path data/a.txt for this entry.",
+        },
     ]
 }
 
@@ -241,6 +431,16 @@ fn roots() -> Vec<Tampered> {
             ),
             finding: "Error | data/secret.txt | The path goes out of the bag.",
         },
+        Tampered {
+            name: "a bag in the home folder",
+            file: bag(
+                "~/",
+                ("~/manifest-sha256.txt", None),
+                &files,
+                vec![named("~/data/secret.txt", 0, None, GOOD)],
+            ),
+            finding: "Error | data/secret.txt | The path goes out of the bag.",
+        },
     ]
 }
 
@@ -248,6 +448,9 @@ pub(crate) fn cases() -> Vec<Tampered> {
     let mut cases = fields();
     cases.extend(names_that_are_not_ascii());
     cases.extend(encodings());
+    cases.extend(names_that_are_not_utf8());
+    cases.extend(prefixes());
+    cases.extend(header_paths());
     cases.extend(roots());
     cases
 }

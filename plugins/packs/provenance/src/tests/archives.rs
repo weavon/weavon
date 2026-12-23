@@ -2,7 +2,11 @@ use weavon_archive::zip::ArchiveWriter;
 use weavon_plugin_kit::testing::{RawFile, raw_zip};
 use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 
-use super::fixtures::archive::{FOLDER, gzip, tar, tar_entry, with_unix_mode, zip, zip64};
+use super::fixtures::archive::{
+    FILE, FOLDER, GNU_LONG_NAME, PAX, gzip, pax, tar, tar_entry, with_header, with_unix_mode, zip,
+    zip64,
+};
+use super::fixtures::names::UTF8_NAME;
 use super::fixtures::tampered::{bag_files, borrowed};
 use super::fixtures::{BAG, BAG_TAR};
 use super::{convert, fact, findings};
@@ -138,8 +142,8 @@ fn name_that_is_not_ascii_can_have_a_field_with_the_same_name_in_utf8() {
     let old = b"notes/caf\x82.txt";
     let names = [
         (old.to_vec(), 0),
-        (files[1].0.into(), 1 << 11),
-        (old.to_vec(), 1 << 11),
+        (files[1].0.into(), UTF8_NAME),
+        (old.to_vec(), UTF8_NAME),
     ];
     let outlines = names.map(|(name, flags)| {
         let mut file = RawFile::stored(name, files[1].1);
@@ -149,12 +153,108 @@ fn name_that_is_not_ascii_can_have_a_field_with_the_same_name_in_utf8() {
         convert(&raw_zip(&[RawFile::stored(files[0].0, files[0].1), file]))
     });
     let expected = convert(&zip(&files));
-    let warning = "Warning | notes/caf\u{E9}.txt | A different program can read the path notes/caf\u{FFFD}.txt for this entry.";
-    assert!(findings(&outlines[0]).contains(warning), "{}", outlines[0]);
+    assert_eq!(outlines[0], expected);
     assert_eq!(outlines[1], expected);
-    let error = "Error | notes/caf\u{FFFD}.txt | A different program can read the path notes/caf\u{E9}.txt for this entry.";
+    let error = "Error | notes/caf\u{FFFD}.txt | The path is not UTF-8.";
     assert!(findings(&outlines[2]).contains(error), "{}", outlines[2]);
     assert!(!findings(&expected).contains("different program"));
+}
+
+/// A bag of `paths`, which has `entries` for its payload files. Each file has the
+/// content `note`.
+fn bag_of(paths: &[&str], entries: impl Fn(&str) -> Vec<Vec<u8>>) -> Vec<u8> {
+    let digest = Algorithm::Sha256.digest(b"note");
+    let lines = paths.iter().map(|path| format!("{digest}  {path}\n"));
+    let lines: String = lines.collect();
+    let version = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
+    let files = [
+        ("bag/bagit.txt", &version[..]),
+        ("bag/manifest-sha256.txt", lines.as_bytes()),
+    ];
+    let entries: Vec<_> = paths.iter().flat_map(|path| entries(path)).collect();
+    tar(&files, &entries)
+}
+
+fn assert_no_finding(name: &str, archive: &[u8]) {
+    let outline = convert(archive);
+    assert!(outline.contains("The bag is valid."), "{name}: {outline}");
+    assert_eq!(findings(&outline), "", "{name}");
+}
+
+#[test]
+fn names_in_code_page_437_that_differ_in_one_letter_can_have_unicode_paths() {
+    let digest = Algorithm::Sha256.digest(b"note");
+    let lines = format!("{digest}  data/\u{E9}.txt\n{digest}  data/\u{E2}.txt\n");
+    let version = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
+    let old = |raw: &[u8], path: &str| {
+        let mut file = RawFile::stored(raw, b"note");
+        file.extra = file.unicode_path(path);
+        file.local_extra.clone_from(&file.extra);
+        file
+    };
+    let bag = raw_zip(&[
+        RawFile::stored("bag/bagit.txt", version),
+        RawFile::stored("bag/manifest-sha256.txt", lines.as_bytes()),
+        old(b"bag/data/\x82.txt", "bag/data/\u{E9}.txt"),
+        old(b"bag/data/\x83.txt", "bag/data/\u{E2}.txt"),
+    ]);
+    assert_no_finding("two names", &bag);
+}
+
+/// An archive program that writes a long path, or a path that is not ASCII,
+/// puts a short form of the path in the header.
+#[test]
+fn tar_header_can_have_a_short_form_of_a_long_path() {
+    let folder = format!("data/{}", "k".repeat(90));
+    let in_folder = ["a.txt", "b.txt"].map(|name| format!("{folder}/{name}"));
+    let long = ["", "-2"].map(|end| format!("data/{}{end}.txt", "n".repeat(120)));
+    let accents = format!("data/{}.txt", "\u{E9}".repeat(70));
+    let paths = [&in_folder[0], &in_folder[1], &long[0], &long[1], &accents];
+    let paths = paths.map(String::as_str);
+    let entry = |header: &[u8]| {
+        let entry = tar_entry(FILE, "", 4, b"note");
+        with_header(entry, 0, &header[..header.len().min(100)])
+    };
+    let full = |path: &str| format!("bag/{path}");
+    let gnu_name = |path: &str| tar_entry(GNU_LONG_NAME, "x", path.len(), path.as_bytes());
+    let gnu = bag_of(&paths, |path| {
+        let path = full(path);
+        let folder = full(&folder) + "/";
+        let folder = [gnu_name(&folder), tar_entry(FOLDER, &folder[..100], 0, b"")];
+        let file = [gnu_name(&path), entry(path.as_bytes())];
+        if path.ends_with("k/a.txt") {
+            [folder, file].concat()
+        } else {
+            file.to_vec()
+        }
+    });
+    assert_no_finding("GNU names", &gnu);
+    let ascii = bag_of(&["data/caf\u{E9}.txt", "data/caf\u{E8}.txt"], |path| {
+        let path = full(path);
+        let header = path.replace(|letter: char| !letter.is_ascii(), "?");
+        vec![pax(PAX, &format!("path={path}")), entry(header.as_bytes())]
+    });
+    assert_no_finding("question marks", &ascii);
+    let middle = bag_of(&long.each_ref().map(String::as_str), |path| {
+        let header = format!("{}.txt", "n".repeat(94));
+        let entry = with_header(entry(header.as_bytes()), 345, b"bag/data");
+        vec![pax(PAX, &format!("path={}", full(path))), entry]
+    });
+    assert_no_finding("no end of the name", &middle);
+}
+
+#[test]
+fn tar_header_with_the_path_of_no_other_entry_is_a_warning() {
+    let bag = bag_of(&["data/a.txt"], |path| {
+        let path = format!("path=bag/{path}");
+        vec![pax(PAX, &path), tar_entry(FILE, "PaxHeader", 4, b"note")]
+    });
+    let outline = convert(&bag);
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    assert_eq!(
+        findings(&outline),
+        "Warning | data/a.txt | A different program can read the path PaxHeader for this entry."
+    );
 }
 
 #[test]

@@ -104,6 +104,8 @@ pub(crate) const FILE: u8 = b'0';
 pub(crate) const FOLDER: u8 = b'5';
 pub(crate) const PAX: u8 = b'x';
 pub(crate) const GLOBAL_PAX: u8 = b'g';
+/// The next entry has the path in the data of this one.
+pub(crate) const GNU_LONG_NAME: u8 = b'L';
 
 pub(crate) fn tar_entry(kind: u8, path: &str, size: usize, bytes: &[u8]) -> Vec<u8> {
     let mut header = [0; 512];
@@ -120,15 +122,28 @@ pub(crate) fn tar_entry(kind: u8, path: &str, size: usize, bytes: &[u8]) -> Vec<
     entry
 }
 
+/// Changes the bytes at `at` in the header of a tar entry, and the checksum.
+pub(crate) fn with_header(mut entry: Vec<u8>, at: usize, bytes: &[u8]) -> Vec<u8> {
+    entry[at..at + bytes.len()].copy_from_slice(bytes);
+    entry[148..156].fill(b' ');
+    let sum: u32 = entry[..512].iter().map(|&byte| u32::from(byte)).sum();
+    entry[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    entry
+}
+
 /// A tar entry with one pax record, `LENGTH KEY=VALUE` and a line end.
 /// `LENGTH` counts the whole record.
 pub(crate) fn pax(kind: u8, record: &str) -> Vec<u8> {
+    raw_pax(kind, record.as_bytes())
+}
+
+pub(crate) fn raw_pax(kind: u8, record: &[u8]) -> Vec<u8> {
     let mut len = record.len();
     while len != record.len() + len.to_string().len() + 2 {
         len = record.len() + len.to_string().len() + 2;
     }
-    let record = format!("{len} {record}\n");
-    tar_entry(kind, "pax", record.len(), record.as_bytes())
+    let record = [len.to_string().as_bytes(), b" ", record, b"\n"].concat();
+    tar_entry(kind, "pax", record.len(), &record)
 }
 
 pub(crate) fn tar(files: &[(&str, &[u8])], more: &[Vec<u8>]) -> Vec<u8> {
