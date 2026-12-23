@@ -15,6 +15,7 @@ use weavon_ast::{Block, Inline, MathType};
 use weavon_core::shared::{named_entity, numeric_entity};
 use weavon_plugin_kit::doc::{text_cell, trim_end, words};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 /// The mark between the fields of a note.
@@ -45,6 +46,11 @@ const UNITS_PER_WORD: u64 = 200;
 const UNITS_PER_TREE: u64 = 4_000;
 const UNITS_PER_TREE_BYTE: u64 = 120;
 const UNITS_PER_TREE_WORD: u64 = 450;
+/// The measured fuel to compare an open element with the names that a tag can
+/// end. The fuel of a tag has the fuel of `USUAL_LEVELS` elements.
+const UNITS_PER_LEVEL: u64 = 60;
+const UNITS_PER_LEVEL_NAME: u64 = 35;
+const USUAL_LEVELS: u64 = 8;
 
 /// The bytes that need more fuel than a letter, or that end a field.
 const HAS_UNITS: [bool; 256] = {
@@ -109,11 +115,11 @@ impl Units {
                 }
                 b'>' => {
                     is_in_tag = false;
-                    40
+                    70
                 }
                 b'=' if is_in_tag => 2_600,
                 b'/' if is_in_tag => 350,
-                b'=' | b'/' => 40,
+                b'=' | b'/' => 70,
                 b'}' if next.first() == Some(&b'}') => 8_000,
                 b'}' => 120,
                 b'&' => 1_850,
@@ -153,11 +159,11 @@ pub(super) const fn is_mark(byte: u8) -> bool {
     matches!(byte, 0..=0x08 | 0x0B | 0x0C | 0x0E..0x20 | b'"' | b'&' | b'<' | b'[' | b'\\' | b'{')
 }
 
-pub(super) fn blocks(html: &str) -> Result<Vec<Block>, Failure> {
+pub(super) fn blocks(html: &str, work: &Work) -> Result<Vec<Block>, Failure> {
     if next_mark(html).is_none() {
         return Ok(text_cell(html));
     }
-    let mut blocks = Walker::new(&Field).blocks(&nodes(html), 1)?;
+    let mut blocks = Walker::new(&Field).blocks(&nodes(html, work)?, 1)?;
     if let [Block::Para(inlines)] = blocks.as_mut_slice() {
         blocks = vec![Block::Plain(std::mem::take(inlines))];
     }
@@ -212,6 +218,8 @@ struct Tree {
     open: Vec<XmlElement>,
     text: String,
     missing: Vec<&'static str>,
+    /// The fuel to look through many open elements.
+    units: u64,
 }
 
 fn next_mark(text: &str) -> Option<usize> {
@@ -219,11 +227,12 @@ fn next_mark(text: &str) -> Option<usize> {
     text.as_bytes().iter().position(is_mark)
 }
 
-fn nodes(html: &str) -> Vec<XmlNode> {
+fn nodes(html: &str, work: &Work) -> Result<Vec<XmlNode>, Failure> {
     let mut tree = Tree {
         open: vec![element("")],
         text: String::with_capacity(html.len()),
         missing: Vec::new(),
+        units: 0,
     };
     let mut rest = html;
     while let Some(at) = next_mark(rest) {
@@ -237,13 +246,12 @@ fn nodes(html: &str) -> Vec<XmlNode> {
                 after
             }
         };
+        work.spend(1, std::mem::take(&mut tree.units))?;
     }
     tree.text.push_str(rest);
     tree.close(0);
-    tree.open
-        .pop()
-        .map(|root| root.children)
-        .unwrap_or_default()
+    let root = tree.open.pop();
+    Ok(root.map(|root| root.children).unwrap_or_default())
 }
 
 impl Tree {
@@ -339,17 +347,23 @@ impl Tree {
         }
     }
 
-    fn innermost(&self, names: &[&str], walls: &[&str]) -> Option<usize> {
+    fn innermost(&mut self, names: &[&str], walls: &[&str]) -> Option<usize> {
+        let mut found = None;
+        let mut levels = 0;
         for (place, element) in self.open.iter().enumerate().skip(1).rev() {
             let name = element.name.local.as_str();
             if walls.contains(&name) {
-                return None;
+                break;
             }
             if names.contains(&name) {
-                return Some(place);
+                found = Some(place);
+                break;
             }
+            levels += 1;
         }
-        None
+        let units = UNITS_PER_LEVEL + (names.len() + walls.len()) as u64 * UNITS_PER_LEVEL_NAME;
+        self.units += units * u64::saturating_sub(levels, USUAL_LEVELS);
+        found
     }
 
     /// Ends a cloze deletion. The text after its first `::` is the hint.

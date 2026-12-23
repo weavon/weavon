@@ -124,18 +124,15 @@ impl Page<'_> {
             |name| Ok(text_cell(name)),
         )?;
         self.push(&format!("]],[[{ATTR},0,[],["));
+        let work = self.work;
         for (at, note) in notes.iter().enumerate() {
             if at > 0 {
                 self.push(",");
             }
             let tags = has_tags.then_some(note.tags.as_str());
-            self.row(
-                note.fields(),
-                tags,
-                &has_text,
-                !note.has_marks,
-                field::blocks,
-            )?;
+            self.row(note.fields(), tags, &has_text, !note.has_marks, |text| {
+                field::blocks(text, work)
+            })?;
         }
         self.push(&format!("]]],[{ATTR},[]]]}}"));
         Ok(())
