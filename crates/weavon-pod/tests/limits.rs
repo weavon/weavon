@@ -1,4 +1,4 @@
-//! The deadline, the cancel token and the output limit of a conversion.
+//! The deadline and the cancel token of a conversion.
 
 use std::time::Instant;
 use weavon_core::{

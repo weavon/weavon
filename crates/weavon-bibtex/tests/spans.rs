@@ -134,3 +134,12 @@ fn an_endnote_record_ends_at_its_own_end_tag() {
         assert_eq!(spans("endnotexml", &text), expected);
     }
 }
+
+#[test]
+fn an_endnote_record_from_an_entity_has_no_span() {
+    let text = concat!(
+        "<!DOCTYPE xml [<!ENTITY r \"<record><key>k1</key></record>\">]>\n",
+        "<xml><records>&r;<record><key>k2</key></record></records></xml>\n",
+    );
+    assert_eq!(spans("endnotexml", text), [""; 0]);
+}
