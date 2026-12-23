@@ -1345,7 +1345,7 @@ mod tests {
     fn a_lock_and_a_sync_open_only_a_real_folder_and_do_not_wait() {
         use nix::sys::stat::Mode;
         type Open = fn(&Path) -> bool;
-        let dir = temp_root("edit-real-folder");
+        let dir = std::fs::canonicalize(temp_root("edit-real-folder")).unwrap();
         let path = |name: &str| dir.join(name);
         std::fs::create_dir(path("folder")).unwrap();
         nix::unistd::mkfifo(&path("pipe"), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
