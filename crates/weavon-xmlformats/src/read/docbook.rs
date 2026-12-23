@@ -3,8 +3,7 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MathType};
 
 use super::{
-    Element, Node, Read, add_class, append, attr, class, id, name, plain_caption,
-    set, space, str,
+    Element, Node, Read, add_class, append, attr, class, id, name, plain_caption, set, space, str,
 };
 
 pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
