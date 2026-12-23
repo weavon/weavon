@@ -2,7 +2,9 @@ use weavon_plugin_sdk::Failure;
 
 use super::fixtures::credential::{Draft, change_box, sized, store};
 use super::fixtures::der::{ocsp_response, stamp, stamp_response};
-use super::fixtures::signed::{TIME, revocation, salt, stamps, two_times};
+use super::fixtures::signed::{
+    TIME, full_certificate, full_structures, revocation, salt, stamps, two_times,
+};
 use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
     JPEG, LABEL, LATER_LABEL, PNG, builder, file_type, images_with_more_data, jpeg, media,
@@ -393,6 +395,15 @@ fn header_that_the_signature_does_not_cover_can_have_the_values_of_c2pa() {
         );
         assert_eq!(findings(&outline), signature_only());
     }
+}
+
+#[test]
+fn unsigned_values_with_each_optional_part_are_not_an_error() {
+    for (name, header) in full_structures() {
+        let outline = convert(&signed_with(1, header));
+        assert_eq!(findings(&outline), signature_only(), "{name}");
+    }
+    assert_eq!(findings(&convert(&full_certificate())), signature_only());
 }
 
 #[test]

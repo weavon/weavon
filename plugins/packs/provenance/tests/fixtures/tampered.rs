@@ -559,13 +559,20 @@ fn containers() -> Vec<Tampered> {
 }
 
 pub(crate) fn signed_with(part: usize, value: Value) -> Vec<u8> {
+    signed_with_parts(&[(part, value)])
+}
+
+/// A signed image with other values in the parts of its signature message.
+pub(crate) fn signed_with_parts(values: &[(usize, Value)]) -> Vec<u8> {
     let change = |content: &[u8]| {
         let (description, data) = content.split_at(content[3].into());
         let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
             return Vec::new();
         };
         let mut parts = message.items().to_vec();
-        parts[part] = value.clone();
+        for (part, value) in values {
+            parts[*part] = value.clone();
+        }
         let message = Value::Tag(tag, Box::new(Value::Array(parts)));
         [description, &sized(b"cbor", &message.to_bytes())].concat()
     };
@@ -766,9 +773,16 @@ fn signatures() -> Vec<Tampered> {
             finding,
         }
     };
-    let wrong = signed::wrong_headers().into_iter().map(case(
+    let wrong = signed::wrong_headers().into_iter();
+    let wrong = wrong.chain(signed::wrong_structures()).map(case(
         "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
     ));
+    let certificates = signed::wrong_unsigned_certificates().into_iter();
+    let certificates = certificates.map(|(name, file)| Tampered {
+        name,
+        file,
+        finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+    });
     let two_times = signed::two_times().into_iter().map(case(
         "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature has more than one time stamp, so its time is not known.",
     ));
@@ -787,7 +801,7 @@ fn signatures() -> Vec<Tampered> {
             Value::Bytes(Vec::new()),
         ),
     ];
-    cases.extend(wrong.chain(two_times));
+    cases.extend(wrong.chain(certificates).chain(two_times));
     cases
 }
 

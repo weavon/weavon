@@ -3,10 +3,12 @@ use provenance::c2pa::cbor::Value;
 use super::CERTIFICATE;
 use super::credential::sized;
 use super::der::{
-    GENERALIZED_TIME, UTC_TIME, certificate, certificate_with, element, ocsp_response,
-    ocsp_response_with, sequence, stamp, stamp_info, stamp_response, stamp_with,
+    GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_with, certificate_with_fields,
+    element, extensions, ocsp_response, ocsp_response_with, ocsp_response_with_data,
+    ocsp_response_with_fields, revocation_list, sequence, stamp, stamp_from, stamp_info,
+    stamp_response, stamp_with,
 };
-use super::tampered::{FORGED, signed_with};
+use super::tampered::{FORGED, signed_with, signed_with_parts};
 
 pub(crate) const TIME: &[u8] = b"20270101083000Z";
 const LATER_TIME: &[u8] = b"20301231235959Z";
@@ -112,6 +114,169 @@ pub(crate) fn wrong_headers() -> Vec<(&'static str, Value)> {
             )),
         ),
     ]
+}
+
+/// Values with a correct length and a wrong structure in the parts of a time
+/// stamp and of a certificate check that are optional or that the output does not
+/// show.
+pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
+    let long = FORGED.repeat(1_400).into_bytes();
+    let answer = |answer| Value::map([("rVals", revocation(answer))]);
+    let stamp2 = |stamp| Value::map([("sigTst2", stamps([stamp]))]);
+    let info = |more: &[u8]| stamp2(stamp_with(&stamp_info(TIME, more), b""));
+    let from = |parts: StampParts| stamp2(stamp_from(&stamp_info(TIME, b""), &parts));
+    let nested = (0..200).fold(vec![5, 0], |inner, _| sequence(&[&inner]));
+    let attribute = |value: &[u8]| {
+        let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, value)]);
+        element(0xA1, &attribute)
+    };
+    vec![
+        (
+            "a certificate check with a text in the place of its data",
+            answer(ocsp_response_with_data(&long)),
+        ),
+        (
+            "a certificate check with no data",
+            answer(ocsp_response_with_data(b"")),
+        ),
+        (
+            "a certificate check with a text in the place of its extensions",
+            answer(ocsp_response_with_fields(&element(0xA1, &long))),
+        ),
+        (
+            "a time stamp with a text in the place of its revocation lists",
+            from(StampParts {
+                revocations: &element(0xA1, &long),
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with a text in the place of its order",
+            info(&element(1, &long)),
+        ),
+        (
+            "a time stamp with an order that is not true or false",
+            info(&[1, 1, 1]),
+        ),
+        (
+            "a time stamp with a text in the place of its accuracy",
+            info(&sequence(&[&long])),
+        ),
+        (
+            "a time stamp with a nonce that has zeros before it",
+            info(&[2, 2, 0, 1]),
+        ),
+        (
+            "a time stamp with a text in the place of its authority",
+            info(&element(0xA0, &long)),
+        ),
+        (
+            "a time stamp with a text in the place of its extensions",
+            info(&element(0xA1, &long)),
+        ),
+        (
+            "a time stamp with a text in the place of its attributes",
+            from(StampParts {
+                attributes: &element(0xA1, &long),
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with a text in the value of an attribute",
+            from(StampParts {
+                attributes: &attribute(&long),
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with too many levels in the value of an attribute",
+            from(StampParts {
+                attributes: &attribute(&nested),
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with bytes in the parameter of an algorithm",
+            from(StampParts {
+                digest_parameter: &element(4, &long),
+                ..StampParts::default()
+            }),
+        ),
+    ]
+}
+
+/// A time stamp and a certificate check with each part that is optional.
+pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
+    let extensions = extensions(b"\x03\x02\x07\x80");
+    let accuracy = sequence(&[&[2, 1, 1], &[0x80, 1, 5], &[0x81, 1, 5]]);
+    let authority = element(0xA0, &element(0xA4, &sequence(&[])));
+    let last = [
+        &accuracy,
+        &[1, 1, 0xFF][..],
+        &[2, 1, 9],
+        &authority,
+        &element(0xA1, &extensions),
+    ];
+    let info = stamp_info(TIME, &last.concat());
+    let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, &extensions)]);
+    let parts = StampParts {
+        digest_parameter: &[5, 0],
+        revocations: &element(0xA1, &revocation_list(&extensions)),
+        attributes: &element(0xA1, &attribute),
+        more: b"",
+    };
+    let next_time = element(0xA0, &element(GENERALIZED_TIME, LATER_TIME));
+    let more = [next_time, element(0xA1, &extensions)].concat();
+    let answer = revocation(ocsp_response_with_fields(&more));
+    vec![
+        (
+            "a time stamp with each part",
+            Value::map([("sigTst2", stamps([stamp_from(&info, &parts)]))]),
+        ),
+        (
+            "a certificate check with each part",
+            Value::map([("rVals", answer)]),
+        ),
+    ]
+}
+
+pub(crate) fn full_certificate() -> Vec<u8> {
+    let extensions = element(0xA3, &extensions(b"\x03\x02\x07\x80"));
+    let last = [&[0x81, 2, 0, 7][..], &[0x82, 2, 0, 7], &extensions];
+    unsigned_certificate(Value::Bytes(certificate_with_fields(&last.concat())))
+}
+
+/// A signed image with `certificate` only in the header that the signature does
+/// not cover.
+pub(crate) fn unsigned_certificate(certificate: Value) -> Vec<u8> {
+    let algorithm = Value::Map(vec![(Value::Int(1), Value::Int(-7))]);
+    signed_with_parts(&[
+        (0, Value::Bytes(algorithm.to_bytes())),
+        (1, Value::Map(vec![(CERTIFICATES, certificate)])),
+    ])
+}
+
+pub(crate) fn wrong_unsigned_certificates() -> Vec<(&'static str, Vec<u8>)> {
+    let long = FORGED.repeat(1_400).into_bytes();
+    let with = |last: &[u8]| Value::Bytes(certificate_with_fields(last));
+    let cases = [
+        (
+            "a certificate with a text in the place of the number of its issuer",
+            with(&element(0x81, &long)),
+        ),
+        (
+            "a certificate with a text in the place of its extensions",
+            with(&element(0xA3, &sequence(&[&long]))),
+        ),
+        (
+            "a certificate with a text in the value of an extension",
+            with(&element(0xA3, &extensions(&long))),
+        ),
+        ("a text in the place of a certificate", FORGED.into()),
+        ("an empty list of certificates", Value::Array(Vec::new())),
+    ];
+    let cases = cases.map(|(name, certificate)| (name, unsigned_certificate(certificate)));
+    cases.into()
 }
 
 pub(crate) fn two_times() -> Vec<(&'static str, Value)> {
