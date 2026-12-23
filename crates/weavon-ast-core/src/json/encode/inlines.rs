@@ -2,93 +2,145 @@ use super::task::{
     DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, insert_tasks, leaf_pair,
     text_then, with_content,
 };
-use super::{Encode, write_escaped_bytes, write_escaped_word, write_string_bytes};
+use super::{Encode, Out, write_escaped_bytes, write_escaped_word, write_string_bytes};
 use crate::{Attr, Block, Citation, Format, Inline, MathType, QuoteType, Target, Text};
 
-/// Fast-encodes simple leaf inlines (`Str`, `Space`, `SoftBreak`, `LineBreak`,
-/// and short empty-attr `Code`) starting at `offset` directly into `out`.
-///
-/// Returns `None` when the entire slice was written, or `Some(offset)` at the
-/// first item that requires stack handling or flushing.
+/// Writes the simple inlines from `offset`, which are words, spaces, line
+/// breaks and code without attributes. Returns the offset of the first item
+/// that needs the stack or a flush, or `None` when it wrote each item.
 pub(super) fn inlines_fast(
     items: &[Inline],
-    mut offset: usize,
-    out: &mut Vec<u8>,
+    offset: usize,
+    out: &mut Out,
     flush_limit: usize,
 ) -> Option<usize> {
-    let len = items.len();
-    if offset >= len {
+    let mut rest = items.get(offset..)?;
+    if rest.is_empty() {
         return None;
     }
-    if flush_limit == usize::MAX {
-        out.reserve((len - offset).saturating_mul(24));
+    if offset > 0 {
+        out.text(b",");
     }
-    while offset < len {
-        let sep = offset > 0;
-        match &items[offset] {
+    loop {
+        out.fill(|room| write_words(&mut rest, room));
+        let [item, after @ ..] = rest else {
+            break;
+        };
+        if out.len() >= flush_limit {
+            break;
+        }
+        match item {
             Inline::Str(text) if text.len() <= STRING_PART => {
-                if sep {
-                    out.extend_from_slice(b",{\"t\":\"Str\",\"c\":\"");
-                } else {
-                    out.extend_from_slice(b"{\"t\":\"Str\",\"c\":\"");
-                }
+                out.text(OPEN);
                 write_escaped_word(out, text);
-                match items.get(offset + 1) {
-                    Some(Inline::Space) => {
-                        out.extend_from_slice(b"\"},{\"t\":\"Space\"}");
-                        offset += 2;
-                    }
-                    Some(Inline::SoftBreak) => {
-                        out.extend_from_slice(b"\"},{\"t\":\"SoftBreak\"}");
-                        offset += 2;
-                    }
-                    _ => {
-                        out.extend_from_slice(b"\"}");
-                        offset += 1;
-                    }
-                }
+                out.text(CLOSE);
             }
-            Inline::Space => {
-                if sep {
-                    out.extend_from_slice(b",{\"t\":\"Space\"}");
-                } else {
-                    out.extend_from_slice(b"{\"t\":\"Space\"}");
-                }
-                offset += 1;
-            }
-            Inline::SoftBreak => {
-                if sep {
-                    out.extend_from_slice(b",{\"t\":\"SoftBreak\"}");
-                } else {
-                    out.extend_from_slice(b"{\"t\":\"SoftBreak\"}");
-                }
-                offset += 1;
-            }
-            Inline::LineBreak => {
-                if sep {
-                    out.extend_from_slice(b",{\"t\":\"LineBreak\"}");
-                } else {
-                    out.extend_from_slice(b"{\"t\":\"LineBreak\"}");
-                }
-                offset += 1;
-            }
+            Inline::Space => out.text(SPACE),
+            Inline::SoftBreak => out.text(SOFT_BREAK),
+            Inline::LineBreak => out.text(b"{\"t\":\"LineBreak\"},"),
             Inline::Code(b) if b.0.is_empty() && b.1.len() <= STRING_PART => {
-                if sep {
-                    out.extend_from_slice(b",{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"");
-                } else {
-                    out.extend_from_slice(b"{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"");
-                }
+                out.text(b"{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"");
                 write_escaped_word(out, &b.1);
-                out.extend_from_slice(b"\"]}");
-                offset += 1;
+                out.text(b"\"]},");
             }
-            _ => return Some(offset),
+            _ => break,
         }
-        if out.len() >= flush_limit && offset < len {
-            return Some(offset);
-        }
+        rest = after;
     }
-    None
+    let next = items.len() - rest.len();
+    let ends_with_comma = next > 0;
+    if ends_with_comma {
+        out.remove_last(1);
+    }
+    (!rest.is_empty()).then_some(next)
+}
+
+const OPEN: &[u8; 16] = b"{\"t\":\"Str\",\"c\":\"";
+const CLOSE: &[u8; 3] = b"\"},";
+const CLOSE_AND_SPACE: &[u8; 17] = b"\"},{\"t\":\"Space\"},";
+const SPACE: &[u8; 14] = b"{\"t\":\"Space\"},";
+const SOFT_BREAK: &[u8; 18] = b"{\"t\":\"SoftBreak\"},";
+const LONGEST_WORD: usize = 3 * 8;
+const ROOM: usize = 64;
+const _: () = assert!(OPEN.len() + LONGEST_WORD + CLOSE_AND_SPACE.len() <= ROOM);
+
+/// Writes words and spaces and removes them from `items`. Returns the number
+/// of bytes.
+#[inline(always)]
+fn write_words(items: &mut &[Inline], mut room: &mut [u8]) -> usize {
+    let size = room.len();
+    while let (Some(start), [item, after @ ..]) = (room.first_chunk_mut::<ROOM>(), *items) {
+        let mut after = after;
+        let length = match item {
+            Inline::Str(text) => {
+                let Some(length) = write_word(start, text.as_bytes()) else {
+                    break;
+                };
+                if let [Inline::Space, rest @ ..] = after {
+                    after = rest;
+                    put(start, length, CLOSE_AND_SPACE)
+                } else {
+                    put(start, length, CLOSE)
+                }
+            }
+            Inline::Space => put(start, 0, SPACE),
+            Inline::SoftBreak => put(start, 0, SOFT_BREAK),
+            _ => break,
+        };
+        room = &mut room[length..];
+        *items = after;
+    }
+    size - room.len()
+}
+
+#[inline(always)]
+fn put<const N: usize>(room: &mut [u8; ROOM], at: usize, bytes: &[u8; N]) -> usize {
+    room[at..at + N].copy_from_slice(bytes);
+    at + N
+}
+
+/// Returns 0 when no byte needs an escape. The space and `!` also give a value
+/// above 0, because one test finds each byte below `#`.
+#[inline(always)]
+fn special(bytes: &[u8; 8]) -> u64 {
+    const ONES: u64 = u64::MAX / 0xff;
+    let word = u64::from_ne_bytes(*bytes);
+    let below = word.wrapping_sub(ONES * u64::from(b'#'));
+    let backslash = (word ^ (ONES * u64::from(b'\\'))).wrapping_sub(ONES);
+    (below | backslash) & !word & (ONES << 7)
+}
+
+#[inline(always)]
+fn write_word(room: &mut [u8; ROOM], text: &[u8]) -> Option<usize> {
+    let length = text.len();
+    if length > LONGEST_WORD || length == 0 {
+        return None;
+    }
+    let start = put(room, 0, OPEN);
+    let end = start + length;
+    let found = if let (Some(first), Some(last)) = (text.first_chunk::<8>(), text.last_chunk::<8>())
+    {
+        put(room, start, first);
+        let mut found = special(first) | special(last);
+        if let Some(middle) = text[8..].first_chunk::<8>() {
+            put(room, start + 8, middle);
+            found |= special(middle);
+        }
+        put(room, end - 8, last);
+        found
+    } else if let (Some(first), Some(last)) = (text.first_chunk::<4>(), text.last_chunk::<4>()) {
+        put(room, start, first);
+        put(room, end - 4, last);
+        let ([a, b, c, d], [e, f, g, h]) = (*first, *last);
+        special(&[a, b, c, d, e, f, g, h])
+    } else {
+        let (first, middle, last) = (text[0], text[length / 2], text[length - 1]);
+        room[start] = first;
+        room[start + length / 2] = middle;
+        room[end - 1] = last;
+        special(&[first, middle, last, b'x', b'x', b'x', b'x', b'x'])
+    };
+    (found == 0).then_some(end)
 }
 
 pub(super) enum Flow {
@@ -97,14 +149,15 @@ pub(super) enum Flow {
     Generic,
 }
 
-pub(super) fn close_nested<'a>(
+#[inline(always)]
+pub(super) fn close_nested<'a, const N: usize>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     base: usize,
-    close: &'static [u8],
+    close: &'static [u8; N],
 ) -> Flow {
     if stack.len() == base {
-        out.extend_from_slice(close);
+        out.text(close);
         return Flow::Next;
     }
     stack.insert(base, Task::Lit(close));
@@ -112,11 +165,11 @@ pub(super) fn close_nested<'a>(
 }
 
 #[inline(always)]
-pub(super) fn fast_inlines_then<'a>(
+pub(super) fn fast_inlines_then<'a, const N: usize>(
     inlines: &'a [Inline],
-    close: &'static [u8],
+    close: &'static [u8; N],
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) -> Flow {
     if let Some(next) = inlines_fast(inlines, 0, out, flush_limit) {
@@ -125,7 +178,7 @@ pub(super) fn fast_inlines_then<'a>(
         stack.push(Task::InlinesFrom(inlines, next));
         return Flow::Suspend { rest_at: base };
     }
-    out.extend_from_slice(close);
+    out.text(close);
     Flow::Next
 }
 
@@ -137,7 +190,7 @@ pub(super) fn inlines_from<'a>(
     items: &'a [Inline],
     mut offset: usize,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) {
@@ -150,7 +203,7 @@ pub(super) fn inlines_from<'a>(
         }
         let item = &items[offset];
         if offset > 0 {
-            out.push(b',');
+            out.text(b",");
         }
         let flow = if depth < DIRECT_DEPTH {
             match item {
@@ -251,7 +304,7 @@ fn emph_like_direct<'a>(
     item: &Inline,
     children: &'a [Inline],
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) -> Flow {
@@ -276,7 +329,7 @@ fn quoted_direct<'a>(
     kind: QuoteType,
     children: &'a [Inline],
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) -> Flow {
@@ -294,7 +347,7 @@ fn link_or_image_direct<'a>(
     item: &Inline,
     b: &'a (Attr, Vec<Inline>, Target),
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) -> Flow {
@@ -303,14 +356,14 @@ fn link_or_image_direct<'a>(
     } else {
         b"{\"t\":\"Image\",\"c\":["
     });
-    b.0.encode(out);
-    out.extend_from_slice(b",[");
+    b.0.write_to(out);
+    out.text(b",[");
     let base = stack.len();
     inlines_from(&b.1, 0, stack, out, flush_limit, depth + 1);
     if stack.len() == base {
-        out.extend_from_slice(b"],");
-        b.2.encode(out);
-        out.extend_from_slice(b"]}");
+        out.text(b"],");
+        b.2.write_to(out);
+        out.text(b"]}");
         return Flow::Next;
     }
     let tail = [Task::Lit(b"]}"), Task::Target(&b.2), Task::Lit(b"],")];
@@ -322,20 +375,20 @@ fn link_or_image_direct<'a>(
 fn span_direct<'a>(
     b: &'a (Attr, Vec<Inline>),
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) -> Flow {
-    out.extend_from_slice(b"{\"t\":\"Span\",\"c\":[");
-    b.0.encode(out);
-    out.extend_from_slice(b",[");
+    out.text(b"{\"t\":\"Span\",\"c\":[");
+    b.0.write_to(out);
+    out.text(b",[");
     let base = stack.len();
     inlines_from(&b.1, 0, stack, out, flush_limit, depth + 1);
     close_nested(stack, out, base, b"]]}")
 }
 
 #[inline(always)]
-fn math_direct(kind: MathType, text: &str, out: &mut Vec<u8>) -> Flow {
+fn math_direct(kind: MathType, text: &str, out: &mut Out) -> Flow {
     out.extend_from_slice(match kind {
         MathType::InlineMath => b"{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"",
         MathType::DisplayMath => b"{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"",
@@ -346,7 +399,7 @@ fn math_direct(kind: MathType, text: &str, out: &mut Vec<u8>) -> Flow {
 }
 
 #[inline(always)]
-fn raw_inline_direct(b: &(Format, Text), out: &mut Vec<u8>) -> Flow {
+fn raw_inline_direct(b: &(Format, Text), out: &mut Out) -> Flow {
     out.extend_from_slice(b"{\"t\":\"RawInline\",\"c\":[");
     write_string_bytes(out, &b.0.0);
     out.push(b',');
@@ -359,7 +412,7 @@ fn raw_inline_direct(b: &(Format, Text), out: &mut Vec<u8>) -> Flow {
 fn cite_direct<'a>(
     b: &'a (Vec<Citation>, Vec<Inline>),
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     depth: usize,
 ) -> Flow {
@@ -371,11 +424,11 @@ fn cite_direct<'a>(
         out.extend_from_slice(b"{\"citationId\":");
         write_string_bytes(out, &cit.id);
         out.extend_from_slice(b",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":");
-        cit.mode.encode(out);
+        cit.mode.write_to(out);
         out.extend_from_slice(b",\"citationNoteNum\":");
-        cit.note_num.encode(out);
+        cit.note_num.write_to(out);
         out.extend_from_slice(b",\"citationHash\":");
-        cit.hash.encode(out);
+        cit.hash.write_to(out);
         out.push(b'}');
     }
     out.extend_from_slice(b"],[");
@@ -388,7 +441,7 @@ fn cite_direct<'a>(
 fn note_direct<'a>(
     blocks: &'a [Block],
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) -> Flow {
     let [block @ (Block::Para(xs) | Block::Plain(xs))] = blocks else {
@@ -405,7 +458,7 @@ fn note_direct<'a>(
 pub(super) fn inline_step<'a>(
     inline: &'a Inline,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) {
     use Task as T;

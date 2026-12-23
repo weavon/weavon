@@ -96,7 +96,7 @@ pub fn show_byte_char(byte: u8) -> String {
 ///
 /// The value is `0.d1d2d3... * 10^exponent`. Each digit is a number from 0 to 9.
 pub fn show_digits(negative: bool, digits: &[u8], exponent: i64) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(digits.len() + "-0.0e-308".len());
     if negative {
         out.push('-');
     }
@@ -143,22 +143,91 @@ pub fn show_double(value: f64) -> String {
     show_digits(negative, &digits, exponent)
 }
 
+const MANTISSA_TOP: u64 = 1 << 52;
+const MIN_EXP: i64 = -1074;
+
 /// Returns the digits and the exponent of a finite, non-negative number, as
 /// `floatToDigits 10` does: the value is `0.d1d2d3... * 10^exponent`.
 pub fn float_to_digits(value: f64) -> (Vec<u8>, i64) {
     if value == 0.0 {
         return (vec![0], 0);
     }
-    const MANTISSA_TOP: u64 = 1 << 52;
-    const MIN_EXP: i64 = -1074;
+    digits_in_128_bits(value).unwrap_or_else(|| digits_in_big_integers(value))
+}
+
+/// Returns `f` and `e` of a finite, positive number `f * 2^e`.
+fn mantissa_and_exponent(value: f64) -> (u64, i64) {
     let bits = value.to_bits();
     let exp_bits = ((bits >> 52) & 0x7ff) as i64;
     let fraction = bits & (MANTISSA_TOP - 1);
-    let (f, e) = if exp_bits == 0 {
+    if exp_bits == 0 {
         (fraction, MIN_EXP)
     } else {
         (fraction | MANTISSA_TOP, exp_bits - 1075)
+    }
+}
+
+/// Runs the steps of [`digits_in_big_integers`] on fixed-point numbers. Each
+/// step is exact from about 1.4e-20 up to 2^52, and the result is `None`
+/// outside that range.
+fn digits_in_128_bits(value: f64) -> Option<(Vec<u8>, i64)> {
+    const EXACT: std::ops::Range<i64> = -118..0;
+    const POINT: u32 = 120;
+    const ONE: u128 = 1 << POINT;
+    let (f, e) = mantissa_and_exponent(value);
+    if !EXACT.contains(&e) {
+        return None;
+    }
+    let below_point = e.unsigned_abs() as u32;
+    let whole = f.checked_shr(below_point).unwrap_or(0);
+    let mut digits = Vec::with_capacity(20);
+    let (exponent, rest, scale) = if whole == 0 {
+        // `1233 / 4096` is `log10(2)`, so `power` is correct or 1 too high.
+        let power = (-1 - (((e + 52) * 1233) >> 12)) as u32;
+        let above = u128::from(2 * f + 1);
+        let fits = above * u128::from(10u64.pow(power)) <= 2 << below_point;
+        let power = if fits { power } else { power - 1 };
+        (-i64::from(power), f, 10u64.pow(power))
+    } else {
+        let mut left = whole;
+        while left > 0 {
+            digits.push((left % 10) as u8);
+            left /= 10;
+        }
+        digits.reverse();
+        (digits.len() as i64, f - (whole << below_point), 1)
     };
+    if rest == 0 {
+        while digits.last() == Some(&0) {
+            digits.pop();
+        }
+        return Some((digits, exponent));
+    }
+    let half_unit = u128::from(scale) << (POINT - 1 - below_point);
+    let mut rest = u128::from(rest) * half_unit * 2;
+    let mut up = half_unit;
+    // The next lower number is nearer when `f * 2^e` is a power of 2.
+    let mut down = half_unit >> u32::from(f == MANTISSA_TOP);
+    loop {
+        rest *= 10;
+        up *= 10;
+        down *= 10;
+        let digit = (rest >> POINT) as u8;
+        rest &= ONE - 1;
+        let (low, high) = (rest < down, rest + up > ONE);
+        if low || high {
+            let round_up = high && (!low || rest * 2 >= ONE);
+            digits.push(digit + u8::from(round_up));
+            return Some((digits, exponent));
+        }
+        digits.push(digit);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn digits_in_big_integers(value: f64) -> (Vec<u8>, i64) {
+    let (f, e) = mantissa_and_exponent(value);
     let f_big = Big::from_u64(f);
     let (r, s, m_up, m_dn) = if e >= 0 {
         let be = Big::from_u64(1).shl(e as u32);
@@ -414,6 +483,74 @@ mod tests {
         assert_eq!(show_double(f64::NAN), "NaN");
         assert_eq!(show_double(f64::INFINITY), "Infinity");
         assert_eq!(show_double(f64::NEG_INFINITY), "-Infinity");
+    }
+
+    fn number(f: u64, e: i64) -> f64 {
+        f64::from_bits(((e + 1075) as u64) << 52 | (f & (MANTISSA_TOP - 1)))
+    }
+
+    fn assert_exact_digits(value: f64) {
+        assert_eq!(
+            float_to_digits(value),
+            digits_in_big_integers(value),
+            "{value:e} with the bits {:#x}",
+            value.to_bits()
+        );
+    }
+
+    #[test]
+    fn each_exponent_of_the_fast_path_and_its_edges_give_exact_digits() {
+        for e in -120..=1 {
+            for near in 0..4 {
+                assert_exact_digits(number(MANTISSA_TOP + near, e));
+                assert_exact_digits(number(2 * MANTISSA_TOP - 1 - near, e));
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_at_a_boundary_give_exact_digits() {
+        let powers_of_10 = (-323..=308).map(|power| format!("1e{power}").parse().unwrap());
+        let powers_of_2 = (1..=2046).map(|exponent| f64::from_bits(exponent << 52));
+        let subnormal = (0..52).map(|bit| f64::from_bits(1 << bit));
+        let halves = (0..200).map(|half| f64::from(half) + 0.5);
+        let shares = (1..=200).flat_map(|part| [f64::from(part) / 200.0, 1.0 / f64::from(part)]);
+        let limits = [
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::EPSILON,
+            9_007_199_254_740_991.0,
+        ];
+        for value in powers_of_10
+            .chain(powers_of_2)
+            .chain(subnormal)
+            .chain(halves)
+            .chain(shares)
+            .chain(limits)
+        {
+            assert_exact_digits(value.next_down().max(5e-324));
+            assert_exact_digits(value);
+            assert_exact_digits(value.next_up().min(f64::MAX));
+        }
+    }
+
+    #[test]
+    fn random_numbers_give_exact_digits() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..1_500 {
+            let bits = random() >> 1;
+            if f64::from_bits(bits).is_finite() {
+                assert_exact_digits(f64::from_bits(bits));
+            }
+            assert_exact_digits(number(random(), -1 - (random() % 118) as i64));
+            assert_exact_digits((random() % 10_000_000 + 1) as f64 / 100_000.0);
+        }
     }
 
     #[test]

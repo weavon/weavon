@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::blocks::{block_lists_from, block_step, blocks_from, cells_from, rows_from};
 use super::inlines::{fast_inlines_then, inline_step, inlines_from};
-use super::{Encode, open_tag, tag_with, write_escaped_bytes, write_string_bytes};
+use super::{Encode, Out, open_tag, tag_with, write_escaped_bytes, write_string_bytes};
 use crate::{
     Attr, Block, Caption, Cell, Citation, ColSpec, Inline, MetaValue, Row, Table, TableBody,
     TableFoot, TableHead, Target, Text,
@@ -89,7 +89,7 @@ fn push_seq<'a>(stack: &mut Vec<Task<'a>>, close: &'static [u8], items: &[Task<'
 /// Pushes the steps of a JSON array with one step for each item.
 fn push_list<'a, T>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     items: &'a [T],
     task: fn(&'a T) -> Task<'a>,
 ) {
@@ -106,7 +106,7 @@ fn push_list<'a, T>(
 /// Writes `{"t":"TAG","c":[` and pushes the fields and the end `]}`.
 pub(super) fn constructor<'a>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     tag: &str,
     fields: &[Task<'a>],
 ) {
@@ -118,7 +118,7 @@ pub(super) fn constructor<'a>(
 /// Writes `{"t":"TAG","c":` and pushes the content and the end `}`.
 pub(super) fn with_content<'a>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     tag: &str,
     content: Task<'a>,
 ) {
@@ -137,7 +137,7 @@ pub(super) const STRING_PART: usize = 8 << 10;
 /// steps of the string are on the stack.
 pub(super) fn text_then<'a>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     text: &'a str,
     close: &'static [u8],
 ) -> bool {
@@ -184,7 +184,7 @@ pub(super) fn attr_has_long_text(attr: &Attr) -> bool {
 }
 
 /// Runs the encoder from one step until no step is left.
-pub(super) fn run(first: Task<'_>, out: &mut Vec<u8>) {
+pub(super) fn run(first: Task<'_>, out: &mut Out) {
     let mut stack = vec![first];
     while let Some(task) = stack.pop() {
         step(task, &mut stack, out, usize::MAX, false);
@@ -194,7 +194,7 @@ pub(super) fn run(first: Task<'_>, out: &mut Vec<u8>) {
 pub(super) fn step<'a>(
     task: Task<'a>,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     legacy_1_22: bool,
 ) {
@@ -233,7 +233,7 @@ pub(super) fn step<'a>(
             out.push(b'[');
             push_seq(stack, b"]", &[T::Str(&kv.0), T::Str(&kv.1)]);
         }
-        T::Leaf(value) => value.encode(out),
+        T::Leaf(value) => value.write_to(out),
         T::Block(block) => block_step(block, stack, out, flush_limit, legacy_1_22),
         T::Inline(inline) => inline_step(inline, stack, out, flush_limit),
         T::Meta(meta) => meta_task(meta, stack, out),
@@ -335,8 +335,8 @@ pub(super) fn step<'a>(
 #[inline(always)]
 fn bracketed<'a>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
-    fill: impl FnOnce(&mut Vec<Task<'a>>, &mut Vec<u8>),
+    out: &mut Out,
+    fill: impl FnOnce(&mut Vec<Task<'a>>, &mut Out),
 ) {
     out.push(b'[');
     let base = stack.len();
@@ -349,7 +349,7 @@ fn bracketed<'a>(
 }
 
 #[inline(always)]
-fn str_part<'a>(text: &'a str, from: usize, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn str_part<'a>(text: &'a str, from: usize, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     let mut end = from.saturating_add(STRING_PART).min(text.len());
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -361,9 +361,9 @@ fn str_part<'a>(text: &'a str, from: usize, stack: &mut Vec<Task<'a>>, out: &mut
 }
 
 #[inline(always)]
-fn attr_task<'a>(attr: &'a Attr, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn attr_task<'a>(attr: &'a Attr, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     if !attr_has_long_text(attr) {
-        attr.encode(out);
+        attr.write_to(out);
     } else {
         out.push(b'[');
         push_seq(
@@ -379,9 +379,9 @@ fn attr_task<'a>(attr: &'a Attr, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
 }
 
 #[inline(always)]
-fn target_task<'a>(target: &'a Target, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn target_task<'a>(target: &'a Target, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     if target.url.len() <= STRING_PART && target.title.len() <= STRING_PART {
-        target.encode(out);
+        target.write_to(out);
     } else {
         out.push(b'[');
         push_seq(stack, b"]", &[T::Str(&target.url), T::Str(&target.title)]);
@@ -393,7 +393,7 @@ fn str_list_from<'a>(
     items: &'a [Text],
     index: usize,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) {
     for (offset, item) in items.iter().enumerate().skip(index) {
@@ -421,7 +421,7 @@ fn key_values_from<'a>(
     items: &'a [(Text, Text)],
     index: usize,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) {
     for (offset, kv) in items.iter().enumerate().skip(index) {
@@ -449,7 +449,7 @@ fn key_values_from<'a>(
 }
 
 #[inline(always)]
-fn meta_task<'a>(meta: &'a MetaValue, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn meta_task<'a>(meta: &'a MetaValue, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     match meta {
         MetaValue::MetaMap(map) => with_content(stack, out, "MetaMap", T::MetaMap(map)),
         MetaValue::MetaList(items) => with_content(stack, out, "MetaList", T::Metas(items)),
@@ -467,16 +467,16 @@ fn meta_task<'a>(meta: &'a MetaValue, stack: &mut Vec<Task<'a>>, out: &mut Vec<u
 }
 
 #[inline(always)]
-fn cell_task<'a>(cell: &'a Cell, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>, flush_limit: usize) {
+fn cell_task<'a>(cell: &'a Cell, stack: &mut Vec<Task<'a>>, out: &mut Out, flush_limit: usize) {
     if (flush_limit == usize::MAX || cell.attr.is_empty()) && !attr_has_long_text(&cell.attr) {
         out.push(b'[');
-        cell.attr.encode(out);
+        cell.attr.write_to(out);
         out.push(b',');
-        cell.align.encode(out);
+        cell.align.write_to(out);
         out.push(b',');
-        cell.row_span.encode(out);
+        cell.row_span.write_to(out);
         out.push(b',');
-        cell.col_span.encode(out);
+        cell.col_span.write_to(out);
         out.extend_from_slice(b",[");
         if cell.content.is_empty() {
             out.extend_from_slice(b"]]");
@@ -510,7 +510,7 @@ fn cell_task<'a>(cell: &'a Cell, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>, f
 }
 
 #[inline(always)]
-fn meta_map<'a>(map: &'a BTreeMap<Text, MetaValue>, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn meta_map<'a>(map: &'a BTreeMap<Text, MetaValue>, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     out.push(b'{');
     stack.push(T::Lit(b"}"));
     let len = map.len();
@@ -525,7 +525,7 @@ fn meta_map<'a>(map: &'a BTreeMap<Text, MetaValue>, stack: &mut Vec<Task<'a>>, o
 }
 
 #[inline(always)]
-fn citation_task<'a>(citation: &'a Citation, stack: &mut Vec<Task<'a>>, out: &mut Vec<u8>) {
+fn citation_task<'a>(citation: &'a Citation, stack: &mut Vec<Task<'a>>, out: &mut Out) {
     out.extend_from_slice(b"{\"citationId\":");
     stack.push(T::Lit(b"}"));
     stack.push(T::Leaf(&citation.hash));
@@ -546,14 +546,14 @@ fn col_specs_from<'a>(
     specs: &'a [ColSpec],
     index: usize,
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
 ) {
     for (offset, spec) in specs.iter().enumerate().skip(index) {
         if offset > 0 {
             out.push(b',');
         }
-        spec.encode(out);
+        spec.write_to(out);
         if out.len() >= flush_limit && offset + 1 < specs.len() {
             stack.push(T::ColSpecsFrom(specs, offset + 1));
             return;
@@ -565,14 +565,14 @@ fn col_specs_from<'a>(
 /// string ([`text_then`]) puts steps on the stack.
 pub(super) fn leaf_pair<'a>(
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     tag: &str,
     first: &dyn Encode,
     text: &'a str,
 ) {
     open_tag(out, tag);
     out.extend_from_slice(b",\"c\":[");
-    first.encode(out);
+    first.write_to(out);
     out.push(b',');
     text_then(stack, out, text, b"]}");
 }

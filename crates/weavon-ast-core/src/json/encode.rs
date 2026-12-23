@@ -3,6 +3,7 @@
 mod blocks;
 mod figure_v1_22;
 mod inlines;
+mod out;
 mod task;
 
 use std::collections::BTreeMap;
@@ -13,12 +14,17 @@ use crate::{
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
     Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
+use out::Out;
 use task::{STRING_PART, Task, run, step};
 
 /// A type that the encoder can write as JSON bytes (always valid UTF-8).
 pub trait Encode {
+    fn write_to(&self, out: &mut Out);
+
     /// Appends the JSON bytes of the value.
-    fn encode(&self, out: &mut Vec<u8>);
+    fn encode(&self, out: &mut Vec<u8>) {
+        Out::append(out, |out| self.write_to(out));
+    }
 }
 
 /// Appends a JSON string literal to a `String`. Only `"`, `\` and control characters get escapes.
@@ -36,29 +42,29 @@ pub fn write_string(out: &mut String, text: &str) {
 #[inline(never)]
 fn write_escaped_str_slow(out: &mut String, text: &str) {
     let mut escaped = Vec::with_capacity(text.len() + 16);
-    write_escaped_bytes_slow(&mut escaped, text);
+    Out::append(&mut escaped, |out| write_escaped_bytes_slow(out, text));
     out.push_str(std::str::from_utf8(&escaped).unwrap_or_default());
 }
 
 /// Appends a JSON string literal to a byte buffer.
-fn write_string_bytes(out: &mut Vec<u8>, text: &str) {
-    out.push(b'"');
+fn write_string_bytes(out: &mut Out, text: &str) {
+    out.text(b"\"");
     write_escaped_word(out, text);
-    out.push(b'"');
+    out.text(b"\"");
 }
 
 /// Appends the escaped characters of a JSON string literal, without the
 /// quotes. Each escape belongs to one ASCII byte, so the text of two parts
 /// is the text of the whole.
 #[inline(never)]
-fn write_escaped_bytes(out: &mut Vec<u8>, text: &str) {
+fn write_escaped_bytes(out: &mut Out, text: &str) {
     write_escaped_word(out, text);
 }
 
 /// The body of [`write_escaped_bytes`]. It is inlined, because the encoder runs
 /// it for each word.
 #[inline(always)]
-fn write_escaped_word(out: &mut Vec<u8>, text: &str) {
+fn write_escaped_word(out: &mut Out, text: &str) {
     let bytes = text.as_bytes();
     if !super::swar::has_special(bytes) {
         out.extend_from_slice(bytes);
@@ -69,54 +75,53 @@ fn write_escaped_word(out: &mut Vec<u8>, text: &str) {
 
 #[cold]
 #[inline(never)]
-fn write_escaped_bytes_slow(out: &mut Vec<u8>, text: &str) {
-    let bytes = text.as_bytes();
-    let Some(mut index) = super::swar::find_special(bytes, 0) else {
-        out.extend_from_slice(bytes);
-        return;
-    };
-    let mut start = 0;
-    loop {
-        let byte = bytes[index];
-        let escape: &[u8] = match byte {
-            b'"' => b"\\\"",
-            b'\\' => b"\\\\",
-            b'\n' => b"\\n",
-            b'\r' => b"\\r",
-            b'\t' => b"\\t",
-            _ => b"",
-        };
-        out.extend_from_slice(&bytes[start..index]);
-        if escape.is_empty() {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            out.extend_from_slice(&[
-                b'\\',
-                b'u',
-                b'0',
-                b'0',
-                HEX[usize::from(byte >> 4)],
-                HEX[usize::from(byte & 0xf)],
-            ]);
-        } else {
-            out.extend_from_slice(escape);
+fn write_escaped_bytes_slow(out: &mut Out, text: &str) {
+    let mut rest = text.as_bytes();
+    while let Some((block, after)) = rest.split_first_chunk() {
+        out.text(block);
+        let special = super::swar::special_bits(u64::from_le_bytes(*block));
+        if special == 0 {
+            rest = after;
+            continue;
         }
-        start = index + 1;
-        match super::swar::find_special(bytes, start) {
-            Some(next) => index = next,
-            None => break,
+        let plain = special.trailing_zeros() as usize / 8;
+        out.remove_last(block.len() - plain);
+        write_escape(out, block[plain]);
+        rest = &rest[plain + 1..];
+    }
+    for &byte in rest {
+        if super::swar::is_special(byte) {
+            write_escape(out, byte);
+        } else {
+            out.push(byte);
         }
     }
-    out.extend_from_slice(&bytes[start..]);
+}
+
+fn write_escape(out: &mut Out, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let short = match byte {
+        b'"' | b'\\' => byte,
+        b'\n' => b'n',
+        b'\r' => b'r',
+        b'\t' => b't',
+        _ => {
+            let (high, low) = (HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]);
+            out.text(&[b'\\', b'u', b'0', b'0', high, low]);
+            return;
+        }
+    };
+    out.text(&[b'\\', short]);
 }
 
 impl Encode for Text {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         write_string_bytes(out, self);
     }
 }
 
 impl Encode for i64 {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         if (0..=9).contains(self) {
             out.push(b'0' + *self as u8);
             return;
@@ -133,14 +138,14 @@ impl Encode for i64 {
             }
         }
         if *self < 0 {
-            out.push(b'-');
+            out.text(b"-");
         }
         out.extend_from_slice(&buffer[at..]);
     }
 }
 
 impl Encode for f64 {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         if self.is_nan() {
             out.extend_from_slice(b"null");
         } else if self.is_infinite() {
@@ -156,45 +161,45 @@ impl Encode for f64 {
 }
 
 impl Encode for bool {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         out.extend_from_slice(if *self { b"true" } else { b"false" });
     }
 }
 
 impl<T: Encode> Encode for Vec<T> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.as_slice().encode(out);
+    fn write_to(&self, out: &mut Out) {
+        self.as_slice().write_to(out);
     }
 }
 
 impl<T: Encode> Encode for [T] {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         out.push(b'[');
         for (index, item) in self.iter().enumerate() {
             if index > 0 {
                 out.push(b',');
             }
-            item.encode(out);
+            item.write_to(out);
         }
         out.push(b']');
     }
 }
 
 impl<T: Encode> Encode for Option<T> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         match self {
-            Some(value) => value.encode(out),
+            Some(value) => value.write_to(out),
             None => out.extend_from_slice(b"null"),
         }
     }
 }
 
 impl<A: Encode, B: Encode> Encode for (A, B) {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         out.push(b'[');
-        self.0.encode(out);
+        self.0.write_to(out);
         out.push(b',');
-        self.1.encode(out);
+        self.1.write_to(out);
         out.push(b']');
     }
 }
@@ -203,75 +208,65 @@ impl<A: Encode, B: Encode> Encode for (A, B) {
 macro_rules! array {
     ($out:expr, $first:expr $(, $rest:expr)* $(,)?) => {{
         $out.push(b'[');
-        $first.encode($out);
-        $( $out.push(b','); $rest.encode($out); )*
+        $first.write_to($out);
+        $( $out.push(b','); $rest.write_to($out); )*
         $out.push(b']');
     }};
 }
 
-/// Appends `{"t":"TAG"` and, when there is content, `,"c":` and the content.
+/// Appends `{"t":"TAG"`.
 #[inline]
-fn open_tag(out: &mut Vec<u8>, tag: &str) {
+fn open_tag(out: &mut Out, tag: &str) {
     out.extend_from_slice(b"{\"t\":\"");
     out.extend_from_slice(tag.as_bytes());
     out.push(b'"');
 }
 
 #[inline]
-fn tag_only(out: &mut Vec<u8>, tag: &str) {
+fn tag_only(out: &mut Out, tag: &str) {
     open_tag(out, tag);
     out.push(b'}');
 }
 
 #[inline]
-fn tag_with<T: Encode + ?Sized>(out: &mut Vec<u8>, tag: &str, content: &T) {
+fn tag_with<T: Encode + ?Sized>(out: &mut Out, tag: &str, content: &T) {
     open_tag(out, tag);
     out.extend_from_slice(b",\"c\":");
-    content.encode(out);
+    content.write_to(out);
     out.push(b'}');
 }
 
 impl Encode for Attr {
     #[inline]
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         if self.is_empty() {
-            out.extend_from_slice(b"[\"\",[],[]]");
+            out.text(b"[\"\",[],[]]");
             return;
         }
-        out.push(b'[');
-        self.id.encode(out);
-        out.push(b',');
-        self.classes.encode(out);
-        out.push(b',');
-        out.push(b'[');
-        for (index, (key, value)) in self.attributes.iter().enumerate() {
-            if index > 0 {
-                out.push(b',');
-            }
-            out.push(b'[');
-            write_string_bytes(out, key);
-            out.push(b',');
-            write_string_bytes(out, value);
-            out.push(b']');
-        }
-        out.extend_from_slice(b"]]");
+        out.text(b"[");
+        self.id.write_to(out);
+        out.text(b",");
+        self.classes.write_to(out);
+        out.text(b",");
+        self.attributes.write_to(out);
+        out.text(b"]");
     }
 }
 
 impl Encode for Target {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         array!(out, self.url, self.title);
     }
 }
 
 impl Encode for Format {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         write_string_bytes(out, &self.0);
     }
 }
 
 impl Encode for ListAttributes {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         array!(out, self.start, self.style, self.delim);
     }
 }
@@ -281,7 +276,7 @@ macro_rules! encode_enum {
     ($type:ident { $($variant:ident),+ $(,)? }) => {
         impl Encode for $type {
             #[inline]
-            fn encode(&self, out: &mut Vec<u8>) {
+            fn write_to(&self, out: &mut Out) {
                 out.extend_from_slice(match self {
                     $($type::$variant => concat!("{\"t\":\"", stringify!($variant), "\"}").as_bytes(),)+
                 });
@@ -327,11 +322,11 @@ encode_enum!(Alignment {
 
 impl Encode for ColWidth {
     #[inline]
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         match self {
             ColWidth::ColWidth(width) => {
                 out.extend_from_slice(b"{\"t\":\"ColWidth\",\"c\":");
-                width.encode(out);
+                width.write_to(out);
                 out.push(b'}');
             }
             ColWidth::ColWidthDefault => out.extend_from_slice(b"{\"t\":\"ColWidthDefault\"}"),
@@ -340,7 +335,7 @@ impl Encode for ColWidth {
 }
 
 impl Encode for ColSpec {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         array!(out, self.align, self.width);
     }
 }
@@ -350,7 +345,7 @@ macro_rules! encode_with_stack {
     ($($type:ty => $task:expr;)+) => {
         $(
             impl Encode for $type {
-                fn encode(&self, out: &mut Vec<u8>) {
+                fn write_to(&self, out: &mut Out) {
                     run(($task)(self), out);
                 }
             }
@@ -374,13 +369,13 @@ encode_with_stack! {
 }
 
 impl Encode for Meta {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         run(Task::MetaMap(&self.0), out);
     }
 }
 
 impl Encode for Pandoc {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn write_to(&self, out: &mut Out) {
         // The callback never fails, so the result is always `Ok`.
         let _ = encode_pandoc(self, out, usize::MAX, false, |_| Ok(()));
     }
@@ -389,7 +384,9 @@ impl Encode for Pandoc {
 /// Appends the Pandoc 1.22.2.1 JSON bytes of `doc` to `out`, downgrading every
 /// `Block::Figure` across the entire document tree.
 pub fn encode_pandoc_v1_22(doc: &Pandoc, out: &mut Vec<u8>) {
-    let _ = encode_pandoc(doc, out, usize::MAX, true, |_| Ok(()));
+    Out::append(out, |out| {
+        let _ = encode_pandoc(doc, out, usize::MAX, true, |_| Ok(()));
+    });
 }
 
 /// The buffer size from which [`encode_pandoc_to`] writes to its sink.
@@ -402,15 +399,15 @@ pub fn encode_pandoc_to<W: std::io::Write + ?Sized>(
     doc: &Pandoc,
     writer: &mut W,
 ) -> std::io::Result<()> {
-    let mut out = Vec::with_capacity(FLUSH_SIZE + STRING_PART + 1024);
+    let mut out = Out::with_room(FLUSH_SIZE + STRING_PART + 1024);
     encode_pandoc(doc, &mut out, FLUSH_SIZE, false, |out| {
         if out.len() >= FLUSH_SIZE {
-            writer.write_all(out)?;
-            out.clear();
+            writer.write_all(out.written())?;
+            out.remove_last(out.len());
         }
         Ok(())
     })?;
-    writer.write_all(&out)
+    writer.write_all(out.written())
 }
 
 const _: () = assert!(
@@ -421,10 +418,10 @@ const _: () = assert!(
 /// step of the encoder.
 fn encode_pandoc(
     doc: &Pandoc,
-    out: &mut Vec<u8>,
+    out: &mut Out,
     flush_limit: usize,
     legacy_1_22: bool,
-    mut flush: impl FnMut(&mut Vec<u8>) -> std::io::Result<()>,
+    mut flush: impl FnMut(&mut Out) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let mut stack = if doc.meta.0.is_empty() {
         if legacy_1_22 {
@@ -551,6 +548,120 @@ mod tests {
         let mut out = String::from("[");
         write_string(&mut out, text);
         assert_eq!(out, format!("[{escaped}"));
+    }
+
+    fn plain_json(inlines: &[Inline]) -> String {
+        let items: Vec<String> = inlines
+            .iter()
+            .map(|inline| match inline {
+                Inline::Str(text) => {
+                    let escape = |c: char| match c {
+                        '"' | '\\' => format!("\\{c}"),
+                        '\n' => "\\n".to_owned(),
+                        '\r' => "\\r".to_owned(),
+                        '\t' => "\\t".to_owned(),
+                        '\0'..='\u{1f}' => format!("\\u{:04x}", u32::from(c)),
+                        _ => c.to_string(),
+                    };
+                    let text: String = text.chars().map(escape).collect();
+                    format!("{{\"t\":\"Str\",\"c\":\"{text}\"}}")
+                }
+                Inline::Space => "{\"t\":\"Space\"}".to_owned(),
+                Inline::SoftBreak => "{\"t\":\"SoftBreak\"}".to_owned(),
+                Inline::LineBreak => "{\"t\":\"LineBreak\"}".to_owned(),
+                Inline::Emph(inner) => {
+                    format!("{{\"t\":\"Emph\",\"c\":{}}}", plain_json(inner))
+                }
+                other => unreachable!("{other:?}"),
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    fn assert_plain_json(inlines: Vec<Inline>) {
+        let expected = format!(
+            "{{\"pandoc-api-version\":[1,23,1,2],\"meta\":{{}},\"blocks\":[{{\"t\":\"Para\",\"c\":{}}}]}}",
+            plain_json(&inlines)
+        );
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(inlines)],
+        };
+        assert_eq!(json(&doc), expected);
+        let mut streamed = Vec::new();
+        encode_pandoc_to(&doc, &mut streamed).unwrap();
+        assert_eq!(String::from_utf8(streamed).unwrap(), expected);
+    }
+
+    #[test]
+    fn each_character_is_correct_at_each_place_of_a_word() {
+        let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let special =
+            ('\0'..='\u{7f}').chain(['\u{80}', '\u{e9}', '\u{a0}', '\u{2028}', '\u{1f600}']);
+        let mut words = vec![Inline::Str(Text::default())];
+        for c in special {
+            for length in (0..=33).chain([48]) {
+                for place in 0..=length {
+                    let (before, after) = letters[..length].split_at(place);
+                    words.push(Inline::Str(Text::from(format!("{before}{c}{after}"))));
+                    if (length + place) % 3 != 0 {
+                        words.push(Inline::Space);
+                    }
+                }
+            }
+        }
+        words.extend((0..=100).map(|length| Inline::Str(Text::from("x".repeat(length)))));
+        words.push(Inline::Str(Text::from(
+            "long \"text\" ".repeat(3 * STRING_PART / 12),
+        )));
+        assert_plain_json(words);
+    }
+
+    #[test]
+    fn mixed_inlines_of_each_length_have_the_correct_commas() {
+        let kinds = [
+            Inline::Space,
+            Inline::Str(Text::from("a")),
+            Inline::SoftBreak,
+            Inline::Str(Text::from("four")),
+            Inline::Str(Text::from("twenty-four bytes long..")),
+            Inline::Space,
+            Inline::Str(Text::from("a \"quote\"")),
+            Inline::LineBreak,
+            Inline::Str(Text::from("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}")),
+            Inline::Str(Text::default()),
+            Inline::Emph(vec![Inline::Str(Text::from("in")), Inline::Space]),
+            Inline::Emph(vec![]),
+        ];
+        let mut state = 7_usize;
+        let mut random = |below: usize| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+            (state >> 8) % below
+        };
+        for length in 0..=200 {
+            let widest = 3 + length % (kinds.len() - 2);
+            assert_plain_json((0..length).map(|_| kinds[random(widest)].clone()).collect());
+        }
+        assert_plain_json((0..20_000).map(|_| kinds[random(5)].clone()).collect());
+    }
+
+    #[test]
+    fn the_text_follows_the_bytes_of_the_buffer_and_stays_in_its_capacity() {
+        for words in [0, 1, 40, 3_000] {
+            let doc = Pandoc {
+                meta: Meta::default(),
+                blocks: vec![Block::Para(vec![Inline::Str(Text::from("word")); words])],
+            };
+            let text = json(&doc);
+            for before in ["", "[", &"x".repeat(100_000)] {
+                let mut out = Vec::with_capacity(before.len() + text.len() + (4 << 10));
+                out.extend_from_slice(before.as_bytes());
+                let start = out.as_ptr();
+                doc.encode(&mut out);
+                assert_eq!(out.as_ptr(), start);
+                assert_eq!(out, format!("{before}{text}").as_bytes());
+            }
+        }
     }
 
     #[test]
