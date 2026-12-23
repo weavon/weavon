@@ -6,7 +6,7 @@ use weavon::ast::source::{LineIndex, NodePath, SourceSpan};
 use weavon::ast::{Attr, Block, Caption, Inline, Pandoc, Table};
 use weavon_core::FormatId;
 
-use super::SourceMapEntry;
+use super::page::{Annotated, Entry, Mark, Top};
 
 /// Converts a byte [`SourceSpan`] to an inclusive 1-based `(start_line, end_line)`
 /// range in `source`, trimming trailing line breaks so a block ending with `\n`
@@ -49,10 +49,10 @@ fn resolve_node_span(spans: &SpanTable, path: &NodePath, children: &[Block]) -> 
     covered.or_else(|| spans.get_or_ancestor(path))
 }
 
-#[derive(Debug, Clone)]
 struct BlockAnnotation {
-    start_line: u32,
-    end_line: u32,
+    lines: (u32, u32),
+    /// The index in [`Annotated::tops`].
+    top: Option<usize>,
 }
 
 #[derive(Default)]
@@ -65,37 +65,24 @@ struct AnnotationQueues {
     tables: VecDeque<BlockAnnotation>,
     figures: VecDeque<BlockAnnotation>,
     divs: VecDeque<BlockAnnotation>,
-    entries: Vec<SourceMapEntry>,
-    next_id: usize,
+    entries: Vec<Entry>,
+    tops: Vec<Top>,
 }
 
 impl AnnotationQueues {
-    fn alloc_id(&mut self, attr_id: &str) -> String {
-        let idx = self.next_id;
-        self.next_id += 1;
-        if attr_id.is_empty() {
-            weavon_ast::join_text!("wv-block-", idx)
-        } else {
-            attr_id.to_owned()
-        }
-    }
-
-    fn record_entry(
-        &mut self,
-        attr_id: &str,
-        kind: &'static str,
-        tag: &'static str,
-        start_line: u32,
-        end_line: u32,
-    ) {
-        let id = self.alloc_id(attr_id);
-        self.entries.push(SourceMapEntry {
-            id,
-            kind,
-            tag,
-            start_line,
-            end_line,
-        });
+    fn are_empty(&self) -> bool {
+        [
+            &self.headings,
+            &self.paras,
+            &self.items,
+            &self.blockquotes,
+            &self.codeblocks,
+            &self.tables,
+            &self.figures,
+            &self.divs,
+        ]
+        .into_iter()
+        .all(VecDeque::is_empty)
     }
 }
 
@@ -142,13 +129,23 @@ impl Collector<'_> {
         tag: &'static str,
     ) {
         if let Some(span) = resolve_node_span(self.spans, path, children) {
-            let (start_line, end_line) = span_lines(self.index, self.source, span);
-            queue(&mut self.queues).push_back(BlockAnnotation {
-                start_line,
-                end_line,
+            let lines = span_lines(self.index, self.source, span);
+            let is_top = path.depth() == 1 && matches!(kind, "heading" | "paragraph");
+            let top = is_top.then(|| {
+                self.queues.tops.push(Top {
+                    source: span.start as usize,
+                    entry: self.queues.entries.len(),
+                    tag: None,
+                });
+                self.queues.tops.len() - 1
             });
-            self.queues
-                .record_entry(attr_id, kind, tag, start_line, end_line);
+            queue(&mut self.queues).push_back(BlockAnnotation { lines, top });
+            self.queues.entries.push(Entry {
+                id: attr_id.to_owned(),
+                kind,
+                tag,
+                lines,
+            });
         }
     }
 
@@ -298,16 +295,10 @@ impl Collector<'_> {
     }
 }
 
-/// Annotates rendered preview HTML blocks with `data-source-line` and
-/// `data-source-line-end` (plus `data-wv-line` on headings) using Track C's
-/// [`SpanTable`] and [`LineIndex`], and returns the matching
-/// [`SourceMapEntry`] list for `GET /sourcemap`.
-pub(super) fn annotate_with_source_map(
-    html: &str,
-    doc: &Pandoc,
-    spans: &SpanTable,
-    source: &str,
-) -> (String, Vec<SourceMapEntry>) {
+/// Finds the places in rendered preview HTML that get the source lines of a
+/// block, from the [`SpanTable`] of the conversion, and the matching
+/// [`Entry`] list for `GET /sourcemap`.
+pub(super) fn annotate(html: &str, doc: &Pandoc, spans: &SpanTable, source: &str) -> Annotated {
     if spans.is_empty() {
         return annotate_headings_fallback(html, source);
     }
@@ -319,14 +310,12 @@ pub(super) fn annotate_with_source_map(
         queues: AnnotationQueues::default(),
     };
     collector.blocks(&doc.blocks, &NodePath::root());
-    let mut queues = collector.queues;
-    let annotated = inject_source_attributes(html, &mut queues);
-    (annotated, queues.entries)
+    place_marks(html, collector.queues)
 }
 
 /// Finds the byte index of the closing `>` of an HTML tag starting at `html[0] == '<'`,
 /// respecting single- and double-quoted attribute values.
-fn find_tag_end(html: &str) -> Option<usize> {
+pub(super) fn find_tag_end(html: &str) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut i = 1;
     let mut quote: Option<u8> = None;
@@ -344,8 +333,10 @@ fn find_tag_end(html: &str) -> Option<usize> {
     None
 }
 
-fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String {
-    let mut out = String::with_capacity(html.len() + 48 * queues.entries.len());
+fn place_marks(html: &str, mut queues: AnnotationQueues) -> Annotated {
+    let mut marks = Vec::with_capacity(queues.entries.len());
+    let mut footnotes = None;
+    let mut is_in_step = true;
     let mut rest = html;
     let mut skip_pre: usize = 0;
     let mut skip_svg: usize = 0;
@@ -354,21 +345,19 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
     let mut skip_footnotes: usize = 0;
 
     while let Some(lt) = rest.find('<') {
-        out.push_str(rest.at(..lt));
         rest = rest.at(lt..);
+        let tag_at = html.len() - rest.len();
 
-        // Copy HTML comments verbatim.
+        // A comment has no block.
         if rest.starts_with("<!--") {
             let end = rest.find("-->").map_or(rest.len(), |pos| pos + 3);
-            out.push_str(rest.at(..end));
             rest = rest.at(end..);
             continue;
         }
         let Some(gt) = find_tag_end(rest) else {
-            out.push_str(rest);
-            return out;
+            is_in_step = false;
+            break;
         };
-        let tag_slice = rest.at(..=gt);
         let inner = rest.at(1..gt);
         rest = rest.at(gt + 1..);
 
@@ -386,12 +375,10 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
                 "section" => skip_footnotes = skip_footnotes.saturating_sub(1),
                 _ => {}
             }
-            out.push_str(tag_slice);
             continue;
         }
 
         if trimmed.starts_with('!') || trimmed.starts_with('?') {
-            out.push_str(tag_slice);
             continue;
         }
 
@@ -407,35 +394,30 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
             if name == "script" && !self_closing {
                 skip_script += 1;
             }
-            out.push_str(tag_slice);
             continue;
         }
         if skip_style > 0 {
             if name == "style" && !self_closing {
                 skip_style += 1;
             }
-            out.push_str(tag_slice);
             continue;
         }
         if skip_svg > 0 {
             if name == "svg" && !self_closing {
                 skip_svg += 1;
             }
-            out.push_str(tag_slice);
             continue;
         }
         if skip_pre > 0 {
             if name == "pre" && !self_closing {
                 skip_pre += 1;
             }
-            out.push_str(tag_slice);
             continue;
         }
         if skip_footnotes > 0 {
             if name == "section" && !self_closing {
                 skip_footnotes += 1;
             }
-            out.push_str(tag_slice);
             continue;
         }
 
@@ -445,23 +427,20 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
                 || attrs_part.contains(r#"class="footnotes"#))
         {
             skip_footnotes += 1;
-            out.push_str(tag_slice);
+            footnotes = footnotes.or(Some(tag_at));
             continue;
         }
 
         if name == "script" && !self_closing {
             skip_script += 1;
-            out.push_str(tag_slice);
             continue;
         }
         if name == "style" && !self_closing {
             skip_style += 1;
-            out.push_str(tag_slice);
             continue;
         }
         if name == "svg" && !self_closing {
             skip_svg += 1;
-            out.push_str(tag_slice);
             continue;
         }
 
@@ -470,89 +449,79 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
                 || attrs_part.contains(r#"class="sourceCode "#)
                 || attrs_part.contains(r#"class="callout-title""#));
 
-        let (annotation, is_heading) = match name.as_str() {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => (queues.headings.pop_front(), true),
-            "p" => (queues.paras.pop_front(), false),
-            "li" => (queues.items.pop_front(), false),
-            "blockquote" => (queues.blockquotes.pop_front(), false),
+        let queue = match name.as_str() {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => &mut queues.headings,
+            "p" => &mut queues.paras,
+            "li" => &mut queues.items,
+            "blockquote" => &mut queues.blockquotes,
             "pre" => {
                 if !self_closing {
                     skip_pre += 1;
                 }
-                (queues.codeblocks.pop_front(), false)
+                &mut queues.codeblocks
             }
-            "table" => (queues.tables.pop_front(), false),
-            "figure" => (queues.figures.pop_front(), false),
-            "div" if !is_synthetic_div => (queues.divs.pop_front(), false),
-            _ => (None, false),
+            "table" => &mut queues.tables,
+            "figure" => &mut queues.figures,
+            "div" if !is_synthetic_div => &mut queues.divs,
+            _ => continue,
         };
-
-        if let Some(ann) = annotation {
-            let prefix_len = 1 + (trimmed.as_ptr() as usize - inner.as_ptr() as usize) + name_end;
-            out.push_str(tag_slice.at(..prefix_len));
-            out.push_str(&weavon_ast::join_text!(
-                " data-source-line=\"",
-                ann.start_line,
-                "\" data-source-line-end=\"",
-                ann.end_line,
-                "\""
-            ));
-            if is_heading {
-                out.push_str(&weavon_ast::join_text!(
-                    " data-wv-line=\"",
-                    ann.start_line,
-                    "\""
-                ));
-            }
-            out.push_str(tag_slice.at(prefix_len..));
-        } else {
-            out.push_str(tag_slice);
+        let Some(annotation) = queue.pop_front() else {
+            is_in_step = false;
+            continue;
+        };
+        if let Some(top) = annotation.top.and_then(|top| queues.tops.get_mut(top)) {
+            top.tag = Some(tag_at);
         }
+        let name_at = trimmed.as_ptr() as usize - inner.as_ptr() as usize;
+        marks.push(Mark {
+            at: tag_at + 1 + name_at + name_end,
+            lines: annotation.lines,
+            is_heading: name.starts_with('h'),
+        });
     }
-    out.push_str(rest);
-    out
+    let open = skip_pre + skip_svg + skip_script + skip_style + skip_footnotes;
+    is_in_step &= open == 0 && queues.are_empty();
+    Annotated {
+        marks,
+        entries: queues.entries,
+        tops: queues.tops,
+        footnotes,
+        is_in_step,
+    }
 }
 
 /// Fallback heading-only annotator used when a reader does not record source spans.
-pub(super) fn annotate_headings_fallback(
-    html: &str,
-    source: &str,
-) -> (String, Vec<SourceMapEntry>) {
+fn annotate_headings_fallback(html: &str, source: &str) -> Annotated {
     let index = LineIndex::new(source);
-    let heads = crate::lsp::references::headings(source);
-    let mut out = String::with_capacity(html.len() + 48 * heads.len());
-    let mut entries = Vec::with_capacity(heads.len());
+    let mut lines = crate::lsp::references::headings(source)
+        .into_iter()
+        .map(|heading| {
+            u32::try_from(heading.start)
+                .ok()
+                .and_then(|start| index.line_col(source, start))
+                .map_or(1, |at| at.line)
+        });
+    let mut found = Annotated::default();
     let mut rest = html;
-    let mut lines = heads.iter().map(|heading| {
-        u32::try_from(heading.start)
-            .ok()
-            .and_then(|start| index.line_col(source, start))
-            .map_or(1, |at| at.line)
-    });
-    let mut idx = 0usize;
     while let Some(at) = rest.find("<h") {
         let tag = rest.as_bytes().get(at + 2..at + 4);
-        out.push_str(rest.at(..at + 2));
         rest = rest.at(at + 2..);
         if let Some(&[level @ b'1'..=b'6', b' ' | b'>']) = tag
             && let Some(line) = lines.next()
         {
-            out.push(char::from(level));
-            out.push_str(&format!(
-                " data-source-line=\"{}\" data-source-line-end=\"{}\" data-wv-line=\"{}\"",
-                line, line, line
-            ));
             rest = rest.at(1..);
-            entries.push(SourceMapEntry {
-                id: weavon_ast::join_text!("wv-block-", idx),
+            found.marks.push(Mark {
+                at: html.len() - rest.len(),
+                lines: (line, line),
+                is_heading: true,
+            });
+            found.entries.push(Entry {
+                id: String::new(),
                 kind: "heading",
                 tag: heading_tag(i64::from(level - b'0')),
-                start_line: line,
-                end_line: line,
+                lines: (line, line),
             });
-            idx += 1;
         }
     }
-    out.push_str(rest);
-    (out, entries)
+    found
 }

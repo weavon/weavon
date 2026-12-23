@@ -10,6 +10,13 @@
 //! `data-source-line` and `data-source-line-end` attributes, updates
 //! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
 //!
+//! An edit of some paragraphs of a Markdown, Typst or LaTeX document renders
+//! only these paragraphs. The page stays equal to the page of a full render.
+//! A client that opens `/ws?patch` or `/events?patch` then gets a `patch`
+//! event with the new elements in place of the `reload` event. An edit that
+//! can change other parts of the page renders the full document. Examples are
+//! an edit of metadata, a macro, a heading, a note or a link definition.
+//!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
 //! - `POST /sync` (alias `POST /scroll`): editor -> preview sync (`{"line": N, "file": "..."}`);
@@ -37,19 +44,22 @@ use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pipeline::{PipelineOptions, convert_bytes};
-use weavon::{CompatMode, ConfiguredNativeHost, Context, NetworkPolicy, Output};
+use weavon::{
+    CompatMode, ConfiguredNativeHost, Context, Host, NetworkPolicy, Output, RecordingHost,
+};
 use weavon_core::FormatId;
-use weavon_core::shared::{Quotes, escape_html};
+use weavon_core::shared::{Quotes, escape_html, normalize_line_endings};
 
 use crate::sse::{self, ServeHandle};
 use crate::ws;
 
 mod annotate;
 mod connection;
+mod incremental;
+mod page;
 
-#[cfg(test)]
-use annotate::annotate_headings_fallback;
-use annotate::annotate_with_source_map;
+use incremental::{Change, Converted};
+use page::{Page, Part, Rendered};
 
 /// The output of a preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,19 +165,12 @@ const DOCUMENT_CSP: &str = "default-src 'none'; script-src 'none'; object-src 'n
 /// own and no origin.
 const SLIDES_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data:; font-src data: https://unpkg.com; connect-src 'none'; sandbox allow-scripts";
 
-#[derive(Default)]
-struct Page {
-    body: String,
-    pdf: Vec<u8>,
-    deps: Vec<PathBuf>,
-    source_name: String,
-    source_map: Vec<SourceMapEntry>,
-}
-
 /// A WebSocket client. The lock keeps the frames of two writers apart.
 struct Client {
     stream: TcpStream,
     write: Mutex<()>,
+    /// The client asked for patches with `/ws?patch`.
+    applies_patches: bool,
 }
 
 impl Client {
@@ -189,6 +192,8 @@ struct SseClient {
     stream: TcpStream,
     write: Mutex<()>,
     channel: SseChannel,
+    /// The client asked for patches with `/events?patch`.
+    applies_patches: bool,
 }
 
 impl SseClient {
@@ -298,12 +303,10 @@ impl PreviewHandle {
         self.state.version.load(Ordering::Acquire)
     }
 
-    /// Renders `text` and sends a reload to the clients, for an editor that
-    /// pushes its buffer. `name` is the file path for relative includes.
+    /// Renders `text` and tells the clients, for an editor that pushes its
+    /// buffer. `name` is the file path for relative includes.
     pub fn update(&self, name: &str, text: &str) {
-        let page = self.state.render(name, text.as_bytes());
-        self.state.set_page(page);
-        self.state.reload();
+        self.state.show(name, text.as_bytes());
     }
 
     /// Stops the server and waits for its threads.
@@ -375,6 +378,8 @@ impl Watch {
             quiet_polls: 0,
         };
         watch.show(state);
+        // The first render is not a change.
+        state.version.store(0, Ordering::Release);
         watch
     }
 
@@ -395,16 +400,14 @@ impl Watch {
         };
         if self.quiet_polls >= settle {
             self.show(state);
-            state.reload();
         }
     }
 
     fn show(&mut self, state: &State) {
-        let page = match &self.seen_contents {
-            Ok(bytes) => state.render(&self.input.to_string_lossy(), bytes),
-            Err(error) => error_page(&format!("{}: {error}", self.input.display())),
-        };
-        state.set_page(page);
+        match &self.seen_contents {
+            Ok(bytes) => state.show(&self.input.to_string_lossy(), bytes),
+            Err(error) => state.replace(error_page(&format!("{}: {error}", self.input.display()))),
+        }
         self.shown = stamps(self.seen.input, state);
     }
 }
@@ -424,24 +427,72 @@ fn infer_from_extension(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The result of one HTML conversion.
+struct Conversion {
+    converted: Converted,
+    deps: Vec<PathBuf>,
+    /// The conversion used no file and no other input than the text.
+    is_closed: bool,
+}
+
 impl State {
-    /// Keeps the files to watch of the last good render when a render fails.
-    fn set_page(&self, mut page: Page) {
-        let mut current = lock(&self.page);
-        if page.pdf.is_empty() && page.deps.is_empty() {
-            page.deps = std::mem::take(&mut current.deps);
+    /// Renders `bytes` and tells the clients. A small edit of the shown
+    /// document renders only the parts that it changes.
+    fn show(&self, name: &str, bytes: &[u8]) {
+        if !self.edit(name, bytes) {
+            self.replace(self.render(name, bytes));
         }
-        *current = page;
     }
 
-    fn render(&self, name: &str, bytes: &[u8]) -> Page {
-        let mut cx = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
-        cx.set_compat_mode(CompatMode::Native);
-        cx.set_track_source_spans(true);
-        cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));
-        let slides = self.config.format == PreviewFormat::Slides;
-        let mut options =
-            PipelineOptions::new(CompatMode::Native, if slides { "revealjs" } else { "html" });
+    /// Shows an edit of the current page. Returns `false`, and changes
+    /// nothing, when the full document must render again.
+    fn edit(&self, name: &str, bytes: &[u8]) -> bool {
+        let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
+            return false;
+        };
+        let options = self.options(name);
+        let mut page = lock(&self.page);
+        if page.source_name != name {
+            return false;
+        }
+        let change = incremental::edit(&mut page, &text, |text| {
+            let conversion = convert(name, text.as_bytes(), &options).ok()?;
+            conversion.is_closed.then_some(conversion.converted)
+        });
+        let Some(change) = change else {
+            return false;
+        };
+        let version = self.next_version();
+        drop(page);
+        self.announce(version, &change);
+        true
+    }
+
+    /// Shows a page. A page of a failed render keeps the files to watch of
+    /// the last good render.
+    fn replace(&self, mut page: Page) {
+        let version = {
+            let mut current = lock(&self.page);
+            if page.pdf.is_empty() && page.deps.is_empty() {
+                page.deps = std::mem::take(&mut current.deps);
+            }
+            *current = page;
+            self.next_version()
+        };
+        self.announce(version, &Change::Reload);
+    }
+
+    /// Call this with the lock of the page, so that a version names one page.
+    fn next_version(&self) -> u64 {
+        self.version.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn options(&self, name: &str) -> PipelineOptions {
+        let to = match self.config.format {
+            PreviewFormat::Slides => "revealjs",
+            PreviewFormat::Html | PreviewFormat::Pdf => "html",
+        };
+        let mut options = PipelineOptions::new(CompatMode::Native, to);
         options.from = self
             .config
             .from
@@ -462,63 +513,84 @@ impl State {
                     .to_string_lossy()
                     .into_owned()
             });
-        let deps = |files: Vec<String>| files.into_iter().map(PathBuf::from).collect();
+        options
+    }
+
+    fn render(&self, name: &str, bytes: &[u8]) -> Page {
+        let mut options = self.options(name);
         let result = match self.config.format {
             PreviewFormat::Pdf => {
-                crate::mcp::pdf(bytes, name, &options, &mut cx).map(|(pdf, files)| Page {
-                    pdf,
-                    deps: deps(files),
-                    body: String::new(),
-                    source_name: name.to_owned(),
-                    source_map: Vec::new(),
-                })
-            }
-            _ => {
-                if slides
-                    && let Err(error) =
-                        crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut cx)
-                {
-                    return error_page(&error.to_string());
-                }
-                convert_bytes(bytes, Some(name), &options, &mut cx).map(|result| {
-                    let html = match result.output {
-                        Output::Text(text) => text.into_string(),
-                        Output::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                    };
-                    // Match `pipeline::decode` by stripping any UTF-8 BOM before indexing lines.
-                    let stripped = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-                    let source = String::from_utf8_lossy(stripped);
-                    let mut spans = cx.span_table().clone();
-                    spans.retain_valid(&result.document.blocks);
-                    let (body, source_map) =
-                        annotate_with_source_map(&html, &result.document, &spans, &source);
+                let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
+                crate::mcp::pdf(bytes, name, &options, &mut context(host)).map(|(pdf, files)| {
                     Page {
-                        body,
-                        deps: deps(result.included_files),
-                        pdf: Vec::new(),
-                        source_name: name.to_owned(),
-                        source_map,
+                        pdf,
+                        deps: files.into_iter().map(PathBuf::from).collect(),
+                        ..Page::default()
                     }
                 })
             }
+            PreviewFormat::Slides => {
+                let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
+                crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut context(host))
+                    .and_then(|()| convert(name, bytes, &options))
+                    .map(|conversion| {
+                        let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
+                        Page {
+                            parts: vec![Part::whole(rendered)],
+                            deps: conversion.deps,
+                            ..Page::default()
+                        }
+                    })
+            }
+            PreviewFormat::Html => convert(name, bytes, &options).map(|conversion| {
+                let text = lossy_source_text(bytes);
+                let rendered = conversion.converted.annotate(&text);
+                let from = options.from.as_deref().filter(|_| conversion.is_closed);
+                let (parts, source) = incremental::open(rendered, text, from.unwrap_or_default());
+                Page {
+                    parts,
+                    source,
+                    deps: conversion.deps,
+                    ..Page::default()
+                }
+            }),
         };
-        result.unwrap_or_else(|error| error_page(&error.to_string()))
+        match result {
+            Ok(page) => Page {
+                source_name: name.to_owned(),
+                ..page
+            },
+            Err(error) => error_page(&error.to_string()),
+        }
     }
 
-    fn reload(&self) {
-        let version = self.version.fetch_add(1, Ordering::AcqRel) + 1;
-        let message = format!(
+    /// Tells each client that the page changed. A client that applies
+    /// patches gets the patch, and each other client a reload.
+    fn announce(&self, version: u64, change: &Change) {
+        let reload = format!(
             "{{\"type\":\"reload\",\"format\":\"{}\",\"version\":{}}}",
             self.config.format.name(),
             version
         );
-        self.broadcast(None, message.as_bytes());
-        self.broadcast_sse("reload", &message, SseChannel::All);
+        let patch = match change {
+            Change::Reload => None,
+            Change::Patch(patch) => Some(patch.message(version)),
+        };
+        self.broadcast(None, |client| match &patch {
+            Some(patch) if client.applies_patches => patch.as_bytes(),
+            _ => reload.as_bytes(),
+        });
+        let reload = sse::event(Some("reload"), None, &reload);
+        let patch = patch.map(|patch| sse::event(Some("patch"), None, &patch));
+        self.broadcast_sse(SseChannel::All, |client| match &patch {
+            Some(patch) if client.applies_patches => patch,
+            _ => &reload,
+        });
     }
 
     /// Sends a text message to each WebSocket client but `except`, and drops
     /// the clients that fail. The writes happen outside the lock of the list.
-    fn broadcast(&self, except: Option<u64>, message: &[u8]) {
+    fn broadcast<'m>(&self, except: Option<u64>, message: impl Fn(&Client) -> &'m [u8]) {
         let targets: Vec<(u64, Arc<Client>)> = lock(&self.clients)
             .iter()
             .filter(|(id, _)| Some(*id) != except)
@@ -526,7 +598,7 @@ impl State {
             .collect();
         let failed: Vec<u64> = targets
             .into_iter()
-            .filter(|(_, client)| client.send(ws::TEXT, message).is_err())
+            .filter(|(_, client)| client.send(ws::TEXT, message(client)).is_err())
             .map(|(id, client)| {
                 let _ = client.stream.shutdown(Shutdown::Both);
                 id
@@ -538,8 +610,7 @@ impl State {
     }
 
     /// Broadcasts one SSE event to matching subscribers, dropping closed streams.
-    fn broadcast_sse(&self, event_name: &str, data: &str, channel: SseChannel) {
-        let formatted = sse::event(Some(event_name), None, data);
+    fn broadcast_sse<'m>(&self, channel: SseChannel, event: impl Fn(&SseClient) -> &'m str) {
         let targets: Vec<(u64, Arc<SseClient>)> = lock(&self.sse_clients)
             .iter()
             .filter(|(_, client)| {
@@ -549,7 +620,7 @@ impl State {
             .collect();
         let failed: Vec<u64> = targets
             .into_iter()
-            .filter(|(_, client)| client.send_raw(formatted.as_bytes()).is_err())
+            .filter(|(_, client)| client.send_raw(event(client).as_bytes()).is_err())
             .map(|(id, client)| {
                 let _ = client.stream.shutdown(Shutdown::Both);
                 id
@@ -569,7 +640,7 @@ impl State {
                 .field_u64("version", version)
                 .field("blocks", |w| {
                     w.array(|w| {
-                        for entry in &page.source_map {
+                        for entry in page.source_map() {
                             w.item(|w| {
                                 w.object(|w| {
                                     w.field_str("id", &entry.id)
@@ -662,8 +733,9 @@ impl State {
                 .field_str("file", &file);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, event_json.as_bytes());
-        self.broadcast_sse("scroll", &event_json, SseChannel::All);
+        self.broadcast(None, |_| event_json.as_bytes());
+        let event = sse::event(Some("scroll"), None, &event_json);
+        self.broadcast_sse(SseChannel::All, |_| &event);
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -738,8 +810,9 @@ impl State {
                 .field_u64("seq", seq);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, event_json.as_bytes());
-        self.broadcast_sse("cursor", &event_json, SseChannel::CursorOnly);
+        self.broadcast(None, |_| event_json.as_bytes());
+        let event = sse::event(Some("cursor"), None, &event_json);
+        self.broadcast_sse(SseChannel::CursorOnly, |_| &event);
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -774,14 +847,58 @@ fn json_error(message: &str) -> String {
 }
 
 fn error_page(message: &str) -> Page {
+    let html = weavon_ast::join_text!(
+        "<pre class=\"wv-error\">",
+        escape_html(message, Quotes::None),
+        "</pre>"
+    );
+    let found = page::Annotated::default();
     Page {
-        body: weavon_ast::join_text!(
-            "<pre class=\"wv-error\">",
-            escape_html(message, Quotes::None),
-            "</pre>"
-        ),
+        parts: vec![Part::whole(Rendered { html, found })],
         ..Page::default()
     }
+}
+
+fn context(host: Box<dyn Host>) -> Context {
+    let mut cx = Context::new(host);
+    cx.set_compat_mode(CompatMode::Native);
+    cx.set_track_source_spans(true);
+    cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));
+    cx
+}
+
+fn convert(name: &str, bytes: &[u8], options: &PipelineOptions) -> weavon::Result<Conversion> {
+    let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
+    let (host, log) = RecordingHost::new(host);
+    let mut cx = context(Box::new(host));
+    let result = convert_bytes(bytes, Some(name), options, &mut cx)?;
+    let mut spans = cx.span_table().clone();
+    spans.retain_valid(&result.document.blocks);
+    Ok(Conversion {
+        converted: Converted {
+            html: match result.output {
+                Output::Text(text) => text.into_string(),
+                Output::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            },
+            document: result.document,
+            spans,
+        },
+        is_closed: log.paths().is_empty() && !log.untrackable(),
+        deps: result
+            .included_files
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+    })
+}
+
+/// Returns the text whose offsets the source spans have.
+fn source_text(text: &str) -> String {
+    normalize_line_endings(text.strip_prefix('\u{FEFF}').unwrap_or(text))
+}
+
+fn lossy_source_text(bytes: &[u8]) -> String {
+    source_text(&String::from_utf8_lossy(bytes))
 }
 
 /// Returns the page for a format: a subtle sync toolbar, a sandboxed frame for
@@ -815,10 +932,7 @@ fn shell(format: PreviewFormat) -> String {
         .replace("__TOOLBAR__", toolbar)
         .replace("__FRAME__", frame)
         .replace("__FMT__", format.name())
-        .replace(
-            "__SCRIPT__",
-            crate::cold_text::get(crate::cold_text::PREVIEW_SCRIPT),
-        )
+        .replace("__SCRIPT__", include_str!("preview/client.js"))
 }
 
 #[cfg(test)]
@@ -829,12 +943,18 @@ mod tests {
 
     #[test]
     fn annotates_headings_with_source_lines() {
-        let (html, entries) = annotate_headings_fallback(
-            "<h1 id=\"a\">A</h1>\n<p>x</p>\n<h2>B</h2><hr>",
-            "# A\n\nx\n\nB\n-\n",
-        );
+        let converted = Converted {
+            html: "<h1 id=\"a\">A</h1>\n<p>x</p>\n<h2>B</h2><hr>".to_owned(),
+            document: weavon::ast::Pandoc::default(),
+            spans: weavon::SpanTable::default(),
+        };
+        let page = Page {
+            parts: vec![Part::whole(converted.annotate("# A\n\nx\n\nB\n-\n"))],
+            ..Page::default()
+        };
+        let entries = page.source_map();
         assert_eq!(
-            html,
+            page.body(),
             "<h1 data-source-line=\"1\" data-source-line-end=\"1\" data-wv-line=\"1\" id=\"a\">A</h1>\n<p>x</p>\n<h2 data-source-line=\"5\" data-source-line-end=\"5\" data-wv-line=\"5\">B</h2><hr>"
         );
         assert_eq!(entries.len(), 2);
@@ -926,7 +1046,7 @@ mod tests {
             page.contains("altKey") && page.contains("metaKey"),
             "{page}"
         );
-        assert!(page.contains("EventSource('/events')"), "{page}");
+        assert!(page.contains("EventSource('/events?patch')"), "{page}");
 
         let content = request_raw(addr, "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(
@@ -1229,7 +1349,7 @@ mod tests {
             "{}",
             &pdf[..pdf.len().min(200)]
         );
-        handle.state.set_page(error_page("render <failed>"));
+        handle.state.replace(error_page("render <failed>"));
         let error = request_raw(
             addr,
             "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
