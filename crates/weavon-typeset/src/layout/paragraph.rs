@@ -57,7 +57,8 @@ pub(super) fn push_words_with(
 /// into [`Piece::Checkbox`] items before text reaches the font shaper.
 pub(super) fn push_chunk(out: &mut Vec<Piece>, chunk: &str, id: StyleId) {
     let mut text_start = 0;
-    for (offset, c) in chunk.char_indices() {
+    let symbols = if chunk.is_ascii() { "" } else { chunk };
+    for (offset, c) in symbols.char_indices() {
         if let Some(kind) = Checkbox::from_char(c) {
             if offset > text_start {
                 out.push(Piece::Text(
@@ -155,41 +156,31 @@ impl<'d> Layout<'d, '_> {
         align: Align,
         base_dir: Direction,
     ) -> Vec<Line> {
-        let resolved_align = align.resolve(base_dir);
+        let config = self.break_config(x, w, base, align);
+        self.ts.wrap(pieces, config, base_dir)
+    }
+
+    pub(super) fn break_config(&self, x: f64, w: f64, base: f64, align: Align) -> BreakConfig {
         let sx = self.shift_x(x);
         let page_w = self.page_geom(self.page).width;
-        let max_left_protrusion = (sx + self.col_dx).max(0.0);
-        let max_right_protrusion = (page_w - (sx + self.col_dx + w)).max(0.0);
-        let mut lines = knuth_plass::break_paragraph(
-            pieces,
-            BreakConfig {
-                width: w,
-                base_size: base,
-                align: resolved_align,
-                hyphens: if resolved_align == Align::Center {
-                    Hyphens::None
-                } else {
-                    self.s.hyphens
-                },
-                lang: self.s.lang,
-                protrusion: self.s.protrusion && base_dir != Direction::Rtl,
-                expansion: self.s.expansion,
-                max_left_protrusion,
-                max_right_protrusion,
-                autospace: self.s.text_autospace,
-                spacing_trim: self.s.text_spacing_trim,
-                line_break: self.s.line_break,
-                word_break: self.s.word_break,
-                text_indent: self
-                    .drawn_para_format
-                    .map_or(self.s.text_indent.max(0.0), |format| format.first_line),
-            },
-            &mut self.ts,
-        );
-        for line in &mut lines {
-            line.base_dir = base_dir;
+        BreakConfig {
+            width: w,
+            base_size: base,
+            align,
+            hyphens: self.s.hyphens,
+            lang: self.s.lang,
+            protrusion: self.s.protrusion,
+            expansion: self.s.expansion,
+            max_left_protrusion: (sx + self.col_dx).max(0.0),
+            max_right_protrusion: (page_w - (sx + self.col_dx + w)).max(0.0),
+            autospace: self.s.text_autospace,
+            spacing_trim: self.s.text_spacing_trim,
+            line_break: self.s.line_break,
+            word_break: self.s.word_break,
+            text_indent: self
+                .drawn_para_format
+                .map_or(self.s.text_indent.max(0.0), |format| format.first_line),
         }
-        lines
     }
 
     pub(super) fn table_cell_break_config(
@@ -273,7 +264,7 @@ impl<'d> Layout<'d, '_> {
                 match &seg.boxed {
                     Some(SegBox::Image(im)) => {
                         join_prev_word = false;
-                        out.push(Piece::Image(ImagePiece {
+                        out.push(Piece::Image(Box::new(ImagePiece {
                             image: im.image,
                             width: seg.width,
                             height: im.height,
@@ -282,7 +273,7 @@ impl<'d> Layout<'d, '_> {
                             size: self.ts.style(seg.style).font_size(),
                             align: im.align,
                             baseline: im.baseline,
-                        }));
+                        })));
                     }
                     Some(SegBox::Math(m)) => {
                         join_prev_word = false;
@@ -353,16 +344,34 @@ impl<'d> Layout<'d, '_> {
         align: Align,
     ) -> Result<()> {
         let base_dir = paragraph_base_direction(pieces, self.effective_dir());
+        self.flow_lines(x, w, base, lh, align, |layout, width| {
+            Ok(layout.wrap_prose_with_dir(pieces, x, width, base, align, base_dir))
+        })?;
+        Ok(())
+    }
+
+    /// Draws the lines that `wrap` makes for a width. Returns the lines, or
+    /// `None` when a page of another width changed them.
+    pub(super) fn flow_lines(
+        &mut self,
+        x: f64,
+        w: f64,
+        base: f64,
+        lh: f64,
+        align: Align,
+        mut wrap: impl FnMut(&mut Self, f64) -> Result<Vec<Line>>,
+    ) -> Result<Option<Vec<Line>>> {
         let mut cur_w = self.effective_width(x, w);
-        let mut lines = self.wrap_prose_with_dir(pieces, x, cur_w, base, align, base_dir);
+        let mut lines = wrap(self, cur_w)?;
         if lines.len() >= 2 {
             self.ensure(2.0 * lh)?;
             let next_w = self.effective_width(x, w);
             if (next_w - cur_w).abs() >= 0.5 {
                 cur_w = next_w;
-                lines = self.wrap_prose_with_dir(pieces, x, cur_w, base, align, base_dir);
+                lines = wrap(self, cur_w)?;
             }
         }
+        let mut whole = true;
         let mut idx = 0usize;
         while let Some(cur_line) = lines.get(idx) {
             if idx.is_multiple_of(32) {
@@ -377,7 +386,9 @@ impl<'d> Layout<'d, '_> {
                 let next_w = self.effective_width(x, w);
                 if (next_w - cur_w).abs() >= 0.5 {
                     let remaining = self.lines_to_pieces(lines.get(idx..).unwrap_or(&[]));
+                    let base_dir = cur_line.base_dir;
                     cur_w = next_w;
+                    whole = false;
                     lines = self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir);
                     idx = 0;
                     continue;
@@ -392,6 +403,6 @@ impl<'d> Layout<'d, '_> {
             self.check_size()?;
             idx += 1;
         }
-        Ok(())
+        Ok(whole.then_some(lines))
     }
 }

@@ -160,10 +160,18 @@ and `weavon-pdf` writes them as PDF. The engine has four main parts.
    Flate compression. `embedded/image.rs` loads JPEG, PNG, GIF, WebP, and SVG
    images within limits on size, stored bytes, decoded bytes, and attempts.
    `embedded/page_import.rs` handles `--pdf-prepend` and `--pdf-append` page
-   merging.
+   merging. `embedded/pdf/conformance.rs` proves the PDF/UA-1 checks of
+   `compliance.rs` from the typed state of the writer. When it cannot prove
+   them, the engine checks the finished file.
 4. In `weavon-pdf`, `embedded.rs` and `embedded/presets.rs` read the settings (`papersize`,
    `margin`, `fontsize`, `pagestyle`, and preset styles) from template
    variables and document metadata.
+
+A long document uses up to eight threads (`EmbeddedPdfOptions::threads`).
+While the layout draws a paragraph, workers break the next paragraphs of prose
+(`layout/prose.rs`). Then workers compress the page contents. Only the thread
+of the layout gives numbers to fonts and records glyphs, so the file has the
+same bytes for each number of threads. A short document uses one thread.
 
 The engine runs no program and reads only the host clock, so it works with
 a sandboxed host. `SOURCE_DATE_EPOCH` fixes the dates and the file

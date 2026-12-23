@@ -11,7 +11,9 @@ impl<'d, 'c> Layout<'d, 'c> {
     pub(super) fn new(
         settings: &'c Settings,
         context: &'c mut Context,
-        fonts: Fonts,
+        ts: Typeset,
+        known: KnownProse,
+        queue: &'c ProseQueue<'c, 'd>,
         graphics: &'c mut dyn Graphics,
         max_depth: usize,
         output_limit: usize,
@@ -53,12 +55,10 @@ impl<'d, 'c> Layout<'d, 'c> {
             page_top: top0,
             graphics,
             tags: Tagger::default(),
-            ts: Typeset {
-                fonts,
-                styles: Vec::new(),
-                index: Vec::new(),
-                vertical: settings.vertical,
-            },
+            ts,
+            known,
+            queue,
+            following: &[],
             formulas: Vec::new(),
             math_alphabet_fallback: None,
             col: 0,
@@ -615,49 +615,25 @@ impl<'d> Layout<'d, '_> {
         match inline {
             Inline::Str(text) => self.words(out, text, style)?,
             Inline::Space | Inline::SoftBreak => out.push(Piece::Space(self.ts.intern(style)?)),
+            Inline::Emph(_)
+            | Inline::Strong(_)
+            | Inline::Underline(_)
+            | Inline::Strikeout(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::SmallCaps(_)
+            | Inline::Cite(_) => {
+                if let Some((change, children)) = restyled(inline) {
+                    change(&mut inner);
+                    self.inline_pieces(children, &inner, depth + 1, out, measure)?;
+                }
+            }
             Inline::LineBreak => out.push(Piece::Break),
-            Inline::Emph(children) => {
-                inner.italic = !inner.italic;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::Strong(children) => {
-                inner.bold = true;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::Underline(children) => {
-                inner.underline = true;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::Strikeout(children) => {
-                inner.strike = true;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::Superscript(children) => {
-                inner.rise += 0.33 * inner.scale;
-                inner.scale *= 0.7;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::Subscript(children) => {
-                inner.rise -= 0.15 * inner.scale;
-                inner.scale *= 0.7;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
-            Inline::SmallCaps(children) => {
-                inner.caps = true;
-                self.inline_pieces(children, &inner, depth + 1, out, measure)?;
-            }
             Inline::Quoted(kind, children) => {
-                let (open, close) = match kind {
-                    QuoteType::SingleQuote => ("\u{2018}", "\u{2019}"),
-                    QuoteType::DoubleQuote => ("\u{201C}", "\u{201D}"),
-                };
+                let (open, close) = quote_marks(kind);
                 self.words(out, open, style)?;
                 self.inline_pieces(children, style, depth + 1, out, measure)?;
                 self.words(out, close, style)?;
-            }
-            Inline::Cite(b) => {
-                let (_, children) = &**b;
-                self.inline_pieces(children, style, depth + 1, out, measure)?
             }
             Inline::Code(b) => {
                 let (attr, text) = &**b;
@@ -748,7 +724,7 @@ impl<'d> Layout<'d, '_> {
                 }
                 let alt = image_alt(alt, &target.title);
                 if let Some(piece) = self.image_piece(attr, &alt, &target.url, style)? {
-                    out.push(Piece::Image(piece));
+                    out.push(Piece::Image(Box::new(piece)));
                 } else {
                     inner.color = MUTED;
                     inner.italic = true;

@@ -30,15 +30,17 @@ use weavon_font::{
 };
 
 use super::DocInfo;
-use super::image::{Filter, Form, Image, deflate};
+use super::image::{Deflater, Filter, Form, Image};
 use super::page_import::{ImportedDocument, ImportedPage};
 use weavon_data::push_u64;
 use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Face, Fonts};
-use weavon_typeset::layout::{Action, Outline, Rendered};
+use weavon_typeset::layout::{Action, Annot, Outline, Rendered};
 use weavon_typeset::text::{push_num, push_parts};
+use weavon_typeset::workers::share;
 use weavon_vector::{PdfDirectResource, PdfResources, PdfXObjectData};
 
+mod conformance;
 mod content;
 mod fonts;
 mod metadata;
@@ -46,7 +48,7 @@ mod struct_tree;
 mod syntax;
 mod xobjects;
 
-pub(super) use content::PAGE_CANVAS;
+pub(super) use content::{PAGE_CANVAS, hex_content};
 use content::{push_font_name, push_image_name, subset_content};
 #[cfg(test)]
 use fonts::cid_system_info;
@@ -80,6 +82,10 @@ pub(super) struct PageStamps {
 /// The ExtGState resource name used for translucent diagonal watermarks.
 pub(super) const WATERMARK_GS_NAME: &str = "WvnWmGs";
 
+const MIN_SHARED_BYTES: usize = 256 << 10;
+const MAX_WAITING_PAGES: usize = 1024;
+const DIGEST_PART_BYTES: usize = 64 << 10;
+
 /// The standards that the file claims.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Profile {
@@ -104,6 +110,9 @@ struct PdfFile {
     buf: Vec<u8>,
     offsets: Vec<Option<usize>>,
     limit: u64,
+    stream_bytes: usize,
+    max_tokens: usize,
+    plain_bytes: usize,
 }
 
 impl PdfFile {
@@ -112,6 +121,9 @@ impl PdfFile {
             buf: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(),
             offsets: Vec::new(),
             limit,
+            stream_bytes: 0,
+            max_tokens: 0,
+            plain_bytes: 0,
         }
     }
 
@@ -139,17 +151,31 @@ impl PdfFile {
     }
 
     #[inline(never)]
-    fn begin(&mut self, id: u32) {
+    fn begin(&mut self, id: u32) -> usize {
+        let start = self.buf.len();
         if let Some(slot) = self.offsets.get_mut((id as usize).saturating_sub(1)) {
-            *slot = Some(self.buf.len());
+            *slot = Some(start);
         }
         let _ = std::io::Write::write_fmt(&mut self.buf, format_args!("{id} 0 obj\n"));
+        start
     }
 
     #[inline(never)]
     fn end(&mut self) -> Result<()> {
         self.buf.extend_from_slice(b"\nendobj\n");
         self.check()
+    }
+
+    fn count_tokens(&mut self, start: usize) {
+        let is_white = |byte: u8| byte <= b' ';
+        let is_delimiter =
+            |byte: u8| matches!(byte, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'/');
+        let syntax = self.buf.get(start..).unwrap_or_default();
+        let after = syntax.get(1..).unwrap_or_default();
+        let starts = syntax.iter().zip(after).filter(|&(&before, &byte)| {
+            !is_white(byte) & (is_white(before) | is_delimiter(before) | is_delimiter(byte))
+        });
+        self.max_tokens += 1 + starts.count();
     }
 
     #[inline(never)]
@@ -166,15 +192,14 @@ impl PdfFile {
 
     #[inline(never)]
     fn object(&mut self, id: u32, body: &str) -> Result<()> {
-        self.begin(id);
-        self.buf.extend_from_slice(body.as_bytes());
-        self.end()
+        self.object_fmt(id, format_args!("{body}"))
     }
 
     #[inline(never)]
     fn object_fmt(&mut self, id: u32, args: fmt::Arguments<'_>) -> Result<()> {
-        self.begin(id);
+        let start = self.begin(id);
         let _ = std::io::Write::write_fmt(&mut self.buf, args);
+        self.count_tokens(start);
         self.end()
     }
 
@@ -187,12 +212,14 @@ impl PdfFile {
 
     #[inline(never)]
     fn stream_fmt(&mut self, id: u32, entries: fmt::Arguments<'_>, data: &[u8]) -> Result<()> {
-        self.begin(id);
+        let start = self.begin(id);
         let _ = std::io::Write::write_fmt(
             &mut self.buf,
             format_args!("<< /Length {}{entries} >>\nstream\n", data.len()),
         );
+        self.count_tokens(start);
         self.buf.extend_from_slice(data);
+        self.stream_bytes += data.len();
         self.buf.extend_from_slice(b"\nendstream");
         self.end()
     }
@@ -210,22 +237,24 @@ impl PdfFile {
         entries: fmt::Arguments<'_>,
         data: &[u8],
     ) -> Result<()> {
-        let compressed = deflate(data).map_err(|error| {
-            pdf_err(weavon_ast::join_text!(
-                "The stream compression failed: ",
-                error
-            ))
-        })?;
-        self.stream_fmt(
-            id,
-            format_args!(" /Filter /FlateDecode{entries}"),
-            &compressed,
-        )
+        let stream = Flate::new(&mut Deflater::default(), data)?;
+        self.compressed_stream(id, entries, &stream)
     }
 
-    fn finish(mut self, root: u32, info: u32, salt: &[u8]) -> Result<Vec<u8>> {
+    fn compressed_stream(
+        &mut self,
+        id: u32,
+        entries: fmt::Arguments<'_>,
+        stream: &Flate,
+    ) -> Result<()> {
+        self.plain_bytes += stream.plain_bytes;
+        let entries = format_args!(" /Filter /FlateDecode{entries}");
+        self.stream_fmt(id, entries, &stream.data)
+    }
+
+    fn finish(mut self, root: u32, info: u32, salt: &[u8], threads: usize) -> Result<Vec<u8>> {
         let mut id = String::with_capacity(32);
-        for &byte in &sha256_parts(&[&self.buf, salt])[..16] {
+        for &byte in &file_digest(&self.buf, salt, threads)[..16] {
             let _ = write!(id, "{byte:02x}");
         }
         let start = self.buf.len();
@@ -251,6 +280,46 @@ impl PdfFile {
     }
 }
 
+fn file_digest(file: &[u8], salt: &[u8], threads: usize) -> [u8; 32] {
+    let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).collect();
+    let threads = if file.len() < MIN_SHARED_BYTES {
+        1
+    } else {
+        threads
+    };
+    let digest = |part: &[u8]| sha256_parts(&[part]);
+    let done = share(parts.len(), threads, |_: &mut (), index| {
+        Some(digest(parts.get(index)?))
+    });
+    let digests: Vec<[u8; 32]> = (done.into_iter().zip(&parts))
+        .map(|(done, part)| done.unwrap_or_else(|| digest(part)))
+        .collect();
+    sha256_parts(&[digests.as_flattened(), salt])
+}
+
+struct Flate {
+    plain_bytes: usize,
+    data: Vec<u8>,
+}
+
+impl Flate {
+    fn new(deflater: &mut Deflater, data: &[u8]) -> Result<Self> {
+        let plain_bytes = data.len();
+        let data = deflater.compress(data).map_err(|error| {
+            pdf_err(weavon_ast::join_text!(
+                "The stream compression failed: ",
+                error
+            ))
+        })?;
+        Ok(Self { plain_bytes, data })
+    }
+}
+
+pub(super) struct Assembled {
+    pub(super) bytes: Vec<u8>,
+    pub(super) proves_ua: bool,
+}
+
 /// Writes the pages, the links, the outline, the images, the structure
 /// tree and the metadata as a PDF file.
 #[expect(
@@ -265,8 +334,9 @@ pub(super) fn assemble(
     profile: Profile,
     attachments: &AssemblyDocs,
     stamps: &PageStamps,
+    threads: usize,
     context: &mut Context,
-) -> Result<Vec<u8>> {
+) -> Result<Assembled> {
     let has_attachments = !attachments.prepend.is_empty() || !attachments.append.is_empty();
     check_attachments(profile, attachments, has_attachments, context)?;
 
@@ -336,6 +406,7 @@ pub(super) fn assemble(
         &ids,
         &fonts,
         stamps,
+        threads,
         context,
     )?;
 
@@ -440,7 +511,12 @@ pub(super) fn assemble(
             tree.root
         ),
     )?;
-    file.finish(catalog, info_id, &stamp.salt)
+    let proves_ua =
+        profile.ua && conformance::proves_ua(&file, rendered, images, info, stamps, &tree.kept);
+    Ok(Assembled {
+        bytes: file.finish(catalog, info_id, &stamp.salt, threads)?,
+        proves_ua,
+    })
 }
 
 fn check_attachments(
@@ -535,6 +611,14 @@ impl ObjectIds {
     }
 }
 
+fn link_text(annot: &Annot) -> &str {
+    match &annot.action {
+        _ if !annot.contents.is_empty() => &annot.contents,
+        Action::Uri(uri) if !uri.is_empty() => uri,
+        _ => "Link",
+    }
+}
+
 fn write_annots(
     file: &mut PdfFile,
     rendered: &Rendered,
@@ -560,15 +644,7 @@ fn write_annots(
             }
             Action::Dest { page, x, y } => weavon_ast::join_text!("/Dest ", dest(*page, *x, *y)),
         };
-        let contents_text = if annot.contents.is_empty() {
-            match &annot.action {
-                Action::Uri(uri) if !uri.is_empty() => uri.as_str(),
-                _ => "Link",
-            }
-        } else {
-            annot.contents.as_str()
-        };
-        let contents = weavon_ast::join_text!(" /Contents ", text_string(contents_text));
+        let contents = weavon_ast::join_text!(" /Contents ", text_string(link_text(annot)));
         let parent = tagged.as_ref().map_or(String::new(), |tagged| {
             weavon_ast::join_text!(" /StructParent ", tagged.key)
         });
@@ -584,6 +660,45 @@ fn write_annots(
     Ok(annot_refs)
 }
 
+/// The contents of `pages` in their order. Workers share the pages when they
+/// have at least [`MIN_SHARED_BYTES`] bytes. A page that no worker finished is `None`.
+fn compress_pages(
+    pages: &[(&DisplayList, Option<&DisplayList>)],
+    maps: &GlyphMaps,
+    threads: usize,
+    context: &Context,
+) -> Vec<Option<Flate>> {
+    let size: usize = pages.iter().map(|(page, _)| page.byte_len()).sum();
+    let threads = if size < MIN_SHARED_BYTES { 1 } else { threads };
+    let deadline = context.deadline();
+    let cancel = context.cancel_token().cloned();
+    share(pages.len(), threads, |deflater, index| {
+        if (cancel.as_ref()).is_some_and(|token| token.is_cancelled())
+            || Context::check_deadline_at(deadline).is_err()
+        {
+            return None;
+        }
+        compress_page(deflater, *pages.get(index)?, maps).ok()
+    })
+}
+
+fn compress_page(
+    deflater: &mut Deflater,
+    (page, overlay): (&DisplayList, Option<&DisplayList>),
+    maps: &GlyphMaps,
+) -> Result<Flate> {
+    let mut content = subset_content(page, maps);
+    if let Some(overlay) = overlay.filter(|overlay| !overlay.is_empty()) {
+        content.push(b'\n');
+        content.extend(subset_content(overlay, maps));
+    }
+    Flate::new(deflater, &content)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pages come from different stages"
+)]
 fn write_page_tree(
     file: &mut PdfFile,
     rendered: &Rendered,
@@ -591,6 +706,7 @@ fn write_page_tree(
     ids: &ObjectIds,
     fonts: &WrittenFonts,
     stamps: &PageStamps,
+    threads: usize,
     context: &Context,
 ) -> Result<()> {
     let &ObjectIds {
@@ -629,23 +745,27 @@ fn write_page_tree(
             ids.push(id);
         }
     }
-    for (index, ((content, &(page_id, content_id)), page_annots)) in rendered
-        .pages
-        .iter()
-        .zip(page_ids)
-        .zip(&by_page)
-        .enumerate()
+    let overlays = stamps.overlays.get(global_page_idx..).unwrap_or_default();
+    global_page_idx += page_count;
+    let contents: Vec<_> = (rendered.pages.iter().enumerate())
+        .map(|(index, page)| (page, overlays.get(index)))
+        .collect();
+    let size: usize = rendered.pages.iter().map(DisplayList::byte_len).sum();
+    file.buf.reserve(size / 4);
+    let mut deflater = Deflater::default();
+    let compressed = contents.chunks(MAX_WAITING_PAGES).flat_map(|pages| {
+        let shared = compress_pages(pages, maps, threads, context);
+        pages.iter().zip(shared)
+    });
+    for (index, (((&content, shared), &(page_id, content_id)), page_annots)) in
+        compressed.zip(page_ids).zip(&by_page).enumerate()
     {
         context.check_deadline()?;
-        let mut combined = subset_content(content, maps);
-        if let Some(overlay) = stamps.overlays.get(global_page_idx)
-            && !overlay.is_empty()
-        {
-            combined.push('\n');
-            combined.push_str(&subset_content(overlay, maps));
-        }
-        global_page_idx += 1;
-        file.flate_stream(content_id, "", combined.as_bytes())?;
+        let stream = match shared {
+            Some(stream) => stream,
+            None => compress_page(&mut deflater, content, maps)?,
+        };
+        file.compressed_stream(content_id, format_args!(""), &stream)?;
         let (pw, ph) = rendered
             .page_sizes
             .get(index)
@@ -705,6 +825,7 @@ fn write_page_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_typeset::font::FontId;
 
     #[test]
     fn cid_system_info_gives_the_character_collection_of_the_face() {
@@ -724,6 +845,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_digest_depends_on_the_file_and_not_on_the_threads() {
+        let mut file: Vec<u8> = (0..MIN_SHARED_BYTES + DIGEST_PART_BYTES / 2)
+            .map(|n| n as u8)
+            .collect();
+        let digest = file_digest(&file, b"salt", 1);
+        for threads in [0, 2, 3, 8] {
+            assert_eq!(file_digest(&file, b"salt", threads), digest, "{threads}");
+        }
+        assert_ne!(file_digest(&file, b"other", 1), digest);
+        file[DIGEST_PART_BYTES] ^= 1;
+        assert_ne!(file_digest(&file, b"salt", 1), digest);
+    }
+
+    #[test]
     fn formats_numbers_dates_and_strings() {
         assert_eq!(Num(12.0).to_string(), "12");
         assert_eq!(Num(12.345).to_string(), "12.35");
@@ -740,13 +875,14 @@ mod tests {
 
     #[test]
     fn remapping_keeps_the_hex_strings_of_dictionaries() {
-        let maps: GlyphMaps = vec![(
-            "F1".to_owned(),
-            GidMap::from([(GlyphId(9), 3), (GlyphId(5), 4)]),
-        )];
+        let mut maps = GlyphMaps::default();
+        maps.insert(
+            FontId::Program(1),
+            &GidMap::from([(GlyphId(9), 3), (GlyphId(5), 4)]),
+        );
         let content = "/Artifact <</Type /Pagination /Subtype /Footer>> BDC EMC /P <</MCID 0>> BDC BT /F1 11 Tf <0005> Tj /Span << /ActualText <FEFF2215> >> BDC /F1 11 Tf <0009> Tj EMC ET EMC";
         assert_eq!(
-            remap_glyphs(content, &maps),
+            String::from_utf8(remap_glyphs(content, &maps)).unwrap(),
             "/Artifact <</Type /Pagination /Subtype /Footer>> BDC EMC /P <</MCID 0>> BDC BT /F1 11 Tf <0004> Tj /Span << /ActualText <FEFF2215> >> BDC /F1 11 Tf <0003> Tj EMC ET EMC"
         );
     }

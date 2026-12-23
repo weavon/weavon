@@ -1,6 +1,10 @@
 use super::image::MAX_IMAGE_MIB;
 use super::*;
+use std::thread::available_parallelism;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_typeset::workers::MAX_THREADS;
+
+const MAX_AUTOMATIC_THREADS: usize = 8;
 
 /// Legal Bates page numbering specification (prefix + zero-padded starting integer).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +137,10 @@ pub struct EmbeddedPdfOptions {
     pub highlight_theme: Option<LoadedFile>,
     /// Additional KDE XML syntax definition files for code block highlighting.
     pub syntax_definitions: Vec<LoadedFile>,
+    /// The largest number of threads that lay out and compress a long document.
+    /// `None` uses one thread for each processor, up to 8. A number above 32
+    /// counts as 32. The number does not change the bytes of the file.
+    pub threads: Option<usize>,
 }
 
 impl Default for EmbeddedPdfOptions {
@@ -168,6 +176,7 @@ impl Default for EmbeddedPdfOptions {
             highlight_style: Some("pygments".to_owned()),
             highlight_theme: None,
             syntax_definitions: Vec::new(),
+            threads: None,
         }
     }
 }
@@ -214,9 +223,17 @@ impl EmbeddedPdfOptions {
             list_of_tables,
             highlight_style,
             highlight_theme,
-            syntax_definitions
+            syntax_definitions,
+            threads
         );
         out
+    }
+
+    pub(super) fn thread_count(&self) -> usize {
+        let automatic =
+            || available_parallelism().map_or(1, |count| count.get().min(MAX_AUTOMATIC_THREADS));
+        self.threads
+            .map_or_else(automatic, |count| count.clamp(1, MAX_THREADS))
     }
 }
 

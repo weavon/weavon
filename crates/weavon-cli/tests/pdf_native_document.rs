@@ -17,6 +17,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "../../weavon-pdf/tests/shared/glyph_strings.rs"]
+mod glyph_strings;
+use glyph_strings::with_hex_codes;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A 1 by 1 grey PNG image.
@@ -210,7 +214,7 @@ fn objects(pdf: &[u8]) -> BTreeMap<u32, Object> {
             flate2::read::ZlibDecoder::new(raw)
                 .read_to_end(&mut data)
                 .expect("valid zlib data");
-            data
+            with_hex_codes(data)
         } else {
             raw.to_vec()
         };

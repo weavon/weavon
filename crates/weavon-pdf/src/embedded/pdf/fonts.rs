@@ -1,12 +1,91 @@
 use super::*;
 use weavon_font::EmbeddingMethod;
-use weavon_typeset::font::Codes;
+use weavon_typeset::font::{Codes, FontId};
 
 mod layers;
 mod pictures;
 
-/// The subset glyph ID of each glyph, for each font resource name.
-pub(super) type GlyphMaps = Vec<(String, GidMap)>;
+#[derive(Default)]
+pub(in super::super) struct GlyphMaps(Vec<GlyphMap>);
+
+struct GlyphMap {
+    font: FontId,
+    name: String,
+    subset_codes: Vec<u16>,
+}
+
+impl GlyphMaps {
+    pub(super) fn insert(&mut self, font: FontId, map: &GidMap) {
+        let mut name = String::new();
+        push_font_name(&mut name, font);
+        let glyphs = map.keys().last();
+        let mut subset_codes = vec![0; glyphs.map_or(0, |last| usize::from(last.0) + 1)];
+        for (glyph, &code) in map {
+            if let Some(place) = subset_codes.get_mut(usize::from(glyph.0)) {
+                *place = code;
+            }
+        }
+        self.0.retain(|known| known.font != font);
+        self.0.push(GlyphMap {
+            font,
+            name,
+            subset_codes,
+        });
+    }
+
+    pub(super) fn push_literal(&self, out: &mut Vec<u8>, font: FontId, glyphs: &[u16]) {
+        out.push(b'(');
+        if matches!(font, FontId::Pictures(_)) {
+            for &glyph in glyphs {
+                push_escaped(out, glyph as u8);
+            }
+        } else {
+            let map = self.0.iter().find(|map| map.font == font);
+            for &glyph in glyphs {
+                let [high, low] = map.map_or(glyph, |map| map.code(glyph)).to_be_bytes();
+                if needs_escape(high) || needs_escape(low) {
+                    push_escaped(out, high);
+                    push_escaped(out, low);
+                } else {
+                    out.extend_from_slice(&[high, low]);
+                }
+            }
+        }
+        out.push(b')');
+    }
+}
+
+impl GlyphMap {
+    #[inline(always)]
+    fn code(&self, glyph: u16) -> u16 {
+        self.subset_codes
+            .get(usize::from(glyph))
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+fn hex_value(digits: &[u8]) -> u16 {
+    digits.iter().fold(0, |value, digit| {
+        let digit = char::from(*digit).to_digit(16).unwrap_or(0);
+        value << 4 | digit as u16
+    })
+}
+
+#[inline(always)]
+fn needs_escape(byte: u8) -> bool {
+    matches!(byte, b'(' | b')' | b'\\' | b'\r')
+}
+
+/// Writes one byte of a literal string. A reader changes a carriage return
+/// that has no escape to a line feed.
+fn push_escaped(out: &mut Vec<u8>, byte: u8) {
+    match byte {
+        b'(' | b')' | b'\\' => out.extend([b'\\', byte]),
+        b'\r' => out.extend(b"\\r"),
+        _ => out.push(byte),
+    }
+}
 
 /// The kind of an embedded font program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +148,7 @@ pub(super) fn write_fonts(
     context: &mut Context,
 ) -> Result<WrittenFonts> {
     let mut entries = String::new();
-    let mut maps: GlyphMaps = Vec::new();
+    let mut maps = GlyphMaps::default();
     let mut embedded: Vec<Option<FaceObjects>> = fonts.faces.iter().map(|_| None).collect();
     for variant in &fonts.variants {
         context.check_deadline()?;
@@ -96,11 +175,7 @@ pub(super) fn write_fonts(
             continue;
         };
         if let Some(map) = &objects.map {
-            if let Some(slot) = maps.iter_mut().find(|(k, _)| k == &resource) {
-                slot.1 = map.clone();
-            } else {
-                maps.push((resource.clone(), map.clone()));
-            }
+            maps.insert(variant.id, map);
         }
         let mono = face.mono;
         let bold = variant.bold || face.bold;
@@ -396,15 +471,11 @@ pub(super) fn w_array(widths: &[(u16, u16)], upem: i64) -> String {
 /// glyph IDs of the current font. The engine writes each content stream,
 /// so the strings are hex strings with four digits for each glyph, and a
 /// `Tf` operator selects the font before them.
-pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String {
-    if maps.is_empty() {
-        return content.to_owned();
-    }
+pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> Vec<u8> {
     let bytes = content.as_bytes();
-    let mut out = String::with_capacity(content.len());
-    let mut map: Option<&GidMap> = None;
+    let mut out = bytes.to_vec();
+    let mut map: Option<&GlyphMap> = None;
     let mut name: &str = "";
-    let mut copied = 0;
     let mut index = 0;
     // A hex string in a dictionary, for example `/ActualText`, is text.
     let mut depth = 0usize;
@@ -423,21 +494,15 @@ pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String 
                     .get(index..)
                     .and_then(|s| s.find('>'))
                     .map_or(bytes.len(), |end| index + end);
-                if let Some(map) = map.filter(|_| depth == 0) {
-                    if let Some(prefix) = content.get(copied..=index) {
-                        out.push_str(prefix);
-                    }
-                    if let Some(hex_bytes) = bytes.get(index + 1..end) {
-                        for chunk in hex_bytes.chunks(4) {
-                            let glyph = std::str::from_utf8(chunk)
-                                .ok()
-                                .and_then(|hex| u16::from_str_radix(hex, 16).ok())
-                                .unwrap_or(0);
-                            let mapped = map.get(&GlyphId(glyph)).copied().unwrap_or(0);
-                            let _ = write!(out, "{mapped:04X}");
+                if let Some(map) = map.filter(|_| depth == 0)
+                    && let Some(digits) = out.get_mut(index + 1..end)
+                {
+                    for digits in digits.as_chunks_mut::<4>().0 {
+                        let code = map.code(hex_value(digits));
+                        for (digit, shift) in digits.iter_mut().rev().zip([0, 4, 8, 12]) {
+                            *digit = b"0123456789ABCDEF"[usize::from(code >> shift & 0xF)];
                         }
                     }
-                    copied = end;
                 }
                 index = end + 1;
             }
@@ -459,14 +524,11 @@ pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String 
                     .get(index + 2)
                     .is_none_or(|next| matches!(next, b' ' | b'\n')) =>
             {
-                map = maps.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+                map = maps.0.iter().find(|map| map.name == name);
                 index += 2;
             }
             _ => index += 1,
         }
-    }
-    if let Some(tail) = content.get(copied.min(content.len())..) {
-        out.push_str(tail);
     }
     out
 }

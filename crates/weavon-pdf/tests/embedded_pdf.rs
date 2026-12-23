@@ -18,8 +18,11 @@ use weavon_pdf::{
     EmbeddedPdfOptions, PageSize, write_embedded_pdf, write_embedded_pdf_from_writer_options,
 };
 
+#[path = "shared/glyph_strings.rs"]
+mod glyph_strings;
 #[path = "embedded_pdf/pdf_checks.rs"]
 mod pdf_checks;
+use glyph_strings::with_hex_codes;
 use pdf_checks::*;
 
 const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
@@ -266,8 +269,8 @@ fn raw_streams(pdf: &[u8]) -> Vec<RawStream> {
 }
 
 /// Returns a copy of the file with each compressed non-image stream in
-/// decompressed form. The copy has wrong offsets and lengths, so it is only
-/// for text checks.
+/// decompressed form and hex strings of glyph codes. The copy has wrong offsets
+/// and lengths, so it is only for text checks.
 fn inflate_streams(pdf: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(pdf.len() * 4);
     let mut copied = 0;
@@ -289,7 +292,7 @@ fn inflate(data: &[u8]) -> Vec<u8> {
     flate2::read::ZlibDecoder::new(data)
         .read_to_end(&mut out)
         .expect("valid zlib data");
-    out
+    with_hex_codes(out)
 }
 
 fn utf16_hex(text: &str) -> String {
@@ -1171,6 +1174,8 @@ mod scripts_and_fonts;
 mod tables_and_toc;
 #[path = "embedded_pdf/tagging.rs"]
 mod tagging;
+#[path = "embedded_pdf/threads.rs"]
+mod threads;
 #[path = "embedded_pdf/word_layout.rs"]
 mod word_layout;
 #[path = "embedded_pdf/word_verapdf.rs"]

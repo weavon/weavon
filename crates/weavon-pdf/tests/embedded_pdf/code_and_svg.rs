@@ -126,6 +126,96 @@ fn explicit_bitmap_only_sbix_font_errors_instead_of_emitting_blank_pdf() {
 }
 
 #[test]
+fn a_pdf_claims_pdfua1_only_when_it_passes_the_checks() {
+    use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+
+    let png_bytes = png(1, 1, 8, 2, &[0, 255, 0, 0], &[]);
+    let cell = |text: &str| vec![para(text)];
+    let table = |spans: [(i64, i64); 2]| {
+        let mut table = table_of(
+            vec![cell("A"), cell("B")],
+            vec![vec![cell("1"), cell("2")], vec![cell("3"), cell("4")]],
+        );
+        if let Block::Table(table) = &mut table {
+            for (cell, (rows, columns)) in table.bodies[0].body[0].cells.iter_mut().zip(spans) {
+                cell.row_span = rows;
+                cell.col_span = columns;
+            }
+        }
+        table
+    };
+    let figure = |alt: &str| Block::Para(vec![image("ok.png", alt, &[])]);
+    let cases = [
+        (
+            "levels",
+            vec![header(1, "a", "A"), header(2, "b", "B")],
+            true,
+        ),
+        (
+            "skipped level",
+            vec![header(1, "a", "A"), header(3, "b", "B")],
+            false,
+        ),
+        (
+            "first level",
+            vec![header(2, "a", "A"), para("Text.")],
+            false,
+        ),
+        (
+            "figure",
+            vec![header(1, "a", "A"), figure("A square")],
+            true,
+        ),
+        (
+            "figure without text",
+            vec![header(1, "a", "A"), figure("")],
+            false,
+        ),
+        (
+            "figure with a mark",
+            vec![header(1, "a", "A"), figure("...")],
+            true,
+        ),
+        ("table", vec![header(1, "a", "A"), table([(1, 1); 2])], true),
+        (
+            "row span",
+            vec![header(1, "a", "A"), table([(2, 1), (1, 1)])],
+            true,
+        ),
+        (
+            "link",
+            vec![
+                header(1, "a", "A"),
+                Block::Para(vec![link("https://x.org", "x")]),
+            ],
+            true,
+        ),
+        (
+            "link without text",
+            vec![
+                header(1, "a", "A"),
+                Block::Para(vec![link("https://x.org", "")]),
+            ],
+            true,
+        ),
+        ("no text", vec![], true),
+    ];
+    for (name, blocks, passes) in cases {
+        let mut context = media_context(&[("ok.png", &png_bytes)]);
+        let pdf = write_embedded_pdf(
+            &doc(&[], blocks),
+            &EmbeddedPdfOptions::default(),
+            &mut context,
+        )
+        .unwrap();
+        let claims = text(&pdf).contains("<pdfuaid:part>1</pdfuaid:part>");
+        let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);
+        assert_eq!(claims, report.passed, "{name}: {}", report.format_human());
+        assert_eq!(claims, passes, "{name}");
+    }
+}
+
+#[test]
 fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
     let png_bytes = png(
         2,

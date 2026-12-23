@@ -375,7 +375,8 @@ impl<'d> Layout<'d, '_> {
         }
         let fresh = next >= self.pages.len();
         if fresh {
-            self.pages.push(PageBuf::new(self.canvas));
+            let page = self.page().empty_like();
+            self.pages.push(page);
         }
         self.switch_page(next);
         self.check_size()?;

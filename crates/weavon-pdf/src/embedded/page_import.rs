@@ -1138,6 +1138,8 @@ mod tests {
             content.is_empty()
         };
         assert!(strip("/F0 9 Tf <01> Tj <01> Tj"));
+        assert!(strip("/F0 9 Tf (\\001) Tj [(\x01)] TJ"));
+        assert!(!strip("/F0 9 Tf (\x01A) Tj"));
         assert!(
             !strip("/F1 9 Tf <9000> Tj"),
             "the budget ends before this code"

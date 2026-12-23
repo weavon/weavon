@@ -28,6 +28,13 @@ impl Pictures {
         }
     }
 
+    pub(super) fn without_usage(&self) -> Self {
+        Self {
+            has_pictures: self.has_pictures,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn has_pictures(&self) -> bool {
         self.has_pictures
     }

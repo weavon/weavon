@@ -288,7 +288,11 @@ impl<'d> Layout<'d, '_> {
                 };
                 if line_has_content && line_w + cw > code_w + 0.01 {
                     if !run.is_empty() {
-                        line.push(Seg::text(std::mem::take(&mut run), run_id, &mut self.ts));
+                        line.push(Seg::text(
+                            std::mem::take(&mut run).into(),
+                            run_id,
+                            &mut self.ts,
+                        ));
                     }
                     self.ensure(lh)?;
                     let top = self.y;
@@ -318,12 +322,20 @@ impl<'d> Layout<'d, '_> {
                 }
                 if let Some(kind) = Checkbox::from_char(c) {
                     if !run.is_empty() {
-                        line.push(Seg::text(std::mem::take(&mut run), run_id, &mut self.ts));
+                        line.push(Seg::text(
+                            std::mem::take(&mut run).into(),
+                            run_id,
+                            &mut self.ts,
+                        ));
                     }
-                    line.push(Seg::checkbox_with_width(kind, tok_id, checkbox_w));
+                    line.push(Seg::boxed(SegBox::Checkbox(kind), tok_id, checkbox_w));
                 } else {
                     if !run.is_empty() && run_id != tok_id {
-                        line.push(Seg::text(std::mem::take(&mut run), run_id, &mut self.ts));
+                        line.push(Seg::text(
+                            std::mem::take(&mut run).into(),
+                            run_id,
+                            &mut self.ts,
+                        ));
                     }
                     run_id = tok_id;
                     run.push(c);
@@ -333,7 +345,7 @@ impl<'d> Layout<'d, '_> {
             }
         }
         if !run.is_empty() {
-            line.push(Seg::text(run, run_id, &mut self.ts));
+            line.push(Seg::text(run.into(), run_id, &mut self.ts));
         }
         if line_has_content || !emitted_visual {
             self.ensure(lh)?;

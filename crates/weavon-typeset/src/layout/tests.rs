@@ -226,7 +226,7 @@ fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
         .expect("intern style");
     let zws: String = std::iter::repeat_n('\u{2060}', 8_000).collect();
     let text = format!("AAAA{zws}BBBBCCCCDDDD");
-    let seg = Seg::text(text.clone(), style, &mut ts);
+    let seg = Seg::text(text.as_str().into(), style, &mut ts);
     let mut line = Line::default();
     let mut lines = Vec::new();
     push_char_broken_segs(vec![seg], &mut line, &mut lines, 40.0, &mut ts);

@@ -117,9 +117,11 @@ fn needs_nfc_pass(text: &str) -> bool {
     }
     text.chars().any(|c| {
         let cp = u32::from(c);
-        (0x1100..=0x11FF).contains(&cp)
-            || canonical_combining_class(c) > 0
-            || is_starter_composition_second(c)
+        // No earlier character is the second part of a composition.
+        cp >= 0x0300
+            && ((0x1100..=0x11FF).contains(&cp)
+                || canonical_combining_class(c) > 0
+                || is_starter_composition_second(c))
     })
 }
 

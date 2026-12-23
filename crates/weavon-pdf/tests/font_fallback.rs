@@ -11,6 +11,9 @@ use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::{CompatMode, Context, NativeHost, PureHost, ReaderOptions};
 use weavon_pdf::{EmbeddedPdfOptions, read_pdf, write_embedded_pdf};
 
+#[path = "shared/glyph_strings.rs"]
+mod glyph_strings;
+use glyph_strings::with_hex_codes;
 #[path = "font_fallback/css.rs"]
 mod css;
 #[path = "font_fallback/word.rs"]
@@ -283,8 +286,11 @@ fn page_content_streams(pdf: &[u8]) -> Vec<String> {
         };
         let raw = &pdf[start..start + end_rel];
         let mut decoder = ZlibDecoder::new(raw);
-        let mut decoded = String::new();
-        if decoder.read_to_string(&mut decoded).is_ok() && decoded.contains("BT ") {
+        let mut decoded = Vec::new();
+        if decoder.read_to_end(&mut decoded).is_ok()
+            && let Ok(decoded) = String::from_utf8(with_hex_codes(decoded))
+            && decoded.contains("BT ")
+        {
             streams.push(decoded);
         }
         pos = start + end_rel + 10;

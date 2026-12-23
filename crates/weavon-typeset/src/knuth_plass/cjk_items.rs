@@ -150,9 +150,7 @@ impl CjkItemStream<'_> {
             return Some(());
         }
         self.prev_was_ruby = false;
-        if clean.chars().any(is_rtl) {
-            self.has_rtl = true;
-        }
+        self.has_rtl |= has_rtl(&clean);
         let style = self.ts.style(style_id).clone();
         let atom_style = AtomStyle {
             id: style_id,
@@ -301,7 +299,7 @@ impl CjkItemStream<'_> {
             width: ink_w,
             expandable_width: if style.expandable { ink_w } else { 0.0 },
             payload: BoxPayload::Text {
-                text: atom.to_owned(),
+                text: atom.into(),
                 style: style.id,
                 expandable: style.expandable,
                 left_prot: 0.0,
@@ -479,14 +477,7 @@ impl CjkItemStream<'_> {
         self.items.push(KpItem::Box {
             width: w,
             expandable_width: 0.0,
-            payload: BoxPayload::Image {
-                image: image.image,
-                height: h,
-                alt: image.alt.clone(),
-                style: image.style,
-                align: image.align,
-                baseline: image.baseline_at(h),
-            },
+            payload: BoxPayload::Image(Box::new(image.at_height(h)), image.style),
         });
         self.prev_side = Some(BoundarySide {
             ch: '\u{FFFC}',
@@ -574,7 +565,7 @@ impl CjkItemStream<'_> {
         self.items.push(KpItem::Box {
             width: eff_width,
             expandable_width: 0.0,
-            payload: BoxPayload::Ruby(adj_ruby),
+            payload: BoxPayload::Ruby(Box::new(adj_ruby)),
         });
         self.prev_side = Some(BoundarySide {
             ch: last_ch,

@@ -29,6 +29,7 @@ pub mod source;
 mod system_fonts;
 pub mod tags;
 pub mod text;
+pub mod workers;
 
 use weavon_core::error::BoxError;
 use weavon_core::{Error, Text};

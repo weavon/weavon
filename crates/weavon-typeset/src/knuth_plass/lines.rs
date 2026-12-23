@@ -17,11 +17,7 @@ pub(super) fn build_lines(
 
     for (line_idx, &brk) in breaks.iter().enumerate() {
         let is_final = line_idx + 1 == breaks.len();
-        let start = prefix
-            .next_box
-            .get(line_start_search.min(items.len()))
-            .copied()
-            .unwrap_or(items.len());
+        let start = prefix.at(line_start_search).next_box;
         line_start_search = brk + 1;
 
         let mut line = Line::default();
@@ -81,8 +77,10 @@ pub(super) fn build_lines(
             continue;
         }
 
-        let segs = collect_justified_segs(line_items, insert_hyphen, has_rtl, ts);
-        justify_line(&mut line, segs, indent, left_prot, right_prot, config);
+        let (segs, spaces) = collect_justified_segs(line_items, insert_hyphen, has_rtl, ts);
+        justify_line(
+            &mut line, segs, &spaces, indent, left_prot, right_prot, config,
+        );
         lines.push(line);
     }
 
@@ -102,13 +100,13 @@ fn push_ragged_line(
     for item in line_items {
         match item {
             KpItem::Box { payload, width, .. } => {
-                push_payload(line, payload, *width, ts);
+                line.push(payload_to_seg(payload, *width));
             }
             KpItem::Glue {
                 kind: GlueKind::WordSpace(style),
                 ..
             } => {
-                line.push(Seg::text(" ".to_owned(), *style, ts));
+                line.push(Seg::text(" ".into(), *style, ts));
             }
             KpItem::Glue { .. } | KpItem::Penalty { .. } => {}
         }
@@ -129,104 +127,104 @@ fn collect_justified_segs(
     insert_hyphen: Option<StyleId>,
     has_rtl: bool,
     ts: &mut Typeset,
-) -> Vec<(Seg, bool, f64)> {
-    // Justified non-final line:
-    // 1. Collect runs, merging adjacent same-style non-space text fragments
-    //    (e.g. unsplit hyphenation syllables) into whole words.
-    let mut raw_segs: Vec<(Seg, bool)> = Vec::new(); // (seg, is_space)
+) -> (Vec<Seg>, Vec<Option<f64>>) {
+    let mut segs: Vec<Seg> = Vec::with_capacity(line_items.len() / 2 + 2);
+    let mut spaces: Vec<Option<f64>> = Vec::with_capacity(segs.capacity());
     for item in line_items {
         match item {
             KpItem::Box { payload, width, .. } => {
-                push_justified_payload(&mut raw_segs, payload, *width);
+                if let (Some(word), Some(None)) = (segs.last_mut(), spaces.last())
+                    && extend_word(word, payload, *width)
+                {
+                    continue;
+                }
+                segs.push(payload_to_seg(payload, *width));
+                spaces.push(None);
             }
             KpItem::Glue {
                 kind: GlueKind::WordSpace(style),
+                width,
                 ..
             } => {
-                let sw = ts.measure(" ", *style);
-                raw_segs.push((
-                    Seg {
-                        text: " ".to_owned(),
-                        style: *style,
-                        width: sw,
-                        raw_width: sw,
-                        lead_shift: 0.0,
-                        extra_advance: 0.0,
-                        expandable: !ts.style(*style).mono,
-                        boxed: None,
-                        discretionary_hyphen: false,
-                        prefer_cjk_font: false,
-                    },
-                    true,
-                ));
+                if !has_rtl
+                    && let (Some(word), Some(slot @ None)) = (segs.last_mut(), spaces.last_mut())
+                    && word.boxed.is_none()
+                    && word.style == *style
+                    && word.expandable != ts.style(*style).mono
+                {
+                    word.text.push(' ');
+                    *slot = Some(*width);
+                    continue;
+                }
+                spaces.push(Some(*width));
+                segs.push(Seg::text(" ".into(), *style, ts));
             }
             KpItem::Glue { .. } | KpItem::Penalty { .. } => {}
         }
     }
     if let Some(style) = insert_hyphen {
-        raw_segs.push((Seg::discretionary_hyphen(style, ts), false));
+        segs.push(Seg::discretionary_hyphen(style, ts));
+        spaces.push(None);
     }
-
-    // Optionally fold each space onto the end of its preceding same-style
-    // non-RTL text segment to halve PDF text objects while preserving exact
-    // `ToUnicode` spaces and continuous link/underline hitboxes.
-    let mut segs: Vec<(Seg, bool, f64)> = Vec::with_capacity(raw_segs.len());
-    // tuple: (seg, has_adjustable_space, base_space_width)
-    for (mut seg, is_space) in raw_segs {
+    for seg in &mut segs {
         if seg.boxed.is_none() {
             seg.width = ts.measure(&seg.text, seg.style);
             seg.raw_width = seg.width;
         }
-        if is_space {
-            let base_sw = seg.width;
-            if !has_rtl
-                && let Some((prev, prev_has_space, _)) = segs.last_mut()
-                && !*prev_has_space
-                && prev.boxed.is_none()
-                && prev.style == seg.style
-                && prev.expandable == seg.expandable
-            {
-                prev.text.push(' ');
-                prev.width = ts.measure(&prev.text, prev.style);
-                prev.raw_width = prev.width;
-                *prev_has_space = true;
-                // Store natural space width as proportional weight.
-                if let Some((_, _, weight)) = segs.last_mut() {
-                    *weight = base_sw;
-                }
-                continue;
-            }
-            segs.push((seg, true, base_sw));
-        } else {
-            segs.push((seg, false, 0.0));
-        }
     }
-    segs
+    (segs, spaces)
+}
+
+/// Adds a fragment of the same word, for example the next syllable, to `word`.
+/// Returns `false` when the fragment needs its own segment.
+fn extend_word(word: &mut Seg, payload: &BoxPayload, width: f64) -> bool {
+    let BoxPayload::Text {
+        text,
+        style,
+        expandable,
+        raw_width,
+        lead_shift,
+        prefer_cjk_font,
+        ..
+    } = payload
+    else {
+        return false;
+    };
+    let same = *lead_shift == 0.0
+        && (*raw_width - width).abs() < 1e-6
+        && word.boxed.is_none()
+        && !word.discretionary_hyphen
+        && word.lead_shift == 0.0
+        && (word.raw_width - word.width).abs() < 1e-6
+        && word.style == *style
+        && word.expandable == *expandable
+        && word.prefer_cjk_font == *prefer_cjk_font;
+    if same {
+        word.text.push_str(text);
+        word.width += width;
+        word.raw_width += *raw_width;
+    }
+    same
 }
 
 fn justify_line(
     line: &mut Line,
-    mut segs: Vec<(Seg, bool, f64)>,
+    mut segs: Vec<Seg>,
+    spaces: &[Option<f64>],
     indent: f64,
     left_prot: f64,
     right_prot: f64,
     config: BreakConfig,
 ) {
-    let space_weight_total: f64 = segs
-        .iter()
-        .filter(|(_, has_sp, _)| *has_sp)
-        .map(|(_, _, sw)| *sw)
-        .sum();
-    let w_exp: f64 = segs
-        .iter()
-        .filter(|(s, _, _)| s.boxed.is_none() && s.expandable)
-        .map(|(s, _, _)| s.width)
-        .sum();
-    let w_fixed: f64 = segs
-        .iter()
-        .filter(|(s, _, _)| s.boxed.is_some() || !s.expandable)
-        .map(|(s, _, _)| s.width)
-        .sum();
+    let space_weight_total: f64 = spaces.iter().flatten().sum();
+    let (mut w_exp, mut w_fixed) = (0.0, 0.0);
+    for seg in &segs {
+        if seg.boxed.is_none() && seg.expandable {
+            w_exp += seg.width;
+        } else {
+            w_fixed += seg.width;
+        }
+    }
     let natural_w = w_exp + w_fixed;
     let target_w = (config.width - indent).max(1.0) + left_prot + right_prot;
     let delta = target_w - natural_w;
@@ -267,9 +265,9 @@ fn justify_line(
     let rem_delta = target_w - scaled_natural_w;
 
     if space_weight_total > 1e-6 {
-        for (seg, has_sp, sw) in &mut segs {
-            if *has_sp {
-                seg.extra_advance = rem_delta * (*sw / space_weight_total);
+        for (seg, space) in segs.iter_mut().zip(spaces) {
+            if let Some(space) = space {
+                seg.extra_advance = rem_delta * (space / space_weight_total);
             }
         }
         line.justified = true;
@@ -283,10 +281,10 @@ fn justify_line(
     line.left_protrusion = left_prot;
     line.indent = indent;
     line.tz = tz;
-    line.segs = segs.into_iter().map(|(seg, _, _)| seg).collect();
+    line.segs = segs;
 }
 
-pub(super) fn payload_to_seg_take(payload: &mut BoxPayload, width: f64, ts: &Typeset) -> Seg {
+pub(super) fn payload_to_seg_take(payload: &mut BoxPayload, width: f64) -> Seg {
     match payload {
         BoxPayload::Text {
             text,
@@ -308,11 +306,11 @@ pub(super) fn payload_to_seg_take(payload: &mut BoxPayload, width: f64, ts: &Typ
             discretionary_hyphen: false,
             prefer_cjk_font: *prefer_cjk_font,
         },
-        other => payload_to_seg(other, width, ts),
+        other => payload_to_seg(other, width),
     }
 }
 
-pub(super) fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> Seg {
+pub(super) fn payload_to_seg(payload: &BoxPayload, width: f64) -> Seg {
     match payload {
         BoxPayload::Text {
             text,
@@ -334,173 +332,10 @@ pub(super) fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> 
             discretionary_hyphen: false,
             prefer_cjk_font: *prefer_cjk_font,
         },
-        BoxPayload::Image {
-            image,
-            height,
-            alt,
-            style,
-            align,
-            baseline,
-        } => Seg {
-            text: String::new(),
-            style: *style,
-            width,
-            raw_width: width,
-            lead_shift: 0.0,
-            extra_advance: 0.0,
-            expandable: false,
-            boxed: Some(SegBox::Image(SegImage {
-                image: *image,
-                height: *height,
-                alt: alt.clone(),
-                align: *align,
-                baseline: *baseline,
-            })),
-            discretionary_hyphen: false,
-            prefer_cjk_font: false,
-        },
-        BoxPayload::Math(math) => Seg {
-            text: String::new(),
-            style: math.style,
-            width,
-            raw_width: width,
-            lead_shift: 0.0,
-            extra_advance: 0.0,
-            expandable: false,
-            boxed: Some(SegBox::Math(*math)),
-            discretionary_hyphen: false,
-            prefer_cjk_font: false,
-        },
-        BoxPayload::Checkbox(kind, style) => Seg::checkbox(*kind, *style, ts),
-        BoxPayload::Ruby(ruby) => Seg {
-            text: ruby.base.clone(),
-            style: ruby.style,
-            width,
-            raw_width: width,
-            lead_shift: 0.0,
-            extra_advance: 0.0,
-            expandable: false,
-            boxed: Some(SegBox::Ruby(ruby.clone())),
-            discretionary_hyphen: false,
-            prefer_cjk_font: false,
-        },
-    }
-}
-
-pub(super) fn push_payload(line: &mut Line, payload: &BoxPayload, width: f64, ts: &mut Typeset) {
-    line.push(payload_to_seg(payload, width, ts));
-}
-
-pub(super) fn push_justified_payload(out: &mut Vec<(Seg, bool)>, payload: &BoxPayload, width: f64) {
-    match payload {
-        BoxPayload::Text {
-            text,
-            style,
-            expandable,
-            raw_width,
-            lead_shift,
-            prefer_cjk_font,
-            ..
-        } => {
-            if *lead_shift == 0.0
-                && (*raw_width - width).abs() < 1e-6
-                && let Some((last, false)) = out.last_mut()
-                && last.boxed.is_none()
-                && !last.discretionary_hyphen
-                && last.lead_shift == 0.0
-                && (last.raw_width - last.width).abs() < 1e-6
-                && last.style == *style
-                && last.expandable == *expandable
-                && last.prefer_cjk_font == *prefer_cjk_font
-            {
-                last.text.push_str(text);
-                last.width += width;
-                last.raw_width += *raw_width;
-                return;
-            }
-            out.push((
-                Seg {
-                    text: text.clone(),
-                    style: *style,
-                    width,
-                    raw_width: *raw_width,
-                    lead_shift: *lead_shift,
-                    extra_advance: 0.0,
-                    expandable: *expandable,
-                    boxed: None,
-                    discretionary_hyphen: false,
-                    prefer_cjk_font: *prefer_cjk_font,
-                },
-                false,
-            ));
-        }
-        BoxPayload::Image {
-            image,
-            height,
-            alt,
-            style,
-            align,
-            baseline,
-        } => {
-            out.push((
-                Seg {
-                    text: String::new(),
-                    style: *style,
-                    width,
-                    raw_width: width,
-                    lead_shift: 0.0,
-                    extra_advance: 0.0,
-                    expandable: false,
-                    boxed: Some(SegBox::Image(SegImage {
-                        image: *image,
-                        height: *height,
-                        alt: alt.clone(),
-                        align: *align,
-                        baseline: *baseline,
-                    })),
-                    discretionary_hyphen: false,
-                    prefer_cjk_font: false,
-                },
-                false,
-            ));
-        }
-        BoxPayload::Math(math) => {
-            out.push((
-                Seg {
-                    text: String::new(),
-                    style: math.style,
-                    width,
-                    raw_width: width,
-                    lead_shift: 0.0,
-                    extra_advance: 0.0,
-                    expandable: false,
-                    boxed: Some(SegBox::Math(*math)),
-                    discretionary_hyphen: false,
-                    prefer_cjk_font: false,
-                },
-                false,
-            ));
-        }
-        BoxPayload::Checkbox(kind, style) => {
-            out.push((Seg::checkbox_with_width(*kind, *style, width), false));
-        }
-        BoxPayload::Ruby(ruby) => {
-            out.push((
-                Seg {
-                    text: ruby.base.clone(),
-                    style: ruby.style,
-                    width,
-                    raw_width: width,
-                    lead_shift: 0.0,
-                    extra_advance: 0.0,
-                    expandable: false,
-                    boxed: Some(SegBox::Ruby(ruby.clone())),
-                    discretionary_hyphen: false,
-                    prefer_cjk_font: false,
-                },
-                false,
-            ));
-        }
+        BoxPayload::Image(image, style) => Seg::boxed(SegBox::Image(image.clone()), *style, width),
+        BoxPayload::Math(math) => Seg::boxed(SegBox::Math(*math), math.style, width),
+        BoxPayload::Checkbox(kind, style) => Seg::boxed(SegBox::Checkbox(*kind), *style, width),
+        BoxPayload::Ruby(ruby) => Seg::ruby(ruby, width),
     }
 }
 

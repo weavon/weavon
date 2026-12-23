@@ -138,6 +138,7 @@ pub(super) fn settings(
         figure_caption_position: options.figure_caption_position,
         list_of_figures: options.list_of_figures,
         list_of_tables: options.list_of_tables,
+        threads: options.thread_count(),
         ..layout::Settings::default()
     })
 }

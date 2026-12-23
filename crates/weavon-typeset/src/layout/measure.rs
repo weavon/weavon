@@ -70,16 +70,14 @@ impl<'d> Layout<'d, '_> {
                     .margin_bottom
                     .map_or(gap, |margin| margin.resolve(size));
                 let style = self.para_style(size, source);
-                let mut pieces = Vec::new();
-                self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
-                let lines = self.wrap_prose(&pieces, w, size, align);
-                let h: f64 = lines
-                    .iter()
-                    .map(|line| {
-                        let (a, b) = line.line_vertical_extra(size, lh, &self.ts);
-                        lh + a.max(0.0) + b.max(0.0)
-                    })
-                    .sum();
+                let h: f64 =
+                    self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
+                        let height = |line: &Line| {
+                            let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
+                            lh + a.max(0.0) + b.max(0.0)
+                        };
+                        lines.iter().map(height).sum()
+                    })?;
                 let top = source.map_or(0.0, |f| f.before);
                 let top = self
                     .s
@@ -450,11 +448,32 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<usize> {
+        let align = self.s.text_align;
+        if depth == 0 {
+            return self
+                .measure_lines(inlines, style, w, style.size, align, |_, lines| lines.len());
+        }
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, style, depth, &mut pieces)?;
-        Ok(self
-            .wrap_prose(&pieces, w, style.size, self.s.text_align)
-            .len())
+        Ok(self.wrap_prose(&pieces, w, style.size, align).len())
+    }
+
+    fn measure_lines<T>(
+        &mut self,
+        inlines: &'d [Inline],
+        style: &RunStyle,
+        w: f64,
+        base: f64,
+        align: Align,
+        measure: impl FnOnce(&Self, &[Line]) -> T,
+    ) -> Result<T> {
+        if let Some(prose) = self.as_prose(inlines)? {
+            return self.measure_prose(prose, style, w, base, align, measure);
+        }
+        let mut pieces = Vec::new();
+        self.measure_inlines_into(inlines, style, 0, &mut pieces)?;
+        let lines = self.wrap_prose(&pieces, w, base, align);
+        Ok(measure(self, &lines))
     }
 
     pub(super) fn measure_inlines_into(

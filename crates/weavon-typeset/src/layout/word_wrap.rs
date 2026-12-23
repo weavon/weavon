@@ -70,7 +70,7 @@ pub(crate) fn wrap_with_soft_hyphens(
                 let (clean, soft_offsets) = hyphen::strip_soft_hyphens(text);
                 if !clean.is_empty() {
                     if !allow_soft_hyphens || soft_offsets.is_empty() {
-                        push_to_cur(&mut word, Seg::text(clean, *style, ts));
+                        push_to_cur(&mut word, Seg::text(clean.into(), *style, ts));
                     } else {
                         let mut prev = 0usize;
                         for offset in soft_offsets {
@@ -82,7 +82,7 @@ pub(crate) fn wrap_with_soft_hyphens(
                             }
                             push_to_cur(
                                 &mut word,
-                                Seg::text(str_range(&clean, prev, offset).to_owned(), *style, ts),
+                                Seg::text(str_range(&clean, prev, offset).into(), *style, ts),
                             );
                             if let Some(last) = word.last_mut() {
                                 last.soft_hyphen_style = Some(*style);
@@ -93,7 +93,7 @@ pub(crate) fn wrap_with_soft_hyphens(
                         if prev < clean.len() {
                             push_to_cur(
                                 &mut word,
-                                Seg::text(str_from(&clean, prev).to_owned(), *style, ts),
+                                Seg::text(str_from(&clean, prev).into(), *style, ts),
                             );
                         }
                     }
@@ -109,71 +109,28 @@ pub(crate) fn wrap_with_soft_hyphens(
             }
             Piece::Image(image) => {
                 let (w, h) = fit((image.width, image.height), width, image.inline_cap());
-                let baseline = image.baseline_at(h);
                 push_to_cur(
                     &mut word,
-                    Seg {
-                        text: String::new(),
-                        style: image.style,
-                        width: w,
-                        raw_width: w,
-                        lead_shift: 0.0,
-                        extra_advance: 0.0,
-                        expandable: false,
-                        boxed: Some(SegBox::Image(SegImage {
-                            image: image.image,
-                            height: h,
-                            alt: image.alt.clone(),
-                            align: image.align,
-                            baseline,
-                        })),
-                        discretionary_hyphen: false,
-                        prefer_cjk_font: false,
-                    },
+                    Seg::boxed(SegBox::Image(Box::new(image.at_height(h))), image.style, w),
                 );
             }
             Piece::Math(math) => push_to_cur(
                 &mut word,
-                Seg {
-                    text: String::new(),
-                    style: math.style,
-                    width: math.width,
-                    raw_width: math.width,
-                    lead_shift: 0.0,
-                    extra_advance: 0.0,
-                    expandable: false,
-                    boxed: Some(SegBox::Math(*math)),
-                    discretionary_hyphen: false,
-                    prefer_cjk_font: false,
-                },
+                Seg::boxed(SegBox::Math(*math), math.style, math.width),
             ),
             Piece::Checkbox(kind, style) => {
                 push_to_cur(&mut word, Seg::checkbox(*kind, *style, ts));
             }
             Piece::TocPage(text, style, _) => {
-                push_to_cur(&mut word, Seg::text(text.clone(), *style, ts));
+                push_to_cur(&mut word, Seg::text(text.as_str().into(), *style, ts));
             }
             Piece::Ruby(ruby) => {
-                push_to_cur(
-                    &mut word,
-                    Seg {
-                        text: ruby.base.clone(),
-                        style: ruby.style,
-                        width: ruby.width,
-                        raw_width: ruby.width,
-                        lead_shift: 0.0,
-                        extra_advance: 0.0,
-                        expandable: false,
-                        boxed: Some(SegBox::Ruby(ruby.clone())),
-                        discretionary_hyphen: false,
-                        prefer_cjk_font: false,
-                    },
-                );
+                push_to_cur(&mut word, Seg::ruby(ruby, ruby.width));
             }
             Piece::Space(style) => {
                 place_word(&mut word, &mut space, &mut line, &mut lines, width, ts);
                 if !line.segs.is_empty() && space.is_none() {
-                    space = Some(Seg::text(" ".to_owned(), *style, ts));
+                    space = Some(Seg::text(" ".into(), *style, ts));
                 }
             }
             Piece::Soft => place_word(&mut word, &mut space, &mut line, &mut lines, width, ts),
@@ -424,7 +381,7 @@ pub(super) fn push_char_broken_segs(
             line.push(seg);
             continue;
         }
-        let mut chunk = String::new();
+        let mut chunk = Text::default();
         let mut chunk_width = 0.0f64;
         let mut chunk_clusters = 0usize;
         for cluster in grapheme_clusters(&seg.text) {

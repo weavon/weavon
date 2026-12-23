@@ -11,16 +11,19 @@
 //! - Full justification with bounded subtle horizontal glyph expansion
 //!   (`Tz` strictly clamped to `98.0..=102.0`, ±2% max).
 
+use std::mem;
+
+use weavon_ast::Text;
 use weavon_font::{LineBreakStrictness, WordBreak};
 
 use super::cjk::{
     self, BoundarySide, CjkClass, CjkGlueKind, PunctMetrics, TextAutospace, TextSpacingTrim,
 };
-use super::graphics::{ImageView, fit};
+use super::graphics::fit;
 use super::hyphen::{self, HyphenLang, Hyphens};
 use super::layout::{
     Align, Checkbox, Line, Piece, RubyPiece, Seg, SegBox, SegImage, StyleId, Typeset,
-    grapheme_clusters, is_rtl, wrap_with_soft_hyphens,
+    grapheme_clusters, has_rtl, is_rtl, wrap_with_soft_hyphens,
 };
 
 mod cjk_items;
@@ -35,7 +38,7 @@ use cjk_lines::build_lines_cjk;
 use cjk_runs::{CjkRunBreak, cjk_latin_run_breaks, emit_cjk_transition, mono_edge_class};
 use items::{BuiltItems, build_items, peek_next_piece_char, push_space_glue, push_text_box};
 use lines::{build_lines, payload_to_seg_take};
-use solve::{line_left_protrusion, line_right_protrusion, solve_dp};
+use solve::{Solver, line_left_protrusion, line_right_protrusion};
 
 /// Penalty representing an impossible break (`+infinity`).
 const INF_PENALTY: i32 = 10_000;
@@ -71,7 +74,7 @@ const MAX_KP_ITEMS: usize = 16_384;
 const MAX_KP_WORK_BUDGET: usize = 250_000;
 
 /// Configuration for breaking a prose paragraph into lines.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BreakConfig {
     /// Available line width in points.
     pub(crate) width: f64,
@@ -132,7 +135,7 @@ pub(crate) fn left_protrusion_factor(ch: char) -> f64 {
 /// One box fragment owned by the Knuth–Plass item stream.
 enum BoxPayload {
     Text {
-        text: String,
+        text: Text,
         style: StyleId,
         expandable: bool,
         left_prot: f64,
@@ -146,18 +149,10 @@ enum BoxPayload {
         /// resolve from CJK fallback faces ahead of Latin primary faces.
         prefer_cjk_font: bool,
     },
-    Image {
-        image: ImageView,
-        height: f64,
-        alt: super::layout::ImageAlt,
-        style: StyleId,
-        align: Option<super::css::VerticalAlign>,
-        /// The baseline that the image states for itself, scaled to `height`.
-        baseline: Option<f64>,
-    },
+    Image(Box<SegImage>, StyleId),
     Math(super::layout::MathPiece),
     Checkbox(Checkbox, StyleId),
-    Ruby(RubyPiece),
+    Ruby(Box<RubyPiece>),
 }
 
 /// Classification of one [`KpItem::Glue`] for line construction and
@@ -199,43 +194,47 @@ enum KpItem {
     },
 }
 
-/// Prefix sums up to (excluding) each item index, plus O(1) box navigation.
-struct Prefix {
-    w: Vec<f64>,
-    y: Vec<f64>,
-    z: Vec<f64>,
-    exp: Vec<f64>,
-    /// Index of the first `KpItem::Box` at or after index `i` (or `items.len()`).
-    next_box: Vec<usize>,
-    /// Index of the last `KpItem::Box` strictly before index `i` (or `None`).
-    prev_box: Vec<Option<usize>>,
+/// The sums of all items before one item, and the boxes next to that item.
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    w: f64,
+    y: f64,
+    z: f64,
+    exp: f64,
+    /// Index of the first `KpItem::Box` at or after the item (or `items.len()`).
+    next_box: usize,
+    /// Index after the last `KpItem::Box` before the item (or `0`).
+    box_end: usize,
 }
 
+/// The [`Sums`] of each item and of the end of the items.
+#[derive(Default)]
+struct Prefix(Vec<Sums>);
+
 impl Prefix {
-    fn build(items: &[KpItem]) -> Self {
+    fn fill(&mut self, items: &[KpItem]) {
         let n = items.len();
-        let mut w = Vec::with_capacity(n + 1);
-        let mut y = Vec::with_capacity(n + 1);
-        let mut z = Vec::with_capacity(n + 1);
-        let mut exp = Vec::with_capacity(n + 1);
-        let mut prev_box = Vec::with_capacity(n + 1);
-        let (mut cw, mut cy, mut cz, mut ce) = (0.0, 0.0, 0.0, 0.0);
-        let mut last_box: Option<usize> = None;
-        w.push(0.0);
-        y.push(0.0);
-        z.push(0.0);
-        exp.push(0.0);
-        prev_box.push(None);
+        let mut sums = Sums {
+            w: 0.0,
+            y: 0.0,
+            z: 0.0,
+            exp: 0.0,
+            next_box: n,
+            box_end: 0,
+        };
+        self.0.clear();
+        self.0.reserve(n + 1);
         for (idx, item) in items.iter().enumerate() {
+            self.0.push(sums);
             match *item {
                 KpItem::Box {
                     width,
                     expandable_width,
                     ..
                 } => {
-                    cw += width;
-                    ce += expandable_width;
-                    last_box = Some(idx);
+                    sums.w += width;
+                    sums.exp += expandable_width;
+                    sums.box_end = idx + 1;
                 }
                 KpItem::Glue {
                     width,
@@ -243,37 +242,38 @@ impl Prefix {
                     shrink,
                     ..
                 } => {
-                    cw += width;
-                    cy += stretch;
-                    cz += shrink;
+                    sums.w += width;
+                    sums.y += stretch;
+                    sums.z += shrink;
                 }
                 KpItem::Penalty { .. } => {}
             }
-            w.push(cw);
-            y.push(cy);
-            z.push(cz);
-            exp.push(ce);
-            prev_box.push(last_box);
         }
-        let mut next_box = vec![n; n + 1];
-        let mut next = n;
-        for idx in (0..n).rev() {
+        self.0.push(sums);
+        let mut next_box = n;
+        for (idx, sums) in self.0.iter_mut().enumerate().rev() {
             if matches!(items.get(idx), Some(KpItem::Box { .. })) {
-                next = idx;
+                next_box = idx;
             }
-            if let Some(slot) = next_box.get_mut(idx) {
-                *slot = next;
-            }
-        }
-        Self {
-            w,
-            y,
-            z,
-            exp,
-            next_box,
-            prev_box,
+            sums.next_box = next_box;
         }
     }
+
+    /// The sums before item `idx`, or the sums of all items.
+    #[inline]
+    fn at(&self, idx: usize) -> Sums {
+        (self.0.get(idx).or(self.0.last()))
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Scratch {
+    pub(crate) pieces: Vec<Piece>,
+    items: Vec<KpItem>,
+    prefix: Prefix,
+    solver: Solver,
 }
 
 /// A DP node representing an optimal break at `pos`.
@@ -281,14 +281,9 @@ impl Prefix {
 struct Node {
     /// Index in `items` where this line ended (`0` for the virtual start node).
     pos: usize,
-    /// First non-discardable item index on the next line after `pos`.
-    next_start: usize,
-    /// Cached prefix sums at `next_start` to keep the DP inner loop hot.
-    start_w: f64,
-    start_y: f64,
-    start_z: f64,
-    start_exp: f64,
-    /// Left protrusion (in points) of the line starting at `next_start`.
+    /// The sums before the first box of the next line.
+    start: Sums,
+    /// Left protrusion (in points) of the next line.
     next_left_prot: f64,
     /// Fitness class (`0..=3`) of the line ending at `pos`.
     fitness: u8,
@@ -487,7 +482,11 @@ pub(crate) fn break_paragraph(
                 ..config
             }
         };
-        out.extend(break_subparagraph(tail, sub_cfg, &mut work_budget, ts));
+        let lines = break_subparagraph(tail, sub_cfg, &mut work_budget, ts);
+        if out.is_empty() {
+            return lines;
+        }
+        out.extend(lines);
     }
     out
 }
@@ -543,7 +542,8 @@ fn break_subparagraph(
         ..config
     };
 
-    let prefix = Prefix::build(&items);
+    let mut scratch = mem::take(&mut ts.scratch);
+    scratch.prefix.fill(&items);
     let has_auto_hyps = items.iter().any(|it| {
         matches!(
             it,
@@ -588,9 +588,9 @@ fn break_subparagraph(
         if *work_budget == 0 {
             return None;
         }
-        solve_dp(
+        scratch.solver.solve(
             &items,
-            &prefix,
+            &scratch.prefix,
             eff_config,
             has_cjk_items,
             allow_auto,
@@ -600,17 +600,18 @@ fn break_subparagraph(
         )
     });
 
-    let Some(breaks) = breaks else {
-        return wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts);
+    let prefix = &scratch.prefix;
+    let lines = match breaks {
+        None => wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts),
+        Some(breaks) if has_cjk_items => build_lines_cjk(
+            &mut items, prefix, &breaks, &anchors, eff_config, has_rtl, ts,
+        ),
+        Some(breaks) => build_lines(&items, prefix, &breaks, &anchors, eff_config, has_rtl, ts),
     };
-
-    if has_cjk_items {
-        build_lines_cjk(
-            &mut items, &prefix, &breaks, &anchors, eff_config, has_rtl, ts,
-        )
-    } else {
-        build_lines(&items, &prefix, &breaks, &anchors, eff_config, has_rtl, ts)
-    }
+    items.clear();
+    scratch.items = items;
+    ts.scratch = scratch;
+    lines
 }
 
 #[cfg(test)]

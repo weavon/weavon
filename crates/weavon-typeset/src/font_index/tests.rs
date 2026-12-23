@@ -239,3 +239,31 @@ fn a_font_with_pictures_comes_first_for_a_pictograph_and_last_for_text() {
     assert_eq!(shows("\u{263A}\u{FE0F}"), [true, false]);
     assert_eq!(shows("\u{263A}"), [true, true]);
 }
+
+#[test]
+fn distinct_clusters_are_the_first_uses_of_the_clusters_of_a_text() {
+    for text in [
+        "",
+        "a",
+        "banana",
+        "na\u{EF}ve caf\u{E9} \u{201C}a\u{201D} e\u{301}e\u{301}e",
+        " \u{301}x\u{301}\u{302} \u{301}",
+        "\u{1F1E9}\u{1F1EA}\u{1F1E9}\u{1F1EA}a\u{1F1E9}a",
+        "1\u{FE0F}\u{20E3}1 \u{A9}\u{FE0F}\u{A9}",
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}-\u{1F468}",
+        "\u{1100}\u{1161}\u{11A8}\u{AC00}z\u{AC00}",
+        "\u{4E2D}a\u{6587}\u{4E2D}",
+        "\u{E9}",
+        "\u{E9}b",
+    ] {
+        let mut seen = HashSet::new();
+        let expected: Vec<&str> = grapheme_clusters(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .filter(|cluster| seen.insert(*cluster))
+            .collect();
+        assert_eq!(fallback::distinct_clusters(text), expected, "{text:?}");
+    }
+    let lines = fallback::distinct_clusters("a\r\nb\n\u{E9}\r\nb");
+    assert_eq!(lines.concat().replace(['\r', '\n'], ""), "ab\u{E9}");
+}

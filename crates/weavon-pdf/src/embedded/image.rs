@@ -841,12 +841,29 @@ fn zlib(bytes: &[u8]) -> std::result::Result<Vec<u8>, Failure> {
 /// Compresses bytes with zlib at the default level. The output depends on
 /// the input only.
 pub(super) fn deflate(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut encoder = ZlibEncoder::new(
-        Vec::with_capacity(bytes.len() / 2 + 64),
-        Compression::default(),
-    );
-    encoder.write_all(bytes)?;
-    encoder.finish()
+    Deflater::default().compress(bytes)
+}
+
+pub(super) struct Deflater(ZlibEncoder<Vec<u8>>);
+
+impl Default for Deflater {
+    fn default() -> Self {
+        Self(ZlibEncoder::new(Vec::new(), Compression::default()))
+    }
+}
+
+impl Deflater {
+    pub(super) fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+        let encoder = &mut self.0;
+        encoder.get_mut().reserve_exact(bytes.len() / 2 + 64);
+        let compressed = (encoder.write_all(bytes))
+            .and_then(|()| encoder.try_finish())
+            .and_then(|()| encoder.reset(Vec::new()));
+        if compressed.is_err() {
+            *self = Self::default();
+        }
+        compressed
+    }
 }
 
 #[cfg(test)]

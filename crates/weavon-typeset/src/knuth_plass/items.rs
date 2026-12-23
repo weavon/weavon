@@ -16,13 +16,12 @@ pub(super) fn scan_token_forbids_auto_hyphen(
     while end < pieces.len() && !matches!(pieces[end], Piece::Space(_) | Piece::Break) {
         match &pieces[end] {
             Piece::Text(text, _) => {
-                if !forbids
-                    && (text.contains("://")
-                        || text.contains("www.")
-                        || text.contains(['@', '/', '\\', '_']))
-                {
-                    forbids = true;
+                let mut dot = false;
+                for byte in text.bytes() {
+                    forbids |= matches!(byte, b'@' | b'/' | b'\\' | b'_');
+                    dot |= byte == b'.';
                 }
+                forbids |= dot && text.contains("www.");
                 if text.chars().any(|c| c != '\u{00AD}') {
                     min_new_boxes += 1;
                 }
@@ -67,16 +66,20 @@ pub(super) fn build_items(
         .saturating_mul(2)
         .saturating_add(2)
         .min(MAX_KP_ITEMS + 2);
+    let mut items = std::mem::take(&mut ts.scratch.items);
+    items.reserve(cap);
     let mut stream = ItemStream {
         config,
         ts,
-        items: Vec::with_capacity(cap),
+        items,
         anchors: Vec::new(),
         has_rtl: false,
         has_box: false,
         pending_space: None,
         token_end: 0,
         token_forbids_auto: false,
+        breaks: Vec::new(),
+        hyphen: None,
     };
 
     for (piece_idx, piece) in pieces.iter().enumerate() {
@@ -200,6 +203,8 @@ struct ItemStream<'t> {
     pending_space: Option<StyleId>,
     token_end: usize,
     token_forbids_auto: bool,
+    breaks: Vec<usize>,
+    hyphen: Option<(StyleId, f64)>,
 }
 
 impl ItemStream<'_> {
@@ -261,10 +266,8 @@ impl ItemStream<'_> {
         if clean.is_empty() {
             return Some(());
         }
-        if clean.chars().any(is_rtl) {
-            self.has_rtl = true;
-        }
-        let style = self.ts.style(style_id).clone();
+        self.has_rtl |= has_rtl(&clean);
+        let style = self.ts.style(style_id);
         let expandable = !style.mono;
         let allow_auto = config.hyphens == Hyphens::Auto
             && !style.mono
@@ -273,25 +276,23 @@ impl ItemStream<'_> {
             && soft_offsets.is_empty()
             && !self.token_forbids_auto;
 
-        let (breaks, is_auto) = if !soft_offsets.is_empty() {
-            if config.hyphens == Hyphens::None {
-                (Vec::new(), false)
-            } else {
-                (soft_offsets, false)
-            }
-        } else if allow_auto {
-            (
-                hyphen::opportunities(&clean, &[], config.lang, Hyphens::Auto),
-                true,
-            )
-        } else {
-            (Vec::new(), false)
-        };
+        let mut breaks = std::mem::take(&mut self.breaks);
+        breaks.clear();
+        if config.hyphens != Hyphens::None {
+            breaks.extend(soft_offsets);
+        }
+        if allow_auto && let Some(lang) = config.lang {
+            self.ts.word_breaks(&clean, lang, &mut breaks);
+        }
 
-        let hyphen_w = if breaks.is_empty() {
-            0.0
-        } else {
-            self.ts.measure("-", style_id)
+        let hyphen_w = match self.hyphen {
+            _ if breaks.is_empty() => 0.0,
+            Some((style, width)) if style == style_id => width,
+            _ => {
+                let width = self.ts.measure("-", style_id);
+                self.hyphen = Some((style_id, width));
+                width
+            }
         };
         let hyphen_rp = hyphen_w * right_protrusion_factor('-');
 
@@ -311,7 +312,7 @@ impl ItemStream<'_> {
                 width: hyphen_w,
                 penalty: HYPHEN_PENALTY,
                 flagged: true,
-                auto_hyphen: is_auto,
+                auto_hyphen: allow_auto,
                 insert_hyphen: Some(style_id),
                 hyphen_right_prot: hyphen_rp,
             });
@@ -328,6 +329,7 @@ impl ItemStream<'_> {
             self.ts,
         );
         self.has_box = true;
+        self.breaks = breaks;
         (self.items.len() <= MAX_KP_ITEMS).then_some(())
     }
 
@@ -341,14 +343,7 @@ impl ItemStream<'_> {
         self.items.push(KpItem::Box {
             width: w,
             expandable_width: 0.0,
-            payload: BoxPayload::Image {
-                image: image.image,
-                height: h,
-                alt: image.alt.clone(),
-                style: image.style,
-                align: image.align,
-                baseline: image.baseline_at(h),
-            },
+            payload: BoxPayload::Image(Box::new(image.at_height(h)), image.style),
         });
         self.has_box = true;
     }
@@ -378,7 +373,7 @@ pub(super) fn peek_next_piece_char(pieces: &[Piece], start: usize) -> Option<cha
 }
 
 pub(super) fn push_space_glue(items: &mut Vec<KpItem>, style: StyleId, ts: &mut Typeset) {
-    let sw = ts.measure(" ", style);
+    let sw = ts.space_width(style);
     items.push(KpItem::Glue {
         width: sw,
         stretch: sw * 0.5,
@@ -417,7 +412,7 @@ pub(super) fn push_text_box(
         width: w,
         expandable_width: if expandable { w } else { 0.0 },
         payload: BoxPayload::Text {
-            text: slice.to_owned(),
+            text: slice.into(),
             style,
             expandable,
             left_prot,

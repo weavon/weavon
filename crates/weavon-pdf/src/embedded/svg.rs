@@ -10,7 +10,7 @@ use weavon_vector::{
 use crate::{PdfResult as Result, pdf_err};
 
 use super::image::{Form, Image, deflate};
-use super::pdf::PAGE_CANVAS;
+use super::pdf::{PAGE_CANVAS, hex_content};
 use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Font, Fonts, Rgb};
 use weavon_typeset::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
@@ -224,7 +224,7 @@ impl PdfTextEmitter for SvgText<'_> {
             false,
             base_dir,
         );
-        out.push_str(&list.output());
+        out.push_str(&hex_content(&list));
         true
     }
 
@@ -268,7 +268,7 @@ impl PdfTextEmitter for SvgText<'_> {
             }
             pen_x += width;
         }
-        out.push_str(&list.output());
+        out.push_str(&hex_content(&list));
         true
     }
 }

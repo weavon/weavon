@@ -594,7 +594,7 @@ fn render(
             effective_info.title = Some(heading_title);
         }
     }
-    let bytes = pdf::assemble(
+    let file = pdf::assemble(
         &rendered,
         &images,
         &effective_info,
@@ -602,20 +602,16 @@ fn render(
         profile,
         &attachments,
         &stamps,
+        settings.threads,
         context,
     )?;
 
-    let next_profile = verify_profile(
-        &bytes,
-        profile,
-        explicit_standards,
-        has_attachments,
-        context,
-    )?;
+    let next_profile =
+        verify_profile(&file, profile, explicit_standards, has_attachments, context)?;
     if next_profile != profile {
         let mut scratch = controlled_by(context);
         scratch.set_conversion_limits(context.conversion_limits());
-        return pdf::assemble(
+        let file = pdf::assemble(
             &rendered,
             &images,
             &effective_info,
@@ -623,10 +619,12 @@ fn render(
             next_profile,
             &attachments,
             &stamps,
+            settings.threads,
             &mut scratch,
-        );
+        )?;
+        return Ok(file.bytes);
     }
-    Ok(bytes)
+    Ok(file.bytes)
 }
 
 fn shown_info(
@@ -810,16 +808,23 @@ fn controlled_by(parent: &Context) -> Context {
 }
 
 fn verify_profile(
-    bytes: &[u8],
+    file: &pdf::Assembled,
     profile: pdf::Profile,
     explicit_standards: bool,
     has_attachments: bool,
     context: &mut Context,
 ) -> PdfResult<pdf::Profile> {
     let checker = controlled_by(context);
-    let check = |standard| crate::compliance::check_pdf_compliance_in(bytes, standard, &checker);
+    let check =
+        |standard| crate::compliance::check_pdf_compliance_in(&file.bytes, standard, &checker);
     let mut next_profile = profile;
-    if profile.ua {
+    debug_assert!(
+        !file.proves_ua
+            || check(crate::ComplianceStandard::PdfUa1).is_ok_and(|report| report.passed)
+            || context.check_deadline().is_err(),
+        "the writer claims PDF/UA-1 for a file that does not pass the checks"
+    );
+    if profile.ua && !file.proves_ua {
         let report = check(crate::ComplianceStandard::PdfUa1)?;
         if !report.passed {
             next_profile.ua = false;
@@ -887,6 +892,8 @@ fn verify_profile(
 /// Collects all visible text strings from the AST, document metadata, headers,
 /// footers, watermarks, and Bates stamps so the font loader can resolve
 /// multi-script system fallback faces on demand for uncovered grapheme clusters.
+/// The font search needs each cluster and each run of CJK text one time, so an
+/// ASCII text that adds none of them is not in the result.
 fn collect_document_text(
     doc: &Pandoc,
     info: &DocInfo,
@@ -894,17 +901,30 @@ fn collect_document_text(
     [watermark, bates]: [Option<&str>; 2],
 ) -> String {
     use weavon_ast::walk::{Visitor, query};
+    #[derive(Default)]
     struct Collector {
         out: String,
+        seen_ascii: u128,
+        cjk_run_ended: bool,
     }
     impl Collector {
         fn push(&mut self, text: &str) {
-            if !text.is_empty() {
-                if !self.out.is_empty() {
-                    self.out.push(' ');
-                }
-                self.out.push_str(text);
+            if text.is_empty() {
+                return;
             }
+            let ascii = text.bytes().try_fold(0, |set: u128, byte| {
+                Some(set | 1_u128.checked_shl(byte.into())?)
+            });
+            if self.cjk_run_ended && ascii.is_some_and(|set| set & !self.seen_ascii == 0) {
+                return;
+            }
+            self.seen_ascii |= ascii.unwrap_or(0);
+            self.cjk_run_ended =
+                ascii.is_some() && (self.cjk_run_ended || text.contains(char::is_alphabetic));
+            if !self.out.is_empty() {
+                self.out.push(' ');
+            }
+            self.out.push_str(text);
         }
     }
     impl Visitor for Collector {
@@ -922,7 +942,7 @@ fn collect_document_text(
             }
         }
     }
-    let mut collector = Collector { out: String::new() };
+    let mut collector = Collector::default();
     for text in [
         info.title.as_deref(),
         info.subtitle.as_deref(),
@@ -990,5 +1010,20 @@ mod tests {
             embedded_font_meta_text(&value),
             r"C:\Users\Temp\synthetic.ttf"
         );
+    }
+
+    #[test]
+    fn document_text_has_no_repeated_ascii_words_outside_cjk_runs() {
+        let words = [
+            "Text", "text", "\u{4e2d}", "1", "1", "\u{6587}", "ex", "t", "3",
+        ];
+        let inlines = words.into_iter().map(|word| Inline::Str(word.into()));
+        let doc = Pandoc {
+            blocks: vec![Block::Para(inlines.collect())],
+            ..Pandoc::default()
+        };
+        let options = EmbeddedPdfOptions::default();
+        let text = collect_document_text(&doc, &DocInfo::default(), &options, [None; 2]);
+        assert_eq!(text, "Text \u{4e2d} 1 1 \u{6587} ex 3");
     }
 }

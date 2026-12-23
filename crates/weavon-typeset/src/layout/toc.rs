@@ -330,10 +330,11 @@ impl<'d> Layout<'d, '_> {
             .unwrap_or("")
             .to_owned();
         let (style, kind, page_text) = (last.style, *kind, page_text.clone());
-        let page = Seg::text(page_text, style, &mut self.ts);
+        let page = Seg::text(page_text.into(), style, &mut self.ts);
         line.segs.pop();
         if !prefix.is_empty() {
-            line.segs.push(Seg::text(prefix, style, &mut self.ts));
+            line.segs
+                .push(Seg::text(prefix.into(), style, &mut self.ts));
         }
         let page_width = page.width;
         line.segs.push(page);
@@ -347,7 +348,7 @@ impl<'d> Layout<'d, '_> {
         let available = width - line.indent - before - page_width;
         let gap = base * 0.5;
         let mut leader = if available - gap < base {
-            Seg::text(" ".to_owned(), style, &mut self.ts)
+            Seg::text(" ".into(), style, &mut self.ts)
         } else {
             Seg::leader(kind, style, available - gap, &mut self.ts)
         };

@@ -40,7 +40,7 @@ impl<'d> Layout<'d, '_> {
         } else {
             (size * 0.84, ruby_size * 0.85)
         };
-        out.push(Piece::Ruby(RubyPiece {
+        out.push(Piece::Ruby(Box::new(RubyPiece {
             base,
             annotation,
             style,
@@ -53,7 +53,7 @@ impl<'d> Layout<'d, '_> {
             left_overhang: 0.0,
             right_overhang: 0.0,
             cell,
-        }));
+        })));
         Ok(())
     }
 

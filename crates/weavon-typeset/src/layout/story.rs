@@ -252,7 +252,7 @@ impl Layout<'_, '_> {
             Span::Picture(picture) => {
                 if let Some(image) = self.story_image(&picture.image)? {
                     let style = self.style(self.s.font_size);
-                    out.push(Piece::Image(ImagePiece {
+                    out.push(Piece::Image(Box::new(ImagePiece {
                         image,
                         width: picture.width,
                         height: picture.height,
@@ -261,7 +261,7 @@ impl Layout<'_, '_> {
                         size: style.size,
                         align: None,
                         baseline: Some(0.0),
-                    }));
+                    })));
                 }
                 return Ok(0.0);
             }

@@ -43,6 +43,7 @@ impl<'d> Layout<'d, '_> {
             if self.is_hidden_block(block) {
                 continue;
             }
+            self.following = blocks.get(idx + 1..).unwrap_or_default();
             self.restore_page_name(block)?;
             let (br_before, br_inside, br_after) = self.block_breaks(block);
             if br_before.is_some() {
@@ -316,6 +317,11 @@ impl<'d> Layout<'d, '_> {
         }
         let boxed = source.filter(BlockFormat::boxed);
         let result = self.tagged("P", |layout| {
+            if boxed.is_none()
+                && let Some(prose) = layout.as_prose(inlines)?
+            {
+                return layout.prose(prose, &style, x, w, size, lh, align, gap);
+            }
             let mut pieces = Vec::new();
             layout.inlines(inlines, &style, 0, &mut pieces)?;
             if let Some(format) = &boxed {

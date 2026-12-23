@@ -262,6 +262,7 @@ impl Fonts {
             text: RunText::Joined,
             glyphs: space.glyphs.iter().map(|&(glyph, _)| glyph).collect(),
             gaps: Vec::new(),
+            written: None,
         })
     }
 
