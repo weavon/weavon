@@ -20,8 +20,7 @@ const FIELDS: [(u32, &str); 6] = [
 ];
 
 const KEYWORD_ENDS: [char; 2] = [',', ';'];
-const UNITS_PER_BYTE: u64 = 80;
-const UNITS_PER_KEYWORD: u64 = 200;
+const UNITS_PER_BYTE: u64 = 150;
 const UNITS_PER_PROPERTY: u64 = 60;
 /// A usual document has less than 100 properties.
 const MAX_PROPERTIES: usize = 1 << 12;
@@ -48,12 +47,27 @@ pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Meta, Failur
         let Some(text) = set.text(id, work)? else {
             continue;
         };
-        work.spend(text.matches(KEYWORD_ENDS).count(), UNITS_PER_KEYWORD)?;
+        work.spend(1, text_units(field, &text))?;
         if let Some(value) = field_value(field, &text) {
             meta.insert(field, value);
         }
     }
     Ok(meta)
+}
+
+/// The measured fuel to divide `text` into words and keywords and to write them,
+/// without the fuel of each byte.
+fn text_units(field: &str, text: &str) -> u64 {
+    const UNITS_PER_WORD: u64 = 520;
+    const UNITS_PER_KEYWORD: u64 = 1_650;
+    const UNITS_PER_ESCAPE: u64 = 180;
+    let units = text.bytes().map(|byte| match byte {
+        b' ' | b'\t'..=b'\r' => UNITS_PER_WORD,
+        b',' | b';' if field == "keywords" => UNITS_PER_KEYWORD,
+        0..b' ' | b'"' | b'\\' => UNITS_PER_ESCAPE,
+        _ => 0,
+    });
+    units.sum()
 }
 
 fn field_value(field: &str, text: &str) -> Option<MetaValue> {
