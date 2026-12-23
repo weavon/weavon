@@ -475,11 +475,12 @@ impl Renderer<'_> {
     fn inline(&mut self, item: &Inline) -> Doc {
         match item {
             Inline::Str(value) => {
-                let bytes = TEXT.applied_len(value);
-                if super::charge_output(&mut self.text_budget, bytes).is_err() {
+                let left = usize::try_from(self.text_budget).unwrap_or(usize::MAX);
+                let Some(bytes) = TEXT.applied_len_within(value, left) else {
                     self.text_limit_exceeded = true;
                     return Doc::default();
-                }
+                };
+                self.text_budget -= bytes as u64;
                 text(TEXT.apply(value))
             }
             Inline::Space => space(),
