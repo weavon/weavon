@@ -597,6 +597,10 @@ fn text_cases() -> Vec<Case> {
             settings(models, count),
         ]))
     };
+    let wrong = [0xE1; 60_000];
+    let wrong = (13 + 2 * wrong.len(), &wrong[..]);
+    let wrong = cell(1, &[(0, &[]), (1, &[1]), text(""), wrong]);
+    let wrong = ("notes", NOTES, pages(vec![wrong; 5]));
     let mut short = vec!["\u{1F}".repeat(4_000)];
     short.resize(1_000, "a".to_owned());
     let types = (0..2_000).map(|id| format!("\"{id}\":{{\"name\":\"\",\"flds\":[]}}"));
@@ -607,7 +611,17 @@ fn text_cases() -> Vec<Case> {
             of(&["\u{1F}".repeat(60_000), "\u{1F}".repeat(60_000)]),
             LIMIT,
         ),
+        (
+            "notes with too many empty fields",
+            of(&vec!["\u{1F}".repeat(30_000); 5]),
+            LIMIT,
+        ),
         ("too many notes with too few fields", of(&short), LIMIT),
+        (
+            "notes with a text that is not UTF-8",
+            old_package(&old_collection(wrong, one_card())),
+            LIMIT,
+        ),
         (
             "notes with only white space",
             of(&vec![" ".repeat(60_000); 12]),
@@ -757,6 +771,21 @@ fn quiz_cases() -> Vec<Case> {
         (
             "a text with only quotation marks",
             quiz(format!("questions: ['{}']", "''".repeat(75_000))),
+            LIMIT,
+        ),
+        (
+            "a quiz with a title that is too long",
+            quiz(format!("title: {}", "a".repeat(150_000))),
+            LIMIT,
+        ),
+        (
+            "a quiz with a key that is too long",
+            quiz(format!("{}: a", "a".repeat(100_000))),
+            LIMIT,
+        ),
+        (
+            "a quiz with a text that is not UTF-8",
+            [b"title: a".to_vec(), vec![0xE9; 150_000]].concat(),
             LIMIT,
         ),
         (
