@@ -21,18 +21,18 @@ mod theorem;
 pub(crate) mod translations;
 mod xparse;
 
-#[cfg(test)]
-pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 pub(crate) use weavon_latex_reader_core::parse::{
-    Body, Branch, ColdHooks, CondMark, ConditionalMarks, Conditionals, Delimiter, Delimiters,
-    EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, FOOTNOTE_MARK, Float, FloatKey, FloatKind,
-    MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, Origin, Parameter,
+    Ahead, Body, Branch, ColdHooks, CondMark, ConditionalMarks, Conditionals, Delimiter,
+    Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, FOOTNOTE_MARK, Float, FloatKey,
+    FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, Origin, Parameter,
     ParameterKind, Parser, Processor, R, RecordMark, Rounds, SectionCounter, SectionUnit,
     Sectioning, Signature, Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until,
     after_document, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
     letter_symbol, match_environments, match_groups, name_in, parameter_count, plain_scans,
     push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
 };
+#[cfg(test)]
+pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 
 pub(crate) use definitions::is_definition;
 use definitions::{dimension, is_def_word, iso_date, key_value_options};

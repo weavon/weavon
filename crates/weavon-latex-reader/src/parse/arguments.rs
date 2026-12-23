@@ -65,6 +65,19 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
+    /// Moves to the token that Pandoc reads after the end of a chosen branch.
+    fn pass_branch_ends(&self, tokens: &mut Ahead) {
+        let inputs = self.tokens.len();
+        while let Some(index) = inputs.checked_sub(tokens.place)
+            && tokens
+                .peek()
+                .is_some_and(|tok| matches!(self.tok_word(tok), Some("else" | "fi")))
+            && let Some(next) = self.after_conditional_word(index)
+        {
+            tokens.place = inputs - self.live_position(next);
+        }
+    }
+
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
         let raw_without_argument = matches!(
             name,
@@ -146,6 +159,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     return self.ends_inside(grammar.in_option);
                 };
                 tokens.nth(end);
+                self.pass_branch_ends(&mut tokens);
                 if grammar.spaces_only {
                     skip_option_gap(&mut tokens, 1);
                 } else {

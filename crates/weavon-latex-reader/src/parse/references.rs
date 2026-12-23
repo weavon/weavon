@@ -240,10 +240,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             while self.bump().is_some() {}
             return Ok(());
         }
+        // TeX reads the `\fi` after an option as the argument of the command, so a
+        // character after the `\fi` is no key.
+        let ends_a_branch = self.pending.is_empty() && self.raw_position() != self.position;
         self.skip_spaces();
         let has_keys_group = self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Open);
+        if !has_keys_group && ends_a_branch {
+            self.recorders.discard();
+            return Ok(());
+        }
         let keys = self.citation_keys_text()?;
         if !has_keys_group && keys.is_empty() {
             self.recorders.discard();
