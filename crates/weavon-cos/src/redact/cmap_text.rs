@@ -97,8 +97,8 @@ fn parts(data: &[u8]) -> impl Iterator<Item = (Part<'_>, &[u8])> {
     std::iter::from_fn(move || {
         let first = *rest.first()?;
         let run = |test: fn(u8) -> bool| {
-            let tail = rest[1..].iter().take_while(|&&byte| test(byte)).count();
-            &rest[..tail + 1]
+            let tail = rest.iter().skip(1).take_while(|&&byte| test(byte));
+            rest.get(..=tail.count()).unwrap_or(rest)
         };
         let part = match first {
             b'%' => Part::Comment(run(|byte| !matches!(byte, b'\r' | b'\n'))),
@@ -150,7 +150,8 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
     let end = rest.iter().position(|&byte| byte == b'>');
     let (raw, tail) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
     *rest = tail;
-    let inner = raw[1..].strip_suffix(b">").unwrap_or(&raw[1..]);
+    let inner = raw.strip_prefix(b"<").unwrap_or(raw);
+    let inner = inner.strip_suffix(b">").unwrap_or(inner);
     let digits: Vec<u8> = inner.iter().filter_map(|&byte| hex_digit(byte)).collect();
     if digits.len() < inner.iter().filter(|&&byte| !is_whitespace(byte)).count() {
         return (Part::Word(raw), raw);

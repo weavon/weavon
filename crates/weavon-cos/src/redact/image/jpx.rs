@@ -2,8 +2,6 @@ use std::ops::Range;
 
 use super::Reader;
 
-/// The boxes that a decoder needs (ISO/IEC 15444-1, Annex I).
-const IMAGE_BOXES: [&[u8]; 4] = [b"jP  ", b"ftyp", b"jp2h", b"jp2c"];
 const COMMENT: u8 = 0x64;
 const TILE_PART: u8 = 0x90;
 const TILE_DATA: u8 = 0x93;
@@ -34,10 +32,11 @@ pub(super) fn text_parts(data: &[u8]) -> Option<Vec<Range<usize>>> {
         if end < reader.at || end > data.len() {
             return None;
         }
-        if !IMAGE_BOXES.contains(&kind) {
-            parts.push(reader.at..end);
-        } else if kind == b"jp2c" {
-            comments(&data[..end], reader.at, &mut parts)?;
+        // The boxes that a decoder needs are in ISO/IEC 15444-1, Annex I.
+        match kind {
+            b"jP  " | b"ftyp" | b"jp2h" => {}
+            b"jp2c" => comments(data.get(..end)?, reader.at, &mut parts)?,
+            _ => parts.push(reader.at..end),
         }
         at = end;
     }

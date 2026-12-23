@@ -21,43 +21,48 @@ pub(super) struct Schema {
 pub(super) type Schemas = BTreeMap<String, Schema>;
 
 struct Description<'v> {
-    texts: Vec<&'v str>,
+    texts: [&'v str; 4],
     list: &'v [Item],
     second_list: &'v [Item],
 }
 
-/// Each field of `texts` must have simple text. The arrays `lists` are
-/// optional.
+/// Each field of `texts` must have simple text. The arrays `list` and
+/// `second_list` are optional.
 fn description<'v>(
     value: &'v Value,
     namespace: &str,
     texts: &str,
-    lists: [&str; 2],
+    list: &str,
+    second_list: &str,
 ) -> Option<Description<'v>> {
     let Value::Structure(fields) = value else {
         return None;
     };
     let is_known = |(name, _): &(QName, Value)| {
         *name.namespace == *namespace
-            && (is_one_of(name.local.as_bytes(), texts) || lists.contains(&&*name.local))
+            && (is_one_of(name.local.as_bytes(), texts)
+                || [list, second_list].contains(&&*name.local))
     };
     if !fields.iter().all(is_known) {
         return None;
     }
     let field = |local: &str| fields.iter().find(|(name, _)| name.local == local);
-    let texts = texts.split(' ').map(|local| match field(local) {
-        Some((_, Value::Text(text))) => Some(&**text),
-        _ => None,
-    });
-    let list = |local: &str| match field(local) {
+    let mut found = [""; 4];
+    for (text, local) in found.iter_mut().zip(texts.split(' ')) {
+        let Some((_, Value::Text(value))) = field(local) else {
+            return None;
+        };
+        *text = value;
+    }
+    let items = |local: &str| match field(local) {
         None => Some(&[][..]),
         Some((_, Value::Array(b'S' | b'A', items))) => Some(&items[..]),
         Some(_) => None,
     };
     Some(Description {
-        texts: texts.collect::<Option<_>>()?,
-        list: list(lists[0])?,
-        second_list: list(lists[1])?,
+        texts: found,
+        list: items(list)?,
+        second_list: items(second_list)?,
     })
 }
 
@@ -67,31 +72,39 @@ pub(super) fn read(value: &Value) -> Option<Schemas> {
     let Value::Array(b'B', items) = value else {
         return None;
     };
-    items.iter().map(|item| schema(&item.value)).collect()
+    let mut schemas = Schemas::new();
+    for item in items {
+        let (namespace, schema) = schema(&item.value)?;
+        schemas.insert(namespace, schema);
+    }
+    Some(schemas)
 }
 
 fn schema(value: &Value) -> Option<(String, Schema)> {
     let texts = "namespaceURI schema prefix";
-    let found = description(value, SCHEMA, texts, ["property", "valueType"])?;
+    let found = description(value, SCHEMA, texts, "property", "valueType")?;
+    let [namespace, ..] = found.texts;
     let mut structures = Structures::new();
     let mut lists = Vec::new();
     for item in found.second_list {
         let texts = "type namespaceURI prefix description";
-        let found = description(&item.value, TYPE, texts, ["field", ""])?;
-        let structure = structures.entry(found.texts[0].to_owned());
+        let found = description(&item.value, TYPE, texts, "field", "")?;
+        let [name, namespace, ..] = found.texts;
+        let structure = structures.entry(name.to_owned());
         structure.or_insert_with(|| Structure {
-            namespace: found.texts[1].to_owned(),
+            namespace: namespace.to_owned(),
             fields: BTreeMap::new(),
         });
-        lists.push((found.texts[0], found.list));
+        lists.push((name, found.list));
     }
-    for (name, list) in lists {
+    for (structure, list) in lists {
         for item in list {
             let texts = "name valueType description";
-            let found = description(&item.value, FIELD, texts, ["", ""])?;
-            let value_type = types::parse(found.texts[1], &structures)?;
-            if let Some(structure) = structures.get_mut(name) {
-                let field = structure.fields.entry(found.texts[0].to_owned());
+            let found = description(&item.value, FIELD, texts, "", "")?;
+            let [name, value_type, ..] = found.texts;
+            let value_type = types::parse(value_type, &structures)?;
+            if let Some(structure) = structures.get_mut(structure) {
+                let field = structure.fields.entry(name.to_owned());
                 field.or_insert(value_type);
             }
         }
@@ -99,17 +112,18 @@ fn schema(value: &Value) -> Option<(String, Schema)> {
     let mut properties = BTreeMap::new();
     for item in found.list {
         let texts = "name valueType category description";
-        let found = description(&item.value, PROPERTY, texts, ["", ""])?;
-        if !is_one_of(found.texts[2].as_bytes(), "internal external") {
+        let found = description(&item.value, PROPERTY, texts, "", "")?;
+        let [name, value_type, category, _] = found.texts;
+        if !is_one_of(category.as_bytes(), "internal external") {
             return None;
         }
-        let value_type = types::parse(found.texts[1], &structures)?;
-        let property = properties.entry(found.texts[0].to_owned());
+        let value_type = types::parse(value_type, &structures)?;
+        let property = properties.entry(name.to_owned());
         property.or_insert(value_type);
     }
     let schema = Schema {
         properties,
         structures,
     };
-    Some((found.texts[0].to_owned(), schema))
+    Some((namespace.to_owned(), schema))
 }

@@ -67,16 +67,18 @@ impl Format {
                 let mut clean = Vec::with_capacity(data.len());
                 let mut at = 0;
                 for part in parts {
-                    clean.extend_from_slice(&data[at..part.start]);
+                    clean.extend(data.get(at..part.start).unwrap_or_default());
                     at = part.end;
                 }
-                clean.extend_from_slice(&data[at..]);
+                clean.extend(data.get(at..).unwrap_or_default());
                 clean
             }
             Format::Jpeg2000 => {
                 let mut clean = data.to_vec();
                 for part in parts {
-                    clean[part.clone()].fill(b' ');
+                    if let Some(text) = clean.get_mut(part.clone()) {
+                        text.fill(b' ');
+                    }
                 }
                 clean
             }
@@ -90,7 +92,7 @@ impl Format {
             Format::Jpeg2000 => 0,
         };
         let texts = parts.flat_map(|part| {
-            let part = &data[part];
+            let part = data.get(part).unwrap_or_default();
             let is_segment = head != 0 && part.starts_with(b"\xFF");
             plain::read(part.get(head..).filter(|_| is_segment).unwrap_or(part)).texts
         });
@@ -104,7 +106,11 @@ pub(crate) fn holds(data: &[u8], format: Option<Format>, is_match: &dyn Fn(&[u8]
     match format {
         Some(Format::Jpeg) => jpeg::text_parts(data).map_or_else(
             || is_match(data),
-            |parts| parts.into_iter().any(|part| is_match(&data[part])),
+            |parts| {
+                parts
+                    .into_iter()
+                    .any(|part| data.get(part).is_some_and(is_match))
+            },
         ),
         _ => is_match(data),
     }

@@ -96,15 +96,15 @@ pub(super) fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
     let mut found = Vec::new();
     let mut has_scan = false;
     for (part, place) in parts(data)? {
+        let bytes = data.get(place)?;
         match part {
-            Part::Image => clean.extend_from_slice(&data[place]),
-            Part::Scan => {
-                has_scan = true;
-                clean.extend_from_slice(&data[place]);
+            Part::Image | Part::Scan => {
+                has_scan |= matches!(part, Part::Scan);
+                clean.extend_from_slice(bytes);
             }
             Part::Header(marker) if !found.contains(&marker) => {
-                let body = &data[place.start + SEGMENT_HEAD..place.end];
-                clean.extend_from_slice(&data[place.start..place.start + SEGMENT_HEAD]);
+                let (head, body) = bytes.split_at_checked(SEGMENT_HEAD)?;
+                clean.extend_from_slice(head);
                 clean.extend(header(marker, body));
                 found.push(marker);
             }

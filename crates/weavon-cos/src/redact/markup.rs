@@ -16,59 +16,56 @@ enum Piece<'t> {
 
 /// The start and the end of each markup that can split a text (XML 1.0,
 /// 2.5 to 2.8).
-const DELIMITERS: [(&str, &str); 4] = [
-    ("<!--", "-->"),
-    ("<![CDATA[", "]]>"),
-    ("<?", "?>"),
-    ("<!DOCTYPE", ">"),
-];
-const DATA: usize = 1;
-const DOCUMENT_TYPE: usize = 3;
+const DELIMITERS: &str = "<!-- -->\n<![CDATA[ ]]>\n<? ?>\n<!DOCTYPE >";
+const DATA: &str = "<![CDATA[";
+const DOCUMENT_TYPE: &str = "<!DOCTYPE";
 
-fn pieces(text: &str) -> Vec<Piece<'_>> {
+fn cut(text: &str, at: usize) -> (&str, &str) {
+    text.split_at_checked(at).unwrap_or((text, ""))
+}
+
+fn pieces(mut text: &str) -> Vec<Piece<'_>> {
     let mut found = Vec::new();
-    // A search that fails one time fails for the rest of the text.
-    let mut has_end = [true; DELIMITERS.len()];
-    let (mut start, mut at) = (0, 0);
-    while let Some(next) = text[at..].find('<') {
-        at += next;
-        let rest = &text[at..];
-        let kind = (0..DELIMITERS.len())
-            .find(|&kind| has_end[kind] && rest.starts_with(DELIMITERS[kind].0));
-        let Some(kind) = kind else {
-            at += 1;
+    let delimiters = DELIMITERS.lines().filter_map(|line| line.split_once(' '));
+    let mut delimiters: Vec<_> = delimiters.collect();
+    let mut from = 0;
+    while let Some(next) = cut(text, from).1.find('<') {
+        let at = from + next;
+        let (before, rest) = cut(text, at);
+        let mut starts = delimiters.iter();
+        let Some(&(open, close)) = starts.find(|(open, _)| rest.starts_with(open)) else {
+            from = at + 1;
             continue;
         };
-        let (open, close) = DELIMITERS[kind];
-        let body = &rest[open.len()..];
-        let subset = match kind {
+        let body = cut(rest, open.len()).1;
+        let subset = match open {
             DOCUMENT_TYPE => subset_len(body),
             _ => 0,
         };
-        let Some(len) = body[subset..].find(close) else {
-            has_end[kind] = false;
+        let Some(len) = cut(body, subset).1.find(close) else {
+            // A search that fails one time fails for the rest of the text.
+            delimiters.retain(|&(other, _)| other != open);
+            from = at;
             continue;
         };
-        found.push(Piece::Text(&text[start..at]));
-        let end = open.len() + subset + len + close.len();
-        found.push(match kind {
-            DATA => Piece::Data(&body[..len]),
-            _ => Piece::Markup(&rest[..end]),
+        let (markup, after) = cut(rest, open.len() + subset + len + close.len());
+        found.push(Piece::Text(before));
+        found.push(match open {
+            DATA => Piece::Data(cut(body, len).0),
+            _ => Piece::Markup(markup),
         });
-        at += end;
-        start = at;
+        (text, from) = (after, 0);
     }
-    found.push(Piece::Text(&text[start..]));
+    found.push(Piece::Text(text));
     found
 }
 
 /// The length up to the end of the internal subset, which can hold `>`.
 fn subset_len(body: &str) -> usize {
-    let open = body.find(['[', '>']);
-    match open.filter(|&at| body[at..].starts_with('[')) {
-        Some(at) => body[at..].find("]>").map_or(0, |len| at + len),
-        None => 0,
-    }
+    let open = body.find(['[', '>']).unwrap_or_default();
+    let subset = cut(body, open).1;
+    let len = subset.starts_with('[').then(|| subset.find("]>"));
+    len.flatten().map_or(0, |len| open + len)
 }
 
 /// The elements of a rich text that divide no words (ISO 32000-1, 12.7.3.4, and
@@ -80,20 +77,20 @@ const STYLES: &str = "a b em font i span strong sub sup u";
 fn cut_style(text: &str) -> Option<(&str, &str, &str)> {
     let is_style = |tag: &str| {
         let name = tag.strip_prefix('/').unwrap_or(tag);
-        let end = name.find(|c: char| c == '/' || c.is_whitespace());
-        let name = &name[..end.unwrap_or(name.len())];
+        let mut parts = name.split(|c: char| c == '/' || c.is_whitespace());
+        let name = parts.next().unwrap_or_default();
         let local = name.split_once(':').map_or(name, |(_, local)| local);
         !local.is_empty() && is_one_of(local.as_bytes(), STYLES)
     };
     let mut at = 0;
     loop {
-        let start = at + text[at..].find('<')?;
-        let end = start + text[start..].find('>')?;
+        at += cut(text, at).1.find('<')?;
+        at += cut(text, at).1.find('>')? + 1;
+        let (before, after) = cut(text, at);
         // A `<` that starts no tag can come before the tag.
-        let start = text[..end].rfind('<')?;
-        at = end + 1;
-        if is_style(&text[start + 1..end]) {
-            return Some((&text[..start], &text[start..at], &text[at..]));
+        let (before, tag) = cut(before, before.rfind('<')?);
+        if is_style(tag.trim_matches(['<', '>'])) {
+            return Some((before, tag, after));
         }
     }
 }
