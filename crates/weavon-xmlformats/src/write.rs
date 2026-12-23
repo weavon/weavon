@@ -82,6 +82,8 @@ impl XmlWriter {
         let blocks = make_sections(doc.blocks.clone(), number_sections, Some(1), depth)?;
         let remaining_media =
             usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
+        let figure_copies_left =
+            usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
         let mut writer = Write {
             dialect: self.0,
             opts,
@@ -107,6 +109,7 @@ impl XmlWriter {
             fb2_images: 0,
             in_note: false,
             fb2_layout_left: input,
+            figure_copies_left,
         };
         if self.0 == Dialect::Fb2 {
             return writer.fb2(doc, &blocks);
@@ -195,6 +198,7 @@ struct Write<'a> {
     fb2_images: usize,
     in_note: bool,
     fb2_layout_left: usize,
+    figure_copies_left: usize,
     /// True inside small capitals of FB2: each `Str` shows in capitals.
     fb2_upper: bool,
 }

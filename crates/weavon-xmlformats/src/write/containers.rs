@@ -1,5 +1,9 @@
 use super::*;
 
+/// The memory that counts as one byte of output. The output can drop parts of a
+/// body, for example repeated spaces, but each copy keeps them in memory.
+const MEMORY_PER_BYTE: usize = 128;
+
 impl Write<'_> {
     pub(super) fn figure(
         &mut self,
@@ -89,9 +93,9 @@ impl Write<'_> {
         level: usize,
     ) -> Result<Doc> {
         let mut children = Vec::new();
-        let limit = self.output_limit();
-        let (mut copy_size, mut output_left) = (0, limit);
+        let mut copy = None;
         for block in blocks {
+            crate::check_deadline(self.context)?;
             if let Block::Plain(content) = block
                 && let [Inline::Image(b)] = content.as_slice()
             {
@@ -100,16 +104,20 @@ impl Write<'_> {
                 children.push(self.block(block, level)?);
             } else if self.dialect == Dialect::DocBook5 {
                 // Pandoc writes the full body for each block without an image.
-                let body = self.blocks(blocks, level)?;
-                if copy_size == 0 {
-                    copy_size = body
-                        .render_limited(limit)
-                        .map_or(usize::MAX, |text| text.len());
+                if copy.is_none() {
+                    let body = self.blocks(blocks, level)?;
+                    let size = self.render(&body)?.len();
+                    copy = Some((size.max(body.estimated_size() / MEMORY_PER_BYTE), body));
                 }
-                output_left = output_left
-                    .checked_sub(copy_size)
-                    .ok_or_else(|| limit_error("XML output size", limit))?;
-                children.push(body);
+                if let Some((size, body)) = &copy
+                    && !body.is_empty()
+                {
+                    self.figure_copies_left = self
+                        .figure_copies_left
+                        .checked_sub(*size)
+                        .ok_or_else(|| limit_error("XML output size", self.output_limit()))?;
+                    children.push(body.clone());
+                }
             }
         }
         let children = if self.compat {
