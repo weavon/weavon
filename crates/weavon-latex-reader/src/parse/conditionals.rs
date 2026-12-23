@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::ucd::general_category_15_1;
 use weavon_core::shared::text_from;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -317,15 +318,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some(&tok) = self.tokens.get(index) else {
             return Ok(());
         };
-        let tail = self
-            .tok_text(&tok)
-            .get(tail_off..)
-            .unwrap_or("")
-            .trim_start_matches([' ', '\t'])
-            .to_owned();
+        let text = self.tok_text(&tok);
+        let tail = text.get(tail_off..).unwrap_or("");
+        let tail = tail.trim_start_matches([' ', '\t']).to_owned();
+        let tail_at = text.len() - tail.len();
         if !tail.is_empty() {
             let lhs = self.extensions.contains(Extension::LiterateHaskell);
-            let rest = tokenize_into_arena(&tail, &mut self.pool, lhs)?;
+            let arena_end = self.pool.push_str("")?.byte_start();
+            let mut rest = tokenize_into_arena(&tail, &mut self.pool, lhs)?;
+            for token in &mut rest {
+                let at = tail_at + token.span.byte_start() - arena_end;
+                token.span = tok.span.slice(at, token.span.len());
+            }
             self.expanded += rest.len();
             self.pending.extend(rest.into_iter().rev());
         }
@@ -447,8 +451,9 @@ impl WordScan<'_, '_, '_> {
             match byte {
                 b'%' => return true,
                 b'\\' => {
-                    let letters = bytes.iter().skip(i);
-                    let len = letters.take_while(|b| b.is_ascii_alphabetic()).count();
+                    let letters = text.at(i..).chars();
+                    let letters = letters.take_while(|&c| general_category_15_1(c).is_letter());
+                    let len: usize = letters.map(char::len_utf8).sum();
                     if len == 0 {
                         i += text.at(i..).chars().next().map_or(0, char::len_utf8);
                         continue;
