@@ -15,20 +15,20 @@ pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
         "B" => ComplianceStandard::PdfA2b,
         _ => ComplianceStandard::PdfA2u,
     });
-    let mut broken = StandardClaims::default();
-    let mut messages = String::new();
-    let mut settled = Vec::new();
+    let mut broken = claims.invalid();
+    let mut messages = Vec::new();
+    let mut settled = None;
+    if broken != StandardClaims::default() {
+        settled = Some(without(&output, &broken)?);
+        let message = "The metadata of the PDF names a standard but has no valid claim. The new PDF does not name that standard.";
+        messages.push(message.to_owned());
+    }
     // A PDF/UA-1 claim can break PDF/A, so its check comes first.
     for (standard, name) in [(ua, "PDF/UA-1"), (archive, "PDF/A-2")] {
         let Some(standard) = standard else {
             continue;
         };
-        let current = if settled.is_empty() {
-            &*bytes
-        } else {
-            &settled
-        };
-        let report = check_pdf_compliance(current, standard);
+        let report = check_pdf_compliance(settled.as_deref().unwrap_or(bytes), standard);
         if report.passed {
             continue;
         }
@@ -36,24 +36,25 @@ pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
             ComplianceStandard::PdfUa1 => broken.pdfua.clone_from(&claims.pdfua),
             _ => broken.pdfa.clone_from(&claims.pdfa),
         }
-        if !messages.is_empty() {
-            messages.push('\n');
-        }
-        messages.push_str("The new PDF does not claim ");
-        messages.push_str(name);
-        messages.push('.');
+        let mut message = weavon::ast::join_text!("The new PDF does not claim ", name, ".");
         for check in report.checks.iter().filter(|check| !check.passed) {
-            messages.push(' ');
-            messages.push_str(&check.message);
+            message.push(' ');
+            message.push_str(&check.message);
         }
-        settled.clear();
-        remove_claims(&output, &broken, &mut settled).map_err(failed)?;
+        messages.push(message);
+        settled = Some(without(&output, &broken)?);
     }
-    if settled.is_empty() {
+    let Some(settled) = settled else {
         return Ok(None);
-    }
+    };
     *bytes = settled;
-    Ok(Some(messages))
+    Ok(Some(messages.join("\n")))
+}
+
+fn without(doc: &CosDoc<'_>, broken: &StandardClaims) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    remove_claims(doc, broken, &mut out).map_err(failed)?;
+    Ok(out)
 }
 
 #[cfg(test)]

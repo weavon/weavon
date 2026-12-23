@@ -285,10 +285,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
-    let broken_claims = match job.op {
-        Edit::Rotate(..) | Edit::Crop(..) | Edit::Info(..) | Edit::Repair | Edit::Optimize => None,
-        _ => claims::settle(&mut bytes)?,
-    };
+    let broken_claims = claims::settle(&mut bytes)?;
     let added_revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);
     let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
