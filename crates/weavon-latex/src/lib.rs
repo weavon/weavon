@@ -515,7 +515,14 @@ impl<'a> LatexWriter<'a> {
         render(self)?;
         let text = std::mem::replace(&mut self.out, outer).finish();
         let lines = text.as_deref().and_then(|text| text.strip_prefix(BEFORE));
-        self.out.text(lines.unwrap_or_default());
+        let mut last = lines.unwrap_or_default();
+        if let Some((finished, rest)) = last.rsplit_once('\n') {
+            // A forced line break follows, so the width has no effect.
+            self.out.text_sized(finished, 0);
+            self.out.newline();
+            last = rest;
+        }
+        self.out.text(last);
         Ok(())
     }
 
