@@ -6,6 +6,7 @@ use weavon_plugin_sdk::Failure;
 use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
 use super::credential::{change_box, range, sized, superbox};
 use super::der::certificate;
+use super::names::UTF8_NAME;
 use super::signed::wrong_messages;
 use super::tampered::{bag_files, bag_tar, borrowed};
 use super::{
@@ -152,6 +153,16 @@ fn long_bag_cases() -> Vec<Case> {
         let files = bag.chain(names.map(|name| RawFile::stored(name, b"")));
         raw_zip(&files.collect::<Vec<_>>())
     };
+    let wrong_text = [0xE1; 60_000];
+    let wrong_names = |count: u8, change: fn(&mut RawFile, &[u8])| {
+        let names = (0..count).map(|at| {
+            let mut file = RawFile::stored([at], b"");
+            change(&mut file, &wrong_text);
+            file
+        });
+        let files = names.chain([RawFile::stored("bagit.txt", DECLARATION)]);
+        raw_zip(&files.collect::<Vec<_>>())
+    };
     let digest = Algorithm::Md5.digest(b"");
     let records = "6 a=b\n".repeat(10_000);
     let records = tar_entry(PAX, "pax", records.len(), records.as_bytes());
@@ -254,6 +265,19 @@ fn long_bag_cases() -> Vec<Case> {
         (
             "a ZIP archive with too many long names of code page 437",
             long_names(0xE1),
+            LIMIT,
+        ),
+        (
+            "a ZIP archive with too many long fields that are not UTF-8",
+            wrong_names(7, |file, text| file.extra = file.unicode_path(text)),
+            LIMIT,
+        ),
+        (
+            "a ZIP archive with too many long names that are not UTF-8",
+            wrong_names(3, |file, text| {
+                file.flags = UTF8_NAME;
+                file.name.extend(text);
+            }),
             LIMIT,
         ),
         (

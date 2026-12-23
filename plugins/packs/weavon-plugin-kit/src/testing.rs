@@ -107,12 +107,13 @@ impl RawFile {
 
     /// An Info-ZIP Unicode Path field (APPNOTE 4.6.9) with `name` for this
     /// file.
-    pub fn unicode_path(&self, name: &str) -> Vec<u8> {
+    pub fn unicode_path(&self, name: impl AsRef<[u8]>) -> Vec<u8> {
+        let name = name.as_ref();
         let mut crc = Crc::new();
         crc.update(&self.name);
         let len = (name.len() as u16 + 5).to_le_bytes();
         let crc = crc.sum().to_le_bytes();
-        [&[0x75, 0x70][..], &len, &[1], &crc, name.as_bytes()].concat()
+        [&[0x75, 0x70][..], &len, &[1], &crc, name].concat()
     }
 }
 

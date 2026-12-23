@@ -5,7 +5,7 @@ use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
 use super::tampered::{Tampered, bag_files};
 
-const UTF8_NAME: u16 = 1 << 11;
+pub(crate) const UTF8_NAME: u16 = 1 << 11;
 
 fn bag_with_two_names(
     raw: &str,
@@ -99,8 +99,8 @@ fn bag(
     raw_zip(&entries)
 }
 
-/// The first name of the last entry agrees with the manifest. A different
-/// program uses the second name.
+/// The manifest has the name that the plugin reads. A different program can read
+/// the second name.
 fn names_that_are_not_ascii() -> Vec<Tampered> {
     let both = [(SECRET, GOOD), (CAFE, EVIL)];
     let hidden = |raw: &str| {
@@ -209,11 +209,11 @@ fn encodings() -> Vec<Tampered> {
                 (MANIFEST, None),
                 &files,
                 vec![
-                    named(CAFE, UTF8_NAME, None, GOOD),
+                    named(CAFE, 0, Some(CAFE), GOOD),
                     named(CAFE_437, UTF8_NAME, None, EVIL),
                 ],
             ),
-            finding: "Error | data/caf\u{E9}.txt | A different program can read the path data/caf\u{251C}\u{2310}.txt for this entry.",
+            finding: "Error | data/caf\u{251C}\u{2310}.txt | The archive has more than one entry with this path.",
         },
     ]
 }
