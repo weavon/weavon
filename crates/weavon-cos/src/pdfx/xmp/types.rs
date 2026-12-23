@@ -13,7 +13,7 @@ use crate::syntax::is_one_of;
 ///
 /// `B`, `S` and `A` are an unordered, an ordered and an alternative array of
 /// the next type. `L` is an alternative array with a language. `t` is free
-/// text, `o` text with a fixed syntax, `i` an integer, `r` a real number, `b`
+/// text, `o` text that a redaction must not change in part, `i` an integer, `r` a real number, `b`
 /// a Boolean, `d` a date, `m` a MIME type, `x` a path, `g` a coordinate and
 /// `l` a conformance level. A digit, `C` or `D` is a structure of [`STRUCTURES`], and `!`
 /// has no value.
@@ -158,14 +158,13 @@ pub(super) fn required_prefix(namespace: &str) -> Option<&'static str> {
         .map(|schema| schema[0])
 }
 
-/// The predefined type of a property, or `None` for a name that is in no
-/// schema.
+/// The predefined type of a name, or `None` for a name in no schema. The type is
+/// empty for a name that is no property, such as `rdf:Seq`.
 pub(super) fn type_of(name: &QName) -> Option<&'static str> {
     let schema = lines(SCHEMAS).find(|schema| schema[1] == &*name.namespace)?;
     type_in(schema[2], &name.local)
 }
 
-/// A structure of an extension schema.
 pub(super) struct Structure {
     pub(super) namespace: String,
     /// Each field with its type. A structure with no field is text.
@@ -199,7 +198,6 @@ pub(super) fn parse(text: &str, own: &Structures) -> Option<String> {
     known.or_else(|| own.contains_key(text).then(|| ["*", text].concat()))
 }
 
-/// Returns `true` when `value` has the type `code` of [`SCHEMAS`].
 pub(super) fn fits(value: &Value, code: &str, own: &Structures) -> bool {
     let (kind, rest) = code.split_at_checked(1).unwrap_or(("!", ""));
     match value {
@@ -291,14 +289,22 @@ fn is_mime_type(text: &str) -> bool {
         .is_some_and(|(kind, subtype)| is_part(kind) && is_part(subtype))
 }
 
-/// Accepts the steps of a path with no predicate and no function.
+/// Returns `true` for an XPath 1.0 path of simple steps, such as `/a:b//@c`. A path
+/// with a predicate, a function or an axis name fails the check.
 fn is_path(text: &str) -> bool {
-    let is_name = |step: &str| {
+    let is_name = |name: &str| {
         let is_first = |byte: &u8| byte.is_ascii_alphabetic() || *byte == b'_';
-        let is_other = |byte: u8| byte.is_ascii_alphanumeric() || b"_-:".contains(&byte);
-        step.as_bytes().first().is_some_and(is_first) && step.bytes().all(is_other)
+        let is_other = |byte: u8| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte);
+        name.as_bytes().first().is_some_and(is_first) && name.bytes().all(is_other)
     };
-    text.split('/').all(is_name)
+    let is_step = |step: &str| {
+        let name = step.strip_prefix('@').unwrap_or(step);
+        matches!(step, "." | "..") || name == "*" || name.split(':').all(is_name)
+    };
+    let steps = text.strip_prefix('/').unwrap_or(text);
+    let steps = steps.strip_prefix('/').unwrap_or(steps);
+    let mut parts = steps.split("//");
+    text == "/" || parts.all(|part| part.split('/').all(is_step))
 }
 
 /// Returns `true` for a latitude or a longitude, such as `12,30.5N`.
@@ -346,6 +352,21 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(parse(text, &own).as_deref(), expected, "{text}");
+        }
+    }
+
+    /// The expected results are those of veraPDF 1.30.4.
+    #[test]
+    fn a_path_has_a_name_in_each_step() {
+        for path in [
+            "a", "/", "/a/b", "a//b", "//a", "a:b/@c", "@*", "a/*", "..", "../a", "./a", "a.b",
+        ] {
+            assert!(is_path(path), "{path}");
+        }
+        for path in [
+            "", "a::b", "a:", ":a", "1a", "a/", "//", "///a", "a/@", "a b",
+        ] {
+            assert!(!is_path(path), "{path}");
         }
     }
 }
