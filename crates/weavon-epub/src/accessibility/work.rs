@@ -44,8 +44,7 @@ impl<'a> Work<'a> {
         }
     }
 
-    /// Checks the deadline in a long part whose steps [`Self::take`] counted.
-    pub(super) fn step(&mut self) -> Result<(), Stop> {
+    pub(super) fn step_without_limit(&mut self) -> Result<(), Stop> {
         self.count(1)
     }
 

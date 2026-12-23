@@ -3,8 +3,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 const ROUNDS: usize = 300;
-/// On a busy machine, a swap can refuse each of the first [`ROUNDS`] attempts.
-const MAX_WAIT: Duration = Duration::from_secs(60);
+const MAX_WAIT_FOR_FIRST_ACCESS: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -218,7 +217,9 @@ fn an_access_during_a_swap_above_the_root_touches_nothing_outside_the_root() {
                 || {
                     let start = Instant::now();
                     let mut has_worked = false;
-                    while sides.len() < ROUNDS || !has_worked && start.elapsed() < MAX_WAIT {
+                    while sides.len() < ROUNDS
+                        || !has_worked && start.elapsed() < MAX_WAIT_FOR_FIRST_ACCESS
+                    {
                         let side = attempt(&mut host, &root);
                         has_worked |= side == Side::Inside;
                         sides.push(side);

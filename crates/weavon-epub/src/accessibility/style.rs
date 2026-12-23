@@ -407,7 +407,7 @@ impl Background {
         let mut color = None;
         let mut has_image = false;
         for word in words(value) {
-            work.step()?;
+            work.step_without_limit()?;
             let is_color = match word.split_once('(') {
                 Some((name, _)) => {
                     let is_image = name.ends_with("gradient") || has_word(IMAGE_FUNCTIONS, name);
@@ -756,7 +756,7 @@ fn parse_selector(text: &str, work: &mut Work<'_>) -> Result<Option<Parsed>, Sto
     let mut is_empty = true;
     let mut rest = text.trim();
     loop {
-        work.step()?;
+        work.step_without_limit()?;
         if is_empty && let Some((prefix, name)) = split_namespace_prefix(rest) {
             // The prefix can be for another namespace than that of the element.
             tests_are_complete &= prefix == "*";
@@ -849,11 +849,11 @@ fn parse_selector(text: &str, work: &mut Work<'_>) -> Result<Option<Parsed>, Sto
             if has_escape {
                 tests_are_complete = false;
             } else if let Some(part) = parts.last_mut() {
-                // Most parts have one test.
                 if part.tests.is_empty() {
-                    part.tests.reserve_exact(1);
+                    part.tests = vec![test];
+                } else {
+                    part.tests.push(test);
                 }
-                part.tests.push(test);
             }
         }
     }
