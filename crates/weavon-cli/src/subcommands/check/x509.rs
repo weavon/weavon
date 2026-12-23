@@ -95,9 +95,10 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
         // Only the header lines of RFC 1421 (4.4) have a colon, and a blank
         // line ends them.
         let (headers, data) = match body.contains(':') {
-            true => body
-                .split_once("\n\n")
-                .or_else(|| body.split_once("\n\r\n"))?,
+            true => ["\n\n", "\n\r\n"]
+                .into_iter()
+                .filter_map(|end| body.split_once(end))
+                .min_by_key(|(headers, _)| headers.len())?,
             false => ("", body),
         };
         let has_password = label.starts_with("ENCRYPTED") || has_password_header(headers);
