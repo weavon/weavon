@@ -194,7 +194,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | C2PA assertion that the claim does not name | approximately 11,700 | 1,900 | the same |
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
-| One byte of a tar archive with gzip compression, before the compression | approximately 85 | 220,000 | the same |
+| One byte of text in a tar archive with gzip compression, before the compression | approximately 50 | 420,000 | the same |
 | One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 10,000,000 |
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.

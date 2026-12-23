@@ -672,7 +672,7 @@ fn inflate(
     out.try_reserve_exact(size.saturating_add(1))
         .map_err(|_| Failure::Limit)?;
     out.resize(size.saturating_add(1), 0);
-    let mut inflater = Inflater::raw(work);
+    let mut inflater = Inflater::new(work);
     let mut chunk = vec![0; (end - offset).min(MAX_READ as u64) as usize];
     let (mut start, mut filled, mut len) = (0, 0, 0);
     loop {

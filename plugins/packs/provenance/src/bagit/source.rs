@@ -1,6 +1,6 @@
 //! The files of the archive of a bag.
 
-use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
+use weavon_plugin_kit::gzip;
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::{self, Archive, OtherName};
 use weavon_plugin_kit::{compare, read, read_all};
@@ -29,6 +29,8 @@ const UNITS_PER_READ: u64 = 20_000;
 /// The measured fuel to read one byte of a tag file.
 const UNITS_PER_TEXT_BYTE: u64 = 25;
 const UNITS_PER_TRAILING_BYTE: u64 = 16;
+/// The measured fuel to get one byte of a compressed archive from the host.
+const UNITS_PER_INPUT_BYTE: u64 = 2;
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
@@ -123,36 +125,16 @@ fn is_repeated(len: usize, stored: usize) -> bool {
     len > stored.saturating_mul(USUAL_RATIO)
 }
 
-/// The measured fuel to decompress `taken` bytes to `written` bytes.
-fn inflate_units(taken: usize, written: usize) -> u64 {
-    let (taken, written) = (taken as u64, written as u64);
-    written * 12 + (taken * 140).min(written * 72)
-}
-
 /// Reads each member of a gzip file, because `tar` and `gzip` read them all.
 /// Zero bytes can come after the last member.
 fn gunzip(input: &Input, work: &Work) -> Result<Vec<u8>, Failure> {
-    const PIECE: usize = 64 << 10;
     let compressed = read_all(input, MAX_TAR_IN_MEMORY_BYTES)?;
+    work.spend(compressed.len(), UNITS_PER_INPUT_BYTE)?;
     let mut rest = compressed.as_slice();
     let mut bytes = Vec::new();
     loop {
-        work.spend(1, UNITS_PER_BLOCK)?;
-        let mut member = Inflater::gzip(work);
-        let mut is_end = false;
-        while !is_end {
-            let start = bytes.len();
-            bytes.resize(start + PIECE, 0);
-            let room = bytes.get_mut(start..).unwrap_or_default();
-            let step = member.step(rest, room)?;
-            bytes.truncate(start + step.written);
-            rest = rest.get(step.taken..).unwrap_or_default();
-            is_end = step.is_end;
-            work.spend(1, inflate_units(step.taken, step.written))?;
-            if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
-                return Err(Failure::Limit);
-            }
-        }
+        let len = gzip::decompress(rest, &mut bytes, MAX_TAR_IN_MEMORY_BYTES as usize, work)?;
+        rest = rest.get(len..).unwrap_or_default();
         if rest.first().is_none_or(|&byte| byte == 0) {
             work.spend(rest.len(), UNITS_PER_TRAILING_BYTE)?;
             let is_end = rest.iter().all(|&byte| byte == 0);

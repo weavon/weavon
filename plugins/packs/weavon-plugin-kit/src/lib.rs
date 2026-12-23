@@ -1,9 +1,9 @@
 //! The parts that the Weavon plugins share. These are a Pandoc JSON writer
 //! that writes each block when it ends ([`doc`]), a bounded XML parse
-//! ([`xml`]), a ZIP reader that reads entries at their offsets ([`zip`]) with
-//! a decompressor ([`inflate`]), a budget for the fuel of a run ([`work`]),
-//! and a converter from XML elements to Pandoc blocks with a table of
-//! element roles ([`markup`]).
+//! ([`xml`]), a ZIP reader that reads entries at their offsets ([`zip`]), a
+//! budget for the fuel of a run ([`work`]), decompressors that use the budget
+//! ([`deflate`], [`gzip`]), and a converter from XML elements to Pandoc blocks
+//! with a table of element roles ([`markup`]).
 //!
 //! The feature `testing` adds the module `testing`, the helpers of the host
 //! tests and the WebAssembly tests of a plugin.
@@ -13,7 +13,8 @@
 mod charset;
 pub mod deflate;
 pub mod doc;
-pub mod inflate;
+pub mod gzip;
+mod inflate;
 pub mod markup;
 #[cfg(feature = "testing")]
 pub mod testing;
