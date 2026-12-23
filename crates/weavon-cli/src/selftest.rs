@@ -2,6 +2,14 @@
 
 use weavon::Result;
 
+pub(crate) fn requested(arguments: &[String]) -> bool {
+    let words: Vec<_> = arguments
+        .iter()
+        .filter(|word| *word != "--sandbox")
+        .collect();
+    matches!(words[..], [word] if word == "selftest") && !std::path::Path::new("selftest").is_file()
+}
+
 pub(crate) fn run() -> Result<i32> {
     let functions = weavon_alloc::lazy_imports();
     let missing: Vec<_> = functions
