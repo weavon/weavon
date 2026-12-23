@@ -133,7 +133,7 @@ impl<'d> Layout<'d, '_> {
                 pos += 1;
                 continue;
             };
-            let style = self.ts.style(seg.style).clone();
+            let style = self.ts.style_with_link(seg.style);
             let size = style.font_size();
             let y = baseline + style.rise * style.size;
             let want_tz = if seg.boxed.is_none() && seg.expandable {
