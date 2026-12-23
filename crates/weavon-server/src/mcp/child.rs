@@ -1,5 +1,5 @@
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -114,7 +114,7 @@ impl ChildJob {
     pub(crate) fn new(settings: &[u8], scan: super::InjectionScan) -> io::Result<Self> {
         let mut settings = Decoder(settings);
         let root = if flag(&mut settings)? {
-            let path = PathBuf::from(settings.str()?);
+            let path = settings.str()?;
             let identity = [settings.u64()?, settings.u64()?];
             Some(pinned_root(path, identity)?)
         } else {
@@ -185,8 +185,10 @@ fn flag(settings: &mut Decoder<'_>) -> io::Result<bool> {
     }
 }
 
-fn pinned_root(path: PathBuf, identity: [u64; 2]) -> io::Result<PinnedRoot> {
-    let has_parent_part = path.components().any(|part| part == Component::ParentDir);
+fn pinned_root(path: &str, identity: [u64; 2]) -> io::Result<PinnedRoot> {
+    // After the Windows prefix `\\?\`, `Path::components` splits only at `\`.
+    let has_parent_part = path.split(is_separator).any(|part| part == "..");
+    let path = PathBuf::from(path);
     if !path.is_absolute() || has_parent_part {
         return Err(io::Error::other("the root is not a canonical path"));
     }
@@ -276,15 +278,22 @@ mod tests {
             .flat_map(|n| n.to_le_bytes())
             .collect();
         assert!(new(&sandbox));
-        let relative = path.trim_start_matches(std::path::is_separator);
-        let parent = format!("{path}/..");
+        let relative = path.trim_start_matches(is_separator);
         let mut refused = vec![
             ("root flag", settings([2, 0, 1], &path, id, b"")),
             ("write flag", settings([1, 2, 1], &path, id, b"")),
             ("network flag", settings([1, 0, 255], &path, id, b"")),
             ("last byte", settings([1, 0, 1], &path, id, b"\0")),
-            ("parent part", settings([1, 0, 1], &parent, id, b"")),
         ];
+        let separators = || ['/', '\\'].into_iter().filter(|c| is_separator(*c));
+        for before in separators() {
+            let parent = format!("{path}{before}..");
+            refused.push(("last parent part", settings([1, 0, 1], &parent, id, b"")));
+            for after in separators() {
+                let parent = format!("{path}{before}..{after}a");
+                refused.push(("parent part", settings([1, 0, 1], &parent, id, b"")));
+            }
+        }
         if cfg!(unix) {
             refused.push(("path", settings([1, 0, 1], relative, id, b"")));
             refused.push(("identity", settings([1, 0, 1], &path, [0; 2], b"")));
