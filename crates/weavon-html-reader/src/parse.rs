@@ -9,21 +9,25 @@
 //! way, and a step budget stops input that needs more work than that.
 
 use std::collections::hash_map::Entry;
+use std::time::Instant;
+use weavon_archive::xml::{DomCharge, XmlBudget, XmlLimits};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-use weavon_archive::mathml::mathml_to_tex;
-use weavon_archive::xml::{XmlBudget, XmlLimits, XmlOptions};
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle,
     MathType, MetaValue, QuoteType, Target, Text,
 };
 use weavon_core::shared::stringify;
-use weavon_core::{ConversionLimits, Extension, Extensions, LogMessage, SourcePos};
+use weavon_core::{
+    CancelToken, Context, ConversionLimits, Extension, Extensions, LogMessage, SourcePos,
+};
 
 mod blocks;
 mod containers;
 mod inlines;
+#[cfg(test)]
+mod limit_tests;
 mod uri;
 
 pub(crate) use containers::fix_plains;
@@ -38,7 +42,7 @@ use crate::table::CellBudget;
 use crate::text::{
     CleanAttrs, Inlines, TextMode, attribute, clean_attributes_iter, clean_compact_attributes,
     escape_uri, is_blank, plain_words_trimmed_edges, quoted_text_inlines, read_integer,
-    style_property, text_inlines, to_attr, to_attr_excluding,
+    style_property, text_inlines, to_attr, to_attr_excluding, to_heading_attr,
 };
 use weavon_tagsoup::{
     AttrRange, CompactKind, CompactTokenView, CompactTokens, escape_into, render_close,
@@ -56,6 +60,9 @@ pub(crate) enum Stop {
     Budget,
     /// The tables need more generated cells than `Limits::max_table_cells`.
     TooLarge,
+    MathMemory,
+    Timeout,
+    Cancelled,
     /// Pandoc stops with an error at the token with this index.
     Fatal(usize),
 }
@@ -65,10 +72,46 @@ pub(crate) type Parse<T> = Result<T, Stop>;
 /// One item of a definition list: the term and the definitions.
 type DefinitionItem = (Vec<Inline>, Vec<Vec<Block>>);
 
-/// The owner of the blocks of an entry of `Parser::notes`.
-pub(crate) enum NoteOwner {
-    Note(Text),
-    DroppedFromNoteList,
+/// The open `script` or `style` element after a token. Its text has no
+/// escapes.
+fn raw_text_element<'a>(open: Option<&'a str>, token: CompactTokenView<'a>) -> Option<&'a str> {
+    match token {
+        CompactTokenView::Open(name @ ("script" | "style"), _) => open.or(Some(name)),
+        CompactTokenView::Close(name) if open == Some(name) => None,
+        _ => open,
+    }
+}
+
+pub(crate) struct Note {
+    pub(crate) id: Text,
+    pub(crate) content: Vec<Block>,
+    pub(crate) has_refs: bool,
+}
+
+pub(crate) struct NoteRefUses {
+    /// Not less than the references of the document. A failed rule does not
+    /// give back its references.
+    pub(crate) count: u32,
+    pub(crate) first_token: usize,
+}
+
+pub(crate) enum HeadingId {
+    Explicit(Text),
+    AutomaticBase(Text),
+    None,
+}
+
+pub(crate) struct MetaField {
+    pub(crate) key: Text,
+    pub(crate) value: MetaValue,
+    /// A second field with the same key makes a list, or replaces the first.
+    pub(crate) replaces: bool,
+}
+
+pub(crate) struct Heading {
+    pub(crate) id: HeadingId,
+    pub(crate) end_token: usize,
+    pub(crate) leading_div_id: Text,
 }
 
 /// The format name of a placeholder for a note reference. Input cannot make
@@ -78,10 +121,13 @@ pub(crate) const NOTE_REF_FORMAT: &str = "\u{0}weavon-noteref";
 /// The steps that the parser can use for each token before it stops.
 const STEPS_PER_TOKEN: u64 = 64;
 
+const STEPS_PER_DEADLINE_CHECK: u64 = 256;
+
 const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
 const FAILED_BLOCK: u8 = 4;
 const FAILED_DEFINITION_PART: u8 = 8;
+const FAILED_IN_ENDNOTES_SHIFT: u32 = 2;
 
 /// The extended set includes DocBook and EPUB tags and `title`.
 /// Only the HTML set can end a paragraph with a closing tag.
@@ -302,8 +348,8 @@ fn closes(opening: &str, open: &str) -> bool {
         (_, "option" | "style" | "script" | "textarea" | "title") => true,
         (_, "select") if opening != "option" => true,
         ("thead", "colgroup") => true,
-        ("tfoot", "tbody" | "thead" | "colgroup") => true,
-        ("tbody", "tbody" | "tfoot" | "thead" | "colgroup") => true,
+        ("tfoot", "tr" | "tbody" | "tfoot" | "thead" | "colgroup") => true,
+        ("tbody", "tr" | "tbody" | "tfoot" | "thead" | "colgroup") => true,
         _ if (is_heading(opening)
             || weavon_ast::is_name!(
                 opening,
@@ -344,9 +390,13 @@ struct Snapshot {
     pos: usize,
     spans: Option<weavon_core::spans::RecorderMark>,
     cell_budget: CellBudget,
+    math_memory: DomCharge,
     logs: usize,
     notes: usize,
     headings: usize,
+    meta: usize,
+    in_endnotes: bool,
+    in_note_list: bool,
 }
 
 /// An internal block marker. Input cannot make a raw block with this format.
@@ -359,7 +409,6 @@ pub(crate) struct Parser<'a> {
     input: &'a str,
     line_index: std::cell::OnceCell<weavon_tagsoup::LineIndex>,
     tokens: &'a CompactTokens,
-    xml_budget: XmlBudget,
     pos: usize,
     extensions: Extensions,
     source: Text,
@@ -373,9 +422,18 @@ pub(crate) struct Parser<'a> {
     /// The innermost `q` element: a double quotation, or a single one inside it.
     quote_context: Option<QuoteType>,
     in_list_item: bool,
+    /// The content of a note section, where a link back to a note reference
+    /// shows nothing. The end of an inner note section also ends this state.
+    in_endnotes: bool,
+    /// The list of the notes in a note section from its first item. Lists and
+    /// rules in it are usual blocks, and not other lists of notes.
+    in_note_list: bool,
     /// The cells that the tables of the document made without input text
     /// for them. A failed rule gives them back.
     pub(crate) cell_budget: CellBudget,
+    pub(crate) math_memory: DomCharge,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) cancel: Option<CancelToken>,
     /// The number of open code elements.
     code_depth: usize,
     /// True when the last element ended at the end of the input.
@@ -386,31 +444,22 @@ pub(crate) struct Parser<'a> {
     /// For each token, the index of the next `dt` or `dd` open tag or `dl`
     /// close tag at or after it. Empty until the first definition list.
     next_definition_part: Vec<usize>,
-    /// The token after each heading, in parse order, for a duplicate identifier message.
-    pub(crate) heading_ends: Vec<usize>,
+    pub(crate) headings: Vec<Heading>,
     /// True when any heading was parsed inside a nested container (`depth > 0`).
     pub(crate) has_nested_headings: bool,
-    /// True when any parsed `Div` has a non-empty `id`.
-    pub(crate) has_id_div: bool,
     /// True when any parsed `Div` has `role="main"`.
     pub(crate) has_main_div: bool,
     /// The messages, each with the index of the token that it is about.
     pub(crate) logs: Vec<(usize, LogMessage)>,
-    /// The notes of the document: the owner, the content, the indexes in
-    /// `heading_ends` of the headings that the content holds, and whether any
-    /// note reference was parsed inside the note.
-    pub(crate) notes: Vec<(NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)>,
+    pub(crate) notes: Vec<Note>,
     /// The note references that the parse made, with the ones of failed
     /// attempts. With none, no inline of the result is a note reference.
     pub(crate) note_refs: usize,
-    /// Conservative upper-bound reference count per note id (may overcount if
-    /// a speculative rule rolled back, never undercounts).
-    pub(crate) note_ref_counts: std::collections::HashMap<Text, u32>,
+    pub(crate) note_ref_uses: std::collections::HashMap<Text, NoteRefUses>,
     /// Top-level block indices produced by `document()` that may contain note references.
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
-    pub(crate) meta: Vec<(Text, MetaValue)>,
-    meta_index: std::collections::HashMap<Text, usize>,
+    pub(crate) meta: Vec<MetaField>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -456,7 +505,6 @@ impl<'a> Parser<'a> {
             input,
             line_index: std::cell::OnceCell::new(),
             tokens,
-            xml_budget: XmlBudget::new(XmlLimits::from_conversion_limits(limits)),
             pos: 0,
             extensions,
             source,
@@ -471,26 +519,29 @@ impl<'a> Parser<'a> {
             mode: TextMode::Normal,
             quote_context: None,
             in_list_item: false,
+            in_endnotes: false,
+            in_note_list: false,
             code_depth: 0,
             cell_budget: CellBudget {
                 used: 0,
                 max: limits.limits.max_table_cells,
             },
+            math_memory: DomCharge::new(&XmlBudget::new(XmlLimits::from_conversion_limits(limits))),
+            deadline: None,
+            cancel: None,
             ended_at_eof: false,
             furthest_failure: 0,
             close_tables: Vec::new(),
             next_definition_part: Vec::new(),
-            heading_ends: Vec::new(),
+            headings: Vec::new(),
             has_nested_headings: false,
-            has_id_div: false,
             has_main_div: false,
             logs: Vec::new(),
             notes: Vec::new(),
             note_refs: 0,
-            note_ref_counts: std::collections::HashMap::new(),
+            note_ref_uses: std::collections::HashMap::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
-            meta_index: std::collections::HashMap::new(),
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -610,7 +661,26 @@ impl<'a> Parser<'a> {
         if self.steps > self.max_steps {
             return Err(Stop::Budget);
         }
+        if self.steps % STEPS_PER_DEADLINE_CHECK == 1 {
+            self.check_deadline()?;
+        }
         Ok(())
+    }
+
+    #[inline]
+    fn check_deadline_at_token(&self, token: usize) -> Parse<()> {
+        if (token as u64).is_multiple_of(STEPS_PER_DEADLINE_CHECK) {
+            self.check_deadline()?;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn check_deadline(&self) -> Parse<()> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Stop::Cancelled);
+        }
+        Context::check_deadline_at(self.deadline).map_err(|_| Stop::Timeout)
     }
 
     pub(crate) fn nested<T>(&mut self, rule: impl FnOnce(&mut Self) -> Parse<T>) -> Parse<T> {
@@ -628,9 +698,13 @@ impl<'a> Parser<'a> {
             pos: self.pos,
             spans: self.spans.as_ref().map(weavon_core::SpanRecorder::mark),
             cell_budget: self.cell_budget,
+            math_memory: self.math_memory,
             logs: self.logs.len(),
             notes: self.notes.len(),
-            headings: self.heading_ends.len(),
+            headings: self.headings.len(),
+            meta: self.meta.len(),
+            in_endnotes: self.in_endnotes,
+            in_note_list: self.in_note_list,
         }
     }
 
@@ -640,9 +714,21 @@ impl<'a> Parser<'a> {
             recorder.truncate(mark);
         }
         self.cell_budget = snapshot.cell_budget;
+        self.math_memory = snapshot.math_memory;
         self.logs.truncate(snapshot.logs);
         self.notes.truncate(snapshot.notes);
-        self.heading_ends.truncate(snapshot.headings);
+        self.headings.truncate(snapshot.headings);
+        self.meta.truncate(snapshot.meta);
+        self.in_endnotes = snapshot.in_endnotes;
+        self.in_note_list = snapshot.in_note_list;
+    }
+
+    fn block_flag(&self, flag: u8) -> u8 {
+        if self.in_endnotes && !self.in_note_list {
+            flag << FAILED_IN_ENDNOTES_SHIFT
+        } else {
+            flag
+        }
     }
 
     fn position(&self, index: usize) -> SourcePos {
@@ -740,15 +826,8 @@ impl<'a> Parser<'a> {
                     escape_into(text, &mut raw);
                     continue;
                 }
-                Some(CompactTokenView::Open(name, _))
-                    if raw_text.is_none() && matches!(name, "script" | "style") =>
-                {
-                    raw_text = Some(name);
-                }
-                Some(CompactTokenView::Close(name)) if raw_text == Some(name) => {
-                    raw_text = None;
-                }
-                _ => {}
+                Some(view) => raw_text = raw_text_element(raw_text, view),
+                None => {}
             }
             self.render(index, &mut raw);
         }
@@ -793,7 +872,7 @@ impl<'a> Parser<'a> {
                         "dd" | "dt" => name == "dl",
                         "td" | "th" => name == "table",
                         "tr" => weavon_ast::is_name!(name, "tbody" | "thead" | "tfoot" | "table"),
-                        "thead" | "tbody" | "tfoot" | "caption" | "colgroup" => name == "table",
+                        "thead" | "tbody" | "tfoot" | "colgroup" => name == "table",
                         "p" => is_html_block_tag(name, false),
                         _ => false,
                     }

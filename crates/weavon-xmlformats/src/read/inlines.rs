@@ -141,6 +141,11 @@ impl<'a> Read<'a, '_> {
                 }
                 return Ok(());
             }
+            // Pandoc reads a DocBook formula only in an equation.
+            "math" if docbook => {
+                append(out, self.inline_content(&el.children, depth)?);
+                return Ok(());
+            }
             "inlineequation" | "informalequation" | "equation" | "inline-formula"
             | "disp-formula" | "math" | "alternatives" => {
                 if let Some(math) = self.math(el) {
@@ -269,6 +274,16 @@ impl<'a> Read<'a, '_> {
         Ok(image)
     }
 
+    /// Pandoc keeps an empty formula of the MathML namespace, and it reads no
+    /// other `math` element (I-XML-03).
+    pub(super) fn mathml(&self, math: &Element) -> Option<String> {
+        let in_mathml = math.name.ns.as_deref() == Some("http://www.w3.org/1998/Math/MathML");
+        match mathml_to_tex(math, self.depth) {
+            None if in_mathml && self.dialect.jats() => Some(String::new()),
+            tex => tex.filter(|tex| in_mathml || !tex.is_empty()),
+        }
+    }
+
     pub(super) fn math(&self, el: &Element) -> Option<Inline> {
         let formula = el.child_local("alternatives").unwrap_or(el);
         let math = if name(formula) == "math" {
@@ -277,9 +292,7 @@ impl<'a> Read<'a, '_> {
             formula.child_local("math")
         };
         let kind =
-            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation")
-                || math.is_some_and(|math| attr(math, "display") == "block")
-            {
+            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation") {
                 MathType::DisplayMath
             } else {
                 MathType::InlineMath
@@ -297,7 +310,7 @@ impl<'a> Read<'a, '_> {
                 .trim()
                 .into()
         } else {
-            mathml_to_tex(math?, self.depth)?
+            self.mathml(math?)?
         };
         Some(Inline::Math(kind, value.into()))
     }

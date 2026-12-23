@@ -68,8 +68,8 @@ pub enum Stop {
     TableLimit,
     /// A macro expands without an end. The text is the macro name.
     Loop(Text),
-    /// A parser loop made no progress, or the parser used its step budget.
-    /// Both are defects of the reader. The text is the message.
+    /// The parser stopped at the deadline or at a cancel, or it found a defect
+    /// of the reader, such as a loop without progress. The text is the message.
     Stuck(Text),
 }
 

@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Inline, MathType};
 
-use super::{Element, Node, Read, append, attr, class, id, mathml_to_tex, name, space};
+use super::{Element, Node, Read, append, attr, class, id, name, space};
 
 pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
     loop {
@@ -92,7 +92,7 @@ impl<'a> Read<'a, '_> {
                         }
                         tex
                     }
-                    "math" => mathml_to_tex(child, self.depth)?,
+                    "math" => self.mathml(child)?,
                     _ => return None,
                 };
                 Some(Inline::Math(MathType::DisplayMath, tex.into()))

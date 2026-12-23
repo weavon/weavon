@@ -410,18 +410,20 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             };
             (text, raw)
         };
-        crate::block::Cold(self.p).keep_graphicspath(&raw.text, false);
-        if matches!(
+        let is_block = matches!(
             raw.kind,
             RawKind::Environment { math: false } | RawKind::Command(CommandClass::Block)
-        ) && self.window != Window::Text
-        {
+        );
+        if is_block && self.window != Window::Text {
             // The inline text of a link, a span or a note ends at raw TeX
             // that is a block, as at a block tag.
+            let dropped = self.s.slice(start..self.s.hi).unwrap_or("");
+            crate::block::Cold(self.p).keep_dropped_graphicspath(dropped);
             self.s.hi = self.i;
             self.p.block_tag_cuts += 1;
             return true;
         }
+        crate::block::Cold(self.p).keep_graphicspath(&raw.text, false);
         let content = if raw.kind == RawKind::Definition {
             (self.p.cold.define_macros)(self.p, &raw.text);
             raw.text

@@ -46,7 +46,7 @@ impl Parser {
         let (level, content, used, atx) = if let Some((level, content)) = self.atx(first.t()) {
             // A block tag in the text makes the line a paragraph.
             if (first.has_lt() || first.has_bslash())
-                && (self.cold.inline_block_tag)(self, content).is_some()
+                && (self.cold.inline_block_tag)(self, content, 0).is_some()
             {
                 return None;
             }
@@ -82,15 +82,13 @@ impl Parser {
             if first.indent() >= 4 {
                 return None;
             }
-            (
-                level,
-                Cow::Borrowed(trim_end_unescaped(
-                    first.t().trim_start_matches(SPACE),
-                    &SPACE,
-                )),
-                2,
-                false,
-            )
+            let content = trim_end_unescaped(first.t().trim_start_matches(SPACE), &SPACE);
+            if (first.has_lt() || first.has_bslash())
+                && (self.cold.inline_block_tag)(self, content, 0).is_some()
+            {
+                return None;
+            }
+            (level, Cow::Borrowed(content), 2, false)
         };
         let (text, attr, label) = self.header_attr(&content, atx);
         let text = if atx {

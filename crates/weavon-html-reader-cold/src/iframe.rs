@@ -44,6 +44,11 @@ impl<'a> Iframes<'a> {
         }
     }
 
+    /// The context of the conversion.
+    pub fn context(&self) -> &Context {
+        self.context
+    }
+
     /// Fetches `src` and parses HTML or image content via `read_doc`.
     pub fn read(
         &mut self,
