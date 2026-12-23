@@ -601,7 +601,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Err(self.budget_spent(name));
         }
         self.expanded += cost;
-        let next_depth = (depth + 1) as u16;
+        let next_depth = (depth + 1) as u8;
         let input = self.input;
         let pool = &self.pool;
         for tok in &mut out {

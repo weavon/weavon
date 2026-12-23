@@ -33,7 +33,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     /// True for the line end at the end of the input.
     fn ends_input(&self, tok: &Tok) -> bool {
         tok.tag() == KindTag::Par && self.tok_text(tok) == "\n"
@@ -65,16 +65,51 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
-    /// Moves to the token that Pandoc reads after the end of a chosen branch.
-    fn pass_branch_ends(&self, tokens: &mut Ahead) {
+    /// Skips the blanks after an option and the end of each branch that the end
+    /// of the option is in. `tokens` starts after the `]`, and `options` at the
+    /// `[` of the first option. As in Pandoc, only the first line end is a blank, and with
+    /// `comment_lines` also each line end after a comment. Returns true when one
+    /// more line end makes a blank line.
+    pub(super) fn skip_gap_after_option(
+        &self,
+        tokens: &mut Ahead<'p, 'a, 'c>,
+        options: &Ahead<'p, 'a, 'c>,
+        comment_lines: bool,
+    ) -> bool {
         let inputs = self.tokens.len();
-        while let Some(index) = inputs.checked_sub(tokens.place)
-            && tokens
-                .peek()
-                .is_some_and(|tok| matches!(self.tok_word(tok), Some("else" | "fi")))
-            && let Some(next) = self.after_conditional_word(index)
-        {
-            tokens.place = inputs - self.live_position(next);
+        let end = tokens.place;
+        let mut chosen = None;
+        let (mut after_line_end, mut after_comment) = (false, false);
+        loop {
+            while let Some(tok) = tokens.next_if(|tok| match tok.tag() {
+                KindTag::Space | KindTag::Comment => true,
+                KindTag::Newline => !after_line_end || after_comment && comment_lines,
+                _ => false,
+            }) {
+                after_line_end |= tok.tag() == KindTag::Newline;
+                after_comment = tok.tag() == KindTag::Comment;
+            }
+            let ends_branch = |tok: &Tok| matches!(self.tok_word(tok), Some("else" | "fi"));
+            if !tokens.peek().is_some_and(ends_branch) {
+                return after_line_end && !after_comment;
+            }
+            let index = inputs.checked_sub(tokens.place);
+            if let Some(next) = index.and_then(|index| self.after_conditional_word(index)) {
+                tokens.place = inputs - self.live_position(next);
+            } else {
+                if !self.may_rescan() {
+                    return false;
+                }
+                let scanned = self.scanned.get();
+                let passes = chosen
+                    .get_or_insert_with(|| self.0.chosen_after(options, end))
+                    .pass_branch_end(tokens);
+                self.charge_rescan(scanned);
+                if !passes {
+                    return false;
+                }
+            }
+            after_comment = false;
         }
     }
 
@@ -130,6 +165,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             return Ok(());
         }
         let mut options = 0;
+        let mut after_line_end = false;
         if grammar.options != ArgumentOptions::None {
             if grammar.options == ArgumentOptions::Hyperref
                 && tokens
@@ -143,6 +179,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     self.ends_inside(grammar.in_option)
                 };
             }
+            let start = tokens.clone();
             while let Some(open) = tokens.next_if(|tok| tok.kind() == Kind::Other('[')) {
                 options += 1;
                 if grammar.options == ArgumentOptions::Graphics && options > 1 {
@@ -159,12 +196,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     return self.ends_inside(grammar.in_option);
                 };
                 tokens.nth(end);
-                self.pass_branch_ends(&mut tokens);
-                if grammar.spaces_only {
-                    skip_option_gap(&mut tokens, 1);
-                } else {
-                    while tokens.next_if(blank).is_some() {}
-                }
+                after_line_end =
+                    self.skip_gap_after_option(&mut tokens, &start, !grammar.spaces_only);
             }
         }
         let Some(mut tok) = tokens.next() else {
@@ -173,9 +206,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             }
             return self.ends_inside(grammar.at_end);
         };
-        if tok.tag() == KindTag::Par
-            && (!grammar.spaces_only
-                || (grammar.options == ArgumentOptions::Graphics && options > 0))
+        if tok.tag() == KindTag::Newline && after_line_end
+            || tok.tag() == KindTag::Par
+                && (!grammar.spaces_only
+                    || (grammar.options == ArgumentOptions::Graphics && options > 0))
         {
             if !self.tok_text(tok).contains("\n\n") && tokens.next().is_none() {
                 return self.ends_inside(grammar.at_end);
@@ -185,7 +219,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             }
             // Pandoc stops at the line after the first blank line.
             let (line, _) = self.tok_position(tok);
-            return self.stop_at(line + 2, 1, "unexpected ()");
+            let blank_line = line + u32::from(!after_line_end);
+            return self.stop_at(blank_line + 1, 1, "unexpected ()");
         }
         let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Word | Kind::Symbol(_));
         let kind = |tok: &Tok| {

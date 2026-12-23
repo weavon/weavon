@@ -32,6 +32,21 @@ impl Macro {
             && self.delimiters.is_none()
     }
 
+    /// True when the macro stands for one conditional of TeX, such as
+    /// `\def\t{\iftrue}`. Pandoc then looks for its `\fi` also in a branch
+    /// that it passes over.
+    pub fn is_conditional_word(&self, input: &str, pool: &TextPool) -> bool {
+        let Some((word, spaces)) = self.body.split_first() else {
+            return false;
+        };
+        self.has_no_arguments()
+            && spaces.iter().all(|tok| tok.tag() == KindTag::Space)
+            && word
+                .word(input, pool)
+                .and_then(|word| word.strip_prefix("if"))
+                .is_some_and(is_tex_conditional)
+    }
+
     pub fn gives_plain_text(&self) -> bool {
         self.has_no_arguments()
             && *self.facts.is_plain_text.get_or_init(|| {
@@ -68,6 +83,8 @@ impl Parser<'_, '_> {
         for tok in &*definition.body {
             let opens = if tok.kind() == Kind::Other(']') {
                 return Err(());
+            } else if let Some(definition) = self.simple_macro(tok) {
+                self.body_opens(definition, fuel)?
             } else if let Some(word) = self.conditional_word(tok) {
                 let value = (self.cold.evaluated_condition)(self, word);
                 if value.is_none()
@@ -76,8 +93,6 @@ impl Parser<'_, '_> {
                     return Err(());
                 }
                 value
-            } else if let Some(definition) = self.simple_macro(tok) {
-                self.body_opens(definition, fuel)?
             } else {
                 None
             };
@@ -89,10 +104,16 @@ impl Parser<'_, '_> {
     }
 
     pub fn define_macro(&mut self, name: Text, definition: Macro, level: u32, global: bool) {
+        let before = self.conditional_state();
+        let was_conditional = self.starts_conditional(&name);
         self.macros_open |= *definition.facts.has_conditional_word.get_or_init(|| {
             let mut body = definition.body.iter();
             body.any(|tok| self.conditional_word(tok).is_some())
         });
-        self.macros.define(name, definition, level, global);
+        self.macros.define(name.clone(), definition, level, global);
+        if self.starts_conditional(&name) != was_conditional {
+            self.changed_words.push(name);
+            self.forget_conditionals_of(before);
+        }
     }
 }

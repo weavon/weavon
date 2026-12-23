@@ -9,7 +9,7 @@ mod tests {
     use std::fmt::Write as _;
     use std::time::{Duration, Instant};
 
-    use weavon_core::{Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
+    use weavon_core::{CancelToken, Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
 
     use crate::asserts::{assert_err, assert_ok};
 
@@ -153,6 +153,14 @@ mod tests {
             ("\\cite[\\ifq a \\else ]\n\\fi\n{k}", 3, 1, "()"),
             ("\\section[\\ifq a \\else ]\n\\fi\nb", 3, 1, "()"),
             ("\\textcolor[\\iftrue a ] \\fi b{c}", 1, 39, "b"),
+            ("\\def\\t{\\iftrue}\\section[a]\\fi {k}", 1, 38, "\\fi "),
+            ("\\section[\\iffalse ]\\else a", 1, 31, "\\else "),
+            (
+                "\\section[\\iffalse \\else ]\\else \\fi a",
+                1,
+                37,
+                "\\else ",
+            ),
         ] {
             let text = format!("\\newif\\ifq {text}\n");
             let shown = text.lines().nth(line - 1).unwrap_or_default();
@@ -170,6 +178,10 @@ mod tests {
             "\\section[\\ifq a \\else ] \\fi {k}",
             "\\section[\\ifq a \\else ]\n\\fi {k}",
             "\\section[\\iftrue \\iftrue a ] \\fi \\fi {k}",
+            "\\section[\\iftrue \\iftrue a ] \\else x\\fi [c]\n\\fi {k}",
+            "\\section[\\iftrue a]\n\\fi %c\n{k}",
+            "\\section[a]\n%c\n{k}",
+            "\\def\\t{\\ifq}\\section[\\t \\else ]\\fi {k}",
             "\\def\\m{\\section[\\ifq a \\else ]\\fi {k}}\\m",
             "\\def\\m{\\section[\\ifq a \\else ] \\fi {k}}\\m",
             "\\def\\m{\\section[\\iftrue a ] \\else x\\fi {k}}\\m",
@@ -205,11 +217,24 @@ mod tests {
             ("{\\global\\let\\q\\t}\\iffalse \\q a\\fi b\\fi c", "c"),
             ("{\\let\\q\\t}\\iffalse \\q a\\fi b\\fi c", "bc"),
             ("\\t a \\verb|x| \\else c\\fi b", "cb"),
+            (
+                "\\def\\v{\\iftrue \\iftrue x}\\v \\fi a\\fi \\t b\\fi c",
+                "xac",
+            ),
         ] {
             let text = format!("\\def\\t{{\\iffalse}}{text}\n");
             let blocks = format!("[ Para [ Str \"{expected}\" ] ]\n");
             assert_ok("latex", &text, &blocks);
         }
+    }
+
+    #[test]
+    fn a_fi_of_a_macro_on_its_own_line_ends_a_paragraph() {
+        assert_ok(
+            "latex",
+            "\\def\\t{\\iftrue}a\\t x\n\\fi\nc\n",
+            "[ Para [ Str \"ax\" ] , Para [ Str \"c\" ] ]\n",
+        );
     }
 
     #[test]
@@ -220,8 +245,12 @@ mod tests {
                 "[ Para [ Str \"|\" , Space , Str \"a\" , Space , Str \"b\" ] ]\n",
             ),
             (
+                "\\def\\t{\\iffalse}\\t \\verb|\\fi xy z| a",
+                "[ Para [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"a\" ] ]\n",
+            ),
+            (
                 "\\iffalse \\verb|\\fi xy z| a",
-                "[ Para\n    [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"a\" ]\n]\n",
+                "[ Para [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"a\" ] ]\n",
             ),
             (
                 "\\iffalse \\verb|\\fi xy|\\iffalse \\verb|\\fi xy| a",
@@ -229,7 +258,7 @@ mod tests {
             ),
             (
                 "\\iffalse \\verb|\\else xy z| a\\fi b",
-                "[ Para\n    [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"ab\" ]\n]\n",
+                "[ Para [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"ab\" ] ]\n",
             ),
         ] {
             assert_ok("latex", &format!("{text}\n"), expected);
@@ -237,14 +266,18 @@ mod tests {
     }
 
     #[test]
-    fn a_deadline_in_the_past_stops_a_short_document() {
+    fn a_stop_before_the_start_ends_a_short_document() {
         for text in ["a", "\\foo[a] b", "\\foo\n\n"] {
             assert_eq!(read_until(text, 0), Err(Error::Timeout), "{text}");
             assert!(read_until(text, 600_000).is_ok(), "{text}");
+            let token = CancelToken::new();
+            token.cancel();
+            let cancelled = read_with(text, |context| context.set_cancel_token(Some(token)));
+            assert_eq!(cancelled, Err(Error::Cancelled), "{text}");
         }
     }
 
-    fn read_until(input: &str, millis: u64) -> Result<usize, Error> {
+    fn read_with(input: &str, stop: impl FnOnce(&mut Context)) -> Result<usize, Error> {
         let Some(Reader::Text(reader)) = weavon_latex_reader::reader("latex") else {
             unreachable!("the reader exists");
         };
@@ -253,9 +286,14 @@ mod tests {
             .extensions()
             .expect("the extensions of the format");
         let mut context = Context::pure();
-        context.set_deadline(Instant::now().checked_add(Duration::from_millis(millis)));
+        stop(&mut context);
         let doc = reader.read(&Sources::from_text(input), &options, &mut context)?;
         Ok(doc.blocks.len())
+    }
+
+    fn read_until(input: &str, millis: u64) -> Result<usize, Error> {
+        let deadline = Instant::now().checked_add(Duration::from_millis(millis));
+        read_with(input, |context| context.set_deadline(deadline))
     }
 
     #[test]

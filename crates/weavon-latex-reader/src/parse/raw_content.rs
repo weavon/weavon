@@ -246,9 +246,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let snapshot = self.snapshot();
         let origins = self.pending_origins.clone();
         let flags = self.flags.clone();
-        let flag_state = self.flag_state();
+        let conditional_state = self.conditional_state();
+        let mut rounds = Rounds::default();
         let toggles = self.toggles.clone();
         loop {
+            self.round(&mut rounds)?;
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
@@ -288,7 +290,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
-        self.restore_flags(flags, flag_state);
+        self.restore_flags(flags, conditional_state);
         if self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);

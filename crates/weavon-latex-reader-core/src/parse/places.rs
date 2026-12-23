@@ -272,7 +272,14 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn skip_input(&mut self, from: usize, to: usize) {
         let bumps = self.bumps;
         self.skips.insert(from, Skip { to, bumps });
+        self.mark_branch_end(to);
         self.forget_closes_before(from);
+    }
+
+    pub fn mark_branch_end(&mut self, next: usize) {
+        if let Some(tok) = self.tokens.get_mut(next) {
+            tok.follows_branch = true;
+        }
     }
 
     /// Removes the conditionals that the parser read after [`Parser::bumps`]
@@ -295,27 +302,29 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes.truncate(kept);
     }
 
-    /// The number of changes of the flags so far, and of the flag names.
-    pub fn flag_state(&self) -> (usize, usize) {
-        (self.flag_changes, self.flag_names.len())
+    /// The number of changes of the flags so far, and of the words that start
+    /// a conditional.
+    pub fn conditional_state(&self) -> (usize, usize) {
+        (self.flag_changes, self.changed_words.len())
     }
 
     pub fn define_flag(&mut self, name: Text, value: bool, global: bool) {
-        let before = self.flag_state();
+        let before = self.conditional_state();
         if !self.flags.contains_key(&name) {
-            self.flag_names.push(name.clone());
+            self.changed_words.push(flag_word(&name));
         }
         self.flags.define(name, value, self.group_level, global);
         self.flag_changes += 1;
-        self.forget_flags_since(before);
+        self.forget_conditionals_of(before);
     }
 
-    /// Forgets what the lookaheads found before the flags changed. `before`
-    /// is the value of [`Parser::flag_state`] at that time.
-    pub fn forget_flags_since(&mut self, before: (usize, usize)) {
-        let (changes, names) = self.flag_state();
-        if names != before.1 {
-            (self.cold.read_flag_names)(self);
+    /// Forgets what the lookaheads found before the flags or the macros
+    /// changed. `before` is the value of [`Parser::conditional_state`] at that
+    /// time.
+    pub fn forget_conditionals_of(&mut self, before: (usize, usize)) {
+        let (changes, words) = self.conditional_state();
+        if words != before.1 {
+            (self.cold.read_changed_words)(self);
         }
         if changes != before.0 {
             self.forget_flag_closes();
@@ -323,11 +332,17 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// Gives the flags the values and the names of an earlier time. `before` is
-    /// the value of [`Parser::flag_state`] at that time.
+    /// the value of [`Parser::conditional_state`] at that time.
     pub fn restore_flags(&mut self, flags: Scoped<bool>, before: (usize, usize)) {
         self.flags = flags;
-        self.flag_names.extend_from_within(before.1..);
-        self.forget_flags_since(before);
+        self.revert_conditionals(before);
+    }
+
+    /// Applies the words that changed since `before` again, after the flags or
+    /// the macros got the values of an earlier time.
+    pub fn revert_conditionals(&mut self, before: (usize, usize)) {
+        self.changed_words.extend_from_within(before.1..);
+        self.forget_conditionals_of(before);
     }
 
     /// Removes the closes that depend on the input tokens up to `last`, unless
@@ -370,22 +385,31 @@ impl<'a, 'c> Parser<'a, 'c> {
         position
     }
 
-    /// True when the live input from the token `at` on ends `open` conditionals
-    /// that start before it.
-    pub fn input_ends(&self, marks: &ConditionalMarks, mut at: usize, mut open: usize) -> bool {
-        while open > 0 {
-            let Some(end) = marks.end_after(at) else {
-                return false;
-            };
-            match self.skips.jumps.last_to(end) {
-                Some(&(_, skip)) if skip.to > end => at = skip.to,
-                _ => {
-                    at = end + 1;
-                    open -= 1;
-                }
+    /// The `\else` and the `\fi` in the live input from the token `at` on of
+    /// the outermost of `open` conditionals that start before it.
+    pub fn branches_after(
+        &self,
+        marks: &ConditionalMarks,
+        mut at: usize,
+        mut open: usize,
+    ) -> Option<(Option<CondMark>, CondMark)> {
+        let mut divides = None;
+        while at < self.tokens.len() {
+            if let Some((_, skip)) = self.skips.jumps.last_to(at)
+                && skip.to > at
+            {
+                at = skip.to;
+                continue;
+            }
+            let jump = self.skips.next_from(at);
+            let (else_mark, end) = marks.branches_in(at..jump, open);
+            divides = divides.or(else_mark);
+            match end {
+                Ok(end) => return Some((divides, end)),
+                Err(left) => (at, open) = (jump, left),
             }
         }
-        true
+        None
     }
 
     pub fn next_place(&self) -> usize {

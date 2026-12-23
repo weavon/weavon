@@ -14,13 +14,13 @@ pub mod stream;
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
-pub use conditional_marks::{CondMark, ConditionalMarks, Role};
+pub use conditional_marks::{CondMark, ConditionalMarks, Nesting, Role};
 pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
-pub use options::is_tex_conditional;
+pub use options::{flag_word, is_tex_conditional};
 pub use places::{Ahead, ByIndex, Closes, ClosesTables, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
@@ -486,8 +486,8 @@ pub struct ColdHooks {
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
-    /// Applies the new [`Parser::flag_names`] to [`Parser::conditionals`].
-    pub read_flag_names: for<'a, 'c> fn(&mut Parser<'a, 'c>),
+    /// Applies the new [`Parser::changed_words`] to [`Parser::conditionals`].
+    pub read_changed_words: for<'a, 'c> fn(&mut Parser<'a, 'c>),
     pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
@@ -535,7 +535,7 @@ pub struct Parser<'a, 'c> {
     pub last_origin: Option<Origin>,
     pub expansion_call: Option<(Tok, Origin, bool)>,
     /// The expansion depth of the last consumed token.
-    pub last_depth: u16,
+    pub last_depth: u8,
     pub after_newcommand_at: Option<usize>,
     pub block_start: bool,
     pub overlay_end: usize,
@@ -545,7 +545,7 @@ pub struct Parser<'a, 'c> {
     /// as a group, the messages of the word itself. A message hold of the
     /// context collects the messages after it.
     pub group_trials: Vec<Vec<LogMessage>>,
-    pub fi_profile: Vec<(i64, i64)>,
+    pub fi_profile: Vec<Nesting>,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
     pub group_level: u32,
@@ -623,8 +623,9 @@ pub struct Parser<'a, 'c> {
     /// A macro of the document has a conditional word in its body.
     pub macros_open: bool,
     pub flags: Scoped<bool>,
-    /// The name of each flag that started or ended, in the order of the changes.
-    pub flag_names: Vec<Text>,
+    /// Each word that started or stopped to be a conditional because of a flag
+    /// or a macro, in the order of the changes.
+    pub changed_words: Vec<Text>,
     pub flag_work: usize,
     pub flag_changes: usize,
     pub toggles: Scoped<bool>,
@@ -771,7 +772,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             case_depth: 0,
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
-            flag_names: Vec::new(),
+            changed_words: Vec::new(),
             flag_work: 0,
             macros_open: false,
             flag_changes: 0,

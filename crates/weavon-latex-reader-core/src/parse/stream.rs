@@ -344,7 +344,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.rounds > budget {
             return Err(self.stuck("used its step budget"));
         }
-        if self.rounds.is_multiple_of(DEADLINE_ROUNDS) && self.context.check_deadline().is_err() {
+        if self.rounds % DEADLINE_ROUNDS == 1 && self.context.check_deadline().is_err() {
             return Err(Stop::Late);
         }
         Ok(())
@@ -410,6 +410,22 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    /// Adds the chosen branch of the input tokens from `start` up to
+    /// `branch.end`. A longer branch from the same token holds it, and then
+    /// keeps only the tokens after it.
+    pub fn insert_branch(&mut self, start: usize, mut branch: Branch) {
+        if start >= branch.end {
+            return;
+        }
+        if let Some(&outer) = self.branches.get(start)
+            && outer.end > branch.end
+        {
+            self.branches.insert(branch.end, outer);
+            branch.parent = outer.parent;
+        }
+        self.branches.insert(start, branch);
+    }
+
     /// The innermost chosen branch that holds the input token at `at`.
     pub fn branch_at(&self, at: usize) -> Option<(usize, Branch)> {
         let mut found = self.branches.last_to(at);
@@ -447,14 +463,26 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.group_level += 1;
         let result = run(self);
         self.group_level = level;
-        self.macros.end_groups(level);
         self.environments.end_groups(level);
-        let flags = self.flag_state();
-        let names = &mut self.flag_names;
-        if self.flags.end_groups_with(level, |name| names.push(name)) {
-            self.flag_changes += 1;
-            self.forget_flags_since(flags);
+        let before = self.conditional_state();
+        let words = &mut self.changed_words;
+        if self.macros_open {
+            let is_word = |body: &Macro| body.is_conditional_word(self.input, &self.pool);
+            self.macros.end_groups_with(level, |name, ended, old| {
+                if is_word(ended) != old.is_some_and(is_word) {
+                    words.push(name.clone());
+                }
+            });
+        } else {
+            self.macros.end_groups(level);
         }
+        let flags_end = self.flags.end_groups_with(level, |name, _, old| {
+            if old.is_none() {
+                words.push(flag_word(name));
+            }
+        });
+        self.flag_changes += usize::from(flags_end);
+        self.forget_conditionals_of(before);
         self.toggles.end_groups(level);
         result
     }
@@ -514,7 +542,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
             let saved_closes = std::mem::take(&mut parser.closes);
-            let saved_flags = parser.flag_state();
+            let saved_state = parser.conditional_state();
             let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
             let saved_failed = parser.failed_arguments.take();
             let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
@@ -540,7 +568,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.expansion_call = saved_expansion_call;
             parser.fi_profile = saved_profile;
             parser.finished = saved_finished;
-            parser.forget_flags_since(saved_flags);
+            parser.forget_conditionals_of(saved_state);
             result
         })
     }

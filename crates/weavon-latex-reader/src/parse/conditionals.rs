@@ -106,13 +106,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.pending.is_empty() {
             return self.conditional_in_input(name, value, depth);
         }
-        if !self.fi_in_pending() {
-            return self.conditional_into_input(name, value, depth);
+        let rest = self.rest_of_pending();
+        if !rest.ends_outer() {
+            return self.conditional_into_input(name, value, depth, rest);
         }
+        self.check_branch_depth(name, depth)?;
         let Some((else_at, fi_at)) = self.branches_ahead() else {
             return Ok(false);
         };
-        self.check_branch_depth(name, depth)?;
         let origin = self.pending_origins.last().map(|&(_, pos)| pos);
         self.bump();
         let mut chosen = Vec::new();
@@ -127,12 +128,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             after_word = Some(offset) == else_at || skipped;
             if !skipped && ((value && in_true) || (!value && in_false)) {
                 let mut next = tok;
-                next.depth = (depth + 1) as u16;
+                next.depth = (depth + 1) as u8;
                 chosen.push(next);
             }
         }
         self.bump();
         self.skip_word_spaces();
+        let next = self.raw_position();
+        match self.pending.last_mut() {
+            Some(next) => next.follows_branch = true,
+            None => self.mark_branch_end(next),
+        }
         if !chosen.is_empty()
             && let Some(pos) = origin
         {
@@ -146,116 +152,45 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// A conditional of an expansion whose `\fi` is in the input, as for a
     /// macro with the body `\iftrue`. The rest of the expansion and the
     /// input up to `\else` or `\fi` are the first branch. Returns false,
-    /// and consumes nothing, for a form that this rule does not read: a
-    /// conditional word in the rest of the expansion, or no `\fi`.
-    fn conditional_into_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
-        let rest = self.pending.len().saturating_sub(1);
-        if self.pending.at(..rest).iter().any(|tok| {
-            self.tok_word(tok)
-                .is_some_and(|word| word == "fi" || word == "else" || self.starts_conditional(word))
-        }) {
+    /// and consumes nothing, for a form that this rule does not read: an
+    /// `\else` in the rest of the expansion, a first branch that ends in a
+    /// `\verb` token, or no `\fi`.
+    fn conditional_into_input(
+        &mut self,
+        name: &str,
+        value: bool,
+        depth: u32,
+        below: Nesting,
+    ) -> R<bool> {
+        if below.divides_outer() {
             return Ok(false);
         }
-        let Some((else_at, fi_at)) = self.input_branches_after(self.raw_position()) else {
+        let parser = self.as_ref();
+        let marks = parser.conditional_marks();
+        let found = parser.branches_after(marks, self.raw_position(), below.open() + 1);
+        let Some((else_mark, fi_mark)) = found else {
             return Ok(false);
         };
+        let ends_in_verb = else_mark.and(fi_mark.verb_tail).is_some()
+            || else_mark.unwrap_or(fi_mark).verb_tail.is_some();
+        if value && ends_in_verb {
+            return Ok(false);
+        }
         self.check_branch_depth(name, depth)?;
         self.bump();
-        let mut after_fi = fi_at + 1;
-        while self
-            .tokens
-            .get(after_fi)
-            .is_some_and(|tok| tok.tag() == KindTag::Space)
-        {
-            after_fi += 1;
-        }
-        let parent = self.branch_at(fi_at).map(|(start, _)| start);
-        let depth = depth + 1;
         if value {
-            for tok in self.pending.at_mut(..rest) {
-                tok.depth = depth as u16;
+            for tok in &mut self.pending {
+                tok.depth = (depth + 1) as u8;
             }
             self.truncate_pending_tables(0);
-            let start = self.raw_position();
-            let stop = else_at.unwrap_or(fi_at);
-            if start < stop {
-                self.branches.insert(
-                    start,
-                    Branch {
-                        end: stop,
-                        depth,
-                        parent,
-                    },
-                );
-            }
-            self.skip_input(stop, after_fi);
-            self.skip_word_spaces();
         } else {
-            for _ in 0..rest {
+            while !self.pending.is_empty() {
                 self.bump();
             }
-            match else_at {
-                Some(else_at) => {
-                    self.position = else_at + 1;
-                    if else_at + 1 < fi_at {
-                        self.branches.insert(
-                            else_at + 1,
-                            Branch {
-                                end: fi_at,
-                                depth,
-                                parent,
-                            },
-                        );
-                    }
-                    self.skip_input(fi_at, after_fi);
-                }
-                None => self.position = after_fi,
-            }
-            self.skip_word_spaces();
         }
+        let parent = self.branch_at(fi_mark.index).map(|(start, _)| start);
+        self.enter_input_branch(value, depth, parent, (else_mark, fi_mark))?;
         Ok(true)
-    }
-
-    /// The first `\else` and the `\fi` in the input from `from` that close
-    /// a conditional which starts before `from`. A conditional of the input
-    /// in between is passed over with its own `\fi`.
-    fn input_branches_after(&self, from: usize) -> Option<(Option<usize>, usize)> {
-        let parser = self.as_ref();
-        let conditionals = parser.conditional_marks();
-        if !parser.input_ends(conditionals, from, 1) {
-            return None;
-        }
-        let mut else_at = None;
-        let mut at = from;
-        let mut scanned = 0usize;
-        let found = loop {
-            at = self.live_position(at);
-            let Some(tok) = self.tokens.get(at) else {
-                break None;
-            };
-            scanned += 1;
-            if matches!(
-                tok.kind(),
-                Kind::Verb { .. } | Kind::Verbatim | Kind::InlineCode(_)
-            ) {
-                break None;
-            }
-            match tok.word(self.input, &self.pool) {
-                Some("fi") => break Some((else_at, at)),
-                Some("else") if else_at.is_none() => else_at = Some(at),
-                Some(word) if self.starts_conditional(word) => match conditionals.branches(at) {
-                    Some((_, fi)) => {
-                        at = fi.index + 1;
-                        continue;
-                    }
-                    None => break None,
-                },
-                _ => {}
-            }
-            at += 1;
-        };
-        self.scanned.set(self.scanned.get() + scanned);
-        found
     }
 
     fn check_branch_depth(&mut self, name: &str, depth: u32) -> R<()> {
@@ -304,6 +239,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return false;
         };
         let depth = self.next_depth();
+        if depth >= MAX_EXPANSION_DEPTH {
+            return false;
+        }
         self.as_ref()
             .evaluated_condition(&name)
             .is_some_and(|value| {
@@ -322,6 +260,28 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some((else_mark, fi_mark)) = conditionals.branches(at) else {
             return Ok(false);
         };
+        self.check_branch_depth(name, depth)?;
+        self.mark_conditional_break(at);
+        self.bump();
+        let parent = self.branch_at(at).map(|(start, _)| start);
+        self.enter_input_branch(value, depth, parent, (else_mark, fi_mark))?;
+        Ok(true)
+    }
+
+    /// Goes on in the branch of the input that `value` selects. The parser
+    /// consumed the word of the conditional, which is in the branch `parent`.
+    fn enter_input_branch(
+        &mut self,
+        value: bool,
+        depth: u32,
+        parent: Option<usize>,
+        (else_mark, fi_mark): (Option<CondMark>, CondMark),
+    ) -> R<()> {
+        for mark in else_mark.iter().chain([&fi_mark]) {
+            if mark.verb_tail.is_none() {
+                self.mark_conditional_break(mark.index);
+            }
+        }
         let mut after_fi = fi_mark.index + 1;
         if fi_mark.verb_tail.is_none() {
             while self
@@ -331,36 +291,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             {
                 after_fi += 1;
             }
-            self.mark_conditional_break(fi_mark.index);
         }
-        self.check_branch_depth(name, depth)?;
-        self.mark_conditional_break(at);
-        if let Some(else_mark) = else_mark
-            && else_mark.verb_tail.is_none()
-        {
-            self.mark_conditional_break(else_mark.index);
-        }
-        self.bump();
-        let parent = self.branch_at(at).map(|(start, _)| start);
-        let mut branch = |start: usize, end: usize| {
-            if start < end {
-                let depth = depth + 1;
-                self.branches.insert(start, Branch { end, depth, parent });
-            }
-        };
+        let depth = depth + 1;
         match (value, else_mark) {
             (true, _) => {
-                let stop_at = else_mark.unwrap_or(fi_mark);
-                branch(at + 1, stop_at.index);
-                self.skip_input(stop_at.index, after_fi);
+                let end = else_mark.unwrap_or(fi_mark).index;
+                let start = self.raw_position();
+                self.insert_branch(start, Branch { end, depth, parent });
+                self.skip_input(end, after_fi);
             }
             (false, Some(else_mark)) => {
-                branch(else_mark.index + 1, fi_mark.index);
-                self.position = else_mark.index + 1;
+                let (start, end) = (else_mark.index + 1, fi_mark.index);
+                self.position = start;
+                self.insert_branch(start, Branch { end, depth, parent });
                 if let Some(tail_off) = else_mark.verb_tail {
                     self.push_verb_tail(else_mark.index, tail_off)?;
                 }
-                self.skip_input(fi_mark.index, after_fi);
+                self.skip_input(end, after_fi);
             }
             (false, None) => {
                 self.position = after_fi;
@@ -370,7 +317,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         self.skip_word_spaces();
-        Ok(true)
+        Ok(())
     }
 
     fn push_verb_tail(&mut self, index: usize, tail_off: usize) -> R<()> {
@@ -386,7 +333,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !tail.is_empty() {
             let lhs = self.extensions.contains(Extension::LiterateHaskell);
             let rest = tokenize_into_arena(&tail, &mut self.pool, lhs)?;
-            self.unread(rest);
+            self.expanded += rest.len();
+            self.pending.extend(rest.into_iter().rev());
         }
         Ok(())
     }
@@ -441,49 +389,33 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         None
     }
 
-    /// False when no `\fi` in `pending` closes the conditional on its top.
-    /// It updates the profile of the tokens pushed since the last call, so
-    /// that repeated conditionals without `\fi` take linear time.
-    fn fi_in_pending(&mut self) -> bool {
+    /// How the conditional words of `pending` below its top nest. It updates the
+    /// profile of the tokens pushed since the last call, so that repeated
+    /// conditionals without `\fi` take linear time.
+    fn rest_of_pending(&mut self) -> Nesting {
         let mut profile = std::mem::take(&mut self.fi_profile);
-        let p = &*self.0;
-        let weight = |tok: &Tok| match p.tok_word(tok) {
-            Some("fi") => 1,
-            Some(word) if p.starts_conditional(word) => -1,
-            _ => 0,
-        };
         if plain_scans() {
-            let below = p.pending.len().saturating_sub(1);
-            let mut count = 0;
-            return p.pending[..below].iter().rev().any(|tok| {
-                count += weight(tok);
-                count > 0
-            });
+            profile.clear();
         }
-        for index in profile.len()..p.pending.len() {
-            let entry = match index
-                .checked_sub(1)
-                .and_then(|below| Some((profile.get(below)?, p.pending.get(below)?)))
-            {
-                Some((&(count, minimum), tok)) => {
-                    let count = count + weight(tok);
-                    (count, minimum.min(count))
-                }
-                None => (0, 0),
+        let below = |profile: &[Nesting]| profile.last().copied().unwrap_or(Nesting::EMPTY);
+        for index in profile.len()..self.pending.len() {
+            let role = match index.checked_sub(1).and_then(|at| self.pending.get(at)) {
+                Some(tok) => self.conditional_role(tok),
+                None => Role::None,
             };
-            profile.push(entry);
+            profile.push(Nesting::of(role).then(below(&profile)));
         }
+        let rest = below(&profile);
         self.fi_profile = profile;
-        let Some(top) = self.pending.len().checked_sub(1) else {
-            return false;
-        };
-        match (
-            top.checked_sub(1)
-                .and_then(|below| self.fi_profile.get(below)),
-            self.fi_profile.get(top),
-        ) {
-            (Some(&(_, minimum)), Some(&(count, _))) => minimum < count,
-            _ => false,
+        rest
+    }
+
+    fn conditional_role(&self, tok: &Tok) -> Role {
+        match self.tok_word(tok) {
+            Some("fi") => Role::Ends,
+            Some("else") => Role::Divides,
+            Some(word) if self.starts_conditional(word) => Role::Starts,
+            _ => Role::None,
         }
     }
 }
@@ -503,15 +435,13 @@ impl WordScan<'_, '_, '_> {
             }
             "else" => self.marks.push(mark, Role::Divides),
             _ => {
-                let Some(name) = word.strip_prefix("if") else {
-                    return;
-                };
                 let starts = self.parser.starts_conditional(word);
                 self.open += usize::from(starts);
-                if is_tex_conditional(name) {
+                let name = word.strip_prefix("if");
+                if name.is_some_and(is_tex_conditional) {
                     self.marks.push(mark, Role::Starts);
-                } else {
-                    self.marks.push_use(mark, name, starts, newif);
+                } else if name.is_some() || self.marks.has_all_words {
+                    self.marks.push_use(mark, word, starts, newif);
                 }
             }
         }
@@ -549,9 +479,12 @@ impl WordScan<'_, '_, '_> {
 
 fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     let (input, pool) = (parser.input, &parser.pool);
+    let mut marks = ConditionalMarks::default();
+    marks.changes_read = parser.changed_words.len();
+    marks.has_all_words = parser.macros_open;
     let mut scan = WordScan {
         parser,
-        marks: ConditionalMarks::default(),
+        marks,
         open: 0,
     };
     let mut in_verb_comment = false;
@@ -588,13 +521,12 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
         };
         scan.add(mark, word, newif_before);
     }
-    scan.marks.names_read = parser.flag_names.len();
     scan.marks.finish();
     scan.marks
 }
 
 impl Cold<'_, '_, '_> {
-    pub(super) fn read_flag_names(&mut self) {
+    pub(super) fn read_changed_words(&mut self) {
         let size = self.fi_profile.len();
         if self.may_do_flag_work(size) {
             self.fi_profile.clear();
@@ -602,26 +534,25 @@ impl Cold<'_, '_, '_> {
         let Some(mut marks) = self.conditionals.take() else {
             return;
         };
-        let names = self.flag_names.split_off(marks.names_read);
+        let words = self.changed_words.split_off(marks.changes_read);
         let size = self.tokens.len();
-        if marks.has_verb
-            && names.iter().any(|name| marks.uses_name(name))
-            && self.may_do_flag_work(size)
-        {
-            self.flag_names.extend(names);
+        let is_old = self.macros_open && !marks.has_all_words
+            || marks.has_verb && words.iter().any(|word| marks.uses_word(word));
+        if is_old && self.may_do_flag_work(size) {
+            self.changed_words.extend(words);
             self.forget_evaluated_closes(size);
             return;
         }
         let mut last = None;
-        for name in &names {
-            let is_flag = self.flags.contains_key(name);
-            let changes = marks.count_changes(name, is_flag);
+        for word in &words {
+            let starts = self.starts_conditional(word);
+            let changes = marks.count_changes(word, starts);
             if changes > 0 && self.may_do_flag_work(changes) {
-                last = last.max(marks.set_flag(name, is_flag, self.position));
+                last = last.max(marks.set_word(word, starts, self.position));
             }
         }
-        self.flag_names.extend(names);
-        marks.names_read = self.flag_names.len();
+        self.changed_words.extend(words);
+        marks.changes_read = self.changed_words.len();
         self.conditionals = marks.into();
         if let Some(last) = last {
             self.forget_evaluated_closes(last);
@@ -643,7 +574,12 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
 
     pub(super) fn after_conditional_word(&self, index: usize) -> Option<usize> {
         let marks = self.conditional_marks();
+        // The parser consumed a word before `position` in another way, for
+        // example in the body of a definition.
         let start = marks.start_of(index).unwrap_or(index);
+        if start < self.position {
+            return None;
+        }
         let (else_mark, fi_mark) = marks.branches(start)?;
         if fi_mark.verb_tail.is_some() || else_mark.is_some_and(|mark| mark.verb_tail.is_some()) {
             return None;

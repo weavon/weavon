@@ -165,6 +165,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.input_tokens = self.input_tokens.saturating_add(tokens.len());
         let in_main_preamble = self.in_preamble && self.package_end.is_none();
         let native = self.native_features;
+        let conditional_state = self.conditional_state();
         let before =
             (in_main_preamble || native).then(|| (self.macros.clone(), self.environments.clone()));
         // A package holds code of the LaTeX kernel that the reader does not
@@ -194,6 +195,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         };
         if drops && let Some((macros, environments)) = before {
             (self.macros, self.environments) = (macros, environments);
+            self.revert_conditionals(conditional_state);
             return Ok(());
         }
         let failed = failed?;

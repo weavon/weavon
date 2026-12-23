@@ -176,8 +176,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             let scanned = self.scanned.get();
             let end = option_end(self.chosen(tokens, usize::MAX, conditionals));
-            let rescans = self.rescans.get() + self.scanned.get() - scanned;
-            self.rescans.set(rescans);
+            self.charge_rescan(scanned);
             return end;
         }
         let bracket = self.closes_at(start.bracket?.get() as usize, conditionals);
@@ -204,11 +203,29 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// True for a conditional of TeX or a flag of `\newif`. Each one needs a
-    /// `\fi`. Pandoc reads `\ifthenelse` and `\ifpdf` as other commands.
+    /// The tokens that Pandoc reads from `tokens` on, after those before the
+    /// place `end`. So it knows the branches that hold that place.
+    pub fn chosen_after<'p>(
+        &'p self,
+        tokens: &Ahead<'p, 'a, 'c>,
+        end: usize,
+    ) -> ChosenTokens<'p, 'a, 'c> {
+        let mut chosen = self.chosen(tokens, usize::MAX, Conditionals::Evaluated);
+        while chosen.tokens.place > end && chosen.next().is_some() {}
+        chosen
+    }
+
+    /// True for a conditional of TeX, a flag of `\newif`, and a macro that
+    /// stands for a conditional of TeX. Each one needs a `\fi`. Pandoc reads
+    /// `\ifthenelse` and `\ifpdf` as other commands.
     pub fn starts_conditional(&self, word: &str) -> bool {
         word.strip_prefix("if")
             .is_some_and(|name| is_tex_conditional(name) || self.flags.contains_key(name))
+            || self.macros_open
+                && self
+                    .macros
+                    .get(word)
+                    .is_some_and(|body| body.is_conditional_word(self.input, &self.pool))
     }
 
     /// The name of a word that can start, divide or end a conditional.
@@ -266,6 +283,14 @@ pub(super) fn is_conditional_word(word: &str) -> bool {
     matches!(word, "else" | "fi") || word.starts_with("if")
 }
 
+/// The word `\ifNAME` that starts a conditional of the flag `name`.
+pub fn flag_word(name: &str) -> Text {
+    let mut word = Text::with_capacity(2 + name.len());
+    word.push_str("if");
+    word.push_str(name);
+    word
+}
+
 pub fn is_tex_conditional(name: &str) -> bool {
     matches!(
         name,
@@ -302,6 +327,14 @@ struct OpenOption {
     conditionals: Conditionals,
 }
 
+#[derive(Clone, Copy)]
+struct OpenBranch {
+    /// The index of the input token where the conditional starts.
+    start: usize,
+    /// True after the `\else` of the conditional.
+    divided: bool,
+}
+
 #[derive(Clone)]
 pub struct ChosenTokens<'p, 'a, 'c> {
     parser: &'p Parser<'a, 'c>,
@@ -309,10 +342,9 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     read: usize,
     count: usize,
     conditionals: Conditionals,
-    /// The open conditionals of `pending` and of macros. The value is the index
-    /// of the input token where the conditional starts, or `None` for a
-    /// conditional that Pandoc does not evaluate.
-    open: Vec<Option<usize>>,
+    /// The open conditionals of `pending` and of macros. The value is `None` for
+    /// a conditional that Pandoc does not evaluate.
+    open: Vec<Option<OpenBranch>>,
     /// The number of false conditionals that no `\fi` ends. Pandoc reads them
     /// as other commands.
     without_end: usize,
@@ -320,7 +352,7 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     is_cut: bool,
 }
 
-impl<'p> ChosenTokens<'p, '_, '_> {
+impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
     /// The index of the input token at `place`. The tokens of `pending` come
     /// before the next input token.
     fn index_of(&self, place: usize) -> usize {
@@ -331,12 +363,37 @@ impl<'p> ChosenTokens<'p, '_, '_> {
     /// True when the `\else` or `\fi` at `index` belongs to a conditional of
     /// `pending` or of a macro, and not to one of the input.
     fn ends_open(&self, index: usize) -> bool {
-        let Some(Some(opened)) = self.open.last() else {
+        let Some(Some(branch)) = self.open.last() else {
             return false;
         };
         let marks = self.parser.conditionals.get();
         let start = marks.and_then(|marks| marks.start_of(index));
-        start.is_some_and(|start| start < *opened)
+        start.is_some_and(|start| start < branch.start)
+    }
+
+    fn open_branch(&mut self, place: usize, divided: bool) {
+        let start = self.index_of(place);
+        self.open.push(Some(OpenBranch { start, divided }));
+    }
+
+    /// Moves `tokens` over the `\fi` that ends the innermost open branch, or
+    /// from its `\else` to the token after its `\fi`. Returns false, and moves
+    /// nothing, when another token is next.
+    pub fn pass_branch_end(&mut self, tokens: &mut Ahead<'p, 'a, 'c>) -> bool {
+        let Some(&Some(branch)) = self.open.last() else {
+            return false;
+        };
+        self.tokens = tokens.clone();
+        let passes = match self.read().and_then(|tok| self.parser.tok_word(tok)) {
+            Some("fi") => true,
+            Some("else") => !branch.divided && self.pass_branch(false),
+            _ => false,
+        };
+        if passes {
+            self.open.pop();
+            *tokens = self.tokens.clone();
+        }
+        passes
     }
 
     fn read(&mut self) -> Option<&'p Tok> {
@@ -356,7 +413,11 @@ impl<'p> ChosenTokens<'p, '_, '_> {
                 in_input = true;
                 let from = self.index_of(self.tokens.place);
                 let marks = self.parser.conditionals.get();
-                if marks.is_some_and(|marks| !self.parser.input_ends(marks, from, nesting + 1)) {
+                if marks.is_some_and(|marks| {
+                    self.parser
+                        .branches_after(marks, from, nesting + 1)
+                        .is_none()
+                }) {
                     break;
                 }
             }
@@ -364,12 +425,12 @@ impl<'p> ChosenTokens<'p, '_, '_> {
                 self.is_cut |= self.read == self.count;
                 break;
             };
-            match self.parser.conditional_word(tok) {
+            match self.parser.tok_word(tok) {
                 None => {}
                 Some("fi") if nesting == 0 => return true,
                 Some("fi") => nesting -= 1,
                 Some("else") if nesting == 0 && to_else => {
-                    self.open.push(Some(self.index_of(self.tokens.place)));
+                    self.open_branch(self.tokens.place, true);
                     return true;
                 }
                 Some("else") => {}
@@ -406,32 +467,37 @@ impl<'p> Iterator for ChosenTokens<'p, '_, '_> {
                 while self.tokens.place > next && self.read().is_some() {}
                 continue;
             }
-            let evaluated = match parser.conditional_word(tok) {
-                None => match parser.macro_opens(tok) {
-                    None => return Some((at, tok)),
-                    Some(true) => {
-                        self.open.push(Some(self.index_of(place)));
-                        true
-                    }
-                    Some(false) => self.pass_branch(true),
-                },
-                Some("fi") => self.open.pop().flatten().is_some(),
-                Some("else") => {
-                    let evaluated = matches!(self.open.last(), Some(Some(_)));
-                    evaluated && self.open.pop().is_some() && self.pass_branch(false)
+            let evaluated = if let Some(value) = parser.macro_opens(tok) {
+                if value {
+                    self.open_branch(place, false);
                 }
-                Some(word) if !parser.starts_conditional(word) => false,
-                Some(word) => {
-                    let value = match in_input {
-                        Some(_) => None,
-                        None => (parser.cold.evaluated_condition)(parser, word),
-                    };
-                    if value == Some(false) {
-                        self.pass_branch(true)
-                    } else {
-                        self.open.push(value.map(|_| self.index_of(place)));
-                        value.is_some()
+                value || self.pass_branch(true)
+            } else {
+                match parser.conditional_word(tok) {
+                    Some("fi") => self.open.pop().flatten().is_some(),
+                    Some("else") => {
+                        let branch = self.open.last().copied().flatten();
+                        branch.is_some_and(|branch| !branch.divided)
+                            && self.open.pop().is_some()
+                            && self.pass_branch(false)
                     }
+                    Some(word) if parser.starts_conditional(word) => {
+                        let value = match in_input {
+                            Some(_) => None,
+                            None => (parser.cold.evaluated_condition)(parser, word),
+                        };
+                        if value == Some(false) {
+                            self.pass_branch(true)
+                        } else {
+                            let start = self.index_of(place);
+                            self.open.push(value.map(|_| OpenBranch {
+                                start,
+                                divided: false,
+                            }));
+                            value.is_some()
+                        }
+                    }
+                    _ => false,
                 }
             };
             if !evaluated {

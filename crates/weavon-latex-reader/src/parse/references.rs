@@ -230,23 +230,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.recorders = recorders;
         }
         let first = self.option_inlines();
+        let mut ends_a_branch = self.branch_ends_ahead();
         let second = match first {
             Ok(Some(_)) => self.option_inlines(),
             _ => Ok(None),
         };
+        ends_a_branch |= self.branch_ends_ahead();
         if self.option_is_closed() == Some(false) && !self.native_features {
             // Pandoc drops the rest of an option or argument here.
             self.recorders.discard();
             while self.bump().is_some() {}
             return Ok(());
         }
-        // TeX reads the `\fi` after an option as the argument of the command, so a
-        // character after the `\fi` is no key.
-        let ends_a_branch = self.pending.is_empty() && self.raw_position() != self.position;
         self.skip_spaces();
         let has_keys_group = self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Open);
+        // TeX reads the `\fi` after an option as the argument of the command, so a
+        // character after the `\fi` is no key.
         if !has_keys_group && ends_a_branch {
             self.recorders.discard();
             return Ok(());
@@ -498,9 +499,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(Some(self.finish_inlines(inlines)))
     }
 
+    /// True when a conditional ends before the next token that is not blank.
+    fn branch_ends_ahead(&self) -> bool {
+        let blank = [KindTag::Space, KindTag::Newline, KindTag::Comment];
+        self.ahead()
+            .find(|tok| tok.follows_branch || !blank.contains(&tok.tag()))
+            .is_some_and(|tok| tok.follows_branch)
+    }
+
     fn key_group_ahead(&self) -> bool {
         let mut tokens = self.ahead();
         skip_option_gap(&mut tokens, usize::MAX);
+        let options = tokens.clone();
         for _ in 0..3 {
             match tokens.next().map(|tok| tok.kind()) {
                 Some(Kind::Open) => return true,
@@ -509,10 +519,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         return false;
                     };
                     tokens.nth(end);
-                    while tokens
-                        .next_if(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline))
-                        .is_some()
-                    {}
+                    self.as_ref()
+                        .skip_gap_after_option(&mut tokens, &options, true);
                 }
                 _ => return false,
             }

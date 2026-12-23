@@ -81,6 +81,7 @@ mod tests {
             "\\def\\m{\\iftrue x\\fi \\cite[a]b}\\m",
             "\\cite[\\iftrue a ]\\fi {b}",
             "\\def\\m{\\cite[\\iftrue a ] \\fi {b}}\\m",
+            "\\cites[\\iftrue a ] \\else x\\fi {b}[\\iftrue a ] \\fi {c}",
         ] {
             assert!(cites(text), "{text}");
         }

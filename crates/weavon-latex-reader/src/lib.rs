@@ -1235,6 +1235,7 @@ mod tests {
         "CONDITIONALS OF TWO MACROS BEFORE ONE FI",
         "CONDITIONALS OF A MACRO WITHOUT FI",
         "CHANGES OF A CONDITIONAL MACRO",
+        "NESTED CONDITIONALS IN AN OPTION",
     ];
 
     fn new_flags(n: usize) -> String {
@@ -1316,6 +1317,10 @@ mod tests {
             "CHANGES OF A CONDITIONAL MACRO" => {
                 let changes = "{\\let\\t\\iffalse \\iffalse \\t a\\fi}\\t ".repeat(n);
                 format!("\\def\\t{{x}}{changes}")
+            }
+            "NESTED CONDITIONALS IN AN OPTION" => {
+                let (words, ends) = ("\\iftrue ".repeat(n), "\\fi ".repeat(n));
+                format!("\\def\\m{{\\cite[{words}a{ends}]{{k}}}}\\m")
             }
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
