@@ -347,12 +347,8 @@ impl<'a> Parser<'a> {
             Token::ArrayOpen => {
                 self.check_depth(depth)?;
                 let mut items = Vec::new();
-                loop {
-                    match self.lexer.next()? {
-                        None => return Err(parse_error("unterminated array")),
-                        Some(Token::ArrayClose) => break,
-                        Some(token) => items.push(self.object_from(token, depth + 1)?),
-                    }
+                while let Some(token) = self.item()? {
+                    items.push(self.object_from(token, depth + 1)?);
                 }
                 Object::Array(items.into())
             }
@@ -376,7 +372,31 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn check_depth(&self, depth: usize) -> Result<()> {
+    pub(super) fn item(&mut self) -> Result<Option<Token<'a>>> {
+        match self.lexer.next()? {
+            None => Err(parse_error("unterminated array")),
+            Some(Token::ArrayClose) => Ok(None),
+            token => Ok(token),
+        }
+    }
+
+    pub(super) fn entry(&mut self) -> Result<Option<(String, Token<'a>)>> {
+        loop {
+            let key = match self.lexer.next()? {
+                None => return Err(parse_error("unterminated dictionary")),
+                Some(Token::DictClose) => return Ok(None),
+                Some(Token::Name(key)) => key,
+                Some(_) => continue,
+            };
+            return match self.lexer.next()? {
+                None => Err(parse_error("unterminated dictionary")),
+                Some(Token::DictClose) => Ok(None),
+                Some(token) => Ok(Some((key, token))),
+            };
+        }
+    }
+
+    pub(super) fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.max_depth {
             return Err(parse_error(weavon_ast::join_text!(
                 "objects nest deeper than ",
@@ -389,22 +409,8 @@ impl<'a> Parser<'a> {
 
     fn dict_body(&mut self, depth: usize) -> Result<Dict> {
         let mut entries = Vec::new();
-        loop {
-            let key = match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(Token::Name(key)) => key,
-                // A key that is not a name: skip it.
-                Some(_) => continue,
-            };
-            match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(token) => {
-                    let value = self.object_from(token, depth + 1)?;
-                    entries.push((key, value));
-                }
-            }
+        while let Some((key, token)) = self.entry()? {
+            entries.push((key, self.object_from(token, depth + 1)?));
         }
         entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
         // The last value of a key applies.

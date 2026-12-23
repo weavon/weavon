@@ -260,7 +260,7 @@ impl<'a> Document<'a> {
             self.charge_lexed(start + 4, end).ok()?;
             return section;
         }
-        let Object::Stream(stream) = self.parse_indirect_at(offset, None).ok()? else {
+        let Object::Stream(stream) = self.parse_indirect_at(offset, None, None).ok()? else {
             return None;
         };
         if stream.dict.get("Type").and_then(Object::as_name) != Some("XRef") {

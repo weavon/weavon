@@ -26,11 +26,13 @@ use super::parser::{Dict, Lexer, Object, Parser, Stream, Token, find, parse_erro
 
 mod input;
 mod limits;
+mod object_parts;
 #[cfg(test)]
 mod tests;
 mod xref;
 
 use input::{FIRST_WINDOW, Input};
+use object_parts::ObjectParts;
 
 /// The largest input that the reader accepts, also when the context limit
 /// is higher.
@@ -340,6 +342,10 @@ impl<'a> Document<'a> {
         if let Some(cached) = self.cache.get(&id) {
             return cached.clone();
         }
+        self.load(id, None)
+    }
+
+    fn load(&mut self, id: u32, mut parts: Option<&mut ObjectParts>) -> Result<Object> {
         if self.resolving.contains(&id) {
             return Err(parse_error(weavon_ast::join_text!(
                 "object ",
@@ -359,22 +365,24 @@ impl<'a> Document<'a> {
         }
         self.resolving.push(id);
         let result = match entry {
-            Entry::Offset(offset) => self.parse_indirect_at(offset, Some(id)).or_else(|error| {
-                match offset.checked_add(self.header_offset) {
+            Entry::Offset(offset) => self
+                .parse_indirect_at(offset, Some(id), parts.as_deref_mut())
+                .or_else(|error| match offset.checked_add(self.header_offset) {
                     Some(moved) if self.header_offset > 0 => {
-                        self.parse_indirect_at(moved, Some(id))
+                        self.parse_indirect_at(moved, Some(id), parts.as_deref_mut())
                     }
                     _ => Err(error),
-                }
-            }),
-            Entry::Packed { stream, index } => self.packed(stream, index, id),
+                }),
+            Entry::Packed { stream, index } => self.packed(stream, index, id, parts.as_deref_mut()),
         };
         self.resolving.pop();
         if self.cached_tokens > MAX_CACHED_TOKENS {
             self.cache.clear();
             self.cached_tokens = 0;
         }
-        self.cache.insert(id, result.clone());
+        if !parts.is_some_and(|parts| parts.is_large) {
+            self.cache.insert(id, result.clone());
+        }
         result
     }
 
@@ -408,7 +416,12 @@ impl<'a> Document<'a> {
             .unwrap_or_else(empty_dict))
     }
 
-    fn parse_indirect_at(&mut self, offset: usize, expect: Option<u32>) -> Result<Object> {
+    fn parse_indirect_at(
+        &mut self,
+        offset: usize,
+        expect: Option<u32>,
+        mut parts: Option<&mut ObjectParts>,
+    ) -> Result<Object> {
         if offset >= self.input.len() {
             return Err(parse_error("an object offset is outside the file"));
         }
@@ -435,7 +448,8 @@ impl<'a> Document<'a> {
                             generation,
                         )
                     } else {
-                        (parser.object(), generation)
+                        let object = self.read_object(&mut parser, parts.as_deref_mut());
+                        (object, generation)
                     }
                 }
                 _ => (Err(parse_error("an object header is not valid")), 0),
@@ -469,8 +483,7 @@ impl<'a> Document<'a> {
             }
             size = size.saturating_mul(4);
         };
-        self.charge_lexed(offset, end)?;
-        self.charge_tokens(tokens, end - offset, full)?;
+        self.charge_read(offset..end, tokens, full, parts.as_deref())?;
         let mut object = object?;
         let crypt = match (&self.crypt, expect) {
             (Some(crypt), Some(id)) => {
@@ -597,7 +610,13 @@ impl<'a> Document<'a> {
         Ok(stream)
     }
 
-    fn packed(&mut self, stream: u32, index: u32, id: u32) -> Result<Object> {
+    fn packed(
+        &mut self,
+        stream: u32,
+        index: u32,
+        id: u32,
+        mut parts: Option<&mut ObjectParts>,
+    ) -> Result<Object> {
         let stream = self.object_stream(stream)?;
         let offset = match stream.objects.get(index as usize) {
             Some(&(packed, offset)) if packed == id => offset,
@@ -615,10 +634,10 @@ impl<'a> Document<'a> {
         }
         self.check_lexed()?;
         let mut parser = self.object_parser(&stream.data, start);
-        let object = parser.object();
+        let object = self.read_object(&mut parser, parts.as_deref_mut());
+        let full = parser.lexer.at_token_limit();
         let Lexer { pos, tokens, .. } = parser.lexer;
-        self.charge_lexed(start, pos)?;
-        self.charge_tokens(tokens, pos - start, parser.lexer.at_token_limit())?;
+        self.charge_read(start..pos, tokens, full, parts.as_deref())?;
         object
     }
 

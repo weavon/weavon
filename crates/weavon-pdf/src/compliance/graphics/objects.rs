@@ -5,9 +5,6 @@ const STREAM_FILTERS: &str = "ASCIIHexDecode ASCII85Decode FlateDecode RunLength
     CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode";
 const MAX_OBJECTS: u32 = 1 << 20;
 const MAX_FILTERS_IN_FILE: usize = 1 << 22;
-/// macOS keeps the freed memory of a larger object in the process.
-const LARGE_OBJECT_TOKENS: usize = 1 << 17;
-const MAX_TOKENS_IN_LARGE_OBJECTS: usize = 1 << 21;
 
 impl Walk<'_, '_> {
     pub(super) fn catalog(&mut self) {
@@ -45,7 +42,6 @@ impl Walk<'_, '_> {
         let mut beyond_size = HashSet::new();
         let mut values = vec![Object::Dict(Rc::new(trailer))];
         let mut current = 0;
-        let mut tokens_in_large_objects = 0;
         while !self.doc.limited {
             while let Some(value) = values.pop() {
                 let dict = match &value {
@@ -82,16 +78,10 @@ impl Walk<'_, '_> {
             };
             current = next;
             self.doc.start_part();
-            let object = self.doc.check_deadline();
-            let tokens_left = self.doc.tokens_left;
-            match object.and_then(|()| self.doc.get(current)) {
-                Ok(object) => values.push(object),
+            let is_in_time = self.doc.check_deadline();
+            match is_in_time.and_then(|()| self.doc.object_parts(current, size)) {
+                Ok(parts) => values.extend(parts),
                 Err(_) => self.refuse_object(current, "cannot be read"),
-            }
-            let tokens = tokens_left - self.doc.tokens_left;
-            if tokens > LARGE_OBJECT_TOKENS {
-                tokens_in_large_objects += tokens;
-                self.doc.limited |= tokens_in_large_objects > MAX_TOKENS_IN_LARGE_OBJECTS;
             }
         }
     }
