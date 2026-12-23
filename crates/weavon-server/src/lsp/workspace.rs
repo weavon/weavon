@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -17,6 +18,7 @@ use weavon::{CancelToken, Context, FormatId, PinnedRoot, formats};
 use weavon_core::OpenFolder;
 
 use super::document::{Doc, key_char, line_start, path_uri};
+use super::folder::{Entry, Listed, Stamp, entries, open_child, regular_file};
 use super::references::bib_entries;
 use super::requests::include;
 use super::scan::{Kind, Mark, with_id};
@@ -31,6 +33,7 @@ const MAX_ENTRIES: usize = 200_000;
 const MAX_SYMBOLS: usize = 500;
 /// The LSP range of the start of a file.
 const TOP: &str = r#"{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}"#;
+const MOVED: &str = "a folder of the workspace was moved or replaced";
 /// The LSP error code for a request with valid parameters that failed.
 const REQUEST_FAILED: i64 = -32803;
 
@@ -51,6 +54,17 @@ impl Root {
     pub(super) fn open_parent<'p>(&self, path: &'p Path) -> Option<(OpenFolder, &'p OsStr)> {
         let folder = self.pinned.open_folder(path.parent()?).ok()?;
         Some((folder, path.file_name()?))
+    }
+
+    fn open_to_list(&self, path: &Path, parent: &mut Option<OpenFolder>) -> io::Result<Listed> {
+        let below = path.parent().zip(path.file_name());
+        let below = below.filter(|_| path != self.pinned.path());
+        let (folder, name) = below.unwrap_or((path, OsStr::new(".")));
+        let open = match parent.take() {
+            Some(open) if open.path() == folder => open,
+            _ => self.pinned.open_folder(folder)?,
+        };
+        open_child(&self.pinned, parent.insert(open), name)
     }
 
     fn is_in_place(&self) -> bool {
@@ -86,18 +100,17 @@ struct Target<'d> {
 
 type Place<'d> = (&'d Doc, &'d Mark);
 
-/// A file for the index that the server did not read yet.
-struct Found {
-    root: Rc<Root>,
-    path: PathBuf,
-    stamp: Option<(SystemTime, u64)>,
+pub(super) struct Found {
+    pub(super) root: Rc<Root>,
+    pub(super) path: PathBuf,
+    stamp: Stamp,
 }
 
 impl Found {
-    fn new(root: Rc<Root>, path: PathBuf) -> Self {
-        let meta = std::fs::symlink_metadata(&path).ok();
-        let stamp = meta.and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-        Found { root, path, stamp }
+    pub(super) fn new(root: Rc<Root>, path: PathBuf) -> Option<Self> {
+        let (folder, name) = root.open_parent(&path)?;
+        let stamp = regular_file(&folder, name)?;
+        Some(Found { root, path, stamp })
     }
 }
 
@@ -122,11 +135,26 @@ fn indexed(name: &str) -> Option<&'static str> {
     .then_some(format)
 }
 
+/// Returns why the index has no file of a folder that gave an error. A folder
+/// that the user cannot read gives no reason.
+fn left_out(error: &io::Error) -> Option<&'static str> {
+    // The system refuses a folder of a different user with an error code.
+    let is_unreadable =
+        error.kind() == io::ErrorKind::PermissionDenied && error.raw_os_error().is_some();
+    (!is_unreadable).then_some(MOVED)
+}
+
 /// Finds the files of the index in some folders, with no symbolic link. It
 /// reads a folder once, also when a root is equal to or in a different root.
-/// Returns `false` when it stops early.
-fn walk(roots: Vec<Rc<Root>>, deep: bool, cancel: &CancelToken, out: &mut Vec<Found>) -> bool {
-    let mut entries = 0;
+fn walk(
+    roots: Vec<Rc<Root>>,
+    deep: bool,
+    cancel: &CancelToken,
+    out: &mut Vec<Found>,
+) -> Option<&'static str> {
+    let mut partial = None;
+    let mut parent = None;
+    let mut count = 0;
     let mut seen = BTreeSet::new();
     let start = |root: Rc<Root>| (root.pinned.path().to_path_buf(), root);
     let mut folders: VecDeque<_> = roots.into_iter().map(start).collect();
@@ -135,29 +163,45 @@ fn walk(roots: Vec<Rc<Root>>, deep: bool, cancel: &CancelToken, out: &mut Vec<Fo
         if !seen.insert(folder.clone()) {
             continue;
         }
-        let Ok(list) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in list.flatten() {
-            entries += 1;
-            if entries > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
-                return false;
+        let open = match root.open_to_list(&folder, &mut parent) {
+            Ok(open) => open,
+            Err(error) => {
+                partial = partial.or(left_out(&error));
+                continue;
             }
-            let name = entry.file_name();
-            let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else {
+        };
+        let list = match entries(&open) {
+            Ok(list) => list,
+            Err(error) => {
+                partial = partial.or(left_out(&error));
+                continue;
+            }
+        };
+        for Entry { name, is_folder } in list {
+            count += 1;
+            if count > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
+                return Some("the workspace has too many files");
+            }
+            let Some(name) = name.to_str() else {
                 continue;
             };
             if name.starts_with('.') || name == "node_modules" {
                 continue;
             }
-            if kind.is_dir() && deep {
-                folders.push_back((entry.path(), Rc::clone(&root)));
-            } else if kind.is_file() && indexed(name).is_some() {
-                out.push(Found::new(Rc::clone(&root), entry.path()));
+            let path = folder.join(name);
+            if is_folder {
+                if deep {
+                    folders.push_back((path, Rc::clone(&root)));
+                }
+            } else if indexed(name).is_some()
+                && let Some(stamp) = regular_file(&open, OsStr::new(name))
+            {
+                let root = Rc::clone(&root);
+                out.push(Found { root, path, stamp });
             }
         }
     }
-    true
+    partial
 }
 
 /// Returns the path that a link target `file` of a document names. It does
@@ -239,26 +283,19 @@ impl Lsp<'_> {
     /// `uri`, and no folder below it.
     pub(super) fn refresh(&mut self, uri: &str, cancel: &CancelToken) {
         let mut found = Vec::new();
-        let mut roots = self.roots(uri);
-        let count = roots.len();
-        roots.retain(|root| root.is_in_place());
-        let moved = roots.len() < count;
-        let complete = walk(roots, !self.roots.is_empty(), cancel, &mut found);
+        let roots = self.roots(uri);
+        let mut partial = walk(roots.clone(), !self.roots.is_empty(), cancel, &mut found);
         if cancel.is_cancelled() {
             return;
         }
-        self.partial = if moved {
-            Some("a folder of the workspace was moved or replaced".to_owned())
-        } else {
-            (!complete).then(|| "the workspace has too many files".to_owned())
-        };
         for doc in &self.docs {
-            for name in &doc.parsed.bibliography {
-                if let Some((root, path)) = self.jail(&doc.uri, name) {
-                    found.push(Found::new(root, path));
-                }
-            }
+            let names = doc.parsed.bibliography.iter();
+            found.extend(names.filter_map(|name| self.jail(&doc.uri, name)));
         }
+        if !roots.iter().all(|root| root.is_in_place()) {
+            partial = Some(MOVED);
+        }
+        self.partial = partial.map(str::to_owned);
         found.sort_cold_by(|a, b| b.path.as_os_str().cmp(a.path.as_os_str()));
         let mut cx = self.context(Some(cancel), uri);
         cx.set_show_messages(false);
@@ -275,9 +312,8 @@ impl Lsp<'_> {
             while old.last().is_some_and(|doc| doc.path() > path) {
                 old.pop();
             }
-            let same =
-                |doc: &Doc| doc.path() == path && doc.stamp.is_some() && doc.stamp == file.stamp;
-            bytes += file.stamp.map_or(0, |(_, len)| len);
+            let same = |doc: &Doc| doc.path() == path && doc.stamp == Some(file.stamp);
+            bytes += file.stamp.len;
             let doc = if old.last().is_some_and(same) {
                 old.pop()
             } else if bytes > MAX_BYTES || cx.check_deadline().is_err() {
@@ -392,7 +428,7 @@ impl Lsp<'_> {
                 .doc(uri)
                 .map_or(&[][..], |doc| &doc.parsed.bibliography)
             {
-                let path = self.jail(uri, name).map(|(_, path)| path);
+                let path = self.jail(uri, name).map(|file| file.path);
                 let own = |place: &Place<'_>| {
                     path.is_some() && place.0.path() == path.as_deref().map(Path::as_os_str)
                 };
@@ -414,10 +450,10 @@ impl Lsp<'_> {
         let link = mark_at(doc, at).filter(|mark| mark.name.is_empty());
         let file = include(&doc.text, at).or(link.map(|mark| mark.file.as_str()));
         if let Some(file) = file {
-            let path = self.jail(uri, file);
-            return path
+            let file = self.jail(uri, file);
+            return file
                 .iter()
-                .map(|(root, path)| location(&root.uri(path), TOP))
+                .map(|file| location(&file.root.uri(&file.path), TOP))
                 .collect();
         }
         let mut out = Vec::new();
@@ -649,7 +685,7 @@ fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
     // A change can keep the length and the change time when the clock of the
     // file system is coarse. So a file that changed just now gets no stamp.
     let settled = SystemTime::now().checked_sub(Duration::from_secs(2));
-    doc.stamp = file.stamp.filter(|(time, _)| Some(*time) < settled);
+    doc.stamp = Some(file.stamp).filter(|stamp| Some(stamp.modified) < settled);
     Some(doc)
 }
 

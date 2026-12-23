@@ -6,7 +6,6 @@ use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::MetaValue;
@@ -16,6 +15,7 @@ use weavon::pipeline::{ReadDocument, read_bytes};
 use weavon::{Context, Diagnostic, FormatId, Result};
 use weavon_core::shared::{stringify, stringify_meta};
 
+use super::folder::Stamp;
 use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
 use super::workspace::Root;
@@ -194,7 +194,7 @@ pub(super) struct Doc {
     pub(super) marks: Vec<Mark>,
     /// The change time and the length of a file of the workspace, when they
     /// are sufficient to find the next change.
-    pub(super) stamp: Option<(SystemTime, u64)>,
+    pub(super) stamp: Option<Stamp>,
     folder: OnceCell<Rc<Root>>,
 }
 

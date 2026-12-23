@@ -14,7 +14,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ use weavon::ast::json::JsonValue;
 use weavon::lint::{LintOptions, lint_document};
 use weavon::{
     CancelToken, CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Diagnostic,
-    NetworkPolicy, PathKind, PolicyHost, Severity, formats,
+    NetworkPolicy, PolicyHost, Severity, formats,
 };
 
 use crate::preview::PreviewHandle;
@@ -35,6 +35,7 @@ use crate::rpc::{
 mod attributes;
 mod document;
 mod features;
+mod folder;
 mod format;
 pub(crate) mod references;
 mod requests;
@@ -47,7 +48,7 @@ use document::{path_uri, token};
 use references::{BibEntry, BibReader};
 #[cfg(test)]
 use references::{bib_entries, headings};
-use workspace::Root;
+use workspace::{Found, Root};
 
 /// The largest number of bytes of all bibliography files of a document, and of
 /// one file of the index.
@@ -293,19 +294,16 @@ impl Lsp<'_> {
         self.roots.clone()
     }
 
-    /// Returns the canonical path of the regular file `name`, relative to
-    /// the folder of the document `uri`, and the root of [`Lsp::roots`] that
-    /// has the file. A symbolic link that points out of the roots, `..` and an
-    /// absolute path out of the roots give `None`.
-    fn jail(&self, uri: &str, name: &str) -> Option<(Rc<Root>, PathBuf)> {
+    /// Finds the regular file `name`, relative to the folder of the document
+    /// `uri`, in one of the [`Lsp::roots`]. A symbolic link that points out of
+    /// the roots, `..` and an absolute path out of the roots give `None`. A
+    /// folder, a FIFO, a socket and a device also give `None`.
+    fn jail(&self, uri: &str, name: &str) -> Option<Found> {
         let dir = uri_path(uri)?.parent()?.to_path_buf();
         let path = std::fs::canonicalize(dir.join(name)).ok()?;
-        let root = self.roots(uri).into_iter().find(|root| {
-            root.open_parent(&path)
-                .and_then(|(folder, name)| folder.kind(name).ok())
-                .is_some_and(|kind| kind == PathKind::File)
-        })?;
-        Some((root, path))
+        self.roots(uri)
+            .into_iter()
+            .find_map(|root| Found::new(root, path.clone()))
     }
 
     /// Returns a context whose host reads files only in [`Lsp::roots`].
@@ -396,10 +394,10 @@ impl Lsp<'_> {
             if budget == 0 || cancel.is_some_and(CancelToken::is_cancelled) {
                 break;
             }
-            let Some((root, path)) = self.jail(uri, name) else {
+            let Some(file) = self.jail(uri, name) else {
                 continue;
             };
-            let Some((folder, name)) = root.open_parent(&path) else {
+            let Some((folder, name)) = file.root.open_parent(&file.path) else {
                 continue;
             };
             let mut bytes = Vec::new();
@@ -520,6 +518,7 @@ fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
 
     use super::*;
 
