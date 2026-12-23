@@ -474,9 +474,14 @@ impl WordScan<'_, '_, '_> {
 
 fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     let (input, pool) = (parser.input, &parser.pool);
-    let mut marks = ConditionalMarks::default();
+    let has_all_words = parser.macros_open;
+    let counts = |tok: &&Tok| {
+        has_all_words && tok.tag() == KindTag::Word || parser.conditional_word(tok).is_some()
+    };
+    let words = parser.tokens.iter().filter(counts).count();
+    let mut marks = ConditionalMarks::with_capacity(words);
     marks.changes_read = parser.changed_words.len();
-    marks.has_all_words = parser.macros_open;
+    marks.has_all_words = has_all_words;
     let mut scan = WordScan {
         parser,
         marks,

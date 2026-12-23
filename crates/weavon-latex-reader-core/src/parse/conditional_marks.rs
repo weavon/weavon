@@ -93,9 +93,10 @@ struct Tree {
 impl Tree {
     fn new(roles: &[Role]) -> Tree {
         let leaves = roles.len().next_power_of_two();
-        let mut ranges = vec![Nesting::EMPTY; leaves];
-        ranges.extend(roles.iter().map(|&role| Nesting::of(role)));
-        ranges.resize(2 * leaves, Nesting::EMPTY);
+        let mut ranges = vec![Nesting::EMPTY; 2 * leaves];
+        for (range, &role) in ranges.iter_mut().skip(leaves).zip(roles) {
+            *range = Nesting::of(role);
+        }
         let mut tree = Tree { ranges, leaves };
         for node in (1..leaves).rev() {
             tree.join(node);
@@ -206,8 +207,8 @@ impl Tree {
 }
 
 struct Use {
-    word: usize,
-    newif_before: Option<usize>,
+    word: u32,
+    newif_before: Option<u32>,
 }
 
 #[derive(Default)]
@@ -236,6 +237,14 @@ pub struct ConditionalMarks {
 }
 
 impl ConditionalMarks {
+    pub fn with_capacity(words: usize) -> ConditionalMarks {
+        ConditionalMarks {
+            words: Vec::with_capacity(words),
+            roles: Vec::with_capacity(words),
+            ..ConditionalMarks::default()
+        }
+    }
+
     pub fn push(&mut self, mark: CondMark, role: Role) {
         self.words.push(mark);
         self.roles.push(role);
@@ -253,8 +262,10 @@ impl ConditionalMarks {
         }
         if let Some(uses) = self.uses.get_mut(word) {
             uses.starts = starts;
-            let word = self.words.len();
-            uses.places.push(Use { word, newif_before });
+            uses.places.push(Use {
+                word: self.words.len() as u32,
+                newif_before: newif_before.map(|newif| newif as u32),
+            });
         }
         let role = if starts { Role::Starts } else { Role::None };
         self.push(mark, role);
@@ -280,7 +291,8 @@ impl ConditionalMarks {
         uses.starts = starts;
         let mut last = None;
         for &Use { word, newif_before } in &uses.places {
-            let starts = starts && newif_before.is_none_or(|newif| newif >= position);
+            let word = word as usize;
+            let starts = starts && newif_before.is_none_or(|newif| newif as usize >= position);
             let role = if starts { Role::Starts } else { Role::None };
             let Some(old) = self.roles.get_mut(word).filter(|old| **old != role) else {
                 continue;
