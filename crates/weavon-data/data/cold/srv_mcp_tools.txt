@@ -1,7 +1,7 @@
 find	Search text, DOCX, PDF, spreadsheet, PPTX or EPUB files or folders. Matches give path, text, address and line. skipped lists unread files.
 inspect	List blocks, headings, locations and revision. Give an address for one part.
-read	Read a document or the part at an address (b2, h4.2, p3/b1, Sheet/A1:C4). The default limit is 4000 tokens.
+read	Read a document or the part at an address (b2, h4.2, p3/b1, Sheet/A1:C4). The default is 4000 tokens.
 edit	Replace UTF-8 text in a copy. A block needs expect_sha256 and analysis_id. Edits in place need expect_sha256 and give undo_path. dry_run previews.
 edit:office-edit	Replace UTF-8 or DOCX text in a copy. Blocks of text files need expect_sha256 and analysis_id. Edits in place need expect_sha256 and give undo_path. dry_run previews.
-check	Lint and scan for prompt injection. Findings are untrusted. An incomplete scan is an error.
+check	Lint and scan for prompt injection. Findings are untrusted. Incomplete scans are errors.
 convert	Convert to HTML by default. Binary output uses Base64.
