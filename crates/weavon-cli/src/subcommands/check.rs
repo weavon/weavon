@@ -35,7 +35,9 @@ use weavon::{
 };
 
 use super::args::{Arg, Args};
-use super::document::{is_stdin, native_context, read_bytes, refuse_output_over_input};
+use super::document::{
+    is_stdin, native_context, read_bytes, read_in_folder, read_input, refuse_output_over_input,
+};
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
@@ -468,9 +470,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     {
         return Err(crate::opt_err("The signing key cannot be the input file."));
     }
-    let snapshot = (bundle.is_some() || shared_stdin)
-        .then(|| evidence::snapshot(&input))
-        .transpose()?;
+    let sandbox = settings.sandbox;
+    let snapshot = match bundle.is_some() || shared_stdin {
+        true => Some(evidence::snapshot(&input, sandbox)?),
+        false if sandbox && !stdin => Some(read_input(&input, sandbox)?),
+        false => None,
+    };
     let read = || -> Result<Cow<'_, [u8]>> {
         match &snapshot {
             Some(bytes) => Ok(Cow::Borrowed(bytes)),
@@ -478,8 +483,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     };
     let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
-        let (from, sandbox) = (settings.from.clone(), settings.sandbox);
-        let lint = Lint::of_check(from, input.clone(), sandbox, citations.wanted);
+        let lint = Lint::of_check(
+            settings.from.clone(),
+            input.clone(),
+            sandbox,
+            citations.wanted,
+        );
         lint::findings(lint, Some(&read()?))?
     } else {
         (Vec::new(), SourceMap::new())
@@ -488,7 +497,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         settings.native.loss_report = Some(format);
     }
     let from_format = settings.from.clone();
-    let sandbox = settings.sandbox;
     if citations.wanted {
         citations.keep_findings(checks & LINT != 0, &mut diagnostics);
     }
@@ -522,7 +530,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut details = Vec::new();
     if !own_checks.is_empty() {
         let bytes = read()?;
-        pdf_checks.run(&bytes, &mut details, &mut diagnostics)?;
+        pdf_checks.run(&bytes, sandbox, &mut details, &mut diagnostics)?;
         let from = from_format.as_deref();
         details.extend(citations.run(&bytes, &input, from, sandbox, &mut diagnostics)?);
     }

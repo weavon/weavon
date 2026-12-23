@@ -7,6 +7,8 @@ use weavon::Result;
 use weavon_archive::media::base64_decode;
 use weavon_trust::Certificate;
 
+use crate::subcommands::document::read_in_folder;
+
 pub(in crate::subcommands) const MAX_FILE: usize = 1 << 20;
 
 pub(in crate::subcommands) const INTEGER: u8 = 0x02;
@@ -150,9 +152,12 @@ pub(in crate::subcommands) fn certificates(
 /// Reads the certificates of a PEM or a DER file.
 #[cold]
 #[inline(never)]
-pub(super) fn read_certificates(path: &str) -> Result<Vec<Certificate>> {
-    let file = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_FILE))
-        .map_err(|error| crate::native::hints::native_io_error(path, &error))?;
+pub(super) fn read_certificates(path: &str, sandbox: bool) -> Result<Vec<Certificate>> {
+    let file = match sandbox {
+        true => read_in_folder(path, MAX_FILE as u64)?,
+        false => weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_FILE))
+            .map_err(|error| crate::native::hints::native_io_error(path, &error))?,
+    };
     certificates(blocks(&file)).map_err(|problem| {
         crate::opt_err_fmt(format_args!(
             "weavon check: {path} {problem}. Give a PEM or DER file with certificates."

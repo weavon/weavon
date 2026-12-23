@@ -24,7 +24,13 @@ impl PdfChecks<'_> {
         Ok(Vec::new())
     }
 
-    pub(super) fn run(&self, _: &[u8], _: &mut Vec<Detail>, _: &mut Vec<Diagnostic>) -> Result<()> {
+    pub(super) fn run(
+        &self,
+        _: &[u8],
+        _: bool,
+        _: &mut Vec<Detail>,
+        _: &mut Vec<Diagnostic>,
+    ) -> Result<()> {
         Ok(())
     }
 }

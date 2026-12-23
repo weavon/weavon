@@ -100,7 +100,10 @@ pub(in crate::subcommands) fn current_time() -> Result<i64> {
 }
 
 /// Reads the input of a bundle, up to the size that a bundle can hold.
-pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
+pub(super) fn snapshot(input: &str, sandbox: bool) -> Result<Vec<u8>> {
+    if sandbox && !super::is_stdin(Some(input)) {
+        return super::read_in_folder(input, MAX_SOURCE as u64);
+    }
     let mut context = super::native_context();
     context.limits.max_input_size = MAX_SOURCE as u64;
     super::read_bytes(Some(input), &mut context)

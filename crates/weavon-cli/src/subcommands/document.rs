@@ -101,9 +101,15 @@ pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Ve
 #[inline(never)]
 pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
     let mut context = native_context();
-    if !sandbox || is_stdin(Some(path)) {
-        return read_bytes(Some(path), &mut context);
+    match sandbox && !is_stdin(Some(path)) {
+        true => read_in_folder(path, context.limits.max_input_size),
+        false => read_bytes(Some(path), &mut context),
     }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
     let failed = |error: std::io::Error| crate::native::hints::native_io_error(path, &error);
     let folder = std::env::current_dir().and_then(std::fs::canonicalize);
     let folder = folder.map_err(failed)?;
@@ -125,7 +131,6 @@ pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
     let opened = open_beneath(nix::fcntl::AT_FDCWD, below).map_err(std::io::Error::from);
     #[cfg(not(unix))]
     let opened = weavon::open_regular_nofollow(&folder.join(below));
-    let limit = context.limits.max_input_size;
     opened
         .and_then(|file| read_regular(file, limit))
         .map_err(failed)

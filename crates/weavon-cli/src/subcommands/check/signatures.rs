@@ -23,11 +23,12 @@ use crate::terminal::line_text;
 pub(super) fn check(
     file: &[u8],
     trusted: Option<&str>,
+    sandbox: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Detail> {
     let time = super::current_time()?;
     let anchors = trusted
-        .map(super::x509::read_certificates)
+        .map(|path| super::x509::read_certificates(path, sandbox))
         .transpose()?
         .map(TrustAnchors::new);
     let options = CheckOptions {

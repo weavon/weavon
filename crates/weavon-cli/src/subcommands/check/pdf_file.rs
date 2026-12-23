@@ -57,6 +57,7 @@ impl<'a> PdfChecks<'a> {
     pub(super) fn run(
         &self,
         file: &[u8],
+        sandbox: bool,
         details: &mut Vec<Detail>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<()> {
@@ -68,7 +69,7 @@ impl<'a> PdfChecks<'a> {
             )));
         }
         if self.signatures {
-            details.push(signatures::check(file, self.trusted, diagnostics)?);
+            details.push(signatures::check(file, self.trusted, sandbox, diagnostics)?);
         }
         if let Some(profile) = &self.profile {
             details.push(standards::pdfx(file, profile, diagnostics)?);
