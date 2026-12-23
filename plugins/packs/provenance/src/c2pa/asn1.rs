@@ -13,7 +13,7 @@ pub(super) const OCTET_STRING: u8 = 0x04;
 pub(super) const NULL: u8 = 0x05;
 pub(super) const OBJECT_IDENTIFIER: u8 = 0x06;
 pub(super) const ENUMERATED: u8 = 0x0A;
-const UTF8_STRING: u8 = 0x0C;
+pub(super) const UTF8_STRING: u8 = 0x0C;
 const NUMERIC_STRING: u8 = 0x12;
 const PRINTABLE_STRING: u8 = 0x13;
 const TELETEX_STRING: u8 = 0x14;
@@ -29,6 +29,10 @@ pub(super) const SET: u8 = 0x31;
 
 /// The largest number of levels of values in [`Elements::any`].
 const MAX_DEPTH: usize = 32;
+/// The longest value with no values in it. A key or a signature of the post-quantum
+/// algorithm ML-DSA-87 (FIPS 204) has 4,627 bytes or less, and an RSA signature
+/// of 16,384 bits has 2,048 bytes.
+pub(super) const MAX_VALUE: usize = 8 << 10;
 /// The measured fuel to read a value and to check a short content.
 const UNITS_PER_VALUE: u64 = 280;
 
@@ -58,10 +62,14 @@ impl Element<'_> {
         }
     }
 
-    /// Reads a time that can have a fraction of a second.
+    /// Reads a time that can have a fraction of a second. The fraction does not
+    /// end with a zero (X.690, section 11.7.3).
     pub(super) fn time(self) -> Option<Time> {
-        let text = std::str::from_utf8(self.content).ok()?;
-        let digits = time::without_fraction(text.strip_suffix('Z')?)?;
+        let text = std::str::from_utf8(self.content).ok()?.strip_suffix('Z')?;
+        let digits = time::without_fraction(text)?;
+        if digits.len() < text.len() && text.ends_with('0') {
+            return None;
+        }
         let time = Time::parse(digits.as_bytes());
         time.filter(|_| self.tag == GENERALIZED_TIME)
     }
@@ -71,6 +79,9 @@ impl Element<'_> {
     fn is_valid(self) -> bool {
         const CONTEXT: std::ops::RangeInclusive<u8> = 0x80..=0x9E;
         let content = self.content;
+        if content.len() > MAX_VALUE {
+            return false;
+        }
         match self.tag {
             BOOLEAN => matches!(content, [0 | 0xFF]),
             INTEGER | ENUMERATED => is_integer(content),
@@ -78,7 +89,10 @@ impl Element<'_> {
             NULL => content.is_empty(),
             OBJECT_IDENTIFIER => is_object_identifier(content),
             UTF8_STRING => std::str::from_utf8(content).is_ok(),
-            NUMERIC_STRING | PRINTABLE_STRING | IA5_STRING | VISIBLE_STRING => content.is_ascii(),
+            NUMERIC_STRING => content.iter().all(|&byte| is_numeric(byte)),
+            PRINTABLE_STRING => content.iter().all(|&byte| is_printable(byte)),
+            VISIBLE_STRING => content.iter().all(|byte| matches!(byte, b' '..=b'~')),
+            IA5_STRING => content.is_ascii(),
             UTC_TIME => self.date().is_some(),
             GENERALIZED_TIME => self.time().is_some(),
             UNIVERSAL_STRING => content.len().is_multiple_of(4),
@@ -98,6 +112,19 @@ impl Element<'_> {
         };
         UNITS_PER_VALUE + self.content.len() as u64 * units_per_byte
     }
+}
+
+/// The characters of each type of text are in X.680, section 41.
+fn is_numeric(byte: u8) -> bool {
+    byte == b' ' || byte.is_ascii_digit()
+}
+
+fn is_printable(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b' ' | b'\'' | b'(' | b')' | b'+' | b',' | b'-' | b'.' | b'/' | b':' | b'=' | b'?'
+        )
 }
 
 fn is_integer(content: &[u8]) -> bool {
@@ -182,6 +209,10 @@ impl<'b> Elements<'b> {
 
     pub(super) fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.bytes.len()
     }
 
     pub(super) fn has(&self, tag: u8) -> bool {

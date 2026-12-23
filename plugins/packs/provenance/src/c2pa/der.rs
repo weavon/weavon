@@ -6,8 +6,8 @@ use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::asn1::{
-    BIT_STRING, BOOLEAN, ENUMERATED, Element, Elements, GENERALIZED_TIME, INTEGER, NULL,
-    OBJECT_IDENTIFIER, OCTET_STRING, SEQUENCE, SET, UTC_TIME, check, whole,
+    BIT_STRING, BOOLEAN, ENUMERATED, Element, Elements, GENERALIZED_TIME, INTEGER, MAX_VALUE, NULL,
+    OBJECT_IDENTIFIER, OCTET_STRING, SEQUENCE, SET, UTC_TIME, UTF8_STRING, check, whole,
 };
 use super::time::Time;
 
@@ -24,6 +24,10 @@ const EXPLICIT_2: u8 = 0xA2;
 const EXPLICIT_3: u8 = 0xA3;
 /// The longest digest, of SHA-512.
 const MAX_DIGEST: usize = 64;
+/// The longest text that an authority adds to its status.
+const MAX_STATUS_TEXT: usize = 1 << 10;
+/// The longest list of extensions or of attributes.
+const MAX_LIST: usize = 32 << 10;
 
 /// An algorithm has an identifier and at most one parameter, which `parameter`
 /// reads.
@@ -72,7 +76,12 @@ fn digest(fields: &mut Elements<'_>) -> Result<(), Failure> {
 
 /// Reads extensions (RFC 5280, section 4.1).
 fn extensions(fields: &mut Elements<'_>) -> Result<(), Failure> {
-    fields.inside(SEQUENCE, |list| list.each(extension))
+    fields.inside(SEQUENCE, extension_list)
+}
+
+fn extension_list(list: &mut Elements<'_>) -> Result<(), Failure> {
+    check(list.len() <= MAX_LIST)?;
+    list.each(extension)
 }
 
 /// The bytes of the value are one value in DER.
@@ -80,7 +89,9 @@ fn extension(list: &mut Elements<'_>) -> Result<(), Failure> {
     list.inside(SEQUENCE, |extension| {
         extension.plain(OBJECT_IDENTIFIER)?;
         extension.optional_plain(BOOLEAN)?;
-        extension.inside(OCTET_STRING, |value| value.any())?;
+        let value = extension.take(OCTET_STRING)?;
+        check(value.len() <= MAX_VALUE)?;
+        whole(value, extension.work, Elements::any)?;
         Ok(())
     })
 }
@@ -108,6 +119,7 @@ fn each_part_of_name<'b>(
 /// Checks a name and gives its content.
 fn name<'b>(names: &mut Elements<'b>) -> Result<&'b [u8], Failure> {
     let name = names.take(SEQUENCE)?;
+    check(name.len() <= MAX_VALUE)?;
     whole(name, names.work, |sets| each_part_of_name(sets, |_, _| {}))?;
     Ok(name)
 }
@@ -258,11 +270,27 @@ pub(super) fn stamp_time(bytes: &[u8], work: &Work) -> Result<Option<String>, Fa
 }
 
 /// The authority gives a time stamp with the status 0, or 1 when it changed the
-/// request.
+/// request. The status can have a text.
 fn response(fields: &mut Elements<'_>) -> Result<Time, Failure> {
-    let status = fields.inside(SEQUENCE, |status| status.plain(INTEGER))?;
+    let status = fields.inside(SEQUENCE, |status| {
+        let number = status.plain(INTEGER)?;
+        status.optional_inside(SEQUENCE, status_text)?;
+        Ok(number)
+    })?;
     check(matches!(status, [0 | 1]))?;
     fields.inside(SEQUENCE, token)
+}
+
+/// Reads the text of a status (RFC 4210, section 5.1.1), which is one part or
+/// more.
+fn status_text(parts: &mut Elements<'_>) -> Result<(), Failure> {
+    let mut left = MAX_STATUS_TEXT;
+    check(!parts.is_empty())?;
+    parts.each(|parts| {
+        let part = parts.plain(UTF8_STRING)?;
+        left = left.checked_sub(part.len()).ok_or(Failure::Malformed)?;
+        check(!part.iter().any(u8::is_ascii_control))
+    })
 }
 
 /// A token is a message of the type `SignedData` (RFC 5652, section 5.1).
@@ -314,7 +342,7 @@ fn stamp_info(data: &mut Elements<'_>) -> Result<Time, Failure> {
         info.optional_plain(BOOLEAN)?;
         info.optional_plain(INTEGER)?;
         info.optional_inside(EXPLICIT_0, authority)?;
-        info.optional_inside(EXPLICIT_1, |list| list.each(extension))?;
+        info.optional_inside(EXPLICIT_1, extension_list)?;
         Ok(time)
     })
 }
@@ -331,7 +359,8 @@ fn authority(names: &mut Elements<'_>) -> Result<(), Failure> {
         return Ok(());
     }
     let other = names.next()?;
-    check(matches!(other.tag, EMAIL | HOST | URI) && other.content.is_ascii())
+    let is_name = matches!(other.tag, EMAIL | HOST | URI) && other.content.len() <= MAX_VALUE;
+    check(is_name && other.content.is_ascii())
 }
 
 /// Reads the one signer of a time stamp (RFC 5652, section 5.3).
@@ -339,7 +368,7 @@ fn signer(signers: &mut Elements<'_>) -> Result<(), Failure> {
     signers.inside(SEQUENCE, |signer| {
         signer.plain(INTEGER)?;
         if signer.has(IMPLICIT_0) {
-            signer.take(IMPLICIT_0)?;
+            signer.plain(IMPLICIT_0)?;
         } else {
             signer.inside(SEQUENCE, |id| {
                 name(id)?;
@@ -349,12 +378,13 @@ fn signer(signers: &mut Elements<'_>) -> Result<(), Failure> {
         digest_algorithm(signer)?;
         signer.optional_inside(EXPLICIT_0, attributes)?;
         signature_algorithm(signer)?;
-        signer.take(OCTET_STRING)?;
+        signer.plain(OCTET_STRING)?;
         signer.optional_inside(EXPLICIT_1, attributes)
     })
 }
 
 fn attributes(list: &mut Elements<'_>) -> Result<(), Failure> {
+    check(list.len() <= MAX_LIST)?;
     list.each(|list| {
         list.inside(SEQUENCE, |attribute| {
             attribute.plain(OBJECT_IDENTIFIER)?;
@@ -402,7 +432,10 @@ fn response_data(data: &mut Elements<'_>) -> Result<(), Failure> {
         data.inside(EXPLICIT_2, digest)?;
     }
     data.time()?;
-    data.inside(SEQUENCE, |answers| answers.each(ocsp_answer))?;
+    data.inside(SEQUENCE, |answers| {
+        check(!answers.is_empty())?;
+        answers.each(ocsp_answer)
+    })?;
     data.optional_inside(EXPLICIT_1, extensions)
 }
 
