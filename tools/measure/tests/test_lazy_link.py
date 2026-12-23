@@ -241,6 +241,27 @@ class LazyLink(unittest.TestCase):
                 self.assertEqual(lazy_link.main([kind, *self.arguments(source, name)]), 0)
                 self.assertIn("getppid", self.imports(name))
 
+    def test_a_relocatable_object_gets_no_stub(self) -> None:
+        source, relocatable = self.folder / "main.c", self.folder / "weavon-reloc"
+        source.write_text(CALLS.replace("extern const", "//"), encoding="utf-8")
+        unlinked = self.folder / "main.o"
+        subprocess.run(["cc", "-c", str(source), "-o", str(unlinked)], check=True)
+        for kind in ("-r", "-Wl,-r"):
+            with self.subTest(kind=kind):
+                self.assertEqual(lazy_link.main([kind, str(unlinked), "-o", str(relocatable)]), 0)
+                symbols = subprocess.run(["nm", str(relocatable)], check=True, capture_output=True, text=True).stdout
+                self.assertNotIn("weavon_lazy", symbols)
+        self.assertIsNone(lazy_link.program_path(["-Wl,-preload", str(unlinked), "-o", str(self.folder / "weavon")]))
+
+    def test_an_output_path_that_cc_cannot_write_fails_as_in_cc(self) -> None:
+        source = CALLS.replace("extern const", "//")
+        folder = self.folder / "weavon-folder"
+        folder.mkdir()
+        for name in ("no-folder/weavon", folder.name):
+            with self.subTest(name=name):
+                self.assertEqual(lazy_link.main(self.arguments(source, name)), 1)
+        self.assertEqual({path.name for path in self.folder.iterdir()}, {"main.c", folder.name})
+
     def test_a_failed_second_link_leaves_the_folder_as_it_was(self) -> None:
         arguments = self.arguments(CALLS)
         program = self.folder / "weavon-test"

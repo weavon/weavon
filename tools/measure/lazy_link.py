@@ -123,10 +123,11 @@ def linker_command(arguments: list[str]) -> list[str]:
 
 def program_path(arguments: list[str]) -> Path | None:
     command = linker_command(arguments)
-    if "-o" not in command or {"-dylib", "-bundle"} & {*arguments, *command}:
+    if "-o" not in command or {"-dylib", "-bundle", "-r", "-preload"} & {*arguments, *command}:
         return None
     program = Path(command[command.index("-o") + 1])
-    return program if re.fullmatch(r"weavon(-[^.]+)?", program.name) else None
+    is_weavon = re.fullmatch(r"weavon(-[^.]+)?", program.name)
+    return program if is_weavon and program.parent.is_dir() and not program.is_dir() else None
 
 
 def main(arguments: list[str]) -> int:
