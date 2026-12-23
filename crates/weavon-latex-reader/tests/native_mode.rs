@@ -47,6 +47,14 @@ mod tests {
     }
 
     #[test]
+    fn a_character_after_an_option_with_a_conditional_is_no_citation_key() {
+        assert_native(
+            "\\newif\\ifq \\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}",
+            "[ Para [ Str \"b]\" , Span ( \"\" , [] , [] ) [ Str \"k\" ] ] ]\n",
+        );
+    }
+
+    #[test]
     fn open_groups_and_stray_closers_end_as_in_latex() {
         let cases = [
             (
