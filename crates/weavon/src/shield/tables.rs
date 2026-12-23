@@ -30,6 +30,12 @@ fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
 
 macro_rules! messages {
     ($($name:ident = $text:literal;)*) => {
+        // The number of each message is its place in the packed text, so a
+        // build without the package scan keeps all of them.
+        #[cfg_attr(
+            not(any(feature = "format-html", feature = "format-office")),
+            allow(dead_code, reason = "only the package scan makes some of them")
+        )]
         pub(super) enum Message {
             $($name,)*
         }
