@@ -18,6 +18,9 @@ const PLACES: [&str; 14] = [
     "comment of the metadata",
 ];
 
+/// Gives the text for each index of [`PLACES`].
+type Token<'t> = &'t dyn Fn(usize) -> String;
+
 fn pattern_token(place: usize) -> String {
     format!("PAT_SECRET_{}", 100 + place)
 }
@@ -40,7 +43,7 @@ fn jpeg(segments: &[(u8, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// The metadata of the catalog also has `packet`.
-fn planted(pdf: &[u8], token: &dyn Fn(usize) -> String, packet: &str) -> Vec<u8> {
+fn planted(pdf: &[u8], token: Token<'_>, packet: &str) -> Vec<u8> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
     let mut edit = IncrementalWriter::new(&doc).unwrap();
@@ -156,7 +159,7 @@ fn all_text(path: &Path) -> String {
     parts.join("\n").replace("#40", "@")
 }
 
-fn planted_file(work: &Work, token: &dyn Fn(usize) -> String, packet: &str) {
+fn planted_file(work: &Work, token: Token<'_>, packet: &str) {
     std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
     work.ok(".", &["doc.md", "-o", "a.pdf"]);
     let pdf = planted(&std::fs::read(work.0.join("a.pdf")).unwrap(), token, packet);
@@ -171,7 +174,7 @@ fn planted_file(work: &Work, token: &dyn Fn(usize) -> String, packet: &str) {
 fn a_redaction_removes_the_matches_of_each_hidden_place() {
     let address = |place: usize| format!("person{}@example.org", 100 + place);
     let key = |place: usize| format!("AKIAABCDEFGHIJKLM{}", 100 + place);
-    let rules: [(&dyn Fn(usize) -> String, &[&str]); 5] = [
+    let rules: [(Token<'_>, &[&str]); 5] = [
         (&address, &["--profile", "pii"]),
         (&key, &["--profile", "secrets"]),
         (&pattern_token, &["--pattern", r"PAT_SECRET_\d\d\d"]),

@@ -337,10 +337,8 @@ impl Walk<'_, '_> {
                     skip_inline_image_data(&mut lexer);
                 }
                 Token::Keyword(b"BI") => is_image = true,
-                Token::Keyword(b"ri") => {
-                    if last.is_some_and(|name| !is_one_of(name, INTENTS)) {
-                        self.refuse("has a rendering intent that PDF does not define");
-                    }
+                Token::Keyword(b"ri") if last.is_some_and(|name| !is_one_of(name, INTENTS)) => {
+                    self.refuse("has a rendering intent that PDF does not define");
                 }
                 _ => {}
             }
