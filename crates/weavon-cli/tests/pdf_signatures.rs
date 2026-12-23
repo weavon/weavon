@@ -63,9 +63,6 @@ fn pem(label: &str, der: &[u8]) -> String {
     format!("-----BEGIN {label}-----\n{body}\n-----END {label}-----\n")
 }
 
-/// The headers of RFC 1421 (4.6) for a block with a password. The case of a
-/// name has no meaning, and a line that starts with a space continues the
-/// line before it.
 const PASSWORD_HEADERS: [&str; 6] = [
     "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00",
     "proc-type: 4,encrypted\ndek-info: AES-256-CBC,00",
@@ -330,6 +327,7 @@ fn a_key_with_a_password_header_gives_the_password_error() {
     for headers in ["Proc-Type: 4,MIC-ONLY", "Comment: 4,ENCRYPTED"] {
         let (code, _, stderr) = sign(with_headers(&key, headers));
         assert_eq!(code, 0, "{headers}: {stderr}");
+        fs::remove_file(work.0.join("contract.signed.pdf")).unwrap();
     }
 }
 

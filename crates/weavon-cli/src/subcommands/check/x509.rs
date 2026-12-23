@@ -98,9 +98,7 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
                 .or_else(|| body.split_once("\n\r\n"))?,
             false => ("", body),
         };
-        let has_password = label.starts_with("ENCRYPTED")
-            || headers.contains("4,ENCRYPTED")
-            || headers.contains("DEK-Info:");
+        let has_password = label.starts_with("ENCRYPTED") || has_password_header(headers);
         let der = match has_password {
             true => None,
             false => Some(Secret(base64_decode(data)?)),
@@ -111,6 +109,22 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
         });
     }
     Some(blocks)
+}
+
+/// Returns `true` for the headers of a block with a password (RFC 1421, 4.6).
+/// The case of a header has no meaning, and a line that starts with a space
+/// continues the line before it (RFC 822, 3.1.1).
+fn has_password_header(headers: &str) -> bool {
+    let headers = headers.to_ascii_lowercase().replace("\r\n", "\n");
+    let headers = headers.replace("\n ", " ").replace("\n\t", " ");
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, value)| match name.trim() {
+            "dek-info" => true,
+            "proc-type" => value.split(',').map(str::trim).eq(["4", "encrypted"]),
+            _ => false,
+        })
 }
 
 #[cold]
