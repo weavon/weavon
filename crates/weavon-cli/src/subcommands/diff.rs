@@ -18,8 +18,8 @@ use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load_bytes, note, note_diagnostics, read_input, refuse_output_over_input,
-    run_context, write_regular_output,
+    LoadOptions, is_stdin, load_bytes, note, note_diagnostics, read_input,
+    refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
 
 const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help";
@@ -185,6 +185,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         ));
     };
     for input in [old_path, new_path] {
+        if sandbox && !is_stdin(Some(input)) {
+            refuse_outside_current_folder(input)?;
+        }
         refuse_output_over_input(input, output.as_deref())?;
     }
     let format = to.unwrap_or_else(|| match output.as_deref() {

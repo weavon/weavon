@@ -44,8 +44,8 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let mut first_pdf: Option<(&str, Vec<Page>)> = None;
     let mut changes = Vec::new();
     for input in request.inputs {
-        refuse_output_over_input(input, request.output)?;
         let bytes = read_input(input, request.sandbox)?;
+        refuse_output_over_input(input, request.output)?;
         let mut context = run_context(request.sandbox);
         let name = if input == "-" { "" } else { input };
         documents.push(load_bytes(&bytes, name, &options, &mut context)?.doc);
