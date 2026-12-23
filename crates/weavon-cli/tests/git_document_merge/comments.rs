@@ -25,6 +25,10 @@ fn ids(xml: &str, tag: &str) -> Vec<String> {
     ids
 }
 
+fn dateless(words: &str, id: u32, text: &str) -> String {
+    format!("[{text}]{{.comment-start id=\"{id}\"}}{words}[]{{.comment-end id=\"{id}\"}}")
+}
+
 impl Repository {
     fn text_with_whole_comments(&self) -> String {
         let document = self.document();
@@ -45,6 +49,25 @@ impl Repository {
             format,
             "--wrap=none",
         ])
+    }
+
+    /// Returns the words of each comment, in the order of the words.
+    fn commented_words(&self) -> Vec<String> {
+        self.text_with_whole_comments();
+        let document = self.document();
+        let words = ids(&document, "commentRangeStart").into_iter().map(|id| {
+            let range = |tag: &str| {
+                let at = document.find(&format!("<w:{tag} w:id=\"{id}\""));
+                at.unwrap()
+            };
+            let range = &document[range("commentRangeStart")..range("commentRangeEnd")];
+            let texts = range.split("<w:t").skip(1);
+            let texts = texts.filter_map(|text| text.split_once('>')?.1.split('<').next());
+            texts.collect()
+        });
+        let mut words: Vec<_> = words.collect();
+        words.sort();
+        words
     }
 
     fn commit_with_state(&self, text: &str, done: u8) {
@@ -332,4 +355,121 @@ fn a_change_of_a_comment_with_no_words_asks_for_a_comparison() {
         stderr.contains("Compare the comments with the file of theirs."),
         "{stderr}"
     );
+}
+
+#[test]
+fn equal_new_comments_of_both_branches_stay_on_their_own_words() {
+    let dated = |words: &str, id| commented(words, id, "Alice", "TODO");
+    let undated = |words: &str, id| dateless(words, id, "TODO");
+    let comments: [&dyn Fn(&str, u32) -> String; 2] = [&dated, &undated];
+    for (name, comment) in ["dated", "undated"].into_iter().zip(comments) {
+        for (at, (base, our_words, their_words)) in [
+            ("The buyer pays 30 days.", "buyer", "pays"),
+            ("alpha beta gamma.", "alpha beta", "beta"),
+            ("alpha beta gamma.", "alpha beta gamma", "beta"),
+            ("alpha beta gamma.", "alpha beta", "beta gamma"),
+            ("alpha beta gamma.", "alpha", "gamma"),
+            (
+                "one two three four five six.",
+                "two three four five",
+                "three",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (ours, theirs) in [(our_words, their_words), (their_words, our_words)] {
+                let repository = Repository::new(&format!("comment-equal-{name}-{at}"));
+                repository.commit(base);
+                let side = |words: &str| base.replace(words, &comment(words, 0));
+                let (_, stderr) = repository.merge(&side(ours), &side(theirs));
+                let mut expected = [ours, theirs];
+                expected.sort();
+                assert_eq!(repository.commented_words(), expected, "{stderr}");
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_new_comments_on_equal_paragraphs_stay() {
+    let repository = Repository::new("comment-equal-paragraphs");
+    let text = |comments: [bool; 3]| {
+        let clause = |has_comment| match has_comment {
+            true => format!("The {} pays.\n\n", dateless("buyer", 0, "TODO")),
+            false => "The buyer pays.\n\n".to_owned(),
+        };
+        comments.map(clause).concat()
+    };
+    repository.commit(&text([false; 3]));
+    let (_, stderr) = repository.merge(&text([true, false, false]), &text([false, false, true]));
+    let merged = repository.text_with_whole_comments();
+    let (with, without) = ("The {==buyer==}{>>TODO<<} pays.", "The buyer pays.");
+    let lines: Vec<_> = merged.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines, [with, without, with], "{stderr}");
+}
+
+#[test]
+fn new_comments_that_are_equal_to_an_old_comment_stay() {
+    let repository = Repository::new("comment-equal-old");
+    let base = "alpha beta gamma delta.";
+    let with = |words: &[&str]| {
+        let mut text = base.to_owned();
+        for (id, word) in (0..).zip(words) {
+            text = text.replace(word, &dateless(word, id, "TODO"));
+        }
+        text
+    };
+    repository.commit(&with(&["delta"]));
+    let (_, stderr) = repository.merge(&with(&["alpha", "delta"]), &with(&["beta", "delta"]));
+    let words = repository.commented_words();
+    assert_eq!(words, ["alpha", "beta", "delta"], "{stderr}");
+}
+
+#[test]
+fn a_comment_that_both_branches_add_on_the_same_words_occurs_one_time() {
+    let new = CLAUSE.replace("30 days", &commented("30 days", 0, "Bea", "Check this."));
+    for (name, ours, theirs) in [
+        (
+            "after",
+            new.replace("the delivery", "the sale"),
+            new.clone(),
+        ),
+        ("before", new.clone(), new.replace("The buyer", "A buyer")),
+        ("paragraph", format!("A title.\n\n{new}"), new.clone()),
+    ] {
+        let repository = Repository::new(&format!("comment-twin-{name}"));
+        repository.commit(CLAUSE);
+        let (_, stderr) = repository.merge(&ours, &theirs);
+        assert_eq!(
+            repository.commented_words(),
+            ["30 days"],
+            "{name}: {stderr}"
+        );
+    }
+}
+
+/// Word gives the style `CommentText` only to some paragraphs of a comment.
+#[test]
+fn a_new_text_in_a_comment_paragraph_with_a_style_is_in_the_file() {
+    let repository = Repository::new("comment-styled-paragraph");
+    let commit = |clause: &str, last: &str| {
+        let paragraphs = format!(
+            r#"<w:p><w:r><w:t>Plain line</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr><w:r><w:t>{last}</w:t></w:r></w:p>"#
+        );
+        let addition = ("word/comments.xml", "</w:comment>", paragraphs.as_str());
+        let comment = commented("one", 0, "Bea", "First line");
+        let text = format!("Clause {comment}.\n\nClause {clause}.\n");
+        repository.commit_with_parts(&text, None, &[addition]);
+    };
+    commit("two", "Styled old");
+    repository.git(&["checkout", "-q", "-b", "theirs"]);
+    commit("two", "SECOND STYLED URGENT");
+    repository.git(&["checkout", "-q", "main"]);
+    commit("two of ours", "Styled old");
+    let (_, stderr) = repository.merge_theirs();
+    let text = repository.text_with_whole_comments();
+    let parts = ["First line", "Plain line", "STYLED URGENT", "two of ours"];
+    assert_parts(&text, &parts);
+    assert!(!text.contains("Styled old"), "{stderr} {text}");
 }
