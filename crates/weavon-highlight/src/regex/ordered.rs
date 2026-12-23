@@ -27,15 +27,17 @@ const GENERAL_PASS: u64 = u64::MAX;
 /// its groups.
 const PROGRAM_KEY: usize = usize::MAX;
 
-type Slot = Option<(usize, Option<Rc<Program>>)>;
+type Slot = (usize, Option<Rc<Program>>);
+
+const FREE_SLOT: usize = 0;
 
 thread_local! {
     static PROGRAMS: RefCell<[Slot; PROGRAM_SLOTS]> =
-        const { RefCell::new([const { None }; PROGRAM_SLOTS]) };
+        const { RefCell::new([const { (FREE_SLOT, None) }; PROGRAM_SLOTS]) };
 }
 
 pub(super) fn register(groups: &mut HashMap<usize, Regex>) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    static NEXT: AtomicUsize = AtomicUsize::new(FREE_SLOT + 1);
     if groups.is_empty() {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         groups.insert(PROGRAM_KEY, Regex::MatchDynamic(number));
@@ -47,15 +49,12 @@ pub(super) fn program(groups: &HashMap<usize, Regex>, re: &Regex) -> Option<Rc<P
         return None;
     };
     PROGRAMS.with_borrow_mut(|programs| {
-        let slot = programs.get_mut(number % PROGRAM_SLOTS)?;
-        if let Some((held, program)) = slot
-            && held == number
-        {
-            return program.clone();
+        let (held, program) = programs.get_mut(number % PROGRAM_SLOTS)?;
+        if held != number {
+            *program = Program::new(re).map(Rc::new);
+            *held = *number;
         }
-        let program = Program::new(re).map(Rc::new);
-        *slot = Some((*number, program.clone()));
-        program
+        program.clone()
     })
 }
 
