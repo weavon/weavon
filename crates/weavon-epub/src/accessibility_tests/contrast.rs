@@ -529,10 +529,9 @@ fn epub_a11y_ranks_important_values_of_layers_first() {
         format!("@layer base {{ p {{ color: #000 !important; }} }} {id}"),
         format!("@media screen {{ @layer base {{ p {{ color: #000 !important; }} }} }} {id}"),
         format!("@layer base {{ @media screen {{ p {{ color: #000 !important; }} }} }} {id}"),
-        format!(
-            "@layer a {{ p {{ color: #000 !important; }} }} @layer b {{ p {{ color: #ccc !important; }} }} \
-             p {{ background: #fff; }}"
-        ),
+        "@layer a { p { color: #000 !important; } } @layer b { p { color: #ccc !important; } } \
+         p { background: #fff; }"
+            .into(),
         format!("@scope (body) {{ p {{ color: #000; }} }} {LOW}"),
     ] {
         assert!(!is_low(&css, "<p id=\"a\">Words</p>"), "{css}");
@@ -626,4 +625,70 @@ fn epub_a11y_contrast_check_stops_at_the_deadline() {
     context.set_deadline(Some(Instant::now()));
     let error = check(&book, &mut context).unwrap_err();
     assert!(matches!(error, weavon_core::Error::Timeout), "{error}");
+}
+
+/// Checks a book whose deadline is over before the check of the colors ends.
+fn error_after_deadline(book: &Files) -> weavon_core::Error {
+    let mut context = Context::pure();
+    context.set_deadline(Some(Instant::now() + Duration::from_millis(5)));
+    check(&book.zip(), &mut context).unwrap_err()
+}
+
+#[test]
+fn epub_a11y_contrast_check_reports_the_deadline_in_long_styles() {
+    let long_attribute = "margin:0;".repeat(600_000);
+    for (css, html) in [
+        (
+            format!("{}* {{ color: #000 }}", "*,".repeat(500_000)),
+            WORDS.repeat(200),
+        ),
+        (
+            format!("{}a {{ color: #000 }}", "a,".repeat(1_900_000)),
+            WORDS.into(),
+        ),
+        (
+            format!("p {{ {} }}", "color:#000;".repeat(350_000)),
+            WORDS.into(),
+        ),
+        (
+            String::new(),
+            format!("<p style=\"{long_attribute}\">Words</p>"),
+        ),
+        (
+            String::new(),
+            format!("<p style=\"{}\">Words</p>", &long_attribute[..1_000_000]).repeat(3),
+        ),
+    ] {
+        let error = error_after_deadline(&styled(&css, &html));
+        assert!(
+            matches!(error, weavon_core::Error::Timeout),
+            "{css:.40}: {error}"
+        );
+    }
+}
+
+#[test]
+fn epub_a11y_contrast_check_ends_at_its_limits_without_a_finding() {
+    let good = "p { color: #000 }";
+    let long_attribute = format!("{}color:#000", "margin:0;".repeat(600_000));
+    for (css, html) in [
+        (
+            format!(
+                "{LOW} {} * {{ margin: 0; color: #ccc }} {good}",
+                "*,".repeat(1_900_000)
+            ),
+            WORDS.repeat(200),
+        ),
+        (
+            format!("{LOW} {} p {{ color: #ccc }} {good}", "p,".repeat(10_000)),
+            WORDS.repeat(10_000),
+        ),
+        (
+            LOW.into(),
+            format!("<p style=\"{long_attribute}\">Words</p>").repeat(2),
+        ),
+    ] {
+        let findings = styled(&css, &html).findings();
+        assert_eq!(findings, [], "{css:.60}");
+    }
 }
