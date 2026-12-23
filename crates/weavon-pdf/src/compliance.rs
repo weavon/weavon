@@ -37,8 +37,8 @@ use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
 use graphics::check_graphics;
 use structure::{
-    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
-    page_content_bytes, resolve_role, skip_inline_image_data,
+    RoleMap, check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
+    page_content_bytes, skip_inline_image_data,
 };
 use xmp::{
     check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, decode_xmp_text, extract_stream_xmp,

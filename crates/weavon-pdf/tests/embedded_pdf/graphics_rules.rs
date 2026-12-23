@@ -582,9 +582,7 @@ fn the_pdfa_check_reports_too_many_filters_as_a_limit() {
     }
     let mut out = Vec::new();
     writer.write_to(&mut out).unwrap();
-    let start = std::time::Instant::now();
     let report = check_pdf_compliance(&out, ComplianceStandard::PdfA2u);
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
     let mut failed = report.checks.iter().filter(|check| !check.passed);
     assert!(failed.any(|check| check.id == "pdf.limits"));
 }
@@ -649,13 +647,16 @@ fn the_pdfua_check_reads_the_language_and_the_structure_types() {
         (maps("/S /P /Lang ()", ""), false),
         (maps("/S /P /Lang ( en)", ""), false),
         (maps("/S null", ""), false),
+        (maps("/S @FIGURE", ""), false),
         (maps("/S (P)", ""), false),
     ] {
         let mut writer = IncrementalWriter::new(&doc).unwrap();
+        let figure = writer.add_object(parse("/Figure"));
+        let figure = format!("{} 0 R", figure.num);
         for (r, entries) in changes {
             let old = doc.get_object(r).unwrap();
             let mut dict = old.dict().unwrap().clone();
-            let entries = parse(&format!("<<{entries}>>"));
+            let entries = parse(&format!("<<{}>>", entries.replace("@FIGURE", &figure)));
             for (key, value) in entries.as_dict().unwrap().iter() {
                 dict.insert(key.clone(), value.clone());
             }

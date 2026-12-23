@@ -261,7 +261,7 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
 }
 
 /// Returns `true` when `tag` has the syntax of RFC 3066.
-fn is_language(tag: &str) -> bool {
+pub(super) fn is_language(tag: &str) -> bool {
     let is_part = |part: &str| {
         (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
     };

@@ -294,8 +294,7 @@ fn zlib(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// The hexadecimal inline images of the file, after both filters.
-fn inline_images(path: &Path) -> Vec<Vec<u8>> {
+fn inline_jpegs(path: &Path) -> Vec<Vec<u8>> {
     let mut images = Vec::new();
     for part in searchable(std::fs::read(path).unwrap()) {
         let part = String::from_utf8_lossy(&part);
@@ -305,6 +304,10 @@ fn inline_images(path: &Path) -> Vec<Vec<u8>> {
             let data: Vec<u8> = pairs
                 .map(|at| u8::from_str_radix(&data[at..at + 2], 16).unwrap())
                 .collect();
+            if data.starts_with(b"\xFF\xD8") {
+                images.push(data);
+                continue;
+            }
             let mut image = Vec::new();
             let mut decoder = flate2::read::ZlibDecoder::new(&data[..]);
             decoder.read_to_end(&mut image).unwrap();
@@ -446,7 +449,7 @@ fn a_redaction_reads_each_table_of_an_inline_image() {
     let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
     with_streams(&from, &to, &[("", content)], "/Contents @0");
     let is_leak = |image: &Vec<u8>| String::from_utf8_lossy(image).contains("alice");
-    assert!(inline_images(&to).iter().any(is_leak));
+    assert!(inline_jpegs(&to).iter().any(is_leak));
     let commands: [&[&str]; 3] = [
         &["redact", "in.pdf", "--profile", "pii"],
         &[
@@ -462,7 +465,7 @@ fn a_redaction_reads_each_table_of_an_inline_image() {
     for command in commands {
         work.ok(".", &[command, &["-o", "out.pdf"]].concat());
         let out = work.0.join("out.pdf");
-        assert!(!inline_images(&out).iter().any(is_leak), "{command:?}");
+        assert!(!inline_jpegs(&out).iter().any(is_leak), "{command:?}");
         std::fs::remove_file(out).unwrap();
     }
 }

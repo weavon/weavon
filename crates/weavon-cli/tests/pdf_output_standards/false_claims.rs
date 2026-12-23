@@ -270,8 +270,6 @@ fn first(doc: &CosDoc<'_>, key: &[u8], name: &[u8]) -> ObjRef {
     found.unwrap()
 }
 
-/// Adds the entries to the first paragraph, to the root of the structure tree and to the
-/// catalog. The last text is the dictionary of a stream that nothing uses.
 fn with_structure(from: &Path, to: &Path, changes: [&str; 4]) {
     let source = SliceSource(std::fs::read(from).unwrap());
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -282,19 +280,21 @@ fn with_structure(from: &Path, to: &Path, changes: [&str; 4]) {
         object.as_dict().unwrap().clone()
     };
     let [paragraph, tree, catalog, stream] = changes;
+    let mut catalog = catalog.to_owned();
+    if !stream.is_empty() {
+        let stream = edit.add_stream(parse(stream), b"x".to_vec());
+        catalog = format!("/Own {} 0 R", stream.num);
+    }
     for (r, entries) in [
         (first(&doc, b"S", b"P"), paragraph),
         (first(&doc, b"Type", b"StructTreeRoot"), tree),
-        (doc.root().unwrap(), catalog),
+        (doc.root().unwrap(), &catalog),
     ] {
         let mut dict = doc.get_object(r).unwrap().dict().unwrap().clone();
         for (key, value) in parse(entries).iter() {
             dict.insert(key.clone(), value.clone());
         }
         edit.set_object(r, Object::Dict(dict));
-    }
-    if !stream.is_empty() {
-        edit.add_stream(parse(stream), b"x".to_vec());
     }
     let mut out = Vec::new();
     edit.write_to(&mut out).unwrap();
@@ -341,18 +341,24 @@ fn a_command_keeps_only_the_claims_that_the_structure_and_the_streams_permit() {
     ] {
         with_structure(&path("a.pdf"), &path("in.pdf"), changes);
         for command in commands {
-            work.ok(".", &[command, &["-o", "out.pdf"]].concat());
             let out = path("out.pdf");
+            let command_line = [command, &["-o", "out.pdf"]].concat();
+            if command[1] == "redact" && !is_archive {
+                let mut redact = Command::new(env!("CARGO_BIN_EXE_weavon"));
+                let result = redact.current_dir(&work.0).args(command_line).output();
+                assert!(!result.unwrap().status.success() && !out.exists());
+                continue;
+            }
+            work.ok(".", &command_line);
             let claims = claims(&out);
-            // An assembly can drop or replace the part that breaks the rule.
             let is_assembly = command[0] == "doc.md" || command[1] == "merge";
             if !is_assembly {
                 assert_eq!(claims.is_pdfua1(), is_ua, "{changes:?} {command:?}");
                 assert_eq!(claims.pdfa.is_some(), is_archive, "{changes:?} {command:?}");
             }
             if claims.is_pdfua1() {
-                let report = std::fs::read(&out).unwrap();
-                assert_no_wrong_language(&report, &format!("{changes:?} {command:?}"));
+                let pdf = std::fs::read(&out).unwrap();
+                assert_no_wrong_language(&pdf, &format!("{changes:?} {command:?}"));
                 check(&out, ComplianceStandard::PdfUa1);
             }
             if claims.pdfa.is_some() {

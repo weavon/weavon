@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use super::catalog::is_language;
 use super::*;
 use crate::reader::parser::Stream;
 
@@ -7,11 +10,74 @@ const STANDARD_TYPES: &str = "Document Part Art Sect Div BlockQuote Caption TOC 
     Span Quote Note Reference BibEntry Code Link Annot Ruby RB RT RP Warichu WT WP Figure \
     Formula Form";
 
-fn is_standard(tag: &str) -> bool {
-    STANDARD_TYPES.split(' ').any(|standard| standard == tag)
+fn standard_type(tag: &str) -> Option<&'static str> {
+    let mut types = STANDARD_TYPES.split(' ');
+    types.find(|standard| *standard == tag)
 }
 
-fn each_tag(doc: &mut Document<'_>, root: &Dict, mut visit: impl FnMut(&str)) -> bool {
+/// The standard type of each structure type of the document (ISO 32000-1, 14.7.3).
+pub(super) struct RoleMap {
+    targets: HashMap<String, Rc<str>>,
+    roles: HashMap<String, Option<&'static str>>,
+    mapped_standard_types: Vec<String>,
+}
+
+impl RoleMap {
+    pub(super) fn read(doc: &mut Document<'_>, root: &Dict) -> Self {
+        let entries = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+        let mut targets = HashMap::new();
+        let mut mapped_standard_types = Vec::new();
+        for (tag, target) in entries.iter() {
+            match doc.resolve(target) {
+                Ok(Object::Null) => {}
+                _ if standard_type(tag).is_some() => mapped_standard_types.push(tag.clone()),
+                Ok(Object::Name(target)) => {
+                    targets.insert(tag.clone(), target);
+                }
+                _ => {}
+            }
+        }
+        Self {
+            targets,
+            roles: HashMap::new(),
+            mapped_standard_types,
+        }
+    }
+
+    pub(super) fn role(&mut self, tag: &str) -> Option<&'static str> {
+        let mut path = Vec::new();
+        let mut current = tag;
+        let role = loop {
+            if let Some(standard) = standard_type(current) {
+                break Some(standard);
+            }
+            if let Some(known) = self.roles.get(current) {
+                break *known;
+            }
+            self.roles.insert(current.to_owned(), None);
+            path.push(current);
+            match self.targets.get(current) {
+                Some(next) => current = next,
+                None => break None,
+            }
+        };
+        for tag in path {
+            self.roles.insert(tag.to_owned(), role);
+        }
+        role
+    }
+}
+
+fn has_wrong_language(doc: &mut Document<'_>, dict: &Dict) -> bool {
+    // veraPDF 1.30.4 ignores a value that is no string.
+    matches!(doc.lookup(dict, "Lang"), Ok(Object::Str(lang)) if !is_language(&text_string(&lang)))
+}
+
+fn each_element(
+    doc: &mut Document<'_>,
+    root: &Dict,
+    mut visit: impl FnMut(&mut Document<'_>, &Dict, Option<&str>),
+) -> bool {
     let mut visited: HashSet<u32> = HashSet::new();
     let mut nodes = 0usize;
     let mut stack: Vec<Object> = root.get("K").cloned().into_iter().collect();
@@ -39,7 +105,11 @@ fn each_tag(doc: &mut Document<'_>, root: &Dict, mut visit: impl FnMut(&str)) ->
             }
             Object::Dict(dict) => {
                 if let Ok(Object::Name(tag)) = doc.lookup(&dict, "S") {
-                    visit(&tag);
+                    visit(doc, &dict, Some(&tag));
+                } else if !matches!(doc.lookup(&dict, "Type"), Ok(Object::Name(kind))
+                    if matches!(&*kind, "MCR" | "OBJR"))
+                {
+                    visit(doc, &dict, None);
                 }
                 stack.extend(dict.get("K").cloned());
             }
@@ -68,13 +138,26 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
             "/StructTreeRoot is missing /ParentTree dictionary.".to_owned(),
         );
     }
-    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+    let mut role_map = RoleMap::read(doc, root);
+    if !role_map.mapped_standard_types.is_empty() {
+        let message = weavon_ast::join_text!(
+            "The /RoleMap maps these standard structure types: /",
+            shown(&role_map.mapped_standard_types, ", /"),
+            "."
+        );
+        return (false, message);
+    }
     let mut wrong: Vec<String> = Vec::new();
-    let is_complete = each_tag(doc, root, |tag| {
-        let is_mapped = role_map.contains_key(tag);
-        let is_permitted = is_standard(resolve_role(&role_map, tag));
-        if (is_mapped && is_standard(tag) || !is_permitted) && !wrong.iter().any(|old| old == tag) {
-            list(&mut wrong, tag.to_owned());
+    let mut has_untyped = false;
+    let mut languages_are_correct = true;
+    let is_complete = each_element(doc, root, |doc, element, tag| {
+        languages_are_correct &= !has_wrong_language(doc, element);
+        match tag {
+            Some(tag) if role_map.role(tag).is_none() && !wrong.iter().any(|old| old == tag) => {
+                list(&mut wrong, tag.to_owned());
+            }
+            Some(_) => {}
+            None => has_untyped = true,
         }
     });
     if !is_complete {
@@ -89,21 +172,18 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
         );
         return (false, message);
     }
+    if has_untyped {
+        let message = "The structure tree has an element with no structure type.";
+        return (false, message.to_owned());
+    }
+    if !languages_are_correct {
+        let message = "The structure tree has a /Lang that is not a language tag.";
+        return (false, message.to_owned());
+    }
     (
         true,
         "Catalog contains /StructTreeRoot with /ParentTree.".to_owned(),
     )
-}
-
-pub(super) fn resolve_role<'a>(role_map: &'a Dict, tag: &'a str) -> &'a str {
-    let mut current = tag;
-    for _ in 0..8 {
-        match role_map.get(current).and_then(Object::as_name) {
-            Some(next) if next != current => current = next,
-            _ => break,
-        }
-    }
-    current
 }
 
 pub(super) fn numbered_heading_level(tag: &str) -> Option<u8> {
@@ -131,12 +211,13 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
             "Missing /StructTreeRoot; cannot verify heading hierarchy.".to_owned(),
         );
     };
-    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+    let mut role_map = RoleMap::read(doc, root);
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
-    let is_complete = each_tag(doc, root, |tag| {
-        let Some(level) = numbered_heading_level(resolve_role(&role_map, tag)) else {
+    let is_complete = each_element(doc, root, |_, _, tag| {
+        let role = tag.and_then(|tag| role_map.role(tag));
+        let Some(level) = role.and_then(numbered_heading_level) else {
             return;
         };
         heading_count += 1;
@@ -204,10 +285,23 @@ pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
     lexer.pos = data.len();
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Rules {
+    TagsAndLanguages,
+    /// The sequence around the stream has the tag.
+    Languages,
+}
+
+struct Drawn {
+    place: String,
+    stream: Rc<Stream>,
+    rules: Rules,
+}
+
 #[derive(Default)]
 struct MarkedContent {
     issues: Vec<String>,
-    forms: HashSet<u32>,
+    visited: HashSet<(u32, Rules)>,
 }
 
 impl MarkedContent {
@@ -219,6 +313,7 @@ impl MarkedContent {
         content: &[u8],
         resources: &Rc<Dict>,
         place: &str,
+        rules: Rules,
         level: usize,
     ) {
         if level > MAX_XOBJECT_DEPTH {
@@ -231,23 +326,50 @@ impl MarkedContent {
         }
         let mut depth: isize = 0;
         let mut untagged_op: Option<String> = None;
+        let mut has_language_issue = false;
         let mut in_inline_dict = false;
         let mut name = String::new();
-        let mut forms = Vec::new();
-        let mut lexer = Lexer::new(content, 0);
-        lexer.max_tokens = 2_000_000;
+        let mut properties: Option<Rc<Dict>> = None;
+        let mut drawn = Vec::new();
+        let mut parser = Parser::new(content, 0, doc.max_depth());
+        parser.lexer.max_tokens = 2_000_000;
         loop {
-            match lexer.next() {
+            let token = match parser.lexer.next() {
+                Ok(Some(Token::DictOpen)) if !in_inline_dict => {
+                    match parser.object_from(Token::DictOpen, 0) {
+                        Ok(dict) => {
+                            properties = dict.shared_dict().cloned();
+                            continue;
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                token => token,
+            };
+            match token {
                 Ok(Some(Token::Keyword(word))) => {
                     if in_inline_dict {
                         if word == b"ID" {
                             in_inline_dict = false;
-                            skip_inline_image_data(&mut lexer);
+                            skip_inline_image_data(&mut parser.lexer);
                         }
                         continue;
                     }
+                    let is_untagged = depth == 0 && rules == Rules::TagsAndLanguages;
+                    let inner = match is_untagged {
+                        true => Rules::TagsAndLanguages,
+                        false => Rules::Languages,
+                    };
                     match word {
-                        b"BMC" | b"BDC" => depth += 1,
+                        b"BMC" => depth += 1,
+                        b"BDC" => {
+                            depth += 1;
+                            let named = || named_properties(doc, resources, &name);
+                            let properties = properties.take().or_else(named);
+                            has_language_issue |= properties
+                                .is_some_and(|properties| has_wrong_language(doc, &properties));
+                        }
+                        b"EMC" if rules == Rules::Languages => {}
                         b"EMC" => {
                             depth -= 1;
                             if depth < 0 {
@@ -255,32 +377,56 @@ impl MarkedContent {
                             }
                         }
                         b"BI" => {
-                            if depth == 0 && untagged_op.is_none() {
+                            if is_untagged && untagged_op.is_none() {
                                 untagged_op = Some("BI".to_owned());
                             }
                             in_inline_dict = true;
                         }
-                        b"Do" if depth == 0 => match form_of(doc, resources, &name) {
-                            Some((id, form)) if self.forms.insert(id) => {
-                                forms.push((std::mem::take(&mut name), form));
+                        b"Do" => match form_of(doc, resources, &name) {
+                            Some((id, stream)) if self.visited.insert((id, inner)) => {
+                                drawn.push(Drawn {
+                                    place: weavon_ast::join_text!(place, " form /", name),
+                                    stream,
+                                    rules: inner,
+                                });
                             }
                             Some(_) => {}
-                            None => untagged_op = untagged_op.or_else(|| Some("Do".to_owned())),
+                            None if is_untagged => {
+                                untagged_op = untagged_op.or_else(|| Some("Do".to_owned()));
+                            }
+                            None => {}
                         },
+                        b"scn" | b"SCN" => {
+                            if let Some((id, stream)) =
+                                named_stream(doc, resources, "Pattern", &name)
+                                && self.visited.insert((id, Rules::Languages))
+                            {
+                                drawn.push(Drawn {
+                                    place: weavon_ast::join_text!(place, " pattern /", name),
+                                    stream,
+                                    rules: Rules::Languages,
+                                });
+                            }
+                        }
                         b"Tj" | b"TJ" | b"'" | b"\"" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B"
                         | b"B*" | b"b" | b"b*" | b"sh"
-                            if depth == 0 && untagged_op.is_none() =>
+                            if is_untagged && untagged_op.is_none() =>
                         {
                             untagged_op = Some(String::from_utf8_lossy(word).into_owned());
                         }
                         _ => {}
                     }
+                    name.clear();
+                    properties = None;
                 }
-                Ok(Some(Token::Name(operand))) => name = operand,
+                Ok(Some(Token::Name(operand))) => {
+                    name = operand;
+                    properties = None;
+                }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(_) => {
-                    doc.limited |= lexer.at_token_limit();
+                    doc.limited |= parser.lexer.at_token_limit();
                     self.issues.push(weavon_ast::join_text!(
                         place,
                         ": content stream tokenization exceeded limit"
@@ -289,12 +435,18 @@ impl MarkedContent {
                 }
             }
         }
+        if has_language_issue {
+            self.issues.push(weavon_ast::join_text!(
+                place,
+                ": marked content with a /Lang that is not a language tag"
+            ));
+        }
         if depth < 0 {
             self.issues.push(weavon_ast::join_text!(
                 place,
                 ": unmatched EMC (closed without matching BDC/BMC)"
             ));
-        } else if depth != 0 {
+        } else if depth != 0 && rules == Rules::TagsAndLanguages {
             self.issues
                 .push(format!("{place}: {depth} unclosed BDC/BMC sequence(s)"));
         }
@@ -303,14 +455,18 @@ impl MarkedContent {
                 "{place}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence"
             ));
         }
-        for (name, form) in forms {
-            let place = weavon_ast::join_text!(place, " form /", name);
-            match doc.decode_stream(&form) {
+        for Drawn {
+            place,
+            stream,
+            rules,
+        } in drawn
+        {
+            match doc.decode_stream(&stream) {
                 Ok(Ok(content)) => {
-                    let own = doc.lookup(&form.dict, "Resources").ok();
+                    let own = doc.lookup(&stream.dict, "Resources").ok();
                     let own = own.and_then(|own| own.shared_dict().cloned());
                     let resources = own.as_ref().unwrap_or(resources);
-                    self.scan(doc, &content, resources, &place, level + 1);
+                    self.scan(doc, &content, resources, &place, rules, level + 1);
                 }
                 Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
                     place,
@@ -327,13 +483,28 @@ impl MarkedContent {
     }
 }
 
+fn named_properties(doc: &mut Document<'_>, resources: &Dict, name: &str) -> Option<Rc<Dict>> {
+    let lists = doc.lookup_dict(resources, "Properties").ok()?;
+    doc.lookup_dict(&lists, name).ok()
+}
+
+fn named_stream(
+    doc: &mut Document<'_>,
+    resources: &Dict,
+    category: &str,
+    name: &str,
+) -> Option<(u32, Rc<Stream>)> {
+    let entries = doc.lookup_dict(resources, category).ok()?;
+    let entry = entries.get(name)?;
+    let id = entry.ref_id()?;
+    match doc.resolve(entry) {
+        Ok(Object::Stream(stream)) => Some((id, stream)),
+        _ => None,
+    }
+}
+
 fn form_of(doc: &mut Document<'_>, resources: &Dict, name: &str) -> Option<(u32, Rc<Stream>)> {
-    let xobjects = doc.lookup_dict(resources, "XObject").ok()?;
-    let xobject = xobjects.get(name)?;
-    let id = xobject.ref_id()?;
-    let Ok(Object::Stream(stream)) = doc.resolve(xobject) else {
-        return None;
-    };
+    let (id, stream) = named_stream(doc, resources, "XObject", name)?;
     let subtype = doc.lookup(&stream.dict, "Subtype").ok()?;
     (subtype.as_name() == Some("Form")).then_some((id, stream))
 }
@@ -346,7 +517,14 @@ pub(super) fn check_balanced_marked_content(
     for (page_idx, page) in pages.iter().enumerate() {
         let place = weavon_ast::join_text!("page ", page_idx + 1);
         match page_content_bytes(doc, page) {
-            Ok(content) => marked.scan(doc, &content, &page.resources, &place, 0),
+            Ok(content) => marked.scan(
+                doc,
+                &content,
+                &page.resources,
+                &place,
+                Rules::TagsAndLanguages,
+                0,
+            ),
             Err(reason) => marked
                 .issues
                 .push(weavon_ast::join_text!(place, ": ", reason)),
