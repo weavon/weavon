@@ -15,7 +15,7 @@ pub struct CondMark {
 }
 
 /// What a conditional word does to the number of open conditionals.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Starts,
     Divides,
@@ -399,19 +399,57 @@ mod tests {
             .collect()
     }
 
-    fn branches_one_by_one(
-        marks: &ConditionalMarks,
-        mut range: Range<usize>,
+    /// The branches of the outermost of `open` conditionals that start before
+    /// `words`, from the roles only.
+    fn branches_of_a_stack(
+        roles: &[Role],
+        words: Range<usize>,
         mut open: usize,
-    ) -> (Option<CondMark>, BranchEnd) {
-        while open > 1 {
-            let BranchEnd::Found(end) = marks.branches_in(range.clone(), 1).1 else {
-                return (None, BranchEnd::StillOpen(open));
-            };
-            range.start = end.index + 1;
-            open -= 1;
+    ) -> (Option<usize>, Result<usize, usize>) {
+        let mut divides = None;
+        for word in words {
+            match roles[word] {
+                Role::Starts => open += 1,
+                Role::Divides if open == 1 => divides = divides.or(Some(word)),
+                Role::Ends if open == 1 => return (divides, Ok(word)),
+                Role::Ends => open -= 1,
+                Role::Divides | Role::None => {}
+            }
         }
-        marks.branches_in(range, 1)
+        (divides, Err(open))
+    }
+
+    fn assert_branches_of_a_stack(marks: &ConditionalMarks, words: Range<usize>) {
+        for open in 1..=3 {
+            let (divides, end) = marks.branches_in(words.clone(), open);
+            let end = match end {
+                BranchEnd::Found(end) => Ok(end.index),
+                BranchEnd::StillOpen(open) => Err(open),
+            };
+            assert_eq!(
+                (divides.map(|mark| mark.index), end),
+                branches_of_a_stack(&marks.roles, words.clone(), open),
+                "{:?} {words:?} {open}",
+                marks.roles
+            );
+        }
+    }
+
+    #[test]
+    fn the_branches_in_a_range_are_the_branches_of_a_stack() {
+        let roles = [Role::Starts, Role::Divides, Role::Ends, Role::None];
+        for number in 0..4usize.pow(5) {
+            let mut marks = ConditionalMarks::default();
+            for index in 0..5 {
+                let mark = CondMark {
+                    index,
+                    verb_tail: None,
+                };
+                marks.push(mark, roles[number / 4usize.pow(index as u32) % 4]);
+            }
+            marks.finish();
+            assert_branches_of_a_stack(&marks, 0..5);
+        }
     }
 
     #[test]
@@ -438,13 +476,7 @@ mod tests {
             marks.finish();
             assert_eq!(found(&marks), expected(&marks.roles));
             for start in 0..size {
-                let range = start..start + (size - start) / 2;
-                for open in 1..4 {
-                    assert_eq!(
-                        marks.branches_in(range.clone(), open),
-                        branches_one_by_one(&marks, range.clone(), open)
-                    );
-                }
+                assert_branches_of_a_stack(&marks, start..start + (size - start) / 2);
             }
             for _ in 0..8 {
                 let word = ["a", "b", "c"][next(3) as usize];

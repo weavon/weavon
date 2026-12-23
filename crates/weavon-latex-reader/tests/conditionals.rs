@@ -266,6 +266,74 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_that_a_macro_skips_holds_all_its_conditionals() {
+        for (text, expected) in [
+            (
+                "\\def\\m{\\ifq} \\m \\ifq A \\else SKIP \\fi B \\fi C \\fi D",
+                "[ Para [ Str \"D\" ] ]\n",
+            ),
+            (
+                "\\def\\m{\\ifq} \\m \\ifq A \\else SKIP \\fi B \\else C \\fi D \\else E \\fi F",
+                "[ Para [ Str \"E\" , Space , Str \"F\" ] ]\n",
+            ),
+            (
+                "\\def\\m{\\ifq\\ifq} \\m \\ifq A \\else SKIP \\fi B \\fi C \\fi D \\fi E",
+                "[ Para [ Str \"E\" ] ]\n",
+            ),
+            (
+                "{\\def\\m{\\ifq}\\m \\ifq A \\else SKIP \\fi B \\fi C \\fi D}",
+                "[ Para [ Span ( \"\" , [] , [] ) [ Str \"D\" ] ] ]\n",
+            ),
+            (
+                "\\def\\m{\\ifq} \\foo[\\m \\ifq ] \\else SKIP \\fi a ] \\fi b ] \\fi c",
+                "[ Para [ Str \"[c\" ] ]\n",
+            ),
+        ] {
+            assert_ok(
+                "latex",
+                &format!("\\iftrue \\newif\\ifq {text}\n"),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_in_a_verb_command_ends_before_the_first_character_that_is_no_letter() {
+        for letter in ["é", "α", "中", "ª"] {
+            assert_ok(
+                "latex",
+                &format!("\\iffalse \\verb|\\fi{letter}| a \\fi b\n"),
+                "[ Para [ Str \"b\" ] ]\n",
+            );
+        }
+        for (character, shown) in [("1", "1"), ("@", "@"), ("Ⅷ", "\\8551"), ("ि", "\\2367")] {
+            assert_ok(
+                "latex",
+                &format!("\\iffalse \\verb|\\fi{character}| \\fi\n"),
+                &format!("[ Para [ Str \"{shown}|\" ] ]\n"),
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_after_a_fi_in_a_verb_command_has_its_position() {
+        for (text, column) in [
+            ("\\iffalse \\verb|\\fi \\section x| \\fi", 29),
+            ("\\iffalse \\verb|\\fi  \\section x| \\fi", 30),
+            ("\\iffalse \\verb|\\fi é\\section x| \\fi", 30),
+            ("\\iffalse \\verb|\\else \\section x| \\fi", 31),
+            ("\\def\\t{\\iffalse}\\t \\verb|\\fi \\section x| \\fi", 39),
+        ] {
+            let mark = " ".repeat(column - 1);
+            assert_err(
+                "latex",
+                &format!("q\n\n{text}\n"),
+                &format!("Error at (line 3, column {column}):\nunexpected x\n{text}\n{mark}^\n"),
+            );
+        }
+    }
+
+    #[test]
     fn a_stop_before_the_start_ends_a_short_document() {
         for text in ["a", "\\foo[a] b", "\\foo\n\n"] {
             assert_eq!(read_until(text, 0), Err(Error::Timeout), "{text}");
@@ -318,5 +386,29 @@ mod tests {
         let start = Instant::now();
         assert_eq!(read_until(&text, 1), Err(Error::Timeout));
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_stop_ends_the_text_of_a_long_option() {
+        let opens = format!("\\def\\big{{{}\\iftrue}}\n", "a ".repeat(119));
+        let expanded = "\\big ".repeat(120_000);
+        let plain = "a ".repeat(500_000);
+        for text in [
+            format!("{opens}\\foo[{expanded}]\n"),
+            format!("\\foo[{plain}]\n"),
+        ] {
+            assert_eq!(read_until(&text, 1), Err(Error::Timeout));
+            let token = CancelToken::new();
+            let cancelled = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1));
+                    token.cancel();
+                });
+                read_with(&text, |context| {
+                    context.set_cancel_token(Some(token.clone()));
+                })
+            });
+            assert_eq!(cancelled, Err(Error::Cancelled));
+        }
     }
 }
