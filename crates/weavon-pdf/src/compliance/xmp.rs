@@ -8,9 +8,37 @@ const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 
 pub(super) type Packet = std::result::Result<Xmp, String>;
 
+const PACKET_KEYS: [(&str, &str); 2] = [("Type", "Metadata"), ("Subtype", "XML")];
+
+/// Reads the packet of the catalog. The keys of the stream must say that it
+/// is a packet (ISO 32000-1, 14.3.2).
 pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
-    let text = packet_text(doc, catalog)
-        .ok_or_else(|| "Catalog is missing readable /Metadata XMP stream.".to_owned())?;
+    let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
+        return Err("Catalog is missing readable /Metadata XMP stream.".to_owned());
+    };
+    for (key, name) in PACKET_KEYS {
+        let value = doc.lookup(&stream.dict, key);
+        if value
+            .ok()
+            .and_then(|value| value.as_name().map(|it| it == name))
+            != Some(true)
+        {
+            return Err(weavon_ast::join_text!(
+                "The /Metadata stream has no /",
+                key,
+                " /",
+                name,
+                "."
+            ));
+        }
+    }
+    let data = doc.decode_stream(&stream);
+    let Some(text) = data
+        .ok()
+        .and_then(|data| String::from_utf8(data.ok()?).ok())
+    else {
+        return Err("Catalog is missing readable /Metadata XMP stream.".to_owned());
+    };
     parse_xmp(&text)
 }
 
@@ -19,27 +47,17 @@ pub(super) fn parse_xmp(packet: &str) -> Packet {
         .map_err(|error| weavon_ast::join_text!("The XMP metadata cannot be read: ", error))
 }
 
-fn packet_text(doc: &mut Document<'_>, catalog: &Dict) -> Option<String> {
-    let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
-        return None;
-    };
-    let decoded = match doc.decode_stream(&stream) {
-        Ok(Ok(bytes)) => bytes,
-        _ => doc.encoded_stream_bytes(&stream).ok()??.into_owned(),
-    };
-    String::from_utf8(decoded).ok()
-}
-
 pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
-    if xmp.get(PDFA_ID, "part") != Some("2") {
+    let claims = |local, value: &str| xmp.is_exact(PDFA_ID, "pdfaid", local, value);
+    if !claims("part", "2") {
         return (false, "XMP metadata is missing pdfaid:part=2.".to_owned());
     }
-    let conformance = xmp.get(PDFA_ID, "conformance").unwrap_or_default();
-    if !matches!((level, conformance), (_, "U" | "A") | ('B', "B")) {
+    let is_level_b = level == 'B' && claims("conformance", "B");
+    if !is_level_b && !claims("conformance", "U") && !claims("conformance", "A") {
         let message =
             weavon_ast::join_text!("XMP metadata is missing pdfaid:conformance=", level, ".");
         return (false, message);
@@ -59,24 +77,36 @@ pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
 }
 
 pub(super) fn check_pdfua_xmp(xmp: &Packet) -> (bool, String) {
-    match xmp {
-        Ok(xmp) if xmp.get(PDFUA_ID, "part") == Some("1") => {
-            (true, "XMP metadata declares pdfuaid:part=1.".to_owned())
-        }
-        Ok(_) => (false, "XMP metadata is missing pdfuaid:part=1.".to_owned()),
-        Err(reason) => (false, reason.clone()),
+    let xmp = match xmp {
+        Ok(xmp) => xmp,
+        Err(reason) => return (false, reason.clone()),
+    };
+    if let Some(defect) = xmp.defect() {
+        let message = weavon_ast::join_text!("The XMP metadata is not valid: ", defect, ".");
+        return (false, message);
     }
+    if !xmp.is_exact(PDFUA_ID, "pdfuaid", "part", "1") {
+        return (false, "XMP metadata is missing pdfuaid:part=1.".to_owned());
+    }
+    (true, "XMP metadata declares pdfuaid:part=1.".to_owned())
 }
 
 pub(super) fn check_xmp_title(xmp: &Packet) -> (bool, String) {
-    match xmp.as_ref().map(|xmp| xmp.get(DC, "title")) {
-        Ok(None) => (false, "XMP metadata is missing <dc:title>.".to_owned()),
-        Ok(Some("")) => (false, "XMP <dc:title> is empty.".to_owned()),
-        Ok(Some(title)) => (
+    let xmp = match xmp {
+        Ok(xmp) => xmp,
+        Err(reason) => return (false, reason.clone()),
+    };
+    match xmp.get(DC, "title") {
+        None => (false, "XMP metadata is missing <dc:title>.".to_owned()),
+        Some("") => (false, "XMP <dc:title> is empty.".to_owned()),
+        Some(_) if !xmp.has_language_title() => (
+            false,
+            "XMP <dc:title> is not a text in a language.".to_owned(),
+        ),
+        Some(title) => (
             true,
             weavon_ast::join_text!("XMP metadata contains non-empty dc:title (", title, ")."),
         ),
-        Err(reason) => (false, reason.clone()),
     }
 }
 
