@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashSet, path::Path};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
-use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
+use weavon_archive::media::{decode_data_uri, mime_from_extension};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
     Attr, Block, Inline, Meta, MetaValue, Pandoc, Text,
@@ -11,18 +11,23 @@ use weavon_ast::{
 };
 use weavon_core::{
     Context, Error, FormatId, WriterOptions,
-    shared::{is_haskell_space, stringify_meta},
+    shared::{is_haskell_space, str_to, stringify_meta},
 };
 
+use crate::base64;
 use crate::schema::{NumberFormat, budget_error, charge, encode};
 use crate::{BoxError, CrateResult as Result};
+
+const INDENT: &str = "                                ";
 
 type Map<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
 
 fn finish_map(mut fields: Map<'_>) -> Map<'_> {
-    fields.reverse();
-    fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
-    fields.dedup_by(|a, b| a.0 == b.0);
+    if !fields.is_sorted_by(|a, b| a.0 < b.0) {
+        fields.reverse();
+        fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        fields.dedup_by(|a, b| a.0 == b.0);
+    }
     fields
 }
 
@@ -52,9 +57,12 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     .unwrap_or(usize::MAX);
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     check_depth(doc, context.limits.max_nesting_depth)?;
+    let mut markdown = options.clone();
+    markdown.template = None;
     let mut writer = NotebookWriter {
         context,
         options,
+        markdown,
         budget: work_limit,
         limit,
         out: String::new(),
@@ -149,6 +157,8 @@ fn cell_kind(block: &Block) -> Option<&'static str> {
 struct NotebookWriter<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
+    /// The options for the text of a Markdown cell.
+    markdown: WriterOptions,
     budget: usize,
     limit: usize,
     out: String,
@@ -181,7 +191,12 @@ impl NotebookWriter<'_> {
         if depth > self.room() {
             return Err(budget_error());
         }
-        self.out.extend(std::iter::repeat_n(' ', depth));
+        let mut left = depth;
+        while left > 0 {
+            let width = left.min(INDENT.len());
+            self.out.push_str(str_to(INDENT, width));
+            left -= width;
+        }
         Ok(())
     }
 
@@ -461,9 +476,7 @@ impl NotebookWriter<'_> {
         status?;
         attachments.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let writer = weavon_markdown_writer::writer("markdown").ok_or_else(budget_error)?;
-        let mut options = self.options.clone();
-        options.template = None;
-        let output = writer.write(&doc, &options, self.context)?;
+        let output = writer.write(&doc, &self.markdown, self.context)?;
         let bytes = output.into_bytes();
         charge(&mut self.budget, bytes.len())?;
         let source = String::from_utf8(bytes).map_err(|_| budget_error())?;
@@ -576,15 +589,18 @@ impl NotebookWriter<'_> {
             if media.contents.len() as u64 > limit {
                 return Err(budget_error());
             }
-            (media.mime_type.to_string(), media.contents.clone())
-        } else if let Some(media) = decode_data_uri(url, limit) {
-            media
+            (
+                media.mime_type.to_string(),
+                Cow::Borrowed(media.contents.as_slice()),
+            )
+        } else if let Some((mime, bytes)) = decode_data_uri(url, limit) {
+            (mime, bytes.into())
         } else if url.starts_with("http://") || url.starts_with("https://") {
             let (bytes, mime) = self.context.host().fetch_url(url, &[])?;
             (
                 mime.map(|m| m.into_string())
                     .unwrap_or_else(|| guess_mime(url).into()),
-                bytes,
+                bytes.into(),
             )
         } else {
             let mode = self.context.compat_mode();
@@ -629,7 +645,10 @@ impl NotebookWriter<'_> {
                 }
             }
             let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
-            (guess_mime(resource.mime_source(url, mode)).into(), contents)
+            (
+                guess_mime(resource.mime_source(url, mode)).into(),
+                contents.into(),
+            )
         };
         if contents.len() as u64 > limit {
             return Err(budget_error());
@@ -637,13 +656,7 @@ impl NotebookWriter<'_> {
         let size = contents.len().div_ceil(3).saturating_mul(4);
         charge(&mut self.budget, size)?;
         charge(room, size)?;
-        let encoded = base64_encode(&contents);
-        let mut payload = String::new();
-        for chunk in encoded.as_bytes().chunks(76) {
-            payload.push_str(&String::from_utf8_lossy(chunk));
-            payload.push('\n');
-        }
-        Ok((mime, payload))
+        Ok((mime, base64::encode_lines(&contents)))
     }
 }
 

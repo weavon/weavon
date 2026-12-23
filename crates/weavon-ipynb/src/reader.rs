@@ -1,16 +1,15 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, str_from, text_from};
 
 use crate::CrateResult as Result;
+use crate::base64;
 use crate::place::{Place, field};
 use crate::schema::{
     Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
     is_text, metadata, object, text,
 };
-use weavon_archive::media::{
-    base64_decode_lenient, decode_percent_bytes, extension_for_mime, sha1_hex,
-};
+use weavon_archive::media::{decode_percent_bytes, extension_for_mime, sha1_hex};
 use weavon_ast::{
     Attr, Block, Format, Inline, Meta, MetaValue, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
@@ -22,26 +21,26 @@ use weavon_core::{Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOp
 type Decoded<T> = std::result::Result<T, Fault>;
 
 fn required<'a, T>(
-    map: &Object<'a>,
+    map: JsonValue<'a>,
     key: &'static str,
     decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
 ) -> Decoded<T> {
-    map.get(key)
-        .copied()
-        .and_then(decode)
-        .ok_or(Fault::Field(key))
+    map.lookup(key).and_then(decode).ok_or(Fault::Field(key))
 }
 
 fn optional<'a, T>(
-    map: &Object<'a>,
+    map: JsonValue<'a>,
     key: &'static str,
     decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
 ) -> Decoded<Option<T>> {
-    map.get(key)
-        .copied()
+    map.lookup(key)
         .filter(|value| value.kind() != JsonKind::Null)
         .map(|value| decode(value).ok_or(Fault::Field(key)))
         .transpose()
+}
+
+fn only_object(value: JsonValue<'_>) -> Option<JsonValue<'_>> {
+    (value.kind() == JsonKind::Object).then_some(value)
 }
 
 fn string(value: JsonValue<'_>) -> Option<&str> {
@@ -92,17 +91,17 @@ pub(crate) fn read(
         }
     })?;
     let root = tape.root();
-    let root = object(root).ok_or_else(|| {
+    let root = only_object(root).ok_or_else(|| {
         decoding(&weavon_ast::join_text!(
             "Error in $: parsing Notebook failed, expected Object, but encountered ",
             root.type_name()
         ))
     })?;
     let version = root
-        .get("nbformat")
+        .lookup("nbformat")
         .filter(|value| value.kind() != JsonKind::Null)
         .map(|value| {
-            integer(*value).ok_or_else(|| match value.kind() {
+            integer(value).ok_or_else(|| match value.kind() {
                 JsonKind::Number(source) => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow ", source)),
                 _ => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, expected Number, but encountered ", value.type_name())),
             })
@@ -119,14 +118,17 @@ pub(crate) fn read(
             invalid()
         });
     }
-    let minor = optional(&root, "nbformat_minor", integer)
+    let minor = optional(root, "nbformat_minor", integer)
         .map_err(explain)?
         .unwrap_or_default();
-    let fields = optional(&root, "metadata", object)
+    let fields = optional(root, "metadata", object)
         .map_err(explain)?
         .unwrap_or_default();
+    let mut markdown = options.clone();
+    markdown.standalone = false;
     let mut notebook = Notebook {
         options,
+        markdown,
         budget: usize::try_from(
             context
                 .limits
@@ -150,11 +152,11 @@ pub(crate) fn read(
         .unwrap_or("python");
     let mut places = place.get("cells").children();
     let cells = if version == 4 {
-        required(&root, "cells", array)
+        required(root, "cells", array)
             .map_err(explain)?
             .collect::<Vec<_>>()
     } else {
-        if root.get("worksheets").is_none() {
+        if root.lookup("worksheets").is_none() {
             return Err(decoding("Error in $: key \"worksheets\" not found"));
         }
         let mut cells = Vec::new();
@@ -162,9 +164,9 @@ pub(crate) fn read(
         for (_, sheet) in place.get("worksheets").children() {
             places.extend(sheet.get("cells").children());
         }
-        for sheet in required(&root, "worksheets", array).map_err(explain)? {
-            let sheet = object(sheet).ok_or_else(|| explain(Fault::Field("worksheets")))?;
-            cells.extend(required(&sheet, "cells", array).map_err(explain)?);
+        for sheet in required(root, "worksheets", array).map_err(explain)? {
+            let sheet = only_object(sheet).ok_or_else(|| explain(Fault::Field("worksheets")))?;
+            cells.extend(required(sheet, "cells", array).map_err(explain)?);
         }
         cells
     };
@@ -188,9 +190,9 @@ pub(crate) fn read(
     for (number, cell) in (1_usize..).zip(cells) {
         let place = places.next().unwrap_or_default().1;
         let index = blocks.len();
-        let block = object(cell)
+        let block = only_object(cell)
             .ok_or(Fault::CellNotObject)
-            .and_then(|cell| notebook.cell(&cell, (index, place), language, version < 4))
+            .and_then(|cell| notebook.cell(cell, (index, place), language, version < 4))
             .map_err(|fault| fault.explain(&weavon_ast::join_text!("Cell ", number), native))?;
         blocks.push(block);
     }
@@ -205,6 +207,8 @@ pub(crate) fn read(
 
 struct Notebook<'a> {
     options: &'a ReaderOptions,
+    /// The options for the text of a Markdown cell.
+    markdown: ReaderOptions,
     context: &'a mut Context,
     budget: usize,
     spans: SourceMap,
@@ -239,7 +243,7 @@ impl Notebook<'_> {
 
     fn cell(
         &mut self,
-        cell: &Object<'_>,
+        cell: JsonValue<'_>,
         (index, place): (usize, Place<'_>),
         language: &str,
         legacy: bool,
@@ -267,14 +271,15 @@ impl Notebook<'_> {
                 let mut prefix = 0;
                 if kind == "heading" {
                     let level = required(cell, "level", integer)?.clamp(1, 6) as usize;
-                    source.insert_str(0, str_from("###### ", 6 - level));
+                    source
+                        .to_mut()
+                        .insert_str(0, str_from("###### ", 6 - level));
                     prefix = level + 1;
                     *attr.classes.at_mut(1) = "markdown".into_text();
                 }
-                let mut options = self.options.clone();
-                options.standalone = false;
                 let mut blocks =
-                    weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
+                    weavon_markdown::read_markdown(&source, "", &self.markdown, self.context)?
+                        .blocks;
                 let spans = std::mem::take(self.context.span_table_mut());
                 let pieces = place.get("source").pieces(prefix);
                 for (path, entry) in spans.iter() {
@@ -343,7 +348,7 @@ impl Notebook<'_> {
                 )? {
                     push(&mut attr, "execution_count", &count.to_string());
                 }
-                if legacy && cell.get("language").is_some() {
+                if legacy && cell.lookup("language").is_some() {
                     let language = required(cell, "language", string)?;
                     push(&mut attr, "language", language);
                 }
@@ -351,10 +356,10 @@ impl Notebook<'_> {
                 let mut blocks = vec![code];
                 let mut places = place.get("outputs").children().into_iter();
                 for output in required(cell, "outputs", array)? {
-                    let output = object(output).ok_or(Fault::Field("outputs"))?;
+                    let output = only_object(output).ok_or(Fault::Field("outputs"))?;
                     let place = places.next().unwrap_or_default().1;
                     let path = [index, blocks.len()];
-                    blocks.push(self.output(&output, path, place, legacy)?);
+                    blocks.push(self.output(output, path, place, legacy)?);
                 }
                 blocks
             }
@@ -377,7 +382,7 @@ impl Notebook<'_> {
 
     fn output(
         &mut self,
-        output: &Object<'_>,
+        output: JsonValue<'_>,
         [cell, index]: [usize; 2],
         place: Place<'_>,
         legacy: bool,
@@ -409,7 +414,7 @@ impl Notebook<'_> {
                         trace.push_str(line.as_str().ok_or(Fault::Field("traceback"))?);
                         trace.push('\n');
                     }
-                    trace
+                    trace.into()
                 };
                 if none {
                     vec![]
@@ -421,7 +426,7 @@ impl Notebook<'_> {
                         if all {
                             text.into_text()
                         } else {
-                            strip_terminal(&text).into_text()
+                            strip_terminal(text).into_text()
                         },
                     )]
                 }
@@ -435,7 +440,7 @@ impl Notebook<'_> {
                     };
                     let count = if !legacy
                         && self.context.compat_mode().is_native()
-                        && (output.get(key)).is_some_and(|count| count.kind() == JsonKind::Null)
+                        && (output.lookup(key)).is_some_and(|count| count.kind() == JsonKind::Null)
                     {
                         "null".to_owned()
                     } else {
@@ -451,7 +456,7 @@ impl Notebook<'_> {
                 let mut data = if legacy {
                     LEGACY_MIMES
                         .into_iter()
-                        .filter_map(|(key, mime)| output.get(key).map(|raw| (mime, *raw)))
+                        .filter_map(|(key, mime)| output.lookup(key).map(|raw| (mime, raw)))
                         .collect()
                 } else {
                     required(output, "data", object)?
@@ -538,7 +543,7 @@ impl Notebook<'_> {
         Ok(Block::div(attr, blocks))
     }
 
-    fn media(&mut self, mime: &str, text: String, path: Option<&str>) -> Result<String> {
+    fn media(&mut self, mime: &str, text: Cow<'_, str>, path: Option<&str>) -> Result<String> {
         let limit = usize::try_from(self.context.limits.max_resource_size)
             .unwrap_or(usize::MAX)
             .min(self.budget);
@@ -546,9 +551,9 @@ impl Notebook<'_> {
             if text.len() > limit {
                 return Err(budget_error());
             }
-            text.into_bytes()
+            text.into_owned().into_bytes()
         } else {
-            base64_decode_lenient(&text, limit).ok_or_else(budget_error)?
+            base64::decode(&text, limit).ok_or_else(budget_error)?
         };
         let path = path.map(str::to_owned).unwrap_or_else(|| {
             let mut name = sha1_hex(&bytes);
@@ -608,18 +613,25 @@ fn rank(mime: &str, preferred: &str) -> Option<u8> {
     })
 }
 
-fn strip_terminal(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.next() == Some('[') {
+fn strip_terminal(text: Cow<'_, str>) -> Cow<'_, str> {
+    if !text.contains('\x1b') {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = &*text;
+    while let Some((plain, escape)) = rest.split_once('\x1b') {
+        out.push_str(plain);
+        let mut chars = escape.chars();
+        if chars.next() == Some('[') {
             match chars.find(|c| ('@'..='~').contains(c)) {
                 Some('m') => {}
-                _ => break,
+                _ => return out.into(),
             }
         } else {
-            out.push(c);
+            out.push('\x1b');
         }
+        rest = chars.as_str();
     }
-    out
+    out.push_str(rest);
+    out.into()
 }
