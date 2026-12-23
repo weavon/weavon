@@ -10,7 +10,7 @@ use weavon_core::shared::sections::slide_level;
 use weavon_layout::Tape;
 
 use crate::LatexWriter;
-use crate::shared::{Dimension, parse_dimension};
+use crate::shared::{Dimension, Test, blocks_any, inlines_any, parse_dimension};
 
 /// The frame options that a class or an attribute of a slide heading can set.
 const FRAME_OPTIONS: &[&str] = &[
@@ -152,6 +152,29 @@ fn sections<'b>(
     }
     close_sections(&mut stack, i64::MIN);
     Ok(stack.pop().map(|entry| entry.2).unwrap_or_default())
+}
+
+/// Returns `true` when an element of the node passes a test.
+fn node_any(
+    node: &Node<'_>,
+    depth: usize,
+    inline_test: Test<'_, Inline>,
+    block_test: Test<'_, Block>,
+) -> bool {
+    let (title, children): (&[Inline], _) = match node {
+        Node::Block(block) => {
+            return blocks_any(std::slice::from_ref(*block), depth, inline_test, block_test);
+        }
+        Node::Rule => return false,
+        Node::Div { children, .. } => (&[], children),
+        Node::Section {
+            title, children, ..
+        } => (title, children),
+    };
+    inlines_any(title, depth, inline_test, block_test)
+        || children
+            .iter()
+            .any(|child| node_any(child, depth, inline_test, block_test))
 }
 
 fn close_sections(stack: &mut Vec<Frame<'_>>, level: i64) {
@@ -410,11 +433,26 @@ impl LatexWriter<'_> {
         anchor: bool,
     ) -> Result<()> {
         self.empty_line = true;
-        let title = self.record(|w| w.write_inlines(title))?;
-        let (contents, has_code) = self.record_frame_contents(nodes)?;
+        let (record, has_code) = match self.frame_holds_code(nodes) {
+            Some(has_code) => (None, has_code),
+            None => {
+                let title = self.record(|w| w.write_inlines(title))?;
+                let (contents, has_code) = self.record_frame_contents(nodes)?;
+                (Some((title, contents)), has_code)
+            }
+        };
         let options = frame_options(attr, has_code);
         self.out.text_parts(&["\\begin{frame}", &options, "{"]);
-        self.emit(title);
+        let contents = match record {
+            Some((title, contents)) => {
+                self.emit(title);
+                Some(contents)
+            }
+            None => {
+                self.write_inlines(title)?;
+                None
+            }
+        };
         self.out.text("}");
         if anchor && !attr.id.is_empty() {
             self.out.cr();
@@ -422,15 +460,44 @@ impl LatexWriter<'_> {
         }
         self.out.cr();
         self.write_columns(attr, |w| {
-            w.write_language_and_direction(attr, |w| {
-                w.emit(contents);
-                Ok(())
-            })
+            w.write_language_and_direction(attr, |w| w.write_frame_contents(nodes, contents))
         })?;
         self.out.cr();
         self.out.text("\\end{frame}");
         self.flush_pending_notes();
         Ok(())
+    }
+
+    /// Tells whether the contents of a frame hold code. The result is `None`
+    /// when only the output tells it, because the writer can skip an element.
+    fn frame_holds_code(&self, nodes: &[&Node<'_>]) -> Option<bool> {
+        let any = |inline_test: Test<'_, Inline>, block_test: Test<'_, Block>| {
+            nodes
+                .iter()
+                .any(|node| node_any(node, self.max_depth, inline_test, block_test))
+        };
+        let code = any(&|inline| matches!(inline, Inline::Code(_)), &|block| {
+            matches!(block, Block::CodeBlock(..))
+        });
+        if code
+            && any(&|inline| matches!(inline, Inline::Cite(_)), &|block| {
+                matches!(block, Block::Table(_) | Block::Figure(_))
+            })
+        {
+            return None;
+        }
+        Some(code)
+    }
+
+    /// Writes the contents of a frame, or the record of them.
+    fn write_frame_contents(&mut self, nodes: &[&Node<'_>], record: Option<Tape>) -> Result<()> {
+        match record {
+            Some(contents) => {
+                self.emit(contents);
+                Ok(())
+            }
+            None => self.write_nodes(nodes),
+        }
     }
 
     /// Renders the contents of a frame into a tape and tells whether they hold code.
@@ -443,11 +510,17 @@ impl LatexWriter<'_> {
     }
 
     fn write_untitled_frame(&mut self, nodes: &[&Node<'_>]) -> Result<()> {
-        let (contents, fragile) = self.record_frame_contents(nodes)?;
+        let (contents, fragile) = match self.frame_holds_code(nodes) {
+            Some(fragile) => (None, fragile),
+            None => {
+                let (contents, fragile) = self.record_frame_contents(nodes)?;
+                (Some(contents), fragile)
+            }
+        };
         let options = if fragile { "[fragile]" } else { "" };
         self.out.text_parts(&["\\begin{frame}", options]);
         self.out.cr();
-        self.emit(contents);
+        self.write_frame_contents(nodes, contents)?;
         self.out.cr();
         self.out.text("\\end{frame}");
         self.flush_pending_notes();
