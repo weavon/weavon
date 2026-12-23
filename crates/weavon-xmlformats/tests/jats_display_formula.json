@@ -1,0 +1,154 @@
+[
+ {
+  "body": "<disp-formula id=\"total\"></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\">text</disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\">text</disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><tex-math>17+24</tex-math></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><tex-math>17+24</tex-math></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><label>1</label><tex-math>17+24</tex-math></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><label>1</label><tex-math>17+24</tex-math></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><mml:math><mml:mi>x</mml:mi></mml:math></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]}]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><mml:math><mml:mi>x</mml:mi></mml:math></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><label>1</label><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><label>1</label><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><label>1</label><alternatives><tex-math>17+24</tex-math></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><label>1</label><alternatives><tex-math>17+24</tex-math></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><mml:math><mml:mi>x</mml:mi></mml:math></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><mml:math><mml:mi>x</mml:mi></mml:math></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><label>1</label><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><label>1</label><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><label>1</label><alternatives><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><label>1</label><alternatives><tex-math>17+24</tex-math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><mml:math><mml:mi>x</mml:mi></mml:math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><mml:math><mml:mi>x</mml:mi></mml:math><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math></alternatives><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><tex-math>17+24</tex-math></alternatives><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"17+24\"]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></alternatives><graphic xlink:href=\"total.svg\"><alt-text>17 plus 24</alt-text></graphic></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"17\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plus\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"24\"}],[\"total.svg\",\"\"]]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ },
+ {
+  "body": "<disp-formula id=\"total\"><alternatives><textual-form>z</textual-form></alternatives></disp-formula>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}]]}]}"
+ },
+ {
+  "body": "<p>Before <disp-formula id=\"total\"><alternatives><textual-form>z</textual-form></alternatives></disp-formula> after.</p>",
+  "json": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"}]},{\"t\":\"Div\",\"c\":[[\"total\",[\"disp-formula\"],[]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after.\"}]}]}"
+ }
+]

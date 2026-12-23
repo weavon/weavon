@@ -104,13 +104,16 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 
 18. Each edit writes a copy by default, on the command line and in `weavon mcp`. The source file does not change.
 19. An edit replaces the source only with two inputs. The first input is an explicit request, `--in-place` on the command line or `"in_place": true` in an MCP call. The second input is the expected SHA-256 of the source, `--expect-sha256 HEX` or `"expect_sha256"`. Weavon refuses `--in-place` with no expected SHA-256.
-20. An in-place edit does these steps in this order. When a step fails, Weavon deletes the temporary file, keeps the source, and refuses the edit.
+20. An in-place edit does these steps in this order. When a step before the rename fails, Weavon deletes the temporary file, keeps the source, and refuses the edit.
     1. Compare the SHA-256 of the source with the expected SHA-256. A difference gives `E_ADDRESS_STALE`.
-    2. Write the result to a temporary file in the folder of the source.
+    2. Write the result to a temporary file in the folder of the source, and sync the file to the disk.
     3. Open the temporary file again and read it with the reader of its format. Check that each target holds the new content. Check that each part outside the targets holds the same content as in the source revision.
-    4. Compute the SHA-256 of the source again. A difference from step 1 gives `E_ADDRESS_STALE`.
-    5. Write a recovery record that names the source, its SHA-256 and the temporary file. A later run uses the record to finish or remove an interrupted write.
-    6. Rename the temporary file over the source in one atomic step. Then delete the recovery record.
+    4. Take the lock of the edit. When a different Weavon edit keeps the lock, refuse the edit.
+    5. Write the bytes of the source to an undo copy in the same folder, sync the copy, and read it again. The name of the copy holds the SHA-256 of the source and ends with `.undo`. When a file with this name holds other data, refuse the edit.
+    6. On Unix, sync the folder, so that the undo copy is on the disk before the source changes. `weavon mcp` continues with no sync when the permissions or the file system do not allow one.
+    7. Read the source again at the path that the rename uses. A difference from step 1 gives `E_ADDRESS_STALE`.
+    8. Rename the temporary file over the source in one atomic step.
+    9. On Unix, sync the folder again by the rule of step 6, and release the lock. The undo copy stays. When this sync fails, the source already holds the result, and Weavon reports the error.
 21. Each edit returns a receipt, the root object `"weavon.receipt"` of [0003](0003-stability.md).
 
     | Field | Required | JSON type | Content |
@@ -136,7 +139,7 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 - DOCX pages depend on the fonts and the layout. A page with its `AnalysisId` names one layout. A bare page names different text on two machines, as 0002 says.
 - A copy by default keeps the source when an edit is wrong. An agent can make a wrong edit, and the MCP default is the same as the command-line default.
 - The two checks of the SHA-256 find a change by a different program before the write and during the write. The read of the temporary file finds a writer error before the rename.
-- The recovery record lets a later run clean up after a crash. This decides the crash case that the later records of [0001](0001-commands.md) name.
+- The undo copy is complete before the rename. So an edit that stops at any step leaves the source, or the result with its undo copy. This decides the crash case that the later records of [0001](0001-commands.md) name.
 - Explicit mappings let a program update its stored locators with no knowledge of the block rules of each format.
 
 ## Rejected options

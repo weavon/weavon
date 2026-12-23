@@ -45,33 +45,53 @@ impl CountingAllocator {
         self.ceiling.load(Relaxed) != 0
     }
 
-    #[inline]
-    fn counted(&self, bytes: usize, allocate: impl FnOnce() -> *mut u8) -> *mut u8 {
-        let ceiling = self.ceiling.load(Relaxed).cast_signed();
-        if ceiling == 0 {
-            return allocate();
+    #[inline(always)]
+    fn allocate(&self, bytes: usize, system: impl Fn() -> *mut u8) -> *mut u8 {
+        if self.counting() {
+            self.allocate_counted(bytes, system)
+        } else {
+            system()
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn allocate_counted(&self, bytes: usize, system: impl Fn() -> *mut u8) -> *mut u8 {
+        if !self.reserve(bytes.cast_signed()) {
+            return ptr::null_mut();
+        }
+        let block = system();
+        if block.is_null() {
+            self.release(bytes);
+        }
+        block
+    }
+
+    #[inline(never)]
+    fn reserve(&self, bytes: isize) -> bool {
+        let ceiling = self.ceiling.load(Relaxed).cast_signed();
         let mut live = self.net_bytes.load(Relaxed);
-        loop {
-            let Some(next) = live
-                .checked_add(bytes.cast_signed())
-                .filter(|&next| next <= ceiling)
-            else {
-                return ptr::null_mut();
-            };
+        while let Some(next) = live.checked_add(bytes).filter(|&next| next <= ceiling) {
             match self
                 .net_bytes
                 .compare_exchange_weak(live, next, Relaxed, Relaxed)
             {
-                Ok(_) => break,
+                Ok(_) => return true,
                 Err(now) => live = now,
             }
         }
-        let block = allocate();
-        if block.is_null() {
-            self.net_bytes.fetch_sub(bytes.cast_signed(), Relaxed);
-        }
-        block
+        false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn free_counted(&self, bytes: usize, system: impl Fn()) {
+        system();
+        self.release(bytes);
+    }
+
+    fn release(&self, bytes: usize) {
+        self.net_bytes.fetch_sub(bytes.cast_signed(), Relaxed);
     }
 }
 
@@ -91,22 +111,25 @@ unsafe impl GlobalAlloc for CountingAllocator {
     #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: The caller keeps the contract of `GlobalAlloc::alloc`.
-        self.counted(layout.size(), || unsafe { System.alloc(layout) })
+        self.allocate(layout.size(), move || unsafe { System.alloc(layout) })
     }
 
     #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: The caller keeps the contract of `GlobalAlloc::alloc_zeroed`.
-        self.counted(layout.size(), || unsafe { System.alloc_zeroed(layout) })
+        self.allocate(layout.size(), move || unsafe {
+            System.alloc_zeroed(layout)
+        })
     }
 
     #[inline(never)]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         // SAFETY: The caller keeps the contract of `GlobalAlloc::dealloc`.
-        unsafe { System.dealloc(block, layout) };
+        let system = move || unsafe { System.dealloc(block, layout) };
         if self.counting() {
-            self.net_bytes
-                .fetch_sub(layout.size().cast_signed(), Relaxed);
+            self.free_counted(layout.size(), system);
+        } else {
+            system();
         }
     }
 
@@ -116,13 +139,14 @@ unsafe impl GlobalAlloc for CountingAllocator {
             // SAFETY: The caller keeps the contract of `GlobalAlloc::realloc`.
             let moved = unsafe { System.realloc(block, layout, size) };
             if !moved.is_null() && self.counting() {
-                self.net_bytes
-                    .fetch_sub((layout.size() - size).cast_signed(), Relaxed);
+                self.release(layout.size() - size);
             }
             return moved;
         };
         // SAFETY: The caller keeps the contract of `GlobalAlloc::realloc`.
-        self.counted(growth, || unsafe { System.realloc(block, layout, size) })
+        self.allocate(growth, move || unsafe {
+            System.realloc(block, layout, size)
+        })
     }
 }
 

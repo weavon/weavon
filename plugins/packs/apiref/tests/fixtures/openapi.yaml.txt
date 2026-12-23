@@ -1,0 +1,139 @@
+meta title: Orders API
+meta version: 1.4.0
+para: Orders and customers of a shop.
+para: Use this API to [i:read] and create orders.
+h2: Limits
+para: A client can send 100 requests in one minute.
+term: Version
+: plain: 1.4.0
+term: OpenAPI
+: plain: 3.1.0
+term: Contact
+: plain: [API team](https://shop.example/support), [api@shop.example](mailto:api@shop.example)
+term: Licence
+: plain: [MIT](https://opensource.org/license/mit)
+term: Terms of service
+: plain: [https://shop.example/terms](https://shop.example/terms)
+term: Documentation
+: plain: [Guide for clients](https://shop.example/guide)
+h1: Servers
+th: URL | Description
+td: `https://{region}.shop.example/v1` | Production. Variable `region`. Default `eu`. One of `eu`, `us`. The region of the customer.
+td: `http://localhost:8080` |
+h1: Authentication
+th: Name | Type | Details | Description
+td: `bearer` | http | Scheme `bearer`. Bearer format `JWT`. |
+td: `key` | apiKey | In `header`. Name `X-Key`. | The key of a partner.
+td: `login` | oauth2 | Flow `authorizationCode`. Authorization URL `https://login.shop.example/authorize`. Token URL `https://login.shop.example/token`. Scope `orders.read` (Read orders). Scope `orders.write` (Create orders). |
+h1: Operations
+h2#tag-orders: orders
+para: Create and read orders.
+h3#operation-listOrders: List the orders
+para: `GET /orders`
+para: Gives the newest order first.
+para: Authorization `bearer`.
+h4: Parameters
+th: Name | In | Type | Description
+td: `X-Trace` | header | string (uuid) | An identifier for the logs.
+td: `limit` | query | integer | The largest number of orders. Default `20`. Minimum `1`. Maximum `100`.
+td: `state` | query | array of [`State`](#schema-State) | Deprecated.
+h4: Responses
+th: Status | Description | Content type | Schema
+td: `200` | The orders. | `application/json` | array of [`Order`](#schema-Order)
+td: `default` | The request failed. | `application/problem+json` | object
+th: Header | Status | Type | Description
+td: `X-Total` | `200` | integer | The number of all orders.
+para: Fields of the default response `application/problem+json`.
+th: Field | Type | Required
+td: `title` | string | yes
+td: `status` | integer |
+h3#operation-createOrder: Create an order
+para: `POST /orders`
+para: Authorization `bearer` and `key`, or `login` with `orders.write`.
+h4: Parameters
+th: Name | In | Type | Description
+td: `X-Trace` | header | string (uuid) | An identifier for the logs.
+h4: Request body
+para: The new order.
+para: Required.
+th: Content type | Schema
+td: `application/json` | [`NewOrder`](#schema-NewOrder)
+para: Example of the request `application/json`.
+code: {\n  "customer": 7,\n  "lines": [\n    {\n      "sku": "A-1",\n      "count": 2\n    }\n  ]\n}
+h4: Responses
+th: Status | Description | Content type | Schema
+td: `201` | The order was created. | `application/json` | [`Order`](#schema-Order)
+para: Callback `stateChanged`
+h4#operation-POST---request.body--callbackUrl-: The state of the order changed
+para: `POST {$request.body#/callbackUrl}`
+para: Authorization `bearer`.
+h5: Request body
+th: Content type | Schema
+td: `application/json` | [`Order`](#schema-Order)
+h5: Responses
+th: Status | Description
+td: `204` | Received.
+h2#tag-customers: customers
+h3#operation-GET--customers--id-: Read a customer
+para: `GET /customers/{id}`
+para: [b:Deprecated.]
+para: Authorization none.
+h4: Parameters
+th: Name | In | Type | Required
+td: `id` | path | integer (int64) | yes
+h4: Responses
+th: Status | Description | Content type | Schema
+td: `200` | The customer. | `application/json` | [`Customer`](#schema-Customer)
+h2: Other operations
+h3#operation-GET--health: `GET /health`
+para: Authorization `bearer`.
+h4: Responses
+th: Status | Description
+td: `200` | The service is ready.
+h1: Webhooks
+h2#operation-POST-orderPaid: A customer paid an order
+para: `POST orderPaid`
+para: Authorization `bearer`.
+h3: Request body
+th: Content type | Schema
+td: `application/json` | [`Order`](#schema-Order)
+h3: Responses
+th: Status | Description
+td: `200` | Received.
+h1: Schemas
+h2#schema-State: State
+para: The state of an order.
+para: Type string. Default `open`. One of `open`, `paid`, `sent`.
+h2#schema-Line: Line
+th: Field | Type | Required | Description
+td: `sku` | string | yes | Pattern `^[A-Z]-[0-9]+$`. Example `A-1`.
+td: `count` | integer | yes | Minimum `1`.
+td: `note` | string or null |  | Maximum length `200`.
+h2#schema-NewOrder: NewOrder
+th: Field | Type | Required | Description
+td: `customer` | integer (int64) | yes | The customer.
+td: `lines` | array of [`Line`](#schema-Line) | yes | Minimum items `1`.
+td: `callbackUrl` | string (uri) |  | Write only.
+td: `address` | object |  | The place of delivery.
+td: `address.city` | string |  |
+td: `address.position` | object |  |
+td: `address.position.lat` | number |  |
+td: `address.position.lon` | number |  |
+h2#schema-Order: Order
+para: An order with its state.
+para: Type [`NewOrder`](#schema-NewOrder) and object.
+th: Field | Type | Required | Description
+td: `id` | integer | yes | Read only.
+td: `state` | [`State`](#schema-State) |  |
+td: `parent` | [`Order`](#schema-Order) |  |
+h2#schema-Customer: Customer
+para: Type [`Person`](#schema-Person) or [`Company`](#schema-Company). Discriminator `kind`.
+h2#schema-Person: Person
+th: Field | Type | Description
+td: `kind` | string | Always `person`.
+td: `name` | string |
+h2#schema-Company: Company
+th: Field | Type | Description
+td: `kind` | string | Always `company`.
+td: `name` | string |
+td: `labels` | map of string |

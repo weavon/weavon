@@ -180,12 +180,10 @@ pub(crate) fn inline_image(
         return Ok(None);
     };
     let source = SliceSource(data);
-    let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, doc.limits());
-    let Some(data) = readable(decoded)? else {
-        return Ok(None);
-    };
-    doc.count_decoded(data.len())?;
-    Ok(Some((data, codec)))
+    let decoded = doc.decode_counted(None, |limits| {
+        stream::decode_data(&source, 0, data.len() as u64, &steps, limits)
+    });
+    Ok(readable(decoded)?.map(|data| (data, codec)))
 }
 
 /// Gives `None` for an error of the data, and the error for a stop of the

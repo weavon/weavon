@@ -576,11 +576,22 @@ fn docbook_literal(el: &Element) -> String {
     text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
 }
 
+pub(super) fn is_math(el: &Element) -> bool {
+    name(el) == "tex-math" || name(el) == "math" && el.elements().next().is_some()
+}
+
+/// A display formula stays in the paragraph when math is its only element
+/// (oracle).
+fn is_lone_math(formula: &Element) -> bool {
+    let mut children = formula.elements();
+    let (Some(only), None) = (children.next(), children.next()) else {
+        return false;
+    };
+    is_math(only) || name(only) == "alternatives" && only.elements().any(is_math)
+}
+
 pub(super) fn jats_nested_block(el: &Element) -> bool {
-    (name(el) == "disp-formula"
-        && el
-            .elements()
-            .any(|child| matches!(name(child), "abstract" | "graphic")))
+    (name(el) == "disp-formula" && !is_lone_math(el))
         || weavon_ast::is_name!(
             name(el),
             "p" | "disp-quote" | "list" | "def-list" | "table-wrap" | "fig" | "preformat" | "code"

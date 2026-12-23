@@ -111,6 +111,34 @@ impl Rarity {
     fn total(&self, bag: &Bag) -> u64 {
         bag.tokens().iter().map(|&t| self.weight(t)).sum()
     }
+
+    /// The weighted Dice score of two bags in percent. Two bags with only
+    /// function words count each token as one.
+    pub(crate) fn percent(&self, a: &Bag, b: &Bag, budget: &mut Budget<'_>) -> u32 {
+        if a == b {
+            return 100;
+        }
+        let (small, large) = if a.0.len() <= b.0.len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if small.0.is_empty() || !budget.spend(small.0.len()) {
+            return 0;
+        }
+        let common = || small.0.iter().filter(|&&token| large.contains(token));
+        if common().next().is_none() {
+            return 0;
+        }
+        budget.spend(a.0.len() + b.0.len());
+        let mut num = 2 * common().map(|&token| self.weight(token)).sum::<u64>();
+        let mut den = self.total(a) + self.total(b);
+        if den == 0 {
+            num = 2 * common().count() as u64;
+            den = (a.0.len() + b.0.len()) as u64;
+        }
+        u32::try_from(num * 100 / den).unwrap_or(100)
+    }
 }
 
 fn log2_q16(x: u64) -> u64 {

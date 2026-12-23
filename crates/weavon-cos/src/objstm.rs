@@ -8,10 +8,10 @@ use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
-use crate::lexer::{Token, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::parse_object;
+use crate::syntax::{ParsePolicy, Token};
 
 const CACHE_BYTES: usize = 8 << 20;
 
@@ -46,24 +46,31 @@ impl ObjStm {
         if count > limits.max_objects {
             return Err(CosError::Limit(Limit::Objects));
         }
+        let repair = limits.policy == ParsePolicy::Repair;
         let src = SliceSource(data.as_slice());
         let mut cur = Cursor::new(&src, 0, limits);
         let mut header = Vec::new();
         for _ in 0..count {
-            let pair = (next_token(&mut cur)?, next_token(&mut cur)?);
+            let pair = (cur.next_token()?, cur.next_token()?);
             let (Some(Token::Int(num)), Some(Token::Int(at))) = pair else {
+                if repair {
+                    break;
+                }
                 return Err(malformed(
                     "the header of an object stream is not pairs of integers",
                 ));
             };
             let (Ok(num), Ok(at)) = (u32::try_from(num), usize::try_from(at)) else {
+                if repair {
+                    break;
+                }
                 return Err(malformed(
                     "the header of an object stream has a negative value",
                 ));
             };
             header.push((num, first.saturating_add(at)));
         }
-        if cur.pos() > first as u64 || first > data.len() {
+        if !repair && (cur.pos() > first as u64 || first > data.len()) {
             return Err(malformed(
                 "the /First value of an object stream is not between its header and its end",
             ));
@@ -73,7 +80,11 @@ impl ObjStm {
             .iter()
             .zip(ends.chain([data.len()]))
             .map(|(&(num, start), end)| {
-                (start <= end && end <= data.len()).then_some((num, start..end))
+                if start <= end && end <= data.len() {
+                    Some((num, start..end))
+                } else {
+                    repair.then_some((num, start.min(data.len())..data.len()))
+                }
             })
             .collect::<Option<_>>()
             .ok_or_else(|| malformed("the offsets of an object stream go down or past its end"))?;
@@ -85,15 +96,28 @@ impl ObjStm {
     }
 
     pub(crate) fn get(&self, num: u32, index: u32, limits: &CosLimits) -> Result<Object> {
+        parse_object(&self.data[self.range(num, index)?], limits)
+    }
+
+    pub(crate) fn range(&self, num: u32, index: u32) -> Result<Range<usize>> {
         match self.objects.get(index as usize) {
-            Some((found, bytes)) if *found == num => {
-                parse_object(&self.data[bytes.clone()], limits)
-            }
+            Some((found, range)) if *found == num => Ok(range.clone()),
             _ => Err(CosError::malformed(
                 self.offset,
                 "the place of a compressed object in its object stream holds another object",
             )),
         }
+    }
+}
+
+pub(crate) struct Member {
+    pub(crate) objstm: Arc<ObjStm>,
+    pub(crate) range: Range<usize>,
+}
+
+impl AsRef<[u8]> for Member {
+    fn as_ref(&self) -> &[u8] {
+        &self.objstm.data[self.range.clone()]
     }
 }
 

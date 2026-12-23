@@ -2,11 +2,11 @@ use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
-use crate::lexer::{is_number_start, is_regular, is_whitespace, operator, skip_space};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::Parser;
 use crate::serialize::write_object;
+use crate::syntax::{is_number_start, is_regular, is_whitespace};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
@@ -35,7 +35,7 @@ pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
     let mut operands = Vec::new();
     let mut entries = 0usize;
     loop {
-        skip_space(&mut cur)?;
+        cur.skip_space()?;
         let Some(byte) = cur.peek()? else {
             break;
         };
@@ -47,7 +47,7 @@ pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
             operands.push(Parser::new(&mut cur).object(0)?);
             continue;
         }
-        let word = operator(&mut cur)?;
+        let word = cur.operator()?;
         match word.as_slice() {
             b"true" => operands.push(Object::Bool(true)),
             b"false" => operands.push(Object::Bool(false)),
@@ -68,7 +68,7 @@ pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
 fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
     let mut entries = Vec::new();
     loop {
-        skip_space(cur)?;
+        cur.skip_space()?;
         let start = cur.pos();
         match cur.peek()? {
             None => {
@@ -85,7 +85,7 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
                 entries.push((key, value));
             }
             Some(_) => {
-                if operator(cur)? != b"ID" {
+                if cur.operator()? != b"ID" {
                     return Err(CosError::malformed(
                         start,
                         "an inline image has an operator before ID",

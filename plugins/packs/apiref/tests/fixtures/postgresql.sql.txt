@@ -1,0 +1,38 @@
+h1: Tables
+h2#table-public.customers: public.customers
+para: The people that buy things.
+th: Column | Type | Required | Key | Default | Description
+td: `id` | `bigint` | yes | primary |  | Option `GENERATED ALWAYS AS IDENTITY`.
+td: `email` | `email` | yes | unique |  | Used to log in.
+td: `name` | `character varying(80)` | yes |  | `'nobody'::character varying` |
+td: `tags` | `text[]` |  |  | `'{}'::text[]` |
+td: `created_at` | `timestamp with time zone` | yes |  | `now()` |
+th: Index | Columns | Unique
+td: `customers_email` | `email` | yes
+h2#table-public.orders: public.orders
+para: One row for each order.
+th: Column | Type | Required | Key | Default | Description
+td: `id` | `bigint` | yes | primary |  |
+td: `customer_id` | `bigint` | yes |  |  | References [`public.customers`](#table-public.customers) (`id`), on delete cascade.
+td: `state` | `public.order_state` | yes |  | `'open'` |
+td: `total` | `numeric(10,2)` |  |  |  | The price with tax. Check `total >= 0`.
+td: `parent_id` | `bigint` |  |  |  |
+th: Constraint | Name | Columns | Details
+td: Check | `total_limit` |  | `total < 100000`
+td: Primary key | `orders_pkey` | `id` |
+td: Foreign key | `orders_parent_fkey` | `parent_id` | References [`public.orders`](#table-public.orders) (`id`), on update cascade, on delete set null.
+th: Index | Columns | Details
+td: `orders_state` | `state`, `lower(id::text) DESC` | `USING btree WHERE (state <> 'paid')`
+h1: Views
+h2#view-open_orders: open_orders
+code: SELECT id, total\nFROM public.orders\nWHERE state = 'open'
+h1: Types
+h2#type-public.order_state: public.order_state
+term: Values
+: plain: `open`, `paid`, `it's sent`
+h2#type-address: address
+th: Field | Type
+td: `street` | `text`
+td: `city` | `text`
+h2#type-email: email
+code: AS text CHECK (VALUE ~ '@')

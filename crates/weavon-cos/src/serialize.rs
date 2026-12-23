@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
-use crate::lexer::is_regular;
 use crate::object::{Dict, Name, Object, PdfString, StringForm};
+use crate::syntax::is_regular;
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 

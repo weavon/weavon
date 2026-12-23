@@ -1,5 +1,6 @@
 use weavon_core::CompatMode;
 
+use super::super::directory::{EndRecord, parse_directory};
 use super::super::writer::deflate_into;
 use super::super::{
     ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX,
@@ -322,7 +323,8 @@ fn read_central(header: &[u8]) -> (u64, u64, Vec<u8>) {
     put32(&mut bytes, header.len() as u32);
     put32(&mut bytes, 0);
     put16(&mut bytes, 0);
-    let directory = super::super::directory::parse_directory(&bytes, header.len()).unwrap();
+    let record = EndRecord::read(&bytes, header.len()).unwrap();
+    let directory = parse_directory(&bytes, &record).unwrap();
     let entry = directory.entries[0];
     (entry.header_start, entry.uncompressed, entry.raw.to_vec())
 }

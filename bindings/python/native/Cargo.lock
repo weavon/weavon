@@ -516,6 +516,7 @@ name = "weavon-align"
 version = "0.3.2"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
  "weavon-scene",
 ]
 
@@ -614,6 +615,7 @@ dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
  "weavon-ast",
@@ -622,6 +624,14 @@ dependencies = [
  "weavon-layout",
  "weavon-scene",
  "weavon-templates",
+]
+
+[[package]]
+name = "weavon-cos"
+version = "0.3.2"
+dependencies = [
+ "flate2",
+ "weavon-core",
 ]
 
 [[package]]
@@ -942,6 +952,7 @@ dependencies = [
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-cos",
  "weavon-data",
  "weavon-embed",
  "weavon-font",

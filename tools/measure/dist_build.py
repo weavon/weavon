@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
 """The build of the stripped `dist` weavon program for one target.
 
-`scripts/gate.py` builds the program that CI measures with `build_env`, and
-`size_ledger.py --probe STEP` builds it without and with one size step. The
-release and benchmark workflows add the flags that `dist_build.py rustflags
-TARGET` prints, so the published program and the measured program get the
-same code generation.
+    dist_build.py build --target TARGET [--features next]
+
+The recipe builds the standard library again, which needs the `rust-src`
+component and options that the pinned compiler accepts only with
+`RUSTC_BOOTSTRAP=1`.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import paths  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,38 @@ APPLE_ARCHS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
 
 
+# `panic_abort` still runs the panic hook, which prints the message and exits with
+# the code 62. The empty feature list leaves out the stack-trace code.
+BUILD_STD = ("-Zbuild-std=std,panic_abort", "-Zbuild-std-features=")
+STD_LEVELS = {"core": 3, "alloc": 3, "std": "s"}
+HOT_CRATES = (
+    "weavon-ast-core",
+    "weavon-layout-core",
+    "weavon-commonmark",
+    "weavon-markdown-core",
+    "weavon-html-reader",
+    "weavon-tagsoup-core",
+    "weavon-html-core",
+    "weavon-latex-core",
+    "weavon-latex-reader-core",
+    "weavon-highlight-core",
+    "weavon-alloc",
+    "core",
+    "alloc",
+    "std",
+    "hashbrown",
+)
+# Without these flags the small functions of `Vec` and `String` stay calls into
+# the rebuilt library.
+HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
+NO_PANIC_POSITIONS = "-Zlocation-detail=none"
+
+WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
+# The largest page size of Linux on arm64. The kernel starts a program only when
+# its LOAD segments align to the page size of the system.
+ARM64_LINUX_PAGE = 65536
+
+
 def steps_for(target: str) -> list[SizeStep]:
     return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
 
@@ -118,34 +156,72 @@ def host_triple() -> str | None:
     return None
 
 
+def musl_env(target: str, environ: Mapping[str, str]) -> dict[str, str]:
+    name = target.replace("-", "_")
+    tools = (f"CC_{name}", f"CARGO_TARGET_{name.upper()}_LINKER")
+    return {tool: environ.get(tool, "musl-gcc") for tool in tools}
+
+
+def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
+    flags = []
+    if target.endswith("-linux-musl"):
+        flags.append("-Ctarget-feature=+crt-static")
+    if target == "aarch64-unknown-linux-musl":
+        # `musl-gcc` asks for a dynamic loader also in this static program.
+        flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
+    if target.endswith("-windows-msvc"):
+        flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
+        if environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
+            flags.append("-Clink-arg=/DEBUG:NONE")
+    return flags
+
+
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
-    """The variables of the dist build of `target` on this host, as release.yml sets them."""
-    env = {"WEAVON_ZOPFLI": "1"}
+    env = {"WEAVON_ZOPFLI": "1", "RUSTC_BOOTSTRAP": "1"}
     if target in DEPLOYMENT_TARGETS:
         env["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGETS[target]
-    flags = [environ.get("RUSTFLAGS", "")]
+    if target.endswith("-linux-musl"):
+        env |= musl_env(target, environ)
+    flags = [environ.get("RUSTFLAGS", ""), *link_flags(target, environ)]
     host = host_triple()
     if host and "-unknown-linux-" in target:
         env["WEAVON_DIST_LINK"] = "1"
         gcc_ld = bundled_linkers(host)
-        if (gcc_ld / "ld.lld").is_file():
-            flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
+        if not (gcc_ld / "ld.lld").is_file():
+            raise FileNotFoundError(f"the Rust toolchain has no linker {gcc_ld / 'ld.lld'}, which the dist build for {target} needs")
+        flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
     flags += rustflags(target, without)
+    flags.append(NO_PANIC_POSITIONS)
     cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     flags.append(f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w")
     env["RUSTFLAGS"] = " ".join(flag for flag in flags if flag)
     return env
 
 
+def command_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
+    """Cargo ignores `RUSTFLAGS` when `CARGO_ENCODED_RUSTFLAGS` is set."""
+    env = {**environ, **build_env(root, target, environ, without)}
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    return env
+
+
+def std_args() -> list[str]:
+    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
+    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
+    return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
+
+
 def cargo_command(target: str | None, features: str = "default", link_map: Path | None = None) -> list[str]:
     """The dist build of the weavon program; without `target`, for the host into target/dist.
 
     `cargo rustc` gives the linker map flag to the link of the weavon program
-    only, so cargo does not rebuild the other crates.
+    only, so cargo does not rebuild the other crates. `sign_arm64.sh` signs with
+    the page size of Apple silicon, so the signature has a quarter of the hashes
+    that the linker writes.
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
-    build = ["--locked", "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
+    build = ["--locked", *std_args(), "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
     triple = target or host_triple() or ""
     command = ["cargo", "build", *build]
     if link_map is not None:
@@ -157,14 +233,40 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     return command
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    flags = commands.add_parser("rustflags", help="Print the size step flags of TARGET")
-    flags.add_argument("target")
-    args = parser.parse_args()
-    print(" ".join(rustflags(args.target)))
+def load_alignments(program: bytes) -> list[int]:
+    if program[:6] != b"\x7fELF\x02\x01":
+        raise ValueError("not a 64-bit little-endian ELF program")
+    table, = struct.unpack_from("<Q", program, 32)
+    size, count = struct.unpack_from("<HH", program, 54)
+    headers = [program[table + i * size:][:size] for i in range(count)]
+    return [struct.unpack_from("<Q", header, 48)[0] for header in headers if struct.unpack_from("<I", header)[0] == 1]
+
+
+def build(target: str, features: str) -> int:
+    env = command_env(ROOT, target, os.environ)
+    code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
+    if code != 0 or not target.startswith("aarch64-unknown-linux-"):
+        return code
+    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
+    alignments = load_alignments(program.read_bytes())
+    if min(alignments, default=0) < ARM64_LINUX_PAGE:
+        print(f"error: the LOAD segments of {program} align to {alignments}, not to {ARM64_LINUX_PAGE}", file=sys.stderr)
+        return 1
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("build", help="Build and sign the program into TARGET/dist of the build folder")
+    command.add_argument("--target", required=True, help="Target triple of the build")
+    command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
+    args = parser.parse_args()
+    try:
+        return build(args.target, args.features)
+    except OSError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -25,7 +25,8 @@ crates in one object file, so an anonymous constant or a function of the
 machine outliner has no crate in its name or its object file. In an arm64
 program, it gets the crate of most of the symbols that refer to it. These
 are the code that branches to it or computes its address, and the pointers
-of the chained fixups.
+of the chained fixups. The jump tables of all crates have one symbol, ltmpN,
+so the tool cuts it at each address that the code computes.
 
 The tool reads the file headers itself, so it measures each release target
 on any host. Exit code 2 is an input that the tool cannot read, or a map that
@@ -45,7 +46,7 @@ import tarfile
 import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -475,6 +476,7 @@ def _signed(value: int, bits: int) -> int:
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
+SECTION_START = re.compile(r"ltmp\d+$")
 ADRP = (0x9F000000, 0x90000000)
 ADR = (0x9F000000, 0x10000000)
 BRANCH = (0x7C000000, 0x14000000)
@@ -548,6 +550,32 @@ def chained_pointers(executable: Executable, data: bytes, base: int, file_offset
                 place += 4 * (value >> 51 & 0xFFF)
 
 
+def code_references(linker_map: LinkerMap, executable: Executable, data: bytes) -> Iterator[tuple[int, int]]:
+    name = CODE_SECTION["mach-o"]
+    offset = next(s.offset for s in executable.sections if s.name == name)
+    start = next(start for section, start, _ in linker_map.sections if section == name)
+    for index, piece in enumerate(linker_map.pieces):
+        if piece.section == name:
+            at = offset + piece.address - start
+            for address in referenced_addresses(data[at : at + piece.size], piece.address):
+                yield index, address
+
+
+def split_tables(linker_map: LinkerMap, executable: Executable, data: bytes) -> LinkerMap:
+    """`ltmp` is the label that the assembler gives to the start of a section. With fat LTO, its
+    piece holds the jump tables of all crates."""
+    if linker_map.format != "ld64" or executable.arch != "arm64":
+        return linker_map
+    used = sorted({address for _, address in code_references(linker_map, executable, data)})
+    pieces = []
+    for piece in linker_map.pieces:
+        cuts = [piece.address, piece.address + piece.size]
+        if SECTION_START.match(piece.symbol) and not source_crate(piece.source):
+            cuts[1:1] = used[bisect.bisect_right(used, cuts[0]) : bisect.bisect_left(used, cuts[1])]
+        pieces += [replace(piece, address=start, size=end - start) for start, end in zip(cuts, cuts[1:])]
+    return replace(linker_map, pieces=tuple(pieces))
+
+
 def arm64_piece_references(linker_map: LinkerMap, executable: Executable, data: bytes) -> dict[int, set[int]]:
     pieces = linker_map.pieces
     order = sorted(range(len(pieces)), key=lambda i: pieces[i].address)
@@ -576,10 +604,8 @@ def arm64_piece_references(linker_map: LinkerMap, executable: Executable, data: 
             edges[source].add(target)
 
     code = CODE_SECTION["mach-o"]
-    for index, piece in enumerate(pieces):
-        if piece.section == code and (at := file_offset(piece.address)) is not None:
-            for address in referenced_addresses(data[at : at + piece.size], piece.address):
-                link(index, address)
+    for index, address in code_references(linker_map, executable, data):
+        link(index, address)
     base = next(start for name, start, _ in linker_map.sections if name == code) - offsets[code]
     for place, address in chained_pointers(executable, data, base, file_offset):
         link(piece_at(place), address)
@@ -641,6 +667,7 @@ def build_report(label: str, data: bytes, map_text: str | None = None) -> dict:
                 f"the map gives {code_name} {linker_map.code_bytes:,} B and the executable has {code:,} B. "
                 "The map is of a different build"
             )
+        linker_map = split_tables(linker_map, executable, data)
         crates, via = piece_crates(linker_map, executable, data)
         code_crates = crate_bytes(linker_map, crates, code_name)
         report["map"] = {

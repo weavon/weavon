@@ -1,6 +1,6 @@
 [package]
 name = "weavon-align"
-description = "Links a filtered Weavon document to the layout model of its source"
+description = "Links, compares, merges and checks Weavon documents on one alignment engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ authors.workspace = true
 
 [dependencies]
 weavon-ast = { workspace = true }
+weavon-core = { workspace = true }
 weavon-scene = { workspace = true }
 
 [lints]

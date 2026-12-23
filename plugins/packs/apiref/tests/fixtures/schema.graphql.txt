@@ -1,0 +1,55 @@
+para: The schema of a library.
+h1#type-Query: Queries
+th: Field | Arguments | Type | Description
+td: `book` | `id` `ID!` | [`Book`](#type-Book) | Finds one book.
+td: `books` | `first` `Int` The largest number of books. Default `10`.<br>`filter` [`BookFilter`](#type-BookFilter) | [[`Book`](#type-Book)!]! | para: Finds books. para: The newest book is [b:first].
+h1#type-Mutation: Mutations
+th: Field | Arguments | Type | Description
+td: `addBook` | `input` [`BookInput`](#type-BookInput)! | [`Book`](#type-Book) | Directive `@auth(role: EDITOR)`.
+h1: Objects
+h2#type-Book: Book
+para: Implements [`Node`](#type-Node), [`Dated`](#type-Dated).
+th: Field | Type | Description
+td: `id` | `ID!` |
+td: `title` | `String!` |
+td: `author` | [`Person`](#type-Person) |
+td: `published` | [`Date`](#type-Date) |
+td: `isbn` | `String` | Deprecated. Use `id`.
+h2#type-Person: Person
+th: Field | Type
+td: `name` | `String!`
+td: `books` | [[`Book`](#type-Book)!]!
+h1: Interfaces
+h2#type-Node: Node
+para: A thing with an identifier.
+th: Field | Type
+td: `id` | `ID!`
+h2#type-Dated: Dated
+th: Field | Type
+td: `published` | [`Date`](#type-Date)
+h1: Unions
+h2#type-Result: Result
+para: One of [`Book`](#type-Book), [`Person`](#type-Person).
+h1: Enums
+h2#type-Role: Role
+th: Value | Description
+td: `READER` | Can read.
+td: `EDITOR` |
+td: `OWNER` | Deprecated.
+h1: Input objects
+h2#type-BookInput: BookInput
+th: Field | Type | Description
+td: `title` | `String!` | Default `"Untitled"`.
+td: `tags` | `[String!]` | Default `["new", "book"]`.
+h2#type-BookFilter: BookFilter
+th: Field | Type
+td: `author` | `String`
+h1: Scalars
+h2#type-Date: Date
+para: Directive `@specifiedBy(url: "https://scalars.example/date")`.
+h1: Directives
+h2#directive-auth: @auth
+para: Limits the access to a field.
+para: Locations `FIELD_DEFINITION, OBJECT`.
+th: Argument | Type | Description
+td: `role` | [`Role`](#type-Role) | Default `READER`.

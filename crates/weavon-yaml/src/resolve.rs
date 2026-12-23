@@ -1,6 +1,7 @@
 //! Scalar resolution: the YAML 1.2 core schema, the standard tags and the
 //! text form of numbers that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints.
 
+use crate::radix::to_decimal;
 use crate::{Node, Style};
 
 /// The value of a node, as Pandoc resolves it.
@@ -23,10 +24,6 @@ pub enum Value<'a> {
     Mapping(&'a [(Node, Node)]),
 }
 
-/// The largest number of significant digits of a hexadecimal or octal number.
-/// Pandoc has no limit; this limit bounds the time of the conversion.
-const MAX_RADIX_DIGITS: usize = 20_000;
-
 /// The range of the decimal exponent of a number.
 const MAX_EXPONENT: i64 = 1000;
 
@@ -39,9 +36,8 @@ struct Decimal {
 }
 
 /// Resolves a scalar with its tag, or with the core schema when it is plain
-/// and has no tag or the tag `!`. A hexadecimal or octal integer can have at
-/// most 20000 significant digits (`MAX_RADIX_DIGITS`); Pandoc has no limit.
-/// The error is the message of an invalid value.
+/// and has no tag or the tag `!`. The error is the message of an invalid
+/// value.
 pub(crate) fn resolve<'a>(
     text: &'a str,
     style: Style,
@@ -140,12 +136,8 @@ fn is_yaml11_bool(text: &str) -> bool {
 /// A parsed number, or one of the special floating-point values.
 enum Number {
     Decimal(Decimal),
-    Infinity {
-        negative: bool,
-    },
+    Infinity { negative: bool },
     NaN,
-    /// A hexadecimal or octal integer with more than `MAX_RADIX_DIGITS` digits.
-    TooLong,
 }
 
 impl Number {
@@ -158,9 +150,6 @@ impl Number {
                 if negative { "-inf" } else { "+inf" }.to_string(),
             )),
             Number::Decimal(decimal) => decimal.value(text, hint),
-            Number::TooLong => Err(format!(
-                "the number has more than {MAX_RADIX_DIGITS} digits, quote the value if it is a string"
-            )),
         }
     }
 }
@@ -224,9 +213,6 @@ fn int_number(text: &str) -> Option<Number> {
             .map(|d| (d, radix))
     };
     if let Some((digits, radix)) = radix_digits("0x", 16).or_else(|| radix_digits("0o", 8)) {
-        if digits.len() > MAX_RADIX_DIGITS {
-            return Some(Number::TooLong);
-        }
         return Some(Number::Decimal(Decimal {
             negative: false,
             digits: to_decimal(digits, radix),
@@ -288,132 +274,6 @@ fn split_sign(text: &str) -> (bool, &str) {
         (true, rest)
     } else {
         (false, text.strip_prefix('+').unwrap_or(text))
-    }
-}
-
-const BASE: u64 = 1_000_000_000;
-const LEAF_BITS: u32 = 60;
-const KARATSUBA_MIN_LIMBS: usize = 64;
-const CARRY_ROWS: usize = 16;
-const _: () = assert!((CARRY_ROWS as u128 + 1) * (BASE as u128).pow(2) <= u64::MAX as u128);
-
-fn to_decimal(digits: &str, radix: u32) -> String {
-    let leaf = (LEAF_BITS / radix.trailing_zeros()) as usize;
-    let mut powers: Vec<Vec<u64>> = Vec::new();
-    while leaf << powers.len() < digits.len() {
-        let next = powers
-            .last()
-            .map_or_else(|| limbs(1 << LEAF_BITS), |p| mul(p, p));
-        powers.push(next);
-    }
-    let value = to_limbs(digits.as_bytes(), radix, leaf, &powers);
-    let mut limbs = value.iter().rev();
-    let mut out = limbs.next().map_or_else(|| "0".into(), u64::to_string);
-    for limb in limbs {
-        out.push_str(&format!("{limb:09}"));
-    }
-    out
-}
-
-fn to_limbs(digits: &[u8], radix: u32, leaf: usize, powers: &[Vec<u64>]) -> Vec<u64> {
-    match powers.split_last() {
-        Some((power, rest)) if leaf << rest.len() < digits.len() => {
-            let (high, low) = digits.split_at(digits.len() - (leaf << rest.len()));
-            let mut out = mul(&to_limbs(high, radix, leaf, rest), power);
-            add_at(&mut out, &to_limbs(low, radix, leaf, rest), 0);
-            out
-        }
-        Some((_, rest)) => to_limbs(digits, radix, leaf, rest),
-        None => limbs(digits.iter().fold(0, |value, b| {
-            value * u64::from(radix) + u64::from(char::from(*b).to_digit(radix).unwrap_or(0))
-        })),
-    }
-}
-
-fn limbs(mut value: u64) -> Vec<u64> {
-    let mut out = Vec::new();
-    while value > 0 {
-        out.push(value % BASE);
-        value /= BASE;
-    }
-    out
-}
-
-fn mul(a: &[u64], b: &[u64]) -> Vec<u64> {
-    let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let mut out = vec![0; a.len() + b.len()];
-    if a.len() < KARATSUBA_MIN_LIMBS {
-        crate::steps::add(a.len() * b.len());
-        for (r, rows) in a.chunks(CARRY_ROWS).enumerate() {
-            for (i, x) in rows.iter().enumerate() {
-                for (o, y) in out.iter_mut().skip(CARRY_ROWS * r + i).zip(b) {
-                    *o += x * y;
-                }
-            }
-            let mut carry = 0;
-            for o in &mut out {
-                let value = *o + carry;
-                *o = value % BASE;
-                carry = value / BASE;
-            }
-        }
-    } else if a.len() < b.len() {
-        for (i, part) in b.chunks(a.len()).enumerate() {
-            add_at(&mut out, &mul(a, part), i * a.len());
-        }
-    } else {
-        let half = a.len() / 2;
-        let (a0, a1) = a.split_at(half);
-        let (b0, b1) = b.split_at(half);
-        let low = mul(a0, b0);
-        let high = mul(a1, b1);
-        let mut sum_a = a0.to_vec();
-        add_at(&mut sum_a, a1, 0);
-        let mut sum_b = b0.to_vec();
-        add_at(&mut sum_b, b1, 0);
-        let mut middle = mul(&sum_a, &sum_b);
-        sub(&mut middle, &low);
-        sub(&mut middle, &high);
-        add_at(&mut out, &low, 0);
-        add_at(&mut out, &middle, half);
-        add_at(&mut out, &high, 2 * half);
-    }
-    while out.last() == Some(&0) {
-        out.pop();
-    }
-    out
-}
-
-fn add_at(out: &mut Vec<u64>, x: &[u64], shift: usize) {
-    crate::steps::add(x.len());
-    let end = shift + x.len();
-    if out.len() < end {
-        out.resize(end, 0);
-    }
-    let mut carry = 0;
-    for (i, o) in out.iter_mut().enumerate().skip(shift) {
-        let value = *o + x.get(i - shift).copied().unwrap_or(0) + carry;
-        *o = value % BASE;
-        carry = value / BASE;
-        if carry == 0 && i + 1 >= end {
-            break;
-        }
-    }
-    if carry > 0 {
-        out.push(carry);
-    }
-}
-
-fn sub(out: &mut [u64], x: &[u64]) {
-    crate::steps::add(x.len());
-    let mut borrow = 0;
-    for (i, o) in out.iter_mut().enumerate() {
-        let take = x.get(i).copied().unwrap_or(0) + borrow;
-        borrow = u64::from(*o < take);
-        *o = *o + borrow * BASE - take;
-        if borrow == 0 && i + 1 >= x.len() {
-            break;
-        }
     }
 }
 

@@ -80,7 +80,6 @@ fn decode(context: &Context, path: &str, bytes: Vec<u8>) -> Result<String, Error
             byte: bytes.get(offset).copied().unwrap_or(0),
         }
     })?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace('\r', ""))
 }
 
@@ -714,16 +713,14 @@ mod tests {
         }
         assert_eq!(read_locale(&mut ctx, "xx").unwrap(), None);
         let style = parse_style(&mut ctx, &plain_style()).unwrap();
-        let sv = crate::lang::parse_lang("sv").unwrap();
-        let locale = style_locale(&mut ctx, &style, Some(&sv)).unwrap();
-        assert!(
-            locale
-                .term_list("page")
-                .unwrap()
-                .iter()
-                .any(|(_, text)| text == "s.")
-        );
-        assert_eq!(locale.term_list("et-al").unwrap()[0].1, "et al.");
+        let mut term = |tag: &str, name: &str| {
+            let lang = crate::lang::parse_lang(tag).unwrap();
+            let locale = style_locale(&mut ctx, &style, Some(&lang)).unwrap();
+            locale.term_list(name).unwrap()[0].1.clone()
+        };
+        assert_eq!(term("sv", "page"), "s.");
+        assert_eq!(term("bal-PK", "page"), "تاکدیم");
+        assert_eq!(term("bal-PK", "et-al"), "et al.");
     }
 
     #[test]

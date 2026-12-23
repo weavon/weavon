@@ -376,7 +376,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     current.parents.next();
                     for (key, value) in fields {
                         if weavon_ast::is_name!(key.as_str(), "crossref" | "xref" | "xdata")
-                            || latex && key == "options"
+                            || latex && weavon_ast::is_name!(key.as_str(), "options" | "ids")
                         {
                             continue;
                         }

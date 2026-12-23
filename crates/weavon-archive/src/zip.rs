@@ -28,8 +28,6 @@ pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]
-use directory::{precheck_eocd_entry_count, zip64_eocd};
-#[cfg(test)]
 use reader::next_zip_buffer_extra;
 #[cfg(test)]
 use writer::deflate_into;
@@ -105,6 +103,12 @@ impl ArchiveLimits {
             max_ratio: Some(1_000),
         }
     }
+}
+
+fn excess_ratio(max_ratio: Option<u64>, size: u64, compressed: u64) -> Option<(u64, u64)> {
+    let limit = max_ratio?;
+    let ratio = size.div_ceil(compressed.max(1));
+    (size > RATIO_CHECK_MIN_BYTES && ratio > limit).then_some((ratio, limit))
 }
 
 impl Default for ArchiveLimits {
@@ -935,11 +939,8 @@ mod tests {
         );
         buf[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
-            precheck_eocd_entry_count(&buf, 100),
-            Err(ArchiveError::TooManyEntries {
-                count: 65_535,
-                limit: 100
-            })
+            Archive::open(&buf, limits).err(),
+            Some(ArchiveError::NoCentralDirectory)
         );
     }
 
@@ -1714,7 +1715,10 @@ mod tests {
         let bytes = writer.finish().unwrap();
         let eocd = bytes.len() - EOCD_LEN;
         assert_eq!(le_u16(&bytes, eocd + 10), Some(SENTINEL16));
-        assert!(zip64_eocd(&bytes, eocd).is_some());
+        assert_eq!(
+            le_u32(&bytes, eocd - ZIP64_LOCATOR_LEN),
+            Some(ZIP64_LOCATOR_SIG)
+        );
         let limits = ArchiveLimits {
             max_entries: count,
             ..ArchiveLimits::default()

@@ -2,11 +2,29 @@ use std::io;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::error::Result;
-use crate::limits::CosLimits;
+use crate::error::{CosError, Result};
+use crate::limits::{CosLimits, Limit};
+use crate::revision::{Anomaly, AnomalyKind};
+use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
+const KEYWORDS: [&[u8]; 14] = [
+    b"true",
+    b"false",
+    b"null",
+    b"R",
+    b"obj",
+    b"stream",
+    b"endstream",
+    b"endobj",
+    b"xref",
+    b"trailer",
+    b"startxref",
+    b"n",
+    b"f",
+    b">",
+];
 
 pub(crate) struct Cursor<'a> {
     src: &'a dyn ByteSource,
@@ -15,6 +33,13 @@ pub(crate) struct Cursor<'a> {
     pos: u64,
     start: u64,
     window: Vec<u8>,
+    token_start: u64,
+    notes: Option<Vec<Anomaly>>,
+}
+
+pub(crate) struct Mark {
+    pos: u64,
+    notes: usize,
 }
 
 impl<'a> Cursor<'a> {
@@ -26,7 +51,41 @@ impl<'a> Cursor<'a> {
             pos,
             start: 0,
             window: Vec::new(),
+            token_start: pos,
+            notes: None,
         }
+    }
+
+    pub(crate) fn recording(
+        src: &'a dyn ByteSource,
+        pos: u64,
+        limits: &'a CosLimits,
+        notes: Vec<Anomaly>,
+    ) -> Self {
+        Cursor {
+            notes: Some(notes),
+            ..Cursor::new(src, pos, limits)
+        }
+    }
+
+    pub(crate) fn is_recording(&self) -> bool {
+        self.notes.is_some()
+    }
+
+    pub(crate) fn into_notes(self) -> Vec<Anomaly> {
+        self.notes.unwrap_or_default()
+    }
+
+    pub(crate) fn note(&mut self, kind: AnomalyKind, start: u64) -> Result<()> {
+        let span = start..self.pos;
+        let Some(notes) = &mut self.notes else {
+            return Ok(());
+        };
+        if notes.len() == self.limits.max_entries {
+            return Err(CosError::Limit(Limit::Entries));
+        }
+        notes.push(Anomaly { span, kind });
+        Ok(())
     }
 
     pub(crate) fn limits(&self) -> &'a CosLimits {
@@ -41,6 +100,21 @@ impl<'a> Cursor<'a> {
         self.pos = pos;
     }
 
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            pos: self.pos,
+            notes: self.notes.as_ref().map_or(0, Vec::len),
+        }
+    }
+
+    /// Goes back to `mark` and drops the anomalies after it.
+    pub(crate) fn reset(&mut self, mark: Mark) {
+        self.pos = mark.pos;
+        if let Some(notes) = &mut self.notes {
+            notes.truncate(mark.notes);
+        }
+    }
+
     pub(crate) fn peek(&mut self) -> Result<Option<u8>> {
         if let Some(byte) = self.buffered() {
             return Ok(Some(byte));
@@ -48,20 +122,110 @@ impl<'a> Cursor<'a> {
         if self.pos >= self.len {
             return Ok(None);
         }
-        self.limits.check()?;
-        let want = usize::try_from(self.len - self.pos).map_or(WINDOW, |rest| rest.min(WINDOW));
-        self.window.resize(want, 0);
-        self.src.read_exact_at(self.pos, &mut self.window)?;
-        self.start = self.pos;
+        self.fill(WINDOW)?;
         Ok(self.buffered())
     }
 
-    pub(crate) fn next(&mut self) -> Result<Option<u8>> {
-        let byte = self.peek()?;
-        if byte.is_some() {
-            self.pos += 1;
+    fn fill(&mut self, len: usize) -> Result<()> {
+        self.limits.check()?;
+        let want = usize::try_from(self.len - self.pos).map_or(len, |rest| rest.min(len));
+        self.window.resize(want, 0);
+        self.src.read_exact_at(self.pos, &mut self.window)?;
+        self.start = self.pos;
+        Ok(())
+    }
+
+    pub(crate) fn skip_space(&mut self) -> Result<()> {
+        while let Some(byte) = self.peek()? {
+            if byte == b'%' {
+                let start = self.pos;
+                while self
+                    .peek()?
+                    .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
+                {
+                    self.advance();
+                }
+                self.note(AnomalyKind::Comment, start)?;
+            } else if is_whitespace(byte) {
+                self.advance();
+            } else {
+                break;
+            }
         }
-        Ok(byte)
+        Ok(())
+    }
+
+    pub(crate) fn skip_white(&mut self) -> Result<()> {
+        while self.peek()?.is_some_and(is_whitespace) {
+            self.advance();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn eat(&mut self, text: &[u8]) -> Result<bool> {
+        for &byte in text {
+            if self.peek()? != Some(byte) {
+                return Ok(false);
+            }
+            self.advance();
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn token_start(&self) -> u64 {
+        self.token_start
+    }
+
+    pub(crate) fn next_token(&mut self) -> Result<Option<Token<'static>>> {
+        self.skip_space()?;
+        self.token_start = self.pos;
+        self.lex(|lexer| {
+            Ok(lexer.token()?.map(|token| match token {
+                Token::Int(value) => Token::Int(value),
+                Token::Real(value) => Token::Real(value),
+                Token::Name(name) => Token::Name(name),
+                Token::String(string) => Token::String(string),
+                Token::ArrayOpen => Token::ArrayOpen,
+                Token::ArrayClose => Token::ArrayClose,
+                Token::DictOpen => Token::DictOpen,
+                Token::DictClose => Token::DictClose,
+                Token::Keyword(word) => {
+                    let known = KEYWORDS.iter().find(|&&known| known == word);
+                    Token::Keyword(known.copied().unwrap_or_default())
+                }
+            }))
+        })
+    }
+
+    pub(crate) fn operator(&mut self) -> Result<Vec<u8>> {
+        self.lex(|lexer| lexer.operator().map(<[u8]>::to_vec))
+    }
+
+    fn lex<T>(&mut self, read: impl Fn(&mut Lexer<'_>) -> Result<T>) -> Result<T> {
+        let limits = self.limits;
+        let max_window = limits.max_string_len.saturating_mul(4).max(WINDOW);
+        self.peek()?;
+        loop {
+            let from = usize::try_from(self.pos.saturating_sub(self.start)).unwrap_or(usize::MAX);
+            let data = self.window.get(from..).unwrap_or_default();
+            let mut lexer = Lexer::new(data, 0, limits.policy)
+                .with_max_lens(limits.max_name_len, limits.max_string_len);
+            let result = read(&mut lexer);
+            let (used, len) = (lexer.pos, data.len());
+            if used < len || self.pos + len as u64 >= self.len {
+                let at = self.pos;
+                self.pos += used as u64;
+                return result.map_err(|error| error.after(at));
+            }
+            if len >= max_window {
+                return Err(CosError::Limit(Limit::StringLen));
+            }
+            self.fill(if from == 0 {
+                (len * 4).min(max_window)
+            } else {
+                WINDOW
+            })?;
+        }
     }
 
     pub(crate) fn advance(&mut self) {

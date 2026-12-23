@@ -29,17 +29,34 @@ At the end the kit prints the space that each folder uses. Run `scripts/same-beh
 | `tests` | The passed, failed and ignored counts of each test target. `cargo test --no-fail-fast` runs for `--workspace`, or for each crate of `--crates`. | debug |
 | `conformance` | The result of each unit of `weavon-harness run`. | debug |
 | `bytes` | The exit code, the standard error output and the output bytes of each conversion. The inputs are `conformance/fixtures/files` and the documents of `$WEAVON_CORPUS`. The targets are `json`, `html`, `markdown`, `docx`, `epub`, `odt` and `pdf`, with `SOURCE_DATE_EPOCH=1700000000`. No conversion reaches the network (see Network). | debug |
+| `native` | The exit code, the standard output, the standard error output and each file that a native command leaves (see Native cases). | debug |
 | `api` | The public items of each published library crate, from the rustdoc JSON that the pinned toolchain writes with `RUSTC_BOOTSTRAP=1`. The kit ignores item numbers and files, so a move into a private child module with a `pub use` is no difference. | `cargo doc` |
 | `size` | The sum of the section sizes that `tools/measure/size_ledger.py` reads from the headers of the `dist` program. The size of the file is not enough, because the segments are padded to the page size. A growth above `TOLERANCE_BYTES` in `part_size.py` is a difference. A smaller program is not. When the ledger gives no section, the part uses the `stripped_bytes` of the ledger. | `dist` |
 | `speed` | The verdict of `tools/bench/run.py` after 2 warm-up rounds and 10 paired rounds. A `slower`, `lost-support` or `error` verdict is a difference. An `inconclusive` verdict is not. | `dist` |
 
 `--crates` limits `tests` and `api`. A `tests` run without `--crates` is a full workspace run, so take the full-run lock first.
 
+## Native cases
+
+`native_cases.py` holds the table of cases. A case is a list of `weavon` commands that run in one new folder with its own input files. The part prints the number of cases, of cases with a PDF input, and of commands.
+
+| Group | Commands | Inputs |
+| --- | --- | --- |
+| PDF | Conversion, `inspect`, `read`, `extract`, `check`, `redact`, each `pdf` operation, page import with `--pdf-prepend` and `--pdf-append`, and the import of a LaTeX fragment | `pdf_fixtures.py`, PDF files of the repository, two PDF files that the base program writes, and the encrypted files with a correct and a wrong password |
+| Shield | `check --checks injection` for each file, and `redact` for the PDF files | Each PDF file of `tools/evals/shield`, and one file for each technique in the other formats |
+| Writers | One conversion to each format of `--list-output-formats`, the PDF options, and `-o` more than one time | `benchmarks/inputs/doc-x10.md` and `media-sample.md` |
+| Documents | `inspect`, `read`, `extract`, `chunk`, `lint`, `audit`, `check`, `edit`, `redact`, `fmt`, `diff`, `merge`, `build`, `index` and `grep` | DOCX, PPTX, XLSX, ODT, EPUB and Markdown fixtures |
+
+- Both sides read the same input files and run in a folder with the same path, so a path in an output is no difference.
+- The part replaces the random identifiers and the durations that `VOLATILE` in `part_native.py` names. It compares all other bytes.
+- When the base fails for each input of a command, the kit stops with exit code 2 and names the command. A comparison of error messages only is not a proof. The usual cause is an option that changed its name.
+- To add a case, add a row to `native_cases.py`. To add a type of PDF file, add an entry to `files()` in `pdf_fixtures.py`.
+
 ## Network
 
 A corpus document can name a remote image. The `docx`, `epub`, `odt` and `pdf` writers fetch it, and a slow server adds a warning line to the standard error output. The same commit then gives two results.
 
-The `bytes` part sets `WEAVON_OFFLINE=1` for each conversion, so the program fetches nothing. The program fetches through `curl`. Each conversion has a `curl` first on the `PATH` that records its call and fails. When a program calls it, the offline block does not work. The kit then stops with exit code 2 and names the case, the program and the URL. It does not compare that case.
+The `bytes` and `native` parts set `WEAVON_OFFLINE=1` for each run, so the program fetches nothing. The program fetches through `curl`. Each run has a `curl` first on the `PATH` that records its call and fails. When a program calls it, the offline block does not work. The kit then stops with exit code 2 and names the case, the program and the URL. It does not compare that case.
 
 ## Time limits and signals
 
@@ -51,6 +68,8 @@ Each child process of the kit runs as the leader of its own process group. A lim
 | `cargo` before the first test binary, and each other command that runs in a side (`COMMAND_SECONDS`) | 3600 s |
 | One conversion of the `bytes` part (`TIMEOUT_SECONDS`) | 120 s |
 | `size_ledger.py` (`LEDGER_SECONDS`) | 600 s |
+
+The limit of one conversion is also the limit of one command of the `native` part.
 
 The message of a test binary names the binary and each test that runs without a result. Rust prints `has been running for over 60 seconds` for such a test.
 
@@ -66,4 +85,4 @@ The message of a test binary names the binary and each test that runs without a 
 python3 -m unittest discover tools/same_behaviour
 ```
 
-Each test plants one fault and checks that the part reports it. The faults are a changed output byte, a removed `pub` item, a small growth of the program, a slow program, a failing test and a program that tries the network. Other tests plant a test binary, a conversion and a command that never end, and a signal. The `api` tests that use a real crate need `cargo` and skip without it.
+Each test plants one fault and checks that the part reports it. The faults are a changed output byte, a changed exit code, a file that only one side writes, a removed `pub` item, a small growth of the program, a slow program, a failing test and a program that tries the network. Other tests plant a test binary, a conversion and a command that never end, and a signal. The `api` tests that use a real crate need `cargo` and skip without it.

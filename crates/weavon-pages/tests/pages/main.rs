@@ -1,4 +1,4 @@
-//! The tests of the geometry, the codec, the summaries, the arena and the
+//! The tests of the geometry, the codec, the summaries, the arena, the page diff and the
 //! SVG previews.
 
 #![allow(
@@ -13,6 +13,7 @@ mod common;
 mod document_summary;
 mod geometry;
 mod overlay;
+mod page_diff;
 mod pixels;
 mod scene;
 mod summary;

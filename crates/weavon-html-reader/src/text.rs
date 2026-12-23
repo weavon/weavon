@@ -217,7 +217,7 @@ pub(crate) fn plain_words_trimmed_edges(
     }
     let mut hi = len;
     let mut right_nl = false;
-    while hi > lo && is_space_byte(bytes.copy_at(hi - 1)) {
+    while hi > lo && is_space_byte(bytes[hi - 1]) {
         right_nl |= matches!(bytes[hi - 1], b'\n' | b'\r');
         hi -= 1;
     }
@@ -226,7 +226,7 @@ pub(crate) fn plain_words_trimmed_edges(
     } else {
         Inline::Space
     });
-    let trimmed = text.at(lo..hi);
+    let trimmed = &text[lo..hi];
     let tb = trimmed.as_bytes();
     let tlen = tb.len();
     // Scan first word directly without pre-scanning for whitespace count.
@@ -234,7 +234,7 @@ pub(crate) fn plain_words_trimmed_edges(
     while i < tlen && !is_space_byte(tb[i]) {
         i += 1;
     }
-    let first_word = Inline::Str(weavon_core::shared::text_from(trimmed.at(..i)));
+    let first_word = Inline::Str(Text::new(&trimmed[..i]));
     if i == tlen {
         return Some((left_edge, vec![first_word], right_edge));
     }
@@ -247,7 +247,7 @@ pub(crate) fn plain_words_trimmed_edges(
     out.push(first_word);
     // Emit separator after first word, then loop over remaining words.
     loop {
-        let sep = tb.copy_at(i);
+        let sep = tb[i];
         if (sep == b' ' || sep == b'\n') && i + 1 < tlen && (tb[i + 1] as i8) > 0x20 {
             out.push(if sep == b'\n' {
                 Inline::SoftBreak
@@ -275,9 +275,7 @@ pub(crate) fn plain_words_trimmed_edges(
         while i < tlen && !is_space_byte(tb[i]) {
             i += 1;
         }
-        out.push(Inline::Str(weavon_core::shared::text_from(
-            trimmed.at(start..i),
-        )));
+        out.push(Inline::Str(Text::new(&trimmed[start..i])));
         if i >= tlen {
             break;
         }
@@ -325,6 +323,9 @@ fn has_special_byte(
     smart: bool,
     legacy: bool,
 ) -> bool {
+    if !dollars && !backslash && !smart && !(legacy && bytes.contains(&0xC2)) {
+        return false;
+    }
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
@@ -411,8 +412,7 @@ fn split_words(text: &str, out: &mut Inlines) {
             while i < len && !is_space_byte(bytes[i]) {
                 i += 1;
             }
-            out.0
-                .push(Inline::Str(weavon_ast::Text::new(text.at(start..i))));
+            out.0.push(Inline::Str(Text::new(&text[start..i])));
         }
     }
 }

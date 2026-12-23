@@ -157,12 +157,6 @@
       "reason": "workflow or verification timeout constant (90 minutes)"
     },
     {
-      "path": ".github/workflows/release.yml",
-      "text": "# 16 KiB ELF LOAD alignment also allows direct execution on Android arm64-v8a.",
-      "class": "not-a-fact",
-      "reason": "workflow build/CI configuration constant or timeout"
-    },
-    {
       "path": ".github/workflows/ignored-tests.yml",
       "text": "- name: Get the test folder and the data folder of Pandoc 3.14",
       "class": "record",
@@ -2689,12 +2683,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/page_import/source.rs",
-      "text": "// Each entry has at least 18 bytes.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-pdf/src/reader.rs",
       "text": "/// Returns `true` when `run` sits inside the top or bottom 12 percent margin band.",
       "class": "not-a-fact",
@@ -2708,21 +2696,9 @@
     },
     {
       "path": "crates/weavon-pdf/src/reader/filters.rs",
-      "text": "// Each code has fewer than 4096 bytes, as each table entry adds one.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-pdf/src/reader/filters.rs",
       "text": "// The first filter inflates 4,000 bytes. The second filter fails",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-pdf/src/reader/filters.rs",
-      "text": "// Two rows of three bytes, the second with the Up filter.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (three bytes)"
     },
     {
       "path": "crates/weavon-pdf/src/reader/filters.rs",
@@ -4049,12 +4025,6 @@
       "text": "| I-CITE-03 | XML deeper than `max_nesting_depth` gives `CiteprocXMLError: the style is nested deeper than N levels (a Weavon limit)`; entity references that add more than 16 MiB give `CiteprocXMLError: entity references add more than 16777216 bytes (a Weavon limit)`. The oracle has no limit (it accepts 1000 nested groups, replay case `ok-nested-groups-1000`). | Deliberate, as D-002. The program limit is 16384 levels. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "| I-CITE-05 | CSL styles | XML well-formedness: the oracle matrix `tests/replay/parse-errors.txt` (189 cases) is equal. Forms outside the matrix that differ (review findings opus R1-02, codex R1-08, codex R2-11): Weavon refuses `<text variable=\"title\" / >` (space between `/` and `>`) and two attributes with no space between them, which the oracle accepts; for a root `<style ... / >` the oracle accepts the XML and then gives `No citation element present`. Weavon accepts two byte order marks, `<?xml version=1.0?>` and `<?xml a?>` (oracle: `[\"instruction\",\"'?'\"]` at `1:7 (6)`). `<:a/>` gives `No citation element present` (oracle: `[\"open tag\",\"name\",\"identifier\"]`, `takeWhile1`, `1:2 (1)`). `<!DOCTYPE >` gives the contexts `[\"open tag\",\"'>'\"]` (oracle `[\"DOCTYPE\",\"name\",\"identifier\"]`). `<x\\u00A0y/>` in a layout gives an XML error (oracle: `unknown element \"x\\160y\"`). In the internal subset, an unclosed comment `<!-- c ->`, `<!-->` and an unclosed instruction `<?p a>` give a DTD error; the oracle accepts them. Only the error text differs for `<text value=\"&foo;\"/></group>` (the oracle reports the end tag first) and for the style `<` (the oracle gives the contexts `[\"open tag\",\"name\",\"identifier\"]`). | Open. Level: low (malformed input). Add a case to the matrix for each new form. |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (two byte), not a tracked single-source fact"
     },
     {
       "path": "docs/ISSUES.md",
@@ -5894,7 +5864,7 @@
     },
     {
       "path": "scripts/test_gate.py",
-      "text": "self._program(Path(tmp) / \"dist\", \"weavon\", 'echo \"weavon 0.3.0\"\\n')",
+      "text": "self._program(built, \"weavon\", 'echo \"weavon 0.3.0\"\\n')",
       "class": "history",
       "reason": "earlier release behaviour or provenance"
     },

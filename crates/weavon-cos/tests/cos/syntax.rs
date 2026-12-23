@@ -1,6 +1,6 @@
 use weavon_cos::{
-    CosError, CosLimits, Dict, Limit, Name, ObjRef, Object, PdfString, StringForm, parse_object,
-    write_object,
+    CosError, CosLimits, Dict, Lexer, Limit, Name, ObjRef, Object, ParsePolicy, PdfString,
+    StringForm, Token, parse_object, write_object,
 };
 
 fn parse(text: &[u8]) -> Object {
@@ -245,4 +245,108 @@ fn a_written_object_reads_back_equal() {
     let read = parse(&bytes);
     assert_eq!(read, object);
     assert_eq!(written(&read), bytes);
+}
+
+fn tokens(text: &[u8], policy: ParsePolicy) -> Vec<Result<Token<'_>, ()>> {
+    let mut lexer = Lexer::new(text, 0, policy);
+    let mut out = Vec::new();
+    loop {
+        match lexer.next_token() {
+            Ok(Some(token)) => out.push(Ok(token)),
+            Ok(None) => return out,
+            Err(_) => {
+                out.push(Err(()));
+                return out;
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_repair_policy_reads_damaged_tokens() {
+    let word = |text| Token::Keyword(text);
+    let damaged: [(&[u8], Vec<Token>); 8] = [
+        (b"1.2.3", vec![Token::Real(1.2), Token::Real(0.3)]),
+        (b"4-5", vec![Token::Int(4), Token::Int(-5)]),
+        (b"7e", vec![Token::Int(7), word(b"e")]),
+        (b"-", vec![Token::Int(0)]),
+        (b".", vec![Token::Real(0.0)]),
+        (b"<4x1>", vec![Token::String(PdfString::hex(*b"A"))]),
+        (b")", vec![word(b")")]),
+        (b"{ >", vec![word(b"{"), word(b">")]),
+    ];
+    for (text, expected) in damaged {
+        let shown = text.escape_ascii();
+        let repaired: Vec<_> = expected.into_iter().map(Ok).collect();
+        assert_eq!(tokens(text, ParsePolicy::Repair), repaired, "{shown}");
+        assert_eq!(tokens(text, ParsePolicy::Strict), [Err(())], "{shown}");
+    }
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        for text in [&b"(a"[..], b"(a\\", b"<41"] {
+            assert_eq!(tokens(text, policy), [Err(())], "{}", text.escape_ascii());
+        }
+        assert_eq!(
+            tokens(b"/A#42 (a\\)\\101) <4 1> +5 -.5 R % x\n[]<<>>", policy),
+            [
+                Token::Name(Name::from("AB")),
+                Token::String(PdfString::literal(*b"a)A")),
+                Token::String(PdfString::hex(*b"A")),
+                Token::Int(5),
+                Token::Real(-0.5),
+                word(b"R"),
+                Token::ArrayOpen,
+                Token::ArrayClose,
+                Token::DictOpen,
+                Token::DictClose,
+            ]
+            .map(Ok)
+        );
+    }
+}
+
+#[test]
+fn a_token_reads_the_same_at_each_place_of_the_read_window() {
+    let long = "x".repeat(20_000);
+    let text = format!("<</Name#41 -12.5/B(a\\(b\\)\\101)/C<4142 43>/D true/E 12 0 R/F({long})>>");
+    let expected = parse_object(text.as_bytes(), &CosLimits::default()).unwrap();
+    assert_eq!(expected.as_dict().unwrap().len(), 6);
+    for pad in 4_096 - text.len().min(120)..=4_096 {
+        let shifted = [" ".repeat(pad).as_bytes(), text.as_bytes()].concat();
+        let found = parse_object(&shifted, &CosLimits::default()).unwrap();
+        assert_eq!(found, expected, "{pad}");
+    }
+}
+
+#[test]
+fn a_single_closing_bracket_ends_only_its_own_dictionary() {
+    let repair = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..CosLimits::default()
+    };
+    for (text, expected) in [
+        (&b"<</X <</A 1>/B 2>>>>"[..], "<</X <</A 1>> /B 2>>"),
+        (b"<</X <</A 1>/B 2>>", "<</X <</A 1>> /B 2>>"),
+        (b"[<</A 1>(b)]", "[<</A 1>> (b)]"),
+        (b"[<</A 1>]", "[<</A 1>>]"),
+    ] {
+        let object = parse_with(text, &repair).unwrap();
+        let shown = text.escape_ascii();
+        assert_eq!(
+            String::from_utf8(written(&object)).unwrap(),
+            expected,
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn a_number_past_the_range_of_a_real_is_never_infinite() {
+    let digits = "9".repeat(400);
+    for text in [digits.clone(), format!("-{digits}"), format!("{digits}.5")] {
+        assert_eq!(
+            tokens(text.as_bytes(), ParsePolicy::Repair),
+            [Ok(Token::Real(0.0))]
+        );
+        assert_eq!(tokens(text.as_bytes(), ParsePolicy::Strict), [Err(())]);
+    }
 }

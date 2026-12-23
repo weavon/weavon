@@ -40,8 +40,6 @@ mod incremental;
 #[cfg(feature = "document")]
 mod layers;
 #[cfg(feature = "document")]
-mod lexer;
-#[cfg(feature = "document")]
 mod limits;
 #[cfg(feature = "document")]
 mod object;
@@ -64,9 +62,13 @@ mod pages;
 #[cfg(feature = "document")]
 mod parser;
 #[cfg(feature = "document")]
+mod pdfx;
+#[cfg(feature = "document")]
 mod redact;
 #[cfg(feature = "document")]
 mod repair;
+#[cfg(feature = "document")]
+mod revision;
 #[cfg(feature = "document")]
 mod rewrite;
 #[cfg(feature = "document")]
@@ -80,6 +82,8 @@ mod stamp_font;
 #[cfg(feature = "document")]
 mod stream;
 #[cfg(feature = "document")]
+mod syntax;
+#[cfg(feature = "document")]
 mod text;
 #[cfg(feature = "document")]
 mod xref;
@@ -91,7 +95,9 @@ pub use {
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,
     },
+    encoding::{BaseEncoding, glyph_text},
     error::CosError,
+    filters::{Filter, FilterParms},
     font::StandardFont,
     forms::{
         FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
@@ -104,14 +110,20 @@ pub use {
     page_range::{PageRange, PageRangeError},
     pages::Page,
     parser::parse_object,
+    pdfx::{
+        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
+        PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
+    },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
         redact_pdf, verify_redaction,
     },
+    revision::{Anomaly, AnomalyKind},
     serialize::write_object,
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },
     stamp_font::{EmbeddedFont, FontFormat, StampFont},
+    syntax::{Lexer, ParsePolicy, Token, is_delimiter, is_whitespace},
     xref::{Revision, XrefEntry, XrefKind},
 };

@@ -1,0 +1,23 @@
+meta title: Clock
+meta version: 2
+para: Gives the time.
+term: Version
+: plain: 2
+term: OpenAPI
+: plain: 3.0.3
+h1: Operations
+h2#operation-GET--time: Read the time
+para: `GET /time`
+h3: Parameters
+th: Name | In | Type | Description
+td: `zone` | query | string or null | Example `UTC`.
+h3: Responses
+th: Status | Description | Content type | Schema
+td: `200` | The time. | `application/json` | [`Time`](#schema-Time)
+para: Example `noon` of the 200 response `application/json`.
+code: {\n  "hour": 12,\n  "minute": 0\n}
+h1: Schemas
+h2#schema-Time: Time
+th: Field | Type | Description
+td: `hour` | integer | Minimum `0`. Less than `24`.
+td: `minute` | integer |

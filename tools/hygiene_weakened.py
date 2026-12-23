@@ -41,7 +41,7 @@ NEEDS_ORACLE_REASON = re.compile(
     r'\bignore\s*=\s*"(?:requires|needs|uses)\b[^"]*(?:\b(?:oracle|pandoc)\b|WEAVON_ORACLE_PANDOC|WEAVON_PANDOC_SRC)',
     re.IGNORECASE,
 )
-ORACLE_IGNORE_MARK_COUNT = 116
+ORACLE_IGNORE_MARK_COUNT = 117
 GATE_CHECK_REASON = re.compile(r'\bignore\s*=\s*"[^"]*\bthe ([a-z0-9-]+) check of scripts/gate\.py\b')
 
 

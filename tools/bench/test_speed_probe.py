@@ -187,6 +187,27 @@ class ProbeRunTests(unittest.TestCase):
         with self.assertRaisesRegex(speed_probe.ProbeError, "the output of weavon on cold-start changed between runs"):
             speed_probe.recheck_outputs(workloads, binaries, root=ROOT, env=env, timeout=30.0)
 
+    def test_the_start_target_compares_the_medians_before_rounding(self) -> None:
+        method = speed_probe.StartMethod(warmup=1, runs=4, blocks=2)
+        above_target = {"weavon": [7.00012, 7.00012, 7.00024, 7.00024], "empty": [5.00008, 5.00008, 5.00025, 5.00025]}
+        below_target = {"weavon": [7.0] * 4, "empty": [5.00004] * 4}
+        for samples, meets in ((above_target, False), (below_target, True)):
+            with self.subTest(samples=samples):
+                data = self.good_result()
+                start = speed_probe.start_summary(samples, method)
+                self.assertEqual(start["meets_target"], meets)
+                data["probe"]["start"] = start
+                self.assertEqual(speed_probe.validate_probe(data), [])
+                start["meets_target"] = not meets
+                self.assertTrue(any("meets_target" in e for e in speed_probe.validate_probe(data)))
+
+    def test_the_start_difference_rounds_the_exact_difference_of_the_medians(self) -> None:
+        method = speed_probe.StartMethod(warmup=1, runs=4, blocks=2)
+        for weavon, empty, difference, meets in ((7.00006, 5.00014, 1.9999, True), (7.00014, 5.00006, 2.0001, False)):
+            with self.subTest(weavon=weavon, empty=empty):
+                start = speed_probe.start_summary({"weavon": [weavon] * 4, "empty": [empty] * 4}, method)
+                self.assertEqual((start["above_empty_ms"]["median"], start["meets_target"]), (difference, meets))
+
     def test_the_verifier_rejects_planted_faults_in_the_probe_section(self) -> None:
         good = self.good_result()
         self.assertEqual(speed_probe.validate_probe(good), [])

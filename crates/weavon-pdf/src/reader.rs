@@ -32,7 +32,6 @@ pub(crate) mod cmap;
 pub(crate) mod content;
 mod decrypt;
 pub(crate) mod document;
-mod encoding;
 mod filters;
 mod footnotes;
 mod layout;

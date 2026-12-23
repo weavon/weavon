@@ -17,6 +17,12 @@ write.
 the changed objects after it, as ADR 0008 asks of the `EditOverlay`
 storage mode. The bytes that an earlier signature covers do not change.
 
+A check of a signature compares its `/ByteRange` with the places of the
+file. [`CosDoc::value_span`] gives the raw bytes of `/Contents`, and
+[`CosDoc::revision_end`] gives the end of each revision.
+[`CosDoc::revision_entries`] names the objects that a revision sets, and
+[`CosDoc::anomalies`] lists the parts that can hide a change.
+
 ```
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect, Object, ObjRef};

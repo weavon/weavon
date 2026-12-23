@@ -1,0 +1,24 @@
+meta title: Accounts
+meta version: 1.0.0
+term: Version
+: plain: 1.0.0
+term: AsyncAPI
+: plain: 3.0.0
+h1: Servers
+th: Name | Address | Protocol
+td: `main` | `kafka.example:9092` | kafka
+h1: Channels
+h2#channel-signup: `user.signup`
+para: Messages [`Created`](#message-Created).
+h1: Operations
+h2#operation-sendSignup: `sendSignup`
+para: Tell that an account is new
+para: Action `send`.
+para: Channel [`signup`](#channel-signup).
+para: Messages [`Created`](#message-Created).
+h1: Messages
+h2#message-Created: Created
+para: A person made an account.
+para: Payload object.
+th: Field | Type
+td: `email` | string (email)

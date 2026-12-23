@@ -44,7 +44,7 @@ pub fn eval_citation(
     let input = crate::citeproc::Input {
         style,
         locale,
-        lang: None,
+        collator: crate::collate::Collator::root(),
         abbreviations: None,
         references,
         citations: std::slice::from_ref(&cite),

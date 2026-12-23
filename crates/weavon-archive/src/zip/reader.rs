@@ -9,13 +9,13 @@ use weavon_core::CompatMode;
 use weavon_core::cfb;
 
 use super::directory::{
-    Directory, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
-    orphans_data, parse_directory, precheck_eocd_entry_count, set_entry_ends,
+    Directory, EndRecord, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
+    orphans_data, parse_directory, set_entry_ends,
 };
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
     FLAGS_MUST_MATCH, Fields, LOCAL_SIG, MAX_EOCD_ATTEMPTS, RATIO_CHECK_MIN_BYTES, SENTINEL32,
-    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, sequential,
+    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, excess_ratio, sequential,
 };
 
 /// How an [`Archive`] found its entries.
@@ -36,6 +36,7 @@ pub struct Archive<'a> {
     pub(super) layout: Layout,
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
+    eocd: usize,
     used: u64,
 }
 
@@ -77,7 +78,7 @@ impl<'a> Archive<'a> {
                 .min(size.saturating_mul(ratio).max(RATIO_CHECK_MIN_BYTES));
         }
         if !mode.is_native() {
-            let entries = sequential::entries(bytes, &limits)?;
+            let (entries, eocd) = sequential::entries(bytes, &limits)?;
             let mut index = HashMap::with_capacity(entries.len());
             for (idx, entry) in entries.iter().enumerate() {
                 if let Some(name) = entry.name {
@@ -90,35 +91,51 @@ impl<'a> Archive<'a> {
                 layout: Layout::Sequential,
                 entries,
                 index,
+                eocd,
                 used: 0,
             });
         }
-        precheck_eocd_entry_count(bytes, limits.max_entries)?;
         let (mut cursor, first) = eocd_start(bytes);
         let mut directory = None;
         let mut saw_eocd = false;
+        let mut too_many = None;
         for _ in 0..MAX_EOCD_ATTEMPTS {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
             };
             saw_eocd |= ends_file(bytes, eocd);
-            if let Some(dir) = parse_directory(bytes, eocd).filter(|dir| !orphans_data(bytes, dir))
+            // A search past a damaged ZIP64 tail can find the end record of
+            // an archive in the entry data.
+            let Some(record) = EndRecord::read(bytes, eocd) else {
+                break;
+            };
+            if record.largest_count > limits.max_entries as u64 {
+                let error = ArchiveError::TooManyEntries {
+                    count: usize::try_from(record.largest_count).unwrap_or(usize::MAX),
+                    limit: limits.max_entries,
+                };
+                if record.has_room_for_each_entry(bytes) {
+                    return Err(error.into());
+                }
+                too_many.get_or_insert(error);
+                continue;
+            }
+            // Only the archive that has the refused record in its comment
+            // can replace it.
+            if too_many.is_some() && !ends_file(bytes, eocd) {
+                continue;
+            }
+            if let Some(dir) =
+                parse_directory(bytes, &record).filter(|dir| !orphans_data(bytes, dir))
             {
-                directory = Some(dir);
+                directory = Some((dir, eocd));
                 break;
             }
         }
-        let Directory { mut entries, start } =
-            directory.ok_or_else(|| missing_directory(bytes, saw_eocd))?;
-        let count = entries.len();
-        if count > limits.max_entries {
-            return Err(ArchiveError::TooManyEntries {
-                count,
-                limit: limits.max_entries,
-            }
-            .into());
-        }
-        let mut seen = HashSet::with_capacity(count);
+        let (Directory { mut entries, start }, eocd) = directory.ok_or_else(|| {
+            too_many.map_or_else(|| missing_directory(bytes, saw_eocd), Into::into)
+        })?;
+        let mut seen = HashSet::with_capacity(entries.len());
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
         }
@@ -147,6 +164,7 @@ impl<'a> Archive<'a> {
             layout: Layout::Directory,
             entries,
             index,
+            eocd,
             used: 0,
         })
     }
@@ -154,16 +172,10 @@ impl<'a> Archive<'a> {
     /// Returns the final ZIP comment if it is present and nonempty.
     #[doc(hidden)]
     pub fn comment(&self) -> Option<&'a [u8]> {
-        let (mut cursor, first) = eocd_start(self.bytes);
-        while let Some(pos) = next_eocd(self.bytes, &mut cursor, first) {
-            if ends_file(self.bytes, pos) {
-                return self
-                    .bytes
-                    .get(pos + super::EOCD_LEN..)
-                    .filter(|text| !text.is_empty());
-            }
-        }
-        None
+        ends_file(self.bytes, self.eocd)
+            .then(|| self.bytes.get(self.eocd + super::EOCD_LEN..))
+            .flatten()
+            .filter(|text| !text.is_empty())
     }
 
     /// Returns the total number of entries in the archive.
@@ -269,17 +281,12 @@ impl<'a> Archive<'a> {
         compressed: u64,
         remaining_total: u64,
     ) -> Result<(), ArchiveError> {
-        if let Some(max_ratio) = self.limits.max_ratio
-            && declared > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = declared.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into_text(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
+        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, declared, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
         }
         if declared > self.limits.max_entry {
             return Err(ArchiveError::EntryTooLarge {
@@ -331,17 +338,12 @@ impl<'a> Archive<'a> {
                 limit: self.limits.max_entry,
             });
         }
-        if let Some(max_ratio) = self.limits.max_ratio
-            && actual > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = actual.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into_text(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
+        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, actual, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
         }
         if self.used > self.limits.max_total {
             return Err(ArchiveError::TotalTooLarge {
