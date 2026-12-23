@@ -56,6 +56,7 @@ fn the_layout_checks_the_budget() {
         &[],
         false,
         graph::Limits::new(10, 10),
+        &metrics::Metrics::mermaid(),
         &budget,
     ) else {
         panic!("the layout ignores an expired budget");

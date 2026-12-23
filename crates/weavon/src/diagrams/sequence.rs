@@ -430,7 +430,8 @@ fn layout(
     budget: &Budget,
 ) -> crate::StrResult<String> {
     let Columns { widths, xs } = column_positions(diagram);
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg =
+        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
     let PlacedEvents {
         later,
         frames,
@@ -585,7 +586,8 @@ fn place_events(
     let mut y = TOP + ACTOR_HEIGHT + 16.0;
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
-    let mut later = Svg::new(ids, *theme);
+    let mut later =
+        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
     let mut boxes: Vec<Band> = Vec::new();
     let mut open_boxes: Vec<usize> = Vec::new();
     let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];

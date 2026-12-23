@@ -1,8 +1,9 @@
 //! Group placement for the layered layout.
 
 use super::coordinate::{Grid, node_centers};
-use super::{GROUP_GAP, GROUP_PAD, Group, Item, Ranks, group_title_extent};
+use super::{Group, Item, Ranks, group_title_extent};
 use crate::diagrams::budget::Budget;
+use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
@@ -118,6 +119,10 @@ impl Spans {
 /// ranks. Two nodes in one rank never overlap, so a node moves only away
 /// from a group. The innermost children move first, so that each group box
 /// holds its separated children.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the separation step takes the inputs of compute_layout and the metrics"
+)]
 pub(super) fn separate_groups(
     sizes: &[(f64, f64)],
     ranks: &Ranks,
@@ -125,6 +130,7 @@ pub(super) fn separate_groups(
     group_order: &[usize],
     nesting: &Nesting,
     grid: &mut Grid,
+    metrics: &Metrics,
     budget: &Budget,
 ) {
     let Some(deepest) = groups.iter().map(|group| group.depth).max() else {
@@ -133,7 +139,7 @@ pub(super) fn separate_groups(
     let horizontal = grid.direction.horizontal();
     let spans = |grid: &Grid| {
         let centers = node_centers(grid, &ranks.position);
-        let boxes = group_boxes(groups, group_order, nesting, &centers, sizes);
+        let boxes = group_boxes(groups, group_order, nesting, &centers, sizes, metrics);
         let nodes = centers
             .iter()
             .zip(sizes)
@@ -193,7 +199,7 @@ pub(super) fn separate_groups(
                 })
                 .filter_map(|&(_, other)| current.of(other))
                 .filter(|other| other.across.0 < own.across.1 && own.across.0 < other.across.1)
-                .map(|other| other.along.1 + GROUP_GAP - own.along.0)
+                .map(|other| other.along.1 + metrics.group_gap - own.along.0)
                 .fold(0.0, f64::max);
             if push > 0.0 {
                 shift(ranks, groups, nesting, child, own.along.0, push, grid);
@@ -266,6 +272,7 @@ pub(super) fn group_boxes(
     nesting: &Nesting,
     node_center: &[(f64, f64)],
     sizes: &[(f64, f64)],
+    metrics: &Metrics,
 ) -> Vec<Option<(f64, f64, f64, f64)>> {
     let mut group_boxes: Vec<Option<(f64, f64, f64, f64)>> = vec![None; groups.len()];
     for &index in group_order.iter().rev() {
@@ -293,18 +300,19 @@ pub(super) fn group_boxes(
         }
         if let Some(slot) = group_boxes.get_mut(index) {
             *slot = bounds.map(|(x0, y0, x1, y1)| {
-                let title_extent = group_title_extent(&group.title);
+                let title_extent = group_title_extent(&group.title, metrics);
                 let title_band = if title_extent > 0.0 {
                     LINE_HEIGHT + 6.0
                 } else {
                     0.0
                 };
-                let x0 = x0 - GROUP_PAD;
+                let group_pad = metrics.group_pad;
+                let x0 = x0 - group_pad;
                 (
                     x0,
-                    y0 - GROUP_PAD - title_band,
-                    (x1 + GROUP_PAD).max(x0 + title_extent),
-                    y1 + GROUP_PAD,
+                    y0 - group_pad - title_band,
+                    (x1 + group_pad).max(x0 + title_extent),
+                    y1 + group_pad,
                 )
             });
         }

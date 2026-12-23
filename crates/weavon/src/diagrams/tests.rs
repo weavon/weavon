@@ -7,6 +7,7 @@ use super::*;
 mod budget_cases;
 mod config_cases;
 mod dot_cases;
+mod flowchart_cases;
 mod gantt_cases;
 mod neo_cases;
 mod span_cases;
@@ -47,114 +48,6 @@ fn code_block(class: &str, text: &str) -> Block {
         },
         text.into(),
     )
-}
-
-#[test]
-fn flowchart_top_down_draws_each_shape_and_edge_label() {
-    let svg = render(
-        "mermaid",
-        "flowchart TD\n\
-         A[Box] --> B(Rounded)\n\
-         B --> C([Stadium])\n\
-         C -->|yes| D{Diamond}\n\
-         D -- no --> E((Circle))\n\
-         E -.-> F[(Database)]\n\
-         F ==> G[\"Label with [chars]\"]\n\
-         G --- A2\n",
-    );
-    assert_svg(&svg);
-    for label in [
-        "Box",
-        "Rounded",
-        "Stadium",
-        "Diamond",
-        "Circle",
-        "Database",
-        "Label with [chars]",
-        ">yes<",
-        ">no<",
-    ] {
-        assert!(svg.contains(label), "{label}: {svg}");
-    }
-    assert!(svg.contains("-arrow\" viewBox="));
-    assert!(svg.contains("marker-end=\"url(#rd-"));
-    assert!(svg.contains("<polygon"), "diamond");
-    assert!(svg.contains("<ellipse"), "circle");
-    assert!(svg.contains("stroke-dasharray=\"5 4\""), "dotted edge");
-    assert!(svg.contains("stroke-width=\"3\""), "thick edge");
-    // `---` has no arrowhead: 7 edges, 6 arrowheads.
-    assert_eq!(svg.matches("marker-end=").count(), 6);
-}
-
-#[test]
-fn flowchart_cross_and_circle_arrowheads_use_their_marker() {
-    let svg = render("mermaid", "flowchart LR\n A --x B\n B --o C\n");
-    assert_svg(&svg);
-    assert!(svg.contains("-cross\""), "{svg}");
-    assert!(svg.contains("-circle\""), "{svg}");
-    assert!(svg.contains("marker-end=\"url(#rd-"), "{svg}");
-}
-
-#[test]
-fn flowchart_directions_change_the_axis() {
-    let down = render("mermaid", "graph TD\nA --> B");
-    let right = render("mermaid", "graph LR\nA --> B");
-    let view = |svg: &str| -> (f64, f64) {
-        let start = svg.find("viewBox=\"").unwrap() + 9;
-        let parts: Vec<f64> = svg[start..]
-            .split('"')
-            .next()
-            .unwrap()
-            .split(' ')
-            .map(|p| p.parse().unwrap())
-            .collect();
-        (parts[2], parts[3])
-    };
-    let (down_w, down_h) = view(&down);
-    let (right_w, right_h) = view(&right);
-    assert!(down_h > down_w, "{down}");
-    assert!(right_w > right_h, "{right}");
-    for direction in ["TB", "BT", "RL"] {
-        assert_svg(&render(
-            "mermaid",
-            &format!("flowchart {direction}\nA --> B --> C"),
-        ));
-    }
-    assert!(
-        render_diagram_svg("mermaid", "flowchart XY\nA-->B", &DiagramOptions::default()).is_err()
-    );
-}
-
-#[test]
-fn flowchart_chains_lists_and_subgraphs() {
-    let svg = render(
-        "mermaid",
-        "flowchart LR\n\
-         %% a comment\n\
-         subgraph one [First group]\n\
-           a1 --> a2\n\
-         end\n\
-         subgraph two\n\
-           b1 & b2 --> b3\n\
-         end\n\
-         a2 --> b1 --> c; c --> d\n\
-         classDef warm fill:#f96\n\
-         class a1 warm\n",
-    );
-    assert_svg(&svg);
-    assert!(svg.contains("First group"));
-    assert!(svg.contains(">two<"));
-    // Two group boxes with dashed borders.
-    assert_eq!(svg.matches("stroke-dasharray=\"4 3\"").count(), 2);
-    // a1→a2, b1→b3, b2→b3, a2→b1, b1→c, c→d.
-    assert_eq!(svg.matches("marker-end=").count(), 6);
-    let error = render_diagram_svg(
-        "mermaid",
-        "flowchart TD\nsubgraph x\nA-->B",
-        &DiagramOptions::default(),
-    )
-    .unwrap_err();
-    assert!(error.contains("no 'end'"), "{error}");
 }
 
 pub(super) type Rect = (f64, f64, f64, f64);
@@ -1703,13 +1596,62 @@ pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
-        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
-            .split(['M', 'L', ' '])
-            .filter(|token| !token.is_empty())
-            .map(|token| token.parse().unwrap())
-            .collect();
-        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
-        segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
+        let data = &part[..part.find('"').unwrap_or(0)];
+        let mut spaced = String::with_capacity(data.len() + 8);
+        for c in data.chars() {
+            if c.is_ascii_alphabetic() {
+                spaced.push(' ');
+                spaced.push(c);
+                spaced.push(' ');
+            } else {
+                spaced.push(c);
+            }
+        }
+        let mut tokens = spaced.split_whitespace();
+        let mut last: Option<(f64, f64)> = None;
+        let mut command = "M";
+        while let Some(token) = tokens.next() {
+            if matches!(token, "M" | "L" | "Q" | "A") {
+                command = token;
+                continue;
+            }
+            let (Ok(x), Some(Ok(y))) = (token.parse::<f64>(), tokens.next().map(str::parse::<f64>))
+            else {
+                continue;
+            };
+            if command == "A" {
+                // Skip rotation and the two flags; an arc has no straight segment.
+                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                    tokens.nth(3).map(str::parse::<f64>),
+                    tokens.next().map(str::parse::<f64>),
+                ) {
+                    last = Some((end_x, end_y));
+                }
+                continue;
+            }
+            if command == "Q" {
+                if let Some(previous) = last {
+                    segments.push((previous, (x, y)));
+                }
+                last = Some((x, y));
+                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                    tokens.next().map(str::parse::<f64>),
+                    tokens.next().map(str::parse::<f64>),
+                ) {
+                    if let Some(previous) = last {
+                        segments.push((previous, (end_x, end_y)));
+                    }
+                    last = Some((end_x, end_y));
+                }
+                continue;
+            }
+            if command == "L"
+                && let Some(previous) = last
+            {
+                segments.push((previous, (x, y)));
+            }
+            last = Some((x, y));
+        }
     }
     segments
 }

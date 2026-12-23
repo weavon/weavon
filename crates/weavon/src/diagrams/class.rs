@@ -13,8 +13,9 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::graph::{
     Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label,
-    node_boxes, one_line, place_edge_labels, rect_boundary, self_loop_points,
+    node_boxes, one_line, orthogonal_rect_boundary, place_edge_labels, self_loop_points,
 };
+use super::metrics::Metrics;
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
 use super::svg::{
@@ -746,10 +747,11 @@ fn layout_and_draw(
         &diagram.groups,
         has_labels,
         diagram.limits,
+        &Metrics::mermaid(),
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::new(ids, *theme).with_margin(Metrics::mermaid().canvas_margin);
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {
@@ -796,15 +798,22 @@ fn layout_and_draw(
         } else {
             let first_toward = middle.first().copied().unwrap_or(to_center);
             let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
+            let start =
+                orthogonal_rect_boundary(from_size, from_center, first_toward, diagram.direction);
+            let end = orthogonal_rect_boundary(to_size, to_center, last_from, diagram.direction);
             let mut pts = vec![start];
             pts.extend_from_slice(middle);
             pts.push(end);
             pts
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, edge.stroke, edge.start_marker, edge.end_marker);
+        svg.rounded_polyline(
+            &points,
+            Metrics::mermaid().bend_radius,
+            edge.stroke,
+            edge.start_marker,
+            edge.end_marker,
+        );
         if let Some(label) = &edge.start_label {
             draw_endpoint_label(&mut svg, &points, label, true);
         }

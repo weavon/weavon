@@ -17,33 +17,22 @@ use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
 
 use crate::diagrams::budget::Budget;
+use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::{LINE_HEIGHT, bold_text_width, label_lines, label_size};
 
 use super::{Direction, Endpoint, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE, one_line};
 
-/// The space between two ranks.
-const RANK_GAP: f64 = 60.0;
-/// The space between two nodes in one rank.
-const NODE_GAP: f64 = 36.0;
-/// The width of a virtual point.
-const VIRTUAL_WIDTH: f64 = 12.0;
-/// The space between a group border and its members.
-const GROUP_PAD: f64 = 14.0;
-/// The space between two sibling group borders.
-const GROUP_GAP: f64 = 12.0;
-/// The horizontal padding before and after a group title.
-pub(crate) const GROUP_TITLE_PAD: f64 = 8.0;
 /// The number of down and up sweeps of the ordering.
 const SWEEPS: usize = 4;
 
 /// Returns the width of a group title with its horizontal padding, or 0
 /// when the group has no title.
-pub(super) fn group_title_extent(title: &str) -> f64 {
+pub(super) fn group_title_extent(title: &str, metrics: &Metrics) -> f64 {
     let title = one_line(title);
     if title.is_empty() {
         0.0
     } else {
-        bold_text_width(&title) + 2.0 * GROUP_TITLE_PAD
+        bold_text_width(&title) + 2.0 * metrics.group_title_pad
     }
 }
 
@@ -57,20 +46,28 @@ struct Item {
     across: f64,
     /// The group key that keeps group members together.
     group: Option<usize>,
+    /// The initial order key of the item: the node index for a node, or the
+    /// index of the target node of the edge for a virtual point.
+    order: usize,
 }
 
 /// A size of a node: width and height.
-pub(super) fn node_size(node: &Node) -> (f64, f64) {
+pub(super) fn node_size(node: &Node, metrics: &Metrics) -> (f64, f64) {
     let lines = label_lines(&node.label);
     let (width, height) = label_size(&lines);
     let (width, height) = (width.max(24.0), height.max(LINE_HEIGHT));
+    let pad_x = metrics.node_pad_x;
+    let pad_y = metrics.node_pad_y;
     let (width, height) = match node.shape {
-        Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => {
-            (width + 28.0, height + 18.0)
+        Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => (
+            width.max(metrics.node_min_width) + 2.0 * pad_x,
+            height + 2.0 * pad_y,
+        ),
+        Shape::Hexagon | Shape::Parallelogram | Shape::Subroutine => {
+            (width + 2.0 * pad_x + 8.0, height + 2.0 * pad_y)
         }
-        Shape::Hexagon | Shape::Parallelogram | Shape::Subroutine => (width + 36.0, height + 18.0),
-        Shape::Stadium => (width + 40.0, height + 18.0),
-        Shape::Database => (width + 28.0, height + 30.0),
+        Shape::Stadium => (width + 2.0 * pad_x + 12.0, height + 2.0 * pad_y),
+        Shape::Database => (width + 2.0 * pad_x, height + 2.0 * pad_y + 12.0),
         Shape::Diamond => (width * 1.5 + 30.0, height * 1.5 + 28.0),
         Shape::Ellipse => (width * 1.3 + 24.0, height + 24.0),
         Shape::Circle => {
@@ -97,6 +94,10 @@ pub(crate) struct BoxLayout {
 
 /// Runs the 5-step layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the shared layout takes the graph, its limits, its metrics and the budget"
+)]
 pub(crate) fn compute_layout(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -104,6 +105,7 @@ pub(crate) fn compute_layout(
     groups: &[Group],
     has_labels: bool,
     limits: Limits,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
     if sizes.is_empty() {
@@ -116,7 +118,10 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
-    let collapsed = collapse(direction, sizes, edges, groups, has_labels, limits, budget)?;
+    let endpoints = edges;
+    let collapsed = collapse(
+        direction, sizes, edges, groups, has_labels, limits, metrics, budget,
+    )?;
     let outer_sizes = &collapsed.sizes;
     let count = outer_sizes.len();
     let edges = &collapsed.edges;
@@ -139,6 +144,7 @@ pub(crate) fn compute_layout(
         &nesting.node_parent,
         &rank,
         limits,
+        metrics,
         budget,
     )?;
     budget.check()?;
@@ -150,6 +156,7 @@ pub(crate) fn compute_layout(
         &ranks.layers,
         &place,
         &ranks.chains,
+        metrics,
         budget,
     );
     budget.check()?;
@@ -162,15 +169,31 @@ pub(crate) fn compute_layout(
         &group_order,
         &nesting,
         &mut grid,
+        metrics,
         budget,
     );
     budget.check()?;
     let item_centers = node_centers(&grid, &ranks.position);
     let node_center = collapsed.place_members(&item_centers, budget)?;
     let nesting = Nesting::new(groups, sizes.len(), budget)?;
-    let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes);
+    let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes, metrics);
 
-    let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    let mut edge_middle = if metrics.orthogonal_edges {
+        let input = route::OrthogonalInput {
+            chains: &ranks.chains,
+            reversed: &reversed,
+            edges: endpoints,
+            node_center: &node_center,
+            sizes,
+            group_boxes: &group_boxes,
+            layers: &ranks.layers,
+            grid: &grid,
+            metrics,
+        };
+        route::orthogonal_edge_middle(&input)
+    } else {
+        route::edge_middle(&ranks.chains, &reversed, &grid)
+    };
     collapsed.place_edges(&item_centers, &mut edge_middle, budget)?;
     budget.check()?;
 
@@ -200,6 +223,10 @@ struct Ranks {
     chains: Vec<Vec<(usize, usize)>>,
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the virtual points take the ranks, the limits and the metrics"
+)]
 fn insert_virtual_points(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -207,6 +234,7 @@ fn insert_virtual_points(
     group_of: &[Option<usize>],
     rank: &[usize],
     limits: Limits,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> crate::StrResult<Ranks> {
     let count = sizes.len();
@@ -244,6 +272,7 @@ fn insert_virtual_points(
                 along,
                 across,
                 group,
+                order: node,
             });
         }
     }
@@ -256,6 +285,8 @@ fn insert_virtual_points(
             group_of.get(to).copied().flatten(),
         ) {
             (Some(a), Some(b)) if a == b => Some(a),
+            (_, Some(b)) if metrics.orthogonal_edges => Some(b),
+            (Some(a), None) if metrics.orthogonal_edges => Some(a),
             _ => None,
         };
         for (layer_index, layer) in layers
@@ -267,9 +298,10 @@ fn insert_virtual_points(
             budget.step()?;
             layer.push(Item {
                 node: None,
-                along: VIRTUAL_WIDTH,
+                along: metrics.virtual_width,
                 across: 0.0,
                 group: shared,
+                order: to,
             });
             chain.push((layer_index, layer.len() - 1));
         }

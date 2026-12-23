@@ -34,6 +34,7 @@ mod error;
 mod gantt;
 mod graph;
 mod mermaid;
+mod metrics;
 mod sequence;
 mod source;
 mod state;
@@ -56,7 +57,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Re
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-34";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-39";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -196,16 +197,17 @@ fn render_diagram_svg_until(
     let limits = graph::Limits::new(options.max_nodes, options.max_edges);
     let key = cache_key(kind, source, options);
     let ids = key.get(..8).unwrap_or(&key);
-    let theme = match kind {
-        "mermaid" => theme::Theme::mermaid_default(),
-        _ => theme::Theme::weavon_default(),
+    let (theme, metrics) = match kind {
+        "mermaid" => (theme::Theme::mermaid_default(), metrics::Metrics::mermaid()),
+        _ => (theme::Theme::weavon_default(), metrics::Metrics::weavon()),
     };
     let drawn = match kind {
-        "mermaid" => render_mermaid(source, limits, ids, &theme, budget),
-        "dot" | "graphviz" => dot::parse_dot(source, limits, budget)
-            .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
+        "mermaid" => render_mermaid(source, limits, ids, &theme, &metrics, budget),
+        "dot" | "graphviz" => dot::parse_dot(source, limits, budget).and_then(|graph| {
+            graph::render(&graph, "Graphviz diagram", ids, &theme, &metrics, budget)
+        }),
         "d2" => d2::parse_d2(source, limits, budget)
-            .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+            .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, &metrics, budget)),
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
         ),
@@ -228,6 +230,7 @@ fn render_mermaid(
     limits: graph::Limits,
     ids: &str,
     default_theme: &theme::Theme,
+    metrics: &metrics::Metrics,
     budget: &Budget,
 ) -> crate::StrResult<String> {
     let source = source::MermaidSource::parse(source)?;
@@ -251,7 +254,7 @@ fn render_mermaid(
                 limits,
                 budget,
             )?;
-            graph::render(&graph, "Flowchart", ids, &theme, budget)
+            graph::render(&graph, "Flowchart", ids, &theme, metrics, budget)
         },
         "sequenceDiagram" => {
             sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget)

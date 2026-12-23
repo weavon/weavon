@@ -469,7 +469,8 @@ pub(crate) fn render_state(
         }
     }
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg =
+        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
     let mut edge_labels = Vec::new();
     let mut node_boxes = Vec::new();
     draw_scope(

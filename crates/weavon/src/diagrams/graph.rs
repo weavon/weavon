@@ -11,20 +11,25 @@
 //! 4. Sweeps down and up order each rank by the barycenter (the mean
 //!    position) of the neighbours. Members of one group stay together.
 //! 5. The ranks become rows (`TB`, `BT`) or columns (`LR`, `RL`), and each
-//!    edge becomes a straight line or a polyline through its virtual points.
+//!    edge becomes a straight line or a polyline through its virtual points,
+//!    with a rounded corner at each turn for a language with orthogonal edges.
 
+mod geometry;
 mod layout;
+use geometry::{boundary, edge_bridges, end_geometry, orthogonal_boundary};
+pub(crate) use geometry::{orthogonal_rect_boundary, rect_boundary};
 pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
 use super::budget::Budget;
+use super::metrics::Metrics;
 use super::style::{Property, Style, StyleMap};
 use super::svg::{
     Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
 };
 use super::theme::Theme;
-use layout::{GROUP_TITLE_PAD, node_size};
+use layout::node_size;
 
 /// The direction of the ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,7 +59,7 @@ impl Direction {
         )
     }
 
-    fn horizontal(self) -> bool {
+    pub(crate) fn horizontal(self) -> bool {
         matches!(self, Direction::LeftRight | Direction::RightLeft)
     }
 }
@@ -346,6 +351,7 @@ pub(crate) fn render(
     title: &str,
     ids: &str,
     theme: &Theme,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> crate::StrResult<String> {
     for label in graph
@@ -359,7 +365,11 @@ pub(crate) fn render(
         budget.step()?;
         check_label(label)?;
     }
-    let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
+    let sizes: Vec<(f64, f64)> = graph
+        .nodes
+        .iter()
+        .map(|node| node_size(node, metrics))
+        .collect();
     let edge_pairs: Vec<(Endpoint, Endpoint)> =
         graph.edges.iter().map(|e| (e.from, e.to)).collect();
     let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
@@ -370,10 +380,11 @@ pub(crate) fn render(
         &graph.groups,
         has_labels,
         graph.limits,
+        metrics,
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::new(ids, *theme).with_margin(metrics.canvas_margin);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
             let (group_fill, group_stroke) = match theme.neo_color(index) {
@@ -394,7 +405,7 @@ pub(crate) fn render(
                 let title = one_line(&group.title);
                 if !title.is_empty() {
                     svg.text(
-                        x0 + GROUP_TITLE_PAD,
+                        x0 + metrics.group_title_pad,
                         y0 + 4.0 + LINE_HEIGHT / 2.0,
                         &[title],
                         Anchor::Start,
@@ -405,13 +416,15 @@ pub(crate) fn render(
         }
     }
     // Edges.
-    let mut labels = Vec::new();
-    for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
+    let mut routes: Vec<Option<Vec<(f64, f64)>>> = Vec::with_capacity(graph.edges.len());
+    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
         budget.step()?;
         let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
+            routes.push(None);
             continue;
         };
         let Some(to) = end_geometry(edge.to, graph, &layout, &sizes) else {
+            routes.push(None);
             continue;
         };
         let mut points: Vec<(f64, f64)> = if edge.from == edge.to {
@@ -419,14 +432,41 @@ pub(crate) fn render(
         } else {
             let first_toward = middle.first().copied().unwrap_or(to.center);
             let last_from = middle.last().copied().unwrap_or(from.center);
-            let start = boundary(from.shape, from.size, from.center, first_toward);
-            let end = boundary(to.shape, to.size, to.center, last_from);
+            let (start, end) = if metrics.orthogonal_edges {
+                (
+                    orthogonal_boundary(
+                        from.shape,
+                        from.size,
+                        from.center,
+                        first_toward,
+                        graph.direction,
+                    ),
+                    orthogonal_boundary(to.shape, to.size, to.center, last_from, graph.direction),
+                )
+            } else {
+                (
+                    boundary(from.shape, from.size, from.center, first_toward),
+                    boundary(to.shape, to.size, to.center, last_from),
+                )
+            };
             let mut points = vec![start];
             points.extend_from_slice(middle);
             points.push(end);
             points
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
+        routes.push(Some(points));
+    }
+    let bridges = if metrics.orthogonal_edges && metrics.bridge_radius > 0.0 {
+        edge_bridges(&routes, budget)?
+    } else {
+        vec![Vec::new(); routes.len()]
+    };
+    let mut labels = Vec::new();
+    for (index, (edge, route)) in graph.edges.iter().zip(&routes).enumerate() {
+        let Some(points) = route else {
+            continue;
+        };
         let head = edge.head;
         let tail = edge.tail;
         let style = graph.styles.edge(index);
@@ -436,9 +476,33 @@ pub(crate) fn render(
             dasharray: style.get(Property::Dasharray),
             opacity: style.get(Property::Opacity),
         };
-        svg.polyline_painted(&points, paint, edge.stroke, tail, head);
+        if metrics.orthogonal_edges {
+            if metrics.bridge_radius > 0.0 {
+                svg.bridged_polyline_painted(
+                    points,
+                    metrics.bend_radius,
+                    bridges.get(index).map_or(&[], Vec::as_slice),
+                    metrics.bridge_radius,
+                    paint,
+                    edge.stroke,
+                    tail,
+                    head,
+                );
+            } else {
+                svg.rounded_polyline_painted(
+                    points,
+                    metrics.bend_radius,
+                    paint,
+                    edge.stroke,
+                    tail,
+                    head,
+                );
+            }
+        } else {
+            svg.polyline_painted(points, paint, edge.stroke, tail, head);
+        }
         if let Some(label) = &edge.label {
-            labels.push((points, label.clone()));
+            labels.push((points.clone(), label.clone()));
         }
     }
     // Nodes.
@@ -497,103 +561,15 @@ pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
     svg.text(x, y, &lines, Anchor::Middle, false);
 }
 
-/// Returns the point where the line from `center` toward `toward` leaves
-/// a rectangular box of `(width, height)`.
-pub(crate) fn rect_boundary(
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let (dx, dy) = (toward.0 - center.0, toward.1 - center.1);
-    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
-        return center;
-    }
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let sx = if dx.abs() < 1e-9 {
-        f64::INFINITY
-    } else {
-        half_w / dx.abs()
-    };
-    let sy = if dy.abs() < 1e-9 {
-        f64::INFINITY
-    } else {
-        half_h / dy.abs()
-    };
-    let scale = sx.min(sy);
-    (center.0 + dx * scale, center.1 + dy * scale)
-}
-
-struct EndGeometry {
-    center: (f64, f64),
-    size: (f64, f64),
-    shape: Shape,
-}
-
-fn end_geometry(
-    end: Endpoint,
-    graph: &Graph,
-    layout: &BoxLayout,
-    sizes: &[(f64, f64)],
-) -> Option<EndGeometry> {
-    match end {
-        Endpoint::Node(index) => Some(EndGeometry {
-            center: *layout.node_center.get(index)?,
-            size: *sizes.get(index)?,
-            shape: graph.nodes.get(index)?.shape,
-        }),
-        Endpoint::Group(group) => {
-            let (x0, y0, x1, y1) = layout.group_boxes.get(group).copied().flatten()?;
-            Some(EndGeometry {
-                center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
-                size: (x1 - x0, y1 - y0),
-                shape: Shape::Box,
-            })
-        }
-    }
-}
-
-/// Returns the point where the line from `center` toward `toward` leaves
-/// the outline of a node shape.
-fn boundary(
-    shape: Shape,
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let (dx, dy) = (toward.0 - center.0, toward.1 - center.1);
-    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
-        return center;
-    }
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let scale = match shape {
-        Shape::Diamond => 1.0 / (dx.abs() / half_w + dy.abs() / half_h),
-        Shape::Circle | Shape::Ellipse => {
-            1.0 / ((dx / half_w).powi(2) + (dy / half_h).powi(2)).sqrt()
-        }
-        _ => {
-            let sx = if dx.abs() < 1e-9 {
-                f64::INFINITY
-            } else {
-                half_w / dx.abs()
-            };
-            let sy = if dy.abs() < 1e-9 {
-                f64::INFINITY
-            } else {
-                half_h / dy.abs()
-            };
-            sx.min(sy)
-        }
-    };
-    (center.0 + dx * scale, center.1 + dy * scale)
-}
-
 /// A label of an edge and the points of that edge.
 pub(crate) type EdgeLabel = (Vec<(f64, f64)>, String);
 
 /// The fractions of an edge that a label tries, nearest to the middle first.
 const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
-/// The number of steps across an edge that a label tries.
-const LABEL_ACROSS_STEPS: i32 = 4;
+/// The distances across an edge that a label tries, as fractions of one
+/// label width. A small step lets two labels of opposite edges sit beside
+/// their own parallel lines before the search moves a whole width away.
+const LABEL_ACROSS_FACTORS: [f64; 9] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
 
 /// Places each edge label near the middle of its edge so that no two label
 /// boxes overlap and no label box covers a box in `obstacles` (the nodes).
@@ -674,7 +650,7 @@ fn free_anchor(
                 .any(|other| boxes_overlap(&candidate, other))
     };
     let margin = ((size.1 + 8.0) / path.total).min(0.25);
-    for ring in 0..=LABEL_ACROSS_STEPS {
+    for &factor in &LABEL_ACROSS_FACTORS {
         if budget.spent() {
             break;
         }
@@ -682,12 +658,16 @@ fn free_anchor(
             let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
             let normal = (-direction.1, direction.0);
             let step = size.0 * normal.0.abs() + size.1 * normal.1.abs() + 8.0;
-            let sides = [ring, -ring];
-            let sides = if ring == 0 { &sides[..1] } else { &sides[..] };
+            let sides = [factor, -factor];
+            let sides = if factor == 0.0 {
+                &sides[..1]
+            } else {
+                &sides[..]
+            };
             for &side in sides {
                 let anchor = (
-                    point.0 + normal.0 * step * f64::from(side),
-                    point.1 + normal.1 * step * f64::from(side),
+                    point.0 + normal.0 * step * side,
+                    point.1 + normal.1 * step * side,
                 );
                 if free(anchor) {
                     return anchor;

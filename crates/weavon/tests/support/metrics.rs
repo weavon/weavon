@@ -274,6 +274,18 @@ fn path_points(tag: &str) -> Vec<(f64, f64)> {
             if let (Some(x), Some(y)) = (x, y) {
                 points.push((x, y));
             }
+        } else if command == "Q" {
+            // A rounded corner: skip the control point and keep the end.
+            let control_x = tokens.next();
+            let control_y = tokens.next();
+            let x = tokens.next().and_then(|value| value.parse().ok());
+            let y = tokens.next().and_then(|value| value.parse().ok());
+            if control_x.is_some()
+                && control_y.is_some()
+                && let (Some(x), Some(y)) = (x, y)
+            {
+                points.push((x, y));
+            }
         }
     }
     points

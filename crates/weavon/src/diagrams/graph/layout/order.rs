@@ -18,7 +18,10 @@ pub(super) fn order_layers(
         .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
         .collect();
     for (layer, current) in layers.iter().zip(&mut place) {
-        let order: Vec<usize> = (0..layer.len()).collect();
+        // A virtual point starts beside the target node it leads to, so a
+        // long edge keeps the outer lane instead of cutting across a chain.
+        let mut order: Vec<usize> = (0..layer.len()).collect();
+        order.sort_cold_by_key(|&slot| layer.get(slot).map_or(usize::MAX, |item| item.order));
         for (new_place, slot) in group_together(order, layer).into_iter().enumerate() {
             if let Some(value) = current.get_mut(slot) {
                 *value = new_place as f64;
@@ -350,6 +353,7 @@ mod tests {
             along: 10.0,
             across: 10.0,
             group: None,
+            order: node,
         }
     }
 
