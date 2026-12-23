@@ -347,7 +347,7 @@ class Inputs:
         name = source if isinstance(source, str) else f"{source[1]}.{source[0]}"
         path = self.folder / name
         if not path.exists():
-            part = path.with_name(f"{name}.part")
+            part = path.with_name(f"{name}.{os.getpid()}.part")
             if isinstance(source, str):
                 part.write_text(trigger_texts()[source], encoding="utf-8")
             else:
@@ -372,4 +372,4 @@ class Inputs:
         argv = [str(self.pandoc), "-f", reader, "-t", writer, "-s", "-M", "title=Pump station", "-o", str(part), str(self.path((reader, scale)))]
         done = subprocess.run(argv, capture_output=True, text=True, env=env, check=False)
         if done.returncode != 0 or not part.exists():
-            raise InputError(f"Pandoc cannot write the input {part.stem}: {done.stderr.strip()[:300]}")
+            raise InputError(f"Pandoc cannot write the input {scale}.{writer}: {done.stderr.strip()[:300]}")
