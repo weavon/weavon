@@ -471,22 +471,23 @@ impl LatexWriter<'_> {
     /// Tells whether the contents of a frame hold code. The result is `None`
     /// when only the output tells it, because the writer can skip an element.
     fn frame_holds_code(&self, nodes: &[&Node<'_>]) -> Option<bool> {
-        let any = |inline_test: Test<'_, Inline>, block_test: Test<'_, Block>| {
-            nodes
-                .iter()
-                .any(|node| node_any(node, self.max_depth, inline_test, block_test))
-        };
-        let code = any(&|inline| matches!(inline, Inline::Code(_)), &|block| {
-            matches!(block, Block::CodeBlock(..))
-        });
-        if code
-            && any(&|inline| matches!(inline, Inline::Cite(_)), &|block| {
-                matches!(block, Block::Table(_) | Block::Figure(_))
-            })
-        {
-            return None;
+        let mut result = Some(false);
+        for node in nodes {
+            let any = |inline_test: Test<'_, Inline>, block_test: Test<'_, Block>| {
+                node_any(node, self.max_depth, inline_test, block_test)
+            };
+            if any(&|inline| matches!(inline, Inline::Code(_)), &|block| {
+                matches!(block, Block::CodeBlock(..))
+            }) {
+                if !any(&|inline| matches!(inline, Inline::Cite(_)), &|block| {
+                    matches!(block, Block::Table(_) | Block::Figure(_))
+                }) {
+                    return Some(true);
+                }
+                result = None;
+            }
         }
-        Some(code)
+        result
     }
 
     /// Writes the contents of a frame, or the record of them.
