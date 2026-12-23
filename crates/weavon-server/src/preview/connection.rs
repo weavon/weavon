@@ -71,7 +71,7 @@ impl State {
                 return self.sse_stream(&stream, SseChannel::CursorOnly, false);
             }
             ("GET", "/") => {
-                let body = shell(self.config.format);
+                let body = shell(self.config.format, self.version.load(Ordering::Acquire));
                 let headers = [
                     html,
                     nosniff,

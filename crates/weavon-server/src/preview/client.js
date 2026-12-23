@@ -143,7 +143,7 @@
     return true;
   };
 
-  let shown = -1, newest = 0, loading = true, waiting = [];
+  let shown = -1, newest = __VERSION__, loading = true, waiting = [];
   const load = () => {
     loading = true;
     waiting = [];

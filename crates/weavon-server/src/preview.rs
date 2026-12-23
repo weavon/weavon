@@ -897,7 +897,7 @@ fn lossy_source_text(bytes: &[u8]) -> String {
 /// scripts so the trusted shell can inspect `[data-source-line]` elements while
 /// the document itself can execute zero JavaScript; the slide frame permits
 /// scripts in an opaque origin only.
-fn shell(format: PreviewFormat) -> String {
+fn shell(format: PreviewFormat, version: u64) -> String {
     let frame = match format {
         PreviewFormat::Pdf => r#"<iframe id="preview-frame" src="/document.pdf"></iframe>"#,
         PreviewFormat::Slides => {
@@ -923,6 +923,7 @@ fn shell(format: PreviewFormat) -> String {
         .replace("__FRAME__", frame)
         .replace("__FMT__", format.name())
         .replace("__SCRIPT__", include_str!("preview/client.js"))
+        .replace("__VERSION__", &version.to_string())
 }
 
 #[cfg(test)]
@@ -1316,7 +1317,7 @@ mod tests {
 
     #[test]
     fn slides_run_only_in_an_opaque_origin() {
-        let page = shell(PreviewFormat::Slides);
+        let page = shell(PreviewFormat::Slides, 0);
         assert!(page.contains(r#"sandbox="allow-scripts""#));
         assert!(!page.contains("allow-same-origin"));
         assert!(
