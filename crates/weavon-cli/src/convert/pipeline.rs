@@ -213,6 +213,9 @@ pub(super) fn convert_with_cache(
     } = captures;
     let mut loss = loss;
     let mode = settings.native.mode;
+    if settings.native.current_folder_only {
+        context.state.data_dirs.clear();
+    }
     // Standalone `--pdf-check`: when the caller passes a PDF input without `-o` or `-t`,
     // validate that PDF directly instead of converting it to HTML.
     if mode.is_native()
@@ -388,6 +391,10 @@ pub(super) fn convert_with_cache(
     )
 }
 
+fn reads_packs(settings: &Settings) -> bool {
+    settings.native.mode.is_native() && !settings.native.current_folder_only
+}
+
 /// Resolves the input and the output formats, the reader and the PDF route.
 fn resolve_formats<'a>(
     job: &Job<'a>,
@@ -440,7 +447,7 @@ fn resolve_formats<'a>(
     };
     let mut plugin = None;
     if settings.from.is_none()
-        && mode.is_native()
+        && reads_packs(settings)
         && plugin::are_local_files(inputs)
         && inputs
             .iter()
@@ -512,7 +519,7 @@ fn resolve_formats<'a>(
         .clone()
         .unwrap_or_else(|| guess_output_format(output, &mut *context));
     let mut from_spec = input::format_spec_with_mode(&from, mode)?;
-    if plugin.is_none() && mode.is_native() && settings.from.is_some() {
+    if plugin.is_none() && reads_packs(settings) && settings.from.is_some() {
         plugin = plugin::plugin_for_format(&from, &from_spec, context)?;
     }
     // Pandoc loads a custom reader script before it checks the extensions.

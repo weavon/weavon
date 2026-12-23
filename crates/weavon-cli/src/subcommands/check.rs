@@ -59,6 +59,13 @@ pub(super) const OPTIONS: &str = "\
                              --sandbox, FILE must be in the current folder
 ";
 
+/// A device holds no file, so no data file of the user is found.
+const NO_FOLDER: &str = if cfg!(windows) {
+    r"\\.\NUL"
+} else {
+    "/dev/null"
+};
+
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
@@ -435,9 +442,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if settings.sandbox {
         settings.native.current_folder_only = true;
         let fonts = crate::convert::caller_font_files(&settings);
-        for path in settings.data_dir.iter().chain(&fonts) {
+        let named = settings.data_dir.iter().chain(&fonts);
+        for path in named.map(String::as_str).chain(signing_key) {
             refuse_outside_current_folder(path)?;
+            refuse_outside_name(path)?;
         }
+        for path in [Some(&input), settings.from.as_ref(), settings.to.as_ref()] {
+            path.map_or(Ok(()), |path| refuse_outside_name(path))?;
+        }
+        settings
+            .data_dir
+            .get_or_insert_with(|| NO_FOLDER.to_owned());
     }
     if preflight {
         return preflight::check(settings, input, format, fail_on, overlay);
@@ -707,6 +722,29 @@ pub(super) fn convert(
             ))
         })
         .map_err(Into::into)
+}
+
+/// A link in an outside folder can lead to the current folder. Its name gets
+/// the error of a missing name.
+fn refuse_outside_name(path: &str) -> weavon::Result<()> {
+    let named = std::path::Path::new(path);
+    let is_inside = std::env::current_dir()
+        .is_ok_and(|folder| crate::convert::real_path(named, false).starts_with(folder));
+    // An absolute path can name the current folder through a system link.
+    if is_inside || named.is_absolute() && !named.is_symlink() {
+        return Ok(());
+    }
+    Err(Error::file(
+        path,
+        weavon::error::FileFailure::Permission,
+        &std::io::ErrorKind::PermissionDenied.into(),
+        weavon::ast::join_text!(
+            "error: cannot read ",
+            path,
+            ": it is outside the current folder. --sandbox reads only files in that folder."
+        )
+        .into_text(),
+    ))
 }
 
 #[cfg(test)]

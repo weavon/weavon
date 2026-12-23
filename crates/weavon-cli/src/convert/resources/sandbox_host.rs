@@ -130,8 +130,10 @@ impl SandboxHost {
         if settings.syntax_highlighting.ends_with(".theme") {
             permitted.insert(settings.syntax_highlighting.clone());
         }
-        // Only `current_folder_only` limits the search of the user data folder and PANDOC_DATA_DIRS.
-        let extra_data_dirs = crate::pandoc_data_dirs();
+        let extra_data_dirs = match settings.native.current_folder_only {
+            true => Vec::new(),
+            false => crate::pandoc_data_dirs(),
+        };
         for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
             permitted.extend(
                 settings

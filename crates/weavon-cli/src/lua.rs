@@ -501,6 +501,27 @@ pub(crate) struct CustomScript {
 #[cfg(feature = "lua")]
 pub(crate) use weavon_lua::ScriptKind;
 
+#[cfg(feature = "lua")]
+fn read_custom_in_folder(
+    path: &str,
+    data_dir: &str,
+    max_bytes: usize,
+) -> Result<(String, Vec<u8>)> {
+    use crate::convert::read_outside_as_missing;
+
+    match read_outside_as_missing(path, max_bytes) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(crate::native::hints::native_io_error(path, &error)),
+        Ok(source) => return Ok((path.to_owned(), source)),
+    }
+    let file = crate::convert::data_file(data_dir, "custom", path);
+    if let Ok(source) = read_outside_as_missing(&file, max_bytes) {
+        return Ok((file, source));
+    }
+    let source = crate::subcommands::document::read_in_folder(path, max_bytes as u64)?;
+    Ok((path.to_owned(), source))
+}
+
 /// Loads the custom reader or writer script `path`: it runs the top-level
 /// code one time.
 #[cfg(feature = "lua")]
@@ -514,6 +535,9 @@ pub(crate) fn load_custom(
     let trusted = trusted_script(settings, path);
     let (file, source) = match &trusted {
         Some((script, _)) => (script.file.clone(), script.bytes.to_vec()),
+        None if settings.native.current_folder_only => {
+            read_custom_in_folder(path, data_dir, max_script_bytes(context))?
+        }
         None => {
             let file = find(
                 weavon::config::ScriptKind::Custom,
@@ -521,11 +545,7 @@ pub(crate) fn load_custom(
                 data_dir,
                 &context.state.data_dirs,
             );
-            let max_bytes = max_script_bytes(context);
-            let source = match settings.native.current_folder_only {
-                true => crate::subcommands::document::read_in_folder(&file, max_bytes as u64)?,
-                false => weavon_lua::read_script(&file, max_bytes)?,
-            };
+            let source = weavon_lua::read_script(&file, max_script_bytes(context))?;
             (file, source)
         }
     };

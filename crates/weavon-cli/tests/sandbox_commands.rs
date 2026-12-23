@@ -206,7 +206,10 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
         symlink("project/note.md", work.0.join("note-link.md")).unwrap();
         fs::hard_link(work.0.join("project/note.md"), work.0.join("note-twin.md")).unwrap();
         keys.extend(["link.key", "dangling.key", "linked/outside.key"]);
+        symlink("project", work.0.join("project-link")).unwrap();
+        work.write("inside.key", &"a1".repeat(32));
         keys.extend(["../note-link.md", "../note-twin.md"]);
+        keys.extend(["../project-link/inside.key", "../project-link/missing.key"]);
     }
     let files = || {
         let names = fs::read_dir(&work.0).unwrap();
@@ -379,7 +382,17 @@ fn check_runs_no_script_outside_the_current_folder() {
     work.write("../script.lua", script);
     work.write("script.lua", script);
     let audit = ["check", "note.md", "--sandbox", "--checks", "audit"];
-    for path in ["../script.lua", "../nowhere.lua"] {
+    let mut paths = vec!["../script.lua", "../nowhere.lua"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("project/script.lua", work.0.join("link.lua")).unwrap();
+        std::os::unix::fs::symlink("project/note.md", work.0.join("link.md")).unwrap();
+        paths.push("../link.lua");
+        let (code, text) = work.run(&["check", "../link.md", "--sandbox"]);
+        let refusal = format!("error: cannot read ../link.md: {OUTSIDE}\n");
+        assert_eq!((code, text), (1, refusal));
+    }
+    for path in paths {
         for option in [&["-t", path][..], &["-t", "plain", "-f", path]] {
             let (code, text) = work.run(&[&audit[..], option].concat());
             let refusal = format!("error: cannot read {path}: {OUTSIDE}\n");
