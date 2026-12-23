@@ -546,6 +546,36 @@ fn lsp_workspace_refs_rename_changes_the_target_of_a_rst_reference() {
 
 #[cfg(unix)]
 #[test]
+fn lsp_workspace_refs_give_the_path_that_the_client_uses_for_a_root() {
+    let folder = Folder::new("refs-root-link");
+    let text = "---\nbibliography: .bib/refs.bib\n---\n\n[b](b.md) ![p](p.png) @smith\n";
+    for (name, text) in [
+        ("a.md", text),
+        ("b.md", ""),
+        ("p.png", ""),
+        (".bib/refs.bib", BIB),
+    ] {
+        folder.write(&format!("real/{name}"), text);
+    }
+    let link = folder.0.join("link");
+    std::os::unix::fs::symlink("real", &link).unwrap();
+    let open = uri(&link.join("a.md"));
+    for root in [Some(link.as_path()), None] {
+        let mut client = Client::start(root, json!({}));
+        client.open(&open, "markdown", text);
+        for (needle, name) in [
+            ("b.md", "b.md"),
+            ("p.png", "p.png"),
+            ("smith", ".bib/refs.bib"),
+        ] {
+            let found = client.at("textDocument/definition", &open, &position(text, needle));
+            assert_eq!(found[0]["uri"], uri(&link.join(name)), "{root:?} {found}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn lsp_workspace_refs_a_watch_event_can_name_a_different_path_of_a_file() {
     let folder = Folder::new("refs-watch-link");
     let canonical = std::fs::canonicalize(&folder.0).unwrap();
