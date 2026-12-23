@@ -2,7 +2,7 @@
 //! has room only for inline text, such as the caption of a pipe table.
 
 use crate::shared::IntoText;
-use weavon_ast::{Block, Inline};
+use weavon_ast::{Block, Inline, Table};
 
 /// Converts `blocks` to inlines.
 ///
@@ -18,13 +18,20 @@ use weavon_ast::{Block, Inline};
 ///
 /// Returns `None` when the blocks nest deeper than `max_depth`.
 pub fn blocks_to_inlines(blocks: &[Block], max_depth: usize) -> Option<Vec<Inline>> {
+    blocks_into_inlines(blocks.to_vec(), max_depth)
+}
+
+/// Converts `blocks` as [`blocks_to_inlines`] does, without a copy of the
+/// inlines.
+#[doc(hidden)]
+pub fn blocks_into_inlines(blocks: Vec<Block>, max_depth: usize) -> Option<Vec<Inline>> {
     let mut out = Vec::new();
     join_blocks(&mut out, blocks, max_depth)?;
     Some(out)
 }
 
-fn join_blocks(out: &mut Vec<Inline>, blocks: &[Block], depth: usize) -> Option<()> {
-    for (index, block) in blocks.iter().enumerate() {
+fn join_blocks(out: &mut Vec<Inline>, blocks: Vec<Block>, depth: usize) -> Option<()> {
+    for (index, block) in blocks.into_iter().enumerate() {
         if index > 0 {
             append(out, vec![Inline::LineBreak]);
         }
@@ -33,45 +40,45 @@ fn join_blocks(out: &mut Vec<Inline>, blocks: &[Block], depth: usize) -> Option<
     Some(())
 }
 
-fn block_inlines(out: &mut Vec<Inline>, block: &Block, depth: usize) -> Option<()> {
+fn block_inlines(out: &mut Vec<Inline>, block: Block, depth: usize) -> Option<()> {
     let depth = depth.checked_sub(1)?;
     match block {
-        Block::Plain(inlines) | Block::Para(inlines) => append(out, inlines.clone()),
-        Block::Header(b) => append(out, b.2.clone()),
+        Block::Plain(inlines) | Block::Para(inlines) => append(out, inlines),
+        Block::Header(b) => append(out, b.2),
         Block::LineBlock(lines) => {
             let mut joined = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
+            for (index, line) in lines.into_iter().enumerate() {
                 if index > 0 {
                     joined.push(Inline::LineBreak);
                 }
-                joined.extend(line.iter().cloned());
+                joined.extend(line);
             }
             append(out, joined);
         }
         Block::CodeBlock(b) => {
-            let (attr, text) = &**b;
-            append(out, vec![Inline::code(attr.clone(), text.clone())]);
+            let (attr, text) = *b;
+            append(out, vec![Inline::code(attr, text)]);
         }
         Block::RawBlock(b) => {
-            let (format, text) = &**b;
-            append(out, vec![Inline::raw_inline(format.clone(), text.clone())]);
+            let (format, text) = *b;
+            append(out, vec![Inline::raw_inline(format, text)]);
         }
         Block::BlockQuote(blocks) => join_blocks(out, blocks, depth)?,
-        Block::Div(b) => join_blocks(out, &b.1, depth)?,
-        Block::Figure(b) => join_blocks(out, &b.2, depth)?,
+        Block::Div(b) => join_blocks(out, b.1, depth)?,
+        Block::Figure(b) => join_blocks(out, b.2, depth)?,
         Block::BulletList(items) => {
             for item in items {
                 append_part(out, item, depth)?;
             }
         }
         Block::OrderedList(b) => {
-            for item in &b.1 {
+            for item in b.1 {
                 append_part(out, item, depth)?;
             }
         }
         Block::DefinitionList(items) => {
             for (term, definitions) in items {
-                append(out, term.clone());
+                append(out, term);
                 append(out, vec![Inline::Str(":".into_text()), Inline::Space]);
                 for definition in definitions {
                     append_part(out, definition, depth)?;
@@ -80,23 +87,19 @@ fn block_inlines(out: &mut Vec<Inline>, block: &Block, depth: usize) -> Option<(
         }
         Block::HorizontalRule => {}
         Block::Table(table) => {
-            let rows = table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows);
+            let Table {
+                head, bodies, foot, ..
+            } = *table;
+            let bodies = bodies
+                .into_iter()
+                .flat_map(|body| body.head.into_iter().chain(body.body));
+            let rows = head.rows.into_iter().chain(bodies).chain(foot.rows);
             for (index, row) in rows.enumerate() {
                 if index > 0 {
                     append(out, vec![Inline::LineBreak]);
                 }
-                for cell in &row.cells {
-                    append_part(out, &cell.content, depth)?;
+                for cell in row.cells {
+                    append_part(out, cell.content, depth)?;
                 }
             }
         }
@@ -106,7 +109,7 @@ fn block_inlines(out: &mut Vec<Inline>, block: &Block, depth: usize) -> Option<(
 
 /// Appends a group of blocks as one unit, so that merges happen only at its
 /// edges.
-fn append_part(out: &mut Vec<Inline>, blocks: &[Block], depth: usize) -> Option<()> {
+fn append_part(out: &mut Vec<Inline>, blocks: Vec<Block>, depth: usize) -> Option<()> {
     let mut part = Vec::new();
     join_blocks(&mut part, blocks, depth)?;
     append(out, part);

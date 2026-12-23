@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, blocks_to_inlines, text_from};
+use weavon_core::shared::{IntoText, blocks_into_inlines, text_from};
 
 use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
@@ -646,7 +646,8 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         let mut blocks = self.build_blocks(items, false, false)?;
         trim_all_block_edges(&mut blocks, self.keep_heading_edges());
-        blocks_to_inlines(&blocks, self.context.limits.max_nesting_depth)
+        self.context.check_deadline()?;
+        blocks_into_inlines(blocks, self.context.limits.max_nesting_depth)
             .ok_or_else(|| self.nesting_error().into())
     }
 
