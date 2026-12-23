@@ -35,6 +35,7 @@
 //! | `input_size` | `() -> i64` | Gives the input size in bytes. |
 //! | `read_at` | `(offset: i64, ptr: i32, len: i32) -> i32` | Copies up to `len` input bytes from `offset` to `ptr`, and gives the byte count. The count is 0 at the end of the input. |
 //! | `write` | `(ptr: i32, len: i32) -> i32` | Adds `len` bytes from `ptr` to the output, and gives 0. |
+//! | `remaining_fuel` | `() -> i64` | Gives the fuel that the run can still use, at most `i64::MAX`. |
 //!
 //! A call that fails a check gives a negative [`PluginErrorCode`] and moves
 //! no byte. The module exports `memory` and `weavon_plugin_run() -> i32`.
