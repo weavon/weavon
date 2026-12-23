@@ -344,7 +344,7 @@ impl Engine<'_> {
             self.report(Problem::NotAllowed, "font")?;
             return Ok(NULL_FONT as usize);
         }
-        let Some(bytes) = self.read_host_file(&format!("{file}.tfm"))? else {
+        let Some(bytes) = self.read_host_file(file, ".tfm")? else {
             self.report(Problem::FileNotFound, file)?;
             return Ok(NULL_FONT as usize);
         };

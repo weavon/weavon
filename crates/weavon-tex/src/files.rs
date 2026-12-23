@@ -68,32 +68,36 @@ impl Engine<'_> {
     /// Finds a file: first a file that this run wrote, then a file of the
     /// host. The name with `.tex` comes before the name as it is.
     pub(crate) fn open_file(&mut self, name: &str) -> Run<Option<Source>> {
-        let mut names = Vec::new();
-        if !name.ends_with(".tex") {
-            names.push(format!("{name}.tex"));
-        }
-        names.push(name.to_owned());
-        for name in names {
-            let short = name.strip_prefix("./").unwrap_or(&name);
+        let extensions = match name.ends_with(".tex") {
+            true => &[""][..],
+            false => &[".tex", ""],
+        };
+        for extension in extensions {
+            let full_name = format!("{name}{extension}");
+            let short = full_name.strip_prefix("./").unwrap_or(&full_name);
             let written = self.written.get(short).map(|bytes| Rc::from(&bytes[..]));
             let bytes = match written {
                 Some(bytes) => Some(bytes),
-                None => self.read_host_file(&name)?,
+                None => self.read_host_file(name, extension)?,
             };
             let Some(bytes) = bytes else { continue };
             self.charge(bytes.len() / BYTES_PER_STEP)?;
             return self
-                .source(&name, Origin::File, bytes, self.config.encoding)
+                .source(&full_name, Origin::File, bytes, self.config.encoding)
                 .map(Some);
         }
         Ok(None)
     }
 
-    pub(crate) fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
-        if !is_relative_entry_name(name.as_bytes()) {
+    /// The check comes before the extension, because `a/..` with `.tex` is a
+    /// different name.
+    pub(crate) fn read_host_file(&mut self, name: &str, extension: &str) -> Run<Option<Rc<[u8]>>> {
+        let has_file = !matches!(name.rsplit('/').next(), None | Some("" | "."));
+        if !has_file || !is_relative_entry_name(name.as_bytes()) {
             return Ok(None);
         }
-        let mut found = self.ask_host(name)?;
+        let name = format!("{name}{extension}");
+        let mut found = self.ask_host(&name)?;
         for folder in 0..self.config.search_path.len() {
             if found.is_some() {
                 break;

@@ -431,8 +431,8 @@ FAULTS = [
         "T56",
         "a program can read a file of each folder",
         "files.rs",
-        "if !is_relative_entry_name(name.as_bytes()) {",
-        "if false {",
+        "if !has_file || !is_relative_entry_name(name.as_bytes()) {",
+        "if !has_file {",
     ),
     (
         "T57",
@@ -475,6 +475,13 @@ FAULTS = [
         "paragraph.rs",
         "let excess = line.width.excess_over(width);",
         "let excess = i64::from((line.width - width).0);",
+    ),
+    (
+        "T63",
+        "a name without a file goes to the host with an extension",
+        "files.rs",
+        "if !has_file || !is_relative_entry_name(name.as_bytes()) {",
+        "if !is_relative_entry_name(name.as_bytes()) {",
     ),
     (
         "T64",
