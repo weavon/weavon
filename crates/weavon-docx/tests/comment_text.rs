@@ -14,9 +14,10 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use weavon_archive::zip::ArchiveWriter;
-use weavon_ast::{Attr, Block, Inline, Pandoc, json};
+use weavon_ast::{Attr, Block, Inline, Pandoc, drop_deep, json};
 use weavon_core::{Context, Extension, Reader, ReaderOptions, TrackChanges, default_extensions};
 
 const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
@@ -216,7 +217,16 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+fn comment(id: usize, content: &str) -> String {
+    format!(r#"<w:comment w:id="{id}" w:author="Ada">{content}</w:comment>"#)
+}
+
 fn docx_with_comment_and_note(content: &str) -> Vec<u8> {
+    let footnote = format!(r#"<w:footnote w:id="1">{content}</w:footnote>"#);
+    docx(comment(1, content), footnote)
+}
+
+fn docx(comments: String, footnotes: String) -> Vec<u8> {
     let style = |kind: &str, id: &str, name: &str, more: &str| {
         format!(
             r#"<w:style w:type="{kind}" w:styleId="{id}"><w:name w:val="{name}"/>{more}</w:style>"#
@@ -252,8 +262,6 @@ fn docx_with_comment_and_note(content: &str) -> Vec<u8> {
         r#"<w:body><w:p><w:commentRangeStart w:id="1"/>{}<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:body>"#,
         run("marked")
     );
-    let comments = format!(r#"<w:comment w:id="1" w:author="Ada">{content}</w:comment>"#);
-    let footnotes = format!(r#"<w:footnote w:id="1">{content}</w:footnote>"#);
     let parts = [
         ("document", "document.main", body),
         ("styles", "styles", styles),
@@ -306,6 +314,11 @@ fn docx_with_comment_and_note(content: &str) -> Vec<u8> {
 }
 
 fn read(content: &str, styles: bool) -> Pandoc {
+    let file = docx_with_comment_and_note(content);
+    read_file(&file, styles, &mut Context::pure()).unwrap()
+}
+
+fn read_file(file: &[u8], styles: bool, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let Some(Reader::Binary(reader)) = weavon_docx::reader("docx") else {
         panic!("The DOCX reader reads bytes.");
     };
@@ -315,13 +328,7 @@ fn read(content: &str, styles: bool) -> Pandoc {
     if styles {
         options.extensions.enable(Extension::Styles);
     }
-    reader
-        .read(
-            &docx_with_comment_and_note(content),
-            &options,
-            &mut Context::pure(),
-        )
-        .unwrap()
+    reader.read(file, &options, context)
 }
 
 fn paragraph(document: &Pandoc) -> &[Inline] {
@@ -331,14 +338,15 @@ fn paragraph(document: &Pandoc) -> &[Inline] {
     inlines
 }
 
+fn first_comment(inlines: &[Inline]) -> Option<&[Inline]> {
+    inlines.iter().find_map(|inline| match inline {
+        Inline::Span(b) if b.0.classes.as_slice() == ["comment-start"] => Some(b.1.as_slice()),
+        _ => None,
+    })
+}
+
 fn comment_text(document: &Pandoc) -> &[Inline] {
-    paragraph(document)
-        .iter()
-        .find_map(|inline| match inline {
-            Inline::Span(b) if b.0.classes.as_slice() == ["comment-start"] => Some(b.1.as_slice()),
-            _ => None,
-        })
-        .expect("a comment-start span")
+    first_comment(paragraph(document)).expect("a comment-start span")
 }
 
 fn note(document: &Pandoc) -> &[Block] {
@@ -407,6 +415,44 @@ fn a_note_keeps_its_paragraphs_apart() {
     };
     assert_eq!(*title, text("title"));
     assert!(table.caption.long.is_empty(), "{table:?}");
+}
+
+const NESTED_COMMENTS: usize = 6_000;
+
+fn read_nested_comments(block: impl Fn(&str) -> String) {
+    let mut comments = String::new();
+    for id in 1..NESTED_COMMENTS {
+        let next = format!(r#"<w:commentRangeStart w:id="{}"/>"#, id + 1);
+        comments += &comment(id, &block(&next));
+    }
+    comments += &comment(NESTED_COMMENTS, &block(&run("last")));
+    let mut context = Context::pure();
+    context.limits.max_nesting_depth = 8 * NESTED_COMMENTS;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    context.set_deadline(Some(deadline));
+    let document = read_file(&docx(comments, String::new()), false, &mut context).unwrap();
+    assert!(Instant::now() < deadline, "the reader is too slow");
+
+    let mut inlines = paragraph(&document);
+    for _ in 0..NESTED_COMMENTS {
+        inlines = first_comment(inlines).expect("a nested comment");
+    }
+    assert_eq!(inlines, [s("last")]);
+    drop_deep(document);
+}
+
+#[test]
+fn nested_comments_are_read_before_the_deadline() {
+    let blocks: [fn(&str) -> String; 3] = [
+        |runs| para("CommentText", runs),
+        |runs| para("Heading1", runs),
+        |runs| table(&[&[para("CommentText", runs)]]),
+    ];
+    for block in blocks {
+        let thread = std::thread::Builder::new().stack_size(1 << 30);
+        let reader = thread.spawn(move || read_nested_comments(block)).unwrap();
+        reader.join().unwrap();
+    }
 }
 
 #[test]
