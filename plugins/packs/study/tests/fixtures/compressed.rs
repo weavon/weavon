@@ -50,8 +50,7 @@ fn repeated_cases() -> Vec<Case> {
     ]
 }
 
-/// A collection, and then a frame that is not correct or that has a small
-/// window.
+/// Packages with a collection and then a second frame.
 fn frame_cases() -> Vec<Case> {
     const LITERAL: [u8; 2] = [9, b'x'];
     let old = zstd(&entry(OLD, "collection.anki2"));

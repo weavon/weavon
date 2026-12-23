@@ -372,7 +372,11 @@ fn letters_end_at_the_last_choice() {
 #[test]
 fn damaged_files_end_with_their_status() {
     for (name, input, status) in damage::cases() {
-        assert_eq!(run_on_bytes(crate::run, &input).status, status, "{name}");
+        let run = run_on_bytes(crate::run, &input);
+        assert_eq!(run.status, status, "{name}");
+        if run.status == 0 {
+            canonical_outline(&run.output);
+        }
     }
 }
 

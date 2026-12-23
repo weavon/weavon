@@ -448,7 +448,7 @@ fn long_description(pages: usize) -> Vec<u8> {
 }
 
 pub(super) const NOTES: &str = "id integer primary key, mid, tags, flds";
-const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data";
+pub(super) const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data";
 const NAMES: &str = "id integer primary key, name";
 const FIELDS: &str = "ntid, name";
 
@@ -476,7 +476,7 @@ pub(super) fn notes(fields: &[String]) -> Table<'static> {
     ("notes", NOTES, pages(cells))
 }
 
-fn card(note: &[u8], deck: u8) -> Vec<u8> {
+pub(super) fn card(note: &[u8], deck: u8) -> Vec<u8> {
     let zero: Value<'_> = (8, &[]);
     let kind = if note.len() == 6 { 5 } else { note.len() };
     let mut values = vec![(0, &[][..]), (kind, note), (1, std::slice::from_ref(&deck))];
