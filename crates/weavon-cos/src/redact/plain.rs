@@ -26,9 +26,11 @@ pub(super) fn read(data: &[u8]) -> Plain {
 }
 
 pub(super) fn with_markup(text: &str) -> Vec<String> {
-    let (text, markup) = shown(text);
-    let markup = markup.into_iter().map(str::to_owned);
-    std::iter::once(text.into_owned()).chain(markup).collect()
+    let found = shown(text);
+    let mut texts = found.spaced;
+    texts.push(found.text.into_owned());
+    texts.extend(found.markup.into_iter().map(str::to_owned));
+    texts
 }
 
 fn whole(data: &[u8]) -> Option<String> {

@@ -103,16 +103,11 @@ fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> b
     if holds_chars(pattern, chars.clone()) {
         return true;
     }
-    let mut before = ' ';
-    let is_xml = chars.clone().any(|c| {
-        let is_markup = c == '&' || (before == '<' && matches!(c, '!' | '?' | '/'));
-        before = c;
-        is_markup
-    });
+    let is_xml = chars.clone().any(|c| matches!(c, '&' | '<'));
     is_xml && {
         let text: String = chars.collect();
         holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
-            || holds_chars(pattern, markup::shown(&text).0.chars())
+            || holds_chars(pattern, markup::shown(&text).text.chars())
     }
 }
 

@@ -85,13 +85,13 @@ impl Reader {
                     _ => self.text(text, place, true),
                 }
             }
-            Event::Comment(text, place) => self.text(text, place, true),
+            Event::Comment(text, place) => self.text(text, place, false),
             Event::Instruction(text, place) => {
                 self.check_instruction(text);
                 let words = text.split(|c: char| c.is_whitespace() || "=\"'\u{FEFF}".contains(c));
                 let words = words.filter(|word| !WRAPPER.split(' ').any(|known| known == *word));
                 let words: Vec<&str> = words.collect();
-                self.text(&words.join(" "), place, true);
+                self.text(&words.join(" "), place, false);
             }
             Event::Close(place) => {
                 let value = self.values.close();

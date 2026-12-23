@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use super::pattern::xml_units;
-use crate::syntax::is_one_of;
 
 enum Piece<'t> {
     /// The text, the tags and the references.
@@ -29,6 +28,7 @@ fn pieces(mut text: &str) -> Vec<Piece<'_>> {
     let delimiters = DELIMITERS.lines().filter_map(|line| line.split_once(' '));
     let mut delimiters: Vec<_> = delimiters.collect();
     let mut from = 0;
+    let mut can_close_subset = true;
     while let Some(next) = cut(text, from).1.find('<') {
         let at = from + next;
         let (before, rest) = cut(text, at);
@@ -39,11 +39,14 @@ fn pieces(mut text: &str) -> Vec<Piece<'_>> {
         };
         let body = cut(rest, open.len()).1;
         let subset = match open {
-            DOCUMENT_TYPE => subset_len(body),
+            DOCUMENT_TYPE if can_close_subset => {
+                let len = subset_len(body);
+                can_close_subset = len.is_some();
+                len.unwrap_or_default()
+            }
             _ => 0,
         };
         let Some(len) = cut(body, subset).1.find(close) else {
-            // A search that fails one time fails for the rest of the text.
             delimiters.retain(|&(other, _)| other != open);
             from = at;
             continue;
@@ -61,64 +64,105 @@ fn pieces(mut text: &str) -> Vec<Piece<'_>> {
 }
 
 /// The length up to the end of the internal subset, which can hold `>`.
-fn subset_len(body: &str) -> usize {
+fn subset_len(body: &str) -> Option<usize> {
     let open = body.find(['[', '>']).unwrap_or_default();
     let subset = cut(body, open).1;
-    let len = subset.starts_with('[').then(|| subset.find("]>"));
-    len.flatten().map_or(0, |len| open + len)
+    match subset.starts_with('[') {
+        true => Some(open + subset.find("]>")?),
+        false => Some(0),
+    }
 }
 
-/// The elements of a rich text that divide no words (ISO 32000-1, 12.7.3.4, and
-/// the rich text of XFA).
-const STYLES: &str = "a b em font i span strong sub sup u";
+/// The elements of a rich text that divide no words (ISO 32000-1, 12.7.3.4, the
+/// rich text of XFA, and the text-level elements of HTML).
+const STYLES: &str = "a abbr acronym b bdi bdo big cite code del dfn em font i ins kbd mark nobr \
+    q s samp small span strike strong sub sup tt u var wbr";
+
+fn style_len(text: &str) -> Option<usize> {
+    let tag = text.strip_prefix('<')?;
+    let name = tag.strip_prefix('/').unwrap_or(tag);
+    let end = name.find(|c: char| matches!(c, '/' | '<' | '>') || c.is_whitespace())?;
+    let name = cut(name, end).0;
+    let local = name.split_once(':').map_or(name, |(_, local)| local);
+    let mut styles = STYLES.split_ascii_whitespace();
+    if !styles.any(|style| style.eq_ignore_ascii_case(local)) {
+        return None;
+    }
+    let mut quote = None;
+    let is_end = |(_, c): &(usize, char)| match quote {
+        Some(open) => {
+            quote = quote.filter(|_| *c != open);
+            false
+        }
+        None => {
+            quote = matches!(c, '"' | '\'').then_some(*c);
+            matches!(c, '<' | '>')
+        }
+    };
+    let closes = |(at, c): (usize, char)| (c == '>').then_some(at + 2);
+    let end_after_quotes = tag.char_indices().find(is_end).and_then(closes);
+    let first_end = || tag.char_indices().find(|(_, c)| matches!(c, '<' | '>'));
+    end_after_quotes.or_else(|| closes(first_end()?))
+}
 
 /// Cuts the first tag of [`STYLES`] from `text`. The result has the text before the
 /// tag, the tag and the text after the tag.
 fn cut_style(text: &str) -> Option<(&str, &str, &str)> {
-    let is_style = |tag: &str| {
-        let name = tag.strip_prefix('/').unwrap_or(tag);
-        let mut parts = name.split(|c: char| c == '/' || c.is_whitespace());
-        let name = parts.next().unwrap_or_default();
-        let local = name.split_once(':').map_or(name, |(_, local)| local);
-        !local.is_empty() && is_one_of(local.as_bytes(), STYLES)
-    };
-    let mut at = 0;
-    loop {
-        at += cut(text, at).1.find('<')?;
-        at += cut(text, at).1.find('>')? + 1;
-        let (before, after) = cut(text, at);
-        // A `<` that starts no tag can come before the tag.
-        let (before, tag) = cut(before, before.rfind('<')?);
-        if is_style(tag.trim_matches(['<', '>'])) {
-            return Some((before, tag, after));
-        }
-    }
+    let mut starts = text.match_indices('<').map(|(at, _)| at);
+    let (at, len) = starts.find_map(|at| Some((at, style_len(cut(text, at).1)?)))?;
+    let (before, rest) = cut(text, at);
+    let (tag, after) = cut(rest, len);
+    Some((before, tag, after))
 }
 
-/// Returns `text` as a reader shows it. The references are read, and the
-/// markup that can split a text is not in the result. The second value has
-/// the markup.
-pub(super) fn shown(text: &str) -> (Cow<'_, str>, Vec<&str>) {
+pub(super) struct Shown<'t> {
+    pub(super) text: Cow<'t, str>,
+    pub(super) markup: Vec<&'t str>,
+    pub(super) spaced: Vec<String>,
+}
+
+pub(super) fn shown(text: &str) -> Shown<'_> {
+    let mut markup = Vec::new();
     if !text.contains(['<', '&']) {
-        return (Cow::Borrowed(text), Vec::new());
+        return Shown {
+            text: Cow::Borrowed(text),
+            markup,
+            spaced: Vec::new(),
+        };
     }
     let mut out = String::with_capacity(text.len());
-    let mut markup = Vec::new();
+    let mut spaced = String::with_capacity(text.len());
+    let mut add = |text: &mut dyn Iterator<Item = char>| {
+        let start = out.len();
+        out.extend(text);
+        let new = cut(&out, start).1;
+        let is_word = new.starts_with(|c: char| !c.is_whitespace());
+        if start > 0 && is_word && !spaced.ends_with(char::is_whitespace) {
+            spaced.push(' ');
+        }
+        spaced.push_str(new);
+    };
     for piece in pieces(text) {
         match piece {
             Piece::Text(mut text) => {
                 while let Some((before, tag, after)) = cut_style(text) {
-                    out.extend(xml_units(before).map(|(c, _)| c));
+                    add(&mut xml_units(before).map(|(c, _)| c));
                     markup.push(tag);
                     text = after;
                 }
-                out.extend(xml_units(text).map(|(c, _)| c));
+                add(&mut xml_units(text).map(|(c, _)| c));
             }
-            Piece::Data(text) => out.push_str(text),
+            Piece::Data(text) => add(&mut text.chars()),
             Piece::Markup(text) => markup.push(text),
         }
     }
-    (Cow::Owned(out), markup)
+    let parts = out.split(['<', '>']).zip(spaced.split(['<', '>']));
+    let spaced = parts.filter(|(whole, spaced)| whole.len() != spaced.len());
+    Shown {
+        spaced: spaced.map(|(_, spaced)| spaced.to_owned()).collect(),
+        text: Cow::Owned(out),
+        markup,
+    }
 }
 
 pub(super) struct Bare<'t> {
@@ -172,22 +216,44 @@ mod tests {
 
     #[test]
     fn the_shown_text_has_no_markup_that_splits_a_word() {
-        let (text, markup) = shown("a<!--x-->b<?y z?>&#99;<![CDATA[<d&]]><e f='g'/><!-- h");
-        assert_eq!(text, "abc<d&<e f='g'/><!-- h");
-        assert_eq!(markup, ["<!--x-->", "<?y z?>"]);
-        let (text, markup) = shown("<!DOCTYPE d [<!ENTITY b \"c>\">]><d/>");
-        assert_eq!(text, "<d/>");
-        assert_eq!(markup.len(), 1);
+        let found = shown("a<!--x-->b<?y z?>&#99;<![CDATA[<d&]]><e f='g'/><!-- h");
+        assert_eq!(found.text, "abc<d&<e f='g'/><!-- h");
+        assert_eq!(found.markup, ["<!--x-->", "<?y z?>"]);
+        let found = shown("<!DOCTYPE d [<!ENTITY b \"c>\">]><d/>");
+        assert_eq!(found.text, "<d/>");
+        assert_eq!(found.markup.len(), 1);
     }
 
     #[test]
     fn the_shown_text_has_no_tag_of_a_style() {
-        let (text, markup) = shown("<p>a<b>b</b><x:span\ny='1'>c</x:span><i/>d</p> 1<2 <b>e< b>");
-        assert_eq!(text, "<p>abcd</p> 1<2 e< b>");
+        let found = shown("<p>a<b>b</b><x:span\ny='1'>c</x:span><i/>d</p> 1<2 <b>e< b>");
+        assert_eq!(found.text, "<p>abcd</p> 1<2 e< b>");
         assert_eq!(
-            markup,
+            found.markup,
             ["<b>", "</b>", "<x:span\ny='1'>", "</x:span>", "<i/>", "<b>"]
         );
+    }
+
+    #[test]
+    fn a_quoted_value_ends_no_tag() {
+        for tag in [
+            "<SPAN title=\"a>b\">",
+            "<Mark a='\">' b=\"'>\">",
+            "<b a=\">",
+            "<code/>",
+        ] {
+            let text = format!("a{tag}b");
+            let found = shown(&text);
+            assert_eq!((&*found.text, &found.markup[..]), ("ab", &[tag][..]));
+        }
+        assert_eq!(shown("a<b \"<c>d").text, "a<b \"<c>d");
+    }
+
+    #[test]
+    fn a_word_next_to_a_markup_stands_alone_in_the_spaced_text() {
+        let found = shown("<p>one <b>two</b> three</p><p>a<!--x--><i>b</i>, c</p>d");
+        assert_eq!(found.text, "<p>one two three</p><p>ab, c</p>d");
+        assert_eq!(found.spaced, ["a b , c"]);
     }
 
     #[test]

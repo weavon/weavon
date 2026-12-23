@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::markup::{self, Bare};
@@ -52,11 +53,20 @@ pub(super) fn scrub(
 pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     let packet = Encoding::of_xml(data).decode(data);
     let Bare { text, removed } = markup::bare(&packet, &|_| true);
-    let mut texts: Vec<String> = removed.into_iter().map(str::to_owned).collect();
-    match skip_damage(Xmp::parse(&text, limits))? {
-        Some(xmp) => texts.extend(xmp.texts.into_iter().map(|text| text.value)),
-        None => texts.extend(plain::with_markup(&text)),
+    let Some(xmp) = skip_damage(Xmp::parse(&text, limits))? else {
+        return Ok(plain::with_markup(&packet));
+    };
+    let values = |xmp: Xmp| xmp.texts.into_iter().map(|text| text.value);
+    let mut texts: Vec<String> = values(xmp).collect();
+    let whole = match removed.is_empty() {
+        true => None,
+        false => skip_damage(Xmp::parse(&packet, limits))?,
+    };
+    if let Some(whole) = whole {
+        let known: BTreeSet<String> = texts.iter().cloned().collect();
+        texts.extend(values(whole).filter(|text| !known.contains(text)));
     }
+    texts.extend(removed.into_iter().map(str::to_owned));
     Ok(texts)
 }
 
@@ -66,7 +76,7 @@ pub(crate) fn plain_packet(data: &[u8]) -> String {
 
 pub(crate) fn names_in_packet(data: &[u8], name: &str) -> bool {
     let packet = Encoding::of_xml(data).decode(data);
-    packet.contains(name) || markup::shown(&packet).0.contains(name)
+    packet.contains(name) || markup::shown(&packet).text.contains(name)
 }
 
 pub(super) fn is_packet(data: &[u8]) -> bool {
