@@ -6,20 +6,22 @@ use weavon_plugin_sdk::{Failure, Input, Output};
 
 use super::cbor::Value;
 use super::container::{self, Container};
-use super::jumbf::{self, Superbox};
+use super::jumbf::{self, Boxes, Superbox};
 use super::store::{Assertion, Asset, Check, Content, Manifest, STORE, Store, ingredient_manifest};
 use crate::digest::Budget;
 use crate::finding::Level;
-use crate::page::{Cell, Page, code, code_cell, count};
+use crate::page::{Cell, Page, code, code_cell, count, text_units};
 
 /// The deepest list of the data of an assertion. A deeper value shows only
 /// its number of values.
 const MAX_LIST_DEPTH: usize = 8;
+/// The measured fuel to read a byte of the store.
+const UNITS_PER_STORE_BYTE: u64 = 3;
 /// The longest byte string that the output shows as digits.
 const MAX_SHOWN_BYTES: usize = 64;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let mut budget = Budget::plugin();
+    let mut budget = Budget::credentials();
     let (container, found) = container::open(input, &mut budget)?;
     let Some(found) = found else {
         let mut page = Page::start(output, "Content Credentials")?;
@@ -29,12 +31,16 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         ))?;
         return page.finish();
     };
-    let boxes = jumbf::parse(&found.bytes)?;
-    let mut stores = boxes.iter().filter(|found| found.kind == STORE).count();
+    budget
+        .work()
+        .spend(found.bytes.len(), UNITS_PER_STORE_BYTE)?;
+    let boxes = jumbf::parse_with(&found.bytes, budget.work())?;
+    let superboxes = boxes.superboxes.iter();
+    let mut stores = superboxes.filter(|found| found.kind == STORE).count();
     if stores == 0 {
         return write_boxes(&boxes, output);
     }
-    let store = Store::parse(&boxes)?;
+    let store = Store::parse(&boxes, &budget)?;
     let mut asset = None;
     if container != Container::Jumbf {
         stores = found.count;
@@ -52,6 +58,14 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         let text = "The plugin does not read the second store, which has the update manifests.";
         report.unchecked_digest("Manifest store", text);
     }
+
+    let shown = store.manifests.iter().zip(&report.assertions);
+    let shown = shown.flat_map(|(manifest, checks)| known(manifest, checks));
+    let shown = shown.map(|(assertion, _)| match &assertion.content {
+        Content::Data(data) => shown_units(data),
+        _ => 0,
+    });
+    budget.spend_extra(shown.sum())?;
 
     let title = store.active().map(|active| active.text("dc:title"));
     let title = title.filter(|title| !title.is_empty());
@@ -87,6 +101,34 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     page.finish()
 }
 
+/// The assertions that are a part of the claim.
+fn known<'m>(
+    manifest: &'m Manifest<'_>,
+    checks: &'m [Check],
+) -> impl Iterator<Item = (&'m Assertion<'m>, Check)> {
+    let assertions = manifest.assertions.iter().zip(checks.iter().copied());
+    assertions.filter(|(_, check)| *check != Check::Failed)
+}
+
+/// The measured fuel to write a value of an assertion.
+fn shown_units(value: &Value) -> u64 {
+    match value {
+        Value::Text(text) => 3_600 + text_units(text),
+        Value::Bytes(bytes) => 3_600 + bytes.len().min(MAX_SHOWN_BYTES) as u64 * 500,
+        // The output has each digit of a number, and no exponent.
+        Value::Float(_) => 30_000,
+        Value::Array(items) => 6_000 + items.iter().map(shown_units).sum::<u64>(),
+        Value::Map(entries) => {
+            let units = entries
+                .iter()
+                .map(|(key, value)| shown_units(key) + shown_units(value));
+            6_000 + units.sum::<u64>()
+        }
+        Value::Tag(_, value) => shown_units(value),
+        Value::Int(_) | Value::Bool(_) | Value::Null => 4_000,
+    }
+}
+
 fn write_manifest(
     manifest: &Manifest<'_>,
     checks: &[Check],
@@ -119,10 +161,8 @@ fn write_manifest(
     }
     page.facts(facts)?;
 
-    let assertions = || manifest.assertions.iter().zip(checks.iter().copied());
-    let known = || assertions().filter(|(_, check)| *check != Check::Failed);
     let data = |name: &'static str| {
-        known().filter_map(move |(assertion, check)| match &assertion.content {
+        known(manifest, checks).filter_map(move |(assertion, check)| match &assertion.content {
             Content::Data(data) if assertion.is(name) => Some((data, check)),
             _ => None,
         })
@@ -153,7 +193,8 @@ fn write_manifest(
         return Ok(());
     }
     page.heading(2, "Assertions")?;
-    let rows = assertions().map(|(assertion, check)| {
+    let assertions = manifest.assertions.iter().zip(checks.iter().copied());
+    let rows = assertions.map(|(assertion, check)| {
         let content = match &assertion.content {
             _ if check == Check::Failed => String::new(),
             Content::Data(_) => "Data".to_owned(),
@@ -169,7 +210,7 @@ fn write_manifest(
         ]
     });
     page.table(&["Assertion", "Content", "Check"], rows.collect())?;
-    for (assertion, _) in known() {
+    for (assertion, _) in known(manifest, checks) {
         write_data(assertion, page)?;
     }
     Ok(())
@@ -283,28 +324,35 @@ fn blocks(value: &Value, depth: usize) -> Vec<Block> {
 }
 
 /// Writes the tree of boxes that are not a manifest store.
-fn write_boxes(boxes: &[Superbox<'_>], output: &mut Output) -> Result<(), Failure> {
-    if boxes.is_empty() {
+fn write_boxes(boxes: &Boxes<'_>, output: &mut Output) -> Result<(), Failure> {
+    if boxes.superboxes.is_empty() {
         return Err(Failure::Malformed);
     }
     let mut page = Page::start(output, "JUMBF boxes")?;
-    page.block(&tree(boxes))?;
+    let mut items = tree(&boxes.superboxes);
+    let content = boxes.content.iter();
+    items
+        .extend(content.map(|(kind, bytes)| vec![Block::Plain(words(&content_text(kind, bytes)))]));
+    page.block(&Block::BulletList(items))?;
     page.finish()
 }
 
-fn tree(boxes: &[Superbox<'_>]) -> Block {
+fn content_text(kind: &[u8; 4], bytes: &[u8]) -> String {
+    let kind = String::from_utf8_lossy(kind);
+    format!("{kind} {}", count(bytes.len(), "byte", "bytes"))
+}
+
+fn tree(boxes: &[Superbox<'_>]) -> Vec<Vec<Block>> {
     let items = boxes.iter().map(|found| {
         let mut line = code(found.name());
         for (kind, bytes) in &found.content {
-            let kind = String::from_utf8_lossy(kind);
-            let text = format!(", {kind} {}", count(bytes.len(), "byte", "bytes"));
-            line.extend(words(&text));
+            line.extend(words(&format!(", {}", content_text(kind, bytes))));
         }
         let mut item = vec![Block::Plain(line)];
         if !found.children.is_empty() {
-            item.push(tree(&found.children));
+            item.push(Block::BulletList(tree(&found.children)));
         }
         item
     });
-    Block::BulletList(items.collect())
+    items.collect()
 }

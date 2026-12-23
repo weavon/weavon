@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::{read, read_failure};
 use weavon_plugin_sdk::{Failure, Input};
 
@@ -27,8 +28,12 @@ const UUID_BOX_COST: usize = 4;
 const MAX_TAGS: u64 = 1 << 18;
 /// The number of tags that need the fuel of one directory.
 const DIRECTORY_COST: u64 = 16;
-/// The measured fuel to read one tag.
-const FUEL_PER_TAG: u64 = 60;
+// The measured fuel of each step, with one tenth more.
+const UNITS_PER_SEGMENT: u64 = 400;
+const UNITS_PER_BOX_SEGMENT: u64 = 2_600;
+const UNITS_PER_CHUNK: u64 = 200;
+const UNITS_PER_MEDIA_BOX: u64 = 200;
+const UNITS_PER_TAG: u64 = 60;
 
 pub(super) struct Found {
     pub(super) bytes: Vec<u8>,
@@ -91,18 +96,19 @@ pub(super) fn open(
 ) -> Result<(Container, Option<Found>), Failure> {
     let head = read(input, 0, input.len().min(16), 16)?;
     let container = Container::of(&head).ok_or(Failure::UnknownFormat)?;
+    let work = budget.work();
     let found = match container {
         Container::Jumbf => Some(Found::read(input, 0..input.len(), Vec::new(), 1)?),
-        Container::Jpeg => jpeg(input)?,
-        Container::Png => chunks(input, 8..input.len(), png_chunk)?,
+        Container::Jpeg => jpeg(input, work)?,
+        Container::Png => chunks(input, 8..input.len(), png_chunk, work)?,
         Container::Riff => {
             let len = head.get(4..8).and_then(<[u8]>::first_chunk);
             let end = 8 + u64::from(u32::from_le_bytes(*len.ok_or(Failure::Malformed)?));
-            chunks(input, 12..end, riff_chunk)?
+            chunks(input, 12..end, riff_chunk, work)?
         }
         Container::Pdf => scan::pdf(input, budget)?,
-        Container::Tiff => tiff(input, head.starts_with(b"II"), budget)?,
-        Container::Media => media(input)?,
+        Container::Tiff => tiff(input, head.starts_with(b"II"), work)?,
+        Container::Media => media(input, work)?,
     };
     Ok((container, found))
 }
@@ -197,6 +203,7 @@ fn chunks(
     input: &Input,
     chunks: Range<u64>,
     chunk: fn([u8; 8]) -> Option<Chunk>,
+    work: &Work,
 ) -> Result<Option<Found>, Failure> {
     let mut last = None;
     let mut count = 0;
@@ -211,6 +218,7 @@ fn chunks(
         if earlier == MAX_CHUNKS {
             return Err(Failure::Limit);
         }
+        work.spend(1, UNITS_PER_CHUNK)?;
         let start = offset + 8;
         let end = start + u64::from(chunk.len);
         if chunk.is_store
@@ -226,11 +234,7 @@ fn chunks(
 }
 
 /// Reads the store in a tag of a TIFF file (C2PA 2.2, A.3.5).
-fn tiff(
-    input: &Input,
-    is_little_endian: bool,
-    budget: &mut Budget,
-) -> Result<Option<Found>, Failure> {
+fn tiff(input: &Input, is_little_endian: bool, work: &Work) -> Result<Option<Found>, Failure> {
     const STORE_TAG: u16 = 0xCD41;
     const UNDEFINED: u16 = 7;
     let short = |bytes| match is_little_endian {
@@ -250,7 +254,7 @@ fn tiff(
         let tags = short(bytes_or_zeros_at(input, directory)?);
         let cost = DIRECTORY_COST + u64::from(tags);
         tags_left = tags_left.checked_sub(cost).ok_or(Failure::Limit)?;
-        budget.reserve(cost * FUEL_PER_TAG);
+        work.spend(1, cost * UNITS_PER_TAG)?;
         bytes.resize(usize::from(tags) * 12 + 4, 0);
         input
             .read_exact_at(directory + 2, &mut bytes)
@@ -294,7 +298,7 @@ fn media_box(input: &Input, offset: u64) -> Result<([u8; 4], Range<u64>), Failur
 }
 
 /// Reads the store in a box `uuid` of an ISO base media file (C2PA 2.2, A.5).
-fn media(input: &Input) -> Result<Option<Found>, Failure> {
+fn media(input: &Input, work: &Work) -> Result<Option<Found>, Failure> {
     const STORE_BOX: [u8; 16] = [
         0xD8, 0xFE, 0xC3, 0xD6, 0x1B, 0x0E, 0x48, 0x3C, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7E, 0xC4,
         0x81,
@@ -309,6 +313,7 @@ fn media(input: &Input) -> Result<Option<Found>, Failure> {
         let is_uuid = name == *b"uuid";
         let cost = if is_uuid { UUID_BOX_COST } else { 1 };
         boxes_left = boxes_left.checked_sub(cost).ok_or(Failure::Limit)?;
+        work.spend(cost, UNITS_PER_MEDIA_BOX)?;
         offset = data.end.min(input.len());
         if !is_uuid {
             continue;
@@ -348,7 +353,7 @@ struct Segment {
     data: Range<u64>,
 }
 
-fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
+fn segments(input: &Input, work: &Work) -> Result<Vec<Segment>, Failure> {
     const APP11: u8 = 0xEB;
     const START_OF_SCAN: u8 = 0xDA;
     const END_OF_IMAGE: u8 = 0xD9;
@@ -367,6 +372,7 @@ fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
         if earlier == MAX_SEGMENTS {
             return Err(Failure::Limit);
         }
+        work.spend(1, UNITS_PER_SEGMENT)?;
         if marker == 0xFF {
             // A segment can have fill bytes before its marker.
             offset += 1;
@@ -408,6 +414,7 @@ fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
             if segments.len() == MAX_BOX_SEGMENTS {
                 return Err(Failure::Limit);
             }
+            work.spend(1, UNITS_PER_BOX_SEGMENT)?;
             let (earlier_boxes, packets): &mut (usize, HashSet<u32>) =
                 boxes.entry(number).or_default();
             if !packets.insert(packet) {
@@ -454,8 +461,8 @@ fn join(input: &Input, parts: &[Segment], len: u64) -> Result<(Vec<u8>, Vec<Rang
 
 /// ISO/IEC 19566-5, annex D, repeats the box header in each segment, and the
 /// first segment of a box has the packet number 1.
-fn jpeg(input: &Input) -> Result<Option<Found>, Failure> {
-    let mut segments = segments(input)?;
+fn jpeg(input: &Input, work: &Work) -> Result<Option<Found>, Failure> {
+    let mut segments = segments(input, work)?;
     segments.sort_by_key(|segment| (segment.number, segment.earlier_boxes, segment.packet));
     let mut stores = Vec::new();
     for parts in

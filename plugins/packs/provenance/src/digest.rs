@@ -178,7 +178,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// The part of `fuel` that makes the budget of a run equal to the default limit
 /// of the host, less a small margin.
 fn part_of_output(fuel: u64) -> u64 {
-    fuel * 9 / 20
+    fuel / 20 * 9
 }
 
 /// The fuel that one run can use. A digest that does not fit is
@@ -194,6 +194,11 @@ pub struct Budget {
     output: u64,
     /// The fuel that is not for a new digest.
     reserved: u64,
+    /// The fuel that new digests can use.
+    digests: u64,
+    /// The fuel that the default limit of the host has above the limit of
+    /// `weavon --sandbox`. Output and the search of a large file can use it.
+    extra: u64,
 }
 
 impl Budget {
@@ -201,6 +206,17 @@ impl Budget {
     /// `weavon --sandbox`.
     pub fn plugin() -> Budget {
         Budget::new(22_000_000)
+    }
+
+    /// The budget of a run that reads Content Credentials. Each cost of such a
+    /// run is at least one tenth above the measured fuel, so this budget can be
+    /// above the limit of the host.
+    pub(crate) fn credentials() -> Budget {
+        Budget {
+            digests: 22_000_000,
+            extra: 24_000_000,
+            ..Budget::new(26_000_000)
+        }
     }
 
     /// A budget with no limit, for a native program that has no fuel limit.
@@ -213,6 +229,8 @@ impl Budget {
             work: Work::new(fuel),
             output: 0,
             reserved: 0,
+            digests: fuel,
+            extra: 0,
         }
     }
 
@@ -243,6 +261,38 @@ impl Budget {
         self.output += part;
     }
 
+    /// The fuel that the digests and the reserves leave.
+    fn left(&self) -> u64 {
+        let left = self.work.left().saturating_add(self.output);
+        left.saturating_sub(self.reserved)
+    }
+
+    /// Takes `fuel` for a step that the run cannot leave out.
+    pub(crate) fn need(&mut self, fuel: u64) -> Result<(), Failure> {
+        if fuel > self.left() {
+            return Err(Failure::Limit);
+        }
+        self.reserve(fuel);
+        Ok(())
+    }
+
+    /// Takes `fuel` for the output of a run that reads Content Credentials.
+    pub(crate) fn spend_extra(&mut self, fuel: u64) -> Result<(), Failure> {
+        let extra = fuel.min(self.extra);
+        self.extra -= extra;
+        let rest = fuel - extra;
+        if rest > self.left() {
+            return Err(Failure::Limit);
+        }
+        self.work.spend(1, rest)
+    }
+
+    /// Takes `fuel` for the search of a file. A digest cannot use it.
+    pub(crate) fn spend_search(&mut self, fuel: u64) -> Result<(), Failure> {
+        self.digests = self.digests.saturating_sub(fuel);
+        self.spend_extra(fuel)
+    }
+
     /// Takes the fuel of one digest of `bytes` bytes. It gives `false`, and
     /// takes nothing, when the budget is too small.
     pub fn take(&mut self, algorithm: Algorithm, bytes: u64) -> bool {
@@ -250,10 +300,10 @@ impl Budget {
         let fuel = bytes
             .saturating_add(PADDING)
             .saturating_mul(algorithm.fuel_per_byte());
-        let left = self.work.left().saturating_add(self.output);
-        let fits = left.saturating_sub(self.reserved) >= fuel;
+        let fits = self.left().min(self.digests) >= fuel;
         if fits {
             self.reserve(fuel);
+            self.digests -= fuel;
         }
         fits
     }

@@ -3,11 +3,12 @@ use std::ops::Range;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 use weavon_plugin_kit::read_failure;
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use super::cbor::{self, Value};
 use super::cose::Signature;
-use super::jumbf::{Kind, Superbox, is_padding, kind};
+use super::jumbf::{Boxes, Kind, Superbox, is_padding, kind};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
 
@@ -20,6 +21,17 @@ pub(super) const ASSERTIONS: Kind = kind(b"c2as");
 pub(super) const CLAIM: Kind = kind(b"c2cl");
 pub(super) const SIGNATURE: Kind = kind(b"c2cs");
 const MAX_JSON_VALUES: usize = 1 << 14;
+/// The measured fuel to write a manifest and an assertion.
+const UNITS_PER_MANIFEST: u64 = 18_500;
+const UNITS_PER_ASSERTION: u64 = 10_000;
+/// The measured fuel to check a reference of a claim, and a range that a digest
+/// does not cover.
+const UNITS_PER_REFERENCE: u64 = 2_500;
+const UNITS_PER_RANGE: u64 = 3_000;
+/// The usual fuel for the finding of a manifest and of an assertion.
+const UNITS_PER_RESULT: u64 = 20_000;
+/// The fuel for more findings, such as errors.
+const UNITS_OF_ERRORS: u64 = 500_000;
 
 /// The manifests of a file. The last manifest is the active manifest, which
 /// describes the file as it is now.
@@ -33,7 +45,12 @@ pub struct Store<'b> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Other<'b> {
     Superbox(&'b str),
-    Content { parent: &'b str, kind: [u8; 4] },
+    /// The ID or the digest in the description of a superbox.
+    Description(&'b str),
+    Content {
+        parent: &'b str,
+        kind: [u8; 4],
+    },
 }
 
 impl<'b> Other<'b> {
@@ -46,11 +63,14 @@ impl<'b> Other<'b> {
             ASSERTIONS => None,
             _ => return,
         };
+        if found.has_id_or_digest {
+            others.push(Other::Description(found.name()));
+        }
         let mut has_message = matches!(found.kind, CLAIM | SIGNATURE);
         for (kind, bytes) in &found.content {
             if has_message && kind == b"cbor" {
                 has_message = false;
-            } else if !is_padding(bytes) {
+            } else if !is_free(kind, bytes) {
                 others.push(Other::Content {
                     parent: found.name(),
                     kind: *kind,
@@ -68,6 +88,11 @@ impl<'b> Other<'b> {
             }
         }
     }
+}
+
+/// A box `free` has no meaning, and it only fills up space.
+fn is_free(kind: &[u8; 4], bytes: &[u8]) -> bool {
+    kind == b"free" && is_padding(bytes)
 }
 
 /// A manifest, which is a claim about a file with its assertions and its
@@ -182,12 +207,24 @@ fn data(json: JsonValue<'_>) -> Value {
     }
 }
 
+/// The measured fuel to read a JSON text.
+fn json_units(bytes: &[u8]) -> u64 {
+    let units = bytes.iter().map(|byte| match byte {
+        b'[' | b'{' | b',' | b':' => 750,
+        b'\\' => 1_000,
+        b'0'..=b'9' => 100,
+        _ => 75,
+    });
+    units.sum()
+}
+
 impl<'b> Content<'b> {
-    fn parse(found: &Superbox<'b>) -> Result<Content<'b>, Failure> {
+    fn parse(found: &Superbox<'b>, work: &Work) -> Result<Content<'b>, Failure> {
         if let Some(bytes) = found.content(b"cbor") {
-            return cbor::parse(bytes).map(Content::Data);
+            return cbor::parse_with(bytes, work).map(Content::Data);
         }
         if let Some(bytes) = found.content(b"json") {
+            work.spend(1, json_units(bytes))?;
             let end = bytes.iter().rposition(|&byte| byte != 0);
             let bytes = bytes
                 .get(..end.map_or(0, |end| end + 1))
@@ -229,7 +266,7 @@ impl Assertion<'_> {
 }
 
 impl<'b> Manifest<'b> {
-    fn parse(found: &Superbox<'b>) -> Result<Manifest<'b>, Failure> {
+    fn parse(found: &Superbox<'b>, work: &Work) -> Result<Manifest<'b>, Failure> {
         let mut manifest = Manifest {
             label: found.label,
             is_update: found.kind == UPDATE_MANIFEST,
@@ -255,17 +292,17 @@ impl<'b> Manifest<'b> {
             match child.kind {
                 CLAIM => {
                     let bytes = child.content(b"cbor").ok_or(Failure::Malformed)?;
-                    manifest.claim = cbor::parse(bytes)?;
+                    manifest.claim = cbor::parse_with(bytes, work)?;
                 }
                 SIGNATURE => {
                     let bytes = child.content(b"cbor").ok_or(Failure::Malformed)?;
-                    manifest.signature = Some(Signature::parse(bytes)?);
+                    manifest.signature = Some(Signature::parse(bytes, work)?);
                 }
                 ASSERTIONS => {
                     for child in &child.children {
                         manifest.assertions.push(Assertion {
                             label: child.label,
-                            content: Content::parse(child)?,
+                            content: Content::parse(child, work)?,
                             bytes: child.bytes,
                         });
                     }
@@ -300,6 +337,16 @@ impl<'b> Manifest<'b> {
             .into_iter()
             .filter_map(|name| self.claim.get(name))
             .flat_map(Value::items)
+    }
+
+    /// The addresses of the assertions that the claim removes from earlier
+    /// manifests, or `None` when they are not a list.
+    fn removed(&self) -> Option<&[Value]> {
+        match self.claim.get("redacted_assertions") {
+            None => Some(&[]),
+            Some(Value::Array(list)) => Some(list),
+            Some(_) => None,
+        }
     }
 
     fn algorithm<'v>(&'v self, reference: &'v Value) -> &'v str {
@@ -357,16 +404,30 @@ impl<'b> Store<'b> {
     ///
     /// [`Failure::UnknownFormat`] for boxes with no manifest store,
     /// [`Failure::Malformed`] for damaged boxes or damaged data, and
-    /// [`Failure::Limit`] for data that passes a cap.
-    pub fn parse(boxes: &[Superbox<'b>]) -> Result<Store<'b>, Failure> {
-        let store = boxes.iter().rfind(|found| found.kind == STORE);
+    /// [`Failure::Limit`] for data that passes a cap or that does not fit in
+    /// `budget`.
+    pub fn parse(boxes: &Boxes<'b>, budget: &Budget) -> Result<Store<'b>, Failure> {
+        let is_store = |found: &&Superbox<'_>| found.kind == STORE;
+        let store = boxes.superboxes.iter().rfind(is_store);
         let store = store.ok_or(Failure::UnknownFormat)?;
         let manifests = store.children.iter();
         let manifests = manifests.filter(|found| MANIFESTS.contains(&found.kind));
-        let mut others = Vec::new();
+        let content = boxes.content.iter();
+        let content = content.filter(|(kind, bytes)| !is_free(kind, bytes));
+        let mut others: Vec<_> = content
+            .map(|(kind, _)| Other::Content {
+                parent: "Manifest store",
+                kind: *kind,
+            })
+            .collect();
+        let superboxes = boxes.superboxes.iter();
+        let unknown = superboxes.filter(|found| !is_store(found));
+        others.extend(unknown.map(|found| Other::Superbox(found.name())));
         Other::find(store, &mut others);
         Ok(Store {
-            manifests: manifests.map(Manifest::parse).collect::<Result<_, _>>()?,
+            manifests: manifests
+                .map(|found| Manifest::parse(found, budget.work()))
+                .collect::<Result<_, _>>()?,
             others,
         })
     }
@@ -385,9 +446,23 @@ impl<'b> Store<'b> {
     ///
     /// # Errors
     ///
-    /// [`Failure::Input`] when the host refuses a read.
+    /// [`Failure::Input`] when the host refuses a read, and [`Failure::Limit`]
+    /// for a store with too many findings for `budget`.
     pub fn check(&self, asset: Option<Asset<'_>>, budget: &mut Budget) -> Result<Report, Failure> {
         let mut report = Report::default();
+        let assertions = self.manifests.iter().map(|one| one.assertions.len());
+        let (manifests, assertions) = (
+            self.manifests.len() as u64,
+            assertions.sum::<usize>() as u64,
+        );
+        budget.need(manifests * UNITS_PER_MANIFEST + assertions * UNITS_PER_ASSERTION)?;
+        let references = self.manifests.iter().map(|one| {
+            let removed = one.removed().unwrap_or_default();
+            one.references().count() + removed.len()
+        });
+        budget.need(references.sum::<usize>() as u64 * UNITS_PER_REFERENCE)?;
+        let results = (manifests + assertions) * UNITS_PER_RESULT + UNITS_OF_ERRORS;
+        budget.reserve(results);
         if self.manifests.is_empty() {
             let text = "The store has no manifest.";
             report.findings.error("Manifest store", text);
@@ -396,6 +471,10 @@ impl<'b> Store<'b> {
             match other {
                 Other::Superbox(label) => {
                     report.unchecked_digest(label, "The plugin does not check this box.");
+                }
+                Other::Description(label) => {
+                    let text = "The plugin does not check the ID and the digest in the description of this box.";
+                    report.unchecked_digest(label, text);
                 }
                 Other::Content { parent, kind } => {
                     let kind = String::from_utf8_lossy(kind);
@@ -429,6 +508,7 @@ impl<'b> Store<'b> {
         if let Some(active) = self.active().filter(|active| !active.is_compressed) {
             check_asset(active, asset, budget, &mut report)?;
         }
+        budget.need(report.findings.units().saturating_sub(results))?;
         Ok(report)
     }
 
@@ -437,17 +517,13 @@ impl<'b> Store<'b> {
         numbers: &HashMap<&str, usize>,
         findings: &mut Findings,
     ) -> HashSet<(usize, &str)> {
-        const FIELD: &str = "redacted_assertions";
         const NEEDED: [&str; 2] = ["c2pa.actions", "c2pa.hash"];
         let mut removed = HashSet::new();
         for (remover, manifest) in self.manifests.iter().enumerate() {
-            let list = match manifest.claim.get(FIELD) {
-                None => continue,
-                Some(Value::Array(list)) => list,
-                Some(_) => {
-                    findings.error(manifest.label, format!("The field {FIELD} is not a list."));
-                    continue;
-                }
+            let Some(list) = manifest.removed() else {
+                let text = "The field redacted_assertions is not a list.";
+                findings.error(manifest.label, text);
+                continue;
             };
             for address in list {
                 let address = address.as_text().unwrap_or_default();
@@ -678,6 +754,7 @@ fn check_data(
             .error(label, "The exclusions are not valid.");
         return Ok(());
     };
+    budget.need(excluded.len() as u64 * UNITS_PER_RANGE)?;
     let excluded = merge(excluded, file.len());
     let all = excluded.iter().chain(places).cloned();
     let other = total(&merge(all, file.len())) - total(&merge(places.iter().cloned(), file.len()));
@@ -746,7 +823,7 @@ fn check_signature(manifest: &Manifest<'_>, findings: &mut Findings) {
         findings.error(item, "C2PA does not permit the algorithm of the signature.");
     }
     if signature.has_other_data {
-        let text = "C2PA does not permit the data in the padding of the signature.";
+        let text = "The signature message has data that C2PA does not permit.";
         findings.error(item, text);
     }
     let Some(signer) = signature.certificates.first() else {

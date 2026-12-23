@@ -9,8 +9,11 @@ use crate::digest::Budget;
 
 /// The number of bytes from the start of the box of a store to its type.
 const TYPE_AT: u64 = 16;
-/// The measured fuel to search one byte.
-const FUEL_PER_BYTE: u64 = 3;
+/// The measured fuel to read a byte, to move the window, and to read the box of
+/// a match.
+const UNITS_PER_BYTE: u64 = 1;
+const UNITS_PER_MOVE: u64 = 36;
+const UNITS_PER_MATCH: u64 = 800;
 const MAX_MATCHES: usize = 1 << 12;
 /// The largest number of bytes of `1 0 obj <<...>> stream` before a store in a
 /// PDF file.
@@ -28,10 +31,11 @@ struct Horspool<'i> {
     /// The offset where the search continues. It is not before `start`.
     from: u64,
     matches_left: usize,
+    budget: &'i mut Budget,
 }
 
 impl<'i> Horspool<'i> {
-    fn new(input: &'i Input, needle: &'static [u8], from: u64) -> Self {
+    fn new(input: &'i Input, needle: &'static [u8], from: u64, budget: &'i mut Budget) -> Self {
         let mut steps = [needle.len() as u8; 256];
         for (rest, byte) in needle.iter().rev().enumerate().skip(1).rev() {
             steps[usize::from(*byte)] = rest as u8;
@@ -44,6 +48,7 @@ impl<'i> Horspool<'i> {
             start: from,
             from,
             matches_left: MAX_MATCHES,
+            budget,
         }
     }
 
@@ -56,6 +61,7 @@ impl<'i> Horspool<'i> {
         let last = needle.len() - 1;
         let needle_end = needle[last];
         let steps = &self.steps;
+        let mut moves = 0;
         loop {
             let bytes = self.buffer.as_slice();
             let mut at = (self.from - self.start).min(bytes.len() as u64) as usize;
@@ -65,15 +71,22 @@ impl<'i> Horspool<'i> {
                     self.from = found + 1;
                     let left = self.matches_left.checked_sub(1);
                     self.matches_left = left.ok_or(Failure::Limit)?;
+                    let units = moves * UNITS_PER_MOVE + UNITS_PER_MATCH;
+                    self.budget.spend_search(units)?;
                     return Ok(Some(found));
                 }
                 at += usize::from(steps[usize::from(end)]);
+                moves += 1;
             }
+            self.budget.spend_search(moves * UNITS_PER_MOVE)?;
+            moves = 0;
             self.from = self.from.max(self.start + at as u64);
             self.start = self.from;
             self.buffer.resize(MAX_READ, 0);
             let len = self.input.read_at(self.start, &mut self.buffer);
             self.buffer.truncate(len.map_err(read_failure)?);
+            let bytes = self.buffer.len() as u64;
+            self.budget.spend_search(bytes * UNITS_PER_BYTE)?;
             if self.buffer.len() <= last {
                 return Ok(None);
             }
@@ -96,8 +109,7 @@ impl<'i> Horspool<'i> {
 /// A photo in the file can have a store of its own, which does not start a
 /// stream. The function uses such a store only when no stream has a store.
 pub(super) fn pdf(input: &Input, budget: &mut Budget) -> Result<Option<Found>, Failure> {
-    budget.reserve(input.len().saturating_mul(FUEL_PER_BYTE));
-    let mut search = Horspool::new(input, &STORE, 0);
+    let mut search = Horspool::new(input, &STORE, 0, budget);
     let mut streams = (0, None);
     let mut others = (0, None);
     while let Some((start, len)) = search.store()? {
@@ -118,8 +130,7 @@ pub(super) fn pdf(input: &Input, budget: &mut Budget) -> Result<Option<Found>, F
         return Ok(None);
     };
     let end = if len == 0 {
-        budget.reserve((input.len() - start).saturating_mul(FUEL_PER_BYTE));
-        stream_end(input, start)?
+        stream_end(input, start, budget)?
     } else {
         input.len()
     };
@@ -136,8 +147,8 @@ fn is_stream(input: &Input, start: u64) -> Result<bool, Failure> {
 
 /// The end of the data of the stream that has the offset `start`. A line end
 /// comes after the data.
-fn stream_end(input: &Input, start: u64) -> Result<u64, Failure> {
-    let Some(end) = Horspool::new(input, b"endstream", start).next()? else {
+fn stream_end(input: &Input, start: u64, budget: &mut Budget) -> Result<u64, Failure> {
+    let Some(end) = Horspool::new(input, b"endstream", start, budget).next()? else {
         return Ok(input.len());
     };
     let from = end.saturating_sub(2).max(start);

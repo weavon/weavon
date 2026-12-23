@@ -3,10 +3,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
-use super::source::{Source, UNITS_PER_BYTE, path_problem, text_units};
+use super::source::{Source, path_problem};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
-use crate::page::count;
+use crate::page::{UNITS_PER_BYTE, count, text_units};
 
 /// The result of the check of one digest of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +101,6 @@ const UNITS_PER_ENTRY: u64 = 7_000;
 /// to refuse a file that the manifest does not name.
 const UNITS_PER_NAME: u64 = 100;
 const UNITS_PER_UNNAMED_FILE: u64 = 1_500;
-/// The measured fuel to write one finding, without its item.
-const UNITS_PER_FINDING: u64 = 15_000;
 /// The measured fuel to read and write one line of `fetch.txt` and one tag.
 const UNITS_PER_FETCH: u64 = 9_000;
 const UNITS_PER_TAG: u64 = 5_000;
@@ -199,8 +197,7 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let entries = manifests.iter().map(|manifest| manifest.entries.len());
     let items = files.list.len() + entries.sum::<usize>();
     budget.reserve(items as u64 * RESERVED_PER_ITEM);
-    let findings = report.findings.list().len() as u64;
-    budget.spend_output(findings * UNITS_PER_FINDING)?;
+    budget.spend_output(report.findings.units())?;
     digests(
         &mut source,
         &manifests,

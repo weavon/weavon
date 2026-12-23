@@ -93,7 +93,9 @@ C2PA Content Credentials are statements about the origin of a file, with a signa
 - The claim must name each assertion one time, and two assertions of a manifest cannot have the same label. The output does not show the content of an assertion that fails.
 - The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
 - The manifest store must be in its place in the file, for example in a tag of a TIFF file or in a box of an MP4 file. It cannot continue after its place. The plugin does not find a store in a different place.
-- Data in the manifest store that is not a part of C2PA is an error. A box with a type that the plugin does not know gets the result `not checked`.
+- Data in the manifest store that is not a part of C2PA is an error. This includes data in the description of a box that its flags do not name, and a box next to the store in a `.c2pa` file. A box with a type that the plugin does not know gets the result `not checked`.
+- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Other data is an error.
+- A map with two equal keys is not valid, because two programs can read different values from it.
 - Only a later manifest can remove an assertion. It cannot remove the actions or a digest of the file.
 - When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning.
 
@@ -160,8 +162,9 @@ An input that passes a cap ends with the failure `Limit`.
 | Steps of a bag that give no output | `Budget::plugin` in `src/digest.rs` |
 | Size of a manifest store, and segments, chunks, tags, and boxes of an image or a video | the constants in `src/c2pa/container.rs` |
 | Places in a PDF file with the type of a manifest store | `MAX_MATCHES` in `src/c2pa/scan.rs` |
-| Number and depth of JUMBF boxes | `MAX_BOXES` and `MAX_DEPTH` in `src/c2pa/jumbf.rs` |
-| Number and depth of CBOR values | `MAX_VALUES` and `MAX_DEPTH` in `src/c2pa/cbor.rs` |
+| Depth of JUMBF boxes and of CBOR values | `MAX_DEPTH` in `src/c2pa/jumbf.rs` and in `src/c2pa/cbor.rs` |
+| JSON values of a C2PA assertion | `MAX_JSON_VALUES` in `src/c2pa/store.rs` |
+| Steps to read and to write Content Credentials | `Budget::credentials` in `src/digest.rs` |
 | JSON values of an audit trail | `MAX_VALUES` in `src/audit/mod.rs` |
 
 ## Fuel
@@ -178,13 +181,17 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | METS file with a page | approximately 92,000 | 270 | 540 |
 | Audit trail event | approximately 35,000 | 650 | 1,350 |
 | File of a bag with one manifest, without the digest | approximately 45,000 | 500 | 1,050 |
+| C2PA manifest, without its assertions | approximately 21,000 | 1,100 | the same |
+| C2PA assertion that the claim does not name | approximately 11,700 | 1,900 | the same |
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
-| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 16,000,000 |
+| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 15,000,000 |
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
 
 The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and compressed data that expands more than 32 times. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
+
+A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The values of the assertions in the output can also use the default limit.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

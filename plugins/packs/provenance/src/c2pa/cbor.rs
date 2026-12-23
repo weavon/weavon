@@ -1,14 +1,29 @@
 //! CBOR data (RFC 8949), read with caps on the depth and on the number of
 //! values, and written with the shortest form of each integer and length.
 
+use std::borrow::Cow;
+
+use weavon_plugin_kit::compare;
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::jumbf::is_padding;
 
 /// The deepest nesting of arrays, maps, and tags.
 pub const MAX_DEPTH: usize = 32;
-/// The largest number of values of one item.
-pub const MAX_VALUES: usize = 1 << 16;
+
+// The measured fuel of each step, with one tenth more.
+const UNITS_PER_VALUE: u64 = 430;
+const UNITS_PER_HALF_FLOAT: u64 = 110;
+const UNITS_PER_STRING: u64 = 560;
+const UNITS_PER_TEXT_BYTE: u64 = 24;
+const UNITS_PER_LIST: u64 = 600;
+const UNITS_PER_TAG: u64 = 400;
+/// The fuel to compare a key, and a byte of the key, with a different key.
+const UNITS_PER_KEY: u64 = 300;
+const UNITS_PER_KEY_BYTE: u64 = 10;
+/// The fuel to encode one byte of a key that is not a string.
+const UNITS_PER_ENCODED_BYTE: u64 = 200;
 
 /// A CBOR value.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,22 +186,53 @@ fn head(kind: u8, number: u64, out: &mut Vec<u8>) {
 ///
 /// # Errors
 ///
-/// [`Failure::Malformed`] for data that is not CBOR, and [`Failure::Limit`]
-/// for data that passes [`MAX_DEPTH`] or [`MAX_VALUES`].
+/// [`Failure::Malformed`] for data that is not CBOR or that has a map with two
+/// equal keys, and [`Failure::Limit`] for data that passes [`MAX_DEPTH`] or
+/// that has too many values for one run.
 pub fn parse(bytes: &[u8]) -> Result<Value, Failure> {
-    let mut reader = Reader {
-        rest: bytes,
-        values_left: MAX_VALUES,
-    };
+    parse_with(bytes, &Work::default())
+}
+
+/// Reads one item as [`parse`] does. It spends from `work`.
+pub(super) fn parse_with(bytes: &[u8], work: &Work) -> Result<Value, Failure> {
+    let mut reader = Reader { rest: bytes, work };
     let value = reader.value(0)?;
     is_padding(reader.rest)
         .then_some(value)
         .ok_or(Failure::Malformed)
 }
 
+/// Two programs can read different values from a map with two equal keys, so
+/// such a map is not valid (RFC 8949, section 5.6).
+fn has_equal_keys(entries: &[(Value, Value)], work: &Work) -> Result<bool, Failure> {
+    let Some(rounds) = entries.len().checked_ilog2().filter(|rounds| *rounds > 0) else {
+        return Ok(false);
+    };
+    let keys = entries.iter().map(|(key, _)| {
+        let (kind, bytes) = match key {
+            Value::Text(text) => (3, Cow::Borrowed(text.as_bytes())),
+            Value::Bytes(bytes) => (2, Cow::Borrowed(bytes.as_slice())),
+            // One key can have two encodings. This is the shortest one.
+            key => (0, Cow::Owned(key.to_bytes())),
+        };
+        let start = bytes.iter().take(8);
+        let start = start.fold(0, |start, byte| start << 8 | u64::from(*byte));
+        ((start, bytes.len(), kind), bytes)
+    });
+    let mut keys: Vec<_> = keys.collect();
+    let bytes = keys.iter().map(|(_, key)| key.len()).sum::<usize>();
+    let rounds = u64::from(rounds) + 1;
+    work.spend(keys.len(), rounds * UNITS_PER_KEY)?;
+    work.spend(bytes, rounds * UNITS_PER_KEY_BYTE)?;
+    // The start and the length of a key are different from those of most keys,
+    // and to compare them uses much less fuel.
+    keys.sort_unstable_by(|(a, first), (b, second)| a.cmp(b).then_with(|| compare(first, second)));
+    Ok(keys.windows(2).any(|pair| pair.first() == pair.get(1)))
+}
+
 struct Reader<'b> {
     rest: &'b [u8],
-    values_left: usize,
+    work: &'b Work,
 }
 
 enum Len {
@@ -208,6 +254,7 @@ impl Reader<'_> {
     }
 
     fn head(&mut self) -> Result<(u8, u8, Len), Failure> {
+        self.work.spend(1, UNITS_PER_VALUE)?;
         let byte = self.number(1)? as u8;
         let (kind, code) = (byte >> 5, byte & 0x1F);
         let len = match code {
@@ -230,6 +277,7 @@ impl Reader<'_> {
     }
 
     fn string(&mut self, kind: u8, len: Len) -> Result<Vec<u8>, Failure> {
+        self.work.spend(1, UNITS_PER_STRING)?;
         match len {
             Len::Known(len) => self.take(len).map(<[u8]>::to_vec),
             Len::UntilBreak => {
@@ -267,17 +315,19 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(Failure::Limit);
         }
-        self.values_left = self.values_left.checked_sub(1).ok_or(Failure::Limit)?;
         let (kind, code, len) = self.head()?;
         Ok(match (kind, len) {
             (0, Len::Known(number)) => Value::Int(number.into()),
             (1, Len::Known(number)) => Value::Int(-1 - i128::from(number)),
             (2, len) => Value::Bytes(self.string(2, len)?),
             (3, len) => {
-                let text = String::from_utf8(self.string(3, len)?);
+                let bytes = self.string(3, len)?;
+                self.work.spend(bytes.len(), UNITS_PER_TEXT_BYTE)?;
+                let text = String::from_utf8(bytes);
                 Value::Text(text.map_err(|_| Failure::Malformed)?)
             }
             (4, len) => {
+                self.work.spend(1, UNITS_PER_LIST)?;
                 let mut items = Vec::new();
                 self.list(len, &mut |reader| {
                     items.push(reader.value(depth + 1)?);
@@ -286,18 +336,34 @@ impl Reader<'_> {
                 Value::Array(items)
             }
             (5, len) => {
+                self.work.spend(1, UNITS_PER_LIST)?;
                 let mut entries = Vec::new();
                 self.list(len, &mut |reader| {
-                    entries.push((reader.value(depth + 1)?, reader.value(depth + 1)?));
+                    let before = reader.rest.len();
+                    let key = reader.value(depth + 1)?;
+                    if !matches!(key, Value::Text(_) | Value::Bytes(_)) {
+                        let bytes = before - reader.rest.len();
+                        reader.work.spend(bytes, UNITS_PER_ENCODED_BYTE)?;
+                    }
+                    entries.push((key, reader.value(depth + 1)?));
                     Ok(())
                 })?;
+                if has_equal_keys(&entries, self.work)? {
+                    return Err(Failure::Malformed);
+                }
                 Value::Map(entries)
             }
-            (6, Len::Known(tag)) => Value::Tag(tag, Box::new(self.value(depth + 1)?)),
+            (6, Len::Known(tag)) => {
+                self.work.spend(1, UNITS_PER_TAG)?;
+                Value::Tag(tag, Box::new(self.value(depth + 1)?))
+            }
             (7, Len::Known(number)) => match code {
                 20 => Value::Bool(false),
                 21 => Value::Bool(true),
-                25 => Value::Float(half(number as u16)),
+                25 => {
+                    self.work.spend(1, UNITS_PER_HALF_FLOAT)?;
+                    Value::Float(half(number as u16))
+                }
                 26 => Value::Float(f32::from_bits(number as u32).into()),
                 27 => Value::Float(f64::from_bits(number)),
                 _ => Value::Null,

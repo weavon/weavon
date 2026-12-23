@@ -101,7 +101,7 @@ impl Draft<'_> {
         claim.extend(self.claim.iter().cloned());
         let sidecar = sidecar();
         let boxes = jumbf::parse(&sidecar).expect("the boxes read");
-        let signature = boxes[0].children[0].child("c2pa.signature");
+        let signature = boxes.superboxes[0].children[0].child("c2pa.signature");
         let signature = signature.expect("the manifest has a signature").bytes;
         let content = [
             superbox(b"c2as", "c2pa.assertions", &assertions),

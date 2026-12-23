@@ -1,7 +1,7 @@
 use weavon_plugin_sdk::Failure;
 
 use super::fixtures::credential::sized;
-use super::fixtures::tampered::{self, removal};
+use super::fixtures::tampered::{self, removal, signed};
 use super::fixtures::{
     JPEG, LABEL, LATER_LABEL, PNG, builder, file_type, images_with_more_data, jpeg, media,
     open_ended, pdf, pdf_with_photo, png, provenance_box, revised_files, riff, sidecar,
@@ -363,6 +363,35 @@ fn result_is_not_complete_without_each_digest_check() {
     let outline = convert(&sidecar());
     let text = "para: The Content Credentials have no known error, and the plugin did not check each digest.";
     assert!(outline.contains(text), "{outline}");
+}
+
+#[test]
+fn header_that_the_signature_does_not_cover_can_have_the_values_of_c2pa() {
+    // An empty sequence, and a time stamp (RFC 3161) with only its time.
+    const SEQUENCE: &[u8] = b"\x30\0";
+    const STAMP: &[u8] = b"\x30\x24\x06\x0B\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x01\x04\xA0\x15\x04\x13\x30\x11\x18\x0F20270101083000Z";
+    let list = |key: &str, item: Value| Value::map([(key, Value::Array(vec![item]))]);
+    let stamps = list(
+        "tstTokens",
+        Value::map([("val", Value::Bytes(STAMP.into()))]),
+    );
+    let header = Value::map([
+        ("pad", Value::Bytes(vec![0; 9])),
+        ("pad2", Value::Bytes(Vec::new())),
+        ("sigTst", stamps.clone()),
+        ("sigTst2", stamps),
+        ("rVals", list("ocspVals", Value::Bytes(SEQUENCE.into()))),
+        (
+            "temp_signing_time",
+            "2022-01-11T21:34:41.899598+00:00".into(),
+        ),
+    ]);
+    let outline = convert(&signed(1, header));
+    assert_eq!(
+        fact(&outline, "Time stamp"),
+        Some("2027-01-01 08:30:00 UTC")
+    );
+    assert_eq!(findings(&outline), signature_only());
 }
 
 #[test]

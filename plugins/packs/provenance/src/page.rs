@@ -24,6 +24,20 @@ pub(crate) fn code_cell(text: &str) -> Cell {
     }
 }
 
+/// The measured fuel to check a path or a value and to write it.
+pub(crate) fn text_units(text: &str) -> u64 {
+    // Some characters divide the text or have an escape in the output.
+    let units = text.bytes().map(|byte| match byte {
+        0..=b' ' | b'"' | b'\\' => 1_000,
+        b'%' | b'/' => 750,
+        _ => UNITS_PER_BYTE,
+    });
+    units.sum()
+}
+
+/// The measured fuel to write a byte that is not a special character.
+pub(crate) const UNITS_PER_BYTE: u64 = 150;
+
 pub(crate) fn count(number: usize, one: &str, many: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { many })
 }

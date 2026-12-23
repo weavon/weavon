@@ -1,5 +1,7 @@
 //! The result of a check of a file.
 
+use crate::page::{UNITS_PER_BYTE, text_units};
+
 /// The result level of a [`Finding`]. The order is from the least to the most
 /// serious.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +72,16 @@ impl Findings {
     /// Adds a finding with [`Level::Warning`].
     pub fn warning(&mut self, item: impl Into<String>, text: impl Into<String>) {
         self.add(Level::Warning, item, text);
+    }
+
+    /// The measured fuel to write the findings.
+    pub(crate) fn units(&self) -> u64 {
+        const UNITS_PER_FINDING: u64 = 6_000;
+        let units = self.list.iter().map(|finding| {
+            let text = finding.text.len() as u64 * UNITS_PER_BYTE;
+            UNITS_PER_FINDING + text_units(&finding.item) + text
+        });
+        units.sum()
     }
 
     /// The findings that the list keeps.

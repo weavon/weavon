@@ -2,16 +2,13 @@
 //! box `jumd` that has a type and a label, and then has content boxes and
 //! other superboxes.
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 /// The deepest nesting of superboxes.
 pub const MAX_DEPTH: usize = 16;
-/// The largest number of boxes.
-pub const MAX_BOXES: usize = 1 << 14;
-
-/// The length of the values that a description box can have after its label. The
-/// values are an ID, a digest, and a box with a salt.
-const MAX_AFTER_LABEL: usize = 4 + 32 + 8 + 32;
+/// The measured fuel to read a box and to refuse it.
+const UNITS_PER_BOX: u64 = 1_100;
 
 /// A type of a superbox, a UUID.
 pub type Kind = [u8; 16];
@@ -38,7 +35,18 @@ pub struct Superbox<'b> {
     /// The superboxes in this superbox.
     pub children: Vec<Superbox<'b>>,
     /// The types and the bytes of the content boxes. A description box is also
-    /// here when the data after its label is too long.
+    /// here when it has data that its flags do not name.
+    pub content: Vec<([u8; 4], &'b [u8])>,
+    /// Tells whether the description has an ID or a digest.
+    pub has_id_or_digest: bool,
+}
+
+/// The boxes of a file that are not in a different box.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Boxes<'b> {
+    /// The superboxes.
+    pub superboxes: Vec<Superbox<'b>>,
+    /// The types and the bytes of the other boxes.
     pub content: Vec<([u8; 4], &'b [u8])>,
 }
 
@@ -72,20 +80,52 @@ fn next(bytes: &[u8]) -> Result<(RawBox<'_>, &[u8]), Failure> {
     ))
 }
 
+// The flags of a description box. A flag tells that the box has the field.
+const REQUESTABLE: u8 = 1;
 const LABEL: u8 = 1 << 1;
+const ID: u8 = 1 << 2;
+const DIGEST: u8 = 1 << 3;
+const PRIVATE: u8 = 1 << 4;
+const FLAGS: u8 = REQUESTABLE | LABEL | ID | DIGEST | PRIVATE;
 
-fn description(bytes: &[u8]) -> Result<(Kind, &str, &[u8]), Failure> {
+struct Description<'b> {
+    kind: Kind,
+    label: &'b str,
+    has_id_or_digest: bool,
+    /// Tells whether the box has data that its flags do not name.
+    has_other_data: bool,
+}
+
+fn description(bytes: &[u8]) -> Result<Description<'_>, Failure> {
     let (kind, rest) = bytes.split_first_chunk().ok_or(Failure::Malformed)?;
-    let (flags, rest) = rest.split_first().ok_or(Failure::Malformed)?;
-    if flags & LABEL == 0 {
-        return Ok((*kind, "", rest));
+    let (&flags, mut rest) = rest.split_first().ok_or(Failure::Malformed)?;
+    let mut label: &[u8] = b"";
+    if flags & LABEL != 0 {
+        let end = rest.iter().position(|&byte| byte == 0);
+        let (text, after) = rest.split_at(end.ok_or(Failure::Malformed)?);
+        (label, rest) = (text, after.get(1..).unwrap_or_default());
     }
-    let mut parts = rest.splitn(2, |&byte| byte == 0);
-    let (Some(label), Some(rest)) = (parts.next(), parts.next()) else {
-        return Err(Failure::Malformed);
-    };
-    let label = std::str::from_utf8(label).map_err(|_| Failure::Malformed)?;
-    Ok((*kind, label, rest))
+    for (flag, len) in [(ID, 4), (DIGEST, 32)] {
+        if flags & flag != 0 {
+            rest = rest.get(len..).ok_or(Failure::Malformed)?;
+        }
+    }
+    if flags & PRIVATE != 0 {
+        rest = after_salt(rest).unwrap_or(rest);
+    }
+    Ok(Description {
+        kind: *kind,
+        label: std::str::from_utf8(label).map_err(|_| Failure::Malformed)?,
+        has_id_or_digest: flags & (ID | DIGEST) != 0,
+        has_other_data: flags & !FLAGS != 0 || !rest.is_empty(),
+    })
+}
+
+/// The bytes after a salt, the only private box of C2PA. The salt has 16 or 32
+/// random bytes.
+fn after_salt(bytes: &[u8]) -> Option<&[u8]> {
+    let (salt, rest) = next(bytes).ok()?;
+    (salt.name == *b"c2sh" && matches!(salt.bytes.len(), 16 | 32)).then_some(rest)
 }
 
 pub(super) fn is_padding(bytes: &[u8]) -> bool {
@@ -94,33 +134,36 @@ pub(super) fn is_padding(bytes: &[u8]) -> bool {
     words.iter().all(|word| u64::from_ne_bytes(*word) == 0) && rest.iter().all(|&byte| byte == 0)
 }
 
-/// Reads the superboxes in `bytes`. It skips each other box.
+/// Reads the boxes in `bytes`.
 ///
 /// # Errors
 ///
 /// [`Failure::Malformed`] for a box that is longer than its parent or that has
 /// no description, and [`Failure::Limit`] for data that passes [`MAX_DEPTH`]
-/// or [`MAX_BOXES`].
-pub fn parse(bytes: &[u8]) -> Result<Vec<Superbox<'_>>, Failure> {
-    let mut boxes_left = MAX_BOXES;
-    let mut found = Vec::new();
+/// or that has too many boxes for one run.
+pub fn parse(bytes: &[u8]) -> Result<Boxes<'_>, Failure> {
+    parse_with(bytes, &Work::default())
+}
+
+/// Reads the boxes as [`parse`] does. It spends from `work`.
+pub(super) fn parse_with<'b>(bytes: &'b [u8], work: &Work) -> Result<Boxes<'b>, Failure> {
+    let mut found = Boxes::default();
     let mut rest = bytes;
     while !is_padding(rest) {
-        boxes_left = boxes_left.checked_sub(1).ok_or(Failure::Limit)?;
+        work.spend(1, UNITS_PER_BOX)?;
         let (next, after) = next(rest)?;
         rest = after;
         if next.name == *b"jumb" {
-            found.push(superbox(next.bytes, 1, &mut boxes_left)?);
+            let superbox = superbox(next.bytes, 1, work)?;
+            found.superboxes.push(superbox);
+        } else {
+            found.content.push((next.name, next.bytes));
         }
     }
     Ok(found)
 }
 
-fn superbox<'b>(
-    bytes: &'b [u8],
-    depth: usize,
-    boxes_left: &mut usize,
-) -> Result<Superbox<'b>, Failure> {
+fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'b>, Failure> {
     if depth > MAX_DEPTH {
         return Err(Failure::Limit);
     }
@@ -128,23 +171,24 @@ fn superbox<'b>(
     if first.name != *b"jumd" {
         return Err(Failure::Malformed);
     }
-    let (kind, label, after_label) = description(first.bytes)?;
+    let description = description(first.bytes)?;
     let mut found = Superbox {
-        kind,
-        label,
+        kind: description.kind,
+        label: description.label,
         bytes,
         children: Vec::new(),
         content: Vec::new(),
+        has_id_or_digest: description.has_id_or_digest,
     };
-    if after_label.len() > MAX_AFTER_LABEL {
-        found.content.push((first.name, after_label));
+    if description.has_other_data {
+        found.content.push((first.name, first.bytes));
     }
     while !rest.is_empty() {
-        *boxes_left = boxes_left.checked_sub(1).ok_or(Failure::Limit)?;
+        work.spend(1, UNITS_PER_BOX)?;
         let (next, after) = next(rest)?;
         rest = after;
         if next.name == *b"jumb" {
-            let child = superbox(next.bytes, depth + 1, boxes_left)?;
+            let child = superbox(next.bytes, depth + 1, work)?;
             found.children.push(child);
         } else {
             found.content.push((next.name, next.bytes));
@@ -197,7 +241,6 @@ pub(super) fn encode_content(
     label: &str,
     parts: &[&[u8]],
 ) -> Result<Vec<u8>, Failure> {
-    const REQUESTABLE: u8 = 1;
     if label.contains('\0') {
         return Err(Failure::Malformed);
     }

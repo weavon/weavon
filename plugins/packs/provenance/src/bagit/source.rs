@@ -8,7 +8,7 @@ use weavon_plugin_sdk::{Failure, Input};
 use super::tar;
 use crate::digest::Budget;
 use crate::finding::Findings;
-use crate::page::count;
+use crate::page::{count, text_units};
 
 pub(super) const MAX_ITEMS: usize = 1 << 14;
 const MAX_TAG_FILE_BYTES: u64 = 2 << 20;
@@ -31,20 +31,6 @@ const UNITS_PER_PATH_BYTE: u64 = 100;
 const UNITS_PER_READ: u64 = 20_000;
 /// The measured fuel to read one byte of a tag file.
 const UNITS_PER_TEXT_BYTE: u64 = 25;
-
-/// The measured fuel to check a path or a value and to write it.
-pub(super) fn text_units(text: &str) -> u64 {
-    // Some characters divide the text or have an escape in the output.
-    let units = text.bytes().map(|byte| match byte {
-        0..=b' ' | b'"' | b'\\' => 1_000,
-        b'%' | b'/' => 750,
-        _ => UNITS_PER_BYTE,
-    });
-    units.sum()
-}
-
-/// The measured fuel to write a byte that is not a special character.
-pub(super) const UNITS_PER_BYTE: u64 = 150;
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
