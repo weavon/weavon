@@ -459,20 +459,24 @@ impl<'a, 'c> Parser<'a, 'c> {
         let level = self.group_level;
         self.group_level += 1;
         let result = run(self);
+        self.end_scope(level);
+        result
+    }
+
+    /// Not inline, because the program has a copy of `scope` for each rule.
+    #[inline(never)]
+    fn end_scope(&mut self, level: u32) {
         self.group_level = level;
         self.environments.end_groups(level);
         let before = self.conditional_state();
         let words = &mut self.changed_words;
-        if self.macros_open {
-            let is_word = |body: &Macro| body.is_conditional_word(self.input, &self.pool);
-            self.macros.end_groups_with(level, |name, ended, old| {
-                if is_word(ended) != old.is_some_and(is_word) {
-                    words.push(name.clone());
-                }
-            });
-        } else {
-            self.macros.end_groups(level);
-        }
+        let is_word =
+            |body: &Macro| self.macros_open && body.is_conditional_word(self.input, &self.pool);
+        self.macros.end_groups_with(level, |name, ended, old| {
+            if is_word(ended) != old.is_some_and(is_word) {
+                words.push(name.clone());
+            }
+        });
         let flags_end = self.flags.end_groups_with(level, |name, _, old| {
             if old.is_none() {
                 words.push(flag_word(name));
@@ -481,7 +485,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.flag_changes += usize::from(flags_end);
         self.forget_conditionals_of(before);
         self.toggles.end_groups(level);
-        result
     }
 
     /// Runs a rule at the start of a group as if it came before the group,
