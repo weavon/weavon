@@ -45,6 +45,15 @@ pub(super) fn cases() -> Vec<Case> {
             short_words(250),
             LIMIT,
         ),
+        (
+            "140 questions with short words in italics and a name of a character",
+            [
+                &short_words(140)[..],
+                b"  - question: caf&eacute;\n    choices: 2\n",
+            ]
+            .concat(),
+            LIMIT,
+        ),
         ("instructions with some marks", marks(1_000), SUCCESS),
         ("instructions with too many marks", marks(33_000), LIMIT),
         (

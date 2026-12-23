@@ -11,16 +11,31 @@ use super::damage::{
 const FIRST_NOTE: u32 = 1 << 24;
 const USUAL_NOTES: u32 = 2_000;
 
-fn of_settings(models: &str) -> Vec<u8> {
+/// A package with one row that is longer than a page. `file` makes the
+/// collection from the row.
+fn with_long_row(values: &[Value<'_>], file: impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let of = |next: u32| {
-        let (row, rest) = long_cell(&[text(models), text("{}")], next);
-        let settings = ("col", "models, decks", pages([row]));
-        (collection(&[one_note(), one_card(), settings]), rest)
+        let (row, rest) = long_cell(values, next);
+        (file(row), rest)
     };
     let pages = of(0).0.len() / LARGE_PAGE;
     let (file, rest) = of(pages as u32 + 1);
     let collection = [file, rest].concat();
     raw_zip(&[RawFile::stored("collection.anki2", &collection)])
+}
+
+fn of_settings(models: &str) -> Vec<u8> {
+    with_long_row(&[text(models), text("{}")], |row| {
+        let settings = ("col", "models, decks", pages([row]));
+        collection(&[one_note(), one_card(), settings])
+    })
+}
+
+fn of_long_field(field: &str) -> Vec<u8> {
+    let values = [(0, &[][..]), (1, &[1]), text(""), text(field)];
+    with_long_row(&values, |row| {
+        old_collection(("notes", NOTES, pages([row])), one_card())
+    })
 }
 
 fn of_fields(fields: &[String]) -> Vec<u8> {
@@ -112,6 +127,21 @@ pub(super) fn cases() -> Vec<Case> {
         (
             "15 notes with many short tags",
             tags(&"/ ".repeat(15_000), 15),
+            LIMIT,
+        ),
+        (
+            "a note with some names of characters",
+            of_fields(&["&eacute;".repeat(1_000)]),
+            SUCCESS,
+        ),
+        (
+            "a note with too many names of characters",
+            of_fields(&["&eacute;".repeat(6_000)]),
+            LIMIT,
+        ),
+        (
+            "a note with too many backslashes",
+            of_long_field(&"\\".repeat(500_000)),
             LIMIT,
         ),
         (
