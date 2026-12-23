@@ -5,9 +5,10 @@ mod office_deck;
 
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
-    Attach, Band, Bands, Breaks, CellPos, CellRange, CellValue, ColIx, DocSettings, Family,
-    GridIndex as _, Length, Orientation, PageOrder, PageSetup, RowHeight, RowIx, SceneBuilder,
-    Section, SectionKind, SheetCell, SheetGrid, SheetScaling, SheetSection, Span,
+    Attach, Band, Bands, Border, Breaks, CellPos, CellRange, CellValue, ColIx, ColorRef,
+    ColumnWidth, DocSettings, Family, Fill, GridIndex as _, Length, Orientation, PageOrder,
+    PageSetup, RowHeight, RowIx, SceneBuilder, Section, SectionKind, SheetCell, SheetGrid,
+    SheetScaling, SheetSection, SheetStyle, Span,
 };
 
 fn svg_pdf(svg: &str) -> (Vec<u8>, Context) {
@@ -340,7 +341,7 @@ fn xlsx_to_pdf_tags_only_the_part_of_a_page_that_has_cells() {
     assert_eq!(tags(sheet()), [2, 0, 6]);
     let mut area = sheet();
     area.print_areas = vec![CellRange::new(at("A1"), at("E4"))];
-    assert_eq!(tags(area), [4, 0, 20], "a print area has all its cells");
+    assert_eq!(tags(area), [2, 0, 10], "each column of the print area");
 
     let cells = ["A1", "C1", "Z1", "B200"].map(str::to_owned);
     let mut titles = sheet_of(cells.into_iter());
@@ -427,6 +428,17 @@ fn xlsx_to_pdf_does_not_print_the_text_of_a_hidden_column() {
 }
 
 #[test]
+fn xlsx_to_pdf_keeps_the_text_of_a_merge_on_its_page() {
+    let texts = [("A1", "First.".repeat(20)), ("D2", "Last.".to_owned())];
+    let cells = texts.map(|(name, text)| SheetCell::new(at(name), CellValue::Text, text.into()));
+    let mut sheet = SheetSection::default();
+    let merge = CellRange::new(at("A1"), at("B1"));
+    sheet.grid = SheetGrid::from_source(cells.to_vec(), vec![merge]);
+    sheet.col_breaks = Breaks::from_source(vec![at("D1").col]);
+    assert_eq!(sheet_pages(sheet)[1..], [["Last."]]);
+}
+
+#[test]
 fn xlsx_to_pdf_gives_the_same_file_each_time() {
     let sheet = || {
         let merges = [("A1", "B2"), ("C1", "D2"), ("A4", "B5"), ("C4", "D5")];
@@ -451,6 +463,224 @@ fn xlsx_to_pdf_refuses_a_page_with_too_many_cells() {
     let options = EmbeddedPdfOptions::default();
     let error = write_embedded_pdf(&doc, &options, &mut context).unwrap_err();
     assert!(error.to_string().contains("too many cells"), "{error}");
+}
+
+fn limited_pdf(
+    seconds: u64,
+    sheets: usize,
+    sheet: impl Fn(&mut SceneBuilder) -> SheetSection,
+) -> Result<Vec<u8>, String> {
+    let mut scene = SceneBuilder::new(Family::Xlsx, DocSettings::default(), 1 << 26);
+    for _ in 0..sheets {
+        let sheet = sheet(&mut scene);
+        let section = Section::new(SectionKind::Sheet { sheet });
+        scene.end_section(section).unwrap();
+    }
+    let doc = doc(&[], vec![]);
+    let mut context = context_with_files(&[]);
+    context.scene = Some(std::sync::Arc::new(scene.finish(&doc).scene));
+    context.set_deadline(Some(
+        Instant::now() + std::time::Duration::from_secs(seconds),
+    ));
+    let options = EmbeddedPdfOptions::default();
+    write_embedded_pdf(&doc, &options, &mut context).map_err(|error| error.to_string())
+}
+
+fn place(row: u32, col: u32) -> CellPos {
+    CellPos::new(RowIx::new(row).unwrap(), ColIx::new(col).unwrap())
+}
+
+fn on_one_page(cells: impl Iterator<Item = (u32, u32)>) -> SheetSection {
+    let text = || "x".to_owned().into();
+    let cells = cells.map(|(row, col)| SheetCell::new(place(row, col), CellValue::Text, text()));
+    let mut sheet = SheetSection::default();
+    sheet.grid = SheetGrid::from_source(cells.collect(), vec![]);
+    let one = std::num::NonZeroU16::new(1);
+    sheet.page.scaling = SheetScaling::Fit {
+        width: one,
+        height: one,
+    };
+    sheet
+}
+
+fn with_tiny_cells(mut sheet: SheetSection) -> SheetSection {
+    sheet.default_height = RowHeight::Exact {
+        length: Length::hundredth_points(50),
+    };
+    sheet.default_width = ColumnWidth::Abs {
+        length: Length::hundredth_points(50),
+    };
+    sheet
+}
+
+#[test]
+fn xlsx_to_pdf_keeps_the_tags_of_many_pages_below_the_limit_of_the_check() {
+    let corners = [(0, 0), (198, 95)];
+    let area = CellRange::new(place(0, 0), place(199, 99));
+    let areas = |count| {
+        let mut sheet = on_one_page(corners.into_iter());
+        sheet.print_areas = vec![area; count];
+        sheet
+    };
+    let documents = [
+        (
+            "two cells in each sheet",
+            limited_pdf(60, 6, |_| on_one_page(corners.into_iter())),
+        ),
+        ("equal print areas", limited_pdf(60, 1, |_| areas(500))),
+        (
+            "one cell in each row and column",
+            limited_pdf(60, 6, |_| on_one_page((0..140).map(|n| (n, n)))),
+        ),
+        (
+            "one cell in the middle of each row",
+            limited_pdf(60, 1, |_| {
+                let corner = [(0, 0), (0, 2)].into_iter();
+                let mut sheet = on_one_page(corner.chain((1..15_000).map(|row| (row, 1))));
+                sheet.default_height = RowHeight::Exact {
+                    length: Length::points(1),
+                };
+                sheet
+            }),
+        ),
+    ];
+    for (name, pdf) in documents {
+        let pdf = pdf.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let ua = weavon_pdf::ComplianceStandard::PdfUa1;
+        let report = weavon_pdf::check_pdf_compliance(&pdf, ua);
+        let checks = report.checks.into_iter();
+        let failed = checks.filter(|check| !check.passed && check.message.contains("table"));
+        let failed: Vec<String> = failed.map(|check| check.message).collect();
+        assert_eq!(failed, [""; 0], "{name}");
+    }
+}
+
+#[test]
+fn xlsx_to_pdf_prints_equal_print_areas_before_the_deadline() {
+    let pdf = limited_pdf(5, 1, |_| {
+        let mut sheet = with_tiny_cells(on_one_page([(0, 0)].into_iter()));
+        sheet.print_areas = vec![CellRange::new(place(0, 0), place(998, 1023)); 500];
+        sheet
+    });
+    assert_eq!(pdf.map(|pdf| page_count(&pdf)), Ok(500));
+}
+
+#[test]
+fn xlsx_to_pdf_refuses_a_page_with_too_many_headings() {
+    let pdf = limited_pdf(5, 1, |_| {
+        let mut sheet = with_tiny_cells(on_one_page([(0, 0)].into_iter()));
+        sheet.default_height = RowHeight::Exact {
+            length: Length::hundredth_points(1),
+        };
+        sheet.page.headings = true;
+        sheet.print_areas = vec![CellRange::new(place(0, 0), place(499_999, 0))];
+        sheet
+    });
+    let error = pdf.unwrap_err();
+    assert!(error.contains("too many cells on its pages"), "{error}");
+}
+
+fn striped_columns(scene: &mut SceneBuilder, columns: u32) -> Bands<ColIx, ColumnWidth> {
+    let font = scene.current_defaults().run;
+    let styles = [[255, 0, 0], [0, 255, 0]].map(|[r, g, b]| {
+        let mut style = SheetStyle::new(font);
+        let color = weavon_scene::Color::rgb(r, g, b);
+        style.fill = Some(Fill::solid(ColorRef::Rgb { color }));
+        scene.sheet_style(style).unwrap()
+    });
+    let bands = (0..columns).map(|col| {
+        let col_ix = ColIx::new(col).unwrap();
+        let mut band = Band::new(Span::new(col_ix, col_ix), ColumnWidth::Default);
+        band.style = Some(styles[col as usize % 2]);
+        band
+    });
+    Bands::from_source(bands.collect())
+}
+
+#[test]
+fn xlsx_to_pdf_joins_the_fills_of_each_column_before_the_deadline() {
+    let pdf = limited_pdf(5, 1, |scene| {
+        let mut sheet = with_tiny_cells(on_one_page([(0, 0)].into_iter()));
+        sheet.columns = striped_columns(scene, 1_000);
+        sheet.print_areas = vec![CellRange::new(place(0, 0), place(999, 999)); 4];
+        sheet
+    });
+    let pages = content_streams(&pdf.unwrap());
+    let fills: Vec<usize> = pages
+        .iter()
+        .map(|page| page.matches(" re").count())
+        .collect();
+    assert_eq!(fills, [1_000; 4]);
+}
+
+fn bordered(scene: &mut SceneBuilder, width: u16) -> weavon_scene::SheetStyleId {
+    let mut border = Border::default();
+    border.width = Length::points(width);
+    let mut style = SheetStyle::new(scene.current_defaults().run);
+    let borders = &mut style.borders;
+    for side in [
+        &mut borders.top,
+        &mut borders.bottom,
+        &mut borders.start,
+        &mut borders.end,
+    ] {
+        *side = Some(border);
+    }
+    scene.sheet_style(style).unwrap()
+}
+
+fn lines(page: &str, width: u16) -> usize {
+    page.matches(&format!(" RG {width} w ")).count()
+}
+
+#[test]
+fn xlsx_to_pdf_draws_the_heavier_border_of_two_cells_and_joins_equal_borders() {
+    let pdf = limited_pdf(5, 1, |scene| {
+        let mut sheet = sheet_of(["A1"].map(str::to_owned).into_iter());
+        let mut cells = sheet.grid.cells().to_vec();
+        let mut cell = SheetCell::new(place(1, 1), CellValue::Blank, String::new().into());
+        cell.style = Some(bordered(scene, 3));
+        cells.push(cell);
+        sheet.grid = SheetGrid::from_source(cells, vec![]);
+        let all = Span::new(ColIx::new(0).unwrap(), ColIx::new(2).unwrap());
+        let mut band = Band::new(all, ColumnWidth::Default);
+        band.style = Some(bordered(scene, 1));
+        sheet.columns = Bands::from_source(vec![band]);
+        sheet.print_areas = vec![CellRange::new(place(0, 0), place(2, 2))];
+        sheet
+    });
+    let page = content_streams(&pdf.unwrap()).remove(0);
+    let (whole_lines, lines_with_the_thick_cell) = (2, 2);
+    let thin = 2 * (whole_lines + 2 * lines_with_the_thick_cell);
+    assert_eq!([lines(&page, 1), lines(&page, 3)], [thin, 4], "{page}");
+}
+
+#[test]
+fn xlsx_to_pdf_draws_the_borders_of_the_merges_around_the_print_area() {
+    let pdf = limited_pdf(5, 1, |scene| {
+        let mut sheet = sheet_of(["B2"].map(str::to_owned).into_iter());
+        let mut cells = sheet.grid.cells().to_vec();
+        let merges = [
+            ((0, 0), (0, 1)),
+            ((0, 2), (1, 3)),
+            ((1, 0), (3, 0)),
+            ((2, 1), (3, 2)),
+        ];
+        let merges = merges.map(|((row, col), (last_row, last_col))| {
+            CellRange::new(place(row, col), place(last_row, last_col))
+        });
+        for merge in merges {
+            let pos = merge.first();
+            let mut cell = SheetCell::new(pos, CellValue::Blank, String::new().into());
+            cell.style = Some(bordered(scene, 3));
+            cells.push(cell);
+        }
+        sheet.grid = SheetGrid::from_source(cells, merges.to_vec());
+        sheet.print_areas = vec![CellRange::new(place(1, 1), place(1, 1))];
+        sheet
+    });
+    let page = content_streams(&pdf.unwrap()).remove(0);
+    assert_eq!(lines(&page, 3), 4, "{page}");
 }
 
 #[test]
