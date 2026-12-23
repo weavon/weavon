@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, Builder, Scope};
 
+/// The largest number of threads that share one task, with the caller.
+pub const MAX_THREADS: usize = 32;
+
 /// Calls `work` for each index below `count` and returns the results in their
 /// order. The caller is one of the `threads`, and each thread has a state of
 /// its own. A thread stops at its first `None`.
@@ -42,14 +45,18 @@ pub fn share<S: Default, T: Send>(
     results.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts `count` threads that call `work`. When a thread does not start or
-/// panics, the other threads have its work.
-fn start<'scope>(scope: &'scope Scope<'scope, '_>, count: usize, work: &'scope (dyn Fn() + Sync)) {
-    for _ in 0..count {
+fn start<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    max_count: usize,
+    work: &'scope (dyn Fn() + Sync),
+) {
+    for _ in 0..max_count.min(MAX_THREADS - 1) {
         let run = move || {
             let _ = catch_unwind(AssertUnwindSafe(work));
         };
-        let _ = Builder::new().spawn_scoped(scope, run);
+        if Builder::new().spawn_scoped(scope, run).is_err() {
+            break;
+        }
     }
 }
 
@@ -139,8 +146,6 @@ impl<J, R> Drop for Queue<'_, J, R> {
     }
 }
 
-/// Calls `body` with a queue. The first job starts `threads` threads, and each
-/// one calls `work` for its jobs with a state of its own.
 pub(crate) fn serve<J: Send, S: Default, R: Send, T>(
     threads: usize,
     work: impl Fn(&mut S, J) -> R + Sync,
@@ -239,11 +244,14 @@ mod tests {
         let results = share(200, 100, |_: &mut Counted, index| Some(index));
         assert!(results.into_iter().eq((0..200).map(Some)));
         let started = STARTED.swap(0, Ordering::SeqCst);
-        assert!(started <= 32, "{started} threads share the work");
+        assert!(started <= MAX_THREADS, "{started} threads share the work");
 
         serve(100, |_: &mut Counted, ()| (), |queue| queue.push(()));
         let started = STARTED.swap(0, Ordering::SeqCst);
-        assert!((1..32).contains(&started), "{started} threads serve");
+        assert!(
+            (1..MAX_THREADS).contains(&started),
+            "{started} threads serve"
+        );
     }
 
     #[test]
