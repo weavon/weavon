@@ -37,6 +37,8 @@ pub struct PdfAudit {
     pub text: RemainingText,
     /// The data of each JPEG image, with the stream that holds it.
     pub jpegs: Vec<(ObjRef, Vec<u8>)>,
+    /// The data of each XMP packet that is no attached file, with its stream.
+    pub packets: Vec<(ObjRef, Vec<u8>)>,
 }
 
 pub(super) struct Reader<'p> {
@@ -45,7 +47,7 @@ pub(super) struct Reader<'p> {
     texts: Vec<String>,
     holds_target: bool,
     binary_files: Vec<ObjRef>,
-    jpegs: Option<Vec<(ObjRef, Vec<u8>)>>,
+    audit: Option<PdfAudit>,
 }
 
 impl Reader<'_> {
@@ -128,20 +130,17 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
     Ok(read(doc, targets, None)?.text)
 }
 
-/// Reads the text of [`remaining_text`] and the data of each JPEG image.
+/// Reads the text of [`remaining_text`], and the data of each JPEG image and of each XMP
+/// packet.
 ///
 /// # Errors
 ///
 /// The errors of a read of the pages and of the limits.
 pub fn audit_text(doc: &CosDoc<'_>) -> Result<PdfAudit> {
-    read(doc, &[], Some(Vec::new()))
+    read(doc, &[], Some(PdfAudit::default()))
 }
 
-fn read(
-    doc: &CosDoc<'_>,
-    targets: &[RedactTarget],
-    jpegs: Option<Vec<(ObjRef, Vec<u8>)>>,
-) -> Result<PdfAudit> {
+fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
     let mut patterns = Vec::new();
     for target in targets {
         if let RedactTarget::Text { text, ignore_case } = target {
@@ -163,7 +162,7 @@ fn read(
             texts: Vec::new(),
             holds_target: false,
             binary_files: Vec::new(),
-            jpegs,
+            audit,
         }),
         ..Check::default()
     };
@@ -197,7 +196,7 @@ fn read(
             unchecked: check.unchecked.into_iter().collect(),
             binary_files: reader.binary_files,
         },
-        jpegs: reader.jpegs.unwrap_or_default(),
+        ..reader.audit.unwrap_or_default()
     })
 }
 
@@ -237,12 +236,16 @@ impl Check<'_> {
         if holds_numbers {
             return Ok(());
         }
-        let is_packet = dict.has_name(b"Type", b"Metadata")
-            || uses.metadata.contains(&r)
-            || packet::is_packet(&data);
         let is_map = uses.maps.contains(&r);
-        let texts = if is_packet {
-            packet::texts(&data, overlay.limits())?
+        let texts = if uses.is_packet(r, dict, &data) {
+            let texts = packet::texts(&data, overlay.limits())?;
+            if let Some(reader) = &mut self.reader
+                && let Some(audit) = &mut reader.audit
+                && !uses.files.contains(&r)
+            {
+                audit.packets.push((r, data));
+            }
+            texts
         } else {
             self.data(r, &data, &codec, is_map);
             if is_map {
@@ -277,10 +280,10 @@ impl Check<'_> {
                 self.unchecked.insert(r);
             }
         }
-        if let Some(jpegs) = &mut reader.jpegs
+        if let Some(audit) = &mut reader.audit
             && format == image::Format::Jpeg
         {
-            jpegs.push((r, data.to_vec()));
+            audit.jpegs.push((r, data.to_vec()));
         }
     }
 }

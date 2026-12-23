@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::Result;
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Node, Overlay, collect_refs};
+use crate::redact::packet;
 
 /// The keys that name a stream of glyph programs or glyph numbers. These
 /// are the embedded font programs of a font descriptor (ISO 32000-1,
@@ -18,7 +19,7 @@ pub(crate) struct Uses {
     /// the font (ISO 32000-1, 9.6.5).
     pub(crate) glyphs: BTreeMap<ObjRef, Dict>,
     /// The metadata streams (ISO 32000-1, 14.3.2).
-    pub(crate) metadata: BTreeSet<ObjRef>,
+    metadata: BTreeSet<ObjRef>,
     /// The attached files (ISO 32000-1, 7.11.4).
     pub(crate) files: BTreeSet<ObjRef>,
 }
@@ -56,6 +57,10 @@ impl Uses {
             }
         }
         Ok(found)
+    }
+
+    pub(crate) fn is_packet(&self, r: ObjRef, dict: &Dict, data: &[u8]) -> bool {
+        dict.has_name(b"Type", b"Metadata") || self.metadata.contains(&r) || packet::is_packet(data)
     }
 
     fn dict(&mut self, overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<()> {

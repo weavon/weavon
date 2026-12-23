@@ -157,10 +157,10 @@ fn verify_pdf(
         }
     }
     if let Some(xmp) = &surface.xmp_metadata {
-        scan_xmp_metadata("pdf:xmp", xmp, true, verifier, leaks);
+        scan_xmp_metadata("pdf:xmp", xmp, verifier, leaks);
     }
     for (loc, xmp) in &surface.extra_xmp {
-        scan_xmp_metadata(loc, xmp, false, verifier, leaks);
+        scan_xmp_metadata(loc, xmp, verifier, leaks);
     }
     push_check(checks, "pdf", ".hidden_text");
     for text in &surface.hidden_texts {
@@ -208,7 +208,6 @@ fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, det
 fn scan_xmp_metadata(
     loc: &str,
     xmp: &str,
-    check_creator_scrubbed: bool,
     verifier: &mut RedactionVerifier,
     leaks: &mut Vec<RedactionLeak>,
 ) {
@@ -220,7 +219,7 @@ fn scan_xmp_metadata(
     if let Ok(doc) = xml::parse(xmp, &XmlLimits::default(), XmlOptions::default()) {
         let dom_text = collect_xml_dom_text_and_attrs(&doc.root);
         verifier.scan_metadata_text(loc, &dom_text, leaks);
-        if check_creator_scrubbed && verifier.scrubs_metadata() {
+        if verifier.scrubs_metadata() {
             for name in ["creator", "title"] {
                 let mut present = false;
                 walk_xml_elements(&doc.root, |elem| {

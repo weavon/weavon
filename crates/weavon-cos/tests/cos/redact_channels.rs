@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, ObjRef, RedactOptions, RemainingText, audit_text, redact_pdf,
-    remaining_text, verify_redaction,
+    CosDoc, CosLimits, ObjRef, RedactOptions, RemainingText, StandardClaims, audit_text,
+    redact_pdf, remaining_text, verify_redaction,
 };
 
 use crate::common::{Pdf, contains, no_repair, zlib};
@@ -603,6 +603,51 @@ fn a_text_next_to_a_markup_is_also_a_word_of_the_remaining_text() {
     let styled = format!("<p>caf\u{E9}<b>{TERM}</b>caf\u{E9}</p>");
     let base = with_stream("/AcroForm <</XFA 9 0 R>>", "", styled.as_bytes());
     assert!(is_word(&base));
+}
+
+#[test]
+fn a_removal_of_the_metadata_empties_each_packet_and_the_information() {
+    let body = "<dc:creator><rdf:Seq><rdf:li>Ann Lee</rdf:li></rdf:Seq></dc:creator>";
+    let claim = "<pdfaid:part xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">2</pdfaid:part>\
+                 <pdfaid:conformance xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">U\
+                 </pdfaid:conformance>";
+    let metadata = packet(body);
+    let dict = "/Type /Metadata /Subtype /XML /Author (Ann Lee)";
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Metadata 11 0 R";
+    let mut pdf = page(
+        "/Metadata 10 0 R /PieceInfo <</Own <</Private 12 0 R>>>> \
+         /AF [<</Type /Filespec /F (a) /EF <</F 13 0 R>>>>]",
+        b"/Fm0 Do",
+        "/XObject <</Fm0 9 0 R>>",
+    );
+    pdf.stream(9, form, b"0 0 m n")
+        .stream(10, dict, packet(&format!("{body}{claim}")).as_bytes())
+        .stream(11, "", metadata.as_bytes())
+        .stream(12, "/Filter /FlateDecode", &zlib(metadata.as_bytes()))
+        .stream(13, "/Type /EmbeddedFile", metadata.as_bytes())
+        .object(14, "<</Title (Ann Lee) /Own (Ann Lee)>>");
+    pdf.xref_table("/Root 1 0 R /Info 14 0 R");
+    let mut options = RedactOptions::default();
+    options.strip_metadata = true;
+    let (out, stats) = redacted(&pdf.bytes, &[], &options);
+    assert_eq!(stats.unchecked, 0);
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let audit = audit_text(&doc).unwrap();
+    assert_eq!(audit.packets.len(), 3);
+    for (_, packet) in &audit.packets {
+        let packet = String::from_utf8(packet.clone()).unwrap();
+        assert!(packet.contains("<rdf:RDF"), "{packet}");
+        assert!(!packet.contains("Ann"), "{packet}");
+    }
+    let claims = StandardClaims::of(&doc).unwrap().pdfa.unwrap();
+    assert_eq!((&*claims.part, &*claims.conformance), ("2", "U"));
+    let holders = audit
+        .text
+        .texts
+        .iter()
+        .filter(|text| text.contains("Ann Lee"));
+    assert_eq!(holders.count(), 1, "the attached file keeps its text");
 }
 
 #[test]

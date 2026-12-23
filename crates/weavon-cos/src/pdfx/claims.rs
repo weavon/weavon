@@ -77,6 +77,11 @@ fn new_packet(claim: &str) -> String {
 }
 
 impl StandardClaims {
+    pub(crate) fn packet_or_empty(&self) -> String {
+        let claim = self.pdfa.as_ref().and_then(PdfAClaim::packet);
+        claim.unwrap_or_else(|| new_packet(""))
+    }
+
     /// Reads the claims of `doc`.
     ///
     /// # Errors

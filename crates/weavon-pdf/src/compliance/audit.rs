@@ -23,7 +23,7 @@ pub struct PdfAuditSurface {
     pub info_entries: Vec<(String, String)>,
     /// Raw XMP metadata XML from Catalog `/Metadata`, if present.
     pub xmp_metadata: Option<String>,
-    /// Additional XMP metadata streams `(location, xml)` found on Image or Form XObjects.
+    /// Each other XMP metadata stream `(location, xml)`, such as the metadata of a page.
     pub extra_xmp: Vec<(String, String)>,
     /// Link annotation `/URI` and `/Contents` entries `(location, value)`.
     pub link_uris: Vec<(String, String)>,
@@ -614,6 +614,19 @@ fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
         .map(|(r, jpeg)| (join_text!("pdf:object-", r.num, ":image"), jpeg))
         .collect();
     surface.embedded_jpegs.extend(new);
+    let known = surface.extra_xmp.iter().map(|(_, xml)| xml);
+    let mut known: HashSet<String> = known.chain(&surface.xmp_metadata).cloned().collect();
+    for (r, packet) in audit.packets {
+        let location = join_text!("pdf:object-", r.num, ":xmp");
+        let Some(xml) = decode_xmp_text(&packet) else {
+            let reason = join_text!(location, ": the metadata is not valid UTF-8 or UTF-16");
+            surface.incomplete_reasons.push(reason);
+            continue;
+        };
+        if !xml.is_empty() && known.insert(xml.clone()) {
+            surface.extra_xmp.push((location, xml));
+        }
+    }
     let text = audit.text;
     surface.hidden_texts = text.texts;
     for (objects, reason) in [

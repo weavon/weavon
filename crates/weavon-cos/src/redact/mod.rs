@@ -38,6 +38,7 @@ use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
 use crate::pages::{Page, PageTree};
+use crate::pdfx::StandardClaims;
 use crate::stream::{self, Codec};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
@@ -82,6 +83,10 @@ pub struct RedactOptions {
     /// because the image dictionary has the color space. The ICC profile of a
     /// JPEG 2000 image stays.
     pub image_metadata: bool,
+    /// Also removes the document information, and replaces each XMP packet with
+    /// one that has no property. The packet of the document keeps its PDF/A claim. An
+    /// attached file stays.
+    pub strip_metadata: bool,
 }
 
 impl Default for RedactOptions {
@@ -93,6 +98,7 @@ impl Default for RedactOptions {
             label: None,
             metadata: true,
             image_metadata: false,
+            strip_metadata: false,
         }
     }
 }
@@ -299,7 +305,7 @@ pub fn redact_pdf(
         patterns: &patterns,
     };
     run.stats.strings += redact_structure(&mut overlay, &removed)?;
-    if !patterns.is_empty() || options.image_metadata {
+    if !patterns.is_empty() || options.image_metadata || options.strip_metadata {
         run.sweep(&mut overlay)?;
     }
     let rewrite = Rewrite {
@@ -503,6 +509,9 @@ impl Run<'_> {
     }
 
     fn sweep(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
+        if self.options.strip_metadata {
+            overlay.set_info(None);
+        }
         if let Some(info @ Object::Dict(_)) = overlay.info().cloned()
             && let Some(clean) = self.redactor.names.clean(&info)?
         {
@@ -631,7 +640,14 @@ impl Run<'_> {
         stream: &Stream,
         uses: &Uses,
     ) -> Result<Option<Stream>> {
-        let Some((data, codec)) = skip_damage(overlay.decode_to_codec(stream))? else {
+        let decoded = skip_damage(overlay.decode_to_codec(stream))?;
+        let data = decoded.as_ref().map_or(&[][..], |(data, _)| data);
+        let is_packet = uses.is_packet(r, &stream.dict, data);
+        if is_packet && self.options.strip_metadata && !uses.files.contains(&r) {
+            self.stats.streams += 1;
+            return self.stripped_packet(overlay, r).map(Some);
+        }
+        let Some((data, codec)) = decoded else {
             self.stats.unchecked += 1;
             return Ok(None);
         };
@@ -639,10 +655,7 @@ impl Run<'_> {
             return Ok(self.scrub_image(&stream.dict, &data, &codec));
         }
         let mut dict = without_filters(&stream.dict);
-        let metadata = stream.dict.has_name(b"Type", b"Metadata")
-            || uses.metadata.contains(&r)
-            || packet::is_packet(&data);
-        if metadata {
+        if is_packet {
             let clean = match self.options.metadata {
                 true => packet::scrub(self.patterns, &data, overlay.limits())?,
                 false => None,
@@ -679,6 +692,21 @@ impl Run<'_> {
             clean.clear();
         }
         Ok(Some(Stream::owned(dict, clean)))
+    }
+
+    fn stripped_packet(&self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Stream> {
+        let catalog = overlay.dict_at(overlay.root()?)?;
+        let main = overlay.stream(catalog.get(b"Metadata"))?;
+        let claims = match main {
+            Some((main, _)) if main == r => StandardClaims::of(overlay.doc())?,
+            _ => StandardClaims::default(),
+        };
+        let packet = claims.packet_or_empty().into_bytes();
+        let clean = packet::scrub(self.patterns, &packet, overlay.limits())?;
+        let mut dict = Dict::new();
+        dict.insert_name("Type", "Metadata");
+        dict.insert_name("Subtype", "XML");
+        Ok(Stream::owned(dict, clean.unwrap_or(packet)))
     }
 
     fn scrub_image(&mut self, dict: &Dict, data: &[u8], codec: &Codec) -> Option<Stream> {

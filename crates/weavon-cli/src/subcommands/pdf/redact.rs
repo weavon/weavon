@@ -5,8 +5,8 @@ use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::redact::{RedactOptions as Rule, RedactOutcome, redact_document_with_tokens};
 use weavon::{Error, MediaBag, Result};
 use weavon_cos::{
-    CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
-    RedactTarget, RedactionReport, StandardClaims, redact_pdf, remaining_text, verify_redaction,
+    CosDoc, CosError, LeakPlace, ObjRef, Rect, RedactOptions, RedactTarget, RedactionReport,
+    redact_pdf, remaining_text, verify_redaction,
 };
 
 use super::edit::{failed, limits};
@@ -102,18 +102,13 @@ pub(crate) fn redact_in_place(
     ignore_case: bool,
     scrub_metadata: bool,
 ) -> Result<(Vec<u8>, Option<String>)> {
-    let input = [SliceSource(input)];
-    let mut scrubbed = None;
-    if scrub_metadata {
-        let doc = CosDoc::open(&input[0], limits(false)).map_err(damaged)?;
-        scrubbed = Some(SliceSource(without_metadata(&doc).map_err(failed)?));
-    }
-    let source = scrubbed.as_ref().unwrap_or(&input[0]);
-    let doc = CosDoc::open(source, limits(false)).map_err(damaged)?;
+    let source = SliceSource(input);
+    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
     let targets = text_targets(terms, ignore_case);
     let mut out = Vec::new();
     let mut options = RedactOptions::default();
     options.image_metadata = true;
+    options.strip_metadata = scrub_metadata;
     let stats = redact_pdf(&doc, &targets, &options, &mut out).map_err(failed)?;
     if stats.unchecked != 0 {
         return Err(failed(
@@ -149,42 +144,6 @@ pub(crate) fn redact_in_place(
     }
     let [SliceSource(out)] = source;
     Ok((out, messages))
-}
-
-fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> {
-    let mut writer = IncrementalWriter::new(doc)?;
-    match doc.trailer().get(b"Info") {
-        Some(Object::Ref(r)) => writer.set_object(*r, Object::Dict(Dict::new())),
-        Some(_) => {
-            let r = writer.add_object(Object::Dict(Dict::new()));
-            writer.set_info_ref(r);
-        }
-        None => {}
-    }
-    if let Some(Object::Ref(root)) = doc.trailer().get(b"Root")
-        && let Some(mut catalog) = doc
-            .get_object(*root)?
-            .as_object()
-            .and_then(Object::as_dict)
-            .cloned()
-        && let Some(metadata) = catalog.remove(b"Metadata")
-    {
-        if let Object::Ref(r) = metadata {
-            writer.free_object(r);
-        }
-        let claim = StandardClaims::of(doc)?.pdfa;
-        if let Some(packet) = claim.and_then(|claim| claim.packet()) {
-            let mut dict = Dict::new();
-            dict.insert("Type", Object::Name("Metadata".into()));
-            dict.insert("Subtype", Object::Name("XML".into()));
-            let r = writer.add_stream(dict, packet.into_bytes());
-            catalog.insert("Metadata", Object::Ref(r));
-        }
-        writer.set_object(*root, Object::Dict(catalog));
-    }
-    let mut out = Vec::new();
-    writer.write_to(&mut out)?;
-    Ok(out)
 }
 
 pub(super) fn check(args: &[String]) -> Result<i32> {
