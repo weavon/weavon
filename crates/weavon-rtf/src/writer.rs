@@ -189,10 +189,10 @@ impl Renderer<'_> {
     fn check(&self, out: &str, depth: usize) -> Result<()> {
         crate::check_deadline(self.context)?;
         if out.len() as u64 > self.context.limits.max_output_size {
-            return Err(crate::app_err("The RTF output size limit was exceeded."));
+            return Err(crate::app_err("The RTF output size limit was exceeded.").into());
         }
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(crate::app_err("The RTF document is nested too deeply."));
+            return Err(crate::app_err("The RTF document is nested too deeply.").into());
         }
         Ok(())
     }
@@ -720,7 +720,7 @@ impl Renderer<'_> {
             &owned
         };
         if bytes.len() as u64 > max {
-            return Err(crate::app_err("The RTF picture size limit was exceeded."));
+            return Err(crate::app_err("The RTF picture size limit was exceeded.").into());
         }
         let effective_path = mime_src.as_deref().unwrap_or(url);
         if compat_file_uri && weavon_archive::mime::by_path(effective_path).is_none() {

@@ -31,7 +31,7 @@ pub(crate) fn tokenize<'a>(
         let token = match byte {
             b'{' => {
                 if groups.len() >= max_depth {
-                    return Err(crate::app_err("RTF groups are nested too deeply."));
+                    return Err(crate::app_err("RTF groups are nested too deeply.").into());
                 }
                 groups.push(tokens.len());
                 Token::Open(0)

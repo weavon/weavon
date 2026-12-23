@@ -36,13 +36,7 @@ pub fn writer(format: &str) -> Option<Writer> {
     })
 }
 
-pub(crate) use weavon_core::error::BoxError;
-
-#[cold]
-#[inline(never)]
-fn app_err(message: &str) -> BoxError {
-    weavon_core::error::app_err(message).into()
-}
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 

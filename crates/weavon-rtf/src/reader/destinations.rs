@@ -486,7 +486,7 @@ fn field_target(text: &str) -> &str {
 
 fn picture_byte(bytes: &mut Vec<u8>, limit: u64, byte: u8) -> Result<()> {
     if bytes.len() as u64 >= limit {
-        return Err(crate::app_err("The RTF picture size limit was exceeded."));
+        return Err(crate::app_err("The RTF picture size limit was exceeded.").into());
     }
     bytes.push(byte);
     Ok(())

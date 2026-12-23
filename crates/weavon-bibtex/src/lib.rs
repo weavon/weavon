@@ -167,7 +167,7 @@ fn charge(remaining: &mut u64, amount: usize) -> CrateResult<()> {
 }
 
 fn depth_error() -> BoxError {
-    crate::app_err("the bibliography is nested too deeply")
+    crate::app_err("the bibliography is nested too deeply").into()
 }
 
 fn parse_field(
@@ -293,13 +293,7 @@ enum EndOfInput {
     Ris,
 }
 
-pub(crate) use weavon_core::error::BoxError;
-
-#[cold]
-#[inline(never)]
-fn app_err(message: &str) -> BoxError {
-    weavon_core::error::app_err(message).into()
-}
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 

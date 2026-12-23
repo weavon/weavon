@@ -10,3 +10,4 @@
 - Read marks, headings, lists and code of RTF as Pandoc does.
 - Read spaces, empty paragraphs and adjacent marks of DocBook, JATS and FB2 as Pandoc does.
 - Use the record key of an EndNote XML reference as its identifier.
+- Keep the time limit, the cancel request and the output limit in the readers and writers for AsciiDoc, Djot, RTF, Jupyter notebooks, BibTeX, DocBook, JATS, TEI and FB2, and the time limit in the reader for Pod.

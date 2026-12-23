@@ -101,9 +101,7 @@ fn entries(
         }
         output.push_str("}\n");
         if output.len() as u64 > context.limits.max_output_size {
-            return Err(crate::app_err(
-                "the bibliography exceeds the output size limit",
-            ));
+            return Err(crate::app_err("the bibliography exceeds the output size limit").into());
         }
     }
     Ok(output)

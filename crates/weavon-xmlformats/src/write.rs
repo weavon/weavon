@@ -717,55 +717,50 @@ fn roman_style(style: ListNumberStyle) -> (&'static str, &'static str) {
 
 #[inline(never)]
 fn number_marker(attr: ListAttributes, number: i64) -> String {
-    let value = match attr.style {
-        ListNumberStyle::LowerAlpha if (1..=26).contains(&number) => {
-            char::from(b'a' + number as u8 - 1).to_string()
+    let label = match attr.style {
+        ListNumberStyle::UpperAlpha | ListNumberStyle::LowerAlpha if (1..=26).contains(&number) => {
+            let first = if attr.style == ListNumberStyle::UpperAlpha {
+                b'A'
+            } else {
+                b'a'
+            };
+            char::from(first + (number as u8 - 1)).to_string()
         }
-        ListNumberStyle::UpperAlpha if (1..=26).contains(&number) => {
-            char::from(b'A' + number as u8 - 1).to_string()
+        ListNumberStyle::UpperRoman | ListNumberStyle::LowerRoman
+            if (1..=3999).contains(&number) =>
+        {
+            let mut current = number;
+            let mut text = String::new();
+            for (n, ch) in [
+                (1000, "M"),
+                (900, "CM"),
+                (500, "D"),
+                (400, "CD"),
+                (100, "C"),
+                (90, "XC"),
+                (50, "L"),
+                (40, "XL"),
+                (10, "X"),
+                (9, "IX"),
+                (5, "V"),
+                (4, "IV"),
+                (1, "I"),
+            ] {
+                while current >= n {
+                    current -= n;
+                    text.push_str(ch);
+                }
+            }
+            if attr.style == ListNumberStyle::LowerRoman {
+                text.make_ascii_lowercase();
+            }
+            text
         }
-        ListNumberStyle::LowerRoman => roman(number).to_ascii_lowercase(),
-        ListNumberStyle::UpperRoman => roman(number),
         _ => number.to_string(),
     };
-    delimited_marker(attr.delim, &value)
-}
-
-#[inline(never)]
-fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
-    let (open, close) = match delim {
-        ListNumberDelim::OneParen => ("", ")"),
-        ListNumberDelim::TwoParens => ("(", ")"),
-        _ => ("", "."),
-    };
-    weavon_data::concat3(open, value, close)
-}
-
-#[inline(never)]
-fn roman(mut number: i64) -> String {
-    if !(1..=3999).contains(&number) {
-        return number.to_string();
+    match attr.delim {
+        ListNumberDelim::OneParen => weavon_data::concat2(&label, ")"),
+        ListNumberDelim::TwoParens => weavon_data::concat3("(", &label, ")"),
+        _ => weavon_data::concat2(&label, "."),
     }
-    let mut result = String::new();
-    for &(value, digit) in &[
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ] {
-        while number >= value {
-            result.push_str(digit);
-            number -= value;
-        }
-    }
-    result
 }
