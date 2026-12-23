@@ -6,7 +6,7 @@
 - `weavon redact` also finds a match in the form fields, the annotations, the marked content, the metadata, the names, the scripts, the XFA form, the attached text files and the comments of a PDF, and removes it from each of these places. It writes no file when a match remains, and it names each attached file that is not text.
 - `weavon redact` and `weavon pdf redact` remove a term from each property list of the page content and from each name that is not a word of the PDF syntax, such as the name of an image or of a font.
 - `weavon redact` and `weavon pdf redact` remove a date, a language or a typed XMP property when a part of it matches a term. The metadata stays valid.
-- `weavon redact` removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image in a PDF.
+- `weavon redact` removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image in a PDF. It also removes the comments and the metadata boxes of each JPEG 2000 image.
 - `weavon redact --verify` and `weavon pdf verify-redaction` read each stream, name and comment of a PDF, and they read the XMP metadata with and without its comments.
 - `weavon redact` and `weavon pdf redact` find a term in the XMP metadata when a comment divides it, and they remove each comment that holds a term.
 - `weavon redact` and `weavon pdf redact` give new names in one pass when many names of a PDF hold a term.
