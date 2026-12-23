@@ -60,6 +60,9 @@ impl Root {
     fn open_to_list(&self, path: &Path, parent: &mut Option<OpenFolder>) -> io::Result<Listed> {
         let below = path.parent().zip(path.file_name());
         let below = below.filter(|_| path != self.pinned.path());
+        if below.is_none() && !self.is_in_place() {
+            return Err(io::Error::other(MOVED));
+        }
         let (folder, name) = below.unwrap_or((path, OsStr::new(".")));
         let open = match parent.take() {
             Some(open) if open.path() == folder => open,
@@ -69,7 +72,11 @@ impl Root {
     }
 
     fn is_in_place(&self) -> bool {
+        let is_pinned = |now: PinnedRoot| {
+            now.path() == self.pinned.path() && now.identity() == self.pinned.identity()
+        };
         self.pinned.open_folder(self.pinned.path()).is_ok()
+            && PinnedRoot::new(&self.shown).is_ok_and(is_pinned)
     }
 
     fn uri(&self, path: &Path) -> String {
@@ -133,7 +140,7 @@ impl Found {
     pub(super) fn new(root: Rc<Root>, path: PathBuf) -> Option<Self> {
         let (folder, name) = root.open_parent(&path)?;
         let stamp = regular_file(&folder, name)?;
-        Some(Found { root, path, stamp })
+        root.is_in_place().then_some(Found { root, path, stamp })
     }
 }
 
@@ -183,7 +190,7 @@ fn walk(
     let mut folders: VecDeque<_> = roots.into_iter().map(start).collect();
     // The nearest folders come first, so a limit cuts the deepest files.
     while let Some((folder, root)) = folders.pop_front() {
-        if !seen.insert(folder.clone()) {
+        if seen.contains(&folder) {
             continue;
         }
         let open = match root.open_to_list(&folder, &mut parent) {
@@ -193,6 +200,7 @@ fn walk(
                 continue;
             }
         };
+        seen.insert(folder.clone());
         let list = match entries(&open) {
             Ok(list) => list,
             Err(error) => {
@@ -333,7 +341,7 @@ impl Lsp<'_> {
         // `found`.
         let mut old = std::mem::take(&mut self.files);
         let mut last = None;
-        let mut bytes = 0;
+        let mut bytes = 0_u64;
         for file in found {
             let path = Some(file.path.as_os_str());
             if last.as_deref() == path || self.docs.iter().any(|doc| doc.path() == path) {
@@ -343,7 +351,7 @@ impl Lsp<'_> {
                 old.pop();
             }
             let same = |doc: &Doc| doc.path() == path && doc.stamp == Some(file.stamp);
-            bytes += file.stamp.len;
+            bytes = bytes.saturating_add(file.stamp.len);
             let doc = if old.last().is_some_and(same) {
                 old.pop()
             } else if bytes > MAX_BYTES || cx.check_deadline().is_err() {
@@ -575,8 +583,10 @@ impl Lsp<'_> {
             mark.kind.defines()
                 && (mark.kind != Kind::Heading || doc.format() == Some(FormatId::Markdown))
         };
+        let note = target.space == Space::Note;
+        let partial = self.partial.as_deref().filter(|_| !note);
         if mark.name.is_empty() || !found.iter().any(is_source) {
-            return fail("no source defines this identifier");
+            return fail(partial.unwrap_or("no source defines this identifier"));
         }
         let Some(new_name) = new_name else {
             let doc = docs.iter().find(|doc| doc.uri == uri);
@@ -606,7 +616,6 @@ impl Lsp<'_> {
         {
             return fail("the new name is not a valid identifier");
         }
-        let note = target.space == Space::Note;
         for doc in &docs {
             let user =
                 target.space == Space::Key || found.iter().any(|(user, _)| user.uri == doc.uri);
@@ -620,7 +629,7 @@ impl Lsp<'_> {
                 }
             }
         }
-        if let Some(cause) = self.partial.as_deref().filter(|_| !note) {
+        if let Some(cause) = partial {
             return fail(cause);
         }
         let mut changes = String::new();
