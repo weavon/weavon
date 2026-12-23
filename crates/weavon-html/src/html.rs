@@ -1022,15 +1022,6 @@ pub(crate) fn take_record_calls() -> usize {
     RECORD_CALLS.with(|c| c.replace(0))
 }
 
-/// Writes `next` on a new line, when `next` is not empty.
-fn then_lines(out: &mut Sink, next: Tape) {
-    if !next.is_empty() {
-        out.cr();
-        out.append(&next);
-    }
-    out.recycle(next);
-}
-
 /// Replaces each character outside ASCII with a hexadecimal character reference.
 fn ascii_references(text: &str) -> String {
     if text.is_ascii() {

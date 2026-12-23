@@ -100,20 +100,21 @@ impl Html<'_> {
             )?;
         }
         self.flush_after_block(false, &[])?;
-        let children = self.record(|w| {
-            w.section_content(
-                blocks,
-                section.rest_spans.and_then(|spans| spans.get(..split)),
-                depth,
-                "\n",
-                &[],
-            )
-        })?;
-        if (untitled && !children.is_empty()) || (title && children.is_empty()) {
-            self.out.newline();
+        let spans = section.rest_spans.and_then(|spans| spans.get(..split));
+        if untitled {
+            let children = self.record(|w| w.section_content(blocks, spans, depth, "\n", &[]))?;
+            if title || !children.is_empty() || self.has_section_blocks(blocks) {
+                self.out.newline();
+            }
             self.emit(children);
         } else {
-            self.then_section_children(children, blocks);
+            let deferred = self.out.defer_cr();
+            let result = self.section_content(blocks, spans, depth, "\n", &[]);
+            let wrote = self.out.end_deferred_cr(deferred);
+            result?;
+            if !wrote && (title || self.has_section_blocks(blocks)) {
+                self.out.newline();
+            }
         }
         self.flush_leaf_section_notes(section.rest, &[])?;
         self.out.newline();
