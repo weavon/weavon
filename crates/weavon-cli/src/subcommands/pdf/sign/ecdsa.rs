@@ -6,6 +6,7 @@
 //! does not guarantee the result.
 
 use std::hint::black_box;
+use std::ops::Deref;
 
 use weavon_trust::HashAlgorithm;
 
@@ -16,6 +17,23 @@ const BITS: usize = 64 * WORDS;
 
 /// The 64-bit words of a number, the lowest word first.
 type Words = [u64; WORDS];
+
+struct SecretWords(Words);
+
+impl Deref for SecretWords {
+    type Target = Words;
+
+    fn deref(&self) -> &Words {
+        &self.0
+    }
+}
+
+impl Drop for SecretWords {
+    fn drop(&mut self) {
+        self.0 = ZERO;
+        black_box(&self.0);
+    }
+}
 
 const ZERO: Words = [0; WORDS];
 const ONE: Words = [1, 0, 0, 0, 0, 0];
@@ -366,21 +384,14 @@ impl Group {
 
 pub(super) struct PrivateKey {
     pub(super) curve: &'static Curve,
-    secret: Words,
-}
-
-impl Drop for PrivateKey {
-    fn drop(&mut self) {
-        self.secret = ZERO;
-        black_box(&self.secret);
-    }
+    secret: SecretWords,
 }
 
 impl PrivateKey {
     /// Reads the bytes of `privateKey` of RFC 5915. Returns `None` for a
     /// number that is not a key of `curve`.
     pub(super) fn new(curve: &'static Curve, bytes: &[u8]) -> Option<Self> {
-        let secret = from_bytes(bytes);
+        let secret = SecretWords(from_bytes(bytes));
         (bytes.len() == curve.byte_len && curve.has_scalar(&secret))
             .then_some(PrivateKey { curve, secret })
     }
@@ -404,8 +415,10 @@ impl PrivateKey {
             let (x, _) = group.multiply_base(&nonce);
             let r = order.reduce_once(&x, 0);
             let product = order.multiply(&order.enter_montgomery(&r), &self.secret);
-            let sum = order.add(&digest, &product);
-            let inverse = order.invert(&order.enter_montgomery(&nonce));
+            let product = SecretWords(product);
+            let sum = SecretWords(order.add(&digest, &product));
+            let nonce = SecretWords(order.enter_montgomery(&nonce));
+            let inverse = SecretWords(order.invert(&nonce));
             let s = order.multiply(&inverse, &sum);
             if !is_zero(&r) && !is_zero(&s) {
                 return signature(&to_bytes(&r, curve.byte_len), &to_bytes(&s, curve.byte_len));
@@ -433,7 +446,7 @@ impl Curve {
     }
 
     /// HMAC (RFC 2104) of `parts`.
-    fn hmac(&self, key: &Words, parts: &[&[u8]]) -> Words {
+    fn hmac(&self, key: &Words, parts: &[&[u8]]) -> SecretWords {
         let padded = |pad: u8, parts: &[&[u8]]| {
             let len = parts.iter().map(|part| part.len()).sum::<usize>();
             let mut data = Secret(Vec::with_capacity(self.hash_block_len + len));
@@ -444,32 +457,26 @@ impl Curve {
             for part in parts {
                 data.0.extend_from_slice(part);
             }
-            (self.hash)(&data.0)
+            SecretWords((self.hash)(&data.0))
         };
-        padded(0x5c, &[&to_bytes(&padded(0x36, parts), self.byte_len)])
+        let inner = Secret(to_bytes(&padded(0x36, parts), self.byte_len));
+        padded(0x5c, &[&inner.0])
     }
 }
 
 /// The nonces of RFC 6979 (3.2) for one key and one digest.
 struct Nonces {
     curve: &'static Curve,
-    key: Words,
-    value: Words,
-}
-
-impl Drop for Nonces {
-    fn drop(&mut self) {
-        (self.key, self.value) = (ZERO, ZERO);
-        black_box((&self.key, &self.value));
-    }
+    key: SecretWords,
+    value: SecretWords,
 }
 
 impl Nonces {
     fn new(curve: &'static Curve, secret: &Words, digest: &Words) -> Self {
         let mut nonces = Nonces {
             curve,
-            key: ZERO,
-            value: [u64::from_be_bytes([1; 8]); WORDS],
+            key: SecretWords(ZERO),
+            value: SecretWords([u64::from_be_bytes([1; 8]); WORDS]),
         };
         let secret = Secret(to_bytes(secret, curve.byte_len));
         let digest = to_bytes(digest, curve.byte_len);
@@ -491,10 +498,10 @@ impl Nonces {
         self.value = self.curve.hmac(&self.key, &[&value.0]);
     }
 
-    fn next_scalar(&mut self) -> Words {
+    fn next_scalar(&mut self) -> SecretWords {
         loop {
             self.next_value();
-            let number = self.value;
+            let number = SecretWords(*self.value);
             self.update(&[&[0]]);
             if self.curve.has_scalar(&number) {
                 return number;
