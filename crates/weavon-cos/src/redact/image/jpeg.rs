@@ -12,6 +12,7 @@ const SCAN: u8 = 0xDA;
 enum Part {
     /// A segment that a decoder needs.
     Image,
+    Scan,
     /// The JFIF header or the Adobe header. They set how a reader shows the
     /// colors.
     Header(u8),
@@ -22,13 +23,12 @@ enum Part {
 
 /// Splits a JPEG file into its segments (ISO/IEC 10918-1, Annex B). A scan
 /// belongs to the segment that starts it. Returns `None` for data that is no
-/// JPEG file with a scan.
+/// JPEG file.
 fn parts(data: &[u8]) -> Option<Vec<(Part, Range<usize>)>> {
     if !data.starts_with(b"\xFF\xD8") {
         return None;
     }
     let mut parts = Vec::new();
-    let mut has_scan = false;
     let mut at = 2;
     while at < data.len() {
         let start = at;
@@ -56,9 +56,8 @@ fn parts(data: &[u8]) -> Option<Vec<(Part, Range<usize>)>> {
             JFIF if body.len() == 14 && body.starts_with(b"JFIF\0") => Part::Header(marker),
             ADOBE if body.len() == 12 && body.starts_with(b"Adobe") => Part::Header(marker),
             SCAN => {
-                has_scan = true;
                 end = scan_end(data, end);
-                Part::Image
+                Part::Scan
             }
             0xC0..=0xDD if marker != 0xC8 => Part::Image,
             _ => Part::Text,
@@ -66,7 +65,7 @@ fn parts(data: &[u8]) -> Option<Vec<(Part, Range<usize>)>> {
         parts.push((part, at..end));
         at = end;
     }
-    has_scan.then_some(parts)
+    Some(parts)
 }
 
 fn scan_end(data: &[u8], mut at: usize) -> usize {
@@ -94,14 +93,20 @@ pub(super) fn text_parts(data: &[u8]) -> Option<Vec<Range<usize>>> {
 }
 
 /// Returns the image with a plain JFIF header, a plain Adobe header and no
-/// other application segment, comment or unknown byte.
+/// other application segment, comment or unknown byte. Returns `None` for a
+/// file with no scan.
 pub(super) fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
     let mut clean = Vec::with_capacity(data.len());
     clean.extend_from_slice(b"\xFF\xD8");
     let mut found = Vec::new();
+    let mut has_scan = false;
     for (part, place) in parts(data)? {
         match part {
             Part::Image => clean.extend_from_slice(&data[place]),
+            Part::Scan => {
+                has_scan = true;
+                clean.extend_from_slice(&data[place]);
+            }
             Part::Header(marker) if !found.contains(&marker) => {
                 let body = &data[place.start + SEGMENT_HEAD..place.end];
                 clean.extend_from_slice(&data[place.start..place.start + SEGMENT_HEAD]);
@@ -112,7 +117,7 @@ pub(super) fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
         }
     }
     clean.extend_from_slice(b"\xFF\xD9");
-    Some(clean)
+    has_scan.then_some(clean)
 }
 
 /// The header with no thumbnail and no unknown value. The transform of the
