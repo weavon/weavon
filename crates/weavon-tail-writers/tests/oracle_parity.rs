@@ -535,6 +535,13 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
             r#"[Para [Str "a",Str "b",Str "c",Str "d"],Para [Str "a",Str "",Str "b",Space,Str "c",Str "d"],Para [Emph [Str "a",Str "b"],Str "c",Str "d'\"&",SoftBreak,Str "e",Str "f"]]"#,
         ),
         (
+            "link and image arguments",
+            "native",
+            "texinfo",
+            false,
+            r#"[Para [Image ("",[],[]) [Str "a,b",Code ("",[],[]) "c,d",Emph [Str "e,f"]] ("u.png",""),Link ("",[],[]) [Str "g,h",Code ("",[],[]) "i,j",Image ("",[],[]) [Str "k,l",Code ("",[],[]) "m,n"] ("v,w.png","")] ("x",""),Str "o,p",Image ("",[],[]) [] ("a\8217@{2}\8212\8230x.p@g","")]]"#,
+        ),
+        (
             "attribute order",
             "native",
             "xml",
