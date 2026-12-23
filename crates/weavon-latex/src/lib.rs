@@ -33,7 +33,9 @@ use weavon_core::{
     CiteMethod, Context, Diagnostic, Error, Extension, FormatId, LogMessage, MediaBag, Result,
     TemplateWriter, TopLevelDivision, WrapOption, Writer, WriterOptions,
 };
-use weavon_layout::Tape;
+use weavon_layout::sink::TapeEvent;
+use weavon_layout::{Tape, doc_to_tape};
+use weavon_templates::Template;
 
 use crate::sink::LatexSink;
 
@@ -97,6 +99,30 @@ fn write(
     context: &mut Context,
     beamer: bool,
 ) -> Result<Text> {
+    // The digest of the body needs a layout without a width, and a second
+    // run must find the media of the first run.
+    let live = options.template.is_some()
+        && context.media.is_empty()
+        && context
+            .host()
+            .environment_variable("SOURCE_DATE_EPOCH")
+            .is_none();
+    if live && let Some(text) = write_document(doc, options, context, beamer, true)? {
+        return Ok(text);
+    }
+    Ok(write_document(doc, options, context, beamer, false)?.unwrap_or_default())
+}
+
+/// Writes the document. When `live` is `true`, the body of a template is
+/// laid out while the writer writes it. The result is then `None` for a
+/// template that does not start a new line for the body.
+fn write_document(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+    beamer: bool,
+    live: bool,
+) -> Result<Option<Text>> {
     let max_depth = context.limits.max_nesting_depth;
     // The class lookup below reads the variables, also for a fragment.
     standalone::check_variable_depth(&options.variables, max_depth)?;
@@ -139,17 +165,27 @@ fn write(
             LatexSink::new(width, usize::MAX)
         };
         writer.language_sections = !beamer;
-        if beamer {
-            let blocks = body_blocks(&doc.blocks, options.cite_method);
+        let blocks = body_blocks(&doc.blocks, options.cite_method);
+        let mut wrote = false;
+        let mut write = |writer: &mut LatexWriter<'_>, blocks: &[&Block]| {
             writer.out.reserve(blocks.len().saturating_mul(192));
-            writer.write_slides(&blocks)?;
-        } else if options.cite_method == CiteMethod::Citeproc {
-            writer.out.reserve(doc.blocks.len().saturating_mul(192));
-            writer.write_blocks(&doc.blocks)?;
+            if beamer {
+                writer.write_slides(blocks)
+            } else {
+                writer.write_blocks_after(&mut wrote, blocks.iter().copied())
+            }
+        };
+        let start = if live {
+            live_blocks(&blocks, beamer)
         } else {
-            let blocks = body_blocks(&doc.blocks, options.cite_method);
-            writer.out.reserve(blocks.len().saturating_mul(192));
-            writer.write_blocks_iter(blocks)?;
+            0
+        };
+        let (start, rest) = blocks.split_at(start);
+        if !start.is_empty() {
+            writer.write_live(width, |writer| write(writer, start))?;
+        }
+        if start.is_empty() || !rest.is_empty() {
+            write(&mut writer, rest)?;
         }
         Ok(fields)
     })();
@@ -162,7 +198,15 @@ fn write(
         (Some(template), Some(fields)) => {
             let body = out.into_tape();
             writer.add_writer_fields(fields, doc, &body, context)?;
-            context.render_template_body(template, std::mem::take(fields), body, width)?
+            let fields = std::mem::take(fields);
+            if live {
+                match render_after_newline(context, template, fields, body, width)? {
+                    Some(text) => text,
+                    None => return Ok(None),
+                }
+            } else {
+                context.render_template_body(template, fields, body, width)?
+            }
         }
         _ => finish_fragment(out, width),
     };
@@ -172,7 +216,81 @@ fn write(
     for diagnostic in writer.diagnostics {
         context.emit_diagnostic(diagnostic);
     }
-    Ok(text.into_text())
+    Ok(Some(text.into_text()))
+}
+
+/// Renders a template with a body that is already laid out. Returns `None`
+/// when the text of the template before the body does not end in a newline.
+fn render_after_newline(
+    context: &Context,
+    template: &Template,
+    mut fields: weavon_templates::Context,
+    mut body: Tape,
+    width: Option<usize>,
+) -> Result<Option<String>> {
+    let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let around = template.render_around_until(&mut fields, "body", limit.saturating_mul(4), || {
+        context.check_deadline().is_err()
+    });
+    context.check_deadline()?;
+    let Some((mut tape, after)) = around
+        .and_then(|(before, after)| Some((doc_to_tape(&before)?, doc_to_tape(&after)?)))
+        .filter(|_| !body.is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut newline = false;
+    tape.for_each_event(|event| newline = matches!(event, TapeEvent::NewLine));
+    if !newline {
+        return Ok(None);
+    }
+    body.remove_final_newline();
+    tape.append(&body);
+    tape.append(&after);
+    let text = tape.render_limited_with_stop(width, limit, context.layout_stop());
+    context.check_deadline()?;
+    text.map(Some).ok_or_else(|| {
+        Error::App(weavon_core::shared::text_from(
+            "The template exceeds the output limit.",
+        ))
+    })
+}
+
+/// The number of blocks at the start of a body that can be laid out before
+/// the rest. The last of them ends in text, because a template removes a
+/// line break at the end of a body.
+fn live_blocks(blocks: &[&Block], beamer: bool) -> usize {
+    if beamer {
+        // Each slide and each section heading ends in text. A div can end in
+        // a block with no frame, and a deep heading is a list of inlines.
+        let framed = blocks.iter().all(|block| match block {
+            Block::Div(_) => false,
+            Block::Header(b) => b.0 <= 5,
+            _ => true,
+        });
+        return if framed { blocks.len() } else { 0 };
+    }
+    // A heading with a language can hold the blocks after it.
+    if blocks.iter().any(
+        |block| matches!(block, Block::Header(b) if b.1.get("lang").or(b.1.get("dir")).is_some()),
+    ) {
+        return 0;
+    }
+    let ends_in_text = |block: &&Block| match block {
+        Block::Plain(inlines) | Block::Para(inlines) => matches!(
+            inlines.last(),
+            Some(Inline::Str(text)) if text.ends_with(|c: char| c == '.' || c.is_ascii_alphanumeric())
+        ),
+        Block::BulletList(items) => !items.is_empty(),
+        Block::OrderedList(b) => !b.1.is_empty(),
+        Block::DefinitionList(items) => !items.is_empty(),
+        Block::BlockQuote(_) | Block::Table(_) | Block::HorizontalRule => true,
+        _ => false,
+    };
+    blocks
+        .iter()
+        .rposition(ends_in_text)
+        .map_or(0, |last| last + 1)
 }
 
 fn finish_fragment(out: LatexSink, width: Option<usize>) -> String {
@@ -382,6 +500,23 @@ impl<'a> LatexWriter<'a> {
             media: None,
             diagnostics: Vec::new(),
         })
+    }
+
+    /// Lays out the output of `render` at once and sends the lines to `self.out`.
+    fn write_live(
+        &mut self,
+        width: Option<usize>,
+        render: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        // The text of the template before the body, up to its last newline.
+        const BEFORE: &str = "x\n";
+        let outer = std::mem::replace(&mut self.out, LatexSink::new(width, usize::MAX));
+        self.out.text(BEFORE);
+        render(self)?;
+        let text = std::mem::replace(&mut self.out, outer).finish();
+        let lines = text.as_deref().and_then(|text| text.strip_prefix(BEFORE));
+        self.out.text(lines.unwrap_or_default());
+        Ok(())
     }
 
     /// Records the output of `render` into a [`Tape`].
