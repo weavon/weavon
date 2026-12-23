@@ -67,6 +67,7 @@ impl Header {
 
     fn section(&self, stream: Vec<u8>, sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
         if self.is_distribution {
+            sizes.work.spend(stream.len(), crypt::UNITS_PER_BYTE)?;
             let stream = crypt::decrypt(&stream).ok_or(Failure::Malformed)?;
             self.stream(stream, sizes)
         } else {

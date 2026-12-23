@@ -12,6 +12,11 @@ use weavon_plugin_sdk::Failure;
 
 /// The measured fuel to skip an element with no content.
 const UNITS_PER_SKIPPED_EVENT: u64 = 950;
+const UNITS_PER_REFERENCE: u64 = 1_300;
+const UNITS_PER_HIDDEN_EVENT: u64 = 500;
+const UNITS_PER_ATTRIBUTE_BYTE: u64 = 25;
+/// The fuel of the output has the cost of a usual element.
+const USUAL_ATTRIBUTE_BYTES: usize = 200;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Element<'x> {
@@ -85,6 +90,8 @@ impl<'x> Elements<'x> {
                     if self.open.len() == MAX_DEPTH {
                         return Err(Failure::Limit);
                     }
+                    let more = body.len().saturating_sub(USUAL_ATTRIBUTE_BYTES);
+                    self.work.spend(more, UNITS_PER_ATTRIBUTE_BYTE)?;
                     let (name, _) = split_name(body);
                     self.open.push(name);
                     self.is_empty_tag = token.kind == Kind::Empty;
@@ -94,13 +101,16 @@ impl<'x> Elements<'x> {
                 Kind::End | Kind::Eof => return Err(Failure::Malformed),
                 Kind::Text | Kind::CData => return Ok(Event::Text(body.into())),
                 Kind::Reference => {
+                    self.work.spend(1, UNITS_PER_REFERENCE)?;
                     let text = match predefined_or_char_reference(body) {
                         Some(Ok(ch)) => ch.to_string(),
                         _ => return Err(Failure::Malformed),
                     };
                     return Ok(Event::Text(text.into()));
                 }
-                Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {}
+                Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {
+                    self.work.spend(1, UNITS_PER_HIDDEN_EVENT)?;
+                }
             }
         }
     }

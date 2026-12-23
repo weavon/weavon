@@ -7,6 +7,7 @@
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::Budget;
@@ -15,6 +16,8 @@ const MAX_DEPTH: usize = 32;
 /// The bytes of the formula budget that one place uses in a matrix that has its
 /// columns as groups.
 const PLACE_BYTES: usize = 16;
+const UNITS_PER_BYTE: u64 = 60;
+const UNITS_PER_TOKEN: u64 = 1_600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -25,10 +28,11 @@ enum Token {
     Char(char),
 }
 
-fn tokens(script: &str) -> Vec<Token> {
+fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
     let mut tokens = Vec::new();
     let mut chars = script.chars().peekable();
     while let Some(ch) = chars.next() {
+        work.spend(1, UNITS_PER_TOKEN)?;
         let mut take = |first: Option<char>, accepts: fn(char) -> bool| {
             let mut text = String::from_iter(first);
             while let Some(ch) = chars.next_if(|&ch| accepts(ch)) {
@@ -60,7 +64,7 @@ fn tokens(script: &str) -> Vec<Token> {
             _ => Token::Char(ch),
         });
     }
-    tokens
+    Ok(tokens)
 }
 
 fn is_greek(ch: char) -> bool {
@@ -110,8 +114,10 @@ struct Parser<'b> {
 }
 
 pub(crate) fn latex(script: &str, budget: &mut Budget) -> Result<Option<String>, Failure> {
+    budget.work.spend(script.len(), UNITS_PER_BYTE)?;
+    let tokens = tokens(script, &budget.work)?;
     let parser = Parser {
-        tokens: tokens(script).into_iter().peekable(),
+        tokens: tokens.into_iter().peekable(),
         depth: 0,
         font: Font::Italic,
         budget,

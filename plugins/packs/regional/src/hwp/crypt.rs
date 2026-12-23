@@ -5,6 +5,8 @@
 use super::record;
 use crate::bytes::{slice, u32_at};
 
+pub(super) const UNITS_PER_BYTE: u64 = 200;
+
 const BLOCK: usize = 16;
 const ROUNDS: usize = 10;
 const DATA: usize = 256;
@@ -19,7 +21,9 @@ pub(crate) fn decrypt(stream: &[u8]) -> Option<Vec<u8>> {
     let (blocks, _) = rest.as_chunks::<BLOCK>();
     let mut out = Vec::with_capacity(blocks.len() * BLOCK);
     for block in blocks {
-        out.extend_from_slice(&cipher.decrypt(*block));
+        for column in cipher.decrypt(block) {
+            out.extend_from_slice(&column.to_be_bytes());
+        }
     }
     Some(out)
 }
@@ -51,12 +55,25 @@ fn key(data: &[u8]) -> Option<[u8; BLOCK]> {
     slice(&data, start, BLOCK)?.try_into().ok()
 }
 
-/// AES-128 (FIPS 197) that decrypts each block on its own.
+type Columns = [u32; 4];
+
+fn columns(block: &[u8; BLOCK]) -> Columns {
+    let mut columns = block.as_chunks::<4>().0.iter().copied();
+    std::array::from_fn(|_| columns.next().map_or(0, u32::from_be_bytes))
+}
+
+/// AES-128 that decrypts each block on its own, with the equivalent inverse
+/// cipher (FIPS 197, section 5.3.5).
 struct Cipher {
-    keys: [[u8; BLOCK]; ROUNDS + 1],
+    first_key: Columns,
+    /// The keys of the other rounds in the order of the cipher, after
+    /// `InvMixColumns`.
+    keys: [Columns; ROUNDS - 1],
+    last_key: Columns,
     inverse: [u8; 256],
-    /// The product of each byte with the first column of `InvMixColumns`.
-    columns: [u32; 256],
+    /// The product of `InvSubBytes` of each byte with the first column of
+    /// `InvMixColumns`.
+    products: [u32; 256],
 }
 
 const fn double(value: u8) -> u8 {
@@ -117,79 +134,78 @@ impl Cipher {
             *key = last;
         }
         let mut inverse = [0; 256];
-        let mut columns = [0; 256];
+        let mut products = [0; 256];
         for (byte, value) in (0..=u8::MAX).zip(FORWARD) {
-            if let Some(place) = inverse.get_mut(usize::from(value)) {
-                *place = byte;
-            }
-        }
-        for (byte, column) in (0..=u8::MAX).zip(&mut columns) {
             let two = double(byte);
             let four = double(two);
             let eight = double(four);
-            *column = u32::from_be_bytes([
+            let product = u32::from_be_bytes([
                 eight ^ four ^ two,
                 eight ^ byte,
                 eight ^ four ^ byte,
                 eight ^ two ^ byte,
             ]);
+            let place = usize::from(value);
+            if let (Some(inverse), Some(place)) = (inverse.get_mut(place), products.get_mut(place))
+            {
+                (*inverse, *place) = (byte, product);
+            }
         }
-        Cipher {
-            keys,
+        let [last_key, middle @ .., first_key] = keys.map(|key| columns(&key));
+        let mut cipher = Cipher {
+            first_key,
+            keys: middle,
+            last_key,
             inverse,
-            columns,
-        }
+            products,
+        };
+        cipher.keys = middle.map(|key| {
+            key.map(|column| {
+                let substituted = column.to_be_bytes().map(substitute);
+                cipher.inv_mix(substituted)
+            })
+        });
+        cipher.keys.reverse();
+        cipher
     }
 
-    fn decrypt(&self, mut block: [u8; BLOCK]) -> [u8; BLOCK] {
-        for (round, key) in self.keys.iter().enumerate().rev() {
-            for (byte, key) in block.iter_mut().zip(key) {
-                *byte ^= key;
-            }
-            if round == 0 {
-                break;
-            }
-            if round < ROUNDS {
-                for column in block.as_chunks_mut::<4>().0 {
-                    let mut mixed = 0_u32;
-                    for byte in column.iter().rev() {
-                        let product = self.columns.get(usize::from(*byte));
-                        mixed = mixed.rotate_right(8) ^ product.copied().unwrap_or_default();
-                    }
-                    *column = mixed.to_be_bytes();
-                }
-            }
-            let [
-                a0,
-                a1,
-                a2,
-                a3,
-                b0,
-                b1,
-                b2,
-                b3,
-                c0,
-                c1,
-                c2,
-                c3,
-                d0,
-                d1,
-                d2,
-                d3,
-            ] = block;
-            block = [
-                a0, d1, c2, b3, b0, a1, d2, c3, c0, b1, a2, d3, d0, c1, b2, a3,
-            ];
-            for byte in &mut block {
-                *byte = self
-                    .inverse
-                    .get(usize::from(*byte))
-                    .copied()
-                    .unwrap_or_default();
-            }
-        }
-        block
+    fn inv_mix(&self, [a, b, c, d]: [u8; 4]) -> u32 {
+        let product = |byte: u8| {
+            let product = self.products.get(usize::from(byte));
+            product.copied().unwrap_or_default()
+        };
+        product(a)
+            ^ product(b).rotate_right(8)
+            ^ product(c).rotate_right(16)
+            ^ product(d).rotate_right(24)
     }
+
+    fn decrypt(&self, block: &[u8; BLOCK]) -> Columns {
+        let add = |[a, b, c, d]: Columns, [e, f, g, h]: Columns| [a ^ e, b ^ f, c ^ g, d ^ h];
+        let mut state = add(columns(block), self.first_key);
+        for key in self.keys {
+            state = add(
+                inv_shift_rows(state).map(|column| self.inv_mix(column)),
+                key,
+            );
+        }
+        let substitute = |byte: u8| {
+            let byte = self.inverse.get(usize::from(byte));
+            byte.copied().unwrap_or_default()
+        };
+        let last = inv_shift_rows(state).map(|column| u32::from_be_bytes(column.map(substitute)));
+        add(last, self.last_key)
+    }
+}
+
+fn inv_shift_rows(state: Columns) -> [[u8; 4]; 4] {
+    let [a, b, c, d] = state.map(u32::to_be_bytes);
+    [
+        [a[0], d[1], c[2], b[3]],
+        [b[0], a[1], d[2], c[3]],
+        [c[0], b[1], a[2], d[3]],
+        [d[0], c[1], b[2], a[3]],
+    ]
 }
 
 #[cfg(test)]
@@ -199,11 +215,11 @@ mod tests {
     #[test]
     fn cipher_decrypts_the_example_of_fips_197() {
         let key = std::array::from_fn(|at| at as u8);
-        let plain = std::array::from_fn(|at| at as u8 * 0x11);
+        let plain = [0x0011_2233, 0x4455_6677, 0x8899_AABB, 0xCCDD_EEFF];
         let cipher = [
             0x69, 0xC4, 0xE0, 0xD8, 0x6A, 0x7B, 0x04, 0x30, 0xD8, 0xCD, 0xB7, 0x80, 0x70, 0xB4,
             0xC5, 0x5A,
         ];
-        assert_eq!(Cipher::new(&key).decrypt(cipher), plain);
+        assert_eq!(Cipher::new(&key).decrypt(&cipher), plain);
     }
 }

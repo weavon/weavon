@@ -3,6 +3,7 @@
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::civil_date;
 use weavon_plugin_kit::doc::meta_text;
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, slice, u16_at, u32_at, u64_at, units, utf16};
@@ -17,6 +18,10 @@ const FIELDS: [(u32, &str); 6] = [
     (6, "description"),
     (12, "date"),
 ];
+
+const KEYWORD_ENDS: [char; 2] = [',', ';'];
+const UNITS_PER_BYTE: u64 = 80;
+const UNITS_PER_KEYWORD: u64 = 200;
 
 const FIRST_SET_OFFSET: usize = 44;
 const CODEPAGE: u32 = 1;
@@ -35,8 +40,13 @@ pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Meta, Failur
     let Some(set) = PropertySet::first(&stream) else {
         return Ok(meta);
     };
+    let work = container.work();
     for (id, field) in FIELDS {
-        if let Some(value) = set.text(id).and_then(|text| field_value(field, &text)) {
+        let Some(text) = set.text(id, work)? else {
+            continue;
+        };
+        work.spend(text.matches(KEYWORD_ENDS).count(), UNITS_PER_KEYWORD)?;
+        if let Some(value) = field_value(field, &text) {
             meta.insert(field, value);
         }
     }
@@ -47,7 +57,7 @@ fn field_value(field: &str, text: &str) -> Option<MetaValue> {
     if field != "keywords" {
         return meta_text(text);
     }
-    let keywords: Vec<MetaValue> = text.split([',', ';']).filter_map(meta_text).collect();
+    let keywords: Vec<MetaValue> = text.split(KEYWORD_ENDS).filter_map(meta_text).collect();
     (!keywords.is_empty()).then_some(MetaValue::MetaList(keywords))
 }
 
@@ -80,26 +90,30 @@ impl<'a> PropertySet<'a> {
         Some((u16_at(value, 0)?, value.get(4..)?))
     }
 
-    fn text(&self, id: u32) -> Option<String> {
-        let (kind, value) = self.value(id)?;
-        match kind {
-            VT_LPSTR => {
-                let bytes = slice(value, 4, index(u32_at(value, 0)?))?;
-                let bytes = bytes.split(|&byte| byte == 0).next()?;
-                match self.codepage {
-                    SHIFT_JIS => Some(cp932::decode(bytes)),
-                    UTF_8 => String::from_utf8(bytes.to_vec()).ok(),
-                    _ => bytes.is_ascii().then(|| cp932::decode(bytes)),
-                }
-            }
-            VT_LPWSTR => {
-                let len = index(u32_at(value, 0)?).checked_mul(2)?;
-                let text = units(slice(value, 4, len)?).take_while(|&unit| unit != 0);
-                Some(utf16(text))
-            }
-            VT_FILETIME => utc_time(u64_at(value, 0)?),
-            _ => None,
+    fn text(&self, id: u32, work: &Work) -> Result<Option<String>, Failure> {
+        let Some((kind, value)) = self.value(id) else {
+            return Ok(None);
+        };
+        let bytes_per_unit = match kind {
+            VT_LPSTR => 1,
+            VT_LPWSTR => 2,
+            VT_FILETIME => return Ok(u64_at(value, 0).and_then(utc_time)),
+            _ => return Ok(None),
+        };
+        let len = u32_at(value, 0).and_then(|len| index(len).checked_mul(bytes_per_unit));
+        let Some(bytes) = len.and_then(|len| slice(value, 4, len)) else {
+            return Ok(None);
+        };
+        work.spend(bytes.len(), UNITS_PER_BYTE)?;
+        if kind == VT_LPWSTR {
+            return Ok(Some(utf16(units(bytes).take_while(|&unit| unit != 0))));
         }
+        let bytes = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
+        Ok(match self.codepage {
+            SHIFT_JIS => Some(cp932::decode(bytes)),
+            UTF_8 => String::from_utf8(bytes.to_vec()).ok(),
+            _ => bytes.is_ascii().then(|| cp932::decode(bytes)),
+        })
     }
 }
 

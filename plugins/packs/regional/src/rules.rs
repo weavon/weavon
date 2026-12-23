@@ -1,3 +1,10 @@
+use weavon_plugin_kit::work::Work;
+use weavon_plugin_sdk::Failure;
+
+const UNITS_PER_SEGMENT: u64 = 800;
+const UNITS_PER_PAIR: u64 = 210;
+const UNITS_PER_PLACE_AND_LINE: u64 = 11;
+
 const MAX_SEGMENTS: usize = 512;
 const MAX_PLACES: usize = 1 << 14;
 
@@ -51,12 +58,15 @@ fn track(edges: &[f32], position: f32) -> Option<usize> {
 }
 
 impl Rules {
-    pub(crate) fn tables(self, tolerance: f32) -> Vec<Ruled> {
+    pub(crate) fn tables(self, tolerance: f32, work: &Work) -> Result<Vec<Ruled>, Failure> {
+        let segments = self.horizontal.len() + self.vertical.len();
+        work.spend(segments, UNITS_PER_SEGMENT)?;
         let horizontal = join(self.horizontal, tolerance);
         let vertical = join(self.vertical, tolerance);
         if horizontal.len() > MAX_SEGMENTS || vertical.len() > MAX_SEGMENTS {
-            return Vec::new();
+            return Ok(Vec::new());
         }
+        work.spend(horizontal.len() * vertical.len(), UNITS_PER_PAIR)?;
         let mut group: Vec<usize> = (0..horizontal.len() + vertical.len()).collect();
         for (h, line) in horizontal.iter().enumerate() {
             for (v, post) in vertical.iter().enumerate() {
@@ -82,6 +92,7 @@ impl Rules {
                     &members(&horizontal, 0),
                     &members(&vertical, horizontal.len()),
                     tolerance,
+                    work,
                 )
             })
             .collect()
@@ -128,7 +139,12 @@ fn nearest(edges: &[f32], position: f32) -> Option<f32> {
     edges.get(after.saturating_sub(1)).copied()
 }
 
-fn ruled(horizontal: &[Segment], vertical: &[Segment], tolerance: f32) -> Option<Ruled> {
+fn ruled(
+    horizontal: &[Segment],
+    vertical: &[Segment],
+    tolerance: f32,
+    work: &Work,
+) -> Option<Result<Ruled, Failure>> {
     let from = |lines: &[Segment]| lines.iter().map(|line| line.from).reduce(f32::min);
     let to = |lines: &[Segment]| lines.iter().map(|line| line.to).reduce(f32::max);
     let rows = edges(
@@ -148,6 +164,10 @@ fn ruled(horizontal: &[Segment], vertical: &[Segment], tolerance: f32) -> Option
     let (height, width) = (rows.len().checked_sub(1)?, columns.len().checked_sub(1)?);
     if !(2..=MAX_PLACES).contains(&(height * width)) || horizontal.len() + vertical.len() < 3 {
         return None;
+    }
+    let lines = horizontal.len() + vertical.len();
+    if let Err(failure) = work.spend(height * width * lines, UNITS_PER_PLACE_AND_LINE) {
+        return Some(Err(failure));
     }
     let is_ruled = |lines: &[Segment], at: f32, tracks: &[f32], track: usize| {
         let middle = match tracks.get(track..track + 2) {
@@ -210,10 +230,10 @@ fn ruled(horizontal: &[Segment], vertical: &[Segment], tolerance: f32) -> Option
             });
         }
     }
-    Some(Ruled {
+    Some(Ok(Ruled {
         rows,
         columns,
         places,
         owners,
-    })
+    }))
 }

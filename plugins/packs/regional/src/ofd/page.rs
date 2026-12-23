@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::elements::{Element, Elements, id};
@@ -8,6 +9,15 @@ use crate::Budget;
 use crate::rules::Segment;
 
 const MAX_DELTAS: usize = 1 << 16;
+/// The largest number of values that a rectangle or a matrix has.
+const MAX_NUMBERS: usize = 6;
+
+const UNITS_PER_PATH: u64 = 2_000;
+const UNITS_PER_NUMBER: u64 = 400;
+/// The measured fuel of one byte of a text that the output does not have, with
+/// its distance, and of a distance that no glyph uses.
+const UNITS_PER_HIDDEN_BYTE: u64 = 800;
+const UNITS_PER_HIDDEN_DELTA: u64 = 600;
 
 /// A run of text on one line, with lengths in millimetres.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,7 +114,7 @@ impl Drawing {
         while let Some(object) = elements.child()? {
             match object.name() {
                 "TextObject" => self.text(object, elements, budget)?,
-                "PathObject" => self.path(object, elements)?,
+                "PathObject" => self.path(object, elements, &budget.work)?,
                 "PageBlock" => self.objects(elements, budget)?,
                 name => {
                     self.has_image |= name == "ImageObject";
@@ -144,6 +154,7 @@ impl Drawing {
             let [left, top, x_steps, y_steps] = child.attributes(["X", "Y", "DeltaX", "DeltaY"])?;
             let text = elements.text()?;
             budget.spend_text(text.len())?;
+            budget.work.spend(text.len(), UNITS_PER_HIDDEN_BYTE)?;
             x = number(left).unwrap_or(x);
             y = number(top).unwrap_or(y);
             let chars = text.chars().count();
@@ -152,23 +163,35 @@ impl Drawing {
                 text: &text,
                 x,
                 y,
-                x_steps: deltas(x_steps, chars),
-                y_steps: deltas(y_steps, chars),
+                x_steps: deltas(x_steps, chars, &budget.work)?,
+                y_steps: deltas(y_steps, chars, &budget.work)?,
                 size,
                 scale,
             };
+            let known = self.pieces.len();
             run.pieces(&space, &mut self.pieces);
+            let new = self.pieces.get(known..).unwrap_or_default();
+            let shown: usize = new.iter().map(|piece| piece.text.len()).sum();
+            budget.work.give_back(shown as u64 * UNITS_PER_HIDDEN_BYTE);
         }
         Ok(())
     }
 
-    fn path(&mut self, object: Element<'_>, elements: &mut Elements<'_>) -> Result<(), Failure> {
+    fn path(
+        &mut self,
+        object: Element<'_>,
+        elements: &mut Elements<'_>,
+        work: &Work,
+    ) -> Result<(), Failure> {
+        work.spend(1, UNITS_PER_PATH)?;
         let [object_id, boundary, matrix, visible] =
             object.attributes(["ID", "Boundary", "CTM", "Visible"])?;
         self.ids.extend(id(object_id));
         while let Some(child) = elements.child()? {
             if child.name() == "AbbreviatedData" && visible != Some("false") {
                 let path = elements.text()?;
+                let words = path.split_ascii_whitespace().count();
+                work.spend(words, UNITS_PER_NUMBER)?;
                 self.lines(&path, &Space::new(boundary, matrix));
             } else {
                 elements.skip()?;
@@ -239,6 +262,7 @@ fn numbers(text: Option<&str>) -> Vec<f32> {
     let words = text.unwrap_or_default().split_ascii_whitespace();
     words
         .map_while(|word| word.parse().ok())
+        .take(MAX_NUMBERS + 1)
         .filter(|number: &f32| number.is_finite())
         .collect()
 }
@@ -250,7 +274,7 @@ fn number(text: Option<&str>) -> Option<f32> {
 
 /// The distances between the glyphs of a text. `g 3 2.5` is three times the
 /// distance 2.5.
-fn deltas(text: Option<&str>, chars: usize) -> Vec<f32> {
+fn deltas(text: Option<&str>, chars: usize, work: &Work) -> Result<Vec<f32>, Failure> {
     let chars = chars.min(MAX_DELTAS);
     let mut deltas = Vec::new();
     let mut words = text.unwrap_or_default().split_ascii_whitespace();
@@ -272,9 +296,12 @@ fn deltas(text: Option<&str>, chars: usize) -> Vec<f32> {
             break;
         };
         let count: usize = count;
+        if count == 0 {
+            work.spend(1, UNITS_PER_HIDDEN_DELTA)?;
+        }
         deltas.extend(std::iter::repeat_n(value, count.min(chars - deltas.len())));
     }
-    deltas
+    Ok(deltas)
 }
 
 #[derive(Debug, Clone, Copy)]

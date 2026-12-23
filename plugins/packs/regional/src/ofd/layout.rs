@@ -78,7 +78,7 @@ pub(crate) fn blocks(
         rules.vertical.extend(drawing.vertical);
         pieces.extend(drawing.pieces);
     }
-    let mut tables = rules.tables(TOLERANCE);
+    let mut tables = rules.tables(TOLERANCE, &budget.work)?;
     tables.retain(|table| table.places.len() > 1);
     let body = body_size(&pieces);
     let mut cells: Vec<Vec<Vec<Piece>>> = tables

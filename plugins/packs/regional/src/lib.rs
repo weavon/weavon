@@ -130,10 +130,20 @@ impl Budget {
 
     fn spend_repeated_spaces(&self, run: &[u16]) -> Result<(), Failure> {
         const UNITS_PER_SPACE: u64 = 130;
-        const SPACE: u16 = 0x20;
-        let pairs = run.iter().zip(run.iter().skip(1));
-        let spaces = pairs.filter(|&pair| pair == (&SPACE, &SPACE)).count();
-        self.work.spend(spaces, UNITS_PER_SPACE)
+        const UNITS_PER_OTHER_SPACE: u64 = 400;
+        let is_space = |unit: u16| char::from_u32(unit.into()).is_some_and(char::is_whitespace);
+        for pair in run.windows(2) {
+            if pair.iter().all(|&unit| is_space(unit)) {
+                let is_ascii = pair.starts_with(&[u16::from(b' ')]);
+                let units = if is_ascii {
+                    UNITS_PER_SPACE
+                } else {
+                    UNITS_PER_OTHER_SPACE
+                };
+                self.work.spend(1, units)?;
+            }
+        }
+        Ok(())
     }
 
     fn spend_cells(&mut self, cells: usize) -> Result<(), Failure> {

@@ -35,9 +35,9 @@ const CELL: u16 = 0x30;
 /// different one.
 const UNITS_PER_PARAGRAPH: u64 = 650;
 const UNITS_PER_CONTROL: u64 = 330;
-/// The measured fuel of a record, a ruled line, and a unit of an inline text.
 const UNITS_PER_RECORD: u64 = 900;
 const UNITS_PER_RULED_LINE: u64 = 4_000;
+const UNITS_PER_RULE_UNIT: u64 = 16;
 const UNITS_PER_INLINE_UNIT: u64 = 100;
 
 /// The height of a line of a ruled area. A rule can be below the line or in
@@ -193,6 +193,7 @@ impl Reader<'_, '_> {
 
     fn ruled_line(&mut self, rules: Range<usize>, tokens: &mut Tokens<'_>) -> Result<(), Failure> {
         self.budget.work.spend(1, UNITS_PER_RULED_LINE)?;
+        self.budget.work.spend(rules.len(), UNITS_PER_RULE_UNIT)?;
         let mut line = RuledLine {
             rules,
             cells: Vec::new(),
@@ -328,7 +329,7 @@ impl Reader<'_, '_> {
             push_rules(words, top, &mut rules);
         }
         let mut tables: Vec<Table> = rules
-            .tables(TOLERANCE)
+            .tables(TOLERANCE, &self.budget.work)?
             .into_iter()
             .map(|ruled| Table {
                 parts: vec![Vec::new(); ruled.places.len()],
