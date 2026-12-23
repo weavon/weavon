@@ -194,6 +194,21 @@ mod tests {
     }
 
     #[test]
+    fn stops_at_the_depth_limit_of_a_small_stack() {
+        let thread = std::thread::Builder::new().stack_size(2 << 20);
+        let inlines = thread.spawn(|| {
+            let mut blocks = vec![Block::Plain(vec![s("a")])];
+            for _ in 0..5_000 {
+                blocks = vec![Block::BlockQuote(blocks)];
+            }
+            let inlines = blocks_to_inlines(&blocks, 10);
+            weavon_ast::drop_deep(blocks);
+            inlines
+        });
+        assert_eq!(inlines.unwrap().join().unwrap(), None);
+    }
+
+    #[test]
     fn line_block_joins_lines_without_merging_boundaries() {
         let blocks = [Block::LineBlock(vec![
             vec![s("a"), Inline::SoftBreak],
