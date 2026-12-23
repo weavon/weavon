@@ -40,7 +40,7 @@ pub(super) fn units(html: &str) -> u64 {
     let units = html.bytes().map(|byte| match byte {
         b'<' => 3_200,
         b'&' | b'[' | b'{' | b'}' | b'\\' => 1_700,
-        b'=' | b' ' | b'\t' | b'\n' | b'\r' => 300,
+        b'=' | b'/' | b' ' | b'\t' | b'\n' | b'\r' => 300,
         _ => 0,
     });
     units.sum()
