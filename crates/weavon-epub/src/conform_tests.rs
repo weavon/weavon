@@ -353,7 +353,8 @@ fn a_missing_image_leaves_its_description() {
     assert_eq!(source.warnings(), ["gone.png"]);
 }
 
-/// Returns the text of the first figure of a page, one line for each block.
+/// Returns the text of the first figure of a page. The mark `|` is the start
+/// of the caption.
 fn figure_text(page: &str) -> String {
     let start = page
         .find("<figure")
@@ -458,6 +459,16 @@ fn a_figure_of_raw_html_loses_no_text_of_a_missing_image() {
         assert_eq!(figure_text(&page), text, "{html}: {page}");
         assert!(!page.contains("aria-hidden"), "{html}: {page}");
     }
+}
+
+#[test]
+fn a_hidden_caption_with_other_text_does_not_replace_a_missing_image() {
+    let html =
+        "<figure><img src=gone.png alt=B><figcaption aria-hidden=true>A</figcaption></figure>";
+    let page = Source::new(vec![raw(html), para("End.")])
+        .write("epub3")
+        .part("text/ch001.xhtml");
+    assert_eq!(figure_text(&page), "B|A", "{page}");
 }
 
 #[test]

@@ -16,7 +16,7 @@ use super::elements::{
     GLOBAL, GLOBAL_EPUB3, Rule, TEXT, base_rule, ends_and_limits, has_word, implied_child,
     is_block, is_text_element, is_void, refuses_block, rule, text_look,
 };
-use super::figure::images_with_equal_caption;
+use super::figure::missing_images_with_equal_caption;
 use super::metadata::language_tag;
 use super::page::{Link, Page, attribute, identifier};
 use crate::path;
@@ -81,7 +81,7 @@ impl Conform {
         (page.math, page.svg, page.script) = (false, false, false);
         let mut tokens = tokenize_borrowed(body);
         lowercase_names(&mut tokens);
-        let equal = images_with_equal_caption(&tokens, |url| !self.has_media(url));
+        let equal = missing_images_with_equal_caption(&tokens, |url| !self.has_media(url));
         let mut writer = Writer {
             conform: self,
             page,
@@ -472,8 +472,8 @@ impl<'a> Writer<'a, '_> {
         rule
     }
 
-    /// `has_equal_caption` is for a missing image and for its caption. The
-    /// caption then stands for the image.
+    /// `has_equal_caption` is for a missing image and also for its caption,
+    /// which then stands for the image.
     fn html(&mut self, mut open: Element<'a>, empty: bool, has_equal_caption: bool) {
         let modern = self.conform.modern;
         let attributes = open.attributes;

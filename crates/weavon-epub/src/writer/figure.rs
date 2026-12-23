@@ -5,32 +5,35 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 use super::conform::find;
 use super::elements::has_word;
 
-/// An open figure with its last image and the caption.
 struct Figure<'a> {
     name: &'a str,
     open_with_name: usize,
-    /// The description of the image when the book does not have the image.
-    image: Option<(usize, Option<&'a str>)>,
+    last_image: Option<Image<'a>>,
     caption: Option<Caption>,
+}
+
+struct Image<'a> {
+    index: usize,
+    alt_of_missing: Option<&'a str>,
 }
 
 struct Caption {
     index: usize,
-    /// The HTML writer hides a caption that is equal to the description.
-    hidden: bool,
+    is_hidden: bool,
+    has_formula: bool,
     text: String,
 }
 
-/// Returns the indexes of the missing images whose caption has the text of
-/// the image, and the indexes of these captions.
-pub(super) fn images_with_equal_caption(
+/// Returns the indexes of each missing image and of its caption when both have
+/// the same text.
+pub(super) fn missing_images_with_equal_caption(
     tokens: &BorrowedTokens<'_>,
     is_missing: impl Fn(&str) -> bool,
 ) -> HashSet<usize> {
     let mut equal = HashSet::new();
     let mut figures: Vec<Figure<'_>> = Vec::new();
-    // The caption holds the source of a formula in the title of its drawing.
-    // The description has the source and does not have the note numbers.
+    // The description has the source of a formula and no note number. In a
+    // caption with a drawing of the formula, only the title has that source.
     let mut skipped = None;
     let mut last = "";
     for (index, token) in tokens.tokens.iter().enumerate() {
@@ -44,7 +47,7 @@ pub(super) fn images_with_equal_caption(
                     figures.push(Figure {
                         name,
                         open_with_name: 0,
-                        image: None,
+                        last_image: None,
                         caption: None,
                     });
                 }
@@ -52,21 +55,28 @@ pub(super) fn images_with_equal_caption(
                     continue;
                 };
                 figure.open_with_name += usize::from(name == figure.name);
+                if let Some(caption) = &mut figure.caption {
+                    caption.has_formula |= name == "math" || has_class(attributes, "math");
+                }
                 if name == "svg" || (name == "a" && has_class(attributes, "footnote-ref")) {
                     skipped = Some(name);
                 } else if name == "figcaption" || is_div("figcaption") {
                     figure.caption = Some(Caption {
                         index,
-                        hidden: find(attributes, "aria-hidden").is_some(),
+                        is_hidden: find(attributes, "aria-hidden").is_some(),
+                        has_formula: false,
                         text: String::new(),
                     });
                 } else if name == "img" {
                     let alt = find(attributes, "alt").unwrap_or_default();
                     match &mut figure.caption {
-                        Some(caption) if figure.image.is_some() => caption.text.push_str(alt),
+                        Some(caption) if figure.last_image.is_some() => caption.text.push_str(alt),
                         _ => {
                             let missing = find(attributes, "src").is_none_or(&is_missing);
-                            figure.image = Some((index, missing.then_some(alt)));
+                            figure.last_image = Some(Image {
+                                index,
+                                alt_of_missing: missing.then_some(alt),
+                            });
                             figure.compare(&mut equal);
                         }
                     }
@@ -100,14 +110,17 @@ pub(super) fn images_with_equal_caption(
 
 impl Figure<'_> {
     fn compare(&self, equal: &mut HashSet<usize>) {
-        if let Some((image, Some(description))) = self.image
+        if let Some(image) = &self.last_image
+            && let Some(alt) = image.alt_of_missing
             && let Some(caption) = &self.caption
-            && (caption.hidden
-                || description
-                    .split_whitespace()
-                    .eq(caption.text.split_whitespace()))
         {
-            equal.extend([image, caption.index]);
+            // The HTML writer hides a caption that is equal to the description.
+            // The text of a formula in the caption has another form.
+            let is_equal_formula = caption.is_hidden && caption.has_formula;
+            let has_equal_text = || alt.split_whitespace().eq(caption.text.split_whitespace());
+            if is_equal_formula || has_equal_text() {
+                equal.extend([image.index, caption.index]);
+            }
         }
     }
 }
