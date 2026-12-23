@@ -450,7 +450,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.macros.end_groups(level);
         self.environments.end_groups(level);
         let flags = self.flag_state();
-        if self.flags.end_groups(level) {
+        let names = &mut self.flag_names;
+        if self.flags.end_groups_with(level, |name| names.push(name)) {
             self.flag_changes += 1;
             self.forget_flags_since(flags);
         }

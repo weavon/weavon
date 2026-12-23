@@ -190,15 +190,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// True for a conditional of TeX or a flag of `\newif`. Each one needs a
-    /// `\fi`. Pandoc reads `\ifthenelse` and `\ifpdf` as other commands. After
-    /// more than [`MAX_FLAG_RESCANS`] rescans, each word that starts with `if`
-    /// counts.
+    /// `\fi`. Pandoc reads `\ifthenelse` and `\ifpdf` as other commands.
     pub fn starts_conditional(&self, word: &str) -> bool {
-        word.strip_prefix("if").is_some_and(|name| {
-            is_tex_conditional(name)
-                || self.flags.contains_key(name)
-                || self.flag_rescans > MAX_FLAG_RESCANS
-        })
+        word.strip_prefix("if")
+            .is_some_and(|name| is_tex_conditional(name) || self.flags.contains_key(name))
     }
 
     /// The name of a word that can start, divide or end a conditional.
@@ -256,7 +251,7 @@ pub(super) fn is_conditional_word(word: &str) -> bool {
     matches!(word, "else" | "fi") || word.starts_with("if")
 }
 
-fn is_tex_conditional(name: &str) -> bool {
+pub fn is_tex_conditional(name: &str) -> bool {
     matches!(
         name,
         "" | "x"

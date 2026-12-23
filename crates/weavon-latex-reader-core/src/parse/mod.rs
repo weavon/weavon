@@ -1,6 +1,7 @@
 //! Hot parser state, token stream, argument helpers, and inline loop.
 
 pub mod arguments;
+mod conditional_marks;
 pub mod inline_content;
 pub mod known_words;
 mod macros;
@@ -13,11 +14,13 @@ pub mod stream;
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
+pub use conditional_marks::{CondMark, ConditionalMarks, Role};
 pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
+pub use options::is_tex_conditional;
 pub use places::{Ahead, ByIndex, Closes, ClosesTables, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
@@ -62,9 +65,9 @@ pub const EXPANSION_SCANS_PER_TOKEN: usize = 16;
 pub const BASE_EXPANSION_SCANS: usize = 1 << 20;
 pub const RESCANS_PER_TOKEN: usize = 4;
 pub const BASE_RESCANS: usize = 1 << 16;
-/// The number of new flags for which the parser finds the conditionals again.
-/// After the next such flag, each word that starts with `if` is a conditional.
-pub const MAX_FLAG_RESCANS: usize = 32;
+/// Budget per input token for the work that new flags of `\newif` cause, on top
+/// of [`BASE_RESCANS`]. After that, the lookaheads keep what they found.
+pub const FLAG_WORK_PER_TOKEN: usize = 32;
 
 /// Why the parser stopped before the end of the input.
 #[derive(Debug, Clone, PartialEq)]
@@ -277,25 +280,6 @@ pub struct Branch {
     pub parent: Option<usize>,
 }
 
-/// Position of a matching `\else` or `\fi` in the source token stream.
-#[derive(Clone, Copy, Debug)]
-pub struct CondMark {
-    pub index: usize,
-    /// When the marker occurred inside a `\verb|...|` token, the byte offset
-    /// inside that token's text immediately after the keyword.
-    pub verb_tail: Option<usize>,
-}
-
-#[derive(Default)]
-pub struct ConditionalMarks {
-    /// The `\else` and the `\fi`, by the index of the word that starts the
-    /// conditional.
-    pub branches: HashMap<usize, (Option<CondMark>, CondMark)>,
-    /// The index of the word that starts the conditional, by the index of its
-    /// `\else` and of its `\fi`.
-    pub starts: HashMap<usize, usize>,
-}
-
 /// The state of a figure or a table environment.
 #[derive(Debug, Default)]
 pub struct Float {
@@ -502,6 +486,8 @@ pub struct ColdHooks {
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
+    /// Applies the new [`Parser::flag_names`] to [`Parser::conditionals`].
+    pub read_flag_names: for<'a, 'c> fn(&mut Parser<'a, 'c>),
     pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
@@ -635,7 +621,9 @@ pub struct Parser<'a, 'c> {
     pub package_end: Option<SourcePos>,
     pub file_contents: HashMap<Text, Text>,
     pub flags: Scoped<bool>,
-    pub flag_rescans: usize,
+    /// The name of each flag that started or ended, in the order of the changes.
+    pub flag_names: Vec<Text>,
+    pub flag_work: usize,
     pub flag_changes: usize,
     pub toggles: Scoped<bool>,
     pub conditionals: std::cell::OnceCell<ConditionalMarks>,
@@ -652,8 +640,8 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
-    /// The number of tokens that the lookaheads for the end of math read, plus
-    /// the number of closes that a new value of a flag removed.
+    /// The number of tokens that the lookaheads for the end of math read, plus the number of closes
+    /// that a new value of a flag removed.
     pub rescans: std::cell::Cell<usize>,
     /// True while the parse error of `$` math has no handler yet.
     pub math_failed: bool,
@@ -780,7 +768,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             case_depth: 0,
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
-            flag_rescans: 0,
+            flag_names: Vec::new(),
+            flag_work: 0,
             flag_changes: 0,
             toggles: Scoped::default(),
             skips: Skips::default(),

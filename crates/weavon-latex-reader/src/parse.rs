@@ -26,11 +26,11 @@ pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, Body, BodyFacts, Branch, ColdHooks, CondMark, ConditionalMarks,
     Conditionals, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro,
     FOOTNOTE_MARK, Float, FloatKey, FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro,
-    MacroState, NBSP, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Rounds,
-    SPECULATIVE_ROUNDS_PER_TOKEN, SectionCounter, SectionUnit, Sectioning, Signature, Stop,
+    MacroState, NBSP, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Role,
+    Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionCounter, SectionUnit, Sectioning, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    code_inlines_into, is_declaration, is_option_space, is_stream_noop, letter_symbol,
-    match_environments, match_groups, name_in, parameter_count, plain_scans,
+    code_inlines_into, is_declaration, is_option_space, is_stream_noop, is_tex_conditional,
+    letter_symbol, match_environments, match_groups, name_in, parameter_count, plain_scans,
     push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
 };
 #[cfg(test)]
@@ -260,6 +260,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     math_ends_in_expansion: |p| Cold(p).math_ends_in_expansion(),
     evaluated_condition: |p, name| ColdRef(p).evaluated_condition(name),
     after_conditional_word: |p, index| ColdRef(p).after_conditional_word(index),
+    read_flag_names: |p| Cold(p).read_flag_names(),
     read_conditional: |p| Cold(p).read_conditional(),
     is_inline_environment,
     is_latex_block_only,

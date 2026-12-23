@@ -210,6 +210,13 @@ impl<V> Scoped<V> {
     /// set stays. It gives true when a local definition ended.
     #[inline]
     pub fn end_groups(&mut self, level: u32) -> bool {
+        self.end_groups_with(level, drop)
+    }
+
+    /// As [`Scoped::end_groups`]. It gives each name without a value before
+    /// its group to `ended`.
+    #[inline]
+    pub fn end_groups_with(&mut self, level: u32, mut ended: impl FnMut(Text)) -> bool {
         if self.saved.is_empty() {
             return false;
         }
@@ -228,6 +235,7 @@ impl<V> Scoped<V> {
                 }
                 None => {
                     self.values.remove(&name);
+                    ended(name);
                 }
             }
         }

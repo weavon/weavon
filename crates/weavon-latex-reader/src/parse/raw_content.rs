@@ -288,8 +288,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
-        self.flags = flags;
-        self.forget_flags_since(flag_state);
+        self.restore_flags(flags, flag_state);
         if self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);

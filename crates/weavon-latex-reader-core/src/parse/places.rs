@@ -3,7 +3,7 @@
 //! token at `index` is `tokens.len() - index`, and the tokens of `pending`
 //! have the places above `tokens.len()`.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::num::NonZeroU32;
 
 use super::*;
@@ -151,11 +151,22 @@ struct ClosesTable {
     input: RefCell<Vec<Closes>>,
     pending: RefCell<Vec<Closes>>,
     first_flag: Cell<Option<usize>>,
+    first_pending_word: Cell<Option<usize>>,
 }
 
 impl ClosesTable {
+    fn len(&mut self) -> usize {
+        self.input.get_mut().len()
+    }
+
+    fn truncate_pending(&mut self, len: usize) {
+        self.pending.get_mut().truncate(len);
+        let first = self.first_pending_word.get();
+        self.first_pending_word.set(first.filter(|&at| at < len));
+    }
+
     fn truncate(&mut self, kept: usize) -> usize {
-        self.pending.get_mut().clear();
+        self.truncate_pending(0);
         let input = self.input.get_mut();
         let removed = input.len().saturating_sub(kept);
         input.truncate(kept);
@@ -191,8 +202,15 @@ impl ClosesTables {
     }
 
     pub fn truncate_pending(&mut self, len: usize) {
-        self.evaluated.pending.get_mut().truncate(len);
-        self.source.pending.get_mut().truncate(len);
+        self.evaluated.truncate_pending(len);
+        self.source.truncate_pending(len);
+    }
+
+    /// True when a conditional word of `pending` is below the first `len` tokens
+    /// of it. [`Parser::closes_at`] reads both branches of such a conditional.
+    pub fn has_pending_word(&self, len: usize) -> bool {
+        let first = self.evaluated.first_pending_word.get();
+        first.is_some_and(|at| at < len)
     }
 
     /// Records that the evaluated closes of `place` depend on a flag.
@@ -277,13 +295,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes.truncate(kept);
     }
 
-    /// The number of changes of the flags so far, and the number of flags.
+    /// The number of changes of the flags so far, and of the flag names.
     pub fn flag_state(&self) -> (usize, usize) {
-        (self.flag_changes, self.flags.len())
+        (self.flag_changes, self.flag_names.len())
     }
 
     pub fn define_flag(&mut self, name: Text, value: bool, global: bool) {
         let before = self.flag_state();
+        if !self.flags.contains_key(&name) {
+            self.flag_names.push(name.clone());
+        }
         self.flags.define(name, value, self.group_level, global);
         self.flag_changes += 1;
         self.forget_flags_since(before);
@@ -292,25 +313,41 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Forgets what the lookaheads found before the flags changed. `before`
     /// is the value of [`Parser::flag_state`] at that time.
     pub fn forget_flags_since(&mut self, before: (usize, usize)) {
-        let (changes, flags) = self.flag_state();
-        if flags != before.1 {
-            self.forget_conditional_words();
+        let (changes, names) = self.flag_state();
+        if names != before.1 {
+            (self.cold.read_flag_names)(self);
         }
         if changes != before.0 {
             self.forget_flag_closes();
         }
     }
 
-    /// Forgets the conditionals that the parser found, for a new set of flag
-    /// names. It keeps them after more than [`MAX_FLAG_RESCANS`] rescans.
-    fn forget_conditional_words(&mut self) {
-        let found = self.conditionals.get().is_some() || !self.fi_profile.is_empty();
-        if found && self.flag_rescans <= MAX_FLAG_RESCANS {
-            self.flag_rescans += 1;
-            self.conditionals = OnceCell::new();
-            self.fi_profile.clear();
-            self.closes.evaluated.truncate(0);
+    /// Gives the flags the values and the names of an earlier time. `before` is
+    /// the value of [`Parser::flag_state`] at that time.
+    pub fn restore_flags(&mut self, flags: Scoped<bool>, before: (usize, usize)) {
+        self.flags = flags;
+        self.flag_names.extend_from_within(before.1..);
+        self.forget_flags_since(before);
+    }
+
+    /// Removes the closes that depend on the input tokens up to `last`, unless
+    /// this work is over its budget.
+    pub fn forget_evaluated_closes(&mut self, last: usize) {
+        let kept = self.tokens.len().saturating_sub(last);
+        let removed = self.closes.evaluated.len().saturating_sub(kept);
+        if self.may_do_flag_work(removed) {
+            self.closes.evaluated.truncate(kept);
         }
+    }
+
+    pub fn may_do_flag_work(&mut self, work: usize) -> bool {
+        let tokens = self.input_tokens + self.expanded;
+        let done = self.flag_work + work;
+        if done > FLAG_WORK_PER_TOKEN * tokens + BASE_RESCANS {
+            return false;
+        }
+        self.flag_work = done;
+        true
     }
 
     /// Removes the closes that depend on a flag of `\newif`, after a flag got
@@ -417,12 +454,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         for index in pending.len()..place - inputs {
             self.scanned.set(self.scanned.get() + 1);
             let at = inputs + index + 1;
-            let closes = Closes::new(self.pending.at(index), at, |place| {
-                match place.checked_sub(inputs + 1) {
-                    Some(0) => input.copy_at(first_input),
-                    Some(above) => pending.copy_at(above - 1),
-                    None => input.copy_at(place - 1),
-                }
+            let tok = self.pending.at(index);
+            if table.first_pending_word.get().is_none() && self.conditional_word(tok).is_some() {
+                table.first_pending_word.set(Some(index));
+            }
+            let closes = Closes::new(tok, at, |place| match place.checked_sub(inputs + 1) {
+                Some(0) => input.copy_at(first_input),
+                Some(above) => pending.copy_at(above - 1),
+                None => input.copy_at(place - 1),
             });
             pending.push(closes);
         }
