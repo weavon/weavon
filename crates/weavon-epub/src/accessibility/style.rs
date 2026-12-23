@@ -15,6 +15,7 @@ use super::color::{Color, CssColor, number};
 use super::has_word;
 use crate::CrateResult;
 
+const ROOT_ELEMENT: &str = "html";
 const PIXELS_OF_ROOT: f64 = 16.0;
 
 const STEPS_OF_ELEMENT: usize = 16;
@@ -500,7 +501,7 @@ impl Sheet {
                 Some(Test::Id(id)) => self.by_id.entry(id.clone()).or_default(),
                 Some(Test::Class(class)) => self.by_class.entry(class.clone()).or_default(),
                 Some(Test::Name(name)) => self.by_name.entry(name.clone()).or_default(),
-                Some(Test::Root) => self.by_name.entry("html".into()).or_default(),
+                Some(Test::Root) => self.by_name.entry(ROOT_ELEMENT.into()).or_default(),
                 None => &mut self.others,
             };
             list.push(index);
@@ -593,7 +594,7 @@ impl Test {
     fn matches(&self, element: &XmlElement, classes: &str) -> bool {
         match self {
             Self::Name(name) => element.name.local.as_str() == name,
-            Self::Root => element.name.local.as_str() == "html",
+            Self::Root => element.name.local.as_str() == ROOT_ELEMENT,
             Self::Id(id) => element.attr_unqualified("id") == Some(id),
             Self::Class(class) => has_word(classes, class),
         }
