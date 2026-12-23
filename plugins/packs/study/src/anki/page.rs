@@ -18,6 +18,8 @@ const FLUSH_BYTES: usize = 64 << 10;
 
 /// The measured fuel to write one byte of a name.
 const UNITS_PER_NAME_BYTE: u64 = 120;
+/// The measured fuel to find a field.
+const UNITS_PER_FOUND_FIELD: u64 = 240;
 /// The measured fuel of a field with no text, and of a byte of white space.
 const UNITS_PER_FIELD: u64 = 250;
 const UNITS_PER_SPACE: u64 = 55;
@@ -98,6 +100,7 @@ impl Page<'_> {
         let mut has_text: Vec<bool> = Vec::new();
         for note in notes {
             for (at, field) in note.fields().enumerate() {
+                self.work.spend(1, UNITS_PER_FOUND_FIELD)?;
                 match has_text.get_mut(at) {
                     Some(has_text) => *has_text |= !field.is_empty(),
                     None => has_text.push(!field.is_empty()),

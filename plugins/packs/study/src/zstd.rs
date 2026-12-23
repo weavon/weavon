@@ -2,6 +2,7 @@
 //! uses for its collection. The decoder does not use the checksum of the
 //! content, because the ZIP archive has a checksum of the same data.
 
+use weavon_plugin_kit::deflate::copy_match;
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
@@ -504,21 +505,6 @@ impl Content {
         self.bytes.resize(self.len() + room, 0);
         Ok(&mut self.bytes)
     }
-}
-
-/// Copies `len` bytes to `at` from the distance `offset`. The copy can read
-/// bytes that it wrote. The result is the number of parts of the copy.
-#[inline(always)]
-fn copy_match(bytes: &mut [u8], at: usize, offset: usize, len: usize) -> usize {
-    let mut parts = 0;
-    let mut copied = 0;
-    while copied < len {
-        let count = (len - copied).min(offset + copied);
-        bytes.copy_within(at - offset..at - offset + count, at + copied);
-        copied += count;
-        parts += 1;
-    }
-    parts
 }
 
 struct Frame {

@@ -31,35 +31,25 @@ const LIMITS: Limits = Limits {
     ratio: 1_000,
 };
 
-/// A usual collection is at most this number of times as long as its compressed
-/// data. Each byte above this length spends [`UNITS_PER_REPEATED_BYTE`].
-const COMMON_RATIO: u64 = 8;
-/// The measured fuel to decompress and to check one byte is 12. This value
-/// includes a part of the fuel to read the byte.
-const UNITS_PER_REPEATED_BYTE: u64 = 20;
+/// The fuel for the steps of a package that can give no output. Each step takes
+/// its measured fuel or more, so this budget can be near the limit of a
+/// restricted run.
+const UNITS: u64 = 22_000_000;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let names = COLLECTIONS.map(|(name, _)| name);
-    let mut archive = Archive::open_files(input, LIMITS, &names, &Work::default())?;
+    let mut archive = Archive::open_files(input, LIMITS, &names, &Work::new(UNITS))?;
     let mut names = COLLECTIONS.into_iter();
     let (entry, is_zstd) = names
         .find_map(|(name, is_zstd)| Some((archive.find(name)?, is_zstd)))
         .ok_or(Failure::UnknownFormat)?;
-    let sizes = archive.entries().get(entry);
-    let (size, compressed) = sizes.map_or((0, 0), |entry| (entry.size(), entry.compressed_size()));
     let work = archive.work().clone();
-    let spend_repeated = |len: u64| {
-        let repeated = len.saturating_sub(compressed.saturating_mul(COMMON_RATIO));
-        work.spend(repeated as usize, UNITS_PER_REPEATED_BYTE)
-    };
-    spend_repeated(size)?;
     let mut bytes = archive.read(entry, LIMITS.entry_bytes)?;
     drop(archive);
     if is_zstd {
         let cap = input.len().saturating_mul(LIMITS.ratio);
         let cap = cap.clamp(RATIO_MIN_BYTES, LIMITS.entry_bytes);
         bytes = zstd::decompress(&bytes, cap as usize, &work)?;
-        spend_repeated(bytes.len() as u64)?;
     }
     let collection = Collection::read(&Database::open(&bytes, &work)?, &work)?;
     drop(bytes);

@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod charset;
+pub mod deflate;
 pub mod doc;
 pub mod inflate;
 pub mod markup;

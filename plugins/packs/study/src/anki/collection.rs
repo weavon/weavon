@@ -15,16 +15,18 @@ const MAX_JSON_DEPTH: usize = 32;
 const DECK_MARK: char = '\u{1F}';
 const FIELD_MARK: char = '\u{1F}';
 
-/// The measured fuel to decompress and to keep a card, and to put it in the
-/// order of the notes.
-const UNITS_PER_CARD: u64 = 1_400;
+/// The measured fuel to keep a card, and to put it in the order of the notes.
+const UNITS_PER_CARD: u64 = 800;
 const UNITS_PER_SORTED_CARD: u64 = 1_100;
+/// The fuel of the rows of a usual note and of its card. A note with a card and
+/// a text gives this fuel back, because it writes output. The number of these
+/// notes has a cap, because an error can come after them.
+const UNITS_PER_USUAL_NOTE: u64 = 3_500;
+const MAX_USUAL_NOTES: usize = 2_000;
 /// The measured fuel to keep a note type, a field name, or a deck.
 const UNITS_PER_NAME: u64 = 2_200;
 /// The measured fuel of a deck in a different deck, with its heading.
 const UNITS_PER_DECK_PART: u64 = 2_600;
-/// The measured fuel to find an empty field.
-const UNITS_PER_FIELD: u64 = 100;
 /// The measured fuel to read JSON, for each byte of a text, each value or
 /// escaped character, and each note type or deck.
 const UNITS_PER_JSON_BYTE: u64 = 10;
@@ -78,17 +80,22 @@ impl Collection {
             ["id", "mid", "tags", "flds"].map(|name| table.column(name));
         let (id, note_type, tags, fields) = (id?, note_type?, tags?, fields?);
         let mut notes: BTreeMap<Option<i64>, Vec<Note>> = BTreeMap::new();
+        let mut usual_notes = 0;
         db.rows(&table, &mut |row| {
             let id = row.int(id).ok_or(Failure::Malformed)?;
             while cards.next_if(|card| card.note < id).is_some() {}
             let deck = cards.peek().filter(|card| card.note == id);
             let deck = deck.map(|card| card.deck);
-            let fields = row.text(fields).ok_or(Failure::Malformed)?;
-            work.spend(fields.matches(FIELD_MARK).count(), UNITS_PER_FIELD)?;
+            let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
+            let has_text = !fields.starts_with(FIELD_MARK) && !fields.is_empty();
+            if deck.is_some() && has_text && usual_notes < MAX_USUAL_NOTES {
+                usual_notes += 1;
+                work.give_back(UNITS_PER_USUAL_NOTE);
+            }
             notes.entry(deck).or_default().push(Note {
                 note_type: row.int(note_type).ok_or(Failure::Malformed)?,
                 fields: fields.into_owned(),
-                tags: row.text(tags).unwrap_or_default().into_owned(),
+                tags: row.text(tags)?.unwrap_or_default().into_owned(),
             });
             Ok(())
         })?;
@@ -143,7 +150,7 @@ fn settings(db: &Database<'_>, work: &Work) -> Result<Settings> {
     let (models, decks) = (table.column("models")?, table.column("decks")?);
     let mut settings = None;
     db.rows(&table, &mut |row| {
-        let text = |column| row.text(column).ok_or(Failure::Malformed);
+        let text = |column| row.text(column)?.ok_or(Failure::Malformed);
         let note_types = json_note_types(&text(models)?, work)?;
         settings = Some((note_types, json_decks(&text(decks)?, work)?));
         Ok(())
@@ -196,7 +203,7 @@ fn note_types(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, NoteType>>
     db.rows(&table, &mut |row| {
         work.spend(1, UNITS_PER_NAME)?;
         let note_type = NoteType {
-            name: row.text(name).unwrap_or_default().into_owned(),
+            name: row.text(name)?.unwrap_or_default().into_owned(),
             fields: Vec::new(),
         };
         types.insert(row.int(id).ok_or(Failure::Malformed)?, note_type);
@@ -209,7 +216,7 @@ fn note_types(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, NoteType>>
         work.spend(1, UNITS_PER_NAME)?;
         let note_type = row.int(id).and_then(|id| types.get_mut(&id));
         if let Some(note_type) = note_type {
-            let name = row.text(name).unwrap_or_default();
+            let name = row.text(name)?.unwrap_or_default();
             note_type.fields.push(name.into_owned());
         }
         Ok(())
@@ -222,7 +229,7 @@ fn deck_names(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, DeckPath>>
     let (id, name) = (table.column("id")?, table.column("name")?);
     let mut names = BTreeMap::new();
     db.rows(&table, &mut |row| {
-        let path = deck_path(&row.text(name).unwrap_or_default());
+        let path = deck_path(&row.text(name)?.unwrap_or_default());
         work.spend(1, UNITS_PER_NAME)?;
         names.insert(row.int(id).ok_or(Failure::Malformed)?, path);
         Ok(())

@@ -26,6 +26,12 @@ const UNITS_PER_PAGE: u64 = 700;
 /// The measured fuel of a row with no value, and of each byte of its header.
 const UNITS_PER_ROW: u64 = 200;
 const UNITS_PER_HEADER_BYTE: u64 = 50;
+/// The measured fuel to read a byte of a text and to find its fields.
+const UNITS_PER_ASCII_BYTE: u64 = 16;
+const UNITS_PER_UTF8_BYTE: u64 = 34;
+const UNITS_PER_UTF16_BYTE: u64 = 74;
+/// The measured fuel to replace a byte that is not UTF-8.
+const UNITS_PER_WRONG_BYTE: u64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -119,6 +125,7 @@ pub(crate) struct Row<'r> {
     payload: &'r [u8],
     cells: &'r [Cell],
     encoding: Encoding,
+    work: &'r Work,
 }
 
 impl<'r> Row<'r> {
@@ -146,11 +153,18 @@ impl<'r> Row<'r> {
         }
     }
 
-    pub(crate) fn text(&self, column: usize) -> Option<Cow<'r, str>> {
-        let (kind, bytes) = self.cell(column)?;
-        if kind < 13 || kind % 2 == 0 {
-            return None;
-        }
+    /// The text of a column, or no text when the value has a different type.
+    pub(crate) fn text(&self, column: usize) -> Result<Option<Cow<'r, str>>> {
+        let bytes = match self.cell(column) {
+            Some((kind, bytes)) if kind >= 13 && kind % 2 == 1 => bytes,
+            _ => return Ok(None),
+        };
+        let units = match self.encoding {
+            Encoding::Utf8 if bytes.is_ascii() => UNITS_PER_ASCII_BYTE,
+            Encoding::Utf8 => UNITS_PER_UTF8_BYTE,
+            Encoding::Utf16Le | Encoding::Utf16Be => UNITS_PER_UTF16_BYTE,
+        };
+        self.work.spend(bytes.len(), units)?;
         let utf16 = |unit: fn([u8; 2]) -> u16| {
             let (pairs, _) = bytes.as_chunks();
             let units = pairs.iter().map(|&pair| unit(pair));
@@ -159,14 +173,17 @@ impl<'r> Row<'r> {
                 .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
                 .collect::<String>()
         };
-        Some(match self.encoding {
+        Ok(Some(match self.encoding {
             Encoding::Utf8 => match std::str::from_utf8(bytes) {
                 Ok(text) => text.into(),
-                Err(_) => String::from_utf8_lossy(bytes),
+                Err(_) => {
+                    self.work.spend(bytes.len(), UNITS_PER_WRONG_BYTE)?;
+                    String::from_utf8_lossy(bytes)
+                }
             },
             Encoding::Utf16Le => utf16(u16::from_le_bytes).into(),
             Encoding::Utf16Be => utf16(u16::from_be_bytes).into(),
-        })
+        }))
     }
 }
 
@@ -219,13 +236,13 @@ impl<'a> Database<'a> {
         let mut objects_left = MAX_OBJECTS;
         self.walk(&schema, MAX_SCHEMA_BYTES, &mut |row| {
             spend(&mut objects_left, 1)?;
-            let is = |column: usize, text: &str| {
-                row.text(column)
-                    .is_some_and(|value| value.eq_ignore_ascii_case(text))
+            let is = |column: usize, text: &str| -> Result<bool> {
+                let value = row.text(column)?;
+                Ok(value.is_some_and(|value| value.eq_ignore_ascii_case(text)))
             };
-            if found.is_none() && is(0, "table") && is(1, name) {
+            if found.is_none() && is(0, "table")? && is(1, name)? {
                 let root = row.int(3).and_then(|root| u32::try_from(root).ok());
-                let statement = row.text(4).ok_or(Failure::Malformed)?;
+                let statement = row.text(4)?.ok_or(Failure::Malformed)?;
                 if statement.len() > MAX_STATEMENT_BYTES {
                     return Err(Failure::Limit);
                 }
@@ -362,6 +379,7 @@ impl<'a> Walk<'_, 'a> {
             payload: &payload,
             cells: &self.cells,
             encoding: self.db.encoding,
+            work: &self.db.work,
         })?;
         Ok(at + local - cell)
     }

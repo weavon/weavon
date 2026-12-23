@@ -6,7 +6,8 @@ use flate2::Crc;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use crate::charset::cp437;
-use crate::inflate::{Inflater, UNITS_PER_BLOCK, UNITS_PER_BYTE};
+use crate::deflate;
+use crate::inflate::Inflater;
 use crate::work::Work;
 use crate::{compare, read, read_failure};
 
@@ -39,7 +40,10 @@ const UNITS_PER_NAME_BYTE: u64 = 120;
 /// The measured fuel to decode one byte of a name that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 300;
 const UNITS_PER_EXTRA_BYTE: u64 = 40;
-const UNITS_PER_STORED_BYTE: u64 = 12;
+/// The measured fuel to get one byte of an entry from the host.
+const UNITS_PER_INPUT_BYTE: u64 = 1;
+/// The measured fuel to check one byte of the content of an entry.
+const UNITS_PER_CONTENT_BYTE: u64 = 11;
 /// The measured fuel to skip a header, and one of its bytes.
 const UNITS_PER_SKIPPED_HEADER: u64 = 200;
 const UNITS_PER_SKIPPED_BYTE: u64 = 2;
@@ -553,19 +557,21 @@ impl<'i> Archive<'i> {
             .checked_add(location.compressed)
             .filter(|end| *end <= self.data_end)
             .ok_or(Failure::Malformed)?;
+        if self.has_budget {
+            let units = location.size.saturating_mul(UNITS_PER_CONTENT_BYTE);
+            let input = location.compressed.saturating_mul(UNITS_PER_INPUT_BYTE);
+            self.work.spend(1, units.saturating_add(input))?;
+        }
         let data = if location.method == STORED {
             if location.compressed != location.size {
                 return Err(Failure::Malformed);
             }
-            if self.has_budget {
-                let units = location.size.saturating_mul(UNITS_PER_STORED_BYTE);
-                self.work.spend(1, units)?;
-            }
             read(self.input, start, location.size, cap)?
+        } else if self.has_budget {
+            let cap = self.limits.entry_bytes;
+            let data = read(self.input, start, location.compressed, cap)?;
+            self.decompress(&data, location.size)?
         } else {
-            if self.has_budget {
-                self.spend_first_block(start, location.compressed)?;
-            }
             inflate(self.input, start, end, location.size, &self.work)?
         };
         let mut crc = Crc::new();
@@ -577,15 +583,14 @@ impl<'i> Archive<'i> {
         Ok(data)
     }
 
-    /// A block with its own codes can use much fuel and give no data.
-    fn spend_first_block(&self, start: u64, compressed: u64) -> Result<(), Failure> {
-        const OWN_CODES: u8 = 2;
-        let head = read(self.input, start, compressed.min(1), 1)?;
-        if head.first().is_some_and(|byte| byte >> 1 & 3 == OWN_CODES) {
-            let units = compressed.saturating_mul(UNITS_PER_BYTE);
-            self.work.spend(1, units.min(UNITS_PER_BLOCK))?;
-        }
-        Ok(())
+    /// Decompresses the data of an entry with the content length `size`.
+    fn decompress(&self, data: &[u8], size: u64) -> Result<Vec<u8>, Failure> {
+        let size = usize::try_from(size).map_err(|_| Failure::Limit)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(size).map_err(|_| Failure::Limit)?;
+        let taken = deflate::decompress(data, &mut out, size, Failure::Malformed, &self.work)?;
+        let is_complete = out.len() == size && taken == data.len();
+        is_complete.then_some(out).ok_or(Failure::Malformed)
     }
 
     /// The names that a different program can read for the entry at `index`,
