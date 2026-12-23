@@ -372,7 +372,6 @@ fn put(map: &mut BTreeMap<Text, MetaValue>, key: &str, value: &str) {
     );
 }
 
-/// Stores the text of the named children under their metadata keys.
 fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut BTreeMap<Text, MetaValue>) {
     for (tag, key) in names {
         if let Some(child) = el.child_local(tag) {

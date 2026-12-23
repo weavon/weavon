@@ -77,7 +77,6 @@ impl State<'_> {
         attributes: &mut attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
-        // Attribute lines at the end of the input have no block.
         let Some(text) = lines.get(*i).map(|line| line.trim_end()) else {
             return Ok(());
         };

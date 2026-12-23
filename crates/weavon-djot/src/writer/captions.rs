@@ -6,15 +6,12 @@ use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Block, Pandoc};
 use weavon_core::shared::blocks_to_inlines;
 
-/// Returns a copy of `doc` with each table caption as inline text, or `None`
-/// when each caption already is.
 pub(super) fn flatten(doc: &Pandoc, limit: usize) -> Option<Pandoc> {
     let mut found = false;
     query_blocks(&doc.blocks, |block| found |= !flat(block));
     found.then(|| {
         let mut doc = doc.clone();
         walk_blocks_mut(&mut doc.blocks, |block| {
-            // Past the limit the caption stays, and the writer fails on it.
             if !flat(block)
                 && let Block::Table(table) = block
                 && let Some(nodes) = blocks_to_inlines(&table.caption.long, limit)

@@ -503,7 +503,6 @@ fn picture_pair(first: char, second: Option<char>) -> u8 {
     }
 }
 
-/// Lists the groups of a token range with the name and the content of each group.
 fn groups<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<(&'a str, usize, usize)> {
     let mut groups = Vec::new();
     while start < end {
@@ -525,7 +524,6 @@ fn named(tokens: &[Token<'_>], start: usize, end: usize, wanted: &str) -> Vec<(u
         .collect()
 }
 
-/// Lists the tokens of a range that are not in an inner group.
 fn direct<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<Token<'a>> {
     let mut direct = Vec::new();
     while start < end {

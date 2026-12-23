@@ -68,7 +68,6 @@ struct State<'a, 's> {
     div_fence: Option<usize>,
 }
 
-/// The last definition of a key replaces the earlier definitions.
 struct Definitions<T> {
     index: HashMap<String, usize>,
     items: Vec<T>,

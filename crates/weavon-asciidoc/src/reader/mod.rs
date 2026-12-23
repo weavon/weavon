@@ -107,9 +107,7 @@ struct State<'a> {
     context: &'a mut Context,
     options: &'a ReaderOptions,
     attributes: HashMap<String, String>,
-    /// The index in `contents` of each label and each note.
     definitions: HashMap<String, usize>,
-    /// The text of a definition and its cost, or `None` while it expands.
     contents: Vec<Option<(Vec<Inline>, u64)>>,
     includes: Vec<PathBuf>,
     ids: HashSet<String>,

@@ -715,7 +715,6 @@ fn roman_style(style: ListNumberStyle) -> (&'static str, &'static str) {
     }
 }
 
-/// Returns the text of an ordered list marker.
 #[inline(never)]
 fn number_marker(attr: ListAttributes, number: i64) -> String {
     let value = match attr.style {
@@ -742,7 +741,6 @@ fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
     weavon_data::concat3(open, value, close)
 }
 
-/// Returns a number from 1 to 3999 as a Roman numeral, and all others as digits.
 #[inline(never)]
 fn roman(mut number: i64) -> String {
     if !(1..=3999).contains(&number) {

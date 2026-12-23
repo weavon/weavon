@@ -378,7 +378,6 @@ struct Definitions {
     legacy: Table<Level>,
 }
 
-/// Values by number. All value types share the code of one index type.
 struct Table<V> {
     index: HashMap<i64, usize>,
     values: Vec<V>,
@@ -394,7 +393,6 @@ impl<V> Default for Table<V> {
 }
 
 impl<V> Table<V> {
-    /// The last value of a number replaces the earlier values.
     fn set(&mut self, id: i64, value: V) {
         self.index.insert(id, self.values.len());
         self.values.push(value);
@@ -412,7 +410,6 @@ impl Definitions {
             if let Some(style) = self.resolved.get(id) {
                 break *style;
             }
-            // A style that is its own base has the default style as its base.
             self.resolved.set(id, Style::default());
             let Some(style) = self.styles.get(id) else {
                 break Style::default();

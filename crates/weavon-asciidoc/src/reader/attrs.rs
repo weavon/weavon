@@ -78,7 +78,6 @@ impl Attributes<'_> {
         }
     }
 
-    /// Takes the attributes with the options as one value.
     pub(super) fn finish(&mut self) -> Attr {
         let mut attr = std::mem::take(&mut self.attr);
         if !self.options.is_empty() {
@@ -103,7 +102,6 @@ pub(super) fn classed(name: &str) -> Attr {
     attr
 }
 
-/// Splits a text at each comma that is not between quotation marks.
 pub(super) fn fields(text: &str) -> Vec<&str> {
     let mut quoted = false;
     text.split(|ch| {

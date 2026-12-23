@@ -52,7 +52,6 @@ fn widest(rows: &[&XmlElement]) -> Option<usize> {
     rows.iter().map(|row| cells(row).len()).max()
 }
 
-/// Takes the cells of a table from the cells that the document may still have.
 fn take_grid(state: &mut Read, rows: usize, cols: usize) -> Result<()> {
     let limit = state.context.limits.max_table_cells;
     let grid = check_grid(rows, cols, limit)?;
@@ -267,7 +266,6 @@ pub(crate) fn read_fb2<'a>(
     Ok(Block::Table(Box::new(table)))
 }
 
-/// Counts the first header cells that cover one row.
 fn header_cells(cells: &[&XmlElement]) -> usize {
     cells
         .iter()

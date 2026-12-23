@@ -22,7 +22,6 @@ pub(super) use macros::image;
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
 
-/// The opening and the closing mark of each kind of delimited text.
 const DELIMITERS: &[(&str, &str)] = &[
     ("+++", "+++"),
     ("++", "++"),
@@ -69,7 +68,6 @@ impl<T> Positions<T> {
 struct Index {
     closing: [Positions<usize>; DELIMITERS.len()],
     brackets: Positions<usize>,
-    /// The place of each `]`, from the last to the first.
     closers: Vec<usize>,
     attribute_ends: Positions<usize>,
     macros: Positions<(&'static str, usize)>,
@@ -644,7 +642,6 @@ impl State<'_> {
         result
     }
 
-    /// The last definition of a name replaces the earlier definitions.
     pub(super) fn define(&mut self, name: String, content: Vec<Inline>) {
         let cost = inline_cost(&content);
         self.definitions.insert(name, self.contents.len());

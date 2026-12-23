@@ -164,7 +164,6 @@ fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
     weavon_data::concat3(open, value, close)
 }
 
-/// Returns a number from 1 to 3999 as a Roman numeral, and all others as digits.
 #[inline(never)]
 fn roman(mut number: i64) -> String {
     if !(1..=3999).contains(&number) {

@@ -95,7 +95,6 @@ impl Renderer<'_> {
         out: &mut impl Parts,
     ) {
         for block in blocks {
-            // The caller returns the error of a stop.
             if crate::check_deadline(self.context).is_err() {
                 return;
             }

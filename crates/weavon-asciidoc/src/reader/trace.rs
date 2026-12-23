@@ -33,7 +33,6 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// The place of a source in the text of `Sources::concat`.
     pub(super) fn next_source(&mut self, index: usize, source: &'a str) {
         if index > 0 {
             let open = !self.source.is_empty() && !self.source.ends_with('\n');
@@ -165,7 +164,6 @@ impl State<'_> {
         }
     }
 
-    /// Marks a hard line break from the start of `text` to the end of the line.
     pub(super) fn mark_break(&mut self, text: &str) {
         if let Some(trace) = &mut self.trace
             && let Some(place) = trace.place(text.as_ptr() as usize)

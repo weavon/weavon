@@ -14,8 +14,6 @@ pub(crate) struct Positions<'a> {
     pub(super) exact: bool,
 }
 
-/// The key of the exact places. An attribute key of a document cannot
-/// contain the zero character.
 const EXACT_KEY: &str = "\0data-pos";
 
 pub(crate) const fn position_key(exact: bool) -> &'static str {

@@ -66,7 +66,6 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let mut names = Vec::new();
     let mut trace = context.span_recorder().map(Trace::new);
     for source in &sources.0 {
-        // The same line ends as in `Sources::concat`.
         let open = !source.text.is_empty() && !source.text.ends_with('\n');
         let size = source.text.len() as u64 + u64::from(open) + 1;
         remaining = remaining.checked_sub(size).ok_or_else(|| {
