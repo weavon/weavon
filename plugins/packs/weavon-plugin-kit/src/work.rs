@@ -10,9 +10,9 @@ use weavon_plugin_sdk::Failure;
 const UNITS: u64 = 18_000_000;
 
 /// The fuel that the steps of one run can use. A plugin spends the measured
-/// fuel of a step before the step, so a file that gives much work and no output
-/// ends with [`Failure::Limit`] before the host stops the plugin. A clone uses
-/// the same budget.
+/// fuel of a step before the step, or after a small group of steps. So a file
+/// that gives much work and no output ends with [`Failure::Limit`] before the
+/// host stops the plugin. A clone uses the same budget.
 #[derive(Debug, Clone)]
 pub struct Work {
     left: Rc<Cell<u64>>,

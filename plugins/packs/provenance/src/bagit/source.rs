@@ -448,7 +448,7 @@ impl<'i> Source<'i> {
     }
 
     pub(super) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
-        // The fuel of the blocks of a usual entry, for each byte.
+        // The fuel to get and to check one byte of an entry.
         const UNITS_PER_BYTE: u64 = 12;
         // The fuel of the first block of a small file, and of each byte. A
         // small file uses more fuel for this block than for its digest.

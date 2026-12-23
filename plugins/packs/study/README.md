@@ -149,14 +149,14 @@ The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/fi
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
 
-The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`UNITS` in `src/anki/mod.rs`), which fits the restricted limit. Examples of these steps are a row, a card, an HTML tag, and each code of the compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`. The text that a note writes gives the fuel of the note back to the budget. The decompression comes before the text, so the budget sets the largest compressed collection with the default limit.
+The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`UNITS` in `src/anki/mod.rs`), which fits the restricted limit. Examples of these steps are a row, a card, an HTML tag, and each code of the compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`. The text that a note writes gives the fuel of the note back to the budget. Each of the first `MAX_USUAL_NOTES` notes with a card and a text (`src/anki/collection.rs`) also gives back the fuel of its rows. So with the restricted limit, a large collection with an error after many usual notes can end with `OutOfFuel`. The decompression comes before the text, so the budget sets the largest compressed collection with the default limit.
 
 A quiz has the budget of `weavon-plugin-kit/src/work.rs`. The plugin takes the fuel of the bytes and of the marks of a quiz, for example its commas and its line ends, before it reads the questions. A byte of a text above `USUAL_TEXT_BYTES` in `src/quiz/mod.rs` has a higher price. The budget is sufficient for each usual quiz that fits the default limit. So with the restricted limit, a quiz with too many short questions, keys, or items ends with `OutOfFuel`, also when it has an error.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |
-| One note with two short fields and no HTML | approximately 17,000 to 18,000 | 1,400 notes | 1,800 notes |
-| One note with two fields of 8 words and no HTML | approximately 33,000 to 35,000 | 700 notes | 950 notes |
+| One note with two short fields and no HTML | approximately 17,000 to 18,000 | 1,400 notes | 2,200 notes |
+| One note with two fields of 8 words and no HTML | approximately 33,000 to 35,000 | 700 notes | 1,150 notes |
 | One note with two short fields and one bold word | approximately 28,000 | 850 notes | 1,600 notes |
 | One byte of a collection with no compression | approximately 12 | 1,800,000 | the same |
 | One question with four choices | approximately 120,000 | 200 questions | 400 questions |

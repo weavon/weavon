@@ -1,5 +1,5 @@
 //! Values of ASN.1 in the Distinguished Encoding Rules (DER, X.690). DER has
-//! only one encoding of a value, and a different one is an error.
+//! only one encoding of a value.
 
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
@@ -127,7 +127,7 @@ fn is_object_identifier(content: &[u8]) -> bool {
     has_numbers && is_start && !content.is_empty()
 }
 
-/// [`Failure::Malformed`] when a rule of the format `is_valid` is false.
+/// Gives [`Failure::Malformed`] when `is_valid` is false.
 pub(super) fn check(is_valid: bool) -> Result<(), Failure> {
     is_valid.then_some(()).ok_or(Failure::Malformed)
 }

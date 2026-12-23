@@ -1,5 +1,5 @@
-//! Decompression of the deflate data (RFC 1951) of an archive that has no budget
-//! for the usual steps.
+//! Decompression of the deflate data (RFC 1951) of an archive from
+//! `Archive::open`, which has no budget for the usual steps.
 
 use weavon_plugin_sdk::Failure;
 use zlib_rs::{Inflate, InflateFlush, Status};
@@ -27,8 +27,8 @@ pub(crate) struct Step {
     pub(crate) is_end: bool,
 }
 
-/// Decompresses one deflate stream. Each step after the first one spends from a
-/// [`Work`].
+/// Decompresses one deflate stream. A usual entry has one step or few steps. So
+/// the first step is free, and each other step spends from a [`Work`].
 pub(crate) struct Inflater {
     state: Inflate,
     work: Work,

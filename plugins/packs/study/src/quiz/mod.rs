@@ -171,10 +171,11 @@ impl Quiz {
 /// so the budget is sufficient for each quiz that fits the default limit of the
 /// host.
 const UNITS_PER_BYTE: u64 = 110;
-/// The other fuel of a byte in a long text. A long text gives less output for
-/// its fuel than a question, so the budget has all the fuel.
+/// The fuel of each byte above `USUAL_TEXT_BYTES`, in addition to
+/// `UNITS_PER_BYTE`. A long text gives less output for its fuel than a question,
+/// so the budget has all the fuel.
 const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
-/// The usual length of a text between two marks.
+/// The usual length of a text between two colons, commas, or line ends.
 const USUAL_TEXT_BYTES: usize = 2_048;
 
 fn units_of_marks(text: &str) -> u64 {

@@ -1,6 +1,6 @@
 //! A decoder for deflate data (RFC 1951) that takes the measured fuel of each
-//! code from a [`Work`]. The decoder of `zlib-rs` does not tell the number of
-//! the codes, and some codes use many times the fuel of the usual ones.
+//! code from a [`Work`]. Some codes use many times the fuel of the usual ones, so
+//! the number of the bytes does not tell the fuel.
 
 use weavon_plugin_sdk::Failure;
 
@@ -13,8 +13,8 @@ const UNITS_PER_BLOCK: u64 = 270;
 /// The measured fuel to read the codes of a block and to make its tables.
 const UNITS_PER_TABLES: u64 = 112_000;
 const UNITS_PER_SECOND_ENTRY: u64 = 20;
-/// The measured fuel of a step, which reads three literals or fewer and one
-/// match or no match.
+/// The measured fuel of a step. A step reads two literals or fewer, and then a
+/// literal, a match, or the end of the block.
 const UNITS_PER_STEP: u64 = 95;
 const UNITS_PER_LITERAL: u64 = 35;
 const UNITS_PER_MATCH: u64 = 95;
@@ -27,7 +27,7 @@ const STEPS: usize = 1 << 10;
 const MAX_CODE_BITS: usize = 15;
 const MAX_MATCH: usize = 258;
 /// The longest output of a step.
-const MAX_STEP: usize = 3 + MAX_MATCH;
+const MAX_STEP: usize = 2 + MAX_MATCH;
 const END_OF_BLOCK: usize = 256;
 
 const LENGTH_BITS: [u8; 28] = [
@@ -39,7 +39,7 @@ const DISTANCE_BITS: [u8; 30] = [
 ];
 
 /// The meaning of a code. The lowest six bits are its length. From bit 8 to
-/// bit 15 there is the number of the extra bits. From bit 16 there is a literal,
+/// bit 12 there is the number of the extra bits. From bit 16 there is a literal,
 /// the first length or distance, or the start of a second table. An entry with
 /// no flag is wrong data.
 type Entry = u32;
@@ -103,7 +103,8 @@ impl<const BITS: usize, const LEN: usize> Table<BITS, LEN> {
                 longest = len;
             }
         }
-        // Only a code with one symbol can be incomplete.
+        // Only a code with no symbol, or with one symbol of one bit, can be
+        // incomplete.
         if free > 0 && longest > 1 {
             return Err(Failure::Malformed);
         }
@@ -263,7 +264,7 @@ impl Room<'_> {
     }
 }
 
-/// Copies `len` bytes to `at` from the distance `distance`. The copy can read
+/// Copies `len` bytes to `at` from `distance`, which is 1 or more. The copy can read
 /// bytes that it wrote. The result is the number of parts of the copy.
 ///
 /// # Panics

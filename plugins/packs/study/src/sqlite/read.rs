@@ -30,7 +30,7 @@ const UNITS_PER_HEADER_BYTE: u64 = 50;
 const UNITS_PER_ASCII_BYTE: u64 = 16;
 const UNITS_PER_UTF8_BYTE: u64 = 34;
 const UNITS_PER_UTF16_BYTE: u64 = 74;
-/// The measured fuel to replace a byte that is not UTF-8.
+/// The measured fuel for each byte of a text that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -619,8 +619,8 @@ impl<'i> Archive<'i> {
     }
 
     /// The name that a program with no regard to Unicode Path fields, or with a
-    /// different encoding, reads for `entry`. Bit 11 is not set. Text in code page
-    /// 437 is not usual in UTF-8, so it counts only for an entry that `has_path`.
+    /// different encoding, reads for `entry`. Bit 11 is not set. A stored name that
+    /// is not UTF-8 has a different reading only when the entry `has_path`.
     fn other_reading(&self, entry: &Entry, has_path: bool) -> Result<Option<OtherName>, Failure> {
         let raw = entry.raw_name.as_slice();
         let is_name = raw == entry.name.as_bytes();

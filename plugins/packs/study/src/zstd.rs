@@ -1,6 +1,6 @@
 //! A decoder for the Zstandard format (RFC 8878), which a new Anki package
 //! uses for its collection. The decoder does not use the checksum of the
-//! content, because the ZIP archive has a checksum of the same data.
+//! content, because the ZIP archive has a checksum of the compressed data.
 
 use weavon_plugin_kit::deflate::copy_match;
 use weavon_plugin_kit::work::Work;
@@ -32,7 +32,8 @@ const UNITS_PER_HUFFMAN_TABLE: u64 = 115_000;
 const UNITS_PER_TABLES: u64 = 170_000;
 /// The measured fuel of a sequence.
 const UNITS_PER_SEQUENCE: u64 = 400;
-/// The measured fuel to copy a part of a match that is longer than its distance.
+/// The measured fuel to copy each part after the first of a match that is longer
+/// than its distance.
 const UNITS_PER_REPEAT: u64 = 60;
 /// The measured fuel of a literal that has a Huffman code.
 const UNITS_PER_LITERAL: u64 = 34;
@@ -152,7 +153,7 @@ impl<'a> Bytes<'a> {
 struct Bits {
     /// Eight zero bytes, and then the sequence.
     bytes: Vec<u8>,
-    /// The position of the last bit that is not read.
+    /// The position after the last bit that is not read.
     at: i64,
 }
 
