@@ -76,7 +76,7 @@ pub(super) fn apply(
         });
         let first = images.next();
         let first = first.unwrap_or_else(|| Buffer::clear(work, linear));
-        let mut result = primitive.effect.run(first, images, xform);
+        let mut result = primitive.effect.run(first, images, xform, budget)?;
         if let Some(region) = primitive.region {
             result.clear_outside(region, xform);
         }
@@ -101,7 +101,8 @@ impl FilterEffect {
         mut image: Buffer,
         rest: impl Iterator<Item = Buffer>,
         xform: Transform,
-    ) -> Buffer {
+        budget: &FlattenBudget<'_>,
+    ) -> Result<Buffer, VectorError> {
         match self {
             Self::Blur(_, deviation) => {
                 let [across, down] = xform.ellipse_half_extents(*deviation);
@@ -135,6 +136,7 @@ impl FilterEffect {
             }
             Self::Merge(_) => {
                 for upper in rest {
+                    budget.check_deadline()?;
                     image.blend(&upper, |lower, upper| {
                         let keep = 1.0 - upper[3];
                         std::array::from_fn(|i| upper[i] + lower[i] * keep)
@@ -142,7 +144,7 @@ impl FilterEffect {
                 }
             }
         }
-        image
+        Ok(image)
     }
 }
 
