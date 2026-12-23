@@ -320,7 +320,7 @@ impl Html<'_> {
         })
     }
 
-    fn raw_accepted(&self, format: &Format) -> bool {
+    pub(super) fn raw_accepted(&self, format: &Format) -> bool {
         format == FormatId::Html
             || format == FormatId::Html4
             || (self.html5() && format == FormatId::Html5)

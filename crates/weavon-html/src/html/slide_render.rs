@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct GroupEnds {
+    position: weavon_layout::Mark,
+    count: usize,
+}
+
 impl Html<'_> {
     pub(crate) fn revealjs(&self) -> bool {
         self.slides
@@ -112,6 +118,7 @@ impl Html<'_> {
         self.flush_leaf_section_notes(section.rest, &[])?;
         self.out.newline();
         self.close(name);
+        self.group_ends = self.group_ends_here(0);
         if title {
             self.slide_group_depth += 1;
             let result = self.stream_then_lines(|w| {
@@ -128,11 +135,26 @@ impl Html<'_> {
             if wrap {
                 self.out.text("</section>");
             } else {
+                let count = self.last_group_ends();
                 self.out.cr();
+                self.group_ends = count.and_then(|count| self.group_ends_here(count + 1));
             }
         }
         self.toc_open.pop();
         Ok(())
+    }
+
+    fn group_ends_here(&self, count: usize) -> Option<GroupEnds> {
+        (!self.out.is_recording()).then(|| GroupEnds {
+            position: self.out.mark(),
+            count,
+        })
+    }
+
+    pub(super) fn last_group_ends(&self) -> Option<usize> {
+        self.group_ends
+            .filter(|ends| !self.out.wrote_since(ends.position))
+            .map(|ends| ends.count)
     }
 
     pub(super) fn section_children<B: Borrow<Block>>(

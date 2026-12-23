@@ -36,6 +36,7 @@ mod inlines;
 mod notes;
 mod sections;
 mod slide_render;
+mod template_body;
 
 use blocks::{
     csl_styles, is_csl_block_class, is_csl_style_class, min_heading_level, never_a_section,
@@ -71,47 +72,40 @@ pub(crate) fn write_with_slides(
     } else {
         None
     };
-    let mut writer = Html::new(options, version, context, min_level.unwrap_or(1));
-    writer.note_source = &doc.blocks;
     let slides = format.map(|format| Slides {
         format,
         level: options
             .slide_level
             .unwrap_or_else(|| weavon_core::shared::sections::slide_level(&doc.blocks)),
     });
-    writer.slides = slides;
-    writer.registry = weavon_highlight::load_registry(options)?;
-    let mut template_context = match options.template {
-        Some(_) => Some(writer.meta_context(&doc.meta)?),
-        None => None,
+    let start = |context: &Context| -> Result<_> {
+        let mut writer = Html::new(options, version, context, min_level.unwrap_or(1));
+        writer.slides = slides;
+        writer.registry = weavon_highlight::load_registry(options)?;
+        let fields = match options.template {
+            Some(_) => Some(writer.meta_context(&doc.meta)?),
+            None => None,
+        };
+        Ok((writer, fields))
     };
+    let (mut writer, mut template_context) = start(context)?;
     let width = match options.wrap_text {
         WrapOption::WrapAuto => usize::try_from(options.columns).ok(),
         WrapOption::WrapNone | WrapOption::WrapPreserve => None,
     };
-    writer.out = if options.template.is_some() {
-        Sink::recorder()
-    } else {
-        output_sink(width, context)
-    };
-    writer.out.reserve(doc.blocks.len().saturating_mul(256));
-    if let Some(slides) = slides {
-        let untitled = Block::header(
-            slides.level,
-            Attr::default(),
-            vec![Inline::Str("\0".into_text())],
-        );
-        let blocks = slides.prepare(&doc.blocks, &untitled, writer.max_depth)?;
-        if options.number_sections && blocks.iter().any(|block| std::ptr::eq(*block, &untitled)) {
-            writer.min_level = min_level.map_or(slides.level, |level| level.min(slides.level));
+    let body_sink = match (&options.template, &template_context) {
+        (Some(template), Some(fields)) if fields.get("body").is_none() => {
+            template_body::body_sink(template, width, context)
         }
-        writer.section_units(&blocks, None, 0, "\n", &[])?;
-    } else {
-        writer.section_blocks(&doc.blocks, 0)?;
-    }
-    // The notes that no section has taken go at the end of the document. A
-    // section that does not write its notes drops them (`flush_leaf_section_notes`).
-    writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
+        _ => None,
+    };
+    writer.out = match body_sink {
+        Some(sink) => sink,
+        None if options.template.is_some() => Sink::recorder(),
+        None => output_sink(width, context),
+    };
+    writer.document_body(&doc.blocks, min_level)?;
+    let known_line_ends = writer.known_body_line_ends(&doc.blocks);
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = match (&options.template, template_context.as_mut()) {
         (Some(template), Some(fields)) => {
@@ -130,12 +124,42 @@ pub(crate) fn write_with_slides(
                     .entry("highlighting-css".to_owned())
                     .or_insert(weavon_templates::Val::text(css));
             }
-            context.render_template_body(
-                template,
-                std::mem::take(fields),
-                out.into_tape(),
-                width,
-            )?
+            let record = || -> Result<Tape> {
+                let (mut writer, _) = start(context)?;
+                writer.document_body(&doc.blocks, min_level)?;
+                Ok(writer.out.into_tape())
+            };
+            #[cfg(test)]
+            let recorded = context.render_template_body(template, fields.clone(), record()?, width);
+            let (text, tape) = if out.is_recorder() {
+                (None, Some(out.into_tape()))
+            } else {
+                (out.finish(), None)
+            };
+            let joined = text.and_then(|body| {
+                template_body::join_template(
+                    template,
+                    fields,
+                    &body,
+                    known_line_ends,
+                    width,
+                    context,
+                )
+            });
+            #[cfg(test)]
+            if let (Some(joined), Ok(recorded)) = (&joined, recorded) {
+                assert_eq!(joined, &recorded, "the joined template differs");
+            }
+            match joined {
+                Some(output) => output,
+                None => {
+                    let body = match tape {
+                        Some(body) => body,
+                        None => record()?,
+                    };
+                    context.render_template_body(template, std::mem::take(fields), body, width)?
+                }
+            }
         }
         _ => {
             let mut out = finish_output(out, width, context)?;
@@ -399,6 +423,7 @@ pub(crate) struct Html<'a> {
     pub(crate) slides: Option<Slides>,
     /// Number of title sections that enclose the current Reveal.js section.
     slide_group_depth: usize,
+    group_ends: Option<slide_render::GroupEnds>,
     /// Incremental flags of enclosing divisions and list-only quotes.
     incremental_flags: Vec<bool>,
     /// The output: a layout sink, or a recorder for a template.
@@ -499,6 +524,7 @@ impl<'a> Html<'a> {
             cancel: context.cancel_token().cloned(),
             slides: None,
             slide_group_depth: 0,
+            group_ends: None,
             incremental_flags: Vec::new(),
             out: Sink::recorder(),
             notes: Vec::new(),
@@ -540,6 +566,45 @@ impl<'a> Html<'a> {
             code_buf: String::new(),
             highlight_session: None,
             last_highlight_syntax: None,
+        }
+    }
+}
+
+impl<'a> Html<'a> {
+    fn document_body(&mut self, blocks: &'a [Block], min_level: Option<i64>) -> Result<()> {
+        self.note_source = blocks;
+        self.out.reserve(blocks.len().saturating_mul(256));
+        if let Some(slides) = self.slides {
+            let untitled = Block::header(
+                slides.level,
+                Attr::default(),
+                vec![Inline::Str("\0".into_text())],
+            );
+            let blocks = slides.prepare(blocks, &untitled, self.max_depth)?;
+            if self.options.number_sections
+                && blocks.iter().any(|block| std::ptr::eq(*block, &untitled))
+            {
+                self.min_level = min_level.map_or(slides.level, |level| level.min(slides.level));
+            }
+            self.section_units(&blocks, None, 0, "\n", &[])?;
+        } else {
+            self.section_blocks(blocks, 0)?;
+        }
+        // The notes that no section has taken go at the end of the document. A
+        // section that does not write its notes drops them (`flush_leaf_section_notes`).
+        self.end_notes(ReferenceLocation::EndOfDocument, &[])
+    }
+
+    fn known_body_line_ends(&self, blocks: &[Block]) -> Option<usize> {
+        if self.slides.is_some() {
+            return self.last_group_ends().map(|count| count.clamp(1, 2));
+        }
+        match blocks.last()? {
+            Block::RawBlock(b) if self.raw_accepted(&b.0) => {
+                let content = b.1.trim_end_matches('\n');
+                (!content.is_empty()).then(|| b.1.len() - content.len())
+            }
+            _ => None,
         }
     }
 }
