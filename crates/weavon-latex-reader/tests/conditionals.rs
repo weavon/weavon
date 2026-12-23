@@ -298,6 +298,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fi_that_ended_a_conditional_ends_no_other_conditional() {
+        for (text, expected) in [
+            ("\\def\\m{\\ifq}\\m \\ifq A\\fi B\\ifq C\\fi D\\fi E", "E"),
+            ("\\ifq a\\else b\\fi c\\fi d", "d"),
+            ("\\ifq \\iffalse A\\fi B\\iffalse C\\fi D\\fi E", "BDE"),
+            ("\\foo[\\ifq ]\\iftrue A\\fi B\\fi C", "ABC"),
+            ("\\ifq \\foo[\\iffalse A\\fi ]\\iffalse C\\fi D\\fi E", "DE"),
+        ] {
+            assert_ok(
+                "latex",
+                &format!("\\iftrue \\newif\\ifq {text}\n"),
+                &format!("[ Para [ Str \"{expected}\" ] ]\n"),
+            );
+        }
+    }
+
+    #[test]
     fn a_word_in_a_verb_command_ends_before_the_first_character_that_is_no_letter() {
         for letter in ["é", "α", "中", "ª"] {
             assert_ok(

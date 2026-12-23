@@ -386,6 +386,19 @@ impl<'a, 'c> Parser<'a, 'c> {
         position
     }
 
+    /// The `\else` and the `\fi` of the conditional that starts at the token
+    /// `index`.
+    pub fn branches_of(
+        &self,
+        marks: &ConditionalMarks,
+        index: usize,
+    ) -> Option<(Option<CondMark>, CondMark)> {
+        if !marks.starts_at(index) {
+            return None;
+        }
+        self.branches_after(marks, index + 1, 1)
+    }
+
     pub fn branches_after(
         &self,
         marks: &ConditionalMarks,

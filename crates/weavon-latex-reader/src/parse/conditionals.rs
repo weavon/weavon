@@ -252,8 +252,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn conditional_in_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let at = self.raw_position();
         let parser = self.as_ref();
-        let conditionals = parser.conditional_marks();
-        let Some((else_mark, fi_mark)) = conditionals.branches(at) else {
+        let marks = parser.conditional_marks();
+        let Some((else_mark, fi_mark)) = parser.branches_of(marks, at) else {
             return Ok(false);
         };
         self.check_branch_depth(name, depth)?;
@@ -585,7 +585,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if is_consumed {
             return None;
         }
-        let (else_mark, fi_mark) = marks.branches(start)?;
+        let (else_mark, fi_mark) = self.branches_of(marks, start)?;
         if fi_mark.verb_tail.is_some() || else_mark.is_some_and(|mark| mark.verb_tail.is_some()) {
             return None;
         }

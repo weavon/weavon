@@ -321,20 +321,9 @@ impl ConditionalMarks {
         Some((divides.filter(|&word| word < end), end))
     }
 
-    fn found(&self, marks: (Option<usize>, usize)) -> Option<(Option<CondMark>, CondMark)> {
-        let (divides, end) = marks;
-        let divides = divides.and_then(|word| self.words.get(word).copied());
-        Some((divides, *self.words.get(end)?))
-    }
-
-    /// The `\else` and the `\fi` of the conditional that starts at the token
-    /// `index`.
-    pub fn branches(&self, index: usize) -> Option<(Option<CondMark>, CondMark)> {
-        let start = self.word_at(index)?;
-        if self.roles.get(start) != Some(&Role::Starts) {
-            return None;
-        }
-        self.found(self.marks_from(start + 1)?)
+    pub fn starts_at(&self, index: usize) -> bool {
+        let word = self.word_at(index);
+        word.is_some_and(|word| self.roles.get(word) == Some(&Role::Starts))
     }
 
     pub fn branches_in(&self, range: Range<usize>, open: usize) -> (Option<CondMark>, BranchEnd) {
@@ -397,9 +386,16 @@ mod tests {
     }
 
     fn found(marks: &ConditionalMarks) -> Vec<Option<(Option<usize>, usize)>> {
-        (0..marks.words.len())
+        let size = marks.words.len();
+        (0..size)
             .map(|index| {
-                let (divides, end) = marks.branches(index)?;
+                if !marks.starts_at(index) {
+                    return None;
+                }
+                let (divides, end) = marks.branches_in(index + 1..size, 1);
+                let BranchEnd::Found(end) = end else {
+                    return None;
+                };
                 assert_eq!(marks.start_of(end.index), Some(index));
                 if let Some(divides) = divides {
                     assert_eq!(marks.start_of(divides.index), Some(index));
@@ -409,35 +405,32 @@ mod tests {
             .collect()
     }
 
-    /// The branches of the outermost of `open` conditionals that start before
-    /// `words`, from the roles only.
     fn branches_of_a_stack(
         roles: &[Role],
         words: Range<usize>,
         mut open: usize,
-    ) -> (Option<usize>, Result<usize, usize>) {
+    ) -> (Option<CondMark>, BranchEnd) {
+        let mark = |index| CondMark {
+            index,
+            verb_tail: None,
+        };
         let mut divides = None;
         for word in words {
             match roles[word] {
                 Role::Starts => open += 1,
-                Role::Divides if open == 1 => divides = divides.or(Some(word)),
-                Role::Ends if open == 1 => return (divides, Ok(word)),
+                Role::Divides if open == 1 => divides = divides.or(Some(mark(word))),
+                Role::Ends if open == 1 => return (divides, BranchEnd::Found(mark(word))),
                 Role::Ends => open -= 1,
                 Role::Divides | Role::None => {}
             }
         }
-        (divides, Err(open))
+        (divides, BranchEnd::StillOpen(open))
     }
 
     fn assert_branches_of_a_stack(marks: &ConditionalMarks, words: Range<usize>) {
         for open in 1..=3 {
-            let (divides, end) = marks.branches_in(words.clone(), open);
-            let end = match end {
-                BranchEnd::Found(end) => Ok(end.index),
-                BranchEnd::StillOpen(open) => Err(open),
-            };
             assert_eq!(
-                (divides.map(|mark| mark.index), end),
+                marks.branches_in(words.clone(), open),
                 branches_of_a_stack(&marks.roles, words.clone(), open),
                 "{:?} {words:?} {open}",
                 marks.roles
