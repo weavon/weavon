@@ -687,6 +687,10 @@ impl Renderer<'_> {
             Inline::Image(b) => {
                 let (attr, items, target) = &**b;
                 let name = weavon_core::shared::image_file_name(&target.url);
+                if name.len() > self.text_limit {
+                    self.output_left = None;
+                    return Doc::default();
+                }
                 let (base, ext) = name
                     .rsplit_once('.')
                     .filter(|(_, suffix)| !suffix.contains('/'))
@@ -705,14 +709,9 @@ impl Renderer<'_> {
                 command(
                     "image",
                     text(weavon_data::concat_slices(&[
-                        &self.escape(base),
-                        ",",
-                        &width,
-                        ",",
-                        &height,
-                        ",",
+                        base, ",", &width, ",", &height, ",",
                     ])) + alt
-                        + text(weavon_data::concat2(",", &self.escape(ext))),
+                        + text(weavon_data::concat2(",", ext)),
                 )
             }
         }
