@@ -120,8 +120,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// Consumes the text of an option up to the `]` that ends it, and gives
-    /// each token to `keep`. After the deadline, the rest of the option stays in
-    /// the input, so the caller has a next round.
+    /// each token to `keep`.
     fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) {
         let mut inner_brackets = option.inner_brackets;
         for read in 0usize.. {
@@ -153,8 +152,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// Lets the next round check the deadline. The next tokens do not expand, so
-    /// no expansion fails before that round.
+    /// Lets the next round check the deadline. The rest of the input stays, so
+    /// there is a next round, and no macro of it fails before that round.
     fn stop_at_next_round(&mut self) {
         self.rounds -= self.rounds % DEADLINE_ROUNDS;
         let input = self.tokens.iter_mut().skip(self.position);
@@ -217,7 +216,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             open: Vec::new(),
             without_end: 0,
             is_cut: false,
-            opened_by: HashMap::new(),
+            macro_opens_by_word: HashMap::new(),
         }
     }
 
@@ -360,9 +359,7 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     without_end: usize,
     /// True when `count` stopped the search for the end of a branch.
     is_cut: bool,
-    /// The results of [`Parser::macro_opens`], so that an option with many
-    /// calls of a macro reads its body one time.
-    opened_by: HashMap<&'p str, Option<bool>>,
+    macro_opens_by_word: HashMap<&'p str, Option<bool>>,
 }
 
 impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
@@ -411,7 +408,7 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
         if !parser.macros_open || tok.frozen {
             return None;
         }
-        let opens = self.opened_by.entry(parser.tok_word(tok)?);
+        let opens = self.macro_opens_by_word.entry(parser.tok_word(tok)?);
         *opens.or_insert_with(|| parser.macro_opens(tok))
     }
 

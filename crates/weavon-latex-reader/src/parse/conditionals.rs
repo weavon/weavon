@@ -323,17 +323,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let tail = tail.trim_start_matches([' ', '\t']).to_owned();
         let tail_at = text.len() - tail.len();
         if !tail.is_empty() {
-            let lhs = self.extensions.contains(Extension::LiterateHaskell);
-            let arena_end = self.pool.push_str("")?.byte_start();
-            let mut rest = tokenize_into_arena(&tail, &mut self.pool, lhs)?;
-            for token in &mut rest {
-                let at = tail_at + token.span.byte_start() - arena_end;
-                token.span = tok.span.slice(at, token.span.len());
-            }
+            let rest = self.tokenize_in_place(&tail, tok.span, tail_at)?;
             self.expanded += rest.len();
             self.pending.extend(rest.into_iter().rev());
         }
         Ok(())
+    }
+
+    /// The tokens of `text`, with the positions of `text` at `offset` in `span`.
+    fn tokenize_in_place(&mut self, text: &str, span: TextSpan, offset: usize) -> R<Vec<Tok>> {
+        let lhs = self.extensions.contains(Extension::LiterateHaskell);
+        let arena_end = self.pool.push_str("")?.byte_start();
+        let mut tokens = tokenize_into_arena(text, &mut self.pool, lhs)?;
+        for tok in &mut tokens {
+            let at = offset + tok.span.byte_start() - arena_end;
+            tok.span = span.slice(at, tok.span.len());
+        }
+        Ok(tokens)
     }
 
     fn mark_conditional_break(&mut self, at: usize) {
