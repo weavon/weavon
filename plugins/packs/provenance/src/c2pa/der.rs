@@ -24,9 +24,9 @@ const EXPLICIT_2: u8 = 0xA2;
 const EXPLICIT_3: u8 = 0xA3;
 /// The longest digest, of SHA-512.
 const MAX_DIGEST: usize = 64;
-/// The longest text that an authority adds to its status.
+/// The most bytes of all parts of the text in a status.
 const MAX_STATUS_TEXT: usize = 1 << 10;
-/// The longest list of extensions or of attributes.
+/// The most bytes of a list of extensions or of attributes.
 const MAX_LIST: usize = 32 << 10;
 
 /// An algorithm has an identifier and at most one parameter, which `parameter`
@@ -270,7 +270,7 @@ pub(super) fn stamp_time(bytes: &[u8], work: &Work) -> Result<Option<String>, Fa
 }
 
 /// The authority gives a time stamp with the status 0, or 1 when it changed the
-/// request. The status can have a text.
+/// request.
 fn response(fields: &mut Elements<'_>) -> Result<Time, Failure> {
     let status = fields.inside(SEQUENCE, |status| {
         let number = status.plain(INTEGER)?;

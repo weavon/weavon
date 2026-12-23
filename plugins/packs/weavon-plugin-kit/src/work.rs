@@ -49,7 +49,7 @@ impl Work {
         Ok(())
     }
 
-    /// Gives back `units` of a step that gave output.
+    /// Adds `units` to the budget, for example after a step that gave output.
     pub fn give_back(&self, units: u64) {
         self.left.set(self.left.get().saturating_add(units));
     }

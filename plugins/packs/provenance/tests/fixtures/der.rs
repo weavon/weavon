@@ -68,7 +68,7 @@ pub(crate) struct CertificateParts<'b> {
     pub(crate) name: &'b [u8],
     /// The fields at the end of the body.
     pub(crate) last_fields: &'b [u8],
-    /// The bits of the signature.
+    /// The content of the bit string of the signature.
     pub(crate) signature: &'b [u8],
     pub(crate) more: &'b [u8],
 }
@@ -245,7 +245,6 @@ pub(crate) fn ocsp_response_at(time: &[u8]) -> Vec<u8> {
     answer(&answer_data(time, b""), b"")
 }
 
-/// A certificate check with an empty list of certificates.
 pub(crate) fn ocsp_response_with_no_answer() -> Vec<u8> {
     let name = element(0xA1, &sequence(&[]));
     let time = element(GENERALIZED_TIME, ANSWER_TIME);

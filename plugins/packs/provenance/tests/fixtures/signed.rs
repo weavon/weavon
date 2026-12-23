@@ -323,7 +323,7 @@ pub(crate) fn full_certificate() -> Vec<u8> {
     unsigned_certificate(Value::Bytes(certificate_with_fields(&last.concat())))
 }
 
-/// A certificate with a name of each type of text.
+/// A certificate with a name in each type of text whose characters have a rule.
 pub(crate) fn certificate_with_names() -> Vec<u8> {
     let names = [
         common_name(0x13, b"A-Z (a/z), 'it': 0.9+1=? "),

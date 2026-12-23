@@ -85,7 +85,6 @@ pub(super) struct Item {
     /// The index of a ZIP entry, or the offset of a file in a tar archive.
     pub(super) at: u64,
     pub(super) name_problem: Option<&'static str>,
-    /// The names that a different program can read.
     pub(super) other_names: Vec<OtherName>,
     /// The path in a tar header, when a different record has the full path. A
     /// program that does not know the record reads this path.
@@ -326,8 +325,9 @@ fn clash(previous: &Placed, next: &Placed) -> Option<&'static str> {
     }
 }
 
-/// Adds a finding for a tar header whose path is not a short form of the full
-/// path. `previous` is before `header` in the order of [`places`].
+/// Adds an error for the path of a tar header that goes out of the bag or that
+/// selects a different file, and a warning for a path that is not a short form of
+/// the full path. `previous` is before `header` in the order of [`places`].
 fn check_header_path(
     header: &Placed,
     path: &str,

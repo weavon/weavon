@@ -282,8 +282,8 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Tells whether bit 11 of the flags is correct. It tells that the stored
-    /// name is UTF-8.
+    /// Tells whether the stored name is UTF-8 when bit 11 of the flags is set.
+    /// Without this bit, each name is correct.
     pub fn has_correct_name(&self) -> bool {
         self.location.flags & UTF8_NAME == 0 || std::str::from_utf8(&self.raw_name).is_ok()
     }
@@ -314,7 +314,6 @@ impl Entry {
     }
 }
 
-/// The parts of a local header that the central directory can contradict.
 struct Local {
     flags: u16,
     /// The place of the extra fields. The data of the entry is after them.
