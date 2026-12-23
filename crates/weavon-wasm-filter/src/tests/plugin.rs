@@ -10,13 +10,17 @@ const RETURN: u8 = 0x0F;
 const I32_NE: u8 = 0x47;
 const I32_LT_S: u8 = 0x48;
 const I64_NE: u8 = 0x52;
+const I64_GT_S: u8 = 0x55;
 const I64_ADD: u8 = 0x7C;
 const I64_SUB: u8 = 0x7D;
 const I64_SHR_U: u8 = 0x88;
+const I32_WRAP_I64: u8 = 0xA7;
+const I64_STORE: u8 = 0x37;
 
 const INPUT_SIZE: u8 = 0;
 const READ_AT: u8 = 1;
 const WRITE: u8 = 2;
+const REMAINING_FUEL: u8 = 3;
 
 const INVALID: i32 = PluginErrorCode::InvalidArgument.code();
 const READ_LIMIT: i32 = PluginErrorCode::ReadLimit.code();
@@ -41,6 +45,23 @@ fn plugin(body: &[u8], locals: &[(u32, u8)]) -> Vec<u8> {
     let run = b.func(&[], &[I32], locals, body);
     b.export("weavon_plugin_run", 0, run);
     b.build()
+}
+
+fn fuel_plugin(body: &[u8]) -> Vec<u8> {
+    let mut b = imports();
+    let index = b.import("weavon", "remaining_fuel", &[], &[I64]);
+    assert_eq!(index, u32::from(REMAINING_FUEL));
+    b.memory(1, None);
+    let run = b.func(&[], &[I32], &[], body);
+    b.export("weavon_plugin_run", 0, run);
+    b.build()
+}
+
+fn with_fuel(max_fuel: u64) -> PluginLimits {
+    PluginLimits {
+        max_fuel,
+        ..PluginLimits::default()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -331,6 +352,90 @@ fn fuel_for_each_read_byte_stops_a_plugin_that_reads_in_a_loop() {
 }
 
 #[test]
+fn remaining_fuel_falls_by_the_fuel_that_the_plugin_uses() {
+    let store_fuel_at = |ptr: i32| asm![i32c(ptr), [CALL, REMAINING_FUEL, I64_STORE, 3, 0]];
+    let body = asm![
+        store_fuel_at(0),
+        store_fuel_at(8),
+        i64c(0),
+        i32c(64),
+        i32c(4096),
+        [CALL, READ_AT, DROP],
+        store_fuel_at(16),
+        i32c(0),
+        i32c(24),
+        [CALL, WRITE],
+    ];
+    let wasm = fuel_plugin(&body);
+    for limits in [PluginLimits::restricted(), with_fuel(500_000_000)] {
+        let output = run_plugin(&wasm, &Pattern::new(1 << 20), &limits).unwrap();
+        let seen: Vec<i64> = output
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&bytes| i64::from_le_bytes(bytes))
+            .collect();
+        let first = i64::try_from(limits.max_fuel).unwrap() - 2;
+        assert_eq!(seen, [first, first - 3, first - 3 - (5 + 4096) - 3]);
+    }
+}
+
+#[test]
+fn a_plugin_that_watches_its_fuel_stops_itself_before_the_limit() {
+    let body = asm![
+        [LOOP, VOID],
+        i64c(0),
+        i32c(0),
+        i32c(4096),
+        [CALL, READ_AT, DROP, CALL, REMAINING_FUEL],
+        i64c(10_000),
+        [I64_GT_S, BR_IF, 0, END],
+        i32c(3),
+    ];
+    let wasm = fuel_plugin(&body);
+    let mut read = Vec::new();
+    for limits in [PluginLimits::restricted(), with_fuel(500_000_000)] {
+        let source = Pattern::new(1 << 20);
+        let result = run_plugin(&wasm, &source, &limits);
+        assert!(
+            matches!(result, Err(PluginError::PluginReturned(3))),
+            "{result:?}"
+        );
+        assert!(source.given() > limits.max_fuel / 100 * 99);
+        read.push(source.given());
+    }
+    assert!(read[1] > 19 * read[0]);
+}
+
+#[test]
+fn remaining_fuel_at_the_ends_of_its_range() {
+    let wasm = fuel_plugin(&[CALL, REMAINING_FUEL, I32_WRAP_I64]);
+    let run = |max_fuel| run_plugin(&wasm, &Pattern::new(0), &with_fuel(max_fuel));
+    for max_fuel in [0, 1, 2] {
+        let result = run(max_fuel);
+        assert!(matches!(result, Err(PluginError::OutOfFuel)), "{result:?}");
+    }
+    let result = run(3);
+    assert!(
+        matches!(result, Err(PluginError::PluginReturned(2))),
+        "{result:?}"
+    );
+
+    let body = asm![[CALL, REMAINING_FUEL], i64c(i64::MAX), [I64_NE]];
+    let wasm = fuel_plugin(&body);
+    for max_fuel in [1 << 63, u64::MAX] {
+        run_plugin(&wasm, &Pattern::new(0), &with_fuel(max_fuel)).unwrap();
+    }
+
+    let wasm = fuel_plugin(&asm![
+        [LOOP, VOID, CALL, REMAINING_FUEL, DROP, BR, 0, END],
+        i32c(0),
+    ]);
+    let result = run_plugin(&wasm, &Pattern::new(0), &with_fuel(1_000_000));
+    assert!(matches!(result, Err(PluginError::OutOfFuel)), "{result:?}");
+}
+
+#[test]
 fn a_limit_on_the_last_fuel_unit_is_not_out_of_fuel() {
     let mut b = imports();
     b.memory(1, None);
@@ -519,6 +624,12 @@ fn a_plugin_has_only_the_weavon_imports_and_needs_its_two_exports() {
     assert_eq!(
         rejected(&finish(b)),
         WasmError::Link("wrong type for weavon::read_at".into())
+    );
+    let mut b = Builder::default();
+    b.import("weavon", "remaining_fuel", &[], &[I32]);
+    assert_eq!(
+        rejected(&finish(b)),
+        WasmError::Link("wrong type for weavon::remaining_fuel".into())
     );
     let mut b = Builder::default();
     b.import("weavon", "open", &[I32], &[I32]);
