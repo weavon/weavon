@@ -30,6 +30,8 @@ pub(super) enum Key {
 impl Key {
     /// Reads a key with the DER form of PKCS#8 (RFC 5208) or of SEC 1
     /// (RFC 5915).
+    #[cold]
+    #[inline(never)]
     fn from_der(der: &[u8]) -> Option<Self> {
         let mut key = only(der, SEQUENCE)?;
         element(&mut key, INTEGER)?;
@@ -83,6 +85,8 @@ pub(super) struct Signer {
 impl Signer {
     /// Reads the key from `key`, and the certificates from `certificates` or
     /// from `key`.
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(key: &str, certificates: Option<&str>) -> Result<Self> {
         let file = Secret(read(Path::new(key), MAX_FILE)?);
         let mut found = blocks(&file.0).unwrap_or_default();

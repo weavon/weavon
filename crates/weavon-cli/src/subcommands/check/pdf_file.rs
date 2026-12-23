@@ -52,6 +52,8 @@ impl<'a> PdfChecks<'a> {
         Ok(names)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         file: &[u8],

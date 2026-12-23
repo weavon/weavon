@@ -26,6 +26,8 @@ mod source;
 
 const LISTED: usize = 20;
 
+#[cold]
+#[inline(never)]
 pub(super) fn run(files: &[String]) -> Result<i32> {
     let [base, ours, theirs, path] = files else {
         return Err(crate::opt_err(
@@ -41,6 +43,8 @@ pub(super) fn run(files: &[String]) -> Result<i32> {
         .inspect_err(|_| note(&format!("{path}: no merge. The file of ours stays.")))
 }
 
+#[cold]
+#[inline(never)]
 fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> {
     let read = |file: &str| read_bytes(Some(file), &mut native_context());
     let base = read(base)?;
@@ -158,6 +162,8 @@ fn push_lines(text: &mut String, lines: impl ExactSizeIterator<Item = String>) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn write_docx(
     merged: &mut Pandoc,
     source: OfficeShadow,
@@ -201,6 +207,8 @@ fn docx_extensions() -> Extensions {
     extensions
 }
 
+#[cold]
+#[inline(never)]
 fn conflict_text(conflicts: &[Conflict]) -> String {
     let count = match conflicts.len() {
         1 => "1 conflict".to_owned(),

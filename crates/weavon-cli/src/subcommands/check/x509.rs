@@ -113,6 +113,8 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
     Some(blocks)
 }
 
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn certificates(
     blocks: Option<Vec<Block<'_>>>,
 ) -> std::result::Result<Vec<Certificate>, String> {
@@ -132,6 +134,8 @@ pub(in crate::subcommands) fn certificates(
 }
 
 /// Reads the certificates of a PEM or a DER file.
+#[cold]
+#[inline(never)]
 pub(super) fn read_certificates(path: &str) -> Result<Vec<Certificate>> {
     let file = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_FILE))
         .map_err(|error| crate::native::hints::native_io_error(path, &error))?;

@@ -39,6 +39,8 @@ struct Options {
     policy: SigningPolicy,
 }
 
+#[cold]
+#[inline(never)]
 fn parse(args: &[String]) -> Result<Options> {
     let mut args = Args::new(
         "pdf sign",
@@ -77,6 +79,8 @@ fn parse(args: &[String]) -> Result<Options> {
     Ok(options)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn run(args: &[String]) -> Result<i32> {
     let options = parse(args)?;
     let (Some(file), Some(key)) = (&options.file, &options.key) else {
@@ -142,6 +146,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
 
 /// Returns the first name `Signature1`, `Signature2` and so on that no
 /// signature has.
+#[cold]
+#[inline(never)]
 fn free_field(file: &[u8], options: &CheckOptions<'_>) -> Result<String> {
     let reports = check_signatures(file, options).map_err(failed)?;
     let names = (1..=reports.len() + 1).map(|number| format!("Signature{number}"));

@@ -97,6 +97,8 @@ pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Ve
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
     let mut context = native_context();
     if !sandbox || is_stdin(Some(path)) {
@@ -287,6 +289,8 @@ pub(super) fn load_bytes(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn include_error(error: Error, context: &mut Context) -> Error {
     let note = match context.host().is_sandboxed() {
         true => "\n  = help: --sandbox reads no included file",

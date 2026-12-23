@@ -187,6 +187,8 @@ fn rename(doc: &mut Pandoc, comments: &mut Comments, new_ids: &NewIds) {
 
 /// Word numbers the comments again when it saves a file, so a number names
 /// different comments in two files.
+#[cold]
+#[inline(never)]
 pub(super) fn align(base: Option<&mut Side>, ours: &Side, theirs: &mut Side) -> bool {
     let empty = Comments::new();
     let base_comments = base.as_ref().map_or(&empty, |base| &base.comments);
@@ -227,6 +229,8 @@ pub(super) fn align(base: Option<&mut Side>, ours: &Side, theirs: &mut Side) -> 
     both_changed
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn merge(base: &Comments, ours: &Comments, theirs: &Comments) -> Comments {
     let mut merged = ours.clone();
     for (id, comment) in theirs {
@@ -245,6 +249,8 @@ pub(super) enum Settled {
     },
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn settle(
     ours: &mut Vec<Inline>,
     base: &mut Vec<Inline>,
@@ -337,6 +343,8 @@ fn new_place(at: usize, inline: &Inline, old: &[Inline], new: &[Inline]) -> usiz
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn separate(doc: &mut Pandoc, comments: &mut Comments) {
     let mut ids = FreeIds::new(&[comments]);
     let mut counts = HashMap::<_, usize>::new();
@@ -365,6 +373,8 @@ pub(super) fn drop_deleted(doc: &Pandoc, comments: &mut Comments) {
     comments.retain(|id, _| used.contains(id));
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn use_ids_of(
     doc: &mut Pandoc,
     comments: &mut Comments,

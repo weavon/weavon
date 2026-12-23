@@ -76,6 +76,8 @@ impl<'a> CitationCheck<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         bytes: &[u8],
@@ -114,6 +116,8 @@ impl<'a> CitationCheck<'a> {
     }
 
     /// W009 does not run for a document with no bibliography.
+    #[cold]
+    #[inline(never)]
     fn check_keys(
         &self,
         doc: &Pandoc,
@@ -168,6 +172,8 @@ impl<'a> CitationCheck<'a> {
         self.sources.iter().any(|(id, _)| *id == key)
     }
 
+    #[cold]
+    #[inline(never)]
     fn check_quotes(
         &self,
         doc: &Pandoc,
@@ -231,6 +237,8 @@ impl Visitor for Keys {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn read_source(
     key: &str,
     path: &str,
@@ -260,6 +268,8 @@ fn cited<'k>(keys: impl IntoIterator<Item = &'k String>) -> String {
     line_text(&keys.join(", "))
 }
 
+#[cold]
+#[inline(never)]
 fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
     let text = excerpt(&quote.text);
     let sources = cited(&quote.sources);

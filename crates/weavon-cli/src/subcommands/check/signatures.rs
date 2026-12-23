@@ -18,6 +18,8 @@ use crate::terminal::line_text;
 
 /// Checks each signature of `file`. `trusted` is the file of the trusted
 /// certificates.
+#[cold]
+#[inline(never)]
 pub(super) fn check(
     file: &[u8],
     trusted: Option<&str>,
@@ -71,6 +73,8 @@ fn status(report: &SignatureReport) -> &'static str {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
     let field = line_text(&report.field);
     let error = |code: &str, message: String| Diagnostic::new(code, Severity::Error, message);
@@ -216,6 +220,8 @@ fn utc(unix_seconds: i64) -> String {
     weavon_data::iso_datetime(year, month, day, time)
 }
 
+#[cold]
+#[inline(never)]
 fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
     let field = line_text(&report.field);
     let kind = kind_name(report.kind);
@@ -265,6 +271,8 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn write_json(out: &mut JsonWriter, report: &SignatureReport, len: u64) {
     out.object(|out| {
         out.field_str("field", &report.field)

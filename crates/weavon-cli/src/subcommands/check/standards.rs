@@ -45,6 +45,8 @@ impl Profile {
 
 /// Checks `file` against the profile that its metadata names. When the
 /// metadata does not name `wanted`, the check uses the newest edition.
+#[cold]
+#[inline(never)]
 pub(super) fn pdfx(
     file: &[u8],
     wanted: &Profile,
@@ -88,6 +90,8 @@ pub(super) fn pdfx(
     Ok(detail("pdfx", &fields, name, &rows))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<Detail> {
     let source = SliceSource(file);
     let doc = CosDoc::open(&source, limits()).map_err(failed)?;

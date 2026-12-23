@@ -33,6 +33,8 @@ pub(super) struct Request<'a> {
 }
 
 /// Writes the matrix, and returns whether a clause or a page differs.
+#[cold]
+#[inline(never)]
 pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let options = LoadOptions {
         from: request.from,
@@ -96,6 +98,8 @@ fn failed(error: impl std::fmt::Display) -> weavon::Error {
     crate::opt_err_fmt(format_args!("weavon diff: {error}"))
 }
 
+#[cold]
+#[inline(never)]
 fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     let (old, new) = (change.old, change.new);
     if change.diff.is_unchanged() {
@@ -113,6 +117,8 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     ]
 }
 
+#[cold]
+#[inline(never)]
 fn page_text(page: &PagePair) -> String {
     let (old, new) = match (&page.old, &page.new) {
         (Some(old), Some(new)) => (old, new),
@@ -141,6 +147,8 @@ fn page_text(page: &PagePair) -> String {
     format!("Page {}: {}", new.number.get(), parts.join(", "))
 }
 
+#[cold]
+#[inline(never)]
 fn pages_json(changes: &[PageChanges<'_>]) -> String {
     let mut json = JsonWriter::new();
     json.array(|out| {

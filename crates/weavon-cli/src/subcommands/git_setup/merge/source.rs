@@ -44,6 +44,8 @@ pub(super) struct Side {
 }
 
 impl Side {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(bytes: Vec<u8>, names: &mut MediaNames) -> Result<Self> {
         let mut context = run_context(true);
         context.set_preserve_office_shadow(true);
@@ -91,6 +93,8 @@ impl Side {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn with_texts(
         self,
         merged: &Pandoc,
@@ -108,6 +112,8 @@ impl Side {
         &self.source.package
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn unseen(&self) -> Unseen {
         let mut unseen = Unseen::default();
         for (path, bytes) in &self.package().entries {
@@ -199,6 +205,8 @@ pub(super) struct Unseen {
 impl Unseen {
     /// Returns the name of each part with a change of theirs that the merged
     /// file does not have.
+    #[cold]
+    #[inline(never)]
     pub(super) fn missing([base, ours, theirs]: &[Self; 3], merged: &Self) -> Vec<&'static str> {
         let has_change = |part: fn(&Self) -> &BTreeSet<String>| {
             part(theirs) != part(base) && part(theirs) != part(merged)
@@ -248,6 +256,8 @@ fn run_text(xml: &str) -> String {
 /// Returns the package of ours with the XML of each merged block, and the
 /// place of each merged block that has no XML. Refuses a file of ours with a
 /// block that has no source, because the merged file would lose a part of ours.
+#[cold]
+#[inline(never)]
 pub(super) fn of_merge(
     merged: &mut Pandoc,
     comments: &Comments,
@@ -493,6 +503,8 @@ fn paragraphs(doc: &Pandoc, by: &Attribution) -> Vec<Paragraph> {
 
 /// Leaves a paragraph as it is when its place is not sure or an edit fails.
 /// The merge then writes the block again or stops.
+#[cold]
+#[inline(never)]
 fn put_texts(
     side: &Side,
     merged: &Pandoc,
@@ -610,6 +622,8 @@ fn plain_text(inlines: &[Inline]) -> Option<String> {
     Some(text)
 }
 
+#[cold]
+#[inline(never)]
 fn new_comments(
     old: &[(Text, Range<usize>)],
     new: &Paragraph,
@@ -634,6 +648,8 @@ fn new_comments(
     comments.collect()
 }
 
+#[cold]
+#[inline(never)]
 fn edits(
     place: &DocxParagraph,
     body_xml: &[u8],
