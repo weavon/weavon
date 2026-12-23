@@ -15,3 +15,7 @@
 - The LaTeX reader reads `\ifthenelse` and `\ifpdf` as commands also after many `\newif` definitions, as Pandoc does.
 - A character after an option that ends in a branch of a conditional is no longer a citation key, as in Pandoc.
 - The LaTeX reader looks for the end of `$` math in macros in less time, and stops at the time limit also inside a paragraph.
+- The LaTeX reader reads the next argument when a `\fi` or an `\else` comes after an option, as in `\cite[\iftrue a ] \fi {k}`. An error in such a command has the position that Pandoc gives.
+- The LaTeX reader counts a macro such as `\def\t{\iffalse}` as a conditional in a branch that it skips, as Pandoc does.
+- The LaTeX reader reads a `\fi` in the text of a `\verb` in a skipped branch, as Pandoc does.
+- The LaTeX reader reads macros that open conditionals in less time, and stops at the time limit also before the first step.
