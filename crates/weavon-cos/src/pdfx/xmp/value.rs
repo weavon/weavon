@@ -52,7 +52,7 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Builder {
     stack: Vec<Frame>,
-    has_rdf: bool,
+    pub(super) has_rdf: bool,
     pub(super) defect: Option<&'static str>,
 }
 

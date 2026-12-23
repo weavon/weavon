@@ -193,6 +193,9 @@ impl Reader {
     }
 
     fn close(&mut self, value: Option<Value>, place: Range<usize>) {
+        if self.level == self.rdf {
+            self.rdf = 0;
+        }
         let Some(mut property) = self.property.take() else {
             return;
         };
@@ -221,6 +224,9 @@ impl Xmp {
         let mut reader = Reader::default();
         let visit = &mut |event: Event<'_>| reader.event(event);
         read(packet, Grammar::Packet, limits, visit)?;
+        if !reader.values.has_rdf {
+            reader.values.refuse("the packet has no RDF element");
+        }
         reader.xmp.rdf_defect = reader.values.defect;
         Ok(reader.xmp)
     }
