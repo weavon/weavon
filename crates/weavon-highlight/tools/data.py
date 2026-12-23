@@ -33,6 +33,10 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 CRATE = "crates/weavon-highlight"
 SEP = "\x0c"
@@ -389,6 +393,7 @@ def cases():
 
 def oracle():
     pandoc = os.environ["WEAVON_ORACLE_PANDOC"]
+    checked_oracle(pandoc)
     with open(f"{CRATE}/data/samples.txt", encoding="utf-8") as f:
         samples = parse_samples(f.read())
     muts = mutations(samples)
@@ -444,6 +449,7 @@ def long_code(prefix, unit, reps, suffix, rows, sep, tail):
 
 def oracle_long():
     pandoc = os.environ["WEAVON_ORACLE_PANDOC"]
+    checked_oracle(pandoc)
     out = []
     for name, lang, *spec in LONG:
         code = long_code(*spec)

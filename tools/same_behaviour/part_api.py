@@ -10,21 +10,31 @@ block with the same generics and bounds, for example in a child module, gives
 no difference. A move into a block with other bounds is a difference.
 A type of a different compared crate has its public path, not the path of its
 definition.
+
+    python3 -B tools/same_behaviour/part_api.py --baseline VERSION CRATE...
+
+As a program, the file compares crates of this checkout with their release on
+crates.io. It refuses each breaking change that `spec/api-breaks.toml` does not
+approve.
 """
 
+import argparse
 import hashlib
 import json
 import re
 import shutil
+import sys
 from pathlib import Path
 
-from sides import KitError
+from api_breaks import approval_errors, breaking_changes
+from sides import REPO, KitError, Side, load_module
 
 NAME = "api"
 FORMAT_VERSIONS = {61}
 KEPT_ATTRIBUTES = re.compile(r"non_exhaustive|must_use|repr|deprecated|no_mangle|export_name|automatically_derived")
 LIBRARY_KINDS = {"lib", "rlib", "cdylib", "staticlib"}
 ID_LISTS = {"fields", "variants", "items", "implementations", "tuple"}
+APPROVALS = REPO / "spec" / "api-breaks.toml"
 
 
 class Reader:
@@ -162,9 +172,9 @@ class Reader:
                     cleaned[name] = self.resolve_ids(inner, name)
             return cleaned
         if isinstance(value, list):
-            if key in ID_LISTS:
-                children = [self.child(c) for c in value if c is not None]
-                return sorted(c for c in children if c is not None)
+            if key in ID_LISTS and not any(isinstance(v, dict) for v in value):
+                children = {json.dumps(None) if c is None else self.child(c) for c in value}
+                return sorted(children - {None})
             return [self.resolve_ids(v) for v in value]
         return value
 
@@ -251,3 +261,42 @@ def run(sides, crates):
         else:
             differences += compare(crate, base[crate], head[crate])
     return differences
+
+
+def release_side(folder, baseline, crates):
+    (folder / "src").mkdir(parents=True, exist_ok=True)
+    (folder / "src" / "lib.rs").write_text("", encoding="utf-8")
+    dependencies = "".join(f'{crate} = "={baseline}"\n' for crate in crates)
+    (folder / "Cargo.toml").write_text(
+        f'[package]\nname = "api-baseline"\nedition = "2021"\n\n[workspace]\n\n[dependencies]\n{dependencies}',
+        encoding="utf-8",
+    )
+    return Side("base", baseline, folder, folder / "target", folder / "bin")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Compares the public API with a release on crates.io.")
+    parser.add_argument("--baseline", required=True, metavar="VERSION")
+    parser.add_argument("crates", nargs="+", metavar="CRATE")
+    args = parser.parse_args(argv)
+    paths = load_module("paths", REPO / "tools" / "paths.py")
+    folder = paths.cargo_target_dir() / "api-breaks"
+    head_side = Side("head", "HEAD", REPO, folder / "head", folder / "bin")
+    try:
+        names = libraries(head_side, args.crates)
+        head = document(head_side, names)
+        base = document(release_side(folder / "base", args.baseline, args.crates), names)
+    except KitError as error:
+        print(f"api-breaks: {error}", file=sys.stderr)
+        return 2
+    found = [change for crate in names for change in breaking_changes(crate, base[crate], head[crate])]
+    errors = approval_errors(found, APPROVALS.read_text(encoding="utf-8"), args.baseline)
+    for error in errors:
+        print(f"api-breaks: {error}")
+    items = sum(map(len, head.values()))
+    print(f"api-breaks: {items} items in {len(names)} crates, {len(found)} breaking changes since {args.baseline}, {len(errors)} errors")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

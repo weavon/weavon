@@ -8,6 +8,7 @@ use weavon_core::FormatId;
 
 use crate::cases::{Outcome, OutputDigest, Stdout, Unit, UnitKind};
 use crate::files::{FileChanges, FileState};
+use crate::ordered_json::OrderedJson;
 
 /// The output formats that are ZIP archives.
 const ZIP_FORMATS: [&str; 7] = [
@@ -48,7 +49,8 @@ pub(crate) const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 
 /// Returns `true` when the unit passes on content and not on bytes.
 ///
-/// A read unit compares document trees. A ZIP format compares archive entries.
+/// A read unit compares document trees, with the order of the object keys.
+/// A ZIP format compares archive entries.
 /// A command unit whose oracle stdout is a ZIP archive compares archive entries.
 /// Each other unit must have the same bytes.
 fn content_is_enough(unit: &Unit, expected: &[u8]) -> bool {
@@ -224,7 +226,7 @@ fn same_content(unit: &Unit, expected: &[u8], actual: &[u8]) -> bool {
     let is_json =
         unit.kind == UnitKind::Read || unit.to.as_deref() == Some(FormatId::Json.as_str());
     if is_json {
-        let parse = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).ok();
+        let parse = |bytes: &[u8]| serde_json::from_slice::<OrderedJson>(bytes).ok();
         return matches!((parse(expected), parse(actual)), (Some(a), Some(b)) if a == b);
     }
     if has_zip_format(unit) || is_zip_stdout(unit, expected) {
@@ -412,6 +414,7 @@ mod tests {
             args: Vec::new(),
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
+            env: BTreeMap::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -555,6 +558,36 @@ mod tests {
         assert!(!different.content_ok && !different.pass);
         let invalid = compare(&read, &outcome(0, b"{", b""), &outcome(0, b"{ ", b""));
         assert!(!invalid.content_ok && !invalid.pass);
+    }
+
+    #[test]
+    fn a_read_unit_needs_the_metadata_keys_in_the_order_of_the_oracle() {
+        let tree = |meta: &str| {
+            format!(r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{{meta}}},"blocks":[]}}"#)
+                .into_bytes()
+        };
+        let title = r#""title":{"t":"MetaString","c":"T"}"#;
+        let author = r#""author":{"t":"MetaString","c":"A"}"#;
+        let oracle = tree(&format!("{title},{author}"));
+        let read = unit(UnitKind::Read, None);
+        let verdict = |actual: &str| {
+            compare(
+                &read,
+                &outcome(0, &oracle, b""),
+                &outcome(0, &tree(actual), b""),
+            )
+        };
+        let same = verdict(&format!("{title}, {author}"));
+        assert!(!same.bytes_ok && same.content_ok && same.pass);
+        let swapped = verdict(&format!("{author},{title}"));
+        assert!(!swapped.content_ok && !swapped.pass);
+        let nested = |keys: &str| tree(&format!(r#""m":{{"t":"MetaMap","c":{{{keys}}}}}"#));
+        let swapped_map = compare(
+            &read,
+            &outcome(0, &nested(&format!("{title},{author}")), b""),
+            &outcome(0, &nested(&format!("{author},{title}")), b""),
+        );
+        assert!(!swapped_map.content_ok && !swapped_map.pass);
     }
 
     #[test]

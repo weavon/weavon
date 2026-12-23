@@ -35,6 +35,8 @@ struct CaseDef {
     cmd: Option<Vec<String>>,
     #[serde(default)]
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
     capture_files: Option<CaptureFiles>,
     /// The reader rejects the input, so the case has no write units.
     reader_error: Option<bool>,
@@ -83,6 +85,8 @@ pub(crate) struct Unit {
     pub stdin: Stdin,
     /// Additional files for the working directory.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Additional environment variables.
+    pub(crate) env: BTreeMap<String, String>,
     pub(crate) capture_files: Option<CaptureFiles>,
     /// The contents of the files in `conformance/fixtures/` that the
     /// arguments name, by argument value. The run copies these files into
@@ -111,9 +115,9 @@ impl Unit {
         !self.oracle_data.is_empty()
     }
 
-    /// Returns a value that changes when the command line, the standard input
-    /// or the files of the unit change. A stored result with a different
-    /// value is out of date.
+    /// Returns a value that changes when the command line, the standard input,
+    /// the files or the environment variables of the unit change. A stored
+    /// result with a different value is out of date.
     pub(crate) fn fingerprint(&self, stdin: &[u8]) -> String {
         let mut hash = Fnv::default();
         for arg in &self.args {
@@ -131,12 +135,19 @@ impl Unit {
                 hash.field(path.as_bytes());
             }
         }
-        // Only units that name fixtures hash them, so other fingerprints stay valid.
+        // Only units with fixtures or variables hash them, so other fingerprints stay valid.
         if !self.fixtures.is_empty() {
             hash.field(b"\0fixtures");
             for (name, contents) in &self.fixtures {
                 hash.field(name.as_bytes());
                 hash.field(contents);
+            }
+        }
+        if !self.env.is_empty() {
+            hash.field(b"\0env");
+            for (name, value) in &self.env {
+                hash.field(name.as_bytes());
+                hash.field(value.as_bytes());
             }
         }
         format!("{:016x}", hash.0)
@@ -350,6 +361,7 @@ fn expand_case(
             args,
             stdin,
             files: files.clone(),
+            env: case.env.clone(),
             capture_files: capture_files.cloned(),
             fixtures,
             from: from.map(base_format),
@@ -901,6 +913,7 @@ cmd = ["--version"]
             args: args.to_vec(),
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
+            env: BTreeMap::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -924,6 +937,7 @@ cmd = ["--version"]
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.as_bytes().to_vec()))
                 .collect(),
+            env: BTreeMap::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -956,6 +970,12 @@ cmd = ["--version"]
             unit(&["-f", "json"], &[("b", "1")]).fingerprint(b"in")
         );
         assert_ne!(base, unit(&["-f", "json"], &[]).fingerprint(b"in"));
+        let mut with_env = unit(&["-f", "json"], &[("a", "1")]);
+        with_env.env = BTreeMap::from([("DIR".to_owned(), "ud".to_owned())]);
+        let env = with_env.fingerprint(b"in");
+        assert_ne!(base, env);
+        with_env.env = BTreeMap::from([("DIR".to_owned(), "dd".to_owned())]);
+        assert_ne!(env, with_env.fingerprint(b"in"));
     }
 
     #[test]

@@ -3,8 +3,12 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from runpy import run_path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
 REPLAY = TOOLS.parent / "tests" / "replay"
@@ -110,6 +114,7 @@ local cd=S.split_into_chunks(doc,{chunk_level=2,number_sections=true,path_templa
 
 docs, filters = run_path(str(TOOLS / "record-replay.py"))["read_cases"](REPLAY / "structure.txt")
 oracle = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(oracle)
 records = []
 for name, doc_names, source in filters:
     for doc_name in doc_names:

@@ -137,6 +137,10 @@ def probe_one(kind, fmt, i):
 def main():
     if sys.argv[1:] == ["--check"]:
         sys.exit(check())
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+    from oracle import checked_oracle
+
+    checked_oracle(os.environ.get("WEAVON_ORACLE_PANDOC"))
     kinds = ["span", "div", "heading", "link", "image", "code", "table", "row", "cell"]
     table = {}
     for fmt in ["html", "html4"]:

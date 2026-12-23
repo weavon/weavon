@@ -729,6 +729,7 @@ dependencies = [
  "weavon-tabular",
  "weavon-tagsoup",
  "weavon-tail-writers",
+ "weavon-templates",
  "weavon-typst",
  "weavon-wiki",
  "weavon-xmlformats",
