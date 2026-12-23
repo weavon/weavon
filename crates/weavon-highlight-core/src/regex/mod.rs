@@ -1,12 +1,17 @@
 //! Hot regex runtime types and fast backtracking matcher compiled at `opt-level = "s"`.
 
-use std::collections::{HashMap, HashSet};
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 pub mod characters;
 pub mod fast;
+mod memory;
 
 pub use characters::{CharPred, is_alpha_num, is_word_char};
+pub(crate) use memory::AddressMap;
+pub use memory::{AddressHasher, Arrivals, BOUNDARIES, Failed, Key, LineMemory};
 
 /// Fallback set-based matcher callback supplied by `weavon-highlight`.
 pub type MatchBudgetedFn =
@@ -124,6 +129,18 @@ pub struct Compiled {
     pub ordered: bool,
     /// Whether dead-end probe applies.
     pub probe: bool,
+    pub program: ProgramCell,
+}
+
+/// The program that the ordered matcher of `weavon-highlight` builds for a
+/// pattern at its first use. It follows from the pattern.
+#[derive(Clone, Debug, Default)]
+pub struct ProgramCell(pub OnceLock<Option<Arc<dyn Any + Send + Sync>>>);
+
+impl PartialEq for ProgramCell {
+    fn eq(&self, _: &ProgramCell) -> bool {
+        true
+    }
 }
 
 impl Compiled {
@@ -261,6 +278,7 @@ impl Compiled {
                 max_steps: remaining_budget,
                 ordered: self.ordered,
                 probe: self.probe,
+                program: Some(&self.program),
                 memory,
                 base,
             },
@@ -394,6 +412,8 @@ pub struct Search<'a> {
     pub ordered: bool,
     /// Whether the probe runs first.
     pub probe: bool,
+    /// The program of the ordered matcher, or `None` for the set search alone.
+    pub program: Option<&'a ProgramCell>,
     /// The memory of the matchers for the line that holds the input.
     pub memory: &'a mut LineMemory,
     /// The byte offset of the input in that line.
@@ -451,14 +471,21 @@ pub const DEADLINE_STEPS: usize = 1 << 16;
 #[derive(Clone, Copy, Debug)]
 pub struct Limit {
     next_check: usize,
+    interval: usize,
     max_steps: usize,
     deadline: Option<Instant>,
 }
 
 impl Limit {
     pub fn new(max_steps: usize, deadline: Option<Instant>) -> Limit {
+        Limit::with_interval(DEADLINE_STEPS, max_steps, deadline)
+    }
+
+    /// Reads the clock after each `interval` steps.
+    pub fn with_interval(interval: usize, max_steps: usize, deadline: Option<Instant>) -> Limit {
         Limit {
-            next_check: max_steps.min(DEADLINE_STEPS),
+            next_check: max_steps.min(interval),
+            interval,
             max_steps,
             deadline,
         }
@@ -480,90 +507,11 @@ impl Limit {
         if steps > self.max_steps || is_past(self.deadline) {
             return true;
         }
-        self.next_check = self.max_steps.min(steps.saturating_add(DEADLINE_STEPS));
+        self.next_check = self.max_steps.min(steps.saturating_add(self.interval));
         false
     }
 }
 
 fn is_past(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
-}
-
-/// The most sequence boundaries of one pattern that [`Arrivals`] tells apart.
-pub const BOUNDARIES: usize = 8;
-
-/// The number of states that arrived at each sequence boundary of a pattern.
-pub type Arrivals = [u16; BOUNDARIES];
-
-/// The state that the matchers keep between the calls on one line.
-#[derive(Debug, Default)]
-pub struct LineMemory {
-    pub deadline: Option<Instant>,
-    pub probe: HashSet<(usize, usize)>,
-    pub slow: HashSet<usize>,
-    pub long_tries: usize,
-    pub contexts: Vec<Context>,
-    pub long_runs: Vec<LongRun>,
-    pub failed_runs: Vec<FailedRun>,
-    pub failed_loops: HashMap<LoopPass, FailedEnds>,
-}
-
-/// The texts of the groups that a back-reference reads.
-pub type Context = Box<[Option<Box<str>>]>;
-
-#[derive(Clone, Copy, Debug)]
-pub struct LongRun {
-    pub repeat_id: usize,
-    pub start: usize,
-    pub end: usize,
-}
-
-/// The rest of the pattern fails at each end of the repetition after `after`,
-/// up to and including `up_to`. Both are byte offsets in the line.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FailedRun {
-    pub repeat_id: usize,
-    pub context: usize,
-    pub after: usize,
-    pub up_to: usize,
-    pub arrivals: Arrivals,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LoopPass {
-    pub loop_id: usize,
-    pub context: usize,
-    pub end: usize,
-}
-
-/// The rest of the pattern fails after each of `ends` passes of a loop. A lazy
-/// loop continues at `up_to`, the end of the last of them.
-#[derive(Clone, Copy, Debug)]
-pub struct FailedEnds {
-    pub ends: usize,
-    pub up_to: usize,
-    pub arrivals: Arrivals,
-}
-
-impl LineMemory {
-    pub fn is_late(&self) -> bool {
-        is_past(self.deadline)
-    }
-
-    #[inline]
-    pub fn clear(&mut self) {
-        if !self.probe.is_empty() {
-            self.probe.clear();
-        }
-        if !self.slow.is_empty() {
-            self.slow.clear();
-        }
-        if !self.failed_loops.is_empty() {
-            self.failed_loops.clear();
-        }
-        self.long_tries = 0;
-        self.contexts.clear();
-        self.long_runs.clear();
-        self.failed_runs.clear();
-    }
 }

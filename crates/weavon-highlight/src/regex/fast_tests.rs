@@ -24,7 +24,7 @@ fn quick_search(c: &Compiled, input: &str) -> Result<Option<Option<Found>>, ()> 
     if let Some(f) = &c.fast {
         return Ok(fast_search(f, input));
     }
-    let program = ordered::program(&c.groups, &c.expression).ok_or(())?;
+    let program = ordered::program(&c.program, &c.expression).ok_or(())?;
     let (found, _) = program.run(input, 10_000_000, &mut LineMemory::default(), 0);
     Ok(found
         .ok()
@@ -188,6 +188,7 @@ fn ordered_matcher_agrees_at_each_offset_of_a_line() {
         r"(?:(a)|(b)|_)+?(?:\1b|\2_) ?",
         r"([ab]+)_.*\1",
         r"(a|_)(?=[ab_]*\1b)(?:b|(_))*\2",
+        r"\w*(?:_*?)+?(?:^|a)(?:$|a)",
     ];
     let mut texts = vec![String::new()];
     let mut level = vec![String::new()];
@@ -206,9 +207,9 @@ fn ordered_matcher_agrees_at_each_offset_of_a_line() {
     }));
     for pattern in patterns {
         let compiled = super::compile(pattern, true, false).expect(pattern);
-        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        let program = ordered::program(&compiled.program, &compiled.expression).expect(pattern);
         for text in &texts {
-            assert_agrees_at_each_offset(&compiled, &program, text);
+            assert_agrees_at_each_offset(&compiled, program, text);
         }
     }
 }
@@ -260,7 +261,7 @@ fn random_patterns_agree_with_the_set_search() {
         let Ok(compiled) = super::compile(&pattern, true, false) else {
             continue;
         };
-        if ordered::program(&compiled.groups, &compiled.expression).is_none() {
+        if ordered::program(&compiled.program, &compiled.expression).is_none() {
             continue;
         }
         fast += usize::from(compiled.fast.is_some());
@@ -299,11 +300,11 @@ fn ordered_matcher_loses_the_matches_that_the_set_search_loses() {
     ];
     for pattern in patterns {
         let compiled = super::compile(pattern, true, false).expect(pattern);
-        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        let program = ordered::program(&compiled.program, &compiled.expression).expect(pattern);
         for offset in [-1_100, -20, -10, -6, -3, 0, 3, 10, 3_000] {
             let run = "a".repeat(SIZE_LIMIT.saturating_add_signed(offset));
             let text = format!("*a** \u{e9}*a** *a** {run}c");
-            assert_agrees_at_each_offset(&compiled, &program, &text);
+            assert_agrees_at_each_offset(&compiled, program, &text);
         }
     }
 }
@@ -319,10 +320,10 @@ fn ordered_matcher_loses_a_match_behind_a_failed_long_run() {
     ];
     for pattern in patterns {
         let compiled = super::compile(pattern, true, false).expect(pattern);
-        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        let program = ordered::program(&compiled.program, &compiled.expression).expect(pattern);
         for length in [20, SIZE_LIMIT - 1, SIZE_LIMIT, SIZE_LIMIT + 1, 3_000] {
             let text = format!("acb{}x", "a".repeat(length));
-            assert_agrees_at_each_offset(&compiled, &program, &text);
+            assert_agrees_at_each_offset(&compiled, program, &text);
         }
     }
 }
@@ -388,7 +389,7 @@ fn a_repeated_failure_keeps_little_memory() {
             );
             assert_eq!(found, None, "{pattern} at {at}");
         }
-        let entries = memory.probe.len() + memory.failed_loops.len();
+        let entries = memory.probe.len() + memory.len();
         assert!(
             entries <= text.len() / 32,
             "{pattern}: {entries} for {} bytes",

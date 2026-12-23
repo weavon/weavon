@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::regex::{self, DEADLINE_STEPS};
+use crate::regex::{self, AddressMap, DEADLINE_STEPS};
 /// Trait implemented by `weavon_highlight::Registry` so the hot tokenizer
 /// can resolve cross-syntax contexts without depending on the cold registry crate.
 pub trait SyntaxLookup {
@@ -29,7 +29,7 @@ mod rule_index;
 mod rules;
 mod static_prefix;
 
-use frames::{AddressMap, Captures, Frame, FrameStack};
+use frames::{Captures, Frame, FrameStack};
 pub use static_prefix::Prefix2;
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,

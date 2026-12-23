@@ -4,14 +4,14 @@
 //! When the search meets a case where the two can differ, it stops and the
 //! caller runs the set search, so the result never differs from it.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::any::Any;
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::compile::children;
 use super::fast::may_be_wide;
-use super::{BOUNDARIES, CharPred, Direction, MAX_FIRST_DEPTH, Regex};
+use super::{BOUNDARIES, CharPred, Direction, MAX_FIRST_DEPTH, ProgramCell, Regex};
 
 mod run;
 
@@ -19,43 +19,14 @@ pub(super) use run::Bail;
 
 const GROUPS: usize = 10;
 
-const PROGRAM_SLOTS: usize = 256;
-
 const GENERAL_PASS: u64 = u64::MAX;
 
-/// The core crate owns `Compiled`, so the number of the pattern is an entry of
-/// its groups.
-const PROGRAM_KEY: usize = usize::MAX;
-
-type Slot = (usize, Option<Rc<Program>>);
-
-const FREE_SLOT: usize = 0;
-
-thread_local! {
-    static PROGRAMS: RefCell<[Slot; PROGRAM_SLOTS]> =
-        const { RefCell::new([const { (FREE_SLOT, None) }; PROGRAM_SLOTS]) };
-}
-
-pub(super) fn register(groups: &mut HashMap<usize, Regex>) {
-    static NEXT: AtomicUsize = AtomicUsize::new(FREE_SLOT + 1);
-    if groups.is_empty() {
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        groups.insert(PROGRAM_KEY, Regex::MatchDynamic(number));
-    }
-}
-
-pub(super) fn program(groups: &HashMap<usize, Regex>, re: &Regex) -> Option<Rc<Program>> {
-    let Some((&PROGRAM_KEY, Regex::MatchDynamic(number))) = groups.iter().next() else {
-        return None;
-    };
-    PROGRAMS.with_borrow_mut(|programs| {
-        let (held, program) = programs.get_mut(number % PROGRAM_SLOTS)?;
-        if held != number {
-            *program = Program::new(re).map(Rc::new);
-            *held = *number;
-        }
-        program.clone()
-    })
+pub(super) fn program<'p>(cell: &'p ProgramCell, re: &Regex) -> Option<&'p Program> {
+    let program = cell.0.get_or_init(|| {
+        let program: Arc<dyn Any + Send + Sync> = Arc::new(Program::new(re)?);
+        Some(program)
+    });
+    program.as_ref()?.downcast_ref()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,7 +111,7 @@ enum Node {
     Seq(Box<[Node]>),
     Alt(Box<Alt>),
     Repeat {
-        id: usize,
+        id: u64,
         pred: Pred,
         lazy: bool,
         empty: bool,
@@ -148,7 +119,8 @@ enum Node {
         any_order: bool,
     },
     Loop {
-        id: Option<usize>,
+        id: u64,
+        remembers: bool,
         body: Box<Node>,
         lazy: bool,
         last_end_only: bool,
@@ -168,6 +140,8 @@ enum Node {
     Atomic(Box<Node>),
     /// The place where the set search keeps only the first `SIZE_LIMIT` states.
     Prune(usize),
+    /// The rest of the path finds whether a match exists, and not which one.
+    Doubt,
     Begin,
     End,
     Boundary,
@@ -180,10 +154,12 @@ struct Alt {
     ascii: [u64; 128],
     wide: u64,
     empty: u64,
+    /// The boundaries that each branch uses again.
+    shared: Range<usize>,
 }
 
 impl Alt {
-    fn new(branches: Vec<Node>) -> Option<Alt> {
+    fn new(branches: Vec<Node>, shared: Range<usize>) -> Option<Alt> {
         if branches.len() > 64 {
             return None;
         }
@@ -209,6 +185,7 @@ impl Alt {
             ascii,
             wide,
             empty,
+            shared,
         })
     }
 
@@ -255,6 +232,7 @@ impl Node {
             Node::Ahead { .. }
             | Node::Behind { .. }
             | Node::Prune(_)
+            | Node::Doubt
             | Node::Begin
             | Node::End
             | Node::Boundary
@@ -371,7 +349,24 @@ impl Node {
             | Node::Capture(_, body)
             | Node::Ahead { body, .. }
             | Node::Atomic(body) => body.lookback(reads),
-            Node::Char(_) | Node::Repeat { .. } | Node::Prune(_) | Node::End | Node::Null => 0,
+            Node::Char(_)
+            | Node::Repeat { .. }
+            | Node::Prune(_)
+            | Node::Doubt
+            | Node::End
+            | Node::Null => 0,
+        }
+    }
+
+    fn writes(&self, reads: &[usize]) -> bool {
+        match self {
+            Node::Capture(group, body) => reads.contains(group) || body.writes(reads),
+            Node::Seq(items) => items.iter().any(|item| item.writes(reads)),
+            Node::Alt(alt) => alt.branches.iter().any(|branch| branch.writes(reads)),
+            Node::Loop { body, .. } | Node::Ahead { body, .. } | Node::Atomic(body) => {
+                body.writes(reads)
+            }
+            _ => false,
         }
     }
 
@@ -389,25 +384,26 @@ impl Node {
 #[derive(Debug)]
 pub(super) struct Program {
     root: Node,
-    exact: bool,
     lookback: usize,
     reads: Vec<usize>,
 }
 
 impl Program {
     pub(super) fn new(re: &Regex) -> Option<Program> {
-        [(ONE, true), (EXISTS, false)]
-            .into_iter()
-            .find_map(|(input, exact)| {
-                let (root, _) = build(re, input, 0, &mut Plan::default())?;
-                let mut reads = Vec::new();
-                Some(Program {
-                    lookback: root.lookback(&mut reads),
-                    root,
-                    exact,
-                    reads,
-                })
-            })
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut plan = Plan {
+            number,
+            nodes: 0,
+            boundaries: 0,
+        };
+        let (root, _) = build_or_doubt(re, 0, &mut plan)?;
+        let mut reads = Vec::new();
+        Some(Program {
+            lookback: root.lookback(&mut reads),
+            root,
+            reads,
+        })
     }
 }
 
@@ -449,12 +445,19 @@ impl Kind {
 
 /// The most nodes of one plan. An alternation or an assertion can build its
 /// body two times, so the nodes of nested ones can double at each level.
-const MAX_PLAN_NODES: usize = 1 << 14;
+const MAX_PLAN_NODES: u64 = 1 << 14;
 
-#[derive(Default)]
 struct Plan {
-    nodes: usize,
+    /// The number of the program. No other program of the process has it.
+    number: u64,
+    nodes: u64,
     boundaries: usize,
+}
+
+impl Plan {
+    fn id(&self) -> u64 {
+        self.number * MAX_PLAN_NODES + self.nodes
+    }
 }
 
 /// `None` when the depth-first search can differ from the set search.
@@ -466,7 +469,7 @@ struct Plan {
 /// Equal states have the same futures, so the dropped one changes nothing.
 fn build(re: &Regex, input: Kind, depth: usize, plan: &mut Plan) -> Option<(Node, Kind)> {
     plan.nodes += 1;
-    if depth > MAX_FIRST_DEPTH || plan.nodes > MAX_PLAN_NODES {
+    if depth > MAX_FIRST_DEPTH || plan.nodes >= MAX_PLAN_NODES {
         return None;
     }
     let depth = depth + 1;
@@ -549,6 +552,22 @@ fn build(re: &Regex, input: Kind, depth: usize, plan: &mut Plan) -> Option<(Node
     })
 }
 
+/// Builds a node for one state. When the depth-first search can differ from the
+/// set search, the node only finds whether a match exists.
+fn build_or_doubt(re: &Regex, depth: usize, plan: &mut Plan) -> Option<(Node, Kind)> {
+    let boundaries = plan.boundaries;
+    build(re, ONE, depth, plan).or_else(|| {
+        plan.boundaries = boundaries;
+        let (node, _) = build(re, EXISTS, depth, plan)?;
+        let mut parts = vec![Node::Doubt];
+        match node {
+            Node::Seq(items) => parts.extend(items.into_vec()),
+            node => parts.push(node),
+        }
+        Some((Node::Seq(parts.into_boxed_slice()), Kind::Many))
+    })
+}
+
 fn alternatives<'r>(re: &'r Regex, out: &mut Vec<&'r Regex>, depth: usize) -> Option<()> {
     if depth > MAX_FIRST_DEPTH {
         return None;
@@ -562,15 +581,32 @@ fn alternatives<'r>(re: &'r Regex, out: &mut Vec<&'r Regex>, depth: usize) -> Op
     Some(())
 }
 
+/// One state enters one alternative after the other, so each of them can count
+/// its states with the same boundaries.
 fn build_each(
     alts: &[&Regex],
     input: Kind,
     depth: usize,
     plan: &mut Plan,
 ) -> Option<Vec<(Node, Kind)>> {
-    alts.iter()
-        .map(|alt| build(alt, input, depth, plan))
-        .collect()
+    let start = plan.boundaries;
+    let mut end = start;
+    let built = alts
+        .iter()
+        .map(|alt| {
+            if input.is_one() {
+                plan.boundaries = start;
+            }
+            let built = match input {
+                ONE => build_or_doubt(alt, depth, plan),
+                input => build(alt, input, depth, plan),
+            };
+            end = end.max(plan.boundaries);
+            built
+        })
+        .collect();
+    plan.boundaries = end;
+    built
 }
 
 fn build_alt(re: &Regex, input: Kind, depth: usize, plan: &mut Plan) -> Option<(Node, Kind)> {
@@ -614,7 +650,8 @@ fn build_alt(re: &Regex, input: Kind, depth: usize, plan: &mut Plan) -> Option<(
             Kind::Mono(fx) => Kind::Mono(fx.union(*d).union(f)),
             out => out,
         };
-        return Some((Node::Alt(Box::new(Alt::new(vec![node, Node::Null])?)), out));
+        let alt = Alt::new(vec![node, Node::Null], 0..0)?;
+        return Some((Node::Alt(Box::new(alt)), out));
     }
     if !input.is_one() {
         plan.boundaries = boundaries;
@@ -628,7 +665,12 @@ fn build_alt(re: &Regex, input: Kind, depth: usize, plan: &mut Plan) -> Option<(
             _ => None,
         });
     let nodes = built.into_iter().map(|(node, _)| node).collect();
-    let node = Node::Alt(Box::new(Alt::new(nodes)?));
+    let shared = if input.is_one() {
+        boundaries..plan.boundaries
+    } else {
+        0..0
+    };
+    let node = Node::Alt(Box::new(Alt::new(nodes, shared)?));
     // With one state and first characters that exclude each other, at most
     // one alternative gives states.
     let mut all = Chars::NONE;
@@ -664,7 +706,7 @@ fn build_repeat(
             Kind::Many | Kind::Lazy(_) => return None,
         };
         let node = Node::Repeat {
-            id: next_id(),
+            id: plan.id(),
             pred,
             lazy,
             empty,
@@ -678,21 +720,26 @@ fn build_repeat(
     }
     // The memory of a lazy loop holds no captures of its passes.
     let forgets = lazy && !any_order && has_capture(body);
-    let (body, _) = build(body, ONE, depth, plan)?;
+    let id = plan.id();
+    let (body, ends) = build(body, ONE, depth, plan)?;
+    let first = body.first();
+    // With one end for each pass, a later pass ends at a later offset, and each
+    // end but the furthest is before a pass.
+    let out = match input {
+        ONE if ends.is_one() && lazy => Kind::Lazy(first.unwrap_or(Chars::ALL)),
+        ONE if ends.is_one() => Kind::Mono(first.unwrap_or(Chars::ALL)),
+        input => input.many(),
+    };
     let node = Node::Loop {
-        id: body.first().filter(|_| !forgets).map(|_| next_id()),
+        id,
+        remembers: first.is_some() && !forgets,
         tests: body.one_char_passes(),
         body: Box::new(body),
         lazy,
         last_end_only: false,
         any_order,
     };
-    Some((node, input.many()))
-}
-
-fn next_id() -> usize {
-    static NEXT: AtomicUsize = AtomicUsize::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    Some((node, out))
 }
 
 fn ahead(negative: bool, body: &Regex, depth: usize, plan: &mut Plan) -> Option<Node> {

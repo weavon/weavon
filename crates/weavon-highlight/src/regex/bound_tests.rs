@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::match_set::SIZE_LIMIT;
-use super::{Compiled, LineMemory, match_budgeted};
+use super::{Compiled, Failed, Key, LineMemory, match_budgeted};
 use crate::tokenizer::REGEX_STEPS_PER_BYTE;
 
 fn scan(compiled: &Compiled, text: &str, memory: &mut LineMemory) -> (Vec<usize>, usize) {
@@ -111,5 +111,29 @@ fn a_set_search_stops_at_a_near_deadline() {
         }
         let elapsed = start.elapsed();
         assert!(elapsed < Duration::from_secs(5), "{pattern}: {elapsed:?}");
+    }
+}
+
+#[test]
+fn a_full_memory_loses_no_match() {
+    let pattern = r"(?:xx|xxx)+y";
+    let compiled = super::compile(pattern, true, false).expect(pattern);
+    for count in [7, 150, 151, 1_001] {
+        let text = format!("{}y", "x".repeat(count));
+        let mut memory = LineMemory::default();
+        let mut block = 0;
+        while memory.learn(
+            Key::Heads {
+                id: u64::MAX,
+                context: 0,
+                block,
+            },
+            Failed::default(),
+        ) {
+            block += 1;
+        }
+        let (found, _) =
+            compiled.search_after_prefix_with(&text, 300_000_000, &mut memory, 0, match_budgeted);
+        assert_eq!(found.map(|m| m.len), Some(text.len()), "{count}");
     }
 }

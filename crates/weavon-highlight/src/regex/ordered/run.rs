@@ -2,10 +2,10 @@ use std::cell::RefCell;
 
 use super::super::characters::is_word_char;
 use super::super::match_set::{MAX_EXEC_DEPTH, MAX_EXEC_STACK, SIZE_LIMIT, stack_address};
-use super::super::{
-    Arrivals, FailedEnds, FailedRun, Limit, LineMemory, LongRun, LoopPass, RegexMatch,
-};
+use super::super::{Arrivals, DEADLINE_STEPS, Failed, Key, Limit, LineMemory, RegexMatch};
 use super::{GENERAL_PASS, GROUPS, Node, Pred, Program};
+
+mod fork;
 
 type Slots = [Option<(u32, u32)>; GROUPS];
 
@@ -19,8 +19,9 @@ fn slot(start: usize, end: usize) -> Option<(u32, u32)> {
 const MAX_TRIES: usize = 1 << 16;
 const LONG_TRIES_PER_BYTE: usize = 16;
 
-const MAX_CONTEXTS: usize = 64;
-const MAX_CONTEXT_TEXT: usize = 64;
+/// A step that reads the line memory takes longer than other steps, so the run
+/// reads the clock more often.
+const STEPS_PER_CHECK: usize = DEADLINE_STEPS / 8;
 
 const LONG_RUN: usize = if cfg!(test) { 2 } else { 64 };
 const LOOP_BLOCK: usize = LONG_RUN;
@@ -45,19 +46,17 @@ impl Program {
             slots: [None; GROUPS],
             arrivals: Arrivals::default(),
             dropped: false,
+            forked: false,
             tries: 0,
             max_tries: MAX_TRIES + allowance.saturating_sub(memory.long_tries),
             steps: 0,
-            limit: Limit::new(max_steps, memory.deadline),
+            limit: Limit::with_interval(STEPS_PER_CHECK, max_steps, memory.deadline),
             depth: 0,
             stack_base: stack_address(),
             memory,
         };
-        let found = run.node(&self.root, 0, &Cont::Done).and_then(|end| {
-            if end.is_some() && !self.exact {
-                return Err(Bail::Unsure);
-            }
-            Ok(end.map(|len| RegexMatch {
+        let found = run.node(&self.root, 0, &Cont::Done).map(|end| {
+            end.map(|len| RegexMatch {
                 len,
                 captures: (0..)
                     .zip(run.slots)
@@ -66,7 +65,7 @@ impl Program {
                         Some((group, (start as usize, len as usize)))
                     })
                     .collect(),
-            }))
+            })
         });
         if run.tries > MAX_TRIES {
             run.memory.long_tries += run.tries;
@@ -81,8 +80,10 @@ pub(in super::super) enum Bail {
     /// The pattern or a part of it matches, but the set search can give a
     /// different match or none.
     Unsure,
-    /// A limit stopped the search, or a loop pass can end in two states.
+    /// A limit stopped the search, or the search cannot follow the pattern.
     Stopped,
+    /// A pass of the innermost loop can end in two states.
+    Fork,
 }
 
 type Found = Result<Option<usize>, Bail>;
@@ -112,18 +113,37 @@ enum Cont<'n, 'k> {
         next: &'k Cont<'n, 'k>,
     },
     Pass(&'k RefCell<Option<(usize, Slots)>>),
+    /// Collects the ends of a loop pass for [`Run::fork`]. `place` differs for
+    /// each loop, for each text that its rest reads, and after a stopped fork.
+    Head {
+        place: usize,
+        ends: &'k RefCell<Vec<usize>>,
+    },
 }
 
 impl Cont<'_, '_> {
-    /// True when only the position and the texts of the groups in `reads`
-    /// decide whether the rest of the pattern matches.
-    fn ends_the_pattern(&self, reads: &[usize]) -> bool {
+    /// The number of the place where the pattern ends. `None` when more than
+    /// the position and the texts of the groups in `reads` decides whether the
+    /// rest of the pattern matches.
+    fn place(&self, reads: &[usize]) -> Option<usize> {
         let mut k = self;
         loop {
             k = match k {
-                Cont::Done => return true,
-                Cont::Pass(_) => return false,
-                Cont::Capture { group, .. } if reads.contains(group) => return false,
+                Cont::Done => return Some(0),
+                Cont::Head { place, .. } => return Some(*place),
+                Cont::Pass(_) => return None,
+                Cont::Capture { group, .. } if reads.contains(group) => return None,
+                Cont::Seq { next, .. } | Cont::Capture { next, .. } => next,
+            };
+        }
+    }
+
+    fn ends_a_pass(&self) -> bool {
+        let mut k = self;
+        loop {
+            k = match k {
+                Cont::Pass(_) => return true,
+                Cont::Done | Cont::Head { .. } => return false,
                 Cont::Seq { next, .. } | Cont::Capture { next, .. } => next,
             };
         }
@@ -140,6 +160,8 @@ struct Run<'i> {
     arrivals: Arrivals,
     /// The set search possibly drops the state of the current path.
     dropped: bool,
+    /// The search only looks for a state at each position (see [`Run::fork`]).
+    forked: bool,
     tries: usize,
     max_tries: usize,
     steps: usize,
@@ -208,63 +230,14 @@ impl Run<'_> {
         let mut since = self.arrivals;
         for (arrived, before) in since.iter_mut().zip(before) {
             if *arrived < u16::MAX {
-                *arrived -= before;
+                *arrived = arrived.saturating_sub(*before);
             }
         }
         since
     }
 
-    /// The index in [`LineMemory::contexts`] of the group texts that the rest
-    /// of the pattern reads. `None` when a failure at `pos` is possibly not
-    /// one for a later start of the search, or when a limit is reached.
-    fn context_of_failure(&mut self, pos: usize, k: &Cont<'_, '_>) -> Option<usize> {
-        if pos < self.after_lookback || !k.ends_the_pattern(self.reads) {
-            return None;
-        }
-        if self.reads.is_empty() {
-            return Some(0);
-        }
-        let mut texts = [None; GROUPS];
-        for (text, group) in texts.iter_mut().zip(self.reads) {
-            if let Some((start, len)) = self.slots.get(*group)? {
-                let start = *start as usize;
-                let read = self.input.get(start..start + *len as usize)?;
-                if read.len() > MAX_CONTEXT_TEXT {
-                    return None;
-                }
-                *text = Some(read);
-            }
-        }
-        let texts = texts.get(..self.reads.len())?;
-        let contexts = &mut self.memory.contexts;
-        let known = contexts
-            .iter()
-            .position(|known| known.iter().map(Option::as_deref).eq(texts.iter().copied()));
-        if known.is_some() || contexts.len() >= MAX_CONTEXTS {
-            return known;
-        }
-        contexts.push(texts.iter().map(|text| text.map(Box::from)).collect());
-        Some(contexts.len() - 1)
-    }
-
     fn settled(&self, pos: usize) -> usize {
         pos.max(self.after_lookback.min(self.input.len()))
-    }
-
-    fn failed_run(&mut self, repeat_id: usize, context: usize) -> &mut FailedRun {
-        let runs = &mut self.memory.failed_runs;
-        let i = runs
-            .iter()
-            .position(|run| run.repeat_id == repeat_id && run.context == context);
-        let i = i.unwrap_or_else(|| {
-            runs.push(FailedRun {
-                repeat_id,
-                context,
-                ..FailedRun::default()
-            });
-            runs.len() - 1
-        });
-        &mut runs[i]
     }
 
     /// The set search runs `body` with sets of its own.
@@ -282,7 +255,7 @@ impl Run<'_> {
     /// it can drop each of them when there are too many.
     fn enter(&mut self, any_order: bool, ends: usize) -> (usize, bool) {
         let dropped = self.dropped;
-        if !any_order {
+        if !any_order && !self.forked {
             return (SIZE_LIMIT, dropped);
         }
         self.dropped |= ends >= SIZE_LIMIT;
@@ -333,18 +306,39 @@ impl Run<'_> {
                     if found.is_some() {
                         return Ok(found);
                     }
+                    if let Some(shared) = self.arrivals.get_mut(alt.shared.clone()) {
+                        shared.fill(0);
+                    }
                 }
                 Ok(None)
             }
             Node::Repeat { lazy: true, .. } => self.lazy_repeat(node, pos, k),
             Node::Repeat { .. } => self.repeat(node, pos, k),
-            Node::Loop { lazy: true, .. }
-            | Node::Loop {
-                any_order: true,
-                last_end_only: false,
+            Node::Loop {
+                id,
+                lazy,
+                last_end_only,
+                any_order,
                 ..
-            } => self.lazy_loop(node, pos, k),
-            Node::Loop { .. } => self.greedy_loop(node, pos, k),
+            } => {
+                if self.memory.stopped_forks > 0
+                    && self.memory.known(Key::Fork { id: *id }).is_some()
+                {
+                    return self.fork(node, pos, k);
+                }
+                let (slots, arrivals, dropped) = (self.slots, self.arrivals, self.dropped);
+                let in_order = !any_order && !self.forked;
+                let found = if !lazy && (in_order || *last_end_only) {
+                    self.greedy_loop(node, pos, k)
+                } else {
+                    self.lazy_loop(node, pos, k)
+                };
+                if found != Err(Bail::Fork) {
+                    return found;
+                }
+                (self.slots, self.arrivals, self.dropped) = (slots, arrivals, dropped);
+                self.fork(node, pos, k)
+            }
             Node::Capture(group, body) => {
                 let next = Cont::Capture {
                     group: *group,
@@ -404,7 +398,7 @@ impl Run<'_> {
             Node::End if pos == self.input.len() => self.proceed(pos, k),
             Node::Boundary if self.at_word_boundary(pos) => self.proceed(pos, k),
             Node::Null => self.proceed(pos, k),
-            Node::Prune(_) => {
+            Node::Prune(_) | Node::Doubt => {
                 let items = std::slice::from_ref(node);
                 self.proceed(pos, &Cont::Seq { items, next: k })
             }
@@ -430,10 +424,14 @@ impl Run<'_> {
         };
         let found = if matches!(body, Node::Loop { lazy: false, .. }) {
             let mut last = None;
-            self.passes(body, pos, Ends::EachBlock, &mut |_, end| {
+            let passes = self.passes(body, pos, Ends::EachBlock, &mut |_, end| {
                 last = Some(end);
                 Ok(Next::Pass)
-            })?;
+            });
+            match passes {
+                Err(Bail::Fork) => return Err(Bail::Stopped),
+                passes => passes?,
+            }
             last
         } else {
             self.alone(body, pos, &Cont::Done)?
@@ -443,7 +441,10 @@ impl Run<'_> {
 
     fn greedy_loop(&mut self, node: &Node, pos: usize, k: &Cont<'_, '_>) -> Found {
         let Node::Loop {
-            id, last_end_only, ..
+            id,
+            remembers,
+            last_end_only,
+            ..
         } = node
         else {
             return Ok(None);
@@ -465,15 +466,13 @@ impl Run<'_> {
             let line_end = run.base + end;
             if line_end / LOOP_BLOCK != block {
                 block = line_end / LOOP_BLOCK;
-                if let Some(loop_id) = *id
-                    && let Some(context) = run.context_of_failure(end, k)
-                {
-                    let pass = LoopPass {
-                        loop_id,
+                if *remembers && let Some(context) = run.context_of_failure(end, k) {
+                    let pass = Key::Passes {
+                        id: *id,
                         context,
-                        end: line_end,
+                        at: line_end,
                     };
-                    known = run.memory.failed_loops.get(&pass).copied();
+                    known = run.memory.known(pass);
                     if known.is_some() {
                         return Ok(Next::Stop);
                     }
@@ -493,11 +492,12 @@ impl Run<'_> {
         })?;
         let known = known.map_or(0, |failed| {
             self.add_arrivals(&failed.arrivals);
-            failed.ends
+            failed.first as usize
         });
         let furthest = last.map_or(pos, |(end, _)| end);
         let ends = last.into_iter().chain(before.into_iter().rev());
         for (end, slots) in ends.take(keep.saturating_sub(known)) {
+            self.charge(1)?;
             self.try_choice()?;
             self.slots = slots;
             if let Some(found) = self.proceed(end, k)? {
@@ -514,23 +514,30 @@ impl Run<'_> {
         let arrivals = self.arrivals_since(&arrived);
         for (pass, earlier) in blocks {
             let ends = known + count - earlier;
-            let failed = FailedEnds {
-                ends,
+            let failed = Failed {
+                first: ends as u64,
                 up_to: self.base + furthest,
                 arrivals,
             };
-            self.memory.failed_loops.insert(pass, failed);
+            self.memory.learn(pass, failed);
         }
         Ok(None)
     }
 
     fn lazy_loop(&mut self, node: &Node, pos: usize, k: &Cont<'_, '_>) -> Found {
-        let Node::Loop { id, any_order, .. } = node else {
+        let Node::Loop {
+            id,
+            remembers,
+            any_order,
+            ..
+        } = node
+        else {
             return Ok(None);
         };
+        let any_order = *any_order || self.forked;
         let saved = self.slots;
         let arrived = self.arrivals;
-        let (keep, dropped) = self.enter(*any_order, self.input.len() - pos);
+        let (keep, dropped) = self.enter(any_order, self.input.len() - pos);
         let mut found = None;
         let mut blocks = Vec::new();
         let mut count = 0;
@@ -540,19 +547,17 @@ impl Run<'_> {
             let line_end = run.base + end;
             if line_end / LOOP_BLOCK != block {
                 block = line_end / LOOP_BLOCK;
-                if let Some(loop_id) = *id
-                    && let Some(context) = run.context_of_failure(end, k)
-                {
-                    let pass = LoopPass {
-                        loop_id,
+                if *remembers && let Some(context) = run.context_of_failure(end, k) {
+                    let pass = Key::Passes {
+                        id: *id,
                         context,
-                        end: line_end,
+                        at: line_end,
                     };
-                    let known = run.memory.failed_loops.get(&pass).copied();
+                    let known = run.memory.known(pass);
                     blocks.push((pass, count));
                     if let Some(failed) = known {
                         run.add_arrivals(&failed.arrivals);
-                        count += failed.ends;
+                        count += failed.first as usize;
                         up_to = failed.up_to - run.base;
                         block = failed.up_to / LOOP_BLOCK;
                         return Ok(if count < keep && !any_order {
@@ -580,12 +585,12 @@ impl Run<'_> {
         self.slots = saved;
         let arrivals = self.arrivals_since(&arrived);
         for (pass, earlier) in blocks {
-            let failed = FailedEnds {
-                ends: count - earlier,
+            let failed = Failed {
+                first: (count - earlier) as u64,
                 up_to: self.base + up_to,
                 arrivals,
             };
-            self.memory.failed_loops.insert(pass, failed);
+            self.memory.learn(pass, failed);
         }
         Ok(None)
     }
@@ -700,14 +705,13 @@ impl Run<'_> {
         }
     }
 
-    fn run_end(&mut self, repeat_id: usize, pred: &Pred, pos: usize) -> Result<usize, Bail> {
+    fn run_end(&mut self, repeat_id: u64, pred: &Pred, pos: usize) -> Result<usize, Bail> {
         let start = self.base + pos;
-        let runs = &self.memory.long_runs;
-        let known = runs.iter().position(|run| run.repeat_id == repeat_id);
-        if let Some(run) = known.and_then(|i| runs.get(i))
-            && (run.start..run.end).contains(&start)
+        let key = Key::Run { id: repeat_id };
+        if let Some(run) = self.memory.known(key)
+            && (run.first as usize..run.up_to).contains(&start)
         {
-            return Ok(run.end - self.base);
+            return Ok(run.up_to - self.base);
         }
         let mut end = pos;
         while let Some(after) = self.step(pred, end) {
@@ -715,15 +719,12 @@ impl Run<'_> {
             self.charge(1)?;
         }
         if end - pos > LONG_RUN {
-            let runs = &mut self.memory.long_runs;
-            if let Some(i) = known {
-                runs.swap_remove(i);
-            }
-            runs.push(LongRun {
-                repeat_id,
-                start,
-                end: self.base + end,
-            });
+            let run = Failed {
+                first: start as u64,
+                up_to: self.base + end,
+                ..Failed::default()
+            };
+            self.memory.learn(key, run);
         }
         Ok(end)
     }
@@ -757,12 +758,13 @@ impl Run<'_> {
                 return Ok(Some(found));
             }
             if count == 1
-                && !self.memory.failed_runs.is_empty()
+                && !self.memory.is_empty()
                 && let Some(context) = self.context_of_failure(end, k)
+                && let Some(run) = self.memory.known(Key::Ends { id: *id, context })
             {
-                let run = *self.failed_run(*id, context);
-                if (run.after..run.up_to).contains(&(self.base + end)) {
-                    from = from.min(run.after);
+                let after = run.first as usize;
+                if (after..run.up_to).contains(&(self.base + end)) {
+                    from = from.min(after);
                     let skipped = self.input.get(end..run.up_to - self.base);
                     count += skipped.map_or(0, |text| text.chars().count());
                     end = run.up_to - self.base;
@@ -774,9 +776,12 @@ impl Run<'_> {
         if from + LONG_RUN <= to
             && let Some(context) = self.context_of_failure(end, k)
         {
-            let arrivals = self.arrivals_since(&arrived);
-            let run = self.failed_run(*id, context);
-            (run.after, run.up_to, run.arrivals) = (from, to, arrivals);
+            let failed = Failed {
+                first: from as u64,
+                up_to: to,
+                arrivals: self.arrivals_since(&arrived),
+            };
+            self.memory.learn(Key::Ends { id: *id, context }, failed);
         }
         self.dropped = dropped;
         Ok(None)
@@ -800,23 +805,24 @@ impl Run<'_> {
         let arrived = self.arrivals;
         let (mut left, dropped) = self.enter(*any_order, last - pos);
         let mut end = last;
-        if let Some(context) = context {
-            let run = *self.failed_run(*id, context);
-            if self.base + last == run.up_to {
-                end = settled.max(run.after.saturating_sub(self.base));
-                let skipped = self.input.get(end..last).unwrap_or("");
-                left = match skipped.len() / 4 {
-                    _ if *any_order => left,
-                    0..SIZE_LIMIT if end > pos || *empty => {
-                        left.saturating_sub(skipped.chars().count())
-                    }
-                    _ => 0,
-                };
-                self.add_arrivals(&run.arrivals);
-            }
+        if let Some(context) = context
+            && let Some(run) = self.memory.known(Key::Ends { id: *id, context })
+            && self.base + last == run.up_to
+        {
+            end = settled.max((run.first as usize).saturating_sub(self.base));
+            let skipped = self.input.get(end..last).unwrap_or("");
+            left = match skipped.len() / 4 {
+                _ if *any_order || self.forked => left,
+                0..SIZE_LIMIT if end > pos || *empty => {
+                    left.saturating_sub(skipped.chars().count())
+                }
+                _ => 0,
+            };
+            self.add_arrivals(&run.arrivals);
         }
         while end > pos && left > 0 {
             left -= 1;
+            self.charge(1)?;
             self.try_choice()?;
             if let Some(found) = self.proceed(end, k)? {
                 return Ok(Some(found));
@@ -831,13 +837,22 @@ impl Run<'_> {
             return Ok(Some(found));
         }
         if let Some(context) = context {
-            let (after, up_to) = (self.base + settled, self.base + last);
-            let arrivals = self.arrivals_since(&arrived);
-            let run = self.failed_run(*id, context);
-            (run.after, run.up_to, run.arrivals) = (after, up_to, arrivals);
+            let failed = Failed {
+                first: (self.base + settled) as u64,
+                up_to: self.base + last,
+                arrivals: self.arrivals_since(&arrived),
+            };
+            self.memory.learn(Key::Ends { id: *id, context }, failed);
         }
         self.dropped = dropped;
         Ok(None)
+    }
+
+    fn doubt(&mut self, pos: usize, k: &Cont<'_, '_>) -> Found {
+        self.dropped = true;
+        let found = self.proceed(pos, k)?;
+        self.dropped = false;
+        Ok(found)
     }
 
     fn exists(&mut self, node: &Node, pos: usize) -> Result<bool, Bail> {
@@ -880,12 +895,13 @@ impl Run<'_> {
                         Node::Prune(boundary) => {
                             let kept = self.arrive(*boundary, std::mem::replace(&mut states, 1));
                             if !kept && !self.dropped {
-                                self.dropped = true;
-                                let found = self.proceed(pos, &Cont::Seq { items: rest, next })?;
-                                self.dropped = false;
-                                return Ok(found);
+                                return self.doubt(pos, &Cont::Seq { items: rest, next });
                             }
                         }
+                        Node::Doubt if !self.dropped => {
+                            return self.doubt(pos, &Cont::Seq { items: rest, next });
+                        }
+                        Node::Doubt => {}
                         Node::Behind { negative, body } => {
                             if body.iter().any(|parts| self.behind(parts, pos)) == *negative {
                                 return Ok(None);
@@ -925,13 +941,19 @@ impl Run<'_> {
                 Ok(out)
             }
             Cont::Pass(one) => {
-                self.finish()?;
+                if self.dropped {
+                    return Err(Bail::Fork);
+                }
                 let state = (pos, self.slots);
                 let mut one = one.borrow_mut();
                 if one.is_some_and(|found| found != state) {
-                    return Err(Bail::Stopped);
+                    return Err(Bail::Fork);
                 }
                 *one = Some(state);
+                Ok(None)
+            }
+            Cont::Head { ends, .. } => {
+                ends.borrow_mut().push(pos);
                 Ok(None)
             }
         }

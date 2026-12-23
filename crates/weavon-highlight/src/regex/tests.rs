@@ -27,6 +27,7 @@ pub(super) fn run_match(
                 max_steps,
                 ordered: ordered_search_applies(re),
                 probe: probe_applies(re),
+                program: None,
                 memory: &mut LineMemory::default(),
                 base: 0,
             },
@@ -51,6 +52,7 @@ fn run_plain(
         max_steps,
         ordered,
         probe: false,
+        program: None,
         memory: &mut LineMemory::default(),
         base: 0,
     };

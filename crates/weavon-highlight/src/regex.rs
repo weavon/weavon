@@ -16,9 +16,9 @@ mod tests;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::regex::is_word_char;
 pub(crate) use weavon_highlight_core::regex::{
-    Arrivals, BOUNDARIES, CharPred, Compiled, Direction, FailedEnds, FailedRun, FirstChars, Limit,
-    LineMemory, LongRun, LoopPass, MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch, Search,
-    characters, fast, first_chars,
+    AddressHasher, Arrivals, BOUNDARIES, CharPred, Compiled, DEADLINE_STEPS, Direction, Failed,
+    FirstChars, Key, Limit, LineMemory, MAX_FIRST_DEPTH, ProgramCell, Regex, RegexHooks,
+    RegexMatch, Search, characters, fast, first_chars,
 };
 use weavon_highlight_core::tokenizer::Prefix2;
 
@@ -54,16 +54,15 @@ pub(crate) fn compile(
                 .as_ref()
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
     });
-    let mut groups = capturing_groups(&expression);
-    ordered::register(&mut groups);
     Ok(Compiled {
-        groups,
+        groups: capturing_groups(&expression),
         first,
         second: second_chars_of_match(&expression),
         must_have,
         fast: fast::Fast::new(&expression),
         ordered: ordered_search_applies(&expression),
         probe: probe_applies(&expression),
+        program: ProgramCell::default(),
         expression,
     })
 }

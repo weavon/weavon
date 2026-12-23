@@ -199,6 +199,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 max_steps: budget,
                 ordered: false,
                 probe: false,
+                program: None,
                 memory: &mut memory,
                 base: 0,
             };
@@ -316,7 +317,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             })
         });
         top.dynamic
-            .get_or_insert_with(|| Box::new(super::AddressMap::default()))
+            .get_or_insert_with(|| Box::new(regex::AddressMap::default()))
             .insert(key, sub.clone());
         self.charge(work.get());
         Ok(sub)
