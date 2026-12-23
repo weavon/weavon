@@ -44,17 +44,23 @@ impl Index {
         let mut closing = [(); 6].map(|()| Vec::new());
         let mut quote_end = [None; 2];
         let mut math_end = None;
-        let mut next = following;
+        let bytes = text.as_bytes();
         let mut stacks = [Vec::new(), Vec::new(), Vec::new()];
         let mut macros = Vec::new();
         let mut line = 0usize;
         let mut citation_at = None;
         let mut invalid_at = None;
         let mut separator = text.len();
-        let mut chars = text.char_indices().rev().peekable();
-        while let Some((pos, c)) = chars.next() {
-            let before = chars.peek().map(|(_, c)| *c);
-            let tail = weavon_core::shared::str_from(text, pos);
+        let mut end = bytes.len();
+        while let Some(pos) = bytes
+            .get(..end)
+            .and_then(|head| head.iter().rposition(|&byte| indexed(byte)))
+        {
+            end = pos;
+            let (head, tail) = text.split_at(pos);
+            let c = char::from(bytes[pos]);
+            let before = head.chars().next_back();
+            let next = tail.chars().nth(1).or(following);
             if c == '\n' {
                 line += 1;
             }
@@ -160,7 +166,6 @@ impl Index {
                     matches.push(pos);
                 }
             }
-            next = Some(c);
         }
         result.markup.reverse();
         result.quotes.reverse();
@@ -344,6 +349,33 @@ impl Index {
             )
         })
     }
+}
+
+/// Returns `true` for a byte that [`Index::new`] can record or count.
+fn indexed(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'\n'
+            | b'*'
+            | b'/'
+            | b'_'
+            | b'+'
+            | b'='
+            | b'~'
+            | b'\''
+            | b'"'
+            | b'$'
+            | b'@'
+            | b';'
+            | b'\\'
+            | b'>'
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b'('
+            | b')'
+    )
 }
 
 pub(super) fn pre_char(c: char) -> bool {

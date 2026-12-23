@@ -44,8 +44,15 @@ impl Parser<'_> {
         while let Some((prefix, tail)) = text.split_at_checked(cursor)
             && let Some(c) = tail.chars().next()
         {
-            let after = cursor + c.len_utf8();
             let previous = prefix.chars().next_back();
+            let end = plain_end(text, cursor, previous);
+            if let Some(run) = text.get(cursor..end).filter(|run| !run.is_empty()) {
+                seen_pre = seen_pre || run.chars().any(pre_char);
+                plain.push_str(run);
+                cursor = end;
+                continue;
+            }
+            let after = cursor + c.len_utf8();
             let pre = previous.is_none_or(pre_char);
             let recognized = if inline_space(c) {
                 let mut end = after;
@@ -632,6 +639,44 @@ fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenI
         end,
         TokenItem::Inline(Inline::code(attr, weavon_core::shared::text_from(body))),
     ))
+}
+
+/// Returns the end of the characters from `start` that begin no token. The
+/// end is `start` when the character there can begin one.
+fn plain_end(text: &str, start: usize, previous: Option<char>) -> usize {
+    let bytes = text.as_bytes();
+    let mut in_word = previous.is_some_and(char::is_alphanumeric);
+    let mut pos = start;
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b' ' | b'\t' | b'\n' | b'=' | b'~' | b'*' | b'/' | b'_' | b'+' | b'^' | b'[' | b'<'
+            | b'{' | b'$' | b'\\' | b'@' | b'\'' | b'"' => break,
+            b'-' | b'.' if bytes.get(pos + 1) == Some(&byte) => break,
+            b'a'..=b'z' | b'A'..=b'Z' if !in_word && word_token_start(&bytes[pos..]) => break,
+            0x80.. => {
+                let Some(c) = next(text, pos) else { break };
+                in_word = c.is_alphanumeric();
+                pos += c.len_utf8();
+            }
+            _ => {
+                in_word = byte.is_ascii_alphanumeric();
+                pos += 1;
+            }
+        }
+    }
+    pos
+}
+
+/// Returns `true` when an inline source block, an `org-ref` citation or a
+/// bare link can begin at a word with these bytes.
+fn word_token_start(word: &[u8]) -> bool {
+    word.starts_with(b"src_")
+        || word.starts_with(b"cite")
+        || word
+            .iter()
+            .take(24)
+            .find(|byte| !byte.is_ascii_alphanumeric() && !b"+.-".contains(byte))
+            == Some(&b':')
 }
 
 fn next(text: &str, pos: usize) -> Option<char> {
