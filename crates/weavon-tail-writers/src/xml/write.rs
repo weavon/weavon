@@ -42,7 +42,7 @@ pub(crate) fn write(
 ) -> Result<String> {
     let mut writer = XmlWriter {
         output: String::new(),
-        limit: context.limits.max_input_size,
+        limit: crate::output_limit(context),
         over_limit: false,
         stack: Vec::new(),
         in_tag: false,
