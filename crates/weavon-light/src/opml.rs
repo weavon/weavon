@@ -1,11 +1,12 @@
 use crate::CrateResult as Result;
 use weavon_archive::xml::{
-    self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError,
+    self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
 };
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
 use weavon_core::shared::{meta_context, stringify_meta};
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WriterOptions};
 use weavon_layout::literal;
@@ -18,29 +19,15 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     let budget = expansion_budget(input.len(), context.limits.max_input_size);
     xml_budget.limits.max_entity_bytes = xml_budget.limits.max_entity_bytes.min(budget);
     xml_budget.limits.max_dom_bytes = xml_budget.limits.max_dom_bytes.min(budget);
-    let doc = xml_budget
-        .parse(input, XmlOptions::default())
-        .map_err(|error| {
-            error.native_refusal("OPML").unwrap_or_else(|| Error::Xml {
-                file: Default::default(),
-                message: error.format_pandoc(),
-            })
-        })?;
+    let fragment = xml_budget
+        .parse_fragment(input, XmlOptions::default())
+        .map_err(xml_error)?;
+    check_tags(input)?;
     let mut meta = Meta::default();
-    let head = doc.root.child_local("head");
-    for (field, tag) in [("title", "title"), ("date", "dateModified")] {
-        let value = head
-            .and_then(|h| h.child_local(tag))
-            .map(XmlElement::all_text)
-            .unwrap_or_default();
-        meta.insert(field, MetaValue::MetaInlines(metadata_text(&value)));
+    for field in ["title", "date"] {
+        meta.insert(field, MetaValue::MetaInlines(Vec::new()));
     }
-    let owners = head
-        .and_then(|h| h.child_local("ownerName"))
-        .map(|owner| MetaValue::MetaInlines(metadata_text(&owner.all_text())))
-        .into_iter()
-        .collect();
-    meta.insert("author", MetaValue::MetaList(owners));
+    meta.insert("author", MetaValue::MetaList(Vec::new()));
 
     let Some(Reader::Text(markdown)) = weavon_markdown::reader("markdown") else {
         return Err(crate::BoxError::from(Error::UnknownReader(
@@ -50,15 +37,27 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     let mut note_options = options.clone();
     note_options.standalone = false;
     let mut blocks = Vec::new();
-    let mut stack = Vec::new();
     let mut remaining = budget;
-    if let Some(body) = doc.root.child_local("body") {
-        stack.extend(body.children.iter().rev().map(|node| (node, 0usize)));
-    }
+    let mut stack: Vec<_> = fragment.nodes.iter().rev().map(|node| (node, 0)).collect();
     while let Some((node, mut depth)) = stack.pop() {
+        context.check_deadline()?;
         let XmlNode::Element(element) = node else {
             continue;
         };
+        let field = weavon_ast::match_name! { element.name.local.as_str(),
+            "title" => Some("title"),
+            "dateModified" => Some("date"),
+            "ownerName" => Some("author"),
+            _ => None,
+        };
+        if let Some(field) = field {
+            let mut value = MetaValue::MetaInlines(metadata_text(&element.text()));
+            if field == "author" {
+                value = MetaValue::MetaList(vec![value]);
+            }
+            meta.insert(field, value);
+            continue;
+        }
         if element.name.local == "outline" {
             depth += 1;
             check_depth(depth, context.limits.max_nesting_depth)?;
@@ -100,6 +99,53 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
         stack.extend(element.children.iter().rev().map(|child| (child, depth)));
     }
     Ok(Pandoc { meta, blocks })
+}
+
+fn xml_error(error: XmlParseError) -> Error {
+    error.native_refusal("OPML").unwrap_or_else(|| Error::Xml {
+        file: Default::default(),
+        message: error.format_pandoc(),
+    })
+}
+
+/// Refuses the tags that [`XmlBudget::parse_fragment`] accepts and Pandoc does
+/// not accept.
+fn check_tags(input: &str) -> Result<()> {
+    let mut scanner = Scanner::new(input.as_bytes());
+    let mut start = 0;
+    while let Ok(token) = scanner.read()
+        && token.kind != Kind::Eof
+    {
+        let end = scanner.position();
+        if matches!(token.kind, Kind::Start | Kind::Empty)
+            && let Some(detail) = tag_error(input.at(token.body))
+        {
+            let error = XmlError::Syntax {
+                start: XmlPos::at(input, start),
+                end: XmlPos::at(input, end),
+                detail: detail.into(),
+            };
+            return Err(xml_error(error.into()).into());
+        }
+        start = end;
+    }
+    Ok(())
+}
+
+fn tag_error(tag: &str) -> Option<&'static str> {
+    if tag.contains('<') {
+        return Some("unescaped '<' in attribute");
+    }
+    let (mut name, _) = split_name(tag);
+    let mut attributes = Attributes::new(tag, name.len());
+    loop {
+        if name.contains(['"', '\'', '#', '&', '/', ';', '=', '?', '[', ']'])
+            || name.split(':').nth(2).is_some()
+        {
+            return Some("invalid name in tag");
+        }
+        name = attributes.read().ok()??.name;
+    }
 }
 
 fn metadata_text(text: &str) -> Vec<Inline> {
