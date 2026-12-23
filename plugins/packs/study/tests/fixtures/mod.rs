@@ -5,6 +5,7 @@
 )]
 #![allow(clippy::expect_used, reason = "a failed step stops the test")]
 
+pub(crate) mod compressed;
 pub(crate) mod damage;
 
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};

@@ -59,6 +59,20 @@ impl EmptyBlock {
     }
 }
 
+/// Deflate data that has `count` matches of the smallest length in one block
+/// with the fixed codes, and the content of the data.
+pub fn short_matches(count: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut bits = String::from("110");
+    bits.push_str("10101000");
+    bits.push_str(&"000000100000".repeat(count));
+    bits.push_str("0000000");
+    let bytes = bits.as_bytes().chunks(8).map(|bits| {
+        let bits = bits.iter().rev();
+        bits.fold(0, |byte, bit| byte << 1 | (bit & 1))
+    });
+    (bytes.collect(), vec![b'x'; 1 + 3 * count])
+}
+
 /// An entry of [`raw_zip`]. A usual ZIP writer refuses a wrong name or a wrong
 /// field.
 #[derive(Debug, Clone)]
@@ -98,9 +112,15 @@ impl RawFile {
     /// compression.
     pub fn with_block(name: impl Into<Vec<u8>>, content: &[u8], block: EmptyBlock) -> RawFile {
         let len = (content.len() as u16).to_le_bytes();
+        let last = [&[1], &len[..], &len.map(|byte| !byte)].concat();
+        RawFile::deflated(name, content, [block.bytes(), &last, content].concat())
+    }
+
+    /// A file whose content the deflate data `data` gives.
+    pub fn deflated(name: impl Into<Vec<u8>>, content: &[u8], data: Vec<u8>) -> RawFile {
         RawFile {
             is_deflated: true,
-            data: [block.bytes(), &[1], &len, &len.map(|byte| !byte), content].concat(),
+            data,
             ..RawFile::stored(name, content)
         }
     }

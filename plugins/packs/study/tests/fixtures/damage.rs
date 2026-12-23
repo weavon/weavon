@@ -3,14 +3,13 @@ use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::{
-    NEW, OLD, QUIZ, WEIGHTS_256, ZSTD_BLOCK, ZstdBlock, entry, huffman_frame, raw_blocks, zip,
-    zstd, zstd_frame,
+    NEW, OLD, QUIZ, ZSTD_BLOCK, ZstdBlock, compressed, entry, raw_blocks, zip, zstd, zstd_frame,
 };
 
 const SUCCESS: i32 = 0;
 const UNKNOWN: i32 = Failure::UnknownFormat.status();
-const MALFORMED: i32 = Failure::Malformed.status();
-const LIMIT: i32 = Failure::Limit.status();
+pub(super) const MALFORMED: i32 = Failure::Malformed.status();
+pub(super) const LIMIT: i32 = Failure::Limit.status();
 
 const PAGE: usize = 512;
 const NOTES_ROOT: usize = 3;
@@ -32,12 +31,11 @@ pub(crate) fn complete_files() -> [Vec<u8>; 3] {
 pub(crate) fn cases() -> Vec<Case> {
     [
         package_cases(),
-        compression_cases(),
+        compressed::cases(),
         overflow_cases(),
         schema_cases(),
         row_cases(),
         text_cases(),
-        block_cases(),
         quiz_cases(),
     ]
     .concat()
@@ -244,36 +242,6 @@ fn package_cases() -> Vec<Case> {
             "an old collection in a new package",
             new_package(&zstd(&old)),
             SUCCESS,
-        ),
-    ]
-}
-
-fn compression_cases() -> Vec<Case> {
-    let old = zstd(&entry(OLD, "collection.anki2"));
-    // One literal, and one match of 65,539 bytes at the distance 1.
-    let long_match = [9, b'x', 1, 0x54, 1, 0, 52, 0, 0, 1];
-    let long_match = ZstdBlock::Compressed(long_match.to_vec());
-    let one_byte = ZstdBlock::Repeated(b'x', ZSTD_BLOCK);
-    vec![
-        (
-            "compressed data that repeats one byte",
-            new_package(&zstd_frame(None, &vec![one_byte; 400])),
-            LIMIT,
-        ),
-        (
-            "compressed data that repeats one match",
-            new_package(&zstd_frame(None, &vec![long_match; 800])),
-            LIMIT,
-        ),
-        (
-            "a content size that is too large for the data",
-            new_package(&zstd_frame(Some(200 << 20), &raw_blocks(b"x"))),
-            LIMIT,
-        ),
-        (
-            "a Huffman table with a symbol after the last byte value",
-            new_package(&[old, huffman_frame(WEIGHTS_256, &[0, 1])].concat()),
-            MALFORMED,
         ),
     ]
 }
@@ -491,7 +459,7 @@ fn card(note: &[u8], deck: u8) -> Vec<u8> {
     cell(1, &values)
 }
 
-fn one_card() -> Table<'static> {
+pub(super) fn one_card() -> Table<'static> {
     ("cards", CARDS, pages([card(&[1], 1)]))
 }
 
@@ -505,11 +473,11 @@ fn settings(models: &str, count: usize) -> Table<'static> {
     ("col", "models, decks", pages(vec![row; count]))
 }
 
-fn one_note() -> Table<'static> {
+pub(super) fn one_note() -> Table<'static> {
     notes(&["a".to_owned()])
 }
 
-fn old_collection(notes: Table<'_>, cards: Table<'_>) -> Vec<u8> {
+pub(super) fn old_collection(notes: Table<'_>, cards: Table<'_>) -> Vec<u8> {
     collection(&[notes, cards, settings("{}", 1)])
 }
 
@@ -690,78 +658,6 @@ fn text_cases() -> Vec<Case> {
     ]
 }
 
-fn block_cases() -> Vec<Case> {
-    const RLE_CODES: u8 = 0x54;
-    let file = old_collection(one_note(), one_card());
-    let after = |block: ZstdBlock, count: usize| {
-        let mut blocks = raw_blocks(&file);
-        blocks.resize(blocks.len() + count, block);
-        new_package(&zstd_frame(None, &blocks))
-    };
-    let compressed = |bytes: &[u8]| ZstdBlock::Compressed(bytes.to_vec());
-    let default_codes = [0, 1, 0, 0, 0, 2];
-    let long_codes = [0, 1, 0xA8, 0xF4, 0x3F, 0xF3, 0x1F, 0xF4, 0x3F, 0, 0, 0, 4];
-    let no_bits = [0, 255, 0, 0, RLE_CODES, 0, 0, 0, 1];
-    let huffman = {
-        const LITERALS: usize = 1 << 16;
-        const WEIGHTS: [u8; 2] = [128, 0x10];
-        let part = [&vec![0; LITERALS / 4 / 8][..], &[1]].concat();
-        let size = (part.len() as u16).to_le_bytes();
-        let body = [&WEIGHTS[..], &size, &size, &size, &part.repeat(4)].concat();
-        let sizes = 2 | 3 << 2 | (LITERALS as u64) << 4 | (body.len() as u64) << 22;
-        [&sizes.to_le_bytes()[..5], &body, &[0]].concat()
-    };
-    let empty_frame = zstd_frame(Some(0), &[ZstdBlock::Raw(Vec::new())]);
-    let frames = [zstd(&file), empty_frame.repeat(60_000)].concat();
-    let long_skipped = {
-        const LEN: usize = 2_000_000;
-        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
-        let mut frame = [0x184D_2A50, LEN as u32].map(u32::to_le_bytes).concat();
-        frame.extend((0..LEN).map(|_| numbers.below(256) as u8));
-        let sequences = compressed(&[0, 255, 1, 0, RLE_CODES, 0, 0, 0, 1]);
-        let mut blocks = raw_blocks(&file);
-        blocks.resize(blocks.len() + 12, sequences);
-        frame.extend(zstd_frame(None, &blocks));
-        frame
-    };
-    let skipped = [0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0];
-    let skipped = [zstd(&file), skipped.repeat(160_000)].concat();
-    vec![
-        (
-            "blocks with the default codes and one sequence",
-            after(compressed(&default_codes), 1_000),
-            LIMIT,
-        ),
-        (
-            "blocks with the longest codes and one sequence",
-            after(compressed(&long_codes), 500),
-            LIMIT,
-        ),
-        (
-            "blocks with sequences of no bits",
-            after(compressed(&no_bits), 2),
-            LIMIT,
-        ),
-        (
-            "blocks with literals of one bit",
-            after(compressed(&huffman), 12),
-            LIMIT,
-        ),
-        (
-            "blocks with no data",
-            after(ZstdBlock::Raw(Vec::new()), 200_000),
-            LIMIT,
-        ),
-        ("frames with no data", new_package(&frames), LIMIT),
-        ("frames that the reader skips", new_package(&skipped), LIMIT),
-        (
-            "blocks with sequences of no bits after a frame that the reader skips",
-            new_package(&long_skipped),
-            LIMIT,
-        ),
-    ]
-}
-
 fn schema_cases() -> Vec<Case> {
     let table = |columns: &str| {
         let statement = format!("CREATE TABLE notetypes ({columns})");
@@ -851,6 +747,16 @@ fn quiz_cases() -> Vec<Case> {
         (
             "too many empty items for a key that is not correct",
             quiz(format!("questions: []\nx:\n{}", "- \n".repeat(100_000))),
+            LIMIT,
+        ),
+        (
+            "a text with only escapes",
+            quiz(format!("questions: [\"{}\"]", r"\u0041".repeat(25_000))),
+            LIMIT,
+        ),
+        (
+            "a text with only quotation marks",
+            quiz(format!("questions: ['{}']", "''".repeat(75_000))),
             LIMIT,
         ),
         (
