@@ -1,5 +1,8 @@
 //! A ZIP archive (PKWARE APPNOTE) that reads each entry at its offset.
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use flate2::Crc;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
@@ -32,10 +35,10 @@ pub struct Limits {
     pub ratio: u64,
 }
 
-/// The usual length of a header of the central directory with its name.
-const USUAL_HEADER_LEN: u64 = 100;
-/// The measured fuel to read one byte of a longer header.
-const UNITS_PER_HEADER_BYTE: u64 = 120;
+const UNITS_PER_HEADER: u64 = 4_000;
+const UNITS_PER_NAME_BYTE: u64 = 120;
+const UNITS_PER_EXTRA_BYTE: u64 = 40;
+const UNITS_PER_STORED_BYTE: u64 = 12;
 /// The measured fuel to skip a header, and one of its bytes.
 const UNITS_PER_SKIPPED_HEADER: u64 = 200;
 const UNITS_PER_SKIPPED_BYTE: u64 = 2;
@@ -154,6 +157,7 @@ fn directory(input: &Input, limits: &Limits) -> Result<Directory, Failure> {
         .offset
         .checked_add(directory.size)
         .is_none_or(|end| end > directory.end_records)
+        || directory.count > directory.size / CENTRAL_LEN as u64
     {
         return Err(Failure::Malformed);
     }
@@ -244,6 +248,7 @@ pub struct Entry {
     /// Tells whether the external attributes have the folder bit of MS-DOS.
     pub is_dos_folder: bool,
     raw_name: Vec<u8>,
+    other_names: Vec<String>,
     location: Location,
 }
 
@@ -274,42 +279,62 @@ impl Entry {
     }
 }
 
-/// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only
-/// when its CRC-32 is that of `raw` and its name is UTF-8 (APPNOTE 4.6.9).
-/// Without one, bit 11 of the flags selects UTF-8 or code page 437 (APPNOTE
-/// appendix D).
-fn entry_name(raw: &[u8], flags: u16, extra: &[u8]) -> String {
-    if let Some(name) = unicode_path(raw, extra) {
-        name
-    } else if flags & UTF8_NAME != 0 {
-        String::from_utf8_lossy(raw).into_owned()
-    } else {
-        cp437(raw)
+/// Decodes the name of an entry. Bit 11 of the flags tells that `raw` is UTF-8.
+/// Without it, the first of `unicode_paths` is the name, and code page 437 is
+/// the encoding of an entry with no such path (APPNOTE appendix D).
+fn entry_name(raw: &[u8], flags: u16, unicode_paths: &[&[u8]]) -> Result<String, Failure> {
+    if flags & UTF8_NAME != 0 {
+        return Ok(String::from_utf8_lossy(raw).into_owned());
+    }
+    let path = unicode_paths.first();
+    match path.and_then(|path| std::str::from_utf8(path).ok()) {
+        Some(path) => Ok(path.to_owned()),
+        None => cp437(raw),
     }
 }
 
-fn unicode_path(raw: &[u8], extra: &[u8]) -> Option<String> {
+/// The names in the Info-ZIP Unicode Path fields of `extra`. A field counts only
+/// when its CRC-32 is that of `raw` (APPNOTE 4.6.9).
+fn unicode_paths<'b>(raw: &[u8], extra: &'b [u8]) -> Vec<&'b [u8]> {
     let mut fields = Record { bytes: extra };
-    while !fields.bytes.is_empty() {
+    let mut next = || {
         let (id, len) = (fields.u16().ok()?, fields.u16().ok()?);
-        let data = fields.take(len.into()).ok()?;
-        let mut field = Record { bytes: data };
-        if id != UNICODE_PATH_EXTRA || field.array::<1>().ok()? != [1] {
+        Some((id, fields.take(len.into()).ok()?))
+    };
+    let mut paths = Vec::new();
+    let mut raw_crc = None;
+    while let Some((id, data)) = next() {
+        let Some(([1, a, b, c, d], path)) = data.split_first_chunk() else {
+            continue;
+        };
+        if id != UNICODE_PATH_EXTRA {
             continue;
         }
-        let mut crc = Crc::new();
-        crc.update(raw);
-        if field.u32().ok()? == crc.sum() {
-            return std::str::from_utf8(field.bytes).ok().map(str::to_owned);
+        let raw_crc = *raw_crc.get_or_insert_with(|| {
+            let mut crc = Crc::new();
+            crc.update(raw);
+            crc.sum()
+        });
+        if u32::from_le_bytes([*a, *b, *c, *d]) == raw_crc {
+            paths.push(path);
         }
     }
-    None
+    paths
 }
 
-/// The entries of `directory` whose names `is_wanted` accepts.
+/// Without Unicode Path fields, each program reads `raw`.
+fn other_names(name: &str, raw: &[u8], unicode_paths: &[&[u8]]) -> Vec<String> {
+    let raw = unicode_paths.first().map(|_| &raw);
+    let names = raw.into_iter().chain(unicode_paths);
+    let names = names.map(|other| String::from_utf8_lossy(other));
+    let others = names.filter(|other| other != name);
+    others.map(Cow::into_owned).collect()
+}
+
 fn entries(
     directory: &[u8],
     count: u64,
+    work: Option<&Work>,
     is_wanted: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<Entry>, Failure> {
     let mut record = Record { bytes: directory };
@@ -330,6 +355,11 @@ fn entries(
         if !is_wanted(name) {
             continue;
         }
+        if let Some(work) = work {
+            work.spend(1, UNITS_PER_HEADER)?;
+            work.spend(name.len(), UNITS_PER_NAME_BYTE)?;
+            work.spend(extra.len(), UNITS_PER_EXTRA_BYTE)?;
+        }
         fields.take(4)?;
         let (flags, method) = (fields.u16()?, fields.u16()?);
         fields.take(4)?;
@@ -346,9 +376,12 @@ fn entries(
             offset: offset.into(),
         }
         .widen(extra)?;
+        let paths = unicode_paths(name, extra);
+        let shown = entry_name(name, flags, &paths)?;
         names.push(name);
         entries.push(Entry {
-            name: entry_name(name, flags, extra),
+            other_names: other_names(&shown, name, &paths),
+            name: shown,
             unix_mode: (attributes >> 16) as u16,
             is_dos_folder: attributes & 0x10 != 0,
             raw_name: name.to_vec(),
@@ -371,8 +404,7 @@ pub struct Archive<'i> {
     data_end: u64,
     inflated: u64,
     work: Work,
-    /// Tells whether the first block of each entry spends from `work`.
-    spends_first_block: bool,
+    has_budget: bool,
 }
 
 impl<'i> Archive<'i> {
@@ -385,28 +417,18 @@ impl<'i> Archive<'i> {
     /// `limits`, and [`Failure::Malformed`] for a directory that breaks the
     /// format.
     pub fn open(input: &'i Input, limits: Limits) -> Result<Self, Failure> {
-        let directory = directory(input, &limits)?;
-        Self::read_directory(input, limits, &directory, &Work::default(), |_| true)
+        Self::read_directory(input, limits, None, |_| true)
     }
 
-    /// Reads the central directory of `input` as [`Archive::open`] does. The
-    /// long names and the decompression of each entry spend from `work`. The
-    /// caller spends the fuel of the entries.
+    /// Reads the central directory of `input` as [`Archive::open`] does. Each
+    /// header and the data of each entry spend from `work`.
     ///
     /// # Errors
     ///
     /// The failures of [`Archive::open`], and [`Failure::Limit`] when the
     /// budget is too small.
     pub fn open_with(input: &'i Input, limits: Limits, work: &Work) -> Result<Self, Failure> {
-        let directory = directory(input, &limits)?;
-        let usual = directory.count * USUAL_HEADER_LEN;
-        let more = directory.size.saturating_sub(usual);
-        work.spend(1, more * UNITS_PER_HEADER_BYTE)?;
-        let archive = Self::read_directory(input, limits, &directory, work, |_| true)?;
-        Ok(Archive {
-            spends_first_block: true,
-            ..archive
-        })
+        Self::read_directory(input, limits, Some(work), |_| true)
     }
 
     /// Reads only the entries with one of `names`, with no regard to ASCII
@@ -421,23 +443,24 @@ impl<'i> Archive<'i> {
         names: &[&str],
         work: &Work,
     ) -> Result<Self, Failure> {
-        let directory = directory(input, &limits)?;
-        work.spend(1, directory.count * UNITS_PER_SKIPPED_HEADER)?;
-        work.spend(1, directory.size * UNITS_PER_SKIPPED_BYTE)?;
-        let is_wanted = |name: &[u8]| {
+        Self::read_directory(input, limits, Some(work), |name: &[u8]| {
             let mut names = names.iter();
             names.any(|known| known.as_bytes().eq_ignore_ascii_case(name))
-        };
-        Self::read_directory(input, limits, &directory, work, is_wanted)
+        })
     }
 
     fn read_directory(
         input: &'i Input,
         limits: Limits,
-        directory: &Directory,
-        work: &Work,
+        work: Option<&Work>,
         is_wanted: impl Fn(&[u8]) -> bool,
     ) -> Result<Self, Failure> {
+        let directory = directory(input, &limits)?;
+        if let Some(work) = work {
+            let bytes = directory.size.saturating_mul(UNITS_PER_SKIPPED_BYTE);
+            work.spend(1, bytes)?;
+            work.spend(1, directory.count.saturating_mul(UNITS_PER_SKIPPED_HEADER))?;
+        }
         let bytes = read(
             input,
             directory.offset,
@@ -447,11 +470,11 @@ impl<'i> Archive<'i> {
         Ok(Archive {
             input,
             limits,
-            entries: entries(&bytes, directory.count, is_wanted)?,
+            entries: entries(&bytes, directory.count, work, is_wanted)?,
             data_end: directory.offset,
             inflated: 0,
-            work: work.clone(),
-            spends_first_block: false,
+            work: work.cloned().unwrap_or_default(),
+            has_budget: work.is_some(),
         })
     }
 
@@ -507,9 +530,13 @@ impl<'i> Archive<'i> {
             if location.compressed != location.size {
                 return Err(Failure::Malformed);
             }
+            if self.has_budget {
+                let units = location.size.saturating_mul(UNITS_PER_STORED_BYTE);
+                self.work.spend(1, units)?;
+            }
             read(self.input, start, location.size, cap)?
         } else {
-            if self.spends_first_block {
+            if self.has_budget {
                 self.spend_first_block(start, location.compressed)?;
             }
             inflate(self.input, start, end, location.size, &self.work)?
@@ -534,7 +561,32 @@ impl<'i> Archive<'i> {
         Ok(())
     }
 
+    /// The names, other than [`Entry::name`], that a different program can read
+    /// for the entry at `index`. An entry with no Unicode Path field has none.
+    /// The names are the stored name and the names in the Unicode Path fields of
+    /// both headers.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Malformed`] for a local header that is not the header of the
+    /// entry, and [`Failure::Limit`] when the budget is too small.
+    pub fn other_names(&self, index: usize) -> Result<Vec<String>, Failure> {
+        let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
+        let extra = self.local_extra(entry)?;
+        let len = extra.end - extra.start;
+        self.work.spend(len as usize, UNITS_PER_EXTRA_BYTE)?;
+        let extra = read(self.input, extra.start, len, len)?;
+        let paths = unicode_paths(&entry.raw_name, &extra);
+        let mut names = other_names(&entry.name, &entry.raw_name, &paths);
+        names.extend_from_slice(&entry.other_names);
+        Ok(names)
+    }
+
     fn data_start(&self, entry: &Entry) -> Result<u64, Failure> {
+        self.local_extra(entry).map(|extra| extra.end)
+    }
+
+    fn local_extra(&self, entry: &Entry) -> Result<Range<u64>, Failure> {
         let name = entry.raw_name.as_slice();
         let header_len = LOCAL_LEN + name.len() as u64;
         let header = read(self.input, entry.location.offset, header_len, header_len)?;
@@ -545,11 +597,8 @@ impl<'i> Archive<'i> {
         if local.take(name_len.into())? != name {
             return Err(Failure::Malformed);
         }
-        entry
-            .location
-            .offset
-            .checked_add(header_len + u64::from(extra_len))
-            .ok_or(Failure::Malformed)
+        let start = entry.location.offset.saturating_add(header_len);
+        Ok(start..start.saturating_add(extra_len.into()))
     }
 }
 

@@ -29,9 +29,9 @@ const MAX_WARNINGS: usize = 64;
 const UNITS_PER_BYTE: u64 = 32;
 /// The measured fuel to make a tree of one byte of small elements.
 const UNITS_PER_TREE_BYTE: u64 = 250;
-/// The measured fuel to open one entry of the archive, and to put one byte of
-/// its name in the index.
-const UNITS_PER_ENTRY: u64 = 4_000;
+/// The measured fuel to put one entry of the archive in the index, and one byte
+/// of its name.
+const UNITS_PER_ENTRY: u64 = 1_800;
 const UNITS_PER_NAME_BYTE: u64 = 30;
 /// The measured fuel to find a file and to read it, without its bytes.
 const UNITS_PER_FILE: u64 = 15_000;
@@ -61,11 +61,7 @@ struct Package<'i> {
 impl<'i> Package<'i> {
     fn open(input: &'i Input) -> Result<Self, Failure> {
         let work = Work::default();
-        let limits = Limits {
-            entries: MAX_ENTRIES.min((work.left() / UNITS_PER_ENTRY) as usize),
-            ..LIMITS
-        };
-        let archive = Archive::open_with(input, limits, &work)?;
+        let archive = Archive::open_with(input, LIMITS, &work)?;
         let entries = archive.entries();
         work.spend(entries.len(), UNITS_PER_ENTRY)?;
         let name_bytes = entries.iter().map(|entry| entry.name.len());

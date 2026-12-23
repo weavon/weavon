@@ -59,41 +59,115 @@ impl EmptyBlock {
     }
 }
 
+/// An entry of [`raw_zip`]. A usual ZIP writer refuses a wrong name or a wrong
+/// field.
+#[derive(Debug, Clone)]
+pub struct RawFile {
+    /// The bytes of the name.
+    pub name: Vec<u8>,
+    /// The flags. Bit 11 tells that the name is UTF-8.
+    pub flags: u16,
+    /// The extra fields in the central directory.
+    pub extra: Vec<u8>,
+    /// The extra fields in the local header.
+    pub local_extra: Vec<u8>,
+    is_deflated: bool,
+    data: Vec<u8>,
+    len: usize,
+    crc: u32,
+}
+
+impl RawFile {
+    /// A file with no compression.
+    pub fn stored(name: impl Into<Vec<u8>>, content: &[u8]) -> RawFile {
+        let mut crc = Crc::new();
+        crc.update(content);
+        RawFile {
+            name: name.into(),
+            flags: 0,
+            extra: Vec::new(),
+            local_extra: Vec::new(),
+            is_deflated: false,
+            data: content.to_vec(),
+            len: content.len(),
+            crc: crc.sum(),
+        }
+    }
+
+    /// A file whose compressed data has `block`, and then the content with no
+    /// compression.
+    pub fn with_block(name: impl Into<Vec<u8>>, content: &[u8], block: EmptyBlock) -> RawFile {
+        let len = (content.len() as u16).to_le_bytes();
+        RawFile {
+            is_deflated: true,
+            data: [block.bytes(), &[1], &len, &len.map(|byte| !byte), content].concat(),
+            ..RawFile::stored(name, content)
+        }
+    }
+
+    /// An Info-ZIP Unicode Path field (APPNOTE 4.6.9) with `name` for this
+    /// file.
+    pub fn unicode_path(&self, name: &str) -> Vec<u8> {
+        let mut crc = Crc::new();
+        crc.update(&self.name);
+        let len = (name.len() as u16 + 5).to_le_bytes();
+        let crc = crc.sum().to_le_bytes();
+        [&[0x75, 0x70][..], &len, &[1], &crc, name.as_bytes()].concat()
+    }
+}
+
 /// A ZIP archive of `files`, which are names and contents. The compressed data
 /// of a file has `block`, and then the content with no compression.
 pub fn zip_with_blocks(files: &[(Vec<u8>, Vec<u8>)], block: EmptyBlock) -> Vec<u8> {
-    const DEFLATED: [u8; 8] = [20, 0, 0, 0, 8, 0, 0, 0];
+    let files = files.iter();
+    let files = files.map(|(name, content)| RawFile::with_block(name.clone(), content, block));
+    raw_zip(&files.collect::<Vec<_>>())
+}
+
+/// A ZIP archive of `files`.
+pub fn raw_zip(files: &[RawFile]) -> Vec<u8> {
     let le16 = |number: usize| (number as u16).to_le_bytes();
     let le32 = |number: usize| (number as u32).to_le_bytes();
     let (mut archive, mut directory) = (Vec::new(), Vec::new());
-    for (name, content) in files {
-        let len = le16(content.len());
-        let data = [block.bytes(), &[1], &len, &len.map(|byte| !byte), content].concat();
-        let mut crc = Crc::new();
-        crc.update(content);
+    for file in files {
+        let method = if file.is_deflated { 8 } else { 0 };
         let header = [
-            &DEFLATED[..],
-            &[0; 2],
-            &crc.sum().to_le_bytes(),
-            &le32(data.len()),
-            &le32(content.len()),
-            &le16(name.len()),
-            &[0; 2],
+            &[20, 0][..],
+            &file.flags.to_le_bytes(),
+            &[method, 0],
+            &[0; 4],
+            &file.crc.to_le_bytes(),
+            &le32(file.data.len()),
+            &le32(file.len),
+            &le16(file.name.len()),
         ];
         let header = header.concat();
-        let offset = le32(archive.len());
         directory.extend(
             [
                 b"PK\x01\x02",
                 &[20, 0][..],
                 &header,
+                &le16(file.extra.len()),
                 &[0; 10],
-                &offset,
-                name,
+                &le32(archive.len()),
+                &file.name,
+                &file.extra,
             ]
             .concat(),
         );
-        archive.extend([LOCAL, &header[..], name, &data].concat());
+        let extra = &file.local_extra;
+        let extra_len = le16(extra.len());
+        archive.extend(
+            [
+                LOCAL,
+                &header[..],
+                &extra_len,
+                &file.name,
+                extra,
+                &file.data,
+            ]
+            .concat(),
+        );
     }
     let count = le16(files.len());
     let (start, len) = (le32(archive.len()), le32(directory.len()));
