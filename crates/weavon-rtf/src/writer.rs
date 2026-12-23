@@ -360,14 +360,11 @@ impl Renderer<'_> {
                 right
             })
             .collect();
-        let groups = std::iter::once((&table.head.rows[..], true))
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| [(&body.head[..], true), (&body.body[..], false)]),
-            )
-            .chain(std::iter::once((&table.foot.rows[..], false)));
+        let mut groups = vec![(&table.head.rows, true)];
+        for body in &table.bodies {
+            groups.extend([(&body.head, true), (&body.body, false)]);
+        }
+        groups.push((&table.foot.rows, false));
         let mut spans = vec![0; cols];
         let mut p = p;
         for (rows, head) in groups {
@@ -824,7 +821,7 @@ fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {
     let end = value
         .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
         .unwrap_or(value.len());
-    let number: f64 = weavon_core::shared::str_to(value, end).parse().ok()?;
+    let number = weavon_data::parse_f64(weavon_core::shared::str_to(value, end))?;
     let factor = match weavon_core::shared::str_from(value, end) {
         "in" => 1440.0,
         "cm" => 1440.0 / 2.54,

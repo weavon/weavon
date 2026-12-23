@@ -151,19 +151,27 @@ fn list_marker(attrs: ListAttributes, index: usize, level: usize) -> String {
         }
         _ => number.to_string(),
     };
-    match attrs.delim {
-        ListNumberDelim::OneParen => weavon_data::concat2(&value, ")"),
-        ListNumberDelim::TwoParens => weavon_data::concat3("(", &value, ")"),
-        _ => weavon_data::concat2(&value, "."),
-    }
+    delimited_marker(attrs.delim, &value)
 }
 
+#[inline(never)]
+fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
+    let (open, close) = match delim {
+        ListNumberDelim::OneParen => ("", ")"),
+        ListNumberDelim::TwoParens => ("(", ")"),
+        _ => ("", "."),
+    };
+    weavon_data::concat3(open, value, close)
+}
+
+/// Returns a number from 1 to 3999 as a Roman numeral, and all others as digits.
+#[inline(never)]
 fn roman(mut number: i64) -> String {
     if !(1..=3999).contains(&number) {
         return number.to_string();
     }
     let mut result = String::new();
-    for (value, digit) in [
+    for &(value, digit) in &[
         (1000, "M"),
         (900, "CM"),
         (500, "D"),

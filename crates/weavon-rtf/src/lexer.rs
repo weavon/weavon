@@ -73,7 +73,7 @@ pub(crate) fn tokenize<'a>(
                         });
                         sign * i64::from(unit)
                     } else {
-                        digits.parse().unwrap_or(if digits.starts_with('-') {
+                        weavon_data::parse_i64(digits).unwrap_or(if digits.starts_with('-') {
                             i64::MIN
                         } else {
                             i64::MAX

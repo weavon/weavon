@@ -1,8 +1,9 @@
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::PushCold as _;
 
 mod destinations;
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
@@ -262,7 +263,7 @@ fn trim(items: &mut Vec<Inline>) {
             true
         }
         (Inline::Str(after), Inline::Str(before)) => {
-            before.push_str(after);
+            before.push_str_cold(after);
             true
         }
         _ => false,
@@ -376,14 +377,14 @@ struct Definitions {
 
 /// Values by number. All value types share the code of one index type.
 struct Table<V> {
-    index: BTreeMap<i64, usize>,
+    index: HashMap<i64, usize>,
     values: Vec<V>,
 }
 
 impl<V> Default for Table<V> {
     fn default() -> Self {
         Self {
-            index: BTreeMap::new(),
+            index: HashMap::new(),
             values: Vec::new(),
         }
     }
@@ -807,7 +808,7 @@ impl Parser<'_> {
             }
             return Ok(());
         }
-        match name {
+        weavon_ast::match_name! { name,
             "ansi" => state.code_page = CodePage::Ansi,
             "mac" => state.code_page = CodePage::Mac,
             "pc" => state.code_page = CodePage::Pc,
@@ -820,15 +821,21 @@ impl Parser<'_> {
                 } else if value != 1252 {
                     self.context.report(LogMessage::UnsupportedCodePage(value));
                 }
-            }
-            "uc" if number.is_some() => {
-                state.fallback = usize::try_from(value).unwrap_or_default();
-            }
+            },
+            "uc" => {
+                if number.is_some() {
+                    state.fallback = usize::try_from(value).unwrap_or_default();
+                }
+            },
             "deff" => {
                 self.default_font = value;
                 state.font = value;
-            }
-            "f" if scoped => state.font = value,
+            },
+            "f" => {
+                if scoped {
+                    state.font = value;
+                }
+            },
             "v" => state.hidden = value != 0,
             "caps" => state.uppercase = value != 0,
             "htmlrtf" => state.html_rtf = value != 0,
@@ -837,7 +844,7 @@ impl Parser<'_> {
                 state.font = self.default_font;
                 state.hidden = false;
                 state.uppercase = false;
-            }
+            },
             "outlinelevel" => state.para.level = number,
             "rtlpar" => state.para.rtl = true,
             "ltrpar" => state.para.rtl = false,
@@ -855,7 +862,7 @@ impl Parser<'_> {
                         .flow
                         .leave_completed(state.para.table, &mut self.budget)?;
                 }
-            }
+            },
             "par" | "pard" => {
                 self.paragraph(output, link)?;
                 if name == "pard" {
@@ -865,7 +872,7 @@ impl Parser<'_> {
                     state.uppercase = false;
                     state.font = self.default_font;
                 }
-            }
+            },
             "line" => self.inline(output, *state, Inline::LineBreak, link),
             "cell" | "nestcell" | "row" | "nestrow" => {
                 let cell = name.ends_with("cell");
@@ -885,7 +892,7 @@ impl Parser<'_> {
                 } else {
                     output.flow.row(depth, &mut self.budget)?;
                 }
-            }
+            },
             "tab" => self.text(output, *state, "\t", link),
             _ => {
                 let text = weavon_ast::match_name! { name,

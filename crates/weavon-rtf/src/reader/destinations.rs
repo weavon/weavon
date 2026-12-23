@@ -30,13 +30,11 @@ impl Parser<'_> {
             "fonttbl" => self.fonts(tokens, start, end),
             "stylesheet" => self.stylesheet(tokens, start, end),
             "listtable" => {
-                for (_, start, end) in
-                    groups(tokens, start, end).filter(|(name, _, _)| *name == "list")
-                {
+                for (start, end) in named(tokens, start, end, "list") {
                     if let Some(id) = number(tokens, start, end, "listid") {
-                        let levels = groups(tokens, start, end)
-                            .filter(|(name, _, _)| *name == "listlevel")
-                            .map(|(_, start, end)| Level {
+                        let levels = named(tokens, start, end, "listlevel")
+                            .into_iter()
+                            .map(|(start, end)| Level {
                                 kind: number(tokens, start, end, "levelnfc").unwrap_or(0),
                                 start: number(tokens, start, end, "levelstartat").unwrap_or(1),
                             })
@@ -46,17 +44,14 @@ impl Parser<'_> {
                 }
             },
             "listoverridetable" => {
-                for (_, start, end) in
-                    groups(tokens, start, end).filter(|(name, _, _)| *name == "listoverride")
-                {
+                for (start, end) in named(tokens, start, end, "listoverride") {
                     if let (Some(id), Some(list)) = (
                         number(tokens, start, end, "ls"),
                         number(tokens, start, end, "listid"),
                     ) {
-                        let first =
-                            groups(tokens, start, end).find(|(name, _, _)| *name == "lfolevel");
-                        let start = first
-                            .and_then(|(_, start, end)| number(tokens, start, end, "levelstartat"));
+                        let start = named(tokens, start, end, "lfolevel")
+                            .first()
+                            .and_then(|(start, end)| number(tokens, *start, *end, "levelstartat"));
                         self.definitions.overrides.set(id, (list, start));
                     }
                 }
@@ -235,9 +230,7 @@ impl Parser<'_> {
                     self.metadata(name, tokens, start, end, state)?;
                 },
                 "upr" => {
-                    if let Some((_, start, end)) =
-                        groups(tokens, start, end).find(|(name, _, _)| *name == "ud")
-                    {
+                    if let Some(&(start, end)) = named(tokens, start, end, "ud").first() {
                         let mut state = state;
                         if let Some(fallback) = number(tokens, start, end, "uc") {
                             state.fallback = usize::try_from(fallback).unwrap_or_default();
@@ -253,16 +246,18 @@ impl Parser<'_> {
 
     fn fonts(&mut self, tokens: &[Token<'_>], start: usize, end: usize) {
         let native = self.context.compat_mode().is_native();
-        for (name, start, end) in
-            groups(tokens, start, end).chain(std::iter::once(("", start, end)))
-        {
+        let mut parts = groups(tokens, start, end);
+        parts.push(("", start, end));
+        for (name, start, end) in parts {
             let mut id = match (name, tokens.get(start.wrapping_sub(1))) {
                 ("f", Some(Token::Word("f", id))) => *id,
                 _ => None,
             };
             let mut charset = None;
             let mut code_page = None;
-            for token in direct(tokens, start, end).chain([Token::Word("f", None)]) {
+            let mut words = direct(tokens, start, end);
+            words.push(Token::Word("f", None));
+            for token in words {
                 match token {
                     Token::Word("f", font) => {
                         if native
@@ -357,9 +352,7 @@ impl Parser<'_> {
         };
         let url = hyperlink(instruction_tokens, grouped);
         let url = url.as_deref();
-        if let Some((_, first, close)) =
-            groups(tokens, instruction_end + 1, end).find(|(name, _, _)| *name == "fldrslt")
-        {
+        if let Some(&(first, close)) = named(tokens, instruction_end + 1, end, "fldrslt").first() {
             if url.is_some() {
                 output.runs.flush(None);
             }
@@ -485,7 +478,9 @@ fn field_target(text: &str) -> &str {
     if let Some(quoted) = text.strip_prefix('"') {
         quoted.split('"').next().unwrap_or_default()
     } else {
-        text.split_whitespace().next().unwrap_or_default()
+        let text = text.trim_start();
+        let end = text.find(char::is_whitespace).unwrap_or(text.len());
+        weavon_core::shared::str_to(text, end)
     }
 }
 
@@ -508,41 +503,39 @@ fn picture_pair(first: char, second: Option<char>) -> u8 {
     }
 }
 
-fn groups<'a, 't>(
-    tokens: &'t [Token<'a>],
-    mut start: usize,
-    end: usize,
-) -> impl Iterator<Item = (&'a str, usize, usize)> + use<'a, 't> {
-    std::iter::from_fn(move || {
-        while start < end {
-            if let Token::Open(close) = tokens.copy_at(start) {
-                let (name, first, _) = destination(tokens, start + 1, close);
-                start = close + 1;
-                return Some((name, first, close));
-            }
-            start += 1;
+/// Lists the groups of a token range with the name and the content of each group.
+fn groups<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<(&'a str, usize, usize)> {
+    let mut groups = Vec::new();
+    while start < end {
+        if let Token::Open(close) = tokens.copy_at(start) {
+            let (name, first, _) = destination(tokens, start + 1, close);
+            groups.push((name, first, close));
+            start = close;
         }
-        None
-    })
+        start += 1;
+    }
+    groups
 }
 
-fn direct<'a, 't>(
-    tokens: &'t [Token<'a>],
-    mut start: usize,
-    end: usize,
-) -> impl Iterator<Item = Token<'a>> + use<'a, 't> {
-    std::iter::from_fn(move || {
-        while start < end {
-            let token = tokens.copy_at(start);
-            start += 1;
-            if let Token::Open(close) = token {
-                start = close + 1;
-            } else {
-                return Some(token);
-            }
+fn named(tokens: &[Token<'_>], start: usize, end: usize, wanted: &str) -> Vec<(usize, usize)> {
+    groups(tokens, start, end)
+        .into_iter()
+        .filter(|(name, _, _)| *name == wanted)
+        .map(|(_, start, end)| (start, end))
+        .collect()
+}
+
+/// Lists the tokens of a range that are not in an inner group.
+fn direct<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<Token<'a>> {
+    let mut direct = Vec::new();
+    while start < end {
+        match tokens.copy_at(start) {
+            Token::Open(close) => start = close,
+            token => direct.push(token),
         }
-        None
-    })
+        start += 1;
+    }
+    direct
 }
 
 fn windows_charset_page(charset: i64) -> Option<i64> {
@@ -560,8 +553,10 @@ fn windows_charset_page(charset: i64) -> Option<i64> {
 }
 
 fn number(tokens: &[Token<'_>], start: usize, end: usize, name: &str) -> Option<i64> {
-    direct(tokens, start, end).find_map(|token| match token {
-        Token::Word(word, value) if word == name => value,
-        _ => None,
-    })
+    direct(tokens, start, end)
+        .into_iter()
+        .find_map(|token| match token {
+            Token::Word(word, value) if word == name => value,
+            _ => None,
+        })
 }
