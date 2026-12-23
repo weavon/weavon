@@ -135,6 +135,115 @@ mod tests {
         }
     }
 
+    #[test]
+    fn spaces_before_the_end_of_a_branch_come_before_the_argument() {
+        for (text, line, column, what) in [
+            ("\\cite[\\qtrue \\ifq a \\else ] \\fi b]{k}", 1, 44, "b"),
+            ("\\cite[\\iftrue a ] \\else x\\fi b]{k}", 1, 41, "b"),
+            ("\\section[\\qtrue \\ifq a \\else ] \\fi b]{k}", 1, 47, "b"),
+            (
+                "\\cite[\\iftrue \\iftrue a ] \\fi  \\else x \\fi b",
+                1,
+                55,
+                "b",
+            ),
+            ("\\cite[\\ifq a \\else ] \\fi [c] b", 1, 41, "b"),
+            ("\\cite[\\ifq a \\else ]\n\\fi b", 2, 5, "b"),
+            ("\\cite[\\ifq a \\else ] %c\n \\fi b", 2, 6, "b"),
+            ("\\cite[\\ifq a \\else ]\n\\fi\n{k}", 3, 1, "()"),
+            ("\\section[\\ifq a \\else ]\n\\fi\nb", 3, 1, "()"),
+            ("\\textcolor[\\iftrue a ] \\fi b{c}", 1, 39, "b"),
+        ] {
+            let text = format!("\\newif\\ifq {text}\n");
+            let shown = text.lines().nth(line - 1).unwrap_or_default();
+            let mark = " ".repeat(column - 1);
+            assert_err(
+                "latex",
+                &text,
+                &format!(
+                    "Error at (line {line}, column {column}):\nunexpected {what}\n{shown}\n{mark}^\n"
+                ),
+            );
+        }
+        let header = "[ Header 1 ( \"k\" , [] , [] ) [ Str \"k\" ] ]\n";
+        for text in [
+            "\\section[\\ifq a \\else ] \\fi {k}",
+            "\\section[\\ifq a \\else ]\n\\fi {k}",
+            "\\section[\\iftrue \\iftrue a ] \\fi \\fi {k}",
+            "\\def\\m{\\section[\\ifq a \\else ]\\fi {k}}\\m",
+            "\\def\\m{\\section[\\ifq a \\else ] \\fi {k}}\\m",
+            "\\def\\m{\\section[\\iftrue a ] \\else x\\fi {k}}\\m",
+        ] {
+            assert_ok("latex", &format!("\\newif\\ifq {text}\n"), header);
+        }
+    }
+
+    #[test]
+    fn a_macro_for_a_conditional_word_needs_its_own_fi() {
+        let french = "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"y\" ]\n    , Str \"]\"\n    , Span ( \"\" , [] , [] ) [ Str \"d\" ]\n    , Space\n    , Str \"z\"\n    ]\n]\n";
+        for (text, expected) in [
+            (
+                "\\foo[\\t a ] \\textfrench[\\t x \\else ]\\fi y]{d} z",
+                french,
+            ),
+            (
+                "\\def\\m{\\foo[\\t a ] \\textfrench[\\t x \\else ]\\fi y]{d} z}\\m",
+                french,
+            ),
+        ] {
+            assert_ok("latex", &format!("\\def\\t{{\\iffalse}}{text}\n"), expected);
+        }
+        for (text, expected) in [
+            ("\\t a \\t b \\else c\\fi d\\else f\\fi e", "fe"),
+            ("\\iffalse a \\t b \\else c\\fi d\\else f\\fi e", "fe"),
+            ("\\def\\m{\\t a \\t b \\else c\\fi d}\\m \\fi e", "e"),
+            ("\\def\\m{\\t a \\t b \\else c\\fi d\\fi e}\\m", "e"),
+            ("\\foo[\\iffalse a \\t ]\\else c\\fi d\\fi b", "[b"),
+            ("\\foo[\\iffalse a \\t ]\\else c\\fi d\\fi ] e", "e"),
+            ("\\def\\u{\\t}\\t a \\u b \\else c\\fi d\\fi e", "cde"),
+            ("\\def\\t{x}\\iffalse \\t a\\fi b\\fi c", "bc"),
+            ("{\\global\\let\\q\\t}\\iffalse \\q a\\fi b\\fi c", "c"),
+            ("{\\let\\q\\t}\\iffalse \\q a\\fi b\\fi c", "bc"),
+            ("\\t a \\verb|x| \\else c\\fi b", "cb"),
+        ] {
+            let text = format!("\\def\\t{{\\iffalse}}{text}\n");
+            let blocks = format!("[ Para [ Str \"{expected}\" ] ]\n");
+            assert_ok("latex", &text, &blocks);
+        }
+    }
+
+    #[test]
+    fn the_text_after_a_fi_in_a_verb_command_stays() {
+        for (text, expected) in [
+            (
+                "\\newif\\ifq \\iffalse \\verb|\\fi| a \\fi b",
+                "[ Para [ Str \"|\" , Space , Str \"a\" , Space , Str \"b\" ] ]\n",
+            ),
+            (
+                "\\iffalse \\verb|\\fi xy z| a",
+                "[ Para\n    [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"a\" ]\n]\n",
+            ),
+            (
+                "\\iffalse \\verb|\\fi xy|\\iffalse \\verb|\\fi xy| a",
+                "[ Para [ Str \"xy|xy|\" , Space , Str \"a\" ] ]\n",
+            ),
+            (
+                "\\iffalse \\verb|\\else xy z| a\\fi b",
+                "[ Para\n    [ Str \"xy\" , Space , Str \"z|\" , Space , Str \"ab\" ]\n]\n",
+            ),
+        ] {
+            assert_ok("latex", &format!("{text}\n"), expected);
+        }
+    }
+
+    #[test]
+    fn a_deadline_in_the_past_stops_a_short_document() {
+        for text in ["a", "\\foo[a] b", "\\foo\n\n"] {
+            assert_eq!(read_until(text, 0), Err(Error::Timeout), "{text}");
+            assert!(read_until(text, 600_000).is_ok(), "{text}");
+        }
+    }
+
     fn read_until(input: &str, millis: u64) -> Result<usize, Error> {
         let Some(Reader::Text(reader)) = weavon_latex_reader::reader("latex") else {
             unreachable!("the reader exists");

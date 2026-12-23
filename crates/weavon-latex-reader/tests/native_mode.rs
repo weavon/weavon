@@ -52,6 +52,38 @@ mod tests {
             "\\newif\\ifq \\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}",
             "[ Para [ Str \"b]\" , Span ( \"\" , [] , [] ) [ Str \"k\" ] ] ]\n",
         );
+        let cites = |text: &str| {
+            let output = native(&format!("\\newif\\ifq {text}\n"), &[]);
+            output.expect(text).contains("citationId")
+        };
+        for text in [
+            "\\cite[\\qtrue \\ifq a \\else ] \\fi b]{k}",
+            "\\cite[\\iftrue a ] \\else x\\fi b]{k}",
+            "\\def\\m{\\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}} \\m",
+            "\\def\\m{\\cite[\\qtrue \\ifq a \\else ] \\fi b]{k}} \\m",
+            "\\cite[\\ifq a \\else ]\n\\fi\nb",
+            "\\cite[\\ifq a \\else ]\\fi\nb",
+            "\\cite[\\ifq a \\else ] \\fi [c] b",
+            "\\cite[\\iftrue \\iftrue a\\fi ] \\fi b",
+            "\\iftrue \\cite[a] \\fi b",
+            "\\def\\m{\\iftrue \\cite[a]\\fi b}\\m",
+            "\\def\\m{\\iftrue\\cite\\fi b}\\m",
+            "\\def\\m{\\cite[\\iftrue a ]\\fi}\\m b",
+            "\\def\\m{\\cite[\\iftrue a ]}\\m \\fi b",
+        ] {
+            assert!(!cites(text), "{text}");
+        }
+        for text in [
+            "\\cite[a] b",
+            "\\def\\m{\\cite[a]b}\\m",
+            "\\cite[\\iftrue a\\fi ] b",
+            "\\iftrue x\\fi \\cite b",
+            "\\def\\m{\\iftrue x\\fi \\cite[a]b}\\m",
+            "\\cite[\\iftrue a ]\\fi {b}",
+            "\\def\\m{\\cite[\\iftrue a ] \\fi {b}}\\m",
+        ] {
+            assert!(cites(text), "{text}");
+        }
     }
 
     #[test]

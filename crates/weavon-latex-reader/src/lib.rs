@@ -1230,6 +1230,11 @@ mod tests {
         "OPTIONS WITH AN OPEN CONDITIONAL",
         "OPEN OPTIONS WITH AN OPEN CONDITIONAL",
         "OPTIONS BEFORE ONE FI",
+        "OPTIONS BEFORE A VERB COMMAND",
+        "CONDITIONALS BEFORE A VERB COMMAND",
+        "CONDITIONALS OF TWO MACROS BEFORE ONE FI",
+        "CONDITIONALS OF A MACRO WITHOUT FI",
+        "CHANGES OF A CONDITIONAL MACRO",
     ];
 
     fn new_flags(n: usize) -> String {
@@ -1292,6 +1297,25 @@ mod tests {
             }
             "OPTIONS BEFORE ONE FI" => {
                 format!("\\def\\t{{\\iftrue}}{}\\fi", "\\foo[\\t a]b ".repeat(n))
+            }
+            "OPTIONS BEFORE A VERB COMMAND" => {
+                let options = "\\foo[\\t a] ".repeat(n);
+                format!("\\def\\t{{\\iftrue}}{options}\\verb|x| \\fi")
+            }
+            "CONDITIONALS BEFORE A VERB COMMAND" => {
+                format!("\\def\\t{{\\iftrue}}{}\\verb|x| \\fi", "\\t ".repeat(n))
+            }
+            "CONDITIONALS OF TWO MACROS BEFORE ONE FI" => {
+                let words = "\\t \\u ".repeat(n);
+                format!("\\def\\t{{\\iffalse}}\\def\\u{{x\\iffalse}}{words}\\fi")
+            }
+            "CONDITIONALS OF A MACRO WITHOUT FI" => {
+                let words = "\\t a ".repeat(n);
+                format!("\\def\\t{{\\iffalse}}\\def\\m{{{words}}}\\m \\fi")
+            }
+            "CHANGES OF A CONDITIONAL MACRO" => {
+                let changes = "{\\let\\t\\iffalse \\iffalse \\t a\\fi}\\t ".repeat(n);
+                format!("\\def\\t{{x}}{changes}")
             }
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))

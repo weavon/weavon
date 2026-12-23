@@ -282,6 +282,28 @@ fn regex_budget_keeps_scans_linear() {
     assert!(linear, "{small:?} {large:?}");
 }
 
+/// The set search costs more after its first steps on a line. A pattern with a
+/// capture in it has the same cost as the pattern with the text of the capture.
+#[test]
+fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
+    let tokens = |rule: &str| {
+        let contexts = format!(
+            r##"{NORMAL}<RegExpr String="(y)" attribute="Keyword" context="In"/></context>
+            <context name="In" attribute="Normal Text">{rule}</context>"##
+        );
+        let text = format!("y{}", "x".repeat(4_000));
+        let reg = registry("", &contexts).expect("the syntax");
+        let syntax = reg.get("Tiny").expect("the syntax");
+        let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, &text, 64).expect("");
+        (tk.run(&text), tk.regex_steps)
+    };
+    let (fixed, limit) = tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)y|x" attribute="Alert"/>"#);
+    let (dynamic, steps) =
+        tokens(r#"<RegExpr String="(?&gt;(?:x|xx)+)%1|x" dynamic="true" attribute="Alert"/>"#);
+    assert_eq!(dynamic, fixed);
+    assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
+}
+
 #[test]
 fn regex_budget_has_a_margin() {
     let reg = Registry::embedded();
