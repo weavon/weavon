@@ -33,7 +33,7 @@ case "$*" in
   *"-f {silent}"*) exit 0 ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-echo page > "$out"
+printf '{{"pandoc-api-version":[%s],"blocks":[],"meta":{{}}}}' "$(printf %s '{version}' | cksum | cut -d' ' -f1)" > "$out"
 """
 
 
@@ -86,6 +86,7 @@ class RunTest(ProgramTest):
         self.assertEqual(set(csv_job["tools"]), {"weavon", f"pandoc-{NEW}", f"pandoc-{OLD}"})
         self.assertEqual([len(tool["cpu_ms"]) for tool in csv_job["tools"].values()], [2, 2, 2])
         self.assertNotIn(str(self.dir), json.dumps(measured))
+        self.assertEqual({row.output for row in breadth.rows(measured)}, {"equal"})
 
     def test_a_format_that_only_weavon_fails_breaks_the_check(self):
         self.measure("--suite", "matrix", "--only", "read:ris")
@@ -101,6 +102,14 @@ class RunTest(ProgramTest):
         code, out, _ = self.main("check", self.dir / "result.json")
         self.assertEqual(code, 1)
         self.assertIn("Weavon fails: read:ris x200: no output file", out)
+
+    def test_a_json_output_without_a_document_fails(self):
+        text = self.weavon.read_text(encoding="utf-8")
+        for broken in (text.replace('"blocks":[],', ""), text.replace("printf '{\"pandoc", "printf 'pandoc")):
+            self.assertNotEqual(broken, text)
+            self.weavon.write_text(broken, encoding="utf-8")
+            self.measure("--suite", "matrix", "--only", "read:csv")
+            self.assertIn("Weavon fails: read:csv x200: the output is not a valid json file", self.main("check", self.dir / "result.json")[1])
 
     def test_the_inputs_stay_in_the_work_folder(self):
         work = self.dir / "work"
@@ -174,11 +183,16 @@ class SummaryTest(unittest.TestCase):
 
     def test_the_growth_does_not_depend_on_the_fixed_cost(self):
         jobs = [job("matrix:a", scale, weavon=tool([5_000 + scale**2])) for scale in (50, 100, 200)]
-        jobs += [job("matrix:b", scale, weavon=tool([9_000_000 + 3 * scale])) for scale in (50, 100, 200)]
+        jobs += [job("matrix:b", scale, weavon=tool([9_000 + 300 * scale])) for scale in (50, 100, 200)]
         found = breadth.growth(result(*jobs))
         self.assertAlmostEqual(found["matrix:a"], 2.0)
         self.assertAlmostEqual(found["matrix:b"], 1.0)
         self.assertEqual(breadth.broken_limits(result(*jobs)), ["matrix:a: growth exponent 2.00, limit 1.10"])
+
+    def test_a_growth_that_the_fixed_cost_hides_has_no_exponent(self):
+        costs = {50: 26_370_000, 100: 28_320_000, 200: 33_690_000}
+        jobs = [job("matrix:a", scale, weavon=tool([cost])) for scale, cost in costs.items()]
+        self.assertEqual(breadth.growth(result(*jobs)), {})
 
     def test_the_first_use_is_the_difference_of_two_documents(self):
         jobs = [
@@ -194,10 +208,11 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(breadth.weavon_failures(result(both, job("read:a", 100, weavon=copy.copy(failed)))), [])
 
     def test_a_job_that_only_weavon_runs_and_fails_is_a_failure(self):
-        failed = {"error": "exit code 1"}
+        failed = {"error": "exit code 1: line 5\nlimit"}
         works = job("read:a", weavon=tool(), pandoc_3=tool())
         for jobs in ((works, job("read:a", 100, weavon=failed)), (job("pdf:book", 100, weavon=failed),)):
-            self.assertEqual(len(breadth.broken_limits(result(*jobs))), 1)
+            (found,) = breadth.broken_limits(result(*jobs))
+            self.assertTrue(found.endswith(" x100: exit code 1: line 5 limit"), found)
 
     def test_the_summary_shows_how_many_rows_have_equal_output(self):
         jobs = [

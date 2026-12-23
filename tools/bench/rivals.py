@@ -258,13 +258,20 @@ def speed_record(results: list[dict]) -> dict:
     }
 
 
+def quarto_content(path: pathlib.Path, name: str) -> bytes | None:
+    try:
+        return QUARTO_FOLDER.sub(b"", breadth.content(path, name))
+    except (breadth.ContentError, FileNotFoundError):
+        return None
+
+
 def quarto_state(outputs: dict[str, pathlib.Path], name: str) -> str:
-    if not outputs["pandoc"].exists():
+    weavon, pandoc = (quarto_content(outputs[key], name) for key in ("weavon", "pandoc"))
+    if pandoc is None:
         return "not supported"
-    if not outputs["weavon"].exists():
+    if weavon is None:
         return "failed"
-    first, second = (QUARTO_FOLDER.sub(b"", breadth.content(outputs[key], name)) for key in ("weavon", "pandoc"))
-    return "equal" if first == second else "different"
+    return "equal" if weavon == pandoc else "different"
 
 
 def render_with_quarto(q2: pathlib.Path, programs: dict[str, pathlib.Path], folder: pathlib.Path) -> dict[str, str]:

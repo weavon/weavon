@@ -69,11 +69,13 @@ NO_SPEED_CLAIM = 2.0
 FIND_THE_LIMITER = 5.0
 FIRST_USE_LIMIT = 1_000_000
 GROWTH_LIMIT = 1.10
+GROWTH_VISIBLE = 1.5
 SIZE_DIFFERENCE = 0.10
 CPU_RESOLUTION_MS = 1000 * bench_run.CPU_RESOLUTION
 
 EPUB_TEXT = re.compile(r"EPUB/text/ch\d+\.xhtml$")
 CONTENT_PARTS = {
+    "chunkedhtml": re.compile(r".*\.html$"),
     "docx": re.compile(r"word/(document|footnotes)\.xml$"),
     "odt": re.compile(r"content\.xml$"),
     "pptx": re.compile(r"ppt/slides/slide\d+\.xml$"),
@@ -84,6 +86,10 @@ CONTENT_PARTS = {
 
 
 class BreadthError(RuntimeError):
+    pass
+
+
+class ContentError(BreadthError):
     pass
 
 
@@ -118,14 +124,24 @@ def shared_formats(tools: Iterable[Tool], direction: str) -> list[str]:
 
 
 def content(path: pathlib.Path, output_format: str) -> bytes:
-    """The styles and the metadata of a ZIP document are different on purpose, so only its text parts count."""
-    if parts := CONTENT_PARTS.get(output_format):
-        with zipfile.ZipFile(path) as archive:
-            texts = [archive.read(name) for name in sorted(archive.namelist()) if parts.match(name)]
-        if not texts:
-            raise zipfile.BadZipFile("no text part")
-        return b"\0".join(texts)
-    return path.read_bytes()
+    """The part of an output that shows if two tools did the same work.
+
+    The styles and the metadata of a ZIP document are different on purpose, so only its text parts count.
+    Each Pandoc version writes its own API version and its own key order into JSON, so only the values count.
+    """
+    try:
+        if parts := CONTENT_PARTS.get(output_format):
+            with zipfile.ZipFile(path) as archive:
+                texts = [archive.read(name) for name in sorted(archive.namelist()) if parts.match(name)]
+            if not texts:
+                raise zipfile.BadZipFile("no text part")
+            return b"\0".join(texts)
+        if output_format == "json":
+            tree = json.loads(path.read_bytes())
+            return json.dumps([tree["meta"], tree["blocks"]], sort_keys=True).encode()
+        return path.read_bytes()
+    except (zipfile.BadZipFile, ValueError, LookupError, TypeError) as error:
+        raise ContentError(f"the output is not a valid {output_format} file: {error}") from error
 
 
 @dataclasses.dataclass
@@ -182,8 +198,8 @@ def run_job(job: Job, tools: list[Tool], source: pathlib.Path, runs: int, timeou
                 record.output_bytes = out.stat().st_size
                 try:
                     record.output_sha256 = hashlib.sha256(content(out, output_format)).hexdigest()
-                except zipfile.BadZipFile as error:
-                    record.error = f"the output is not a valid {output_format} file: {error}"
+                except ContentError as error:
+                    record.error = str(error)
                     continue
                 if job.output == "out.pdf":
                     record.pages = pdf_engines.count_pdf_pages(out.read_bytes())
@@ -302,7 +318,7 @@ def rows(result: dict) -> Iterator[Row]:
 
 
 def errors(result: dict) -> list[tuple[str, int, str, str]]:
-    return [(job["id"], job["scale"], key, tool["error"]) for job in result["jobs"] for key, tool in job["tools"].items() if "error" in tool]
+    return [(job["id"], job["scale"], key, " ".join(tool["error"].split())) for job in result["jobs"] for key, tool in job["tools"].items() if "error" in tool]
 
 
 def weavon_failures(result: dict) -> list[str]:
@@ -311,8 +327,8 @@ def weavon_failures(result: dict) -> list[str]:
     for job in result["jobs"]:
         rivals.setdefault(job["id"], []).extend("error" not in t for key, t in job["tools"].items() if key not in (WEAVON, EMPTY))
     return [
-        f"{job['id']} x{job['scale']}: {job['tools'][WEAVON]['error']}" for job in result["jobs"]
-        if "error" in job["tools"][WEAVON] and (any(rivals[job["id"]]) or not rivals[job["id"]])
+        f"{name} x{scale}: {text}" for name, scale, key, text in errors(result)
+        if key == WEAVON and (any(rivals[name]) or not rivals[name])
     ]
 
 
@@ -332,6 +348,8 @@ def growth(result: dict) -> dict[str, float]:
 
     Each scale is two times the one before, and the cost is F + C * scale ** E.
     So the ratio of the two differences is 2 ** E, and the fixed cost F has no effect.
+    When four times the text costs less than GROWTH_VISIBLE times as much, F hides
+    the growth, and the difference of two scales is too small for an exponent.
     """
     costs: dict[str, dict[int, float]] = {}
     for job in result["jobs"]:
@@ -342,7 +360,7 @@ def growth(result: dict) -> dict[str, float]:
     for name, by_scale in costs.items():
         if len(by_scale) == 3:
             small, middle, large = (by_scale[scale] for scale in sorted(by_scale))
-            if middle > small and large > middle:
+            if middle > small and large >= GROWTH_VISIBLE * small:
                 exponents[name] = math.log2((large - middle) / (middle - small))
     return exponents
 
@@ -420,7 +438,7 @@ def render(result: dict) -> str:
     if pages:
         lines += ["", "## Pages", "", *table(("Row", "Tool", "Pages"), pages)]
     if failed := errors(result):
-        lines += ["", "## Errors", "", *table(("Row", "Tool", "Error"), ([f"{i} x{s}", key, text.replace("|", "/").replace("\n", " ")] for i, s, key, text in failed))]
+        lines += ["", "## Errors", "", *table(("Row", "Tool", "Error"), ([f"{i} x{s}", key, text.replace("|", "/")] for i, s, key, text in failed))]
     return "\n".join(lines)
 
 

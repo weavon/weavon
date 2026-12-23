@@ -34,6 +34,7 @@ case "$1" in
   {broken}) exit 1 ;;
   rst) echo "{rst}" ;;
   org) echo "image: $PWD/quarto-pipeline_$$/icon.png" ;;
+  json) echo '{{"pandoc-api-version":[{rst}],"meta":{{}},"blocks":[]}}' ;;
   docx|odt|pptx|epub) exit 1 ;;
   *) echo text ;;
 esac
@@ -222,8 +223,8 @@ class SpeedTest(RecordTest):
 class QuartoTest(RecordTest):
     def test_each_format_has_a_state(self):
         q2 = self.program("q2", FAKE_QUARTO)
-        weavon = self.program("weavon", FAKE_CONVERTER.format(version=f"weavon {NEW}", broken="plain", rst="a"))
-        pandoc = self.program("pandoc", FAKE_CONVERTER.format(version=f"pandoc {OLD}", broken="none", rst="b"))
+        weavon = self.program("weavon", FAKE_CONVERTER.format(version=f"weavon {NEW}", broken="plain", rst="1"))
+        pandoc = self.program("pandoc", FAKE_CONVERTER.format(version=f"pandoc {OLD}", broken="none", rst="2"))
         code, _, err = self.main("quarto", "--q2", q2, "--weavon", weavon, "--pandoc", pandoc)
         self.assertEqual(code, 0, err)
         found = self.record()["quarto_compatibility"]
@@ -235,7 +236,7 @@ class QuartoTest(RecordTest):
         self.assertIn("Quarto 2.1.0 fails to write plain with Weavon", self.main("check")[1])
 
     def test_a_converter_that_is_not_weavon_is_an_error(self):
-        pandoc = self.program("pandoc", FAKE_CONVERTER.format(version=f"pandoc {OLD}", broken="none", rst="b"))
+        pandoc = self.program("pandoc", FAKE_CONVERTER.format(version=f"pandoc {OLD}", broken="none", rst="2"))
         code, _, err = self.main("quarto", "--q2", self.program("q2", FAKE_QUARTO), "--weavon", pandoc, "--pandoc", pandoc)
         self.assertEqual((code, self.file.exists()), (2, False))
         self.assertIn("is not Weavon", err)
