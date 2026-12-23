@@ -138,6 +138,13 @@ class ReportTest(unittest.TestCase):
     def test_the_calls_of_panic_functions_count_for_the_crate_of_the_caller(self):
         self.assertEqual(report()["panic_calls"], {"weavon_docx": 2, "weavon_cos": 1})
 
+    def test_a_symbol_that_goes_into_the_next_one_is_an_error(self):
+        first = f"0x{640:x}"
+        text = linker_map()
+        self.assertEqual(text.count(f"\t{first}\t"), 1)
+        with self.assertRaisesRegex(BreakdownError, "have the same byte: weavon_docx::writer::write and "):
+            size_cuts.build_report("weavon", program(), text.replace(f"\t{first}\t", f"\t0x{644:x}\t"), size_cuts.Sources(Path("/absent")), demangle)
+
     def test_a_map_of_a_different_build_is_an_error(self):
         with self.assertRaisesRegex(BreakdownError, "The map is of a different build"):
             size_cuts.build_report("weavon", program(), linker_map(code=900), size_cuts.Sources(Path("/absent")), demangle)
@@ -245,7 +252,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f"so {len(program()) - 20_000:,} bytes must go", out)
         self.assertIn(f"| Sum, equal to the file | {len(program()):,} |", out)
-        self.assertIn("| 3 other crates | 168 |", out)
+        self.assertIn(f"| {3} other crates | {168} |", out)
 
     def test_a_later_build_shows_the_change_of_each_crate(self):
         old = self.folder / "old.json"
@@ -255,7 +262,7 @@ class CommandTest(unittest.TestCase):
         report["crates"]["weavon_docx"]["own"] -= 100
         old.write_text(json.dumps(report))
         _, out, _ = self.run_tool("--since", old)
-        self.assertIn("Change of +100 bytes", out)
+        self.assertIn(f"Change of +{100} bytes", out)
         self.assertIn("| `weavon_docx` | +100 | own +100 |", out)
 
     def test_an_input_that_is_not_a_report_is_an_error(self):

@@ -20,18 +20,18 @@ Kinds of code:
 Kinds of data:
 - text: strings of characters.
 - format: templates of `format!` and similar macros.
-- dense: items of 512 bytes or more that deflate cannot make 7% smaller.
-- packable: other items of 512 bytes or more.
-- small: other constants of less than 512 bytes.
+- dense: large items that deflate cannot make smaller than DENSE of their size.
+- packable: other large items. A large item has LARGE_ITEM bytes or more.
+- small: other constants.
 - jumps: jump tables of `match`.
 - pointers: items with addresses, for example method tables, and writable data.
 
 The table "Ceilings" ranks the possible cuts, and the later tables show their
 parts. A ceiling is the most that a cut can save, before the code that it needs.
 For a generic function, it is the code that a larger copy has too, in runs of
-eight instructions or more. Each item of 512 bytes or more gets its source file
-or line from the checkout in --root. --json writes the full report, and --since
-compares it with an earlier one.
+WINDOW instructions or more. Each large item gets its source file or line from
+the checkout in --root. --json writes the full report, and --since compares it
+with an earlier one.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import functools
 import hashlib
+import itertools
 import json
 import re
 import shutil
@@ -189,6 +190,14 @@ class Item:
     kind: str
     name: str
     user: str
+
+
+def check_overlap(pieces: Iterable[Piece]) -> None:
+    """Without this check, a piece that is too large takes bytes from the unattributed row, and the sum stays correct."""
+    ordered = sorted((piece for piece in pieces if piece.size), key=lambda piece: (piece.section, piece.address))
+    for piece, after in itertools.pairwise(ordered):
+        if piece.section == after.section and piece.address + piece.size > after.address:
+            raise BreakdownError(f"two symbols of the map have the same byte: {piece.symbol} and {after.symbol}")
 
 
 def items_of(attributed: AttributedMap, names: list[str], sections: set[str], read: Callable[[Piece], bytes]) -> list[Item]:
@@ -385,6 +394,7 @@ def build_report(label: str, data: bytes, map_text: str, sources: Sources, deman
     if (executable.format, executable.arch) != ("mach-o", "arm64"):
         raise BreakdownError(f"the program is {executable.format} {executable.arch}. The tool reads only mach-o arm64")
     attributed = size_breakdown.attribute_map(executable, data, map_text)
+    check_overlap(attributed.linker_map.pieces)
     names = demangler([piece.symbol for piece in attributed.linker_map.pieces])
     read = piece_reader(executable, attributed.linker_map.sections, data)
     items = items_of(attributed, names, {s.name for s in executable.sections if s.category in CONTENT}, read)
@@ -423,8 +433,8 @@ def short(name: str, width: int = 110) -> str:
 def rank_cuts(report: dict) -> list[tuple[str, int, str]]:
     cuts = [
         ("Sentences and format templates in one packed block for each crate", sum(r["ceiling"] for r in report["texts"]), "the code that unpacks a sentence"),
-        ("Repeated code in the copies of generic functions", sum(r["ceiling"] for r in report["families"]), "the dynamic calls that replace the copies"),
-        ("Items of 512 bytes or more in packed form", sum(r["ceiling"] for r in report["tables"]), "the unpack step at the first use"),
+        ("Repeated code in the copies of generic functions", sum(r["ceiling"] for r in report["families"]), "the dynamic calls that replace the copies, and code that is similar but not equal"),
+        ("Large items in packed form", sum(r["ceiling"] for r in report["tables"]), "the unpack step at the first use"),
         ("Unwind tables", report["rest"]["unwind"], "the frames of the Lua binding"),
     ]
     return sorted(cuts, key=lambda cut: -cut[1])
@@ -460,17 +470,17 @@ def render(report: dict, args: argparse.Namespace) -> str:
          for r in report["symbols"][: args.symbols]),
     )]
     lines += ["", f"## Source files with the most code, first {args.rows}", "", *table(
-        ["File", "Functions of 512 bytes or more", "Bytes"], ([r["file"], r["functions"], r["bytes"]] for r in report["sources"][: args.rows]),
+        ["File", "Large functions", "Bytes"], ([r["file"], r["functions"], r["bytes"]] for r in report["sources"][: args.rows]),
     )]
     lines += ["", f"## Generic functions, first {args.rows}", "", *table(
         ["Function", "Copies", "Bytes", "Ceiling", "Crates"],
         ([short(r["family"]), r["copies"], r["bytes"], r["ceiling"], ", ".join(r["crates"])] for r in report["families"][: args.rows]),
     )]
-    lines += ["", f"## Items of 512 bytes or more, first {args.rows}", "", *table(
+    lines += ["", f"## Large items that are not code, first {args.rows}", "", *table(
         ["Item", "Bytes", "Packed", "Ceiling", "Kind", "Crate"],
         ([short(r["user"] or r["name"]), r["bytes"], r["packed"], r["ceiling"], r["kind"], f"`{r['crate']}`"] for r in report["tables"][: args.rows]),
     )]
-    lines += ["", f"## Strings of less than 512 bytes, first {args.rows}", "", *table(
+    lines += ["", f"## Strings that are not large items, first {args.rows}", "", *table(
         ["Crate", "Names", "Sentences", "Bytes of sentences", "Packed", "Ceiling"],
         ([f"`{r['crate']}`", r["names"], r["sentences"], r["bytes"], r["packed"], r["ceiling"]] for r in report["texts"][: args.rows]),
     )]
