@@ -9,4 +9,5 @@
 - `weavon redact` removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image in a PDF. It also removes the comments and the metadata boxes of each JPEG 2000 image.
 - `weavon redact --verify` and `weavon pdf verify-redaction` read each stream, name and comment of a PDF, and they read the XMP metadata with and without its comments.
 - `weavon redact` and `weavon pdf redact` find a term in the XMP metadata when a comment divides it, and they remove each comment that holds a term.
+- `weavon redact` and `weavon pdf redact` find a term in an XFA form or a rich text when a tag for bold, italic or another style divides it.
 - `weavon redact` and `weavon pdf redact` give new names in one pass when many names of a PDF hold a term.
