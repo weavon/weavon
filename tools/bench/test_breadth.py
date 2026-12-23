@@ -22,6 +22,7 @@ if str(BENCH_DIR) not in sys.path:
 import breadth  # noqa: E402
 import breadth_inputs  # noqa: E402
 
+OLD, NEW = "3.14", "3.15"
 FAKE = """\
 #!/bin/sh
 case "$*" in
@@ -29,9 +30,10 @@ case "$*" in
   --list-input-formats) printf 'csv\\nris\\n{extra}\\n'; exit 0 ;;
   --list-output-formats) printf 'html\\npdf\\n'; exit 0 ;;
   *"-f {broken}"*) echo "cannot read $HOME/x" >&2; exit 1 ;;
+  *"-f {silent}"*) exit 0 ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-echo "{text}" > "$out"
+echo page > "$out"
 """
 
 
@@ -53,13 +55,13 @@ class ProgramTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.dir = pathlib.Path(folder.name)
-        self.weavon = self.fake("weavon", "weavon 9.9.9 (compatible with Pandoc 3.14)", broken="ris")
-        self.new = self.fake("new", "pandoc 3.15", extra="onlynew")
-        self.old = self.fake("old", "pandoc 3.14")
+        self.weavon = self.fake("weavon", f"weavon 1.{NEW} (compatible with Pandoc {OLD})", broken="ris")
+        self.new = self.fake("new", f"pandoc {NEW}", extra="onlynew")
+        self.old = self.fake("old", f"pandoc {OLD}")
 
-    def fake(self, name: str, version: str, extra: str = "", broken: str = "none", text: str = "page") -> pathlib.Path:
+    def fake(self, name: str, version: str, extra: str = "", broken: str = "none", silent: str = "none") -> pathlib.Path:
         path = self.dir / name
-        path.write_text(FAKE.format(version=version, extra=extra, broken=broken, text=text), encoding="utf-8")
+        path.write_text(FAKE.format(version=version, extra=extra, broken=broken, silent=silent), encoding="utf-8")
         path.chmod(0o755)
         return path
 
@@ -81,7 +83,7 @@ class RunTest(ProgramTest):
         measured = self.measure("--suite", "matrix", "--only", "read:")
         self.assertEqual({job["id"] for job in measured["jobs"]}, {"read:csv", "read:ris"})
         csv_job = next(job for job in measured["jobs"] if job["id"] == "read:csv" and job["scale"] == 200)
-        self.assertEqual(set(csv_job["tools"]), {"weavon", "pandoc-3.15", "pandoc-3.14"})
+        self.assertEqual(set(csv_job["tools"]), {"weavon", f"pandoc-{NEW}", f"pandoc-{OLD}"})
         self.assertEqual([len(tool["cpu_ms"]) for tool in csv_job["tools"].values()], [2, 2, 2])
         self.assertNotIn(str(self.dir), json.dumps(measured))
 
@@ -89,8 +91,16 @@ class RunTest(ProgramTest):
         self.measure("--suite", "matrix", "--only", "read:ris")
         code, out, _ = self.main("check", self.dir / "result.json")
         self.assertEqual(code, 1)
-        self.assertIn("Weavon fails: read:ris x200: exit code 1: cannot read ~/x", out)
+        for scale in breadth_inputs.MATRIX_SCALES:
+            self.assertIn(f"Weavon fails: read:ris x{scale}: exit code 1: cannot read ~/x", out)
         self.assertIn("| read:ris x200 | weavon | exit code 1: cannot read ~/x |", self.main("show", self.dir / "result.json")[1])
+
+    def test_a_program_that_writes_no_file_fails(self):
+        self.weavon = self.fake("weavon", f"weavon 1.{NEW}", silent="ris")
+        self.measure("--suite", "matrix", "--only", "read:ris")
+        code, out, _ = self.main("check", self.dir / "result.json")
+        self.assertEqual(code, 1)
+        self.assertIn("Weavon fails: read:ris x200: no output file", out)
 
     def test_the_inputs_stay_in_the_work_folder(self):
         work = self.dir / "work"
@@ -129,14 +139,14 @@ class CommandLineTest(unittest.TestCase):
     def test_only_pandoc_gets_a_heap_limit(self):
         with mock.patch.dict(os.environ, {"GHCRTS": "-M3g"}):
             self.assertNotIn("GHCRTS", breadth.Tool("weavon", pathlib.Path("w")).env())
-            self.assertEqual(breadth.Tool("pandoc-3.15", pathlib.Path("p"), heap="-M20g").env()["GHCRTS"], "-M20g")
+            self.assertEqual(breadth.Tool(f"pandoc-{NEW}", pathlib.Path("p"), heap="-M20g").env()["GHCRTS"], "-M20g")
 
     def test_a_native_job_has_no_compat_mode(self):
-        weavon = breadth.Tool("weavon", pathlib.Path("w"), ("--compat=pandoc-3.14",))
+        weavon = breadth.Tool("weavon", pathlib.Path("w"), ("--compat=x",))
         source, out = pathlib.Path("in"), pathlib.Path("out.pdf")
         (pdf,), (_, empty) = breadth_inputs.pdf_jobs(), breadth_inputs.start_jobs()
-        self.assertNotIn("--compat=pandoc-3.14", breadth.argv_of(weavon, pdf, source, out))
-        self.assertIn("--compat=pandoc-3.14", breadth.argv_of(weavon, empty, source, out))
+        self.assertNotIn("--compat=x", breadth.argv_of(weavon, pdf, source, out))
+        self.assertIn("--compat=x", breadth.argv_of(weavon, empty, source, out))
 
     def test_the_book_for_pdf_has_no_citations_because_typst_needs_a_bibliography(self):
         (pdf,) = breadth_inputs.pdf_jobs()
@@ -160,7 +170,7 @@ class SummaryTest(unittest.TestCase):
         weavon = tool()
         self.assertEqual(breadth.output_state(weavon, tool()), "equal")
         self.assertEqual(breadth.output_state(weavon, tool(output_sha256="b", output_bytes=105)), "different")
-        self.assertEqual(breadth.output_state(weavon, tool(output_sha256="b", output_bytes=1000)), "different size, 100 against 1,000 B")
+        self.assertEqual(breadth.output_state(weavon, tool(output_sha256="b", output_bytes=900)), f"different size, 100 against {900} B")
 
     def test_the_growth_does_not_depend_on_the_fixed_cost(self):
         jobs = [job("matrix:a", scale, weavon=tool([5_000 + scale**2])) for scale in (50, 100, 200)]
@@ -180,7 +190,28 @@ class SummaryTest(unittest.TestCase):
 
     def test_a_format_that_no_tool_can_do_is_not_a_failure_of_weavon(self):
         failed = {"error": "exit code 1"}
-        self.assertEqual(breadth.weavon_failures(result(job("read:a", weavon=failed, pandoc_3=copy.copy(failed), empty_program=tool()))), [])
+        both = job("read:a", weavon=failed, pandoc_3=copy.copy(failed), empty_program=tool())
+        self.assertEqual(breadth.weavon_failures(result(both, job("read:a", 100, weavon=copy.copy(failed)))), [])
+
+    def test_a_job_that_only_weavon_runs_and_fails_is_a_failure(self):
+        failed = {"error": "exit code 1"}
+        works = job("read:a", weavon=tool(), pandoc_3=tool())
+        for jobs in ((works, job("read:a", 100, weavon=failed)), (job("pdf:book", 100, weavon=failed),)):
+            self.assertEqual(len(breadth.broken_limits(result(*jobs))), 1)
+
+    def test_the_summary_shows_how_many_rows_have_equal_output(self):
+        jobs = [
+            job("read:a", weavon=tool(cpu=1.0), pandoc_3=tool(cpu=10.0)),
+            job("read:b", weavon=tool(cpu=1.0), pandoc_3=tool(cpu=1000.0, output_sha256="b")),
+        ]
+        (row,) = breadth.summary_rows(list(breadth.rows(result(*jobs))))
+        self.assertEqual((row[2], row[3], row[-2], row[-1]), (2, "100.0", 1, "10.0"))
+
+    def test_an_empty_program_that_fails_does_not_stop_the_report(self):
+        machine = {"cpu_model": "cpu", "load_avg_start": [1], "load_avg_end": [1]}
+        shown = result(job("start:version", 1, weavon=tool(), pandoc_3=tool(), empty_program={"error": "time limit"}))
+        text = breadth.render(shown | {"measured_utc": "", "machine": machine, "settings": {"runs": 1}, "tools": {}})
+        self.assertIn("| start:version x1 | empty-program | time limit |", text)
 
     def test_the_content_of_a_presentation_has_each_slide(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,7 +266,7 @@ class InputTest(unittest.TestCase):
 
     def test_a_document_that_pandoc_cannot_write_stops_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
-            inputs = breadth_inputs.Inputs(pathlib.Path(tmp), pathlib.Path("/usr/bin/false"), "pandoc-3.14")
+            inputs = breadth_inputs.Inputs(pathlib.Path(tmp), pathlib.Path("/usr/bin/false"), "pandoc")
             with self.assertRaisesRegex(breadth_inputs.InputError, "cannot write the input 2.docx"):
                 inputs.path(("docx", 2))
             self.assertEqual([path.name for path in inputs.folder.iterdir()], ["2.markdown"])

@@ -13,7 +13,7 @@ The suites are these.
 - first-use: a small document with one construct, against the same document without it.
 - matrix: each reader to JSON and each writer from JSON, for each format except `pdf` that all Pandoc versions list.
 - book: one text of 830 sections in each input format.
-- large: one text of 10 MB of Markdown in each input format.
+- large: a text of LARGE_SCALE sections in each input format, about twelve times the book.
 - pdf: a book of 500 pages with the PDF engine of Weavon in native mode, and Pandoc with each `--pdf-engine`.
 
 All tools run in turn in each round, and the first round does not count. The
@@ -166,13 +166,17 @@ def run_job(job: Job, tools: list[Tool], source: pathlib.Path, runs: int, timeou
             if record.error:
                 continue
             out.unlink(missing_ok=True)
+            argv = argv_of(tool, job, source, out)
             try:
-                code, sample = bench_run.run_once(argv_of(tool, job, source, out), os.devnull, stderr_path=err, timeout=timeout, env=tool.env())
+                code, sample = bench_run.run_once(argv, os.devnull, stderr_path=err, timeout=timeout, env=tool.env())
             except subprocess.TimeoutExpired:
                 record.error = f"time limit of {timeout:g} s"
                 continue
             if code != 0:
                 record.error = f"exit code {code}: {bench_run.public_text(err.read_text(errors='replace'))[:200].strip()}"
+                continue
+            if "-o" in argv and not out.exists():
+                record.error = "no output file"
                 continue
             if out.exists() and turn == 0:
                 record.output_bytes = out.stat().st_size
@@ -302,9 +306,13 @@ def errors(result: dict) -> list[tuple[str, int, str, str]]:
 
 
 def weavon_failures(result: dict) -> list[str]:
+    """Weavon runs some scales alone, so the other scales tell if Pandoc can do the job."""
+    rivals: dict[str, list[bool]] = {}
+    for job in result["jobs"]:
+        rivals.setdefault(job["id"], []).extend("error" not in t for key, t in job["tools"].items() if key not in (WEAVON, EMPTY))
     return [
         f"{job['id']} x{job['scale']}: {job['tools'][WEAVON]['error']}" for job in result["jobs"]
-        if "error" in job["tools"][WEAVON] and any("error" not in t for key, t in job["tools"].items() if key not in (WEAVON, EMPTY))
+        if "error" in job["tools"][WEAVON] and (any(rivals[job["id"]]) or not rivals[job["id"]])
     ]
 
 
@@ -359,11 +367,13 @@ def table(header: Iterable[str], body: Iterable[Iterable[object]]) -> list[str]:
 def summary_rows(found: list[Row]) -> Iterator[list[object]]:
     groups = sorted({(r.suite, r.scale, r.rival) for r in found})
     for suite, scale, rival in groups:
-        ratios = sorted(r.ratio for r in found if (r.suite, r.scale, r.rival) == (suite, scale, rival))
+        group = [r for r in found if (r.suite, r.scale, r.rival) == (suite, scale, rival)]
+        ratios, equal = sorted(r.ratio for r in group), [r.ratio for r in group if r.output == "equal"]
         below = [sum(ratio < limit for ratio in ratios) for limit in (FASTER_THAN_WEAVON, NO_SPEED_CLAIM, FIND_THE_LIMITER, 10.0)]
         yield [
             f"{suite} x{scale}", rival, len(ratios), f"{statistics.geometric_mean(ratios):.1f}", f"{statistics.median(ratios):.1f}",
             f"{ratios[0]:.2f}", f"{ratios[-1]:.1f}", *below, sum(ratio >= 50 for ratio in ratios),
+            len(equal), f"{statistics.geometric_mean(equal):.1f}" if equal else "",
         ]
 
 
@@ -374,7 +384,8 @@ def render(result: dict) -> str:
         f"Measured {result['measured_utc']} on {machine['cpu_model']}, {result['settings']['runs']} runs of each tool in turn. "
         f"Load average {machine['load_avg_start'][:1]} at the start and {machine['load_avg_end'][:1]} at the end.",
         "", f"Tools: {tools}.", "", "## Summary", "",
-        *table(("Suite", "Pandoc", "Rows", "Geometric mean", "Median", "Lowest", "Highest", "< 1x", "< 2x", "< 5x", "< 10x", ">= 50x"), summary_rows(found)),
+        *table(("Suite", "Pandoc", "Rows", "Geometric mean", "Median", "Lowest", "Highest", "< 1x", "< 2x", "< 5x", "< 10x", ">= 50x",
+                "Equal output", "Geometric mean of these"), summary_rows(found)),
     ]
     slow = [r for r in found if r.verdict]
     lines += ["", f"## Rows below {FIND_THE_LIMITER:g}x", "", *table(
@@ -397,11 +408,13 @@ def render(result: dict) -> str:
         ([f"{r.id} x{r.scale}", r.rival, f"{r.ratio:.2f}", f"{r.cpu_ratio:.2f}", f"{r.instruction_ratio:.2f}" if r.instruction_ratio else "",
           f"{r.cpu_ms:.1f}", f"{r.rival_cpu_ms:.1f}", f"{100 * r.spread:.0f}%", r.output] for r in found),
     )]
-    if start := next((job for job in result["jobs"] if job["id"] == "start:version" and EMPTY in job["tools"]), None):
+    start = next((job["tools"] for job in result["jobs"] if job["id"] == "start:version"), {})
+    started = {key: t for key, t in start.items() if "error" not in t}
+    if EMPTY in started:
         lines += ["", "## Start above an empty program", "", *table(
             ("Tool", "Wall ms", "Above the empty program", "Instructions, M"),
-            ([key, f"{statistics.median(t['wall_ms']):.2f}", f"{statistics.median(t['wall_ms']) - statistics.median(start['tools'][EMPTY]['wall_ms']):.2f}",
-              f"{statistics.median(t['instructions']) / 1e6:.1f}" if t.get("instructions") else ""] for key, t in start["tools"].items()),
+            ([key, f"{statistics.median(t['wall_ms']):.2f}", f"{statistics.median(t['wall_ms']) - statistics.median(started[EMPTY]['wall_ms']):.2f}",
+              f"{statistics.median(t['instructions']) / 1e6:.1f}" if t.get("instructions") else ""] for key, t in started.items()),
         )]
     pages = [(job["id"], key, t["pages"]) for job in result["jobs"] for key, t in job["tools"].items() if t.get("pages")]
     if pages:
