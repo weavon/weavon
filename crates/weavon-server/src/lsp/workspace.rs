@@ -18,6 +18,8 @@ use weavon::{CancelToken, Context, FormatId, PinnedRoot, formats};
 use weavon_core::OpenFolder;
 
 use super::document::{Doc, key_char, line_start, path_uri};
+#[cfg(windows)]
+use super::folder::Hold;
 use super::folder::{Entry, Listed, Stamp, entries, open_child, regular_file};
 use super::references::bib_entries;
 use super::requests::include;
@@ -44,12 +46,25 @@ pub(super) struct Root {
     pub(super) pinned: PinnedRoot,
     /// The path that the client uses for the folder.
     shown: PathBuf,
+    #[cfg(windows)]
+    _hold: Hold,
 }
 
 impl Root {
     pub(super) fn new(shown: PathBuf) -> Option<Rc<Self>> {
         let pinned = PinnedRoot::new(&shown).ok()?;
-        Some(Rc::new(Root { pinned, shown }))
+        let root = Root {
+            #[cfg(windows)]
+            _hold: Hold::new(pinned.path()).ok()?,
+            pinned,
+            shown,
+        };
+        // A folder of the path can change before the handles are open.
+        #[cfg(windows)]
+        if !root.is_in_place() {
+            return None;
+        }
+        Some(Rc::new(root))
     }
 
     pub(super) fn open_parent<'p>(&self, path: &'p Path) -> Option<(OpenFolder, &'p OsStr)> {

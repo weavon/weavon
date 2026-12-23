@@ -21,6 +21,42 @@ pub(super) type Listed = std::fs::File;
 #[cfg(not(unix))]
 pub(super) type Listed = OpenFolder;
 
+/// Open handles that keep a folder at its path. Windows does not rename or
+/// delete an open folder, or a folder above it, so no other folder can take
+/// the path. `std` has no stable access to the volume and the index of a file
+/// there, which would tell two folders at one path apart.
+#[cfg(windows)]
+#[derive(Debug)]
+pub(super) struct Hold {
+    _folders: Vec<std::fs::File>,
+}
+
+#[cfg(windows)]
+impl Hold {
+    /// Holds the folder at the canonical path `path`. The account can lack
+    /// the right to open a folder above it. The open folder below protects
+    /// that one too.
+    pub(super) fn new(path: &std::path::Path) -> io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        const FILE_SHARE_READ_AND_WRITE: u32 = 0x3;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let open = |path: &std::path::Path| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ_AND_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+        };
+        let mut folders = vec![open(path)?];
+        let above = path.ancestors().skip(1);
+        let above = above.filter(|path| path.parent().is_some());
+        folders.extend(above.filter_map(|path| open(path).ok()));
+        Ok(Hold { _folders: folders })
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn open_child(
     root: &PinnedRoot,
