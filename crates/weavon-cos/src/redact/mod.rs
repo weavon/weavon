@@ -182,8 +182,8 @@ pub(crate) fn readable<T>(result: Result<T>) -> Result<Option<T>> {
 /// from the XMP metadata, from the application and comment segments of a JPEG
 /// image, from the boxes and the comments of a JPEG 2000 image, and from the
 /// comments of a character map. In a JPEG 2000 image, sRGB or a gray color space
-/// replaces an ICC profile that holds the text. A CMYK profile keeps its colors
-/// and loses its texts. A date, a language and an
+/// replaces an ICC profile that holds the text. Each other profile, such as
+/// a CMYK profile, keeps its colors and loses its texts. A date, a language and an
 /// XMP property with a fixed syntax go as a whole. The redaction empties the
 /// `name` table of a font file and each other stream that holds the text. A
 /// name that holds the text gets a new name, except a word of the PDF syntax,

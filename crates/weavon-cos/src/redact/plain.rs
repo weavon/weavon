@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::icc;
-use super::markup::{DIVIDER, shown};
+use super::markup::{MARKUP_DIVIDER, shown};
 use super::pattern::Encoding;
 use crate::text;
 
@@ -31,15 +31,17 @@ pub(super) fn read(data: &[u8]) -> Plain {
         texts.extend(runs(&rest, None));
     } else if !is_utf8 {
         let encoding = Encoding::of_xml(data);
-        let first_divider = match encoding {
+        let first_end = match encoding {
             Encoding::Utf8 => '\u{80}',
             _ => AFTER_CYRILLIC,
         };
-        let known = texts.iter().flat_map(|text| own_runs(text, first_divider));
+        let known = texts
+            .iter()
+            .flat_map(|text| runs_with_open_edges(text, first_end));
         let known: HashSet<&str> = known.collect();
         let mut runs = runs(data, whole.is_some().then_some(encoding));
         runs.retain(|run| {
-            let mut parts = run.split(|c| is_divider(c, first_divider));
+            let mut parts = run.split(|c| ends_run(c, first_end));
             !parts.all(|part| part.is_empty() || known.contains(part))
         });
         drop(known);
@@ -51,22 +53,20 @@ pub(super) fn read(data: &[u8]) -> Plain {
     }
 }
 
-fn is_divider(c: char, first_divider: char) -> bool {
-    c >= first_divider && c != DIVIDER
+fn ends_run(c: char, first_end: char) -> bool {
+    c >= first_end && c != MARKUP_DIVIDER
 }
 
-/// Divides `text` at each character from `first_divider`, as [`runs`] does. The result has
-/// only the runs that no letter or digit touches, because such a character can hide a match.
-fn own_runs(text: &str, first_divider: char) -> impl Iterator<Item = &str> {
+fn runs_with_open_edges(text: &str, first_end: char) -> impl Iterator<Item = &str> {
     let is_open = |edge: Option<char>, divider: Option<char>| {
-        edge.is_none_or(|c| c.is_whitespace() || c == DIVIDER)
+        edge.is_none_or(|c| c.is_whitespace() || c == MARKUP_DIVIDER)
             || divider.is_none_or(|c| !c.is_alphanumeric())
     };
     let mut before = None;
-    text.split_inclusive(move |c| is_divider(c, first_divider))
+    text.split_inclusive(move |c| ends_run(c, first_end))
         .filter_map(move |part| {
             let last = part.chars().next_back();
-            let after = last.filter(|&c| is_divider(c, first_divider));
+            let after = last.filter(|&c| ends_run(c, first_end));
             let run = after.and_then(|c| part.strip_suffix(c)).unwrap_or(part);
             let start = std::mem::replace(&mut before, after);
             let is_own =
@@ -129,9 +129,9 @@ fn runs(data: &[u8], known: Option<Encoding>) -> Vec<String> {
     for start in 0..2 {
         let pairs = data.get(start..).unwrap_or_default().as_chunks().0;
         for encoding in [Encoding::Utf16Be, Encoding::Utf16Le] {
-            // With the other byte order and one byte later, the same text comes again.
-            let is_same = known.is_some_and(|known| known.is_utf16() && known != encoding);
-            if start == 1 && is_same {
+            let has_other_order = known.is_some_and(|known| known.is_utf16() && known != encoding);
+            let is_shifted_copy = start == 1 && has_other_order;
+            if is_shifted_copy {
                 continue;
             }
             let unit = match encoding {
@@ -186,7 +186,7 @@ mod tests {
             let found = read(data);
             assert!(found.is_whole);
             let texts = &found.texts;
-            let mut texts_shown = texts.iter().map(|text| text.replace(DIVIDER, ""));
+            let mut texts_shown = texts.iter().map(|text| text.replace(MARKUP_DIVIDER, ""));
             assert!(
                 texts_shown.any(|text| text == "alice@secret.example"),
                 "{texts:?}"

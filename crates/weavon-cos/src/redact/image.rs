@@ -50,14 +50,11 @@ struct Part {
 }
 
 enum Change {
-    /// The image needs the part, and no other part can replace it.
-    None,
+    Needed,
     Metadata(Vec<u8>),
-    /// The image needs a color, so only a match replaces it. The box around the color has its
-    /// length at `box_len`.
     Color {
         new: Vec<u8>,
-        box_len: Range<usize>,
+        header_len_place: Range<usize>,
     },
 }
 
@@ -69,8 +66,6 @@ impl Format {
         }
     }
 
-    /// Returns the image without each part that `holds` finds. `strips_metadata` also removes
-    /// each other part that the image does not need.
     pub(crate) fn without(
         self,
         data: &[u8],
@@ -86,10 +81,13 @@ impl Format {
                 continue;
             }
             let new = match part.change {
-                Change::None => continue,
+                Change::Needed => continue,
                 Change::Metadata(new) => new,
-                Change::Color { new, box_len } => {
-                    let (_, cut) = shorter.get_or_insert((box_len, 0));
+                Change::Color {
+                    new,
+                    header_len_place,
+                } => {
+                    let (_, cut) = shorter.get_or_insert((header_len_place, 0));
                     *cut += part.place.len().checked_sub(new.len())?;
                     new
                 }

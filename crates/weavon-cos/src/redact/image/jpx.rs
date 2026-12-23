@@ -28,16 +28,14 @@ const NEEDED: [&[u8]; 10] = [
     b"jP  ", b"ftyp", b"ihdr", b"bpcc", b"colr", b"pclr", b"cmap", b"cdef", b"resc", b"resd",
 ];
 
-/// The box `jp2h` of the file.
-struct Header {
+struct Jp2Header {
     len: Range<usize>,
     end: usize,
     components: Option<usize>,
 }
 
 /// The parts of a JPEG 2000 file (ISO/IEC 15444-1, Annex A and Annex I). The file has the
-/// lengths of its boxes and tile-parts, so spaces replace the text. A color profile is
-/// different, because the image needs a color.
+/// lengths of its boxes and tile-parts, so spaces replace the text.
 pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
     let mut parts = Vec::new();
     if data.starts_with(START) {
@@ -69,7 +67,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
         let body = reader.at..end;
         let header_of_box = header
             .as_mut()
-            .filter(|header: &&mut Header| open_box_ends[1..] == [header.end]);
+            .filter(|header: &&mut Jp2Header| open_box_ends[1..] == [header.end]);
         match (kind, header_of_box) {
             (b"jp2h" | b"res ", _) => {
                 if kind == b"jp2h" && header.is_none() && open_box_ends.len() == 1 {
@@ -77,7 +75,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
                         1 => start + 8..start + 16,
                         _ => start..start + 4,
                     };
-                    header = Some(Header {
+                    header = Some(Jp2Header {
                         len,
                         end,
                         components: None,
@@ -110,7 +108,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
         // A color box with no length can hold the image.
         for part in &mut parts {
             if matches!(part.change, Change::Color { .. }) {
-                part.change = Change::None;
+                part.change = Change::Needed;
             }
         }
     }
@@ -121,7 +119,7 @@ fn needed(text: Range<usize>) -> Part {
     Part {
         place: text.clone(),
         text,
-        change: Change::None,
+        change: Change::Needed,
     }
 }
 
@@ -132,10 +130,9 @@ fn removed(text: Range<usize>) -> Part {
     }
 }
 
-/// Part of a color box (ISO/IEC 15444-1, I.5.3.3). An enumerated color space replaces the
-/// profile of a gray or an RGB image. PDF/A-2 permits no enumerated color space for CMYK
-/// (ISO 19005-2, 6.2.4.3), so each other profile stays and loses its texts.
-fn color(data: &[u8], place: Range<usize>, body: Range<usize>, header: &Header) -> Part {
+/// Part of a color box (ISO/IEC 15444-1, I.5.3.3). PDF/A-2 limits a CMYK color with no profile
+/// (ISO 19005-2, 6.2.4.3), so a CMYK profile stays and loses its texts.
+fn color(data: &[u8], place: Range<usize>, body: Range<usize>, header: &Jp2Header) -> Part {
     let new = || {
         let &[
             RESTRICTED_PROFILE | ANY_PROFILE,
@@ -162,9 +159,9 @@ fn color(data: &[u8], place: Range<usize>, body: Range<usize>, header: &Header) 
         .concat();
         (color.len() <= place.len()).then_some(color)
     };
-    let change = new().map_or(Change::None, |new| Change::Color {
+    let change = new().map_or(Change::Needed, |new| Change::Color {
         new,
-        box_len: header.len.clone(),
+        header_len_place: header.len.clone(),
     });
     let profile = (body.start + COLOR_HEAD).min(body.end)..body.end;
     let is_profile = data
@@ -177,7 +174,7 @@ fn color(data: &[u8], place: Range<usize>, body: Range<usize>, header: &Header) 
     }
 }
 
-/// Makes the length of a box smaller. The length 0 means that the box ends with the file.
+/// The length 0 means that the box ends with the file.
 pub(super) fn shorten(len: &mut [u8], cut: usize) -> Option<()> {
     let old = Reader { data: len, at: 0 }.number(len.len())?;
     if old != 0 {

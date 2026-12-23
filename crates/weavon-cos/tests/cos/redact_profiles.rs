@@ -22,8 +22,7 @@ fn open_boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [b"\0\0\0\0", kind, body].concat()
 }
 
-/// An ICC profile (ISO 15076-1) with a table and a text of each type.
-fn profile(space: &[u8; 4], text: &str) -> Vec<u8> {
+fn icc_profile(space: &[u8; 4], text: &str) -> Vec<u8> {
     let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let tags = [
         (b"A2B0", [&b"mft1\0\0\0\0"[..], &[7; 24]].concat()),
@@ -104,8 +103,8 @@ fn a_color_profile_with_a_term_becomes_an_enumerated_color_space() {
         (b"RGB ", 3, SRGB),
         (b"RGB ", 4, SRGB),
     ] {
-        let clean = colr(2, &profile(space, "Copyright"));
-        let held = colr(2, &profile(space, TERM));
+        let clean = colr(2, &icc_profile(space, "Copyright"));
+        let held = colr(2, &icc_profile(space, TERM));
         let (new, other) = (best(enumerated), boxed(b"cdef", b"\0\0"));
         let after = |color: &[u8]| [header(components, color), other.clone()].concat();
         let expected = image(&boxed(b"jp2h", &after(&boxed(b"colr", &new))));
@@ -128,8 +127,8 @@ fn a_color_profile_with_a_term_becomes_an_enumerated_color_space() {
 
 #[test]
 fn a_new_color_box_changes_the_length_of_the_header_in_each_form() {
-    let held = colr(2, &profile(b"RGB ", TERM));
-    let clean = colr(2, &profile(b"RGB ", "Copyright"));
+    let held = colr(2, &icc_profile(b"RGB ", TERM));
+    let clean = colr(2, &icc_profile(b"RGB ", "Copyright"));
     let new = boxed(b"colr", b"\x01\0\x01\0\0\0\x10");
     let two = |color: Vec<u8>| [color, boxed(b"colr", &clean)].concat();
     for (before, after) in [
@@ -173,7 +172,7 @@ fn a_new_color_box_changes_the_length_of_the_header_in_each_form() {
 #[test]
 fn a_profile_with_no_enumerated_color_space_loses_only_its_texts() {
     for (space, components) in [(b"CMYK", 4), (b"Lab ", 3), (b"RGB ", 1)] {
-        let color = |text: &str| boxed(b"colr", &colr(2, &profile(space, text)));
+        let color = |text: &str| boxed(b"colr", &colr(2, &icc_profile(space, text)));
         let before = image(&boxed(b"jp2h", &header(components, &color(TERM))));
         let (out, stats) = without_term(&before, true);
         assert_eq!((stats.streams, stats.unchecked), (1, 0));
@@ -206,12 +205,12 @@ fn a_profile_with_no_enumerated_color_space_loses_only_its_texts() {
 #[test]
 fn a_term_in_a_box_that_nothing_can_replace_stays_and_is_counted() {
     let text = TERM.as_bytes();
-    let good = profile(b"RGB ", TERM);
-    let mut wrong_tag = profile(b"CMYK", TERM);
+    let good = icc_profile(b"RGB ", TERM);
+    let mut wrong_tag = icc_profile(b"CMYK", TERM);
     wrong_tag[132 + 12 + 8..][..4].fill(0xFF);
-    let mut many_tags = profile(b"CMYK", TERM);
+    let mut many_tags = icc_profile(b"CMYK", TERM);
     many_tags[128..132].copy_from_slice(&number(1 << 20));
-    let mut in_table = profile(b"CMYK", "Copyright");
+    let mut in_table = icc_profile(b"CMYK", "Copyright");
     in_table.extend(text);
     let of = |components, color: &[u8]| image(&boxed(b"jp2h", &header(components, color)));
     let resolution = boxed(b"res ", &boxed(b"colr", &colr(2, &good)));
@@ -280,10 +279,9 @@ fn each_name_of_a_color_profile_is_one_text_of_the_file() {
         &wide.concat(),
     ]
     .concat();
-    let mut data = profile(b"RGB ", "ASCII name");
+    let mut data = icc_profile(b"RGB ", "ASCII name");
     let end = data.len();
     data.extend(&tag);
-    // The two last tags name the same data.
     for index in [2, 3] {
         let entry = [&b"dmdd"[..], &number(end), &number(tag.len())].concat();
         data[132 + 12 * index..][..12].copy_from_slice(&entry);

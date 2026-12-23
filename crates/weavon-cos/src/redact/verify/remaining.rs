@@ -17,10 +17,11 @@ use crate::text;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RemainingText {
-    /// Each text of the file without the matches of the targets. A zero width space (U+200B)
-    /// stands where a markup divides a text, and a reader shows no space there. To count each
-    /// match one time, look for it in the text with the zero width spaces and in the text
-    /// without them, and join the matches that overlap.
+    /// Each text of the file without the matches of the targets. A zero width space stands where
+    /// a markup divides a text, and a reader shows no space there. A match can go across that
+    /// place or end there. To count it one time, look for it in the text with the zero width
+    /// spaces and in the text without them, and join the matches that overlap. A text that has
+    /// more than one reading comes one time for each reading.
     pub texts: Vec<String>,
     /// `true` when the file holds a match of a target.
     pub holds_target: bool,

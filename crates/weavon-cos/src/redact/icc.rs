@@ -16,7 +16,6 @@ const TYPE_LEN: usize = 8;
 const NAME_LEN: usize = 12;
 const NAMES: &[u8] = b"mluc";
 
-/// Empties each text of a profile and keeps its colors and its length.
 pub(super) fn without_texts(profile: &[u8]) -> Option<Vec<u8>> {
     let mut clean = profile.to_vec();
     // The value 0 means that nobody computed the identifier.
@@ -37,12 +36,12 @@ pub(super) fn without_texts(profile: &[u8]) -> Option<Vec<u8>> {
     Some(clean)
 }
 
-/// Returns each UTF-16 name of a profile, and the profile without these names. No byte divides
-/// a name from the next one.
+/// Returns the UTF-16 names of a profile, and the profile without these names. No byte divides
+/// a name from the next one, so the profile as one text can hide a match.
 pub(super) fn split_names(profile: &[u8]) -> Option<(Vec<String>, Vec<u8>)> {
     IccHeader::parse(profile)?;
     let mut places = Vec::new();
-    for tag in apart(tags(profile)?) {
+    for tag in without_overlaps(tags(profile)?) {
         let data = profile.get(tag.clone())?;
         if !data.starts_with(NAMES) {
             continue;
@@ -62,12 +61,12 @@ pub(super) fn split_names(profile: &[u8]) -> Option<(Vec<String>, Vec<u8>)> {
     }
     let mut names = Vec::new();
     let mut rest = profile.to_vec();
-    for place in apart(places) {
+    for place in without_overlaps(places) {
         let bytes = rest.get_mut(place)?;
         let name = Encoding::Utf16Be.decode(bytes);
         let name = name.trim_end_matches('\0');
-        // Each other name can be a text of another encoding.
-        if name.chars().all(super::plain::is_text_of_run) {
+        let is_utf16_text = name.chars().all(super::plain::is_text_of_run);
+        if is_utf16_text {
             names.push(name.to_owned());
             bytes.fill(0);
         }
@@ -95,8 +94,7 @@ fn tags(profile: &[u8]) -> Option<Vec<Range<usize>>> {
     (0..count).map(tag).collect()
 }
 
-/// Removes each place that starts in another one, so no byte is read two times.
-fn apart(mut places: Vec<Range<usize>>) -> Vec<Range<usize>> {
+fn without_overlaps(mut places: Vec<Range<usize>>) -> Vec<Range<usize>> {
     places.sort_by_key(|place| place.start);
     let mut end = 0;
     places.retain(|place| {

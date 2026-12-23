@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use super::markup::{self, DIVIDER};
+use super::markup::{self, MARKUP_DIVIDER};
 use crate::object::Name;
 use crate::syntax::hex_digit;
 use crate::text;
@@ -27,7 +27,7 @@ impl Pattern {
 }
 
 fn is_ignored(c: char) -> bool {
-    c.is_whitespace() || c == DIVIDER
+    c.is_whitespace() || c == MARKUP_DIVIDER
 }
 
 fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {

@@ -116,9 +116,7 @@ fn cut_inline_tag(text: &str) -> Option<(&str, &str, &str)> {
     Some((before, tag, after))
 }
 
-/// Stands where a markup divides a text. A match can go across that place or end there, so
-/// one text has both views.
-pub(super) const DIVIDER: char = '\u{200B}';
+pub(super) const MARKUP_DIVIDER: char = '\u{200B}';
 
 fn divides(before: Option<char>, after: Option<char>) -> bool {
     let ends_no_word = |c: char| c.is_whitespace() || matches!(c, '<' | '>');
@@ -143,7 +141,7 @@ pub(super) fn shown(text: &str) -> Shown<'_> {
     let mut add = |text: &mut dyn Iterator<Item = char>| {
         let mut text = text.peekable();
         if divides(out.chars().next_back(), text.peek().copied()) {
-            out.push(DIVIDER);
+            out.push(MARKUP_DIVIDER);
         }
         out.extend(text);
     };
@@ -174,8 +172,12 @@ pub(super) struct Bare<'t> {
 
 /// Removes each comment and instruction of a packet, and writes a character
 /// data section as text. The instructions around the root element stay when
-/// `is_kept` permits them. `divider` goes where a removed markup divides a text.
-pub(super) fn bare<'t>(packet: &'t str, divider: &str, is_kept: &dyn Fn(&str) -> bool) -> Bare<'t> {
+/// `is_kept` permits them.
+pub(super) fn bare<'t>(
+    packet: &'t str,
+    markup_divider: &str,
+    is_kept: &dyn Fn(&str) -> bool,
+) -> Bare<'t> {
     let pieces = pieces(packet);
     let is_inside = |piece: &Piece<'_>| match piece {
         Piece::Text(text) => !text.trim_matches(['\u{FEFF}', '\0']).trim().is_empty(),
@@ -187,7 +189,7 @@ pub(super) fn bare<'t>(packet: &'t str, divider: &str, is_kept: &dyn Fn(&str) ->
     let mut removed = Vec::new();
     let add = |text: &mut String, new: &str| {
         if divides(text.chars().next_back(), new.chars().next()) {
-            text.push_str(divider);
+            text.push_str(markup_divider);
         }
         text.push_str(new);
     };

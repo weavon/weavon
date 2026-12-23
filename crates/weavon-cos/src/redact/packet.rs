@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::markup::{self, Bare, DIVIDER};
+use super::markup::{self, Bare, MARKUP_DIVIDER};
 use super::pattern::{self, Encoding, Pattern};
 use super::plain;
 use crate::error::{Result, skip_damage};
@@ -52,7 +52,7 @@ pub(super) fn scrub(
 
 pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     let packet = Encoding::of_xml(data).decode(data);
-    let divider = DIVIDER.encode_utf8(&mut [0; 4]).to_owned();
+    let divider = MARKUP_DIVIDER.encode_utf8(&mut [0; 4]).to_owned();
     let Bare { text, removed } = markup::bare(&packet, &divider, &|_| true);
     let Some(xmp) = skip_damage(Xmp::parse(&text, limits))? else {
         return Ok(plain::with_markup(&packet));
@@ -68,7 +68,7 @@ pub(crate) fn plain_packet(data: &[u8]) -> String {
 
 pub(crate) fn names_in_packet(data: &[u8], name: &str) -> bool {
     let packet = Encoding::of_xml(data).decode(data);
-    let shown = markup::shown(&packet).text.replace(DIVIDER, "");
+    let shown = markup::shown(&packet).text.replace(MARKUP_DIVIDER, "");
     packet.contains(name) || shown.contains(name)
 }
 
