@@ -22,6 +22,9 @@ const FIELDS: [(u32, &str); 6] = [
 const KEYWORD_ENDS: [char; 2] = [',', ';'];
 const UNITS_PER_BYTE: u64 = 80;
 const UNITS_PER_KEYWORD: u64 = 200;
+const UNITS_PER_PROPERTY: u64 = 60;
+/// A usual document has less than 100 properties.
+const MAX_PROPERTIES: usize = 1 << 12;
 
 const FIRST_SET_OFFSET: usize = 44;
 const CODEPAGE: u32 = 1;
@@ -37,10 +40,10 @@ pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Meta, Failur
         return Ok(meta);
     }
     let stream = container.stream(name)?;
-    let Some(set) = PropertySet::first(&stream) else {
+    let work = container.work();
+    let Some(set) = PropertySet::first(&stream, work)? else {
         return Ok(meta);
     };
-    let work = container.work();
     for (id, field) in FIELDS {
         let Some(text) = set.text(id, work)? else {
             continue;
@@ -64,29 +67,52 @@ fn field_value(field: &str, text: &str) -> Option<MetaValue> {
 struct PropertySet<'a> {
     bytes: &'a [u8],
     codepage: u16,
+    /// The identifiers that the plugin knows, with the offsets of their values.
+    known: Vec<(u32, u32)>,
 }
 
 impl<'a> PropertySet<'a> {
-    fn first(stream: &'a [u8]) -> Option<Self> {
-        let bytes = stream.get(index(u32_at(stream, FIRST_SET_OFFSET)?)..)?;
+    fn first(stream: &'a [u8], work: &Work) -> Result<Option<Self>, Failure> {
+        let start = u32_at(stream, FIRST_SET_OFFSET).map(index);
+        let Some(bytes) = start.and_then(|start| stream.get(start..)) else {
+            return Ok(None);
+        };
+        let (Some(count), Some(entries)) = (u32_at(bytes, 4), bytes.get(8..)) else {
+            return Ok(None);
+        };
+        let entries = entries.as_chunks::<8>().0;
+        let count = index(count).min(entries.len());
+        if count > MAX_PROPERTIES {
+            return Err(Failure::Limit);
+        }
+        work.spend(count, UNITS_PER_PROPERTY)?;
+        let mut known: Vec<(u32, u32)> = Vec::new();
+        for entry in entries.iter().take(count) {
+            let (Some(id), Some(offset)) = (u32_at(entry, 0), u32_at(entry, 4)) else {
+                continue;
+            };
+            let is_known = id == CODEPAGE || FIELDS.iter().any(|(field, _)| *field == id);
+            if is_known && known.iter().all(|(other, _)| *other != id) {
+                known.push((id, offset));
+            }
+        }
         let mut set = PropertySet {
             bytes,
             codepage: SHIFT_JIS,
+            known,
         };
         if let Some((_, value)) = set.value(CODEPAGE) {
-            set.codepage = u16_at(value, 0)?;
+            let Some(codepage) = u16_at(value, 0) else {
+                return Ok(None);
+            };
+            set.codepage = codepage;
         }
-        Some(set)
+        Ok(Some(set))
     }
 
     fn value(&self, id: u32) -> Option<(u16, &'a [u8])> {
-        let count = index(u32_at(self.bytes, 4)?);
-        let (entries, _) = self.bytes.get(8..)?.as_chunks::<8>();
-        let entry = entries
-            .iter()
-            .take(count)
-            .find(|entry| u32_at(*entry, 0) == Some(id))?;
-        let value = self.bytes.get(index(u32_at(entry, 4)?)..)?;
+        let (_, offset) = self.known.iter().find(|(known, _)| *known == id)?;
+        let value = self.bytes.get(index(*offset)..)?;
         Some((u16_at(value, 0)?, value.get(4..)?))
     }
 
