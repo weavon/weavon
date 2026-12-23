@@ -1,4 +1,5 @@
 use weavon_archive::zip::ArchiveWriter;
+use weavon_plugin_kit::testing::{RawFile, raw_zip};
 use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 
 use super::fixtures::archive::{FOLDER, gzip, tar, tar_entry, with_unix_mode, zip, zip64};
@@ -125,6 +126,35 @@ fn bag_with_the_folders_and_the_modes_of_an_archive_program_is_valid() {
         assert!(outline.contains("The bag is valid."), "{name}: {outline}");
         assert_eq!(findings(&outline), "", "{name}");
     }
+}
+
+#[test]
+fn name_that_is_not_ascii_can_have_a_field_with_the_same_name_in_utf8() {
+    let files = [
+        ("bagit.txt", &b"BagIt-Version: 1.0\n"[..]),
+        ("notes/caf\u{E9}.txt", b"note"),
+    ];
+    // The byte 0x82 is `é` in code page 437, and the name is UTF-8 with bit 11.
+    let old = b"notes/caf\x82.txt";
+    let names = [
+        (old.to_vec(), 0),
+        (files[1].0.into(), 1 << 11),
+        (old.to_vec(), 1 << 11),
+    ];
+    let outlines = names.map(|(name, flags)| {
+        let mut file = RawFile::stored(name, files[1].1);
+        file.flags = flags;
+        file.extra = file.unicode_path(files[1].0);
+        file.local_extra.clone_from(&file.extra);
+        convert(&raw_zip(&[RawFile::stored(files[0].0, files[0].1), file]))
+    });
+    let expected = convert(&zip(&files));
+    let warning = "Warning | notes/caf\u{E9}.txt | A different program can read the path notes/caf\u{FFFD}.txt for this entry.";
+    assert!(findings(&outlines[0]).contains(warning), "{}", outlines[0]);
+    assert_eq!(outlines[1], expected);
+    let warning = "Warning | notes/caf\u{FFFD}.txt | A different program can read the path notes/caf\u{E9}.txt for this entry.";
+    assert!(findings(&outlines[2]).contains(warning), "{}", outlines[2]);
+    assert!(!findings(&expected).contains("different program"));
 }
 
 #[test]

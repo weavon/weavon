@@ -1,10 +1,12 @@
 use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
-use weavon_plugin_kit::testing::{EmptyBlock, zip_with_blocks};
+use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
 use super::credential::{change_box, range, sized, superbox};
+use super::der::certificate;
+use super::signed::wrong_messages;
 use super::tampered::{bag_files, bag_tar, borrowed};
 use super::{
     BAG_TAR, DAT, JPEG, METS, PDF, PNG, complete_files, file_type, image_data, jpeg, media,
@@ -94,6 +96,16 @@ fn text_cases() -> Vec<Case> {
         ),
         ("lists in too many lists", text(&"[".repeat(100_000)), LIMIT),
         (
+            "an image list with too many empty lines",
+            text(&format!("A1,V,a.tif,Y,,,\n{}", "\n".repeat(400_000))),
+            LIMIT,
+        ),
+        (
+            "a manifest with too many empty lines",
+            format!("{digest} a\n{}", "\n".repeat(15_000_000)).into_bytes(),
+            LIMIT,
+        ),
+        (
             "a value of a wrong type",
             text(r#"{"action": {"a": [null, 1, true]}, "time": 7}"#),
             SUCCESS,
@@ -119,6 +131,26 @@ fn long_bag_cases() -> Vec<Case> {
     let empty_blocks = |block: EmptyBlock, count: usize| {
         let header = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
         [&header[..], &block.repeat(count), &[0; 8]].concat()
+    };
+    let with_comment = |len: usize| {
+        const HAS_COMMENT: u8 = 1 << 4;
+        let mut header = vec![0x1F, 0x8B, 8, HAS_COMMENT, 0, 0, 0, 0, 0, 0xFF];
+        header.resize(header.len() + len, b'a');
+        header.push(0);
+        [&header[..], &EmptyBlock::Stored.repeat(0), &[0; 8]].concat()
+    };
+    let mixed_payload = {
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        let mut bytes: Vec<u8> = (0..95_000).map(|_| numbers.below(256) as u8).collect();
+        bytes.resize(2_800_000, 0);
+        tar_entry(FILE, "bag/data/b", bytes.len(), &bytes)
+    };
+    let short_names = |count: usize| {
+        let bag = bag_files().into_iter();
+        let bag = bag.map(|(path, bytes)| RawFile::stored(path, &bytes));
+        let names = (0..count).map(|at| [b"bag/\xE1", format!("{at:06}").as_bytes()].concat());
+        let files = bag.chain(names.map(|name| RawFile::stored(name, b"")));
+        raw_zip(&files.collect::<Vec<_>>())
     };
     let digest = Algorithm::Md5.digest(b"");
     let records = "6 a=b\n".repeat(10_000);
@@ -174,6 +206,26 @@ fn long_bag_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "a compressed archive with a comment that is too long",
+            with_comment(3_900_000),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with a long comment in each part",
+            with_comment(38_000).repeat(100),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with too many bytes after its end",
+            [BAG_TAR, &vec![0; 3_900_000]].concat(),
+            LIMIT,
+        ),
+        (
+            "a compressed archive with a long file that has a usual ratio",
+            gzip(&bag_tar(&[mixed_payload])),
+            LIMIT,
+        ),
+        (
             "a compressed tar archive with three hundred files",
             gzip(&tar(&borrowed(&payload), &[])),
             SUCCESS,
@@ -193,6 +245,11 @@ fn long_bag_cases() -> Vec<Case> {
             "a ZIP archive with a dynamic block with no data in each file",
             with_blocks(300),
             SUCCESS,
+        ),
+        (
+            "a ZIP archive with too many short names of code page 437",
+            short_names(4_500),
+            LIMIT,
         ),
         (
             "a ZIP archive with too many long names of code page 437",
@@ -253,9 +310,9 @@ fn long_bag_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
-            "a bag with too many manifests",
+            "a bag with many manifests for one algorithm",
             zip(&borrowed(&manifests)),
-            LIMIT,
+            SUCCESS,
         ),
     ]
 }
@@ -363,6 +420,9 @@ fn long_credential_cases() -> Vec<Case> {
     let nested = (0..28).fold(zeros(30_000), |key, _| {
         Value::Map(vec![(key, Value::Int(0))])
     });
+    let title = |title: String| Value::map([("dc:title", Value::Text(title))]);
+    let boxes = (0..20_000).map(|at| superbox(b"test", &number(at), b""));
+    let boxes: Vec<u8> = boxes.flatten().collect();
     let long_keys = (0..500).map(|at| format!("{}{at}", "a".repeat(4_000)));
     let long_keys = long_keys.map(|key| (Value::Text(key), Value::Int(0)));
     let claim = |field, items: Vec<Value>| Value::map([(field, Value::Array(items))]);
@@ -376,13 +436,7 @@ fn long_credential_cases() -> Vec<Case> {
     let ranges = claim("exclusions", ranges.collect()).to_bytes();
     let digest = "c2pa.hash.data";
     let named = |label: &str| claim("assertions", vec![reference(label.to_owned())]);
-    let element = |tag, content: &[u8]| [&[tag, content.len() as u8], content].concat();
-    let empty = element(0x30, b"");
-    let dates = element(0x30, &element(0x17, b"260101000000Z").repeat(2));
-    let serial = element(2, b"");
-    let fields = [&serial, &empty, &empty, &dates, &empty].map(Vec::as_slice);
-    let certificate = element(0x30, &element(0x30, &fields.concat()));
-    let certificates = Value::Array(vec![Value::Bytes(certificate); 8_000]);
+    let certificates = Value::Array(vec![Value::Bytes(certificate()); 8_000]);
     let message = Value::Array(vec![
         Value::Bytes(Vec::new()),
         Value::Map(vec![(Value::Int(33), certificates)]),
@@ -435,6 +489,17 @@ fn long_credential_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "a claim with too many words in its title",
+            store(&title("a ".repeat(150_000)), b""),
+            LIMIT,
+        ),
+        ("a store with too many other boxes", boxes, LIMIT),
+        (
+            "a box with a label that is too long",
+            superbox(b"test", &"a".repeat(2_000_000), b""),
+            LIMIT,
+        ),
+        (
             "a digest of a file with too many ranges",
             store(
                 &named(digest),
@@ -472,7 +537,7 @@ fn credential_cases() -> Vec<Case> {
     let (two_tags, _) = tiff(&store);
     let tag = &two_tags[28..40];
     let two_tags = [&two_tags[..26], &[2, 0], tag, tag, &two_tags[40..]].concat();
-    let store_type = &superbox(b"c2pa", "", b"")[16..32];
+    let store_start = &superbox(b"c2pa", "", b"")[12..32];
     let zeros = |len| superbox(b"c2pa", "c2pa", &vec![0; len]);
     let segment = [0xFF, 0xE1, 0, 2];
     let chunk = b"\0\0\0\0teXt\0\0\0\0";
@@ -493,7 +558,9 @@ fn credential_cases() -> Vec<Case> {
         [description, &sized(b"cbor", &message.to_bytes())].concat()
     });
     let two_lists = superbox(b"c2pa", "c2pa", &superbox(b"c2ma", "urn:x", &assertions));
-    vec![
+    let messages = wrong_messages().into_iter();
+    let messages = messages.map(|(name, file)| (name, file, MALFORMED));
+    let mut cases = vec![
         (
             "half of a store",
             store[..store.len() / 2].to_vec(),
@@ -636,11 +703,23 @@ fn credential_cases() -> Vec<Case> {
             MALFORMED,
         ),
         (
-            "a PDF file with the type of a store in too many places",
-            [PDF, &store_type.repeat(100_000)].concat(),
+            "a PDF file with the start of a store in too many places",
+            [PDF, &store_start.repeat(100_000)].concat(),
             LIMIT,
         ),
-    ]
+        (
+            "a PDF file with one byte of the start of a store in too many places",
+            [PDF, &store_start[18..19].repeat(1_200_000)].concat(),
+            LIMIT,
+        ),
+        (
+            "a PDF file that is too long",
+            [PDF, &vec![0; 20 << 20]].concat(),
+            LIMIT,
+        ),
+    ];
+    cases.extend(messages);
+    cases
 }
 
 pub(crate) struct Numbers(u64);

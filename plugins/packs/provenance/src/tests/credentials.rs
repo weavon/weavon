@@ -1,6 +1,8 @@
 use weavon_plugin_sdk::Failure;
 
-use super::fixtures::credential::sized;
+use super::fixtures::credential::{Draft, change_box, sized, store};
+use super::fixtures::der::{ocsp_response, stamp, stamp_response};
+use super::fixtures::signed::{TIME, revocation, salt, stamps, two_times};
 use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
     JPEG, LABEL, LATER_LABEL, PNG, builder, file_type, images_with_more_data, jpeg, media,
@@ -367,31 +369,79 @@ fn result_is_not_complete_without_each_digest_check() {
 
 #[test]
 fn header_that_the_signature_does_not_cover_can_have_the_values_of_c2pa() {
-    // An empty sequence, and a time stamp (RFC 3161) with only its time.
-    const SEQUENCE: &[u8] = b"\x30\0";
-    const STAMP: &[u8] = b"\x30\x24\x06\x0B\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x01\x04\xA0\x15\x04\x13\x30\x11\x18\x0F20270101083000Z";
-    let list = |key: &str, item: Value| Value::map([(key, Value::Array(vec![item]))]);
-    let stamps = list(
-        "tstTokens",
-        Value::map([("val", Value::Bytes(STAMP.into()))]),
-    );
-    let header = Value::map([
-        ("pad", Value::Bytes(vec![0; 9])),
-        ("pad2", Value::Bytes(Vec::new())),
-        ("sigTst", stamps.clone()),
-        ("sigTst2", stamps),
-        ("rVals", list("ocspVals", Value::Bytes(SEQUENCE.into()))),
-        (
-            "temp_signing_time",
-            "2022-01-11T21:34:41.899598+00:00".into(),
-        ),
-    ]);
-    let outline = convert(&signed_with(1, header));
-    assert_eq!(
-        fact(&outline, "Time stamp"),
-        Some("2027-01-01 08:30:00 UTC")
-    );
-    assert_eq!(findings(&outline), signature_only());
+    let header = |stamp: (&str, Value)| {
+        Value::map([
+            ("pad", Value::Bytes(vec![0; 9])),
+            ("pad2", Value::Bytes(Vec::new())),
+            stamp,
+            ("rVals", revocation(ocsp_response())),
+            (
+                "temp_signing_time",
+                "2022-01-11T21:34:41.899598+00:00".into(),
+            ),
+        ])
+    };
+    for stamp in [
+        ("sigTst", stamps([stamp_response(TIME)])),
+        ("sigTst2", stamps([stamp(TIME)])),
+        ("sigTst2", stamps([stamp(b"20270101083000.25Z")])),
+    ] {
+        let outline = convert(&signed_with(1, header(stamp)));
+        assert_eq!(
+            fact(&outline, "Time stamp"),
+            Some("2027-01-01 08:30:00 UTC, not verified")
+        );
+        assert_eq!(findings(&outline), signature_only());
+    }
+}
+
+#[test]
+fn time_of_an_old_program_can_have_the_tag_of_a_time() {
+    for time in ["2022-01-11T21:34:41Z", "2024-02-29T23:59:60.5-08:00"] {
+        let time = Value::Tag(0, Box::new(time.into()));
+        let outline = convert(&signed_with(1, Value::map([("temp_signing_time", time)])));
+        assert_eq!(findings(&outline), signature_only());
+    }
+}
+
+#[test]
+fn signature_with_more_than_one_time_stamp_shows_no_time() {
+    for (name, header) in two_times() {
+        let outline = convert(&signed_with(1, header));
+        assert_eq!(fact(&outline, "Time stamp"), Some("Not known"), "{name}");
+    }
+}
+
+#[test]
+fn salt_of_an_assertion_is_part_of_its_digest() {
+    let salted = |content: &[u8]| {
+        let (description, rest) = content.split_at(content[3].into());
+        let description = [&description[8..24], &[0x13], &description[25..], &salt()].concat();
+        [&sized(b"jumd", &description), rest].concat()
+    };
+    let store = change_box(&sidecar(), "c2pa.actions.v2", &salted);
+    let outline = convert(&store);
+    let finding = "Error | c2pa.actions.v2 | The digest does not match the assertion.";
+    assert!(outline.contains(finding), "{outline}");
+    assert!(!outline.contains("the salt of this box"), "{outline}");
+}
+
+#[test]
+fn long_assertion_does_not_prevent_the_digests_of_short_assertions() {
+    let bytes = |len| Value::Bytes(vec![7; len]);
+    let short = ["test.a", "test.b", "test.c", "test.d"].map(|label| (label, bytes(6_000)));
+    let draft = Draft {
+        label: LABEL,
+        named: [vec![("test.long", bytes(140_000))], short.into()].concat(),
+        other: Vec::new(),
+        removed: Vec::new(),
+        claim: Vec::new(),
+    };
+    let outline = convert(&store(&[draft]));
+    let finding = "Not checked | test.long | The digest is above the limit of one run.";
+    assert!(outline.contains(finding), "{outline}");
+    assert!(!outline.contains("Not checked | test.a"), "{outline}");
+    assert!(!outline.contains("Not checked | test.d"), "{outline}");
 }
 
 #[test]

@@ -8,6 +8,8 @@
 pub(crate) mod archive;
 pub(crate) mod credential;
 pub(crate) mod damage;
+pub(crate) mod der;
+pub(crate) mod signed;
 pub(crate) mod tampered;
 
 use provenance::audit::{Entry, Event, to_ndjson};

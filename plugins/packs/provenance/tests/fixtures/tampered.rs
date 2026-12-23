@@ -4,6 +4,7 @@ use provenance::bagit::{BagBuilder, Payload};
 use provenance::c2pa::Exclusion;
 use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
+use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
 use super::archive::{
     FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_attributes, with_unix_mode,
@@ -12,6 +13,7 @@ use super::archive::{
 use super::credential::{
     Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
 };
+use super::signed;
 use super::{
     LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, sidecar, signer,
     tiff, with_store,
@@ -31,9 +33,13 @@ pub(crate) fn cases() -> Vec<Tampered> {
     let mut cases = bags();
     cases.extend(bag_paths());
     cases.extend(bag_archives());
+    cases.extend(bag_names());
+    cases.extend(bag_manifests());
     cases.extend(credentials());
     cases.extend(containers());
     cases.extend(hidden_data());
+    cases.extend(signatures());
+    cases.extend(salts());
     cases.extend(removals());
     cases
 }
@@ -320,6 +326,88 @@ fn bag_archives() -> Vec<Tampered> {
             name: "a payload file in the second part of a compressed archive",
             file: [gzip(&all[..first_member]), gzip(&all[first_member..])].concat(),
             finding: "Error | data/b.txt | The SHA-256 manifest does not name the file.",
+        },
+    ]
+}
+
+const UTF8_NAME: u16 = 1 << 11;
+
+fn bag_with_two_names(
+    raw: &str,
+    other: &str,
+    change: impl FnOnce(&mut RawFile, Vec<u8>),
+) -> Vec<u8> {
+    let files = bag_files().into_iter();
+    let (payload, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| path == "bag/data/a.txt");
+    let files = files.into_iter();
+    let mut files: Vec<_> = files
+        .map(|(path, bytes)| RawFile::stored(path, &bytes))
+        .collect();
+    let mut file = RawFile::stored(raw, &payload[0].1);
+    let field = file.unicode_path(other);
+    change(&mut file, field);
+    files.push(file);
+    raw_zip(&files)
+}
+
+fn bag_names() -> Vec<Tampered> {
+    const OUTSIDE: &str = "bag/../../b.txt";
+    const PAYLOAD: &str = "bag/data/a.txt";
+    let in_directory = |file: &mut RawFile, field| file.extra = field;
+    let in_header = |file: &mut RawFile, field| file.local_extra = field;
+    let with_flag = |file: &mut RawFile, field| {
+        file.flags = UTF8_NAME;
+        file.extra = field;
+    };
+    vec![
+        Tampered {
+            name: "a path out of the bag with a second path in the directory",
+            file: bag_with_two_names(OUTSIDE, PAYLOAD, in_directory),
+            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
+        },
+        Tampered {
+            name: "a path out of the bag in UTF-8 with a second path in the directory",
+            file: bag_with_two_names(OUTSIDE, PAYLOAD, with_flag),
+            finding: "Error | ../../b.txt | The path goes out of the bag.",
+        },
+        Tampered {
+            name: "a path in UTF-8 with a second path out of the bag",
+            file: bag_with_two_names(PAYLOAD, OUTSIDE, with_flag),
+            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
+        },
+        Tampered {
+            name: "a second path out of the bag in the header of the file",
+            file: bag_with_two_names(PAYLOAD, OUTSIDE, in_header),
+            finding: "Error | data/a.txt | A different program can read the path ../../b.txt for this entry.",
+        },
+        Tampered {
+            name: "a path with a different path in the directory",
+            file: bag_with_two_names("bag/data/b.txt", PAYLOAD, in_directory),
+            finding: "Error | data/a.txt | A different program can read the path data/b.txt for this entry.",
+        },
+    ]
+}
+
+fn bag_manifests() -> Vec<Tampered> {
+    let with_copy = |name: &str, copy: &str| {
+        let mut files = bag_files();
+        let digest = Algorithm::Sha256.digest(&files[0].1);
+        let tags = format!("{digest}  {}\n", files[0].0.replacen("bag/", "", 1));
+        files.push(("bag/tagmanifest-sha256.txt".into(), tags.into_bytes()));
+        let known = files.iter().find(|(path, _)| path == name);
+        let bytes = known.expect("the bag has the manifest").1.clone();
+        zip_with(files, copy, &bytes)
+    };
+    vec![
+        Tampered {
+            name: "a second manifest with a different spelling of its algorithm",
+            file: with_copy("bag/manifest-sha256.txt", "bag/manifest-sha-256.txt"),
+            finding: "Error | manifest-sha256.txt | The bag has another manifest for SHA-256.",
+        },
+        Tampered {
+            name: "a second tag manifest with a different spelling of its algorithm",
+            file: with_copy("bag/tagmanifest-sha256.txt", "bag/tagmanifest-SHA256.txt"),
+            finding: "Error | tagmanifest-sha256.txt | The bag has another manifest for SHA-256.",
         },
     ]
 }
@@ -725,6 +813,91 @@ fn hidden_data() -> Vec<Tampered> {
             name: "a box of an unknown type in a manifest",
             file: with(LABEL, other),
             finding: "Not checked | org.example.box | The plugin does not check this box.",
+        },
+    ]
+}
+
+fn signatures() -> Vec<Tampered> {
+    let case = |finding: &'static str| {
+        move |(name, header)| Tampered {
+            name,
+            file: signed_with(1, header),
+            finding,
+        }
+    };
+    let wrong = signed::wrong_headers().into_iter().map(case(
+        "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+    ));
+    let two_times = signed::two_times().into_iter().map(case(
+        "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature has more than one time stamp, so its time is not known.",
+    ));
+    let claim = |name, claim| Tampered {
+        name,
+        file: signed_with(2, claim),
+        finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+    };
+    let mut cases = vec![
+        claim(
+            "zeros in the place of the claim in the signature",
+            Value::Bytes(vec![0; 64]),
+        ),
+        claim(
+            "no value in the place of the claim in the signature",
+            Value::Bytes(Vec::new()),
+        ),
+    ];
+    cases.extend(wrong.chain(two_times));
+    cases
+}
+
+/// A digest covers the salt of an assertion. No digest covers the salt of the
+/// other boxes.
+fn salts() -> Vec<Tampered> {
+    let with_salt = |label: &str| {
+        let change = |content: &[u8]| {
+            let (description, rest) = content.split_at(content[3].into());
+            let (kind, label) = (&description[8..24], &description[25..]);
+            let salted = [kind, &[0x13], label, &signed::salt()].concat();
+            [sized(b"jumd", &salted), rest.to_vec()].concat()
+        };
+        with_store(&signer(), |store| png(&change_box(store, label, &change)))
+    };
+    let earlier = superbox(b"c2pa", "c2pa", &sized(b"evil", b"more"));
+    vec![
+        Tampered {
+            name: "a salt of the store",
+            file: with_salt("c2pa"),
+            finding: "Error | c2pa | No digest covers the salt of this box.",
+        },
+        Tampered {
+            name: "a salt of a manifest",
+            file: with_salt(LABEL),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | No digest covers the salt of this box.",
+        },
+        Tampered {
+            name: "a salt of the list of assertions",
+            file: with_salt("c2pa.assertions"),
+            finding: "Error | c2pa.assertions | No digest covers the salt of this box.",
+        },
+        Tampered {
+            name: "a salt of the claim",
+            file: with_salt("c2pa.claim.v2"),
+            finding: "Error | c2pa.claim.v2 | No digest covers the salt of this box.",
+        },
+        Tampered {
+            name: "a salt of the signature",
+            file: with_salt("c2pa.signature"),
+            finding: "Error | c2pa.signature | No digest covers the salt of this box.",
+        },
+        Tampered {
+            name: "an earlier store with a box that C2PA does not permit",
+            file: [earlier, sidecar()].concat(),
+            finding: "Error | c2pa | C2PA does not permit the content evil in this box.",
+        },
+        Tampered {
+            name: "an earlier store before the store of a sidecar file",
+            file: sidecar().repeat(2),
+            finding: "Error | Manifest store | The file has 2 manifest stores. The plugin reads the last one.",
         },
     ]
 }
