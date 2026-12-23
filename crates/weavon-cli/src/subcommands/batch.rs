@@ -62,7 +62,9 @@ use weavon_yaml::Entrance;
 
 use super::assets::{self, AssetOptimizer, AssetReadPolicy};
 use super::document::{native_context, note, note_diagnostics};
-use super::output_record::{Existing, OutputRecord, Prune, recover_interrupted_build};
+use super::output_record::{
+    Existing, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
+};
 use crate::settings::Settings;
 use assemble::{ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
 use book_args::{
@@ -528,11 +530,12 @@ fn run_multi_target_book(
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
             )
-            .map(|hashes| {
-                journal.written(&plan.output_path, None, Some(hashes.output));
+            .and_then(|hashes| {
+                journal.written(&plan.output_path, None, Some(hashes.output))?;
                 if let Some(search_path) = &plan.search_path {
-                    journal.written(search_path, None, hashes.search);
+                    journal.written(search_path, None, hashes.search)?;
                 }
+                Ok(())
             });
             if outcome.is_err() && !keep_going {
                 stop.store(true, Ordering::Relaxed);

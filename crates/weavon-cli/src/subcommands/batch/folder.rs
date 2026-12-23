@@ -138,10 +138,10 @@ pub(super) fn run_conversion_batch_inner(
                 persistent_cache.as_ref(),
                 build_dep_hash.as_deref(),
             )
-            .map(|(hash, llms)| {
+            .and_then(|(hash, llms)| {
                 stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
-                journal.written(planned_outputs.at(index), Some(Path::new(&job.input)), hash);
-                llms
+                journal.written(planned_outputs.at(index), Some(Path::new(&job.input)), hash)?;
+                Ok(llms)
             });
             if done.is_err() && !settings.native.keep_going && !json.enabled() {
                 stop.store(true, Ordering::Relaxed);
@@ -496,7 +496,7 @@ fn write_llms_txt(
     for (name, text) in [("llms.txt", index), ("llms-full.txt", full)] {
         let path = Path::new(output_dir).join(name);
         let hash = write_and_hash(&path, text.as_bytes())?;
-        journal.written(&path, None, Some(hash));
+        journal.written(&path, None, Some(hash))?;
     }
     Ok(())
 }
