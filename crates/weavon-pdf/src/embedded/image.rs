@@ -854,10 +854,15 @@ impl Default for Deflater {
 
 impl Deflater {
     pub(super) fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        self.0.get_mut().reserve_exact(bytes.len() / 2 + 64);
-        self.0.write_all(bytes)?;
-        self.0.try_finish()?;
-        self.0.reset(Vec::new())
+        let encoder = &mut self.0;
+        encoder.get_mut().reserve_exact(bytes.len() / 2 + 64);
+        let compressed = (encoder.write_all(bytes))
+            .and_then(|()| encoder.try_finish())
+            .and_then(|()| encoder.reset(Vec::new()));
+        if compressed.is_err() {
+            *self = Self::default();
+        }
+        compressed
     }
 }
 

@@ -11,6 +11,8 @@ use weavon_typeset::font::Codes;
 use weavon_typeset::tags::{Attributes, DOCUMENT, Elem, Kid};
 
 const MAX_BYTES: usize = 24 << 20;
+const XREF_ENTRY_BYTES: usize = 20;
+const MAX_FIXED_END_BYTES: usize = 256;
 const MAX_PAGE_BYTES: usize = 2_000_000;
 const MAX_KEPT_COST: usize = 1 << 19;
 const MAX_COST: usize = 1 << 20;
@@ -52,12 +54,16 @@ fn is_within_check_limits(file: &PdfFile, rendered: &Rendered, images: &[Image])
     let cost = file.max_tokens + 4 * file.offsets.len() + objects / 16;
     let exceeds_read_budget = cost > MAX_KEPT_COST && 10 * objects > 4 * size + (1 << 20);
     let resources = rendered.fonts.variants.len() + images.len();
-    size <= MAX_BYTES
+    max_finished_size(file) <= MAX_BYTES
         && file.plain_bytes <= MAX_BYTES
         && cost <= MAX_COST
         && !exceeds_read_budget
         && rendered.pages.len() <= MAX_PAGES
         && resources.saturating_mul(rendered.pages.len()) <= MAX_RESOURCES
+}
+
+fn max_finished_size(file: &PdfFile) -> usize {
+    file.buf.len() + XREF_ENTRY_BYTES * file.offsets.len() + MAX_FIXED_END_BYTES
 }
 
 fn is_visible(text: &str) -> bool {
@@ -175,5 +181,26 @@ fn heading_level(tag: &str) -> Option<u8> {
     match tag.as_bytes() {
         [b'H', level @ b'1'..=b'6'] => Some(level - b'0'),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_largest_finished_size_has_the_table_and_the_trailer() {
+        for count in [1, 9, 10, 5_000] {
+            let mut file = PdfFile::new(u64::MAX);
+            for id in file.alloc_many(count) {
+                file.object(id, "null").unwrap();
+            }
+            let max = max_finished_size(&file);
+            let size = file.finish(1, 1, b"salt", 1).unwrap().len();
+            assert!(
+                (size..size + MAX_FIXED_END_BYTES).contains(&max),
+                "{size} {max}"
+            );
+        }
     }
 }

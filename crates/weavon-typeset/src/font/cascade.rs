@@ -254,6 +254,8 @@ impl Fonts {
     }
 
     pub(crate) fn fork_for_measuring(&self) -> Self {
+        let mut plain = self.plain.clone();
+        plain.iter_mut().for_each(plain::PlainFont::clear_usage);
         Self {
             faces: self.faces.iter().map(Face::without_usage).collect(),
             stacks: self.stacks.clone(),
@@ -269,7 +271,7 @@ impl Fonts {
             by_variant: Vec::new(),
             widths: HashMap::new(),
             cached_widths: 0,
-            plain: self.plain.clone(),
+            plain,
             last_plain: self.last_plain,
             box_metrics: HashMap::new(),
             char_fast: HashMap::new(),
