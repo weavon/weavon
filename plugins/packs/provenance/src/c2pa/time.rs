@@ -1,3 +1,5 @@
+use std::fmt;
+
 const MAX_FRACTION: usize = 9;
 
 fn is_digits(text: &str) -> bool {
@@ -15,16 +17,62 @@ fn days(year: u32, month: u32) -> u32 {
     }
 }
 
-pub(super) fn shown(digits: &str) -> Option<String> {
-    if digits.len() != 14 || !is_digits(digits) {
-        return None;
+/// A time that exists, with the text `2026-12-22 08:30:00 UTC`.
+#[derive(Clone, Copy)]
+pub(super) struct Time {
+    year: u32,
+    /// The month, the day, the hour, the minute, and the second.
+    parts: [u32; 5],
+}
+
+impl Time {
+    /// Reads digits such as `20261222083000`.
+    pub(super) fn parse(digits: &[u8]) -> Option<Time> {
+        let (year, parts) = digits.split_first_chunk::<4>()?;
+        let year = number(year)?;
+        Self::with_year(year, parts)
     }
-    let part = |start: usize, end: usize| digits.get(start..end)?.parse::<u32>().ok();
-    let (year, month, day) = (part(0, 4)?, part(4, 6)?, part(6, 8)?);
-    let (hour, minute, second) = (part(8, 10)?, part(10, 12)?, part(12, 14)?);
-    let is_valid =
-        (1..=days(year, month)).contains(&day) && hour < 24 && minute < 60 && second <= 60;
-    is_valid.then(|| format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC"))
+
+    /// Reads digits such as `261222083000`. The year is in 1950 to 2049 (RFC 5280,
+    /// section 4.1.2.5.1).
+    pub(super) fn parse_short(digits: &[u8]) -> Option<Time> {
+        let (year, parts) = digits.split_first_chunk::<2>()?;
+        let year = number(year)?;
+        let century = if year < 50 { 2000 } else { 1900 };
+        Self::with_year(century + year, parts)
+    }
+
+    fn with_year(year: u32, digits: &[u8]) -> Option<Time> {
+        let digits: &[u8; 10] = digits.try_into().ok()?;
+        let mut parts = [0; 5];
+        for (part, pair) in parts.iter_mut().zip(digits.as_chunks::<2>().0) {
+            *part = number(pair)?;
+        }
+        let [month, day, hour, minute, second] = parts;
+        let is_valid =
+            (1..=days(year, month)).contains(&day) && hour < 24 && minute < 60 && second <= 60;
+        is_valid.then_some(Time { year, parts })
+    }
+}
+
+impl fmt::Display for Time {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Time {
+            year,
+            parts: [month, day, hour, minute, second],
+        } = self;
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC"
+        )
+    }
+}
+
+fn number(digits: &[u8]) -> Option<u32> {
+    digits.iter().try_fold(0, |number, digit| {
+        let digit = digit.is_ascii_digit().then(|| u32::from(digit - b'0'))?;
+        Some(number * 10 + digit)
+    })
 }
 
 pub(super) fn without_fraction(text: &str) -> Option<&str> {
@@ -63,5 +111,5 @@ pub(super) fn is_rfc_3339(text: &str) -> bool {
             .iter()
             .all(|(at, mark)| time.as_bytes().get(*at) == Some(mark));
     let digits: String = time.split(['-', 'T', ':']).collect();
-    has_marks && shown(&digits).is_some()
+    has_marks && Time::parse(digits.as_bytes()).is_some()
 }

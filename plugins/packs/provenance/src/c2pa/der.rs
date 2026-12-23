@@ -5,190 +5,124 @@
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
-use super::time;
+use super::asn1::{
+    BIT_STRING, BOOLEAN, ENUMERATED, Element, Elements, GENERALIZED_TIME, INTEGER, NULL,
+    OBJECT_IDENTIFIER, OCTET_STRING, SEQUENCE, SET, UTC_TIME, check, whole,
+};
+use super::time::Time;
 
 const UNITS_PER_CERTIFICATE: u64 = 14_500;
 const UNITS_PER_ASCII_BYTE: u64 = 100;
 const UNITS_PER_NON_ASCII_BYTE: u64 = 450;
-const UNITS_PER_MESSAGE_BYTE: u64 = 45;
 
-const BOOLEAN: u8 = 0x01;
-const INTEGER: u8 = 0x02;
-const BIT_STRING: u8 = 0x03;
-const OCTET_STRING: u8 = 0x04;
-const OBJECT_IDENTIFIER: u8 = 0x06;
-const ENUMERATED: u8 = 0x0A;
-const UTC_TIME: u8 = 0x17;
-const GENERALIZED_TIME: u8 = 0x18;
-const BMP_STRING: u8 = 0x1E;
-const SEQUENCE: u8 = 0x30;
-const SET: u8 = 0x31;
+const IMPLICIT_0: u8 = 0x80;
 const IMPLICIT_1: u8 = 0x81;
 const IMPLICIT_2: u8 = 0x82;
 const EXPLICIT_0: u8 = 0xA0;
 const EXPLICIT_1: u8 = 0xA1;
+const EXPLICIT_2: u8 = 0xA2;
 const EXPLICIT_3: u8 = 0xA3;
+/// The longest digest, of SHA-512.
+const MAX_DIGEST: usize = 64;
 
-#[derive(Clone, Copy)]
-struct Element<'b> {
-    tag: u8,
-    content: &'b [u8],
+/// An algorithm has an identifier and at most one parameter, which `parameter`
+/// reads.
+fn algorithm<'b, T>(
+    fields: &mut Elements<'b>,
+    parameter: impl FnOnce(&mut Elements<'b>) -> Result<T, Failure>,
+) -> Result<(), Failure> {
+    fields.inside(SEQUENCE, |fields| {
+        fields.plain(OBJECT_IDENTIFIER)?;
+        if !fields.is_empty() {
+            parameter(fields)?;
+        }
+        Ok(())
+    })
 }
 
-/// DER has only one encoding of a length, and a different one is an error.
-#[derive(Clone)]
-struct Elements<'b>(&'b [u8]);
-
-fn whole<'b, T>(bytes: &'b [u8], read: impl FnOnce(&mut Elements<'b>) -> Option<T>) -> Option<T> {
-    let mut elements = Elements(bytes);
-    let value = read(&mut elements)?;
-    elements.0.is_empty().then_some(value)
+fn digest_algorithm(fields: &mut Elements<'_>) -> Result<(), Failure> {
+    algorithm(fields, |fields| fields.plain(NULL))
 }
 
-impl<'b> Elements<'b> {
-    fn next(&mut self) -> Option<Element<'b>> {
-        const LONG_TAG: u8 = 0x1F;
-        let [tag, first, rest @ ..] = self.0 else {
-            return None;
-        };
-        let (len, rest) = match first {
-            0..=0x7F => (usize::from(*first), rest),
-            0x81..=0x84 => {
-                let (len, rest) = rest.split_at_checked(usize::from(first - 0x80))?;
-                let is_shortest = len.first() != Some(&0) && !matches!(len, [0..=0x7F]);
-                let len = len
-                    .iter()
-                    .fold(0u64, |len, byte| len << 8 | u64::from(*byte));
-                (usize::try_from(len).ok().filter(|_| is_shortest)?, rest)
-            }
-            _ => return None,
-        };
-        let (content, rest) = rest.split_at_checked(len)?;
-        self.0 = rest;
-        (tag & LONG_TAG != LONG_TAG).then_some(Element { tag: *tag, content })
-    }
-
-    fn has(&self, tag: u8) -> bool {
-        self.0.first() == Some(&tag)
-    }
-
-    fn take(&mut self, tag: u8) -> Option<&'b [u8]> {
-        let element = self.next()?;
-        (element.tag == tag).then_some(element.content)
-    }
-
-    fn inside<T>(
-        &mut self,
-        tag: u8,
-        read: impl FnOnce(&mut Elements<'b>) -> Option<T>,
-    ) -> Option<T> {
-        whole(self.take(tag)?, read)
-    }
-
-    fn optional(
-        &mut self,
-        tag: u8,
-        read: impl FnOnce(&mut Elements<'b>) -> Option<()>,
-    ) -> Option<()> {
-        if self.has(tag) {
-            self.inside(tag, read)
-        } else {
-            Some(())
-        }
-    }
-
-    fn each(&mut self, mut read: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
-        while !self.0.is_empty() {
-            read(self)?;
-        }
-        Some(())
-    }
-
-    fn id(&mut self, id: &[u8]) -> Option<()> {
-        (self.take(OBJECT_IDENTIFIER)? == id).then_some(())
-    }
-
-    fn integer(&mut self) -> Option<&'b [u8]> {
-        self.take(INTEGER).filter(|content| !content.is_empty())
-    }
-
-    fn bits(&mut self) -> Option<()> {
-        const MAX_UNUSED_BITS: u8 = 7;
-        let content = self.take(BIT_STRING)?;
-        (*content.first()? <= MAX_UNUSED_BITS).then_some(())
-    }
-
-    /// An algorithm has an identifier and at most one parameter.
-    fn algorithm(&mut self) -> Option<()> {
-        self.inside(SEQUENCE, |fields| {
-            fields.take(OBJECT_IDENTIFIER)?;
-            if !fields.0.is_empty() {
-                fields.next()?;
-            }
-            Some(())
+/// The parameters are those of RSASSA-PSS (RFC 4055, section 3.1).
+fn signature_algorithm(fields: &mut Elements<'_>) -> Result<(), Failure> {
+    algorithm(fields, |fields| {
+        fields.optional_plain(NULL)?;
+        fields.optional_inside(SEQUENCE, |fields| {
+            fields.optional_inside(EXPLICIT_0, digest_algorithm)?;
+            fields.optional_inside(EXPLICIT_1, |mask| algorithm(mask, digest_algorithm))?;
+            fields.optional_inside(EXPLICIT_2, |salt| salt.plain(INTEGER))?;
+            fields.optional_inside(EXPLICIT_3, |trailer| trailer.plain(INTEGER))
         })
-    }
+    })
 }
 
-fn unchecked(fields: &mut Elements<'_>) -> Option<()> {
-    fields.0 = &[];
-    Some(())
+fn key_algorithm(fields: &mut Elements<'_>) -> Result<(), Failure> {
+    algorithm(fields, |fields| {
+        let parameter = fields.any()?;
+        check(matches!(parameter.tag, NULL | OBJECT_IDENTIFIER | SEQUENCE))
+    })
 }
 
-fn string(element: Element<'_>) -> String {
-    if element.tag == BMP_STRING {
-        let units = element.content.as_chunks().0.iter().copied();
-        let units: Vec<u16> = units.map(u16::from_be_bytes).collect();
-        return String::from_utf16_lossy(&units);
-    }
-    String::from_utf8_lossy(element.content).into_owned()
+fn digest(fields: &mut Elements<'_>) -> Result<(), Failure> {
+    check(fields.take(OCTET_STRING)?.len() <= MAX_DIGEST)
 }
 
-/// Writes a time of a certificate (RFC 5280, section 4.1.2.5) as
-/// `2026-12-22 08:30:00 UTC`.
-fn date(element: Element<'_>) -> Option<String> {
-    let text = std::str::from_utf8(element.content).ok()?;
-    let digits = text.strip_suffix('Z')?;
-    match element.tag {
-        UTC_TIME => {
-            let century = if digits < "50" { "20" } else { "19" };
-            time::shown(&format!("{century}{digits}"))
-        }
-        GENERALIZED_TIME => time::shown(digits),
-        _ => None,
-    }
+/// Reads extensions (RFC 5280, section 4.1). The bytes of a value are one value
+/// in DER.
+fn extensions(fields: &mut Elements<'_>) -> Result<(), Failure> {
+    fields.inside(SEQUENCE, |list| list.each(extension))
+}
+
+fn extension(list: &mut Elements<'_>) -> Result<(), Failure> {
+    list.inside(SEQUENCE, |extension| {
+        extension.plain(OBJECT_IDENTIFIER)?;
+        extension.optional_plain(BOOLEAN)?;
+        extension.inside(OCTET_STRING, |value| value.any())?;
+        Ok(())
+    })
 }
 
 const COMMON_NAME: [u8; 3] = [0x55, 4, 3];
 const ORGANIZATION: [u8; 3] = [0x55, 4, 10];
 
-fn name<'b>(bytes: &'b [u8], mut visit: impl FnMut(&'b [u8], Element<'b>)) -> Option<()> {
-    whole(bytes, |sets| {
-        sets.each(|sets| {
-            sets.inside(SET, |pairs| {
-                pairs.each(|pairs| {
-                    let (id, value) = pairs.inside(SEQUENCE, |pair| {
-                        Some((pair.take(OBJECT_IDENTIFIER)?, pair.next()?))
-                    })?;
-                    visit(id, value);
-                    Some(())
+fn each_part_of_name<'b>(
+    sets: &mut Elements<'b>,
+    mut visit: impl FnMut(&'b [u8], Element<'b>),
+) -> Result<(), Failure> {
+    sets.each(|sets| {
+        sets.inside(SET, |pairs| {
+            pairs.each(|pairs| {
+                pairs.inside(SEQUENCE, |pair| {
+                    let id = pair.plain(OBJECT_IDENTIFIER)?;
+                    visit(id, pair.any()?);
+                    Ok(())
                 })
             })
         })
     })
 }
 
-fn common_name_and_organization(bytes: &[u8]) -> Option<[Option<String>; 2]> {
+/// Checks a name and gives its content.
+fn name<'b>(names: &mut Elements<'b>) -> Result<&'b [u8], Failure> {
+    let name = names.take(SEQUENCE)?;
+    whole(name, names.work, |sets| each_part_of_name(sets, |_, _| {}))?;
+    Ok(name)
+}
+
+fn common_name_and_organization(name: &[u8], work: &Work) -> Result<[Option<String>; 2], Failure> {
     let mut found = [None, None];
-    name(bytes, |id, value| {
-        let ids = [COMMON_NAME, ORGANIZATION];
-        for (known, found) in ids.iter().zip(&mut found) {
-            if id == known && found.is_none() {
-                *found = Some(string(value));
+    whole(name, work, |sets| {
+        each_part_of_name(sets, |id, value| {
+            let ids = [COMMON_NAME, ORGANIZATION];
+            for (known, found) in ids.iter().zip(&mut found) {
+                if id == known && found.is_none() {
+                    *found = Some(value.text());
+                }
             }
-        }
+        })
     })?;
-    Some(found)
+    Ok(found)
 }
 
 /// The names and the dates of a certificate.
@@ -211,7 +145,7 @@ impl Certificate {
     /// Reads a certificate (RFC 5280).
     pub(super) fn parse(bytes: &[u8], work: &Work) -> Result<Certificate, Failure> {
         work.spend(1, UNITS_PER_CERTIFICATE)?;
-        let fields = whole(bytes, fields).ok_or(Failure::Malformed)?;
+        let fields = whole(bytes, work, fields)?;
         for name in [fields.issuer, fields.subject] {
             let units = if name.is_ascii() {
                 UNITS_PER_ASCII_BYTE
@@ -220,175 +154,276 @@ impl Certificate {
             };
             work.spend(name.len(), units)?;
         }
-        Self::from_fields(&fields).ok_or(Failure::Malformed)
-    }
-
-    fn from_fields(fields: &Fields<'_>) -> Option<Certificate> {
-        let [subject, organization] = common_name_and_organization(fields.subject)?;
-        let [issuer, other_issuer] = common_name_and_organization(fields.issuer)?;
+        let [subject, organization] = common_name_and_organization(fields.subject, work)?;
+        let [issuer, other_issuer] = common_name_and_organization(fields.issuer, work)?;
         let [first, last] = fields.dates;
-        Some(Certificate {
+        Ok(Certificate {
             subject: subject.unwrap_or_default(),
             organization: organization.unwrap_or_default(),
             issuer: issuer.or(other_issuer).unwrap_or_default(),
-            not_before: date(first)?,
-            not_after: date(last)?,
+            not_before: first.to_string(),
+            not_after: last.to_string(),
         })
     }
 }
 
 struct Fields<'b> {
     issuer: &'b [u8],
-    dates: [Element<'b>; 2],
+    dates: [Time; 2],
     subject: &'b [u8],
 }
 
-fn fields<'b>(certificates: &mut Elements<'b>) -> Option<Fields<'b>> {
+fn fields<'b>(certificates: &mut Elements<'b>) -> Result<Fields<'b>, Failure> {
     certificates.inside(SEQUENCE, |certificate| {
         let shown = certificate.inside(SEQUENCE, |body| {
-            body.optional(EXPLICIT_0, |version| version.integer().map(|_| ()))?;
-            body.integer()?;
-            body.algorithm()?;
+            body.optional_inside(EXPLICIT_0, |version| version.plain(INTEGER))?;
+            body.plain(INTEGER)?;
+            signature_algorithm(body)?;
             let shown = Fields {
-                issuer: body.take(SEQUENCE)?,
-                dates: body.inside(SEQUENCE, |dates| Some([dates.next()?, dates.next()?]))?,
-                subject: body.take(SEQUENCE)?,
+                issuer: name(body)?,
+                dates: body.inside(SEQUENCE, |dates| Ok([dates.date()?, dates.date()?]))?,
+                subject: name(body)?,
             };
             body.inside(SEQUENCE, |key| {
-                key.algorithm()?;
-                key.bits()
+                key_algorithm(key)?;
+                key.plain(BIT_STRING)
             })?;
-            body.optional(IMPLICIT_1, unchecked)?;
-            body.optional(IMPLICIT_2, unchecked)?;
-            body.optional(EXPLICIT_3, |extensions| {
-                extensions.take(SEQUENCE).map(|_| ())
-            })?;
-            Some(shown)
+            body.optional_plain_as(IMPLICIT_1, BIT_STRING)?;
+            body.optional_plain_as(IMPLICIT_2, BIT_STRING)?;
+            body.optional_inside(EXPLICIT_3, extensions)?;
+            Ok(shown)
         })?;
-        certificate.algorithm()?;
-        certificate.bits()?;
-        Some(shown)
+        signature_algorithm(certificate)?;
+        certificate.plain(BIT_STRING)?;
+        Ok(shown)
+    })
+}
+
+/// Reads a certificate revocation list (RFC 5280, section 5.1).
+fn revocation_list(lists: &mut Elements<'_>) -> Result<(), Failure> {
+    lists.inside(SEQUENCE, |list| {
+        list.inside(SEQUENCE, |body| {
+            body.optional_plain(INTEGER)?;
+            signature_algorithm(body)?;
+            name(body)?;
+            body.date()?;
+            if body.has(UTC_TIME) || body.has(GENERALIZED_TIME) {
+                body.date()?;
+            }
+            body.optional_inside(SEQUENCE, |revoked| {
+                revoked.each(|revoked| {
+                    revoked.inside(SEQUENCE, |one| {
+                        one.plain(INTEGER)?;
+                        one.date()?;
+                        one.optional(SEQUENCE, extensions)
+                    })
+                })
+            })?;
+            body.optional_inside(EXPLICIT_0, extensions)
+        })?;
+        signature_algorithm(list)?;
+        list.plain(BIT_STRING)?;
+        Ok(())
     })
 }
 
 const SIGNED_DATA: [u8; 9] = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 7, 2];
 const TST_INFO: [u8; 11] = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 9, 16, 1, 4];
+const OCSP_RESPONSE: [u8; 8] = [0x2B, 6, 1, 5, 5, 7, 16, 2];
 const OCSP_BASIC: [u8; 9] = [0x2B, 6, 1, 5, 5, 7, 0x30, 1, 1];
+
+/// Gives `None` for data that breaks a rule of its format.
+fn unless_malformed<T>(value: Result<T, Failure>) -> Result<Option<T>, Failure> {
+    match value {
+        Err(Failure::Malformed) => Ok(None),
+        value => value.map(Some),
+    }
+}
 
 /// The data of a time stamp (RFC 3161) is the token, or the response of the
 /// authority with its status and the token.
 pub(super) fn stamp_time(bytes: &[u8], work: &Work) -> Result<Option<String>, Failure> {
-    work.spend(bytes.len(), UNITS_PER_MESSAGE_BYTE)?;
-    let is_response = whole(bytes, |data| {
+    let time = whole(bytes, work, |data| {
         data.inside(SEQUENCE, |fields| {
-            let is_response = fields.has(SEQUENCE);
-            unchecked(fields)?;
-            Some(is_response)
+            if fields.has(SEQUENCE) {
+                response(fields)
+            } else {
+                token(fields)
+            }
         })
     });
-    let time = whole(bytes, |data| {
-        if is_response? {
-            data.inside(SEQUENCE, response)
-        } else {
-            token(data)
-        }
-    });
-    Ok(time)
+    Ok(unless_malformed(time)?.map(|time| time.to_string()))
 }
 
 /// The authority gives a time stamp with the status 0, or 1 when it changed the
 /// request.
-fn response(fields: &mut Elements<'_>) -> Option<String> {
-    let status = fields.inside(SEQUENCE, Elements::integer)?;
-    matches!(status, [0 | 1]).then_some(())?;
-    token(fields)
+fn response(fields: &mut Elements<'_>) -> Result<Time, Failure> {
+    let status = fields.inside(SEQUENCE, |status| status.plain(INTEGER))?;
+    check(matches!(status, [0 | 1]))?;
+    fields.inside(SEQUENCE, token)
 }
 
 /// A token is a message of the type `SignedData` (RFC 5652, section 5.1).
-fn token(data: &mut Elements<'_>) -> Option<String> {
-    data.inside(SEQUENCE, |message| {
-        message.id(&SIGNED_DATA)?;
-        message.inside(EXPLICIT_0, |content| {
-            content.inside(SEQUENCE, |signed| {
-                signed.integer()?;
-                signed.inside(SET, |digests| digests.each(Elements::algorithm))?;
-                let time = signed.inside(SEQUENCE, |content| {
-                    content.id(&TST_INFO)?;
-                    let info = content.inside(EXPLICIT_0, |info| info.take(OCTET_STRING))?;
-                    whole(info, stamp_info)
-                })?;
-                signed.optional(EXPLICIT_0, |chain| {
-                    chain.each(|one| fields(one).map(|_| ()))
-                })?;
-                signed.optional(EXPLICIT_1, unchecked)?;
-                signed.inside(SET, signer)?;
-                Some(time)
-            })
+fn token(message: &mut Elements<'_>) -> Result<Time, Failure> {
+    message.id(&SIGNED_DATA)?;
+    message.inside(EXPLICIT_0, |content| {
+        content.inside(SEQUENCE, |signed| {
+            signed.plain(INTEGER)?;
+            signed.inside(SET, |digests| digests.each(digest_algorithm))?;
+            let time = signed.inside(SEQUENCE, |content| {
+                content.id(&TST_INFO)?;
+                content.inside(EXPLICIT_0, |info| info.inside(OCTET_STRING, stamp_info))
+            })?;
+            signed.optional_inside(EXPLICIT_0, |chain| chain.each(fields))?;
+            signed.optional_inside(EXPLICIT_1, |lists| lists.each(revocation))?;
+            signed.inside(SET, signer)?;
+            Ok(time)
         })
     })
 }
 
-/// Reads the content of a time stamp (RFC 3161, section 2.4.2).
-fn stamp_info(data: &mut Elements<'_>) -> Option<String> {
-    data.inside(SEQUENCE, |info| {
-        info.integer()?;
-        info.take(OBJECT_IDENTIFIER)?;
-        info.inside(SEQUENCE, |imprint| {
-            imprint.algorithm()?;
-            imprint.take(OCTET_STRING)
-        })?;
-        info.integer()?;
-        let time = std::str::from_utf8(info.take(GENERALIZED_TIME)?).ok()?;
-        let time = time::shown(time::without_fraction(time.strip_suffix('Z')?)?)?;
-        info.optional(SEQUENCE, unchecked)?;
-        info.optional(BOOLEAN, unchecked)?;
-        info.optional(INTEGER, unchecked)?;
-        info.optional(EXPLICIT_0, unchecked)?;
-        info.optional(EXPLICIT_1, unchecked)?;
-        Some(time)
+/// A message has revocation lists, and answers of certificate checks (RFC 5940).
+fn revocation(lists: &mut Elements<'_>) -> Result<(), Failure> {
+    if !lists.has(EXPLICIT_1) {
+        return revocation_list(lists);
+    }
+    lists.inside(EXPLICIT_1, |other| {
+        other.id(&OCSP_RESPONSE)?;
+        ocsp_response(other)
     })
 }
 
+/// Reads the content of a time stamp (RFC 3161, section 2.4.2).
+fn stamp_info(data: &mut Elements<'_>) -> Result<Time, Failure> {
+    data.inside(SEQUENCE, |info| {
+        info.plain(INTEGER)?;
+        info.plain(OBJECT_IDENTIFIER)?;
+        info.inside(SEQUENCE, |imprint| {
+            digest_algorithm(imprint)?;
+            digest(imprint)
+        })?;
+        info.plain(INTEGER)?;
+        let time = info.time()?;
+        info.optional_inside(SEQUENCE, |accuracy| {
+            accuracy.optional_plain(INTEGER)?;
+            accuracy.optional_plain_as(IMPLICIT_0, INTEGER)?;
+            accuracy.optional_plain_as(IMPLICIT_1, INTEGER)
+        })?;
+        info.optional_plain(BOOLEAN)?;
+        info.optional_plain(INTEGER)?;
+        info.optional_inside(EXPLICIT_0, authority)?;
+        info.optional_inside(EXPLICIT_1, |list| list.each(extension))?;
+        Ok(time)
+    })
+}
+
+/// Reads the name of an authority (RFC 5280, section 4.2.1.6), which is the name
+/// in its certificate, an email address, a host, or a URI.
+fn authority(names: &mut Elements<'_>) -> Result<(), Failure> {
+    const EMAIL: u8 = 0x81;
+    const HOST: u8 = 0x82;
+    const URI: u8 = 0x86;
+    const DIRECTORY: u8 = 0xA4;
+    if names.has(DIRECTORY) {
+        names.inside(DIRECTORY, name)?;
+        return Ok(());
+    }
+    let other = names.next()?;
+    check(matches!(other.tag, EMAIL | HOST | URI) && other.content.is_ascii())
+}
+
 /// Reads the one signer of a time stamp (RFC 5652, section 5.3).
-fn signer(signers: &mut Elements<'_>) -> Option<()> {
-    const KEY_IDENTIFIER: u8 = 0x80;
+fn signer(signers: &mut Elements<'_>) -> Result<(), Failure> {
     signers.inside(SEQUENCE, |signer| {
-        signer.integer()?;
-        let id = signer.next()?;
-        matches!(id.tag, SEQUENCE | KEY_IDENTIFIER).then_some(())?;
-        signer.algorithm()?;
-        signer.optional(EXPLICIT_0, unchecked)?;
-        signer.algorithm()?;
+        signer.plain(INTEGER)?;
+        if signer.has(IMPLICIT_0) {
+            signer.take(IMPLICIT_0)?;
+        } else {
+            signer.inside(SEQUENCE, |id| {
+                name(id)?;
+                id.plain(INTEGER)
+            })?;
+        }
+        digest_algorithm(signer)?;
+        signer.optional_inside(EXPLICIT_0, attributes)?;
+        signature_algorithm(signer)?;
         signer.take(OCTET_STRING)?;
-        signer.optional(EXPLICIT_1, unchecked)
+        signer.optional_inside(EXPLICIT_1, attributes)
+    })
+}
+
+fn attributes(list: &mut Elements<'_>) -> Result<(), Failure> {
+    list.each(|list| {
+        list.inside(SEQUENCE, |attribute| {
+            attribute.plain(OBJECT_IDENTIFIER)?;
+            attribute.inside(SET, |values| values.each(Elements::any))
+        })
     })
 }
 
 /// Tells whether `bytes` is one answer of a certificate check with the status
 /// "successful" (RFC 6960, section 4.2.1), and no other data.
 pub(super) fn is_ocsp_response(bytes: &[u8], work: &Work) -> Result<bool, Failure> {
-    work.spend(bytes.len(), UNITS_PER_MESSAGE_BYTE)?;
-    let answer = whole(bytes, |data| {
-        data.inside(SEQUENCE, |response| {
-            (response.take(ENUMERATED)? == [0]).then_some(())?;
-            response.inside(EXPLICIT_0, |bytes| {
-                bytes.inside(SEQUENCE, |bytes| {
-                    bytes.id(&OCSP_BASIC)?;
-                    bytes.inside(OCTET_STRING, basic_ocsp_response)
-                })
-            })
-        })
-    });
-    Ok(answer.is_some())
+    let response = unless_malformed(whole(bytes, work, ocsp_response))?;
+    Ok(response.is_some())
 }
 
-fn basic_ocsp_response(data: &mut Elements<'_>) -> Option<()> {
+fn ocsp_response(data: &mut Elements<'_>) -> Result<(), Failure> {
     data.inside(SEQUENCE, |response| {
-        response.take(SEQUENCE)?;
-        response.algorithm()?;
-        response.bits()?;
-        response.optional(EXPLICIT_0, |chain| {
-            chain.inside(SEQUENCE, |chain| chain.each(|one| fields(one).map(|_| ())))
+        check(response.take(ENUMERATED)? == [0])?;
+        response.inside(EXPLICIT_0, |bytes| {
+            bytes.inside(SEQUENCE, |bytes| {
+                bytes.id(&OCSP_BASIC)?;
+                bytes.inside(OCTET_STRING, basic_ocsp_response)
+            })
         })
+    })
+}
+
+fn basic_ocsp_response(data: &mut Elements<'_>) -> Result<(), Failure> {
+    data.inside(SEQUENCE, |response| {
+        response.inside(SEQUENCE, response_data)?;
+        signature_algorithm(response)?;
+        response.plain(BIT_STRING)?;
+        response.optional_inside(EXPLICIT_0, |chain| {
+            chain.inside(SEQUENCE, |chain| chain.each(fields))
+        })
+    })
+}
+
+/// Reads the data that the signature of a certificate check covers.
+fn response_data(data: &mut Elements<'_>) -> Result<(), Failure> {
+    data.optional_inside(EXPLICIT_0, |version| version.plain(INTEGER))?;
+    if data.has(EXPLICIT_1) {
+        data.inside(EXPLICIT_1, name)?;
+    } else {
+        data.inside(EXPLICIT_2, digest)?;
+    }
+    data.time()?;
+    data.inside(SEQUENCE, |answers| answers.each(ocsp_answer))?;
+    data.optional_inside(EXPLICIT_1, extensions)
+}
+
+fn ocsp_answer(answers: &mut Elements<'_>) -> Result<(), Failure> {
+    answers.inside(SEQUENCE, |answer| {
+        answer.inside(SEQUENCE, |certificate| {
+            digest_algorithm(certificate)?;
+            digest(certificate)?;
+            digest(certificate)?;
+            certificate.plain(INTEGER)
+        })?;
+        if answer.has(EXPLICIT_1) {
+            answer.inside(EXPLICIT_1, |revoked| {
+                revoked.time()?;
+                revoked.optional_inside(EXPLICIT_0, |reason| reason.plain(ENUMERATED))
+            })?;
+        } else {
+            let status = answer.any()?;
+            let is_status = matches!(status.tag, IMPLICIT_0 | IMPLICIT_2);
+            check(is_status && status.content.is_empty())?;
+        }
+        answer.time()?;
+        answer.optional_inside(EXPLICIT_0, |next| next.time())?;
+        answer.optional_inside(EXPLICIT_1, extensions)
     })
 }

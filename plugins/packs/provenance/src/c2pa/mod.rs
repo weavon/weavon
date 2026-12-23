@@ -7,6 +7,7 @@
 //! [`ManifestBuilder`] makes a manifest store with a signature from the
 //! caller.
 
+mod asn1;
 mod build;
 pub mod cbor;
 mod container;

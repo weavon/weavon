@@ -89,18 +89,17 @@ impl Signature {
             .iter()
             .find(|(known, _)| code == Some(&Value::Int(*known)))
             .map(|(_, name)| *name);
-        let chain = headers.into_iter().find_map(certificates);
-        let certificates = match chain {
-            Some(Value::Bytes(one)) => vec![Certificate::parse(one, work)?],
-            Some(chain) => chain
-                .items()
-                .iter()
-                .map(|one| Certificate::parse(one.as_bytes().ok_or(Failure::Malformed)?, work))
-                .collect::<Result<_, _>>()?,
-            None => Vec::new(),
+        let signed_chain = certificates(&protected);
+        let unsigned_chain = certificates(unprotected);
+        let is_signed = signed_chain.is_some();
+        let (certificates, is_valid) = match signed_chain.or(unsigned_chain) {
+            None => (Vec::new(), true),
+            Some(chain) => match read_certificates(chain, work) {
+                Err(Failure::Malformed) if !is_signed => (Vec::new(), false),
+                chain => (chain?, true),
+            },
         };
-        let has_certificates = self::certificates(&protected).is_some();
-        let stamps = unsigned_stamps(unprotected, has_certificates, work)?;
+        let stamps = unsigned_stamps(unprotected, is_signed, work)?.filter(|_| is_valid);
         Ok(Signature {
             algorithm,
             certificates,
@@ -118,6 +117,21 @@ impl Signature {
 fn certificates(header: &Value) -> Option<&Value> {
     let chain = header.get_int(CERTIFICATES);
     chain.or_else(|| header.get(CERTIFICATES_NAME))
+}
+
+fn read_certificates(chain: &Value, work: &Work) -> Result<Vec<Certificate>, Failure> {
+    let chain = match chain {
+        Value::Bytes(_) => std::slice::from_ref(chain),
+        chain => chain.items(),
+    };
+    if chain.is_empty() {
+        return Err(Failure::Malformed);
+    }
+    let certificates = chain.iter().map(|one| {
+        let one = one.as_bytes().ok_or(Failure::Malformed)?;
+        Certificate::parse(one, work)
+    });
+    certificates.collect()
 }
 
 fn unsigned_stamps(

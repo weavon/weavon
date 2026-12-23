@@ -215,7 +215,8 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         &[1, 1, 0xFF][..],
         &[2, 1, 9],
         &authority,
-        &element(0xA1, &extensions),
+        // The context tag is in the place of the tag of the sequence.
+        &element(0xA1, &extensions[2..]),
     ];
     let info = stamp_info(TIME, &last.concat());
     let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, &extensions)]);
