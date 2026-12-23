@@ -340,8 +340,7 @@ mod unix {
                 Err(error)
             }
         };
-        let mut empty: [u8; 0] = [];
-        let size = match rustix::fs::lgetxattr(path, name, &mut empty[..]) {
+        let size = match rustix::fs::lgetxattr_query(path, name) {
             Ok(size) => size,
             Err(error) => return none(error),
         };
