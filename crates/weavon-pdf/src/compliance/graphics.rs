@@ -44,6 +44,7 @@ struct Walk<'w, 'd> {
     page: Option<usize>,
     nodes: Vec<Node>,
     visited: HashSet<(Kind, u32)>,
+    filters: usize,
     defects: Vec<String>,
 }
 
@@ -53,6 +54,7 @@ pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, S
         page: None,
         nodes: Vec::new(),
         visited: HashSet::new(),
+        filters: 0,
         defects: Vec::new(),
     };
     walk.catalog();

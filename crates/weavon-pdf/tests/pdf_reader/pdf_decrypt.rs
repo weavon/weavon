@@ -321,7 +321,11 @@ fn pdf_decrypt_audit_reports_a_jpeg_that_does_not_decrypt() {
     let reasons = clear.incomplete_reasons.join("\n");
     assert!(!reasons.contains("Im1"), "{reasons}");
     assert!(reasons.contains("encrypted"), "{reasons}");
-    for filter in ["/Filter /DCTDecode", "/Filter [5 0 R]"] {
+    for filter in [
+        "/Filter /DCTDecode",
+        "/Filter [5 0 R]",
+        "/Filter [/Crypt /DCTDecode] /DecodeParms [<< /Name 1 >> null]",
+    ] {
         let bad = audit(filter);
         assert!(bad.embedded_jpegs.is_empty(), "{filter}");
         let reasons = bad.incomplete_reasons.join("\n");

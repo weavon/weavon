@@ -4,6 +4,7 @@ use super::*;
 const STREAM_FILTERS: &str = "ASCIIHexDecode ASCII85Decode FlateDecode RunLengthDecode \
     CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode";
 const MAX_OBJECTS: u32 = 1 << 20;
+const MAX_FILTERS_IN_FILE: usize = 1 << 22;
 /// macOS keeps the freed memory of a larger object in the process.
 const LARGE_OBJECT_TOKENS: usize = 1 << 17;
 const MAX_TOKENS_IN_LARGE_OBJECTS: usize = 1 << 21;
@@ -103,13 +104,48 @@ impl Walk<'_, '_> {
         let is_external = ["F", "FFilter", "FDecodeParms"]
             .iter()
             .any(|key| !matches!(self.doc.lookup(dict, key), Ok(Object::Null)));
-        let filters = self.doc.stream_filters(dict);
-        !is_external
-            && filters.is_ok_and(|filters| {
-                let mut names = filters.names.iter();
-                names.all(|name| is_one_of(name, STREAM_FILTERS))
-                    && filters.crypt.is_none_or(|name| &*name == "Identity")
-            })
+        !is_external && self.has_permitted_filters(dict)
+    }
+
+    fn has_permitted_filters(&mut self, dict: &Dict) -> bool {
+        let filters: Rc<[Object]> = match self.doc.lookup(dict, "Filter") {
+            Ok(Object::Null) => return true,
+            Ok(Object::Array(filters)) => filters,
+            Ok(filter) => Rc::new([filter]),
+            Err(_) => return false,
+        };
+        self.filters = self.filters.saturating_add(filters.len());
+        if self.filters > MAX_FILTERS_IN_FILE {
+            self.doc.limited = true;
+            return false;
+        }
+        filters.iter().enumerate().all(|(index, filter)| {
+            let Ok(Object::Name(name)) = self.doc.resolve(filter) else {
+                return false;
+            };
+            match &*name {
+                "Crypt" => index == 0 && self.is_identity_crypt(dict),
+                name => is_one_of(name, STREAM_FILTERS),
+            }
+        })
+    }
+
+    /// Checks the parameters of a first `/Crypt` filter (ISO 19005-2, 6.1.7.2).
+    fn is_identity_crypt(&mut self, dict: &Dict) -> bool {
+        let parms = match self.doc.lookup(dict, "DecodeParms") {
+            Ok(Object::Array(parms)) => {
+                let first = parms.first().unwrap_or(&Object::Null);
+                self.doc.resolve(first)
+            }
+            parms => parms,
+        };
+        match parms {
+            Ok(Object::Dict(parms)) => {
+                let name = self.doc.lookup(&parms, "Name");
+                name.is_ok_and(|name| name.as_name() == Some("Identity"))
+            }
+            parms => parms.is_ok(),
+        }
     }
 
     pub(super) fn jpeg_2000(&mut self, image: &Stream) {
