@@ -278,7 +278,7 @@ impl<'d> Layout<'d, '_> {
             .collect();
         let base_dir = paragraph_base_direction(pieces, self.effective_dir());
         let mut cur_w = self.effective_width(x, w);
-        let mut lines = self.wrap_prose_with_dir(pieces, x, cur_w, base, align, base_dir);
+        let mut lines = self.wrap_prose_with_dir(pieces, x, cur_w, base, align, base_dir)?;
         let mut idx = 0;
         while let Some(cur_line) = lines.get(idx) {
             let (above, below) = cur_line.line_vertical_extra(base, lh, &self.ts);
@@ -290,7 +290,8 @@ impl<'d> Layout<'d, '_> {
                 if (next_w - cur_w).abs() >= 0.5 {
                     let remaining = self.lines_to_pieces(lines.get(idx..).unwrap_or(&[]));
                     cur_w = next_w;
-                    lines = self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir);
+                    lines =
+                        self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir)?;
                     idx = 0;
                     continue;
                 }

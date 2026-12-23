@@ -33,7 +33,8 @@ pub(crate) fn wrap(pieces: &[Piece], width: f64, ts: &mut Typeset) -> Vec<Line> 
 /// Wraps pieces greedily into lines of at most `width` points. When
 /// `allow_soft_hyphens` is `true`, explicit soft hyphens (`U+00AD`) act as
 /// break opportunities (emitting a discretionary hyphen with `/ActualText`
-/// `<FEFF00AD>` when broken) and unused soft hyphens are stripped.
+/// `<FEFF00AD>` when broken) and unused soft hyphens are stripped. After the
+/// stop of the conversion, the lines hold only the first pieces.
 pub(crate) fn wrap_with_soft_hyphens(
     pieces: &[Piece],
     width: f64,
@@ -55,6 +56,9 @@ pub(crate) fn wrap_with_soft_hyphens(
     };
 
     for piece in pieces {
+        if ts.stop.step().is_err() {
+            break;
+        }
         match piece {
             Piece::Text(text, style) => {
                 let starts_shy = allow_soft_hyphens && text.starts_with('\u{00AD}');

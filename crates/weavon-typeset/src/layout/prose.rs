@@ -6,12 +6,10 @@
 
 use std::mem;
 use std::sync::Arc;
-use std::time::Instant;
 
 use super::*;
 use crate::display::{Drawn, TextRun};
 use crate::workers::{Queue, Taken};
-use weavon_core::CancelToken;
 
 const MAX_PROSE_DEPTH: usize = 8;
 const MIN_AHEAD_INLINES: usize = 8 << 10;
@@ -117,8 +115,6 @@ pub(super) struct ProseJob<'d> {
     number: usize,
     paragraphs: Vec<&'d [Inline]>,
     write_glyphs: fn(&mut Drawn, &TextRun),
-    cancel: Option<CancelToken>,
-    deadline: Option<Instant>,
 }
 
 pub(super) struct BrokenProse {
@@ -137,6 +133,9 @@ impl ProseJob<'_> {
         for (_, known) in &mut paragraphs {
             if let Some(Known::Lines { lines, .. }) = known {
                 for line in lines {
+                    if ts.stop.step().is_err() {
+                        break;
+                    }
                     line.write_runs(ts, self.write_glyphs);
                 }
             }
@@ -149,12 +148,8 @@ impl ProseJob<'_> {
 
     fn break_all(&self, ts: &mut Typeset) -> Vec<(Place, Option<Known>)> {
         let allow_cjk = !ts.fonts.cjk_runs();
-        let mut stopped = false;
         let broken = |inlines: &&[Inline]| {
-            stopped = stopped
-                || (self.cancel.as_ref()).is_some_and(CancelToken::is_cancelled)
-                || Context::check_deadline_at(self.deadline).is_err();
-            let known = if stopped {
+            let known = if ts.stop.check().is_err() {
                 None
             } else if let Some(prose) = Prose::new(inlines, allow_cjk) {
                 (break_prose(ts, prose, &self.prose_box).ok()).map(|lines| Known::Lines {
@@ -230,6 +225,7 @@ fn push_prose(
         push_words_with(out, text, id, style.caps, strictness, word_break);
     };
     for inline in inlines {
+        ts.stop.step()?;
         match inline {
             Inline::Str(text) => words(out, &normalize_nfc(text)),
             Inline::Space | Inline::SoftBreak => out.push(Piece::Space(id)),
@@ -261,7 +257,7 @@ fn break_prose(ts: &mut Typeset, prose: Prose<'_>, prose_box: &ProseBox) -> Resu
         None if is_ltr => Direction::Ltr,
         dir => paragraph_base_direction(&pieces, *dir),
     };
-    let mut lines = ts.wrap(&pieces, *config, base_dir);
+    let mut lines = ts.wrap(&pieces, *config, base_dir)?;
     for line in &mut lines {
         line.known_ltr = is_ltr;
     }
@@ -483,8 +479,6 @@ impl<'d> Layout<'d, '_> {
                 number,
                 paragraphs,
                 write_glyphs: self.canvas.write_glyphs,
-                cancel: self.ctx.cancel_token().cloned(),
-                deadline: self.ctx.deadline(),
             });
         }
     }

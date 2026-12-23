@@ -1,8 +1,10 @@
 use super::line_run::WrittenRun;
 use super::*;
 use crate::cjk::tategaki::{Orientation, orientation};
+use std::time::Instant;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::{CancelToken, Error};
 
 /// The author's box around inline code: padding, border and corner radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +126,42 @@ impl RunStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StyleId(pub(super) u16);
 
+/// The cancel token and the deadline of a conversion.
+#[derive(Clone, Default)]
+pub(crate) struct StopSignal {
+    cancel: Option<CancelToken>,
+    deadline: Option<Instant>,
+    steps: u8,
+}
+
+impl StopSignal {
+    pub(crate) fn of(context: &Context) -> Self {
+        Self {
+            cancel: context.cancel_token().cloned(),
+            deadline: context.deadline(),
+            steps: 0,
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Error::Cancelled.into());
+        }
+        Ok(Context::check_deadline_at(self.deadline)?)
+    }
+
+    /// Counts one step of a long loop, and does the check at each 256th step.
+    #[inline]
+    pub(crate) fn step(&mut self) -> Result<()> {
+        self.steps = self.steps.wrapping_add(1);
+        if self.steps == 0 {
+            self.check()
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// The fonts and the interned run styles of one layout.
 pub(crate) struct Typeset {
     pub(super) fonts: Fonts,
@@ -133,6 +171,7 @@ pub(crate) struct Typeset {
     pub(crate) scratch: knuth_plass::Scratch,
     pub(super) space: Option<(StyleId, f64)>,
     pub(crate) vertical: bool,
+    pub(crate) stop: StopSignal,
 }
 
 impl Typeset {
@@ -145,6 +184,7 @@ impl Typeset {
             scratch: knuth_plass::Scratch::default(),
             space: None,
             vertical: false,
+            stop: StopSignal::default(),
         }
     }
 
@@ -210,7 +250,7 @@ impl Typeset {
         pieces: &[Piece],
         config: BreakConfig,
         base_dir: Direction,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let align = config.align.resolve(base_dir);
         let config = BreakConfig {
             align,
@@ -223,10 +263,11 @@ impl Typeset {
             ..config
         };
         let mut lines = knuth_plass::break_paragraph(pieces, config, self);
+        self.stop.check()?;
         for line in &mut lines {
             line.base_dir = base_dir;
         }
-        lines
+        Ok(lines)
     }
 
     pub(super) fn forget_styles(&mut self, known: usize) -> Vec<RunStyle> {
@@ -247,6 +288,7 @@ impl Typeset {
             scratch: knuth_plass::Scratch::default(),
             space: None,
             vertical: self.vertical,
+            stop: self.stop.clone(),
         }
     }
 

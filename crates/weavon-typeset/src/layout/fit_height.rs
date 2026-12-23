@@ -84,7 +84,7 @@ impl<'d> Layout<'d, '_> {
             let mut pieces = Vec::new();
             push_words(&mut pieces, rest_str, id, style.caps);
             self.measure_inlines_into(rest_inlines, style, 0, &mut pieces)?;
-            self.wrap_prose(&pieces, cw, self.s.font_size, self.s.text_align)
+            self.wrap_prose(&pieces, cw, self.s.font_size, self.s.text_align)?
                 .len()
         };
         Ok(if lines >= 2 { 2.0 * lh } else { lh })
@@ -454,7 +454,7 @@ impl<'d> Layout<'d, '_> {
                 Tex::PageBreak => {
                     if has_visible_piece(&pieces) {
                         let lines = self
-                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)
+                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)?
                             .len();
                         return Ok((if lines >= 2 { 2.0 * lh } else { lh }, false));
                     }
@@ -463,7 +463,7 @@ impl<'d> Layout<'d, '_> {
                 Tex::VSpace(pts) => {
                     if has_visible_piece(&pieces) {
                         let lines = self
-                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)
+                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)?
                             .len();
                         return Ok((if lines >= 2 { 2.0 * lh } else { lh }, false));
                     }
@@ -478,7 +478,7 @@ impl<'d> Layout<'d, '_> {
             Ok((0.0, false))
         } else {
             let lines = self
-                .wrap_prose(&pieces, w, self.s.font_size, Align::Left)
+                .wrap_prose(&pieces, w, self.s.font_size, Align::Left)?
                 .len();
             Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
         }

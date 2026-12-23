@@ -6,3 +6,7 @@
 ### Added
 
 - Set the number of threads of the PDF writer with `EmbeddedPdfOptions::threads`.
+
+### Fixed
+
+- Stop in the middle of a long paragraph when the deadline passes or the conversion is cancelled.

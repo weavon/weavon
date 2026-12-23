@@ -455,7 +455,7 @@ impl<'d> Layout<'d, '_> {
         }
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, style, depth, &mut pieces)?;
-        Ok(self.wrap_prose(&pieces, w, style.size, align).len())
+        Ok(self.wrap_prose(&pieces, w, style.size, align)?.len())
     }
 
     fn measure_lines<T>(
@@ -472,7 +472,7 @@ impl<'d> Layout<'d, '_> {
         }
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, style, 0, &mut pieces)?;
-        let lines = self.wrap_prose(&pieces, w, base, align);
+        let lines = self.wrap_prose(&pieces, w, base, align)?;
         Ok(measure(self, &lines))
     }
 

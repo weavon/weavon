@@ -130,7 +130,7 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         base: f64,
         align: Align,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let left = self.page_geom(self.page).left;
         self.wrap_prose_at(pieces, left, w, base, align)
     }
@@ -142,7 +142,7 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         base: f64,
         align: Align,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let base_dir = paragraph_base_direction(pieces, self.effective_dir());
         self.wrap_prose_with_dir(pieces, x, w, base, align, base_dir)
     }
@@ -155,7 +155,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
         base_dir: Direction,
-    ) -> Vec<Line> {
+    ) -> Result<Vec<Line>> {
         let config = self.break_config(x, w, base, align);
         self.ts.wrap(pieces, config, base_dir)
     }
@@ -345,7 +345,7 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         let base_dir = paragraph_base_direction(pieces, self.effective_dir());
         self.flow_lines(x, w, base, lh, align, |layout, width| {
-            Ok(layout.wrap_prose_with_dir(pieces, x, width, base, align, base_dir))
+            layout.wrap_prose_with_dir(pieces, x, width, base, align, base_dir)
         })?;
         Ok(())
     }
@@ -389,7 +389,8 @@ impl<'d> Layout<'d, '_> {
                     let base_dir = cur_line.base_dir;
                     cur_w = next_w;
                     whole = false;
-                    lines = self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir);
+                    lines =
+                        self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir)?;
                     idx = 0;
                     continue;
                 }

@@ -398,7 +398,8 @@ fn measure_cjk_subparagraph_bounds(
 /// Wraps a paragraph's `pieces` using Knuth–Plass optimal line breaking,
 /// hyphenation, and microtypography. Falls back cleanly to greedy UAX #14
 /// wrapping if any sub-paragraph cannot be feasibly broken (for example, an
-/// unbreakable URL wider than `config.width`).
+/// unbreakable URL wider than `config.width`). After the stop of the
+/// conversion, the lines hold only the first pieces.
 pub(crate) fn break_paragraph(
     pieces: &[Piece],
     config: BreakConfig,
@@ -451,6 +452,9 @@ pub(crate) fn break_paragraph(
     let mut is_first_sub = true;
     for (idx, piece) in pieces.iter().enumerate() {
         if matches!(piece, Piece::Break) {
+            if ts.stop.step().is_err() {
+                return out;
+            }
             let sub = pieces.get(start..idx).unwrap_or_default();
             let sub_cfg = if is_first_sub {
                 config

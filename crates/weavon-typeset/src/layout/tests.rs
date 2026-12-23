@@ -199,8 +199,7 @@ fn grapheme_clusters_preserve_cyrillic_combining_marks() {
     );
 }
 
-#[test]
-fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
+fn plain_typeset() -> (Typeset, StyleId) {
     let mut ctx = weavon_core::Context::pure();
     let fonts = Fonts::load(&mut ctx, &[], None).expect("load bundled fonts");
     let mut ts = Typeset::new(fonts);
@@ -224,6 +223,12 @@ fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
             emphasis: None,
         })
         .expect("intern style");
+    (ts, style)
+}
+
+#[test]
+fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
+    let (mut ts, style) = plain_typeset();
     let zws: String = std::iter::repeat_n('\u{2060}', 8_000).collect();
     let text = format!("AAAA{zws}BBBBCCCCDDDD");
     let seg = Seg::text(text.as_str().into(), style, &mut ts);
@@ -240,4 +245,47 @@ fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
         .map(|s| s.text.as_str())
         .collect();
     assert_eq!(rebuilt, text);
+}
+
+#[test]
+fn a_long_paragraph_stops_at_the_deadline_and_at_a_cancel() {
+    let (mut ts, style) = plain_typeset();
+    let mut pieces = Vec::new();
+    let text = "some words of a long text ".repeat(4_000);
+    push_words(&mut pieces, &text, style, false);
+    let config = BreakConfig {
+        width: 200.0,
+        base_size: 11.0,
+        align: Align::Left,
+        hyphens: Hyphens::None,
+        lang: None,
+        protrusion: false,
+        expansion: false,
+        max_left_protrusion: 0.0,
+        max_right_protrusion: 0.0,
+        autospace: TextAutospace::Normal,
+        spacing_trim: TextSpacingTrim::Normal,
+        line_break: LineBreakStrictness::Normal,
+        word_break: WordBreak::Normal,
+        text_indent: 0.0,
+    };
+    let lines = ts.wrap(&pieces, config, Direction::Ltr);
+    let whole = lines.expect("no deadline").len();
+
+    let mut late = weavon_core::Context::pure();
+    late.set_deadline(Some(std::time::Instant::now()));
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut cancelled = weavon_core::Context::pure();
+    cancelled.set_cancel_token(Some(token));
+    for (context, expected) in [
+        (late, weavon_core::Error::Timeout),
+        (cancelled, weavon_core::Error::Cancelled),
+    ] {
+        ts.stop = StopSignal::of(&context);
+        let lines = knuth_plass::break_paragraph(&pieces, config, &mut ts).len();
+        assert!(lines * 10 < whole, "{lines} of {whole} lines");
+        let stopped = ts.wrap(&pieces, config, Direction::Ltr);
+        assert_eq!(stopped.err().map(|error| *error.0), Some(expected));
+    }
 }

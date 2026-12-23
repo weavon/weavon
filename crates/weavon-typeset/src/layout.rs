@@ -125,7 +125,7 @@ pub use line::Align;
 use line::Formula;
 pub(crate) use line::{
     Checkbox, CodeBox, ImageAlt, ImagePiece, Line, MathPiece, Piece, RubyPiece, RunStyle, Seg,
-    SegBox, SegImage, StyleId, Typeset,
+    SegBox, SegImage, StopSignal, StyleId, Typeset,
 };
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
@@ -676,6 +676,7 @@ fn render_passes<'d>(
     let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let mut ts = Typeset {
         vertical: settings.vertical,
+        stop: StopSignal::of(context),
         ..Typeset::new(fonts)
     };
 
