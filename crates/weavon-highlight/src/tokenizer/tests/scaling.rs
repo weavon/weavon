@@ -515,6 +515,7 @@ fn lines_without_an_end_are_linear() {
         ("scss", "", "-", "", 48),
         ("cpp", "\"", "{0:", "\"", 4),
         ("cpp", "u8\"", "a", "", 4),
+        ("csv", "", "<a href=\"b\">c</a>, ", "", 16),
     ];
     let reg = Registry::embedded();
     for (lang, start, unit, end, limit) in cases {
@@ -536,6 +537,32 @@ fn lines_without_an_end_are_linear() {
             "{lang} {unit:?}: {steps} steps for {bytes} bytes"
         );
     }
+}
+
+#[test]
+fn a_context_with_many_patterns_is_linear() {
+    let rule = |pattern: &str| {
+        let pattern = pattern.replace('<', "&lt;");
+        format!(r#"<RegExpr String="{pattern}" attribute="Alert"/>"#)
+    };
+    let others = (1..256).map(|i| rule(&format!("(?<=^|.)q{i}x+y")));
+    let rules: String = [NORMAL.to_string(), rule("(?<=^|.)!+z")]
+        .into_iter()
+        .chain(others)
+        .chain([rule("(?<=^|.)!+y"), "</context>".to_string()])
+        .collect();
+    let text = format!("a!\n{}", ("!".repeat(130) + " ").repeat(40));
+    let reg = registry("", &rules).expect("the definition is valid");
+    let syntax = reg.get("Tiny").expect("the syntax exists");
+    let hooks = crate::regex::COLD_HOOKS;
+    let mut tk = Tokenizer::new(&reg, hooks, syntax, &text, 64).expect("a tokenizer");
+    tk.run(&text).expect("tokenizes");
+    let bytes = text.len();
+    assert!(
+        tk.regex_steps <= 24 * bytes,
+        "{} for {bytes}",
+        tk.regex_steps
+    );
 }
 
 #[test]

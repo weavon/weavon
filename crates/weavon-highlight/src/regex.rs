@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod bound_tests;
 mod compile;
 #[cfg(test)]
 mod fast_tests;
