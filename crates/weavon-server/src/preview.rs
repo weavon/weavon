@@ -3,9 +3,9 @@
 //! editor <-> preview scroll synchronization powered by [`weavon::SpanTable`].
 //!
 //! A watcher thread checks the modification time and the size of the input
-//! and of its `x_include` files every 100 ms. After a change, the server
-//! waits until one more check reads the same files and the same input (five
-//! more for an empty input). Then it renders the document again with
+//! and of its `x_include` files every 10 ms. After a change, the server waits
+//! until one more check reads the same files and the same input (half a second
+//! for an empty input). Then it renders the document again with
 //! source-span tracking enabled, annotates rendered HTML blocks with
 //! `data-source-line` and `data-source-line-end` attributes, updates
 //! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
@@ -149,10 +149,12 @@ const MAX_WS_CLIENTS: usize = 16;
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
+/// The time between two checks of the watched files.
+const POLL: Duration = Duration::from_millis(10);
 const SETTLE_POLLS: u32 = 1;
 /// A writer that truncates a file and then writes it leaves the file empty
 /// between the two calls.
-const SETTLE_EMPTY_POLLS: u32 = 5;
+const SETTLE_EMPTY_POLLS: u32 = 50;
 
 /// The content security policy of a rendered document.
 ///
@@ -270,7 +272,7 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
                 None,
                 Box::new(move || {
                     while !state.stop.load(Ordering::Acquire) {
-                        thread::sleep(Duration::from_millis(100));
+                        thread::sleep(POLL);
                         watch.poll(&state);
                     }
                 }),
@@ -1658,13 +1660,13 @@ mod tests {
             "Five is the longest",
             "Six",
         ];
-        for (stall, title) in (0..5).zip(titles) {
+        for (stall, title) in [0, 1, 2, 5, SETTLE_EMPTY_POLLS].into_iter().zip(titles) {
             let file = std::fs::File::create(&path).unwrap();
             let mut shown = reloads(&mut watch, &handle, stall);
             (&file)
                 .write_all(format!("# {title}\n").as_bytes())
                 .unwrap();
-            shown.extend(reloads(&mut watch, &handle, 10));
+            shown.extend(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2));
             assert!(
                 matches!(shown.as_slice(), [page] if page.contains(title)),
                 "a writer that stalls for {stall} polls: {shown:?}"
@@ -1678,7 +1680,7 @@ mod tests {
     fn a_file_cleared_to_empty_reloads_as_an_empty_document() {
         let (path, handle, mut watch) = watched("clear", "# Start here\n");
         std::fs::write(&path, "").unwrap();
-        assert_eq!(reloads(&mut watch, &handle, 10), [""]);
+        assert_eq!(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2), [""]);
         handle.shutdown();
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -1692,7 +1694,7 @@ mod tests {
         let modified = file.metadata().unwrap().modified().unwrap();
         (&file).write_all(b"# Bravo\n").unwrap();
         file.set_modified(modified).unwrap();
-        shown.extend(reloads(&mut watch, &handle, 10));
+        shown.extend(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2));
         assert!(
             matches!(shown.as_slice(), [page] if page.contains("Bravo")),
             "{shown:?}"

@@ -6,10 +6,12 @@
 //! the same text with no earlier state, and the two pages must be equal.
 //!
 //! Run it with `cargo run --release -p weavon-server --example preview_latency`.
+//! Add `-- --file` to write each edit to the file that the preview watches.
 
 use std::error::Error;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
@@ -63,9 +65,9 @@ const SYNTAXES: [Syntax; 3] = [
     },
 ];
 
-fn preview() -> Result<PreviewHandle> {
+fn preview(input: Option<PathBuf>) -> Result<PreviewHandle> {
     Ok(start_preview(PreviewConfig {
-        input: None,
+        input,
         from: None,
         format: PreviewFormat::Html,
         addr: "127.0.0.1:0".to_owned(),
@@ -137,12 +139,19 @@ fn source(syntax: &Syntax, size: usize) -> (String, usize) {
 }
 
 fn main() -> Result<()> {
+    let folder = std::env::temp_dir().join(format!("weavon-preview-{}", std::process::id()));
+    let is_watched = std::env::args().any(|arg| arg == "--file");
+    std::fs::create_dir_all(&folder)?;
     println!("format    KiB  sections  steps  patches  p50 ms  p95 ms  max ms");
     for syntax in &SYNTAXES {
         for size in SIZES {
             let (mut text, sections) = source(syntax, size);
-            let handle = preview()?;
-            handle.update(syntax.file, &text);
+            let file = folder.join(syntax.file);
+            std::fs::write(&file, &text)?;
+            let handle = preview(is_watched.then(|| file.clone()))?;
+            if !is_watched {
+                handle.update(syntax.file, &text);
+            }
             let mut socket = Socket::open(handle.local_addr(), "/ws?patch")?;
             let mut times = Vec::with_capacity(STEPS);
             let mut patches = 0;
@@ -158,7 +167,11 @@ fn main() -> Result<()> {
                     _ => text.insert_str(place, &format!("A paragraph with {word}.\n\n")),
                 }
                 let start = Instant::now();
-                handle.update(syntax.file, &text);
+                if is_watched {
+                    std::fs::write(&file, &text)?;
+                } else {
+                    handle.update(syntax.file, &text);
+                }
                 let message = socket.message()?;
                 let shown = if message.contains(r#""type":"patch""#) {
                     patches += 1;
@@ -171,7 +184,7 @@ fn main() -> Result<()> {
                     return Err(format!("step {step}: the client does not have the edit").into());
                 }
                 if step % 20 == 0 {
-                    let full = preview()?;
+                    let full = preview(None)?;
                     full.update(syntax.file, &text);
                     let page = |handle: &PreviewHandle| get(handle.local_addr(), "/content");
                     if page(&handle)? != page(&full)? {
@@ -194,5 +207,6 @@ fn main() -> Result<()> {
             );
         }
     }
+    std::fs::remove_dir_all(&folder)?;
     Ok(())
 }
