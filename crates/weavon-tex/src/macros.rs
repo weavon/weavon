@@ -49,7 +49,10 @@ impl Engine<'_> {
                     code.push(Word::new(Op::Token(brace)));
                 }
             }
-            End::RightBrace => self.report(Problem::MissingLeftBrace, "")?,
+            End::RightBrace => {
+                self.report(Problem::MissingLeftBrace, "")?;
+                self.align_state = self.align_state.wrapping_add(1);
+            }
             End::Input => self.report_token(Problem::EndInScan, Some(name))?,
         }
         self.scanning = outer;
@@ -189,7 +192,7 @@ impl Engine<'_> {
                 self.nested(|engine| engine.copy_text(code, Place::Text))?;
                 return Ok(true);
             }
-            Cmd::Undefined | Cmd::Primitive(Primitive::Expand(_) | Primitive::Test(_)) => {}
+            _ if self.is_expandable(token) => {}
             _ => return Ok(false),
         }
         self.expand(token)?;
@@ -214,6 +217,7 @@ impl Engine<'_> {
             }
         }
         let arguments = self.take_scratch(base)?;
+        self.end_template();
         self.push_frame(Frame::Call {
             at: code.replacement_start,
             code,
@@ -239,6 +243,7 @@ impl Engine<'_> {
                         self.report_token(Problem::WrongUse, Some(name))?;
                         return Ok(false);
                     }
+                    self.forget_brace(expected);
                     continue;
                 }
                 Op::Undelimited => self.undelimited_argument(name)?,
@@ -265,7 +270,7 @@ impl Engine<'_> {
                 return Ok(false);
             };
             if self.ends_call(token) {
-                return self.end_call(name);
+                return self.end_call(name, depth);
             }
             if token.is(Cat::BeginGroup) {
                 depth += 1;
@@ -315,6 +320,7 @@ impl Engine<'_> {
                         .count();
                     self.charge(same)?;
                     if same == before.len() {
+                        self.forget_brace(token);
                         self.scratch.truncate(start + tail);
                         if tail >= 2 && first_group == Some(start + tail) {
                             self.scratch.pop();
@@ -325,7 +331,7 @@ impl Engine<'_> {
                 }
             }
             if self.ends_call(token) {
-                return self.end_call(name);
+                return self.end_call(name, depth);
             }
             if token.is(Cat::BeginGroup) {
                 depth += 1;
@@ -344,13 +350,23 @@ impl Engine<'_> {
     }
 
     fn ends_call(&self, token: Token) -> bool {
-        token == Token::PAR && !matches!(self.scanning, Scanning::Matching(_, Paragraph::Allowed))
+        token == self.par_token()
+            && !matches!(self.scanning, Scanning::Matching(_, Paragraph::Allowed))
     }
 
-    fn end_call(&mut self, name: Token) -> Run<bool> {
+    /// A left brace at the end of the parameters comes again at the end of the
+    /// replacement text, so it does not count twice.
+    fn forget_brace(&mut self, delimiter: Token) {
+        if delimiter.is(Cat::BeginGroup) {
+            self.align_state = self.align_state.wrapping_sub(1);
+        }
+    }
+
+    fn end_call(&mut self, name: Token, open_braces: i32) -> Run<bool> {
+        self.align_state = self.align_state.wrapping_sub(open_braces);
         if self.scanning != Scanning::Matching(name, Paragraph::Inserted) {
             self.report_token(Problem::ParagraphInArgument, Some(name))?;
-            self.back(Token::PAR)?;
+            self.back(self.par_token())?;
         }
         Ok(false)
     }
@@ -362,7 +378,8 @@ impl Engine<'_> {
         self.report_token(Problem::ArgumentBrace, Some(name))?;
         self.scanning = Scanning::Matching(name, Paragraph::Problem);
         self.back(brace)?;
-        self.back(Token::PAR)
+        self.align_state = self.align_state.wrapping_add(1);
+        self.back(self.par_token())
     }
 
     pub(crate) fn same_meaning(&mut self, left: Token, right: Token) -> Run<bool> {

@@ -71,3 +71,7 @@
 ! 19: The command is not allowed here
 ! 19: The command is not allowed here
 ! 19: The command is not allowed here
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+455108 wvtext 655360: 65@0 46@509751 46@1019502
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+455108 wvtext 655360: 61@0 49@345898 48@546149 48@964871 48@1383593 61@3430826 49@3776724 112@3976975 116@4250050

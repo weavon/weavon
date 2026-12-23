@@ -21,7 +21,7 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-understand` | From P3 to P1 | Positioned pages (P3) | The document tree (P1) | `weavon-ast`, `weavon-core`, `weavon-pages` |
 | `weavon-align` | P1 and P2 | The document tree (P1) and the typed layers (P2) | The links between the tree and each layer, for example the draw order of `link` | `weavon-ast`, `weavon-core`, `weavon-scene` |
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |
-| `weavon-tex` | P3, as its producer | TeX files, which it reads through `Host` | Characters and box, list and page commands. A page builder, which is not built yet, makes positioned pages (P3) from them | `weavon-core` |
+| `weavon-tex` | P3, as its producer | TeX files and font metrics, which it reads through `Host` | Pages of its own type, with the position of each character, rule and drawing. A conversion to the pages of P3 is not built yet | `weavon-core` |
 
 `weavon-typeset` does not fetch a resource. An image or a file that a document names is in the media bag of `Context` before the tree reaches `weavon-typeset`. It can still read the size of an image with `weavon-archive`. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule.
 

@@ -1,0 +1,18 @@
+\documentclass{article}
+\usepackage[rgb]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{calc}
+\pagestyle{empty}
+\begin{document}
+\noindent The first \tikz[remember picture,baseline=(a.base)] \node[draw=red,circle,inner sep=2pt] (a) {word};
+of a line has an arrow to a word of the next paragraph.
+
+\vspace{3cm}
+\hspace*{4cm}The \tikz[remember picture,baseline=(b.base)] \node[fill=yellow] (b) {target}; of the arrow is here.
+\begin{tikzpicture}[remember picture,overlay]
+  \draw[blue,very thick,->] (a) to[bend left] (b);
+  \draw[green!60!black,thick] ($(current page.south west)+(2,2)$) rectangle ($(current page.north east)-(2,2)$);
+  \fill[red] (current page.center) circle (3mm);
+  \node at (current page.south) [above=1cm] {The foot of the page};
+\end{tikzpicture}
+\end{document}

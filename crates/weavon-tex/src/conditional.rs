@@ -1,8 +1,8 @@
 use crate::engine::{Cmd, Engine, Run, Scanning};
 use crate::error::{Halt, Limit, Problem};
 use crate::list::Mode;
+use crate::node::BoxKind;
 use crate::primitives::{Expand, Primitive, Test};
-use crate::store::BoxKind;
 use crate::token::{Cat, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,16 +176,16 @@ impl Engine<'_> {
                 left.cmp(&right) == relation
             }
             Test::IfOdd => self.scan_int()? % 2 != 0,
-            Test::IfVMode => self.list.is_vertical(),
-            Test::IfHMode => self.list.is_horizontal(),
-            Test::IfMMode => self.list.is_math(),
+            Test::IfVMode => self.list.mode.is_vertical(),
+            Test::IfHMode => self.list.mode.is_horizontal(),
+            Test::IfMMode => self.list.mode.is_math(),
             Test::IfInner => matches!(
                 self.list.mode,
                 Mode::InternalVertical | Mode::RestrictedHorizontal | Mode::Math
             ),
-            Test::IfVoid => self.scan_box_kind()? == BoxKind::Void,
-            Test::IfHBox => self.scan_box_kind()? == BoxKind::Horizontal,
-            Test::IfVBox => self.scan_box_kind()? == BoxKind::Vertical,
+            Test::IfVoid => self.scan_box_kind()?.is_none(),
+            Test::IfHBox => self.scan_box_kind()? == Some(BoxKind::Horizontal),
+            Test::IfVBox => self.scan_box_kind()? == Some(BoxKind::Vertical),
             Test::IfX => {
                 let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
                 let left = self.fetch()?;
@@ -216,11 +216,7 @@ impl Engine<'_> {
                     .find(&text)
                     .is_some_and(|name| self.cmd(Token::name(name)) != Cmd::Undefined)
             }
-            Test::IfFontChar => {
-                self.scan_font()?;
-                self.scan_char_code()?;
-                false
-            }
+            Test::IfFontChar => self.scan_font_char()?.is_some(),
             Test::IfInCsName => self.in_csname > 0,
         })
     }
@@ -247,8 +243,8 @@ impl Engine<'_> {
         })
     }
 
-    fn scan_box_kind(&mut self) -> Run<BoxKind> {
+    fn scan_box_kind(&mut self) -> Run<Option<BoxKind>> {
         let register = self.scan_register()?;
-        Ok(self.vars.box_kind(register))
+        Ok(self.vars.boxed(register).map(|boxed| boxed.kind))
     }
 }

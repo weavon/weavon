@@ -4,12 +4,14 @@
 //! cargo run -p weavon-tex --example case -- FOLDER NAME
 //! ```
 //!
-//! The result has the form that `tools/oracle.py` records from `etex`.
+//! The result has the form that `tools/oracle.py` records from `etex`. When the
+//! folder has a file `NAME.ini`, a format of this file comes first.
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, PureHost, Timestamp};
-use weavon_tex::{Command, Config, Encoding, Engine, Event, GroupKind, Halt};
+use weavon_tex::{Config, Encoding, Engine, FormatError, Item, Page};
 
 struct FolderHost(PathBuf);
 
@@ -28,53 +30,105 @@ impl Host for FolderHost {
     }
 }
 
-/// Returns `true` for a group that is not on the page. `etex` deletes each
-/// formula, because it finds no math fonts.
-fn is_off_page(kind: GroupKind) -> bool {
-    use GroupKind::*;
-    matches!(kind, HBox | VBox | VTop | MathShift)
-}
-
-/// Runs the engine to the end. Then it runs each `\write` of the page, as the
-/// page builder of `etex` does at `\end`. Returns the number of problems
-/// before the end.
-fn run_page(engine: &mut Engine) -> Result<usize, Halt> {
-    let mut page = Vec::new();
-    let mut depth = 0;
-    while let Some(event) = engine.next_event()? {
-        match event {
-            Event::Begin(kind) if is_off_page(kind) => depth += 1,
-            Event::End(kind) if is_off_page(kind) => depth -= 1,
-            Event::Command(command @ Command::Write, text) if depth == 0 => {
-                page.push((command, text));
+pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
+    let mut text = format!("page {:?} mag {}\n", page.counts, page.magnification);
+    let mut line = None;
+    for item in page.items() {
+        let start = match item {
+            Item::Glyph { font, at, .. } => Some((i32::from(*font), at.y)),
+            Item::Character { size, at, .. } => Some((-size.0, at.y)),
+            Item::Rule { .. } | Item::Special { .. } => None,
+            _ => continue,
+        };
+        if start.is_none() || start != line {
+            if line.is_some() {
+                text.push('\n');
             }
-            _ => {}
+            line = start;
+        } else {
+            text.push(' ');
+        }
+        let result = match item {
+            Item::Glyph { font, code, at } => {
+                let info = engine.font_info(*font);
+                match info {
+                    Some(info) if text.ends_with('\n') => {
+                        write!(text, "{} {} {}: ", at.y.0, info.name, info.size.0)
+                    }
+                    _ => Ok(()),
+                }
+                .and_then(|()| write!(text, "{code}@{}", at.x.0))
+            }
+            Item::Character {
+                character,
+                size,
+                at,
+            } => match text.ends_with('\n') {
+                true => write!(text, "{} unicode {}: ", at.y.0, size.0),
+                false => Ok(()),
+            }
+            .and_then(|()| write!(text, "{:x}@{}", u32::from(*character), at.x.0)),
+            Item::Rule { at, width, height } => {
+                writeln!(text, "{} rule {} {} {}", at.y.0, at.x.0, width.0, height.0)
+            }
+            Item::Special { at, text: special } => {
+                writeln!(text, "{} special {} {special}", at.y.0, at.x.0)
+            }
+            _ => Ok(()),
+        };
+        if result.is_err() {
+            break;
         }
     }
-    page.into_iter()
-        .try_for_each(|(command, text)| engine.run_deferred(command, text))?;
-    let problems = engine.diagnostics().len();
-    engine.finish()?;
-    Ok(problems)
+    if line.is_some() {
+        text.push('\n');
+    }
+    text
 }
 
-pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, Halt> {
-    let text = std::fs::read(folder.join(format!("{name}.tex"))).unwrap_or_default();
-    let mut host = FolderHost(folder.to_owned());
-    let config = Config {
+fn said_text(message: &str) -> String {
+    let is_box = message.contains("> \\box");
+    message
+        .split('\n')
+        .filter(|line| line.starts_with(">>") || (is_box && !line.is_empty()))
+        .fold(String::new(), |text, line| text + line + "\n")
+}
+
+fn config() -> Config {
+    Config {
         encoding: Encoding::Bytes,
         ..Config::default()
-    };
-    let mut engine = Engine::new(&mut host, config)?;
-    engine.start_job(name, &text)?;
-    let problems = run_page(&mut engine)?;
-    let mut result = String::new();
-    for message in engine.messages() {
-        for line in message.split('\n').filter(|line| line.starts_with(">>")) {
-            result.push_str(line);
-            result.push('\n');
-        }
     }
+}
+
+pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, FormatError> {
+    let mut host = FolderHost(folder.to_owned());
+    let mut engine = Engine::new(&mut host, config())?;
+    let Ok(text) = std::fs::read(folder.join(format!("{name}.ini"))) else {
+        return run(&mut engine, folder, name);
+    };
+    engine.start_job(name, &text)?;
+    engine.run_text()?;
+    let format = engine.save_format()?;
+    let mut host = FolderHost(folder.to_owned());
+    let mut engine = Engine::load_format(&mut host, config(), &format)?;
+    run(&mut engine, folder, name)
+}
+
+fn run(engine: &mut Engine, folder: &Path, name: &str) -> Result<String, FormatError> {
+    let text = std::fs::read(folder.join(format!("{name}.tex"))).unwrap_or_default();
+    engine.start_job(name, &text)?;
+    let mut pages = String::new();
+    while let Some(page) = engine.next_page()? {
+        pages.push_str(&page_text(engine, &page));
+    }
+    let problems = engine.diagnostics().len();
+    engine.finish()?;
+    let mut result: String = engine
+        .messages()
+        .iter()
+        .map(|text| said_text(text))
+        .collect();
     // `etex` counts the lines of `\scantokens`, and the engine gives the line
     // of the file.
     let has_lines = !String::from_utf8_lossy(&text).contains("\\scantokens");
@@ -86,7 +140,7 @@ pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, Halt> {
         };
         result.push_str(&format!("!{line}: {}\n", diagnostic.problem.text()));
     }
-    Ok(result)
+    Ok(result + &pages)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,0 +1,31 @@
+% units.sty: numbers with their units, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The commands follow the public manual of the packages units and nicefrac. The
+% file has no text of these packages.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{units}[2026/12/22 Weavon replacement for units]
+
+\DeclareOption{tight}{\def\weavon@unitspace{\,}}
+\DeclareOption{loose}{\def\weavon@unitspace{~}}
+\DeclareOption{nice}{\PassOptionsToPackage{nice}{nicefrac}}
+\DeclareOption{ugly}{\PassOptionsToPackage{ugly}{nicefrac}}
+\ExecuteOptions{tight}
+\ProcessOptions\relax
+\RequirePackage{nicefrac}
+
+\newcommand*\weavon@value[1]{%
+  \if\relax\detokenize{#1}\relax\else#1\weavon@unitspace\fi}
+% \unit[VALUE]{DIMENSION}
+\DeclareRobustCommand*\unit[2][]{%
+  \weavon@value{#1}%
+  \ifmmode\mathrm{#2}\else#2\fi}
+% \unitfrac[VALUE]{NUMERATOR}{DENOMINATOR}
+\DeclareRobustCommand*\unitfrac[3][]{%
+  \weavon@value{#1}%
+  \ifmmode\nicefrac[\mathrm]{#2}{#3}\else\nicefrac{#2}{#3}\fi}
+
+\endinput

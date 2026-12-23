@@ -1,7 +1,9 @@
 use crate::budget::{Meter, MeteredVec};
 use crate::error::Halt;
-use crate::primitives::{BoxSize, CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
-use crate::scaled::Glue;
+use crate::format::{Formatted, Reader, Stored, Writer, require};
+use crate::node::BoxRef;
+use crate::primitives::{CodeTable, DimenParam, FontTable, GlueParam, IntParam, ToksParam};
+use crate::scaled::{Glue, Scaled};
 use crate::token::{Cat, TokenList};
 
 const PAGE: usize = 256;
@@ -106,8 +108,58 @@ impl<T: Clone> Store<T> {
         Ok(())
     }
 
-    pub(crate) fn overwrite(&mut self, table: usize, index: usize, value: T) -> Result<(), Halt> {
-        self.slot(table, index)?.value = value;
+    /// Changes a value and keeps its level, so the end of a group does not
+    /// give the old value back.
+    pub(crate) fn replace(&mut self, table: usize, index: usize, value: T) -> Result<T, Halt> {
+        Ok(std::mem::replace(
+            &mut self.slot(table, index)?.value,
+            value,
+        ))
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()>
+    where
+        T: Stored,
+    {
+        for pages in &self.tables {
+            out.count(pages.len())?;
+            for page in &**pages {
+                page.is_some().save(out)?;
+                for slot in page.iter().flatten() {
+                    slot.value.save(out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn load(
+        &mut self,
+        input: &mut Reader<'_>,
+        is_correct: impl Fn(usize, &T, &Reader<'_>) -> bool,
+    ) -> Formatted<()>
+    where
+        T: Stored,
+    {
+        for (table, pages) in self.tables.iter_mut().enumerate() {
+            for _ in pages.drain(..).flatten() {
+                self.meters.bytes.release(PAGE * size_of::<Slot<T>>());
+            }
+            for _ in 0..input.count()? {
+                if !bool::load(input)? {
+                    pages.push(None)?;
+                    continue;
+                }
+                self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;
+                let mut page = Vec::with_capacity(PAGE);
+                for _ in 0..PAGE {
+                    let value = T::load(input)?;
+                    require(is_correct(table, &value, input))?;
+                    page.push(Slot { value, level: 0 });
+                }
+                pages.push(Some(page.into()))?;
+            }
+        }
         Ok(())
     }
 
@@ -142,16 +194,20 @@ pub(crate) enum Scalars {
     DelimiterCode,
     MathFont,
     CurrentFont,
-    BoxKind,
+    LeftProtrusion,
+    RightProtrusion,
+    Expansion,
+    SpaceWidth,
+    SpaceStretch,
+    SpaceShrink,
+    KernBefore,
+    KernAfter,
     DimenParam,
     Dimen,
-    BoxWidth,
-    BoxHeight,
-    BoxDepth,
 }
 
 impl Scalars {
-    const COUNT: usize = Scalars::BoxDepth as usize + 1;
+    const COUNT: usize = Scalars::Dimen as usize + 1;
 
     fn is_dimen(self) -> bool {
         self as usize >= Scalars::DimenParam as usize
@@ -167,6 +223,21 @@ impl From<CodeTable> for Scalars {
             CodeTable::SpaceFactor => Scalars::SpaceFactorCode,
             CodeTable::Math => Scalars::MathCode,
             CodeTable::Delimiter => Scalars::DelimiterCode,
+        }
+    }
+}
+
+impl From<FontTable> for Scalars {
+    fn from(table: FontTable) -> Self {
+        match table {
+            FontTable::LeftProtrusion => Scalars::LeftProtrusion,
+            FontTable::RightProtrusion => Scalars::RightProtrusion,
+            FontTable::Expansion => Scalars::Expansion,
+            FontTable::SpaceWidth => Scalars::SpaceWidth,
+            FontTable::SpaceStretch => Scalars::SpaceStretch,
+            FontTable::SpaceShrink => Scalars::SpaceShrink,
+            FontTable::KernBefore => Scalars::KernBefore,
+            FontTable::KernAfter => Scalars::KernAfter,
         }
     }
 }
@@ -201,6 +272,12 @@ pub(crate) enum Kind {
 }
 
 impl Var {
+    pub(crate) fn index(self) -> u32 {
+        match self {
+            Var::Scalar(_, index) | Var::Glue(_, index) | Var::Toks(_, index) => index,
+        }
+    }
+
     pub(crate) fn kind(self) -> Kind {
         match self {
             Var::Scalar(table, _) if table.is_dimen() => Kind::Dimen,
@@ -247,46 +324,12 @@ pub(crate) enum Value {
     Font(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoxKind {
-    Void,
-    Horizontal,
-    Vertical,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Boxed {
-    pub(crate) kind: BoxKind,
-    width: i32,
-    height: i32,
-    pub(crate) depth: i32,
-}
-
-impl Boxed {
-    pub(crate) const fn new(kind: BoxKind) -> Self {
-        Boxed {
-            kind,
-            width: 0,
-            height: 0,
-            depth: 0,
-        }
-    }
-
-    fn values(self) -> [(Scalars, i32); 4] {
-        [
-            (Scalars::BoxKind, self.kind as i32),
-            (Scalars::BoxWidth, self.width),
-            (Scalars::BoxHeight, self.height),
-            (Scalars::BoxDepth, self.depth),
-        ]
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct Vars {
     scalars: Store<i32>,
     glues: Store<Glue>,
     lists: Store<TokenList>,
+    boxes: Store<Option<BoxRef>>,
 }
 
 impl Vars {
@@ -295,6 +338,7 @@ impl Vars {
             scalars: Store::new(Scalars::COUNT, initial_scalar, meters),
             glues: Store::new(3, |_, _| Glue::default(), meters),
             lists: Store::new(2, |_, _| TokenList::default(), meters),
+            boxes: Store::new(1, |_, _| None, meters),
         }
     }
 
@@ -312,6 +356,20 @@ impl Vars {
 
     pub(crate) fn dimen(&self, param: DimenParam) -> i32 {
         self.scalar(Scalars::DimenParam, param as u32)
+    }
+
+    pub(crate) fn size(&self, param: DimenParam) -> Scaled {
+        Scaled(self.dimen(param))
+    }
+
+    pub(crate) fn glue(&self, param: GlueParam) -> Glue {
+        self.glues.get(Glues::Param as usize, param as usize)
+    }
+
+    pub(crate) fn replace_glue(&mut self, param: GlueParam, glue: Glue) -> Result<(), Halt> {
+        self.glues
+            .replace(Glues::Param as usize, param as usize, glue)
+            .map(drop)
     }
 
     pub(crate) fn toks(&self, param: ToksParam) -> TokenList {
@@ -370,83 +428,81 @@ impl Vars {
             .set(table as usize, index as usize, value, global)
     }
 
-    pub(crate) fn box_size(size: BoxSize) -> Scalars {
-        match size {
-            BoxSize::Width => Scalars::BoxWidth,
-            BoxSize::Height => Scalars::BoxHeight,
-            BoxSize::Depth => Scalars::BoxDepth,
-        }
-    }
-
-    /// Sets a size of the box in a register, when it has a box. The size
-    /// belongs to the box, so no group restores it.
-    pub(crate) fn set_box_size(
-        &mut self,
-        size: BoxSize,
-        index: u32,
-        value: i32,
-    ) -> Result<(), Halt> {
-        if self.box_kind(index) == BoxKind::Void {
-            return Ok(());
-        }
-        self.scalars
-            .overwrite(Vars::box_size(size) as usize, index as usize, value)
-    }
-
-    pub(crate) fn box_kind(&self, index: u32) -> BoxKind {
-        match self.scalar(Scalars::BoxKind, index) {
-            0 => BoxKind::Void,
-            1 => BoxKind::Horizontal,
-            _ => BoxKind::Vertical,
-        }
-    }
-
-    pub(crate) fn boxed(&self, register: u32) -> Boxed {
-        Boxed {
-            kind: self.box_kind(register),
-            width: self.scalar(Scalars::BoxWidth, register),
-            height: self.scalar(Scalars::BoxHeight, register),
-            depth: self.scalar(Scalars::BoxDepth, register),
-        }
+    pub(crate) fn boxed(&self, register: u32) -> Option<&BoxRef> {
+        self.boxes.assigned(0, register as usize)?.as_ref()
     }
 
     pub(crate) fn set_box(
         &mut self,
         register: u32,
-        value: Boxed,
+        value: Option<BoxRef>,
         global: bool,
     ) -> Result<(), Halt> {
-        value
-            .values()
-            .into_iter()
-            .try_for_each(|(table, value)| self.set_scalar(table, register, value, global))
+        self.boxes.set(0, register as usize, value, global)
     }
 
-    /// Removes the box of a register. No group restores the box.
-    pub(crate) fn empty_box(&mut self, register: u32) -> Result<(), Halt> {
-        Boxed::new(BoxKind::Void)
-            .values()
-            .into_iter()
-            .try_for_each(|(table, value)| {
-                self.scalars
-                    .overwrite(table as usize, register as usize, value)
-            })
+    pub(crate) fn replace_box(
+        &mut self,
+        register: u32,
+        value: Option<BoxRef>,
+    ) -> Result<Option<BoxRef>, Halt> {
+        if value.is_none() && self.boxed(register).is_none() {
+            return Ok(None);
+        }
+        self.boxes.replace(0, register as usize, value)
+    }
+
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        self.scalars.save(out)?;
+        self.glues.save(out)?;
+        self.lists.save(out)?;
+        self.boxes.save(out)
+    }
+
+    pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<()> {
+        const MATH_FONT: usize = Scalars::MathFont as usize;
+        const CURRENT_FONT: usize = Scalars::CurrentFont as usize;
+        self.scalars
+            .load(input, |table, value, input| match table {
+                MATH_FONT | CURRENT_FONT => {
+                    usize::try_from(*value).is_ok_and(|font| font < input.fonts)
+                }
+                _ => {
+                    let codes = CodeTable::ALL
+                        .iter()
+                        .map(|code| (Scalars::from(*code), code.range()));
+                    let fonts = FontTable::ALL
+                        .iter()
+                        .map(|code| (Scalars::from(*code), code.range()));
+                    codes
+                        .chain(fonts)
+                        .find(|(scalars, _)| *scalars as usize == table)
+                        .is_none_or(|(_, range)| range.contains(value))
+                }
+            })?;
+        self.glues.load(input, |_, _, _| true)?;
+        self.lists.load(input, |_, _, _| true)?;
+        self.boxes.load(input, |_, _, _| true)
     }
 
     pub(crate) fn enter(&mut self) {
         self.scalars.enter();
         self.glues.enter();
         self.lists.enter();
+        self.boxes.enter();
     }
 
     pub(crate) fn leave(&mut self) {
         self.scalars.leave();
         self.glues.leave();
         self.lists.leave();
+        self.boxes.leave();
     }
 }
 
 const BIG_POINT: i32 = 65_782;
+const INCH: i32 = 4_736_287;
+const MOST_EXPANSION: i32 = 1000;
 
 /// The values that a TeX with no format has, from the TeXbook, chapter 7 and
 /// appendix B. The size of a pixel is the value of pdfTeX.
@@ -497,6 +553,14 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
         const DEAD_CYCLES: usize = IntParam::MaxDeadCycles as usize;
         const ESCAPE: usize = IntParam::EscapeChar as usize;
         const END_LINE: usize = IntParam::EndLineChar as usize;
+        const MAJOR_VERSION: usize = IntParam::PdfMajorVersion as usize;
+        const MINOR_VERSION: usize = IntParam::PdfMinorVersion as usize;
+        const COMPRESS_LEVEL: usize = IntParam::PdfCompressLevel as usize;
+        const DECIMAL_DIGITS: usize = IntParam::PdfDecimalDigits as usize;
+        const IMAGE_RESOLUTION: usize = IntParam::PdfImageResolution as usize;
+        const IMAGE_HI_COLOR: usize = IntParam::PdfImageHiColor as usize;
+        const IMAGE_GAMMA: usize = IntParam::PdfImageGamma as usize;
+        const GAMMA: usize = IntParam::PdfGamma as usize;
         match index {
             MAG => 1000,
             TOLERANCE => 10_000,
@@ -504,10 +568,26 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
             DEAD_CYCLES => 25,
             ESCAPE => i32::from(b'\\'),
             END_LINE => i32::from(b'\r'),
+            MAJOR_VERSION | IMAGE_HI_COLOR => 1,
+            MINOR_VERSION => 4,
+            COMPRESS_LEVEL => 9,
+            DECIMAL_DIGITS => 3,
+            IMAGE_RESOLUTION => 72,
+            IMAGE_GAMMA => 2200,
+            GAMMA => 1000,
             _ => 0,
         }
-    } else if table == Scalars::DimenParam as usize && index == DimenParam::PdfPxDimen as usize {
-        BIG_POINT
+    } else if table == Scalars::Expansion as usize {
+        MOST_EXPANSION
+    } else if table == Scalars::DimenParam as usize {
+        const PIXEL: usize = DimenParam::PdfPxDimen as usize;
+        const LEFT: usize = DimenParam::PdfHOrigin as usize;
+        const TOP: usize = DimenParam::PdfVOrigin as usize;
+        match index {
+            PIXEL => BIG_POINT,
+            LEFT | TOP => INCH,
+            _ => 0,
+        }
     } else {
         0
     }

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use weavon_core::PureHost;
 use weavon_tex::{Config, Engine, Halt, Limit, Limits};
 
-const LIVE_BYTES: usize = 64 << 10;
+const LIVE_BYTES: usize = 80 << 10;
 const MARGIN: usize = 4 << 20;
 
 static ONE_MEASUREMENT_AT_A_TIME: Mutex<()> = Mutex::new(());

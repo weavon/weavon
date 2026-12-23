@@ -1,21 +1,21 @@
 macro_rules! family {
-    ($(#[$meta:meta])* $vis:vis enum $family:ident { $($variant:ident $name:literal)* }) => {
+    ($(#[$meta:meta])* pub(crate) enum $family:ident { $($variant:ident $name:literal)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         #[allow(
             clippy::enum_variant_names,
             reason = "a variant has the name of its primitive"
         )]
-        $vis enum $family {
+        pub(crate) enum $family {
             $(#[doc = concat!("`\\", $name, "`.")] $variant,)*
         }
 
         impl $family {
             const NAMES: &'static str = concat!($($name, "\n",)*);
-            const ALL: &'static [$family] = &[$($family::$variant,)*];
+            pub(crate) const ALL: &'static [$family] = &[$($family::$variant,)*];
 
             /// The name of the primitive, with no escape character.
-            $vis fn name(self) -> &'static str {
+            pub(crate) fn name(self) -> &'static str {
                 Self::NAMES.split('\n').nth(self as usize).unwrap_or_default()
             }
         }
@@ -34,6 +34,7 @@ family! {
         RomanNumeral "romannumeral"
         JobName "jobname"
         FontName "fontname"
+        FontSize "pdffontsize"
         Input "input"
         EndInput "endinput"
         Unless "unless"
@@ -42,6 +43,15 @@ family! {
         ScanTokens "scantokens"
         Expanded "expanded"
         StringCompare "pdfstrcmp"
+        PatternMatch "pdfmatch"
+        LastMatch "pdflastmatch"
+        MdFiveSum "pdfmdfivesum"
+        LeftMarginKern "leftmarginkern"
+        RightMarginKern "rightmarginkern"
+        EscapeString "pdfescapestring"
+        EscapeName "pdfescapename"
+        EscapeHex "pdfescapehex"
+        UnescapeHex "pdfunescapehex"
         FileSize "pdffilesize"
         CreationDate "pdfcreationdate"
         PdfTexRevision "pdftexrevision"
@@ -157,6 +167,40 @@ family! {
         SavingHyphCodes "savinghyphcodes"
         TeXXeTState "TeXXeTstate"
         PdfOutput "pdfoutput"
+        ProtrudeChars "pdfprotrudechars"
+        AdjustSpacing "pdfadjustspacing"
+        AdjustInterwordGlue "pdfadjustinterwordglue"
+        PrependKern "pdfprependkern"
+        AppendKern "pdfappendkern"
+        TracingFonts "pdftracingfonts"
+        ParTokenContext "partokencontext"
+        PdfMajorVersion "pdfmajorversion"
+        PdfMinorVersion "pdfminorversion"
+        PdfCompressLevel "pdfcompresslevel"
+        PdfObjCompressLevel "pdfobjcompresslevel"
+        PdfDecimalDigits "pdfdecimaldigits"
+        PdfPageBox "pdfpagebox"
+        PdfForcePageBox "pdfforcepagebox"
+        PdfAlwaysUsePageBox "pdfoptionalwaysusepdfpagebox"
+        PdfInclusionErrorLevel "pdfinclusionerrorlevel"
+        PdfInclusionCopyFonts "pdfinclusioncopyfonts"
+        PdfImageResolution "pdfimageresolution"
+        PdfImageHiColor "pdfimagehicolor"
+        PdfImageApplyGamma "pdfimageapplygamma"
+        PdfImageGamma "pdfimagegamma"
+        PdfGamma "pdfgamma"
+        PdfPkResolution "pdfpkresolution"
+        PdfUniqueResName "pdfuniqueresname"
+        PdfGenToUnicode "pdfgentounicode"
+        PdfDraftMode "pdfdraftmode"
+        PdfOmitCharSet "pdfomitcharset"
+        PdfOmitInfoDict "pdfomitinfodict"
+        PdfOmitProcSet "pdfomitprocset"
+        PdfInfoOmitDate "pdfinfoomitdate"
+        PdfSuppressPtexInfo "pdfsuppressptexinfo"
+        PdfSuppressDupDest "pdfsuppresswarningdupdest"
+        PdfSuppressDupMap "pdfsuppresswarningdupmap"
+        PdfSuppressPageGroup "pdfsuppresswarningpagegroup"
     }
 }
 
@@ -184,6 +228,13 @@ family! {
         VOffset "voffset"
         EmergencyStretch "emergencystretch"
         PdfPxDimen "pdfpxdimen"
+        PdfPageWidth "pdfpagewidth"
+        PdfPageHeight "pdfpageheight"
+        PdfHOrigin "pdfhorigin"
+        PdfVOrigin "pdfvorigin"
+        PdfLinkMargin "pdflinkmargin"
+        PdfDestMargin "pdfdestmargin"
+        PdfThreadMargin "pdfthreadmargin"
     }
 }
 
@@ -223,6 +274,10 @@ family! {
         EveryCr "everycr"
         ErrHelp "errhelp"
         EveryEof "everyeof"
+        PdfPageAttr "pdfpageattr"
+        PdfPagesAttr "pdfpagesattr"
+        PdfPageResources "pdfpageresources"
+        PdfPkMode "pdfpkmode"
     }
 }
 
@@ -234,6 +289,21 @@ family! {
         SpaceFactor "sfcode"
         Math "mathcode"
         Delimiter "delcode"
+    }
+}
+
+family! {
+    /// The values of the characters of a font. An assignment to them is always
+    /// global.
+    pub(crate) enum FontTable {
+        LeftProtrusion "lpcode"
+        RightProtrusion "rpcode"
+        Expansion "efcode"
+        SpaceWidth "knbscode"
+        SpaceStretch "stbscode"
+        SpaceShrink "shbscode"
+        KernBefore "knbccode"
+        KernAfter "knaccode"
     }
 }
 
@@ -349,6 +419,11 @@ family! {
         FontDimen "fontdimen"
         HyphenChar "hyphenchar"
         SkewChar "skewchar"
+        CopyFont "pdfcopyfont"
+        LetterSpaceFont "letterspacefont"
+        FontExpand "pdffontexpand"
+        GlyphToUnicode "pdfglyphtounicode"
+        NoLigatures "pdfnoligatures"
         BatchMode "batchmode"
         NonStopMode "nonstopmode"
         ScrollMode "scrollmode"
@@ -367,6 +442,8 @@ family! {
         Version "eTeXversion"
         PdfTexVersion "pdftexversion"
         ShellEscape "pdfshellescape"
+        LastXPosition "pdflastxpos"
+        LastYPosition "pdflastypos"
         GroupLevel "currentgrouplevel"
         GroupType "currentgrouptype"
         IfLevel "currentiflevel"
@@ -408,6 +485,7 @@ family! {
         OpenIn "openin"
         CloseIn "closein"
         Immediate "immediate"
+        ParTokenName "partokenname"
         Par "par"
         End "end"
         Dump "dump"
@@ -422,9 +500,7 @@ family! {
 }
 
 family! {
-    /// The commands that build boxes, lists and pages. The engine reads the
-    /// operand of the command and gives both to the caller.
-    pub enum Command {
+    pub(crate) enum Command {
         SetBox "setbox"
         Box "box"
         Copy "copy"
@@ -493,6 +569,7 @@ family! {
         Mark "mark"
         Marks "marks"
         Special "special"
+        SavePosition "pdfsavepos"
         Write "write"
         OpenOut "openout"
         CloseOut "closeout"
@@ -535,6 +612,51 @@ family! {
     }
 }
 
+family! {
+    /// The commands that write a PDF file. pdfTeX stops at each of them when
+    /// `\pdfoutput` is zero.
+    pub(crate) enum PdfMode {
+        Literal "pdfliteral"
+        ColorStack "pdfcolorstack"
+        SetMatrix "pdfsetmatrix"
+        Save "pdfsave"
+        Restore "pdfrestore"
+        Object "pdfobj"
+        RefObject "pdfrefobj"
+        Form "pdfxform"
+        RefForm "pdfrefxform"
+        Image "pdfximage"
+        RefImage "pdfrefximage"
+        Annotation "pdfannot"
+        StartLink "pdfstartlink"
+        EndLink "pdfendlink"
+        Outline "pdfoutline"
+        Destination "pdfdest"
+        Thread "pdfthread"
+        StartThread "pdfstartthread"
+        EndThread "pdfendthread"
+        Info "pdfinfo"
+        Catalog "pdfcatalog"
+        Names "pdfnames"
+        Trailer "pdftrailer"
+        TrailerId "pdftrailerid"
+        MapFile "pdfmapfile"
+        MapLine "pdfmapline"
+        FontAttr "pdffontattr"
+        IncludeChars "pdfincludechars"
+        SpaceFont "pdfspacefont"
+        InterwordSpaceOn "pdfinterwordspaceon"
+        InterwordSpaceOff "pdfinterwordspaceoff"
+        FakeSpace "pdffakespace"
+        RunningLinkOn "pdfrunninglinkon"
+        RunningLinkOff "pdfrunninglinkoff"
+        SnapY "pdfsnapy"
+        SnapYComp "pdfsnapycomp"
+        SnapRefPoint "pdfsnaprefpoint"
+        NoBuiltinToUnicode "pdfnobuiltintounicode"
+    }
+}
+
 macro_rules! primitives {
     ($($family:ident)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +667,29 @@ macro_rules! primitives {
         impl Primitive {
             pub(crate) fn name(self) -> &'static str {
                 match self { $(Primitive::$family(code) => code.name(),)* }
+            }
+
+            pub(crate) fn number(self) -> u16 {
+                let mut before = 0;
+                $(
+                    if let Primitive::$family(code) = self {
+                        return before + code as u16;
+                    }
+                    before += $family::ALL.len() as u16;
+                )*
+                before
+            }
+
+            pub(crate) fn from_number(number: u16) -> Option<Primitive> {
+                let mut rest = usize::from(number);
+                $(
+                    if let Some(code) = $family::ALL.get(rest) {
+                        return Some(Primitive::$family(*code));
+                    }
+                    rest -= $family::ALL.len();
+                )*
+                let _ = rest;
+                None
             }
 
             pub(crate) fn try_each<E>(
@@ -560,7 +705,7 @@ macro_rules! primitives {
 }
 
 primitives! {
-    Expand Test IntParam DimenParam GlueParam ToksParam CodeTable Registers Shorthand
+    Expand Test IntParam DimenParam GlueParam ToksParam CodeTable FontTable Registers Shorthand
     Definition Prefix Arithmetic MathFont BoxSize Shape PageInt PageDimen Assign Query
-    Action Command
+    Action Command PdfMode
 }

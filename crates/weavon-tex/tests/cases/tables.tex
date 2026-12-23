@@ -1,0 +1,22 @@
+\input fonts.inc
+\rm \tabskip=0pt
+\def\R#1{\setbox0=#1\showbox0 }
+\halign{#\hfil&\hfil#\cr a&b\cr ccc&ddd\cr}\S{\vbox{\halign to 100pt{\tabskip 5pt plus 1fil#\hfil&\hfil#\hfil\tabskip 3pt&#\cr a&b&\vrule width 4pt\cr\noalign{\hrule\vskip 2pt}ccc&ddd\cr e\span f&x\cr a&\multispan{2}\cr}}}
+\def\mult{\omit\mscount=0 }
+\S{\vbox{\halign spread 10pt{\tabskip 5pt plus 1fil minus 3pt#\hfil&\hfil#\hfil\tabskip 3pt&#\cr a&b&c\cr \omit abc\span\omit\span d\cr long text\span is\cr x\cr \omit x\span\omit y\span\omit z\cr}}}
+\S{\vbox{\halign{&#\hfil\cr a&b&c&d\cr a&bbbb\cr}}}
+\S{\vbox{\halign{#\hfil&&\hfil#&:#\cr a&b&c&d&e&f\cr a&bbbb\cr}}}
+\S{\hbox{\valign{#&\vfil#\cr\hbox{a}&\hbox{b}\cr\hbox{ccc}\hbox{c}&\hbox{ddd}\cr\noalign{\vrule}\hrule width 3pt\cr}}}
+\S{\hbox{\valign to 50pt{\hsize 20pt\tabskip 3pt plus 1fil#\vfil&\vfil#\cr\noindent aa aa aa&\hbox{b}\cr\hbox{ccc}\hbox{c}&\hbox{ddd}\cr\omit a\span\omit b\cr}}}
+\S{\vbox{\everycr{\noalign{\kern1pt}}\halign{$#$&\span\hbox{#}\cr a+b&c\cr\noalign{\penalty3}\crcr x&y\crcr}}}
+\S{\vbox{\halign{#&#\cr a&{b&c}\cr}}}
+\S{\vbox{\halign{#&#\cr a&b&c\cr}}}
+\S{\vbox{\halign{#\vadjust{\kern3pt}\cr a\mark{x}\cr b\cr}\hbox{c}}}
+\S{\vbox{\halign{\vrule#&\strut #\hfil\vrule\cr height 5pt&x\cr height 7pt depth 2pt&\halign{#\cr a\cr}\cr}}}
+\S{\vbox{\def\x{a&b\cr}\halign{#&#\cr \x \x c&\x}}}
+\S{\vbox{\halign{#\cr a\crcr\noalign{b}c\par d\cr}}}
+\S{\vbox{\offinterlineskip\halign{\hbox to 10pt{\hfil#}\cr a\cr \omit\hfil b\hfil\cr}}}
+\S{\vbox{\hbox{x}\halign{#\cr a\cr b\cr}\hbox{x}}}
+\S{\vbox{\hbox{x}\noindent text\halign{#\cr a\cr b\cr}\hbox{x}}}
+\S{\hbox{a\valign{#\cr a\cr b\cr}\hbox{x}}}
+\end

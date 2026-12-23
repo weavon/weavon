@@ -1,0 +1,60 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{comment}
+\includecomment{shown}
+\excludecomment{hidden}
+\specialcomment{answer}{\begingroup\bfseries Answer. }{ End.\endgroup}
+\begin{document}
+Before.
+\begin{comment}
+Not \shown { % at all é
+\end{comment}
+Between.
+\begin{shown} This text has no effect.
+Shown é with 50\% of $x_1 \le y$.
+\def\kept{kept}
+\begin{itemize}
+\item One item
+\end{shown}
+\item A second item
+\end{itemize}
+
+\begin{hidden}
+\end{comment}
+\undefined
+\end{hidden}
+\kept
+\begin{answer}
+The answer has
+two lines.
+\end{answer}
+
+\processcomment{lines}{\def\ThisComment##1{\WriteCommentLine{[##1]}}}{Start }{End}
+\begin{lines}
+first \emph{line}
+
+third
+\end{lines}
+
+\newcount\lines
+\specialcomment{counted}
+  {\lines=0 \def\ProcessCutFile{}\def\ThisComment##1{\global\advance\lines1\relax}}
+  {(\number\lines\ lines)}
+\begin{counted}
+a
+b
+c
+\end{counted}
+
+{\def\CommentCutFile{second.cut}%
+\begin{shown}
+In a group
+\end{shown}
+}
+
+\excludecomment{shown}
+\begin{shown}
+Not shown now
+\end{shown}
+The end.
+\end{document}

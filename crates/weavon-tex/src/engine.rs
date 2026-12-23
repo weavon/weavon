@@ -6,18 +6,24 @@ use std::rc::Rc;
 use weavon_core::shared::civil_date;
 use weavon_core::{Context, Host, Timestamp};
 
+use crate::align::Alignment;
 use crate::budget::{Budget, Limits, Meter, MeteredVec};
+use crate::canvas::TextColor;
 use crate::conditional::Cond;
 use crate::error::{ClippedDetail, Diagnostic, Halt, Limit, Problem};
-use crate::execute::Event;
 use crate::files::ReadStream;
 use crate::fonts::{Font, NULL_FONT};
-use crate::list::{BoxUse, Group, GroupKind, List};
+use crate::hyphen::Hyphenation;
+use crate::list::{Group, GroupData, GroupKind, Level, Mode};
+use crate::matching::LastMatch;
 use crate::mouth::{Encoding, Lexed, Origin, Source};
+use crate::node::{BoxRef, Nodes};
+use crate::pack::BadBox;
+use crate::page::PageBuilder;
 use crate::primitives::{
-    Action, Expand, IntParam, PageDimen, PageInt, Primitive, Shape, Test, ToksParam,
+    Action, Command, Expand, IntParam, PageInt, Primitive, Shape, Test, ToksParam,
 };
-use crate::scaled::MAX_DIMEN;
+use crate::ship::{Page, Point};
 use crate::store::{Meters, Store, Value, Var, Vars};
 use crate::token::{Cat, Macro, Name, Names, Op, Shared, Spelling, Token, TokenList};
 
@@ -29,7 +35,8 @@ pub struct Config {
     /// The text of `\jobname`.
     pub job_name: String,
     /// The directories in which `\input` and `\openin` look for a file, after
-    /// the name as it is.
+    /// the name as it is. A program cannot read a file with an absolute name or
+    /// with a name that has the part `..` or a backslash.
     pub search_path: Vec<String>,
     /// The way that the engine turns file bytes into characters.
     pub encoding: Encoding,
@@ -61,6 +68,8 @@ pub(crate) enum Cmd {
     Var(Var),
     Font(u32),
     Macro,
+    EndTemplate,
+    EndCell,
 }
 
 impl Cmd {
@@ -87,6 +96,7 @@ pub(crate) enum Scanning {
     Defining(Token),
     Matching(Token, Paragraph),
     Absorbing,
+    Aligning(Token),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,16 +124,20 @@ pub(crate) enum Frame {
         arguments: TokenList,
         ends: [u32; 9],
     },
+    Template {
+        list: TokenList,
+        at: usize,
+    },
     Source(Box<Source>),
 }
 
 pub(crate) type ShapeValues = Shared<i32>;
 
-/// A TeX and e-TeX macro engine.
+/// A TeX and e-TeX engine.
 ///
-/// The engine reads TeX input, expands macros and runs assignments. It gives
-/// each command that builds boxes, lists or pages to the caller as an
-/// [`Event`].
+/// The engine reads TeX input, expands macros, runs assignments and builds
+/// boxes, paragraphs, formulas, alignments and pages. It gives each page that
+/// the program ships to the caller as a [`Page`].
 pub struct Engine<'h> {
     pub(crate) host: &'h mut dyn Host,
     pub(crate) config: Config,
@@ -136,8 +150,9 @@ pub struct Engine<'h> {
     pub(crate) meanings: Store<Meaning>,
     pub(crate) vars: Vars,
     pub(crate) shapes: Store<ShapeValues>,
+    /// The values of `\deadcycles`, `\insertpenalties` and
+    /// `\interactionmode`, by [`PageInt`].
     pub(crate) page_ints: [i32; 5],
-    pub(crate) page_dimens: [i32; 9],
     pub(crate) fonts: MeteredVec<Font>,
     pub(crate) fixed_mag: Option<i32>,
     pub(crate) frames: Vec<Frame>,
@@ -152,17 +167,35 @@ pub struct Engine<'h> {
     pub(crate) in_csname: usize,
     pub(crate) conds: Vec<Cond>,
     pub(crate) groups: Vec<Group>,
-    pub(crate) list: List,
+    pub(crate) list: Level,
+    pub(crate) nest: Vec<Level>,
+    pub(crate) next_expanded: Option<Token>,
     pub(crate) after_assignment: Option<Token>,
     pub(crate) after_group: Vec<Token>,
-    pub(crate) box_use: Option<BoxUse>,
+    pub(crate) set_box_allowed: bool,
+    /// The number of open braces in the text of an alignment cell. A tab at
+    /// zero ends the cell.
+    pub(crate) align_state: i32,
+    pub(crate) alignments: Vec<Alignment>,
+    pub(crate) hyphenation: Hyphenation,
+    pub(crate) page: PageBuilder,
+    pub(crate) shipped: VecDeque<Page>,
+    pub(crate) text_color: TextColor,
+    pub(crate) last_match: LastMatch,
+    /// The place of the last `\pdfsavepos`, from the lower left corner of the
+    /// page.
+    pub(crate) last_position: Point,
+    pub(crate) last_badness: i32,
+    pub(crate) pack_start_line: Option<u32>,
+    pub(crate) last_line: Option<BoxRef>,
+    pub(crate) bad_boxes: Vec<BadBox>,
+    pub(crate) transcript: Option<String>,
     pub(crate) read_streams: BTreeMap<i32, ReadStream>,
     pub(crate) write_streams: BTreeMap<i32, String>,
     pub(crate) written: BTreeMap<String, Vec<u8>>,
     pub(crate) output_bytes: usize,
     pub(crate) messages: Vec<String>,
     pub(crate) diagnostics: Vec<Diagnostic>,
-    pub(crate) events: VecDeque<Event>,
     pub(crate) ended: bool,
 }
 
@@ -183,7 +216,7 @@ impl<'h> Engine<'h> {
             saved_values: saved_values.clone(),
         };
         let mut fonts = MeteredVec::new(&meter);
-        fonts.push(Font::null(&meter))?;
+        fonts.push(Font::null(&meter)?)?;
         let mut start = host.current_time();
         start.utc_offset_minutes = start
             .utc_offset_minutes
@@ -195,13 +228,18 @@ impl<'h> Engine<'h> {
             budget: Budget::new(limits.steps),
             next_deadline_check: u64::MAX,
             names: Names::new(limits.names, meter.clone()),
+            list: Level::new(Mode::Vertical, &meter),
+            hyphenation: Hyphenation::new(&meter),
+            page: PageBuilder::new(&meter),
+            text_color: TextColor::new(&meter),
+            last_match: LastMatch::none(&meter),
+            last_position: Point::default(),
             meter,
             saved_values,
             meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined), &meters),
             vars: Vars::new(&meters),
             shapes: Store::new(5, |_, _| Shared::default(), &meters),
             page_ints: [0; 5],
-            page_dimens: [0; 9],
             fonts,
             fixed_mag: None,
             frames: Vec::new(),
@@ -213,17 +251,25 @@ impl<'h> Engine<'h> {
             in_csname: 0,
             conds: Vec::new(),
             groups: Vec::new(),
-            list: List::main(),
+            nest: Vec::new(),
+            next_expanded: None,
             after_assignment: None,
             after_group: Vec::new(),
-            box_use: None,
+            set_box_allowed: true,
+            align_state: NO_CELL,
+            alignments: Vec::new(),
+            shipped: VecDeque::new(),
+            last_badness: 0,
+            pack_start_line: None,
+            last_line: None,
+            bad_boxes: Vec::new(),
+            transcript: None,
             read_streams: BTreeMap::new(),
             write_streams: BTreeMap::new(),
             written: BTreeMap::new(),
             output_bytes: 0,
             messages: Vec::new(),
             diagnostics: Vec::new(),
-            events: VecDeque::new(),
             ended: false,
         };
         Primitive::try_each(|name, primitive| {
@@ -232,19 +278,25 @@ impl<'h> Engine<'h> {
         })?;
         let null_font = engine.names.intern("nullfont")?;
         engine.define(null_font, Cmd::Font(NULL_FONT), true)?;
-        engine.fonts[NULL_FONT as usize].identifier = Token::name(null_font);
+        engine.name_font(NULL_FONT as usize, null_font)?;
         let relax = Primitive::Action(Action::Relax);
         engine.define(Name::FROZEN_RELAX, Cmd::Primitive(relax), true)?;
-        let fi = Primitive::Expand(Expand::Fi);
-        engine.define(Name::FROZEN_FI, Cmd::Primitive(fi), true)?;
+        for (name, primitive) in [
+            (Name::FROZEN_FI, Primitive::Expand(Expand::Fi)),
+            (Name::FROZEN_CR, Primitive::Command(Command::Cr)),
+            (Name::FROZEN_RIGHT, Primitive::Command(Command::Right)),
+            (Name::FROZEN_END_GROUP, Primitive::Action(Action::EndGroup)),
+        ] {
+            engine.define(name, Cmd::Primitive(primitive), true)?;
+        }
+        engine.define(Name::END_TEMPLATE, Cmd::EndTemplate, true)?;
+        engine.define(Name::END_CELL, Cmd::EndCell, true)?;
         engine.page_ints[PageInt::InteractionMode as usize] = 1;
-        // An empty page has the largest dimension as its goal.
-        engine.page_dimens[PageDimen::Goal as usize] = MAX_DIMEN;
         engine.set_clock()?;
         Ok(engine)
     }
 
-    fn set_clock(&mut self) -> Run<()> {
+    pub(crate) fn set_clock(&mut self) -> Run<()> {
         let ((year, month, day), second) = local_time(self.start);
         for (param, value) in [
             (IntParam::Time, (second / 60) as i32),
@@ -311,6 +363,12 @@ impl<'h> Engine<'h> {
     /// The problems that the run reported, in the order of the run.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// The boxes whose contents do not agree with their size, in the order of
+    /// the run. The engine keeps as many of them as [`Limits::problems`].
+    pub fn bad_boxes(&self) -> &[BadBox] {
+        &self.bad_boxes
     }
 
     /// The files that `\write` made, by name. The engine writes no file to the
@@ -386,27 +444,46 @@ impl<'h> Engine<'h> {
         })
     }
 
-    pub(crate) fn push_frame(&mut self, frame: Frame) -> Run<()> {
+    pub(crate) fn drop_ended_frames(&mut self) -> usize {
         while let Some(top) = self.frames.last()
             && match top {
                 Frame::Pending { count } => *count == 0,
                 Frame::Tokens { at, end, .. } => at == end,
                 Frame::Call { code, at, .. } => *at == code.code.len(),
-                Frame::Source(_) => false,
+                Frame::Template { .. } | Frame::Source(_) => false,
             }
         {
             self.frames.pop();
         }
-        if self.frames.len() >= self.config.limits.input_depth {
+        self.frames.len()
+    }
+
+    pub(crate) fn push_frame(&mut self, frame: Frame) -> Run<()> {
+        if self.drop_ended_frames() >= self.config.limits.input_depth {
             return Err(Halt::Limit(Limit::InputDepth));
         }
         self.frames.push(frame);
         Ok(())
     }
 
+    /// Forgets the template before the text of an entry when it has no more
+    /// tokens. The braces of the entry count from here on.
+    pub(crate) fn end_template(&mut self) {
+        self.drop_ended_frames();
+        while let Some(Frame::Template { list, at }) = self.frames.last()
+            && *at == list.tokens().len()
+        {
+            self.frames.pop();
+            self.align_state = 0;
+            self.drop_ended_frames();
+        }
+    }
+
     /// Gives a token back, so that the next read returns it. A token that a
     /// command gives back loses the effect of `\noexpand`.
     pub(crate) fn back(&mut self, token: Token) -> Run<()> {
+        self.end_template();
+        self.align_state = self.align_state.wrapping_sub(brace_change(token));
         self.push_pending(token.plain())
     }
 
@@ -501,6 +578,14 @@ impl<'h> Engine<'h> {
                     *at += 1;
                     list.tokens()[*at - 1]
                 }
+                Some(Frame::Template { list, at }) => {
+                    let Some(token) = list.tokens().get(*at) else {
+                        self.end_template();
+                        continue;
+                    };
+                    *at += 1;
+                    *token
+                }
                 Some(Frame::Call {
                     code,
                     at,
@@ -556,6 +641,10 @@ impl<'h> Engine<'h> {
                 self.end_scan(Some(token))?;
                 return Ok(Some(Token::SPACE));
             }
+            if self.align_state == 0 && self.ends_cell(token)? {
+                continue;
+            }
+            self.align_state = self.align_state.wrapping_add(brace_change(token));
             return Ok(Some(token));
         }
     }
@@ -573,18 +662,29 @@ impl<'h> Engine<'h> {
             }
             Scanning::Absorbing => {
                 self.report(Problem::EndInScan, "")?;
-                self.back(Token::RIGHT_BRACE)
+                self.push_pending(Token::RIGHT_BRACE)
             }
             Scanning::Defining(name) => {
                 self.report_token(Problem::EndInScan, Some(name))?;
-                self.back(Token::RIGHT_BRACE)
+                self.push_pending(Token::RIGHT_BRACE)
+            }
+            Scanning::Aligning(name) => {
+                self.report_token(Problem::EndInScan, Some(name))?;
+                self.push_pending(Token::RIGHT_BRACE)?;
+                self.push_pending(Token::name(Name::FROZEN_CR))?;
+                self.align_state = PREAMBLE;
+                Ok(())
             }
             Scanning::Matching(name, _) => {
                 self.report_token(Problem::EndInScan, Some(name))?;
                 self.scanning = Scanning::Matching(name, Paragraph::Inserted);
-                self.back(Token::PAR)
+                self.back(self.par_token())
             }
         }
+    }
+
+    pub(crate) fn par_token(&self) -> Token {
+        Token::name(self.names.par)
     }
 
     fn next_line(&mut self) -> Run<bool> {
@@ -623,6 +723,7 @@ impl<'h> Engine<'h> {
     fn is_outer(&self, token: Token) -> bool {
         matches!(self.macro_of(token), Some(code) if code.prefixes.outer)
             || token == Token::name(Name::END_WRITE)
+            || token == Token::name(Name::END_TEMPLATE)
     }
 
     pub(crate) fn macro_of(&self, token: Token) -> Option<&Rc<Macro>> {
@@ -659,16 +760,14 @@ impl<'h> Engine<'h> {
             .set(0, name.index(), Meaning::Cmd(cmd), global)
     }
 
-    pub(crate) fn enter_group(&mut self, kind: GroupKind) -> Run<()> {
+    pub(crate) fn enter_group(&mut self, kind: GroupKind, data: GroupData) -> Run<()> {
         if self.groups.len() >= self.config.limits.open_blocks {
             return Err(Halt::Limit(Limit::OpenBlocks));
         }
         self.groups.push(Group {
             kind,
-            outer_list: self.list,
             after_group_start: self.after_group.len(),
-            box_use: BoxUse::Append,
-            more_texts: 0,
+            data,
         });
         self.meanings.enter();
         self.vars.enter();
@@ -685,9 +784,6 @@ impl<'h> Engine<'h> {
         self.vars.leave();
         self.shapes.leave();
         self.charge(saved - self.saved_values.used())?;
-        if group.kind.has_own_list() {
-            self.list = group.outer_list;
-        }
         while self.after_group.len() > group.after_group_start
             && let Some(token) = self.after_group.pop()
         {
@@ -696,12 +792,60 @@ impl<'h> Engine<'h> {
         Ok(Some(group))
     }
 
+    pub(crate) fn push_level(&mut self, mode: Mode) -> Run<()> {
+        if self.nest.len() >= self.config.limits.open_blocks {
+            return Err(Halt::Limit(Limit::OpenBlocks));
+        }
+        let mut level = Level::new(mode, &self.meter);
+        level.line = self.line_number()?;
+        self.nest.push(std::mem::replace(&mut self.list, level));
+        Ok(())
+    }
+
+    pub(crate) fn pop_level(&mut self) -> Nodes {
+        let around = self
+            .nest
+            .pop()
+            .unwrap_or_else(|| Level::new(Mode::Vertical, &self.meter));
+        std::mem::replace(&mut self.list, around).nodes
+    }
+
+    pub(crate) fn line_number(&mut self) -> Run<u32> {
+        Ok(self.top_source()?.map_or(0, |source| source.number))
+    }
+
+    pub(crate) fn record_text(&mut self, ch: char) -> Run<()> {
+        if self.transcript.is_some() {
+            self.add_output(ch.len_utf8())?;
+        }
+        if let Some(text) = &mut self.transcript {
+            text.push(ch);
+        }
+        Ok(())
+    }
+
     pub(crate) fn spelling(&self, name: Name) -> &Spelling {
         self.names.spelling(name)
     }
 
     pub(crate) fn shape(&self, shape: Shape) -> ShapeValues {
         self.shapes.get(0, shape as usize)
+    }
+}
+
+/// The value of [`Engine::align_state`] outside a cell. No number of braces in
+/// a program brings it to zero.
+pub(crate) const NO_CELL: i32 = 1_000_000;
+/// The value of [`Engine::align_state`] in the preamble of an alignment.
+pub(crate) const PREAMBLE: i32 = -1_000_000;
+
+fn brace_change(token: Token) -> i32 {
+    if token.is(Cat::BeginGroup) {
+        1
+    } else if token.is(Cat::EndGroup) {
+        -1
+    } else {
+        0
     }
 }
 

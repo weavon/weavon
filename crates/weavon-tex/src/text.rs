@@ -52,7 +52,7 @@ impl<W: Write> Write for Printed<'_, W> {
 }
 
 impl Engine<'_> {
-    fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
+    pub(crate) fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
         if let Some(escape) = self.char_param(IntParam::EscapeChar) {
             out.write_char(escape)?;
         }
@@ -66,7 +66,7 @@ impl Engine<'_> {
                 self.write_command(out, "csname")?;
                 self.write_command(out, "endcsname")
             }
-            Spelling::Control(text) => self.write_command(out, text),
+            Spelling::Control(text) | Spelling::Font(text) => self.write_command(out, text),
         }
     }
 
@@ -83,14 +83,19 @@ impl Engine<'_> {
             return Ok(());
         };
         self.write_name(out, name)?;
-        if let Spelling::Control(text) = self.spelling(name) {
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) if self.vars.cat(ch) != Cat::Letter => {}
-                _ => out.write_char(' ')?,
-            }
+        match self.spelling(name) {
+            Spelling::Active(_) => Ok(()),
+            Spelling::Control(text) if self.is_symbol(text) => Ok(()),
+            Spelling::Control(_) | Spelling::Font(_) => out.write_char(' '),
         }
-        Ok(())
+    }
+
+    fn is_symbol(&self, text: &str) -> bool {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => self.vars.cat(ch) != Cat::Letter,
+            _ => false,
+        }
     }
 
     pub(crate) fn empty_text(&self) -> LimitedText {
@@ -207,6 +212,20 @@ impl Engine<'_> {
     pub(crate) fn write_meaning(&mut self, out: &mut LimitedText, token: Token) -> Run<()> {
         match self.meaning(token) {
             Meaning::Macro(code) => self.write_macro(out, &code),
+            Meaning::Cmd(Cmd::Primitive(Primitive::Expand(
+                mark @ (Expand::TopMark
+                | Expand::FirstMark
+                | Expand::BotMark
+                | Expand::SplitFirstMark
+                | Expand::SplitBotMark),
+            ))) => {
+                self.write_paid(out, |engine, out| {
+                    engine.write_command(out, mark.name())?;
+                    out.write_char(':')
+                })?;
+                let text = self.mark_text(mark, 0);
+                self.write_tokens(out, text.tokens())
+            }
             Meaning::Cmd(cmd) => self.write_paid(out, |engine, out| engine.write_cmd(out, cmd)),
         }
     }
@@ -230,22 +249,12 @@ impl Engine<'_> {
                 })?;
                 out.write_char(ch)
             }
-            Cmd::Primitive(primitive) => {
-                self.write_command(out, primitive.name())?;
-                // The text of the mark follows the colon, and the engine has
-                // no marks.
-                if let Primitive::Expand(
-                    Expand::TopMark
-                    | Expand::FirstMark
-                    | Expand::BotMark
-                    | Expand::SplitFirstMark
-                    | Expand::SplitBotMark,
-                ) = primitive
-                {
-                    out.write_char(':')?;
-                }
-                Ok(())
+            Cmd::Primitive(primitive) => self.write_command(out, primitive.name()),
+            Cmd::EndTemplate => {
+                self.write_command(out, "outer ")?;
+                out.write_str("endtemplate")
             }
+            Cmd::EndCell => out.write_str("end of alignment template"),
             Cmd::CharDef(ch) => {
                 self.write_command(out, "char")?;
                 write!(out, "\"{:X}", ch as u32)
@@ -295,4 +304,38 @@ impl Value {
             Value::Toks(_) | Value::Font(_) => Kind::Toks,
         }
     }
+}
+
+/// The text of `\\pdfescapestring` and of the similar commands, as the pdfTeX
+/// manual defines them.
+pub(crate) fn escaped(command: Expand, bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    if command == Expand::UnescapeHex {
+        let mut high = None;
+        let digits = bytes
+            .iter()
+            .filter_map(|byte| char::from(*byte).to_digit(16));
+        for digit in digits.map(|digit| digit as u8) {
+            match high.take() {
+                Some(high) => text.push(char::from(high << 4 | digit)),
+                None => high = Some(digit),
+            }
+        }
+        text.extend(high.map(|high| char::from(high << 4)));
+        return text;
+    }
+    for byte in bytes {
+        let is_visible = byte.is_ascii_graphic();
+        text += &match command {
+            Expand::EscapeHex => format!("{byte:02X}"),
+            Expand::EscapeString if !is_visible => format!("\\{byte:03o}"),
+            Expand::EscapeString if b"()\\".contains(byte) => format!("\\{}", char::from(*byte)),
+            Expand::EscapeName if *byte == 0 => continue,
+            Expand::EscapeName if !is_visible || b"#%()/<>[]{}".contains(byte) => {
+                format!("#{byte:02X}")
+            }
+            _ => char::from(*byte).to_string(),
+        };
+    }
+    text
 }

@@ -1,0 +1,208 @@
+% pgfsys-weavon.def: the PGF system layer for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The commands follow the public PGF manual, sections "Commands of the System
+% Layer" and "The Protocol Subsystem". The file has no text of PGF.
+%
+% Set \pgfsysdriver to pgfsys-weavon.def before PGF loads. The module
+% crates/weavon-tex/src/canvas.rs describes the operations in the specials.
+
+\edef\weavon@at{\catcode`\noexpand\@=\the\catcode`\@\relax}
+\catcode`\@=11
+
+\def\pgfsys@invoke#1{\special{weavon:pgf:#1}}
+
+% A length becomes a number of scaled points.
+\def\weavon@sp#1{\number\dimexpr#1\relax\space}
+\def\weavon@point#1#2{\weavon@sp{#1}\weavon@sp{#2}}
+\let\weavon@end\relax
+
+\def\pgfsys@beginpicture{\pgfsys@invoke{q }}
+\def\pgfsys@endpicture{\pgfsys@invoke{Q }}
+\def\pgfsys@beginscope{\pgfsysprotocol@literal{q\space}}
+\def\pgfsys@endscope{\pgfsysprotocol@literal{Q\space}}
+\def\pgfsys@transformcm#1#2#3#4#5#6{%
+  \pgfsysprotocol@literal{#1 #2 #3 #4 \weavon@point{#5}{#6}cm\space}}
+% The box must not move the current point of TeX.
+\def\pgfsys@hbox#1{%
+  \setbox#1=\hbox to0pt{\box#1\hss}%
+  \ht#1=0pt
+  \dp#1=0pt
+  \box#1\relax}
+
+\def\pgfsys@moveto#1#2{\pgfsysprotocol@literal{\weavon@point{#1}{#2}m\space}}
+\def\pgfsys@lineto#1#2{\pgfsysprotocol@literal{\weavon@point{#1}{#2}l\space}}
+\def\pgfsys@curveto#1#2#3#4#5#6{\pgfsysprotocol@literal{%
+  \weavon@point{#1}{#2}\weavon@point{#3}{#4}\weavon@point{#5}{#6}c\space}}
+\def\pgfsys@rect#1#2#3#4{%
+  \pgfsysprotocol@literal{\weavon@point{#1}{#2}\weavon@point{#3}{#4}re\space}}
+\def\pgfsys@closepath{\pgfsysprotocol@literal{h\space}}
+\def\weavon@rule{\ifpgfsys@eorule*\fi\space}
+\def\pgfsys@clipnext{\pgfsysprotocol@literal{W\weavon@rule}}
+\def\pgfsys@discardpath{\pgfsysprotocol@literal{n\space}}
+\def\pgfsys@stroke{\pgfsysprotocol@literal{S\space}}
+\def\pgfsys@closestroke{\pgfsysprotocol@literal{h S\space}}
+\def\pgfsys@fill{\pgfsysprotocol@literal{f\weavon@rule}}
+\def\pgfsys@fillstroke{\pgfsysprotocol@literal{B\weavon@rule}}
+
+\def\pgfsys@setlinewidth#1{\pgfsysprotocol@literal{\weavon@sp{#1}w\space}}
+\def\pgfsys@buttcap{\pgfsysprotocol@literal{0 J\space}}
+\def\pgfsys@roundcap{\pgfsysprotocol@literal{1 J\space}}
+\def\pgfsys@rectcap{\pgfsysprotocol@literal{2 J\space}}
+\def\pgfsys@miterjoin{\pgfsysprotocol@literal{0 j\space}}
+\def\pgfsys@roundjoin{\pgfsysprotocol@literal{1 j\space}}
+\def\pgfsys@beveljoin{\pgfsysprotocol@literal{2 j\space}}
+\def\pgfsys@setmiterlimit#1{\pgfsysprotocol@literal{#1 M\space}}
+\def\pgfsys@setdash#1#2{%
+  \edef\weavon@dash{#1}%
+  \ifx\weavon@dash\weavon@empty\else
+    \edef\weavon@dash{%
+      \expandafter\weavon@dashes\weavon@dash,\weavon@end,}%
+  \fi
+  \pgfsysprotocol@literal{\weavon@dash\weavon@sp{#2}d\space}}
+\def\weavon@empty{}
+\def\weavon@dashes#1,{%
+  \ifx\weavon@end#1\else
+    \weavon@sp{#1}%
+    \expandafter\weavon@dashes
+  \fi}
+
+\def\pgfsys@color@gray@stroke#1{\pgfsysprotocol@literal{#1 G\space}}
+\def\pgfsys@color@gray@fill#1{\pgfsysprotocol@literal{#1 g\space}}
+\def\pgfsys@color@gray#1{\pgfsysprotocol@literal{#1 G #1 g\space}}
+\def\pgfsys@color@rgb@stroke#1#2#3{\pgfsysprotocol@literal{#1 #2 #3 RG\space}}
+\def\pgfsys@color@rgb@fill#1#2#3{\pgfsysprotocol@literal{#1 #2 #3 rg\space}}
+\def\pgfsys@color@rgb#1#2#3{%
+  \pgfsysprotocol@literal{#1 #2 #3 RG #1 #2 #3 rg\space}}
+\def\pgfsys@color@cmyk@stroke#1#2#3#4{%
+  \pgfsysprotocol@literal{#1 #2 #3 #4 K\space}}
+\def\pgfsys@color@cmyk@fill#1#2#3#4{%
+  \pgfsysprotocol@literal{#1 #2 #3 #4 k\space}}
+\def\pgfsys@color@cmyk#1#2#3#4{%
+  \pgfsysprotocol@literal{#1 #2 #3 #4 K #1 #2 #3 #4 k\space}}
+\def\pgfsys@color@cmy@stroke#1#2#3{\pgfsys@color@cmyk@stroke{#1}{#2}{#3}{0}}
+\def\pgfsys@color@cmy@fill#1#2#3{\pgfsys@color@cmyk@fill{#1}{#2}{#3}{0}}
+\def\pgfsys@color@cmy#1#2#3{\pgfsys@color@cmyk{#1}{#2}{#3}{0}}
+\def\pgfsys@color@reset{\pgfsysprotocol@literal{reset\space}}
+\def\pgfsys@color@unstacked#1{%
+  \begingroup
+    \weavon@rgb{color}{#1}%
+    \special{color rgb \weavon@color}%
+  \endgroup
+  \pgfsys@color@reset}
+
+\def\pgfsys@stroke@opacity#1{\pgfsysprotocol@literal{#1 CA\space}}
+\def\pgfsys@fill@opacity#1{\pgfsysprotocol@literal{#1 ca\space}}
+\def\pgfsys@opacity#1{\pgfsysprotocol@literal{#1 CA #1 ca\space}}
+
+% Sets \weavon@color to the numbers for red, green and blue of a color in the
+% model #1. The model "color" has the name of a color.
+\def\weavon@rgb#1#2{%
+  \def\weavon@model{#1}%
+  \def\weavon@color{#2}%
+  \ifx\weavon@model\weavon@model@color
+    \extractcolorspecs{#2}\weavon@model\weavon@color
+  \fi
+  \ifx\weavon@model\weavon@model@rgb\else
+    \edef\weavon@next{\noexpand\convertcolorspec
+      {\weavon@model}{\weavon@color}{rgb}\noexpand\weavon@color}%
+    \weavon@next
+  \fi
+  \edef\weavon@color{\expandafter\weavon@numbers\weavon@color,}}
+\def\weavon@model@color{color}
+\def\weavon@model@rgb{rgb}
+\def\weavon@numbers#1,#2,#3,{#1 #2 #3 }
+
+% Patterns. PGF runs the code of a pattern with the protocol, so the code #6 is
+% the text of the operations. The macro of a pattern has its tile, and its
+% argument has the operations that set the color.
+
+\def\pgfsys@declarepattern#1#2#3#4#5#6#7#8#9{%
+  \edef\weavon@tile{%
+    \weavon@point{#2}{#3}\weavon@point{#4}{#5}\weavon@point{#6}{#7}#8 #9 }%
+  \weavon@declarepattern{#1}}
+\def\weavon@declarepattern#1#2#3#4#5#6#7{%
+  \expandafter\xdef\csname weavon@pattern@#1\endcsname##1{%
+    \weavon@tile#2 #3 \weavon@point{#4}{#5}[ ##1#6 ] }}
+\def\pgfsys@setpatternuncolored#1#2#3#4{\pgfsysprotocol@literal{%
+  \csname weavon@pattern@#1\endcsname{#2 #3 #4 RG #2 #3 #4 rg }}}
+\def\pgfsys@setpatterncolored#1{%
+  \pgfsysprotocol@literal{\csname weavon@pattern@#1\endcsname{}}}
+
+% Shadings. Each place of a color is a number of scaled points.
+
+% Reads the colors of #1. Then \weavon@stops has all places and colors, and
+% \weavon@last has the last place.
+\def\weavon@readstops#1{%
+  \def\weavon@stops{}%
+  \def\weavon@last{0 }%
+  \weavon@nextstop#1;\weavon@end;}
+\def\weavon@nextstop#1;{%
+  \ifx\weavon@end#1\weavon@end\else
+    \weavon@stop#1\weavon@end
+    \expandafter\weavon@nextstop
+  \fi}
+% The parameters #1 and #2 together are the model. The space before the model
+% is not a part of #1.
+\def\weavon@stop#1#2(#3)=(#4)#5\weavon@end{%
+  \weavon@rgb{#1#2}{#4}%
+  \edef\weavon@last{\weavon@sp{#3}}%
+  \edef\weavon@stops{\weavon@stops\weavon@last\weavon@color}}
+% Defines the macro of the shading #1 with the width #2, the height #3 and the
+% operation #4.
+\def\weavon@defshading#1#2#3#4{%
+  \expandafter\xdef\csname @pgfshading#1!\endcsname{%
+    \hbox to#2sp{%
+      \vrule width0pt height#3sp depth0pt
+      \noexpand\pgfsys@invoke{#2#3#4}%
+      \hss}}}
+\def\pgfsys@horishading#1#2#3{%
+  \begingroup
+    \weavon@readstops{#3}%
+    \weavon@defshading{#1}{\weavon@last}{\weavon@sp{#2}}%
+      {0 0 \weavon@last0 \weavon@stops axial}%
+  \endgroup}
+\def\pgfsys@vertshading#1#2#3{%
+  \begingroup
+    \weavon@readstops{#3}%
+    \weavon@defshading{#1}{\weavon@sp{#2}}{\weavon@last}%
+      {0 0 0 \weavon@last\weavon@stops axial}%
+  \endgroup}
+\def\pgfsys@radialshading#1#2#3{%
+  \begingroup
+    \weavon@readstops{#3}%
+    \pgf@process{#2}%
+    \edef\weavon@size{\weavon@sp{\weavon@last sp*2}}%
+    \weavon@defshading{#1}{\weavon@size}{\weavon@size}{%
+      \weavon@point{\weavon@last sp+\pgf@x}{\weavon@last sp+\pgf@y}%
+      \weavon@last\weavon@last\weavon@last\weavon@stops radial}%
+  \endgroup}
+
+% Marked positions
+%
+% The first run writes each position to the .aux file, and the second run reads
+% this file. The name can be a macro that has a value only in the picture, and
+% the numbers are complete only when the page is ready. The origin is the lower
+% left corner of the page, so the engine needs the height of the paper.
+
+\def\pgfsys@markposition#1{%
+  \pdfsavepos
+  \ifx\@auxout\undefined\else
+    \edef\weavon@next{\write\@auxout{\string\weavon@place
+      {#1}{\noexpand\number\pdflastxpos}{\noexpand\number\pdflastypos}}}%
+    \weavon@next
+  \fi}
+\def\weavon@place#1#2#3{%
+  \expandafter\gdef\csname weavon@place@#1\endcsname{\pgfqpoint{#2sp}{#3sp}}}
+\def\pgfsys@getposition#1#2{%
+  \expandafter\let\expandafter#2\csname weavon@place@#1\endcsname}
+\def\weavon@place@pgfpageorigin{\pgfqpoint{0pt}{0pt}}
+\ifx\AtBeginDocument\undefined\else
+  \AtBeginDocument{%
+    \ifdim\pdfpageheight=0pt \pdfpageheight=\paperheight\fi}
+\fi
+
+\weavon@at
+\endinput
