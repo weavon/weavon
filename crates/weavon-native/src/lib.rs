@@ -122,7 +122,7 @@ mod tests {
     use weavon_ast::sort::SortCold;
 
     use super::*;
-    use weavon_ast::{Format, MetaValue, json};
+    use weavon_ast::{Attr, Format, MetaValue, Target, json};
     use weavon_core::WrapOption;
 
     fn read_text(text: &str) -> Result<Pandoc> {
@@ -424,6 +424,59 @@ mod tests {
             .unwrap();
         assert!(nested.0, "50000 nested lists are not a document");
         assert!(nested.1 < 60.0, "nested brackets: {} seconds", nested.1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_part_that_is_too_deep_stops_the_writer() {
+        let seconds = |doc: &Pandoc, max_depth: usize| {
+            (0..5)
+                .map(|_| {
+                    let mut options = WriterOptions::default();
+                    options.template = Some(Default::default());
+                    let mut context = Context::pure();
+                    context.limits.max_nesting_depth = max_depth;
+                    let start = thread_seconds();
+                    let result = write(doc, &options, &mut context);
+                    let time = thread_seconds() - start;
+                    assert_eq!(result.is_ok(), max_depth > 3);
+                    time
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let para = |text: String| Block::Para(vec![Inline::Str(text.into())]);
+        let deep = || {
+            let list = Block::BulletList(vec![vec![para("a".into())]]);
+            Block::BlockQuote(vec![Block::BlockQuote(vec![list])])
+        };
+        let mut siblings = vec![deep()];
+        siblings.extend((0..20_000).map(|_| para("b".into())));
+        let mut meta = Meta::default();
+        meta.0
+            .insert("a".into(), MetaValue::MetaBlocks(vec![deep()]));
+        for n in 0..20_000 {
+            meta.0
+                .insert(format!("b{n}").into(), MetaValue::MetaBool(true));
+        }
+        let address = Target {
+            url: "\"".repeat(1 << 20).into(),
+            title: "".into(),
+        };
+        let label = vec![Inline::Emph(vec![Inline::Emph(vec![Inline::Space])])];
+        let link = Inline::Link(Box::new((Attr::default(), label, address)));
+        for (name, meta, blocks) in [
+            ("blocks", Meta::default(), vec![Block::BlockQuote(siblings)]),
+            ("metadata", meta, Vec::new()),
+            ("link", Meta::default(), vec![Block::Plain(vec![link])]),
+        ] {
+            let doc = Pandoc { meta, blocks };
+            let (stopped, complete) = (seconds(&doc, 3), seconds(&doc, 64));
+            println!("{name}: {stopped} s of {complete} s");
+            assert!(
+                stopped * 20.0 < complete,
+                "{name}: {stopped} s to the limit, {complete} s for the document"
+            );
+        }
     }
 
     /// The same check at 1 MB and 4 MB. In wall time in a debug build, the
