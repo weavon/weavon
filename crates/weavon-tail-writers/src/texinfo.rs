@@ -3,10 +3,11 @@ use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::escapes::Escapes;
 use weavon_ast::{Block, Inline, ListNumberStyle, MathType, MetaValue, Pandoc, QuoteType, Table};
 use weavon_core::shared::sections::make_sections;
 use weavon_core::{Context, FormatId, WrapOption, WriterOptions};
-use weavon_layout::{Doc, blankline, chomp, cr, hcat, inside, literal, space, text, vcat};
+use weavon_layout::{Doc, blankline, chomp, cr, hcat, inside, literal, pattern, space, text, vcat};
 use weavon_templates::Val;
 
 pub(super) fn write(
@@ -105,10 +106,7 @@ pub(super) fn write(
         super::check_layout(&title, context.limits.max_input_size)?;
         title
     };
-    let mut parts = vec![
-        literal("@node Top") + cr() + literal("@top ") + title,
-        blankline(),
-    ];
+    let mut parts = vec![pattern("@node Top\n@top {}\n\n", [title])];
     // Pandoc starts a header below level 4 on the line after the blocks
     // before it, unless they end with an `@end` line or a rule, or the
     // header opens a div in the input.
@@ -305,39 +303,14 @@ fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
     if out.is_empty() {
         Doc::default()
     } else {
-        blankline() + literal(weavon_data::concat3("@menu\n", &out, "\n@end menu")) + blankline()
+        pattern("\n\n@menu\n{}\n@end menu\n\n", [literal(out)])
     }
 }
 
+static TEXT: Escapes = Escapes::new("\u{a0}@ \n’'\n—---\n–--\n…@dots{}\n@@@\n{@{\n}@}");
+
 fn escape(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if c == '\u{a0}' {
-            out.push_str("@ ");
-            continue;
-        }
-        let c = match c {
-            '’' => '\'',
-            '—' => {
-                out.push_str("---");
-                continue;
-            }
-            '–' => {
-                out.push_str("--");
-                continue;
-            }
-            '…' => {
-                out.push_str("@dots{}");
-                continue;
-            }
-            _ => c,
-        };
-        if matches!(c, '@' | '{' | '}') {
-            out.push('@');
-        }
-        out.push(c);
-    }
-    out
+    TEXT.apply(text)
 }
 
 fn argument(text: &str) -> String {
@@ -430,24 +403,16 @@ impl Renderer<'_> {
                 } else {
                     "\n@end verbatim"
                 };
-                return (
-                    blankline()
-                        + literal(weavon_data::concat3("@verbatim\n", code, end))
-                        + blankline(),
-                    true,
-                );
+                let text = literal(weavon_data::concat3("@verbatim\n", code, end));
+                return (pattern("\n\n{}\n\n", [text]), true);
             }
             Block::RawBlock(b) if b.0 == FormatId::Texinfo => literal(b.1.as_str()) + cr(),
             Block::RawBlock(b) if b.0 == "tex" || b.0 == FormatId::Latex => tex(&b.1) + cr(),
             Block::RawBlock(..) => Doc::default(),
-            Block::BlockQuote(blocks) => {
-                text("@quotation")
-                    + cr()
-                    + self.inner_blocks(blocks).0
-                    + cr()
-                    + text("@end quotation")
-                    + cr()
-            }
+            Block::BlockQuote(blocks) => pattern(
+                "@quotation\n{}\n@end quotation\n",
+                [self.inner_blocks(blocks).0],
+            ),
             Block::Div(b) => {
                 let (_, blocks) = &**b;
                 let (body, line) = self.inner_blocks(blocks);
@@ -455,9 +420,10 @@ impl Renderer<'_> {
             }
             Block::HorizontalRule => {
                 return (
-                    literal(
-                        "@iftex\n@bigskip@hrule@bigskip\n@end iftex\n@ifnottex\n------------------------------------------------------------------------\n@end ifnottex",
-                    ) + blankline(),
+                    pattern(
+                        "@iftex\n@bigskip@hrule@bigskip\n@end iftex\n@ifnottex\n------------------------------------------------------------------------\n@end ifnottex\n\n",
+                        [],
+                    ),
                     true,
                 );
             }
@@ -482,15 +448,14 @@ impl Renderer<'_> {
                 );
             }
             Block::DefinitionList(items) => {
-                let mut out = vec![text("@table @asis"), cr()];
+                let mut out = Doc::default();
                 for (term, defs) in items {
-                    out.extend([text("@item ") + self.inlines(term), blankline()]);
+                    out += pattern("@item {}\n\n", [self.inlines(term)]);
                     for def in defs {
-                        out.push(self.blocks(def));
+                        out += self.blocks(def);
                     }
                 }
-                out.extend([text("@end table"), blankline()]);
-                return (hcat(out), true);
+                return (pattern("@table @asis\n{}@end table\n\n", [out]), true);
             }
             Block::Table(table) => return self.table_with_caption(table, None),
             Block::Figure(b) => {
@@ -512,28 +477,20 @@ impl Renderer<'_> {
                 } else {
                     command("caption", title) + cr()
                 };
-                text(float)
-                    + cr()
-                    + self.inner_blocks(blocks).0
-                    + cr()
-                    + caption
-                    + text("@end float")
-                    + cr()
+                pattern(
+                    "{}\n{}\n{}@end float\n",
+                    [text(float), self.inner_blocks(blocks).0, caption],
+                )
             }
         };
         (body, false)
     }
 
     fn list(&mut self, open: &str, close: &str, items: &[Vec<Block>]) -> Doc {
-        text(open)
-            + cr()
-            + hcat(
-                items
-                    .iter()
-                    .map(|item| text("@item") + cr() + self.blocks(item)),
-            )
-            + text(close)
-            + blankline()
+        let items = items
+            .iter()
+            .map(|item| pattern("@item\n{}", [self.blocks(item)]));
+        pattern("{}\n{}{}\n\n", [text(open), hcat(items), text(close)])
     }
 
     fn caption_blocks(&mut self, blocks: &[Block]) -> Doc {
@@ -569,51 +526,46 @@ impl Renderer<'_> {
             rows.push((head, cells));
         }
         let caption = caption.unwrap_or_else(|| self.caption_blocks(&table.caption.long));
-        let mut out = Vec::new();
-        if !caption.is_empty() {
-            out.extend([text("@float Table"), cr()]);
-        }
-        out.push(text("@multitable "));
+        let mut out = Doc::default();
         if table
             .col_specs
             .iter()
             .any(|spec| matches!(spec.width, weavon_ast::ColWidth::ColWidth(_)))
         {
-            out.push(text("@columnfractions "));
+            out += text("@columnfractions ");
             for spec in &table.col_specs {
                 let width = match spec.width {
                     weavon_ast::ColWidth::ColWidth(width) => width,
                     weavon_ast::ColWidth::ColWidthDefault => 0.0,
                 };
-                out.push(text(format!("{width:.2} ")));
+                out += text(format!("{width:.2} "));
             }
         } else {
             let Some(prototypes) = self.prototypes(&rows, table.col_specs.len()) else {
                 return (Doc::default(), false);
             };
             for prototype in prototypes {
-                out.push(text(weavon_data::concat3("{", &prototype, "} ")));
+                out += text(weavon_data::concat3("{", &prototype, "} "));
             }
         }
-        out.push(cr());
+        out += cr();
         for (head, cells) in rows {
-            out.extend([text(if head { "@headitem " } else { "@item " }), cr()]);
             let mut cells = cells.into_iter().filter(|cell| !cell.is_empty());
-            if let Some(cell) = cells.next() {
-                out.push(cell);
-                out.push(cr());
-            }
-            out.push(vcat(cells.map(|cell| text(" @tab ") + cell)));
-            out.push(cr());
+            let first = cells.next().map_or_else(Doc::default, |cell| cell + cr());
+            let name = text(if head { "@headitem " } else { "@item " });
+            let rest = vcat(cells.map(|cell| text(" @tab ") + cell));
+            out += pattern("{}\n{}{}\n", [name, first, rest]);
         }
-        out.extend([text("@end multitable"), cr()]);
         let final_line = caption.is_empty();
-        if final_line {
-            out.push(blankline());
+        let out = if final_line {
+            pattern("@multitable {}@end multitable\n\n", [out])
         } else {
-            out.extend([command("caption", caption), cr(), text("@end float"), cr()]);
-        }
-        (hcat(out), final_line)
+            pattern(
+                "@float Table\n@multitable {}@end multitable\n{}\n@end float\n",
+                [out, command("caption", caption)],
+            )
+        };
+        (out, final_line)
     }
 
     /// The `@multitable` line holds the text of each nested table again, so
@@ -784,7 +736,7 @@ fn example<'a>(items: impl Iterator<Item = &'a Inline>) -> Doc {
         Inline::Code(b) if !b.1.is_empty() => Some(literal(escape(&b.1))),
         _ => None,
     });
-    text("@example") + cr() + vcat(lines) + cr() + text("@end example")
+    pattern("@example\n{}\n@end example", [vcat(lines)])
 }
 
 fn tex(raw: &str) -> Doc {

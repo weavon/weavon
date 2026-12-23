@@ -29,19 +29,18 @@ pub(super) fn character_style(name: &str) -> String {
     } else {
         ""
     };
-    weavon_data::concat_slices(&[
-        "<CharacterStyle Self=\"CharacterStyle/",
-        &escaped,
-        "\" Name=\"",
-        &escaped,
-        "\"",
-        &props,
-        ">\n  <Properties>\n    <BasedOn type=\"object\">",
-        NORMAL,
-        "</BasedOn>",
-        font,
-        "\n  </Properties>\n</CharacterStyle>",
-    ])
+    fill(
+        "<CharacterStyle Self=\"CharacterStyle/{}\" Name=\"{}\"{}>\n  <Properties>\n    <BasedOn type=\"object\">{}</BasedOn>{}\n  </Properties>\n</CharacterStyle>",
+        &[&escaped, &escaped, &props, NORMAL, font],
+    )
+}
+
+pub(super) fn object_style(name: &str) -> String {
+    let name = xml(name);
+    fill(
+        "<ObjectStyle Self=\"ObjectStyle/{}\" Name=\"{}\">\n  <Properties>\n    <BasedOn type=\"string\">$ID/None</BasedOn>\n  </Properties>\n</ObjectStyle>",
+        &[&name, &name],
+    )
 }
 
 pub(super) fn paragraph_style(style: &str) -> String {
@@ -129,19 +128,8 @@ pub(super) fn paragraph_style(style: &str) -> String {
             "</NumberingFormat>",
         )
     });
-    weavon_data::concat_slices(&[
-        "<ParagraphStyle Self=\"ParagraphStyle/",
-        &name,
-        "\" Name=\"",
-        &name,
-        "\"",
-        &props,
-        ">\n  <Properties>\n    <BasedOn type=\"object\">",
-        BASE,
-        "</BasedOn>",
-        font,
-        &tabs,
-        &numbers,
-        "\n  </Properties>\n</ParagraphStyle>",
-    ])
+    fill(
+        "<ParagraphStyle Self=\"ParagraphStyle/{}\" Name=\"{}\"{}>\n  <Properties>\n    <BasedOn type=\"object\">{}</BasedOn>{}{}{}\n  </Properties>\n</ParagraphStyle>",
+        &[&name, &name, &props, BASE, font, &tabs, &numbers],
+    )
 }

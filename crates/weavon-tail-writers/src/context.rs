@@ -5,6 +5,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
+use crate::escapes::Escapes;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, MetaValue,
     Pandoc, QuoteType, Table,
@@ -12,7 +13,8 @@ use weavon_ast::{
 use weavon_core::shared::{sections::make_sections, stringify_meta};
 use weavon_core::{Context, Extension, FormatId, TopLevelDivision, WrapOption, WriterOptions};
 use weavon_layout::{
-    Doc, Parts, blankline, chomp, cr, flush, hcat, inside, literal, nest, nowrap, space, text, vcat,
+    Doc, Parts, blankline, chomp, cr, flush, hcat, literal, nest, nowrap, pattern, space, text,
+    vcat, vsep,
 };
 use weavon_templates::Val;
 
@@ -182,18 +184,14 @@ impl Renderer<'_> {
             Block::Para(items) => {
                 let body = self.inlines(items);
                 if self.options.extensions.contains(Extension::Tagging) {
-                    text("\\bpar") + cr() + body + cr() + text("\\epar") + blankline()
+                    pattern("\\bpar\n{}\n\\epar\n\n", [body])
                 } else {
                     body + blankline()
                 }
             }
             Block::LineBlock(lines) => {
-                text("\\startlines")
-                    + cr()
-                    + vcat(lines.iter().map(|line| self.inlines(line)))
-                    + cr()
-                    + text("\\stoplines")
-                    + blankline()
+                let lines = vcat(lines.iter().map(|line| self.inlines(line)));
+                pattern("\\startlines\n{}\n\\stoplines\n\n", [lines])
             }
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
@@ -214,14 +212,10 @@ impl Renderer<'_> {
                 literal(&b.1) + blankline()
             }
             Block::RawBlock(..) => Doc::default(),
-            Block::BlockQuote(blocks) => {
-                text("\\startblockquote")
-                    + cr()
-                    + chomp(self.blocks(blocks))
-                    + cr()
-                    + text("\\stopblockquote")
-                    + blankline()
-            }
+            Block::BlockQuote(blocks) => pattern(
+                "\\startblockquote\n{}\n\\stopblockquote\n\n",
+                [chomp(self.blocks(blocks))],
+            ),
             Block::Div(b) => {
                 if let Some((level, attr, title, rest)) = section(block) {
                     let mut out = Doc::default();
@@ -231,14 +225,9 @@ impl Renderer<'_> {
                 let (attr, blocks) = &**b;
                 let body = self.blocks(blocks);
                 if attr.id == "refs" {
-                    text("\\startcslreferences")
-                        + cr()
-                        + body
-                        + blankline()
-                        + text("\\stopcslreferences")
-                        + cr()
+                    pattern("\\startcslreferences\n{}\n\n\\stopcslreferences\n", [body])
                 } else {
-                    blankline() + self.scope(attr, body) + blankline()
+                    pattern("\n\n{}\n\n", [self.scope(attr, body)])
                 }
             }
             Block::HorizontalRule => text("\\thinrule") + blankline(),
@@ -248,49 +237,37 @@ impl Renderer<'_> {
             }
             Block::BulletList(items) => self.list(None, items),
             Block::DefinitionList(items) => hcat(items.iter().map(|(term, defs)| {
-                argument("startdescription", self.inlines(term))
-                    + cr()
-                    + nest(
-                        2,
-                        weavon_layout::vsep(defs.iter().map(|def| chomp(self.blocks(def)))),
-                    )
-                    + cr()
-                    + text("\\stopdescription")
-                    + blankline()
+                let term = self.inlines(term);
+                let defs = vsep(defs.iter().map(|def| chomp(self.blocks(def))));
+                pattern(
+                    "\\startdescription{{}}\n{}\n\\stopdescription\n\n",
+                    [term, nest(2, defs)],
+                )
             })),
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
                 let title = self.caption_content(&caption.long);
-                let mut args = Vec::new();
-                if !attr.id.is_empty() {
-                    args.push(text(weavon_data::concat3(
-                        "reference=",
-                        &(reference(&attr.id)),
-                        ",",
-                    )));
-                }
-                args.push(inside(text("title={"), text("}"), title));
+                let id = if attr.id.is_empty() {
+                    Doc::default()
+                } else {
+                    pattern("reference={},", [text(reference(&attr.id))])
+                };
                 let content = chomp(self.blocks(blocks));
                 let content = if blocks
                     .iter()
                     .any(|block| matches!(block, Block::Figure(..)))
                 {
-                    text("\\startfloatcombination")
-                        + cr()
-                        + content
-                        + blankline()
-                        + text("\\stopfloatcombination")
+                    pattern(
+                        "\\startfloatcombination\n{}\n\n\\stopfloatcombination",
+                        [content],
+                    )
                 } else {
                     content
                 };
-                text("\\startplacefigure[")
-                    + hcat(args)
-                    + text("]")
-                    + cr()
-                    + content
-                    + cr()
-                    + text("\\stopplacefigure")
-                    + blankline()
+                pattern(
+                    "\\startplacefigure[{}title={{}}]\n{}\n\\stopplacefigure\n\n",
+                    [id, title, content],
+                )
             }
             Block::Table(table) => self.table(table),
         }
@@ -325,7 +302,7 @@ impl Renderer<'_> {
                         if !first.is_empty() {
                             weavon_data::push_slices(
                                 &mut output,
-                                &["\\", kind.name(), "Tok{", &escape_code(first), "}"],
+                                &["\\", kind.name(), "Tok{", &CODE.apply(first), "}"],
                             );
                         }
                         for (kind, source) in tokens {
@@ -336,7 +313,7 @@ impl Renderer<'_> {
                             } else {
                                 weavon_data::push_slices(
                                     &mut output,
-                                    &["\\", kind.name(), "Tok{", &escape_code(&source), "}"],
+                                    &["\\", kind.name(), "Tok{", &CODE.apply(&source), "}"],
                                 );
                             }
                         }
@@ -382,70 +359,51 @@ impl Renderer<'_> {
             _ if attr.has_class("unnumbered") && attr.has_class("unlisted") => "subject",
             _ => "sectionlevel",
         };
-        let mut props = vec![
-            text(weavon_data::concat3("\\start", command, "[title={")),
-            self.inlines(title),
-            text("}"),
-        ];
-        if !attr.id.is_empty() {
-            props.push(text(weavon_data::concat3(
-                ",reference={",
-                &reference(&attr.id),
-                "}",
-            )));
-        }
-        if attr.has_class("unnumbered") {
-            props.push(text(",number=no,incrementnumber=no"));
-        }
-        props.push(text("]"));
+        let title = self.inlines(title);
+        let id = if attr.id.is_empty() {
+            Doc::default()
+        } else {
+            pattern(",reference={{}}", [text(reference(&attr.id))])
+        };
+        let number = text(if attr.has_class("unnumbered") {
+            ",number=no,incrementnumber=no"
+        } else {
+            ""
+        });
         let end = if matches!(blocks.last(), Some(Block::Div(b)) if b.0.id == "refs") {
             cr()
         } else {
             blankline()
         };
-        out.push(hcat(props) + blankline());
+        out.push(pattern(
+            "\\start{}[title={{}}{}{}]\n\n",
+            [text(command), title, id, number],
+        ));
         self.blocks_into(blocks, out);
         out.push(end + text(weavon_data::concat2("\\stop", command)) + blankline());
     }
 
     fn scope(&self, attr: &Attr, body: Doc) -> Doc {
-        let mut start = Vec::new();
-        let mut end = Vec::new();
-        if let Some(lang) = attr.get("lang") {
-            start.push(
-                text(weavon_data::concat3(
-                    "\\start\\language[",
-                    &(lang_name(lang)),
-                    "]",
-                )) + cr(),
-            );
-            end.push(text("\\stop") + blankline());
+        let lang = attr.get("lang");
+        let mut body = body;
+        if !attr.id.is_empty() {
+            let id = text(reference(&attr.id));
+            body = pattern("\\reference[{}]{}%\n{}", [id, text("{}"), body]);
         }
         if let Some(dir) = attr.get("dir") {
-            start.push(
-                text(weavon_data::concat3(
-                    "\\startalignment[",
-                    direction(dir),
-                    "]",
-                )) + cr(),
-            );
-            let spacing = if attr.get("lang").is_some() {
-                cr()
-            } else {
-                blankline()
-            };
-            end.push(text("\\stopalignment") + spacing);
-        }
-        if !attr.id.is_empty() {
-            start.push(
-                text(weavon_data::concat3(
-                    "\\reference[",
-                    &reference(&attr.id),
-                    "]{}%",
-                )) + cr(),
+            let end = if lang.is_some() { cr() } else { blankline() };
+            body = pattern(
+                "\\startalignment[{}]\n{}\\stopalignment{}",
+                [text(direction(dir)), body, end],
             );
         }
-        hcat(start) + body + hcat(end.into_iter().rev())
+        if let Some(lang) = lang {
+            body = pattern(
+                "\\start\\language[{}]\n{}\\stop\n\n",
+                [text(lang_name(lang)), body],
+            );
+        }
+        body
     }
 
     fn list(&mut self, attrs: Option<&ListAttributes>, items: &[Vec<Block>]) -> Doc {
@@ -497,14 +455,13 @@ impl Renderer<'_> {
         let body = hcat(
             items
                 .iter()
-                .map(|item| text("\\item") + cr() + nest(2, chomp(self.blocks(item))) + cr()),
+                .map(|item| pattern("\\item\n{}\n", [nest(2, chomp(self.blocks(item)))])),
         );
         self.list_depth -= usize::from(attrs.is_some());
-        text(open + &extras)
-            + cr()
-            + body
-            + text(weavon_data::concat2("\\stop", command))
-            + blankline()
+        pattern(
+            "{}\n{}\\stop{}\n\n",
+            [text(open + &extras), body, text(command)],
+        )
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {
@@ -518,14 +475,12 @@ impl Renderer<'_> {
     fn inline(&mut self, item: &Inline) -> Doc {
         match item {
             Inline::Str(value) => {
-                for c in value.chars() {
-                    let bytes = escaped_char(c).map_or_else(|| c.len_utf8(), str::len);
-                    if super::charge_output(&mut self.text_budget, bytes).is_err() {
-                        self.text_limit_exceeded = true;
-                        return Doc::default();
-                    }
+                let bytes = TEXT.applied_len(value);
+                if super::charge_output(&mut self.text_budget, bytes).is_err() {
+                    self.text_limit_exceeded = true;
+                    return Doc::default();
                 }
-                text(escape(value))
+                text(TEXT.apply(value))
             }
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
@@ -557,18 +512,11 @@ impl Renderer<'_> {
                     body = styled(direction(dir), body);
                 }
                 if let Some(lang) = attr.get("lang") {
-                    body = inside(
-                        text(weavon_data::concat3("{\\language[", &lang_name(lang), "]")),
-                        text("}"),
-                        body,
-                    );
+                    body = pattern("{\\language[{}]{}}", [text(lang_name(lang)), body]);
                 }
                 if !attr.id.is_empty() {
-                    body = text(weavon_data::concat3(
-                        "\\reference[",
-                        &reference(&attr.id),
-                        "]{}",
-                    )) + body;
+                    let id = text(reference(&attr.id));
+                    body = pattern("\\reference[{}]{}{}", [id, text("{}"), body]);
                 }
                 body
             }
@@ -588,9 +536,7 @@ impl Renderer<'_> {
                             (sep).encode_utf8(&mut [0; 4]),
                         )))
                     } else {
-                        let escaped = code
-                            .replace('{', "/BTEX\\letteropenbrace /ETEX")
-                            .replace('}', "/BTEX\\letterclosebrace /ETEX");
+                        let escaped = TYPE.apply(code);
                         nowrap(text(weavon_data::concat3(
                             "\\type[escape=yes]{",
                             &escaped,
@@ -603,9 +549,9 @@ impl Renderer<'_> {
             }
             Inline::Math(kind, math) => {
                 if *kind == MathType::DisplayMath {
-                    cr() + text("\\startformula ") + literal(math) + text(" \\stopformula") + cr()
+                    pattern("\n\\startformula {} \\stopformula\n", [literal(math)])
                 } else {
-                    nowrap(inside(text("$"), text("$"), literal(math)))
+                    nowrap(pattern("${}$", [literal(math)]))
                 }
             }
             Inline::Note(blocks) => {
@@ -615,7 +561,10 @@ impl Renderer<'_> {
                     has_code_block |= matches!(block, Block::CodeBlock(..));
                 });
                 if has_code_block {
-                    text("\\startbuffer ") + body + text("\\stopbuffer\\footnote{\\getbuffer}")
+                    pattern(
+                        "\\startbuffer {}\\stopbuffer\\footnote{\\getbuffer}",
+                        [body],
+                    )
                 } else {
                     argument("footnote", body)
                 }
@@ -623,7 +572,7 @@ impl Renderer<'_> {
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
                 let label = self.inlines(items);
-                let url = target.url.replace('%', "\\%").replace('#', "\\#");
+                let url = URL.apply(&target.url);
                 if !target.url.starts_with('#')
                     && label.render_limited(url.len()).as_deref() == Some(url.as_str())
                 {
@@ -640,7 +589,7 @@ impl Renderer<'_> {
                 }
                 let dest = target.url.strip_prefix('#').map_or_else(
                     || weavon_data::concat3("url(", &url, ")"),
-                    |id| reference(&escape(id)),
+                    |id| reference(&TEXT.apply(id)),
                 );
                 argument("goto", label) + text(weavon_data::concat3("[", &dest, "]"))
             }
@@ -680,49 +629,33 @@ impl Renderer<'_> {
     }
 }
 
-fn escaped_char(c: char) -> Option<&'static str> {
-    match c {
-        '’' => Some("'"),
-        '\u{a0}' => Some("~"),
-        '{' => Some("\\{"),
-        '}' => Some("\\}"),
-        '[' => Some("{[}"),
-        ']' => Some("{]}"),
-        '#' => Some("\\#"),
-        '$' => Some("\\$"),
-        '%' => Some("\\letterpercent{}"),
-        '\\' => Some("\\letterbackslash{}"),
-        '~' => Some("\\lettertilde{}"),
-        '—' => Some("---"),
-        '–' => Some("--"),
-        '…' => Some("\\ldots{}"),
-        '|' => Some("\\letterbar{}"),
-        _ => None,
-    }
-}
+static TEXT: Escapes = Escapes::new(concat!(
+    "’'\n\u{a0}~\n{\\{\n}\\}\n[{[}\n]{]}\n#\\#\n$\\$\n",
+    "%\\letterpercent{}\n\\\\letterbackslash{}\n~\\lettertilde{}\n",
+    "—---\n–--\n…\\ldots{}\n|\\letterbar{}",
+));
 
-fn escape(value: &str) -> String {
-    let mut out = String::new();
-    for c in value.chars() {
-        if let Some(text) = escaped_char(c) {
-            out.push_str(text);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
+static CODE: Escapes = Escapes::new(concat!(
+    "{\\letteropenbrace{}\n}\\letterclosebrace{}\n#\\letterhash{}\n$\\letterdollar{}\n",
+    "_\\letterunderscore{}\n%\\letterpercent{}\n\\\\letterbackslash{}\n",
+    "~\\lettertilde{}\n|\\letterbar{}",
+));
+
+static TYPE: Escapes =
+    Escapes::new("{/BTEX\\letteropenbrace /ETEX\n}/BTEX\\letterclosebrace /ETEX");
+
+static URL: Escapes = Escapes::new("%\\%\n#\\#");
+
+static REFERENCE: Escapes = Escapes::new(
+    "\"ux22\n#ux23\n%ux25\n(ux28\n)ux29\n,ux2c\n=ux3d\n[ux5b\n\\ux5c\n]ux5d\n{ux7b\n|ux7c\n}ux7d",
+);
 
 fn styled(name: &str, body: Doc) -> Doc {
-    inside(
-        text(weavon_data::concat2("{\\", name)) + space(),
-        text("}"),
-        body,
-    )
+    pattern("{\\{}{}{}}", [text(name), space(), body])
 }
 
 fn argument(name: &str, body: Doc) -> Doc {
-    inside(text(weavon_data::concat3("\\", name, "{")), text("}"), body)
+    pattern("\\{}{{}}", [text(name), body])
 }
 
 fn lang_name(lang: &str) -> String {
@@ -738,15 +671,7 @@ fn direction(dir: &str) -> &'static str {
 }
 
 fn reference(id: &str) -> String {
-    let mut out = String::new();
-    for c in id.chars() {
-        if "\"#%(),=[\\]{|}".contains(c) {
-            let _ = write!(out, "ux{:x}", u32::from(c));
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    REFERENCE.apply(id)
 }
 
 pub(super) fn dimension(value: &str, dpi: i64) -> Option<String> {
@@ -768,25 +693,6 @@ pub(super) fn dimension(value: &str, dpi: i64) -> Option<String> {
         decimal.trim_end_matches('0').trim_end_matches('.'),
         unit,
     ))
-}
-
-fn escape_code(source: &str) -> String {
-    let mut out = String::new();
-    for c in source.chars() {
-        match c {
-            '{' => out.push_str("\\letteropenbrace{}"),
-            '}' => out.push_str("\\letterclosebrace{}"),
-            '#' => out.push_str("\\letterhash{}"),
-            '$' => out.push_str("\\letterdollar{}"),
-            '_' => out.push_str("\\letterunderscore{}"),
-            '%' => out.push_str("\\letterpercent{}"),
-            '\\' => out.push_str("\\letterbackslash{}"),
-            '~' => out.push_str("\\lettertilde{}"),
-            '|' => out.push_str("\\letterbar{}"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 fn highlighting_commands(theme: &weavon_highlight::Style) -> String {

@@ -2,14 +2,17 @@ use std::cell::RefCell;
 use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
+use crate::escapes::Escapes;
 use weavon_ast::{
     Attr, Block, Inline, ListNumberStyle, MathType, Pandoc, QuoteType, Table, Target,
 };
 use weavon_core::shared::stringify;
 use weavon_core::{Context, FormatId, WriterOptions};
-use weavon_layout::{Doc, Parts, blankline, chomp, cr, empty, hcat, literal, space, vcat};
+use weavon_layout::{
+    Doc, Parts as _, chomp, cr, empty, hcat, literal, literal_static, pattern, space, vcat,
+};
 
-use super::{append_output, charge_output, check_layout, check_output};
+use super::{Budget, check_output, fill, output_limit_error};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
@@ -90,49 +93,52 @@ pub(super) fn write(
     options: &WriterOptions,
     context: &Context,
 ) -> Result<String> {
-    let renderer = RefCell::new(Renderer {
+    let limit = context.limits.max_input_size;
+    let mut renderer = Renderer {
         dialect,
         notes: Vec::new(),
-        limit: context.limits.max_input_size,
-        note_budget: context.limits.max_input_size,
-    });
-    let limit = context.limits.max_input_size;
-    if options.template.is_none() {
+        limit,
+        over_limit: false,
+        note_budget: Budget::new(limit),
+    };
+    let output = if options.template.is_none() {
         let mut body = super::fragment_stream(context, None);
-        renderer.write_ref().blocks_into(&doc.blocks, &mut body)?;
-        append_notes(dialect, &mut renderer.write_ref().notes, &mut body);
-        let output = super::finish_fragment(body)?;
-        check_output(output.len(), limit)?;
-        return Ok(output);
-    }
-    let mut body = renderer.write_ref().blocks(&doc.blocks)?;
-    if !renderer.read_ref().notes.is_empty() {
-        append_notes(dialect, &mut renderer.write_ref().notes, &mut body);
-        check_layout(&body, limit)?;
-    }
-    let output = super::render_template_unwrapped(
-        doc,
-        options,
-        context,
-        body,
-        &mut |blocks| renderer.write_ref().blocks(blocks).map_err(Into::into),
-        &mut |inlines| renderer.write_ref().inlines(inlines).map_err(Into::into),
-        [],
-    )?;
-    check_output(output.len(), context.limits.max_input_size)?;
+        for block in &doc.blocks {
+            body.push_below_blank(renderer.block(block));
+        }
+        for note in renderer.take_notes() {
+            body.push(note);
+        }
+        renderer.checked(())?;
+        super::finish_fragment(body)?
+    } else {
+        let mut body = renderer.blocks(&doc.blocks);
+        for note in renderer.take_notes() {
+            body.push(note);
+        }
+        let body = renderer.bound(body);
+        renderer.checked(())?;
+        let renderer = RefCell::new(renderer);
+        super::render_template_unwrapped(
+            doc,
+            options,
+            context,
+            body,
+            &mut |blocks| {
+                let mut renderer = renderer.write_ref();
+                let doc = renderer.blocks(blocks);
+                renderer.checked(doc)
+            },
+            &mut |inlines| {
+                let mut renderer = renderer.write_ref();
+                let doc = renderer.inlines(inlines);
+                renderer.checked(doc)
+            },
+            [],
+        )?
+    };
+    check_output(output.len(), limit)?;
     Ok(output)
-}
-
-fn append_notes(dialect: Dialect, notes: &mut Vec<Doc>, body: &mut impl Parts) {
-    if notes.is_empty() {
-        return;
-    }
-    body.push(blankline() + literal(dialect.rule()));
-    for (index, note) in std::mem::take(notes).into_iter().enumerate() {
-        body.push(
-            blankline() + literal(weavon_data::wrap_u64("(", (index + 1) as u64, ") ")) + note,
-        );
-    }
 }
 
 fn tag(name: &str, content: Doc) -> Doc {
@@ -175,333 +181,254 @@ struct Renderer {
     dialect: Dialect,
     notes: Vec<Doc>,
     limit: u64,
-    note_budget: u64,
+    over_limit: bool,
+    note_budget: Budget,
 }
 
 impl Renderer {
-    fn blocks(&mut self, blocks: &[Block]) -> Result<Doc> {
-        let mut doc = Doc::default();
-        self.blocks_into(blocks, &mut doc)?;
-        check_layout(&doc, self.limit)?;
-        Ok(doc)
-    }
-
-    fn blocks_into(&mut self, blocks: &[Block], out: &mut impl Parts) -> Result<()> {
-        for block in blocks {
-            out.push_below_blank(self.block(block)?);
+    fn checked<T>(&self, value: T) -> weavon_core::Result<T> {
+        if self.over_limit {
+            return Err(output_limit_error());
         }
-        Ok(())
+        Ok(value)
     }
 
-    fn block(&mut self, block: &Block) -> Result<Doc> {
-        let output = match block {
+    fn bound(&mut self, doc: Doc) -> Doc {
+        self.over_limit |= doc.estimated_size() as u64 > self.limit;
+        if self.over_limit { empty() } else { doc }
+    }
+
+    fn take_notes(&mut self) -> Vec<Doc> {
+        let notes = std::mem::take(&mut self.notes);
+        let mut docs = Vec::new();
+        if !notes.is_empty() {
+            docs.push(pattern("\n\n{}", [literal_static(self.dialect.rule())]));
+        }
+        for (index, note) in notes.into_iter().enumerate() {
+            docs.push(pattern("\n\n{} {}", [note_mark(index), note]));
+        }
+        docs
+    }
+
+    fn blocks(&mut self, blocks: &[Block]) -> Doc {
+        let mut doc = Doc::default();
+        for block in blocks {
+            doc.push_below_blank(self.block(block));
+        }
+        self.bound(doc)
+    }
+
+    fn block(&mut self, block: &Block) -> Doc {
+        if self.over_limit {
+            return empty();
+        }
+        let doc = match block {
             Block::Plain(items) | Block::Para(items) => return self.inlines(items),
+            Block::Div(b) => return self.blocks(&b.1),
             Block::LineBlock(lines) => {
                 let mut parts = Vec::with_capacity(lines.len());
                 for line in lines {
-                    parts.push(self.inlines(line)?);
+                    parts.push(self.inlines(line));
                 }
-                let doc = vcat(parts);
-                check_layout(&doc, self.limit)?;
-                return Ok(doc);
+                vcat(parts)
             }
             Block::Header(b) => {
-                let (level, _, items) = &**b;
-                self.dialect.heading(*level, self.inlines(items)?)
+                let content = self.inlines(&b.2);
+                self.dialect.heading(b.0, content)
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                let language = attr
-                    .classes
-                    .first()
-                    .filter(|_| self.dialect != Dialect::Fluxbb);
-                check_output(
-                    code.len()
-                        .saturating_add(language.map_or(0, weavon_ast::Text::len)),
-                    self.limit,
-                )?;
-                let open = language
-                    .map_or_else(|| "code".into(), |lang| weavon_data::concat2("code=", lang));
+                let open = match attr.classes.first() {
+                    Some(language) if self.dialect != Dialect::Fluxbb => {
+                        weavon_data::concat2("code=", language)
+                    }
+                    _ => "code".into(),
+                };
                 let code = code.strip_suffix('\n').unwrap_or(code);
                 pair(&open, "code", literal(weavon_data::concat2(code, "\n")))
             }
-            Block::BlockQuote(blocks) => {
-                literal("[quote]") + cr() + self.blocks(blocks)? + cr() + literal("[/quote]")
-            }
-            Block::BulletList(items) => return self.list(None, items),
-            Block::OrderedList(b) => {
-                let (attr, items) = &**b;
-                return self.list(Some(attr.style), items);
-            }
-            Block::DefinitionList(items) => return self.definitions(items),
-            Block::HorizontalRule => literal(self.dialect.rule()),
-            Block::Div(b) => {
-                let (_, blocks) = &**b;
-                return self.blocks(blocks);
-            }
+            Block::BlockQuote(blocks) => pattern("[quote]\n{}\n[/quote]", [self.blocks(blocks)]),
+            Block::BulletList(items) => self.list(None, items),
+            Block::OrderedList(b) => self.list(Some(b.0.style), &b.1),
+            Block::DefinitionList(items) => self.definitions(items),
+            Block::HorizontalRule => literal_static(self.dialect.rule()),
             Block::Figure(b) => {
                 let (_, caption, blocks) = &**b;
-                let a = self.blocks(blocks)?;
-                let b = self.blocks(&caption.long)?;
-                let doc = vcat([a, b]);
-                check_layout(&doc, self.limit)?;
-                return Ok(doc);
+                vcat([self.blocks(blocks), self.blocks(&caption.long)])
             }
-            Block::Table(table) => return self.table(table),
-            Block::RawBlock(b) if b.0 == FormatId::Bbcode => {
-                let (_, text) = &**b;
-                check_output(text.len(), self.limit)?;
-                literal(text.as_str())
-            }
-            Block::RawBlock(..) => empty(),
+            Block::Table(table) => self.table(table),
+            Block::RawBlock(b) if b.0 == FormatId::Bbcode => literal(b.1.as_str()),
+            Block::RawBlock(..) => return empty(),
         };
-        check_layout(&output, self.limit)?;
-        Ok(output)
+        self.bound(doc)
     }
 
-    fn definitions(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Result<Doc> {
-        let doc = if self.dialect == Dialect::Hubzilla {
-            let mut parts = vec![literal("[dl terms=\"b\"]"), cr()];
-            for (term, definitions) in items {
-                let term = self.inlines(term)?;
-                parts.extend([literal("[*= "), term, literal("]"), cr()]);
+    fn definitions(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Doc {
+        let mut entries = Vec::new();
+        for (term, definitions) in items {
+            let term = self.inlines(term);
+            if self.dialect == Dialect::Hubzilla {
+                entries.push(pattern("[*= {}]\n", [term]));
                 for definition in definitions {
-                    let definition = self.blocks(definition)?;
-                    parts.extend([definition, cr()]);
+                    entries.push(pattern("{}\n", [self.blocks(definition)]));
                 }
+            } else {
+                entries.push(pattern("{}\n{}", [term, self.list(None, definitions)]));
             }
-            parts.push(literal("[/dl]"));
-            hcat(parts)
-        } else {
-            let mut entries = Vec::with_capacity(items.len());
-            for (term, definitions) in items {
-                let term = self.inlines(term)?;
-                let definitions = self.list(None, definitions)?;
-                entries.push(term + cr() + definitions);
-            }
-            vcat(entries)
-        };
-        check_layout(&doc, self.limit)?;
-        Ok(doc)
-    }
-
-    fn list(&mut self, ordered: Option<ListNumberStyle>, items: &[Vec<Block>]) -> Result<Doc> {
-        let (open, close) = self.dialect.list(ordered);
-        let mut parts = vec![literal(weavon_data::concat3("[", open, "]")), cr()];
-        for item in items {
-            let text = self.blocks(item)?;
-            parts.extend([literal("[*]"), text, cr()]);
         }
-        parts.push(literal(weavon_data::concat3("[/", close, "]")));
-        let doc = hcat(parts);
-        check_layout(&doc, self.limit)?;
-        Ok(doc)
+        if self.dialect == Dialect::Hubzilla {
+            pattern("[dl terms=\"b\"]\n{}[/dl]", [hcat(entries)])
+        } else {
+            vcat(entries)
+        }
     }
 
-    fn table(&mut self, table: &Table) -> Result<Doc> {
-        let caption = self.blocks(&table.caption.long)?;
+    fn list(&mut self, ordered: Option<ListNumberStyle>, items: &[Vec<Block>]) -> Doc {
+        let (open, close) = self.dialect.list(ordered);
+        let mut parts = vec![cr()];
+        for item in items {
+            parts.push(pattern("[*]{}\n", [self.blocks(item)]));
+        }
+        pair(open, close, hcat(parts))
+    }
+
+    fn table(&mut self, table: &Table) -> Doc {
+        let caption = self.blocks(&table.caption.long);
         if matches!(self.dialect, Dialect::Fluxbb | Dialect::Phpbb) {
-            let doc = vcat([caption, literal("(TABLE)")]);
-            check_layout(&doc, self.limit)?;
-            return Ok(doc);
+            return vcat([caption, literal_static("(TABLE)")]);
         }
         let rows = super::rows(table);
         if !rows
             .iter()
             .all(|(_, row)| row.cells.iter().all(|cell| is_simple_cell(&cell.content)))
         {
-            return Ok(caption);
+            return caption;
         }
-        let mut parts = vec![literal("[table]"), cr()];
+        let mut lines = Vec::with_capacity(rows.len());
         for (head, row) in rows {
-            let cell_tag = if head { "th" } else { "td" };
-            parts.push(literal("[tr]"));
+            let mut cells = Vec::with_capacity(row.cells.len());
             for cell in &row.cells {
-                let text = chomp(self.blocks(&cell.content)?);
-                parts.push(tag(cell_tag, text));
+                let text = chomp(self.blocks(&cell.content));
+                cells.push(tag(if head { "th" } else { "td" }, text));
             }
-            parts.extend([literal("[/tr]"), cr()]);
+            lines.push(pattern("[tr]{}[/tr]\n", [hcat(cells)]));
         }
-        parts.push(literal("[/table]"));
-        let doc = vcat([caption, hcat(parts)]);
-        check_layout(&doc, self.limit)?;
-        Ok(doc)
+        vcat([caption, pattern("[table]\n{}[/table]", [hcat(lines)])])
     }
 
-    fn inlines(&mut self, items: &[Inline]) -> Result<Doc> {
+    fn inlines(&mut self, items: &[Inline]) -> Doc {
         let mut parts = Vec::with_capacity(items.len());
         for item in items {
-            parts.push(self.inline(item)?);
+            if self.over_limit {
+                break;
+            }
+            parts.push(self.inline(item));
         }
-        let doc = hcat(parts);
-        check_layout(&doc, self.limit)?;
-        Ok(doc)
+        self.bound(hcat(parts))
     }
 
-    fn inline(&mut self, item: &Inline) -> Result<Doc> {
-        let styled = |renderer: &mut Self, name, items: &[Inline]| {
-            renderer.inlines(items).map(|doc| tag(name, doc))
-        };
-        let output = match item {
-            Inline::Str(text) => literal(unsmart(text, self.limit)?),
-            Inline::Space | Inline::SoftBreak => space(),
-            Inline::LineBreak => cr(),
-            Inline::Strong(items) => styled(self, "b", items)?,
-            Inline::Emph(items) => styled(self, "i", items)?,
-            Inline::Underline(items) => styled(self, "u", items)?,
-            Inline::Strikeout(items) => styled(
-                self,
-                if self.dialect == Dialect::Steam {
-                    "strike"
-                } else {
-                    "s"
-                },
-                items,
-            )?,
+    fn inline(&mut self, item: &Inline) -> Doc {
+        let (name, items) = match item {
+            Inline::Str(text) => return literal(unsmart(text)),
+            Inline::Space | Inline::SoftBreak => return space(),
+            Inline::LineBreak => return cr(),
+            Inline::Strong(items) => ("b", items),
+            Inline::Emph(items) => ("i", items),
+            Inline::Underline(items) => ("u", items),
+            Inline::Strikeout(items) if self.dialect == Dialect::Steam => ("strike", items),
+            Inline::Strikeout(items) => ("s", items),
             Inline::Superscript(items) | Inline::Subscript(items) | Inline::SmallCaps(items) => {
                 return self.inlines(items);
             }
-            Inline::Span(b) => {
-                let (_, items) = &**b;
-                return self.inlines(items);
-            }
-            Inline::Cite(b) => {
-                let (_, items) = &**b;
-                return self.inlines(items);
-            }
+            Inline::Span(b) => return self.inlines(&b.1),
+            Inline::Cite(b) => return self.inlines(&b.1),
             Inline::Quoted(kind, items) => {
-                let quote = if *kind == QuoteType::SingleQuote {
-                    "'"
+                let marks = if *kind == QuoteType::SingleQuote {
+                    "'{}'"
                 } else {
-                    "\""
+                    "\"{}\""
                 };
-                literal(quote) + self.inlines(items)? + literal(quote)
+                return pattern(marks, [self.inlines(items)]);
             }
-            Inline::Code(b) => {
-                let (_, text) = &**b;
-                check_output(text.len(), self.limit)?;
-                self.dialect.inline_code(text)
-            }
+            Inline::Code(b) => return self.dialect.inline_code(&b.1),
             Inline::Math(MathType::DisplayMath, text) => {
-                check_output(text.len(), self.limit)?;
                 let open = if self.dialect == Dialect::Fluxbb {
                     "code"
                 } else {
                     "code=latex"
                 };
-                pair(
-                    open,
-                    "code",
-                    literal(weavon_data::concat3("$$", text, "$$\n")),
-                )
+                return pair(open, "code", literal(fill("$${}$$\n", &[text])));
             }
             Inline::Math(MathType::InlineMath, text) => {
-                check_output(text.len(), self.limit)?;
-                self.dialect
-                    .inline_code(&weavon_data::concat3("$", text, "$"))
+                return self.dialect.inline_code(&fill("${}$", &[text]));
             }
-            Inline::Link(b) => {
-                let (_, items, target) = &**b;
-                return self.link(items, target);
-            }
-            Inline::Image(b) => {
-                let (attr, items, target) = &**b;
-                return self.image(attr, items, target);
-            }
+            Inline::Link(b) => return self.link(&b.1, &b.2),
+            Inline::Image(b) => return self.image(&b.0, &b.1, &b.2),
             Inline::Note(blocks) => {
                 let index = self.notes.len();
                 self.notes.push(empty());
-                let note = self.blocks(blocks)?;
-                charge_output(
-                    &mut self.note_budget,
-                    note.estimated_size().saturating_add(5),
-                )?;
+                let note = self.blocks(blocks);
+                self.over_limit |= !self
+                    .note_budget
+                    .charge(note.estimated_size().saturating_add(5));
                 if let Some(slot) = self.notes.get_mut(index) {
                     *slot = note;
                 }
-                literal(weavon_data::wrap_u64("(", (index + 1) as u64, ")"))
+                return note_mark(index);
             }
-            Inline::RawInline(b) if b.0 == FormatId::Bbcode => {
-                let (_, text) = &**b;
-                check_output(text.len(), self.limit)?;
-                literal(text.as_str())
-            }
-            Inline::RawInline(..) => empty(),
+            Inline::RawInline(b) if b.0 == FormatId::Bbcode => return literal(b.1.as_str()),
+            Inline::RawInline(..) => return empty(),
         };
-        check_layout(&output, self.limit)?;
-        Ok(output)
+        tag(name, self.inlines(items))
     }
 
-    fn link(&mut self, items: &[Inline], target: &Target) -> Result<Doc> {
-        let label_doc = self.inlines(items)?;
-        let label = label_doc.render(None);
-        let output = if let Some(address) = target.url.strip_prefix("mailto:")
-            && !matches!(self.dialect, Dialect::Hubzilla | Dialect::Steam)
-        {
-            if label == address {
-                tag("email", label_doc)
-            } else {
-                check_output(address.len(), self.limit)?;
-                pair(&weavon_data::concat2("email=", address), "email", label_doc)
+    fn link(&mut self, items: &[Inline], target: &Target) -> Doc {
+        let content = self.inlines(items);
+        let label = content.render(None);
+        let (name, address) = match target.url.strip_prefix("mailto:") {
+            Some(address) if !matches!(self.dialect, Dialect::Hubzilla | Dialect::Steam) => {
+                ("email", address)
             }
-        } else if label == target.url || target.url.is_empty() {
-            tag("url", label_doc)
+            _ => ("url", target.url.as_str()),
+        };
+        if label == address || target.url.is_empty() {
+            tag(name, content)
         } else {
-            check_output(target.url.len(), self.limit)?;
-            pair(
-                &weavon_data::concat2("url=", &(target.url)),
-                "url",
-                label_doc,
-            )
-        };
-        check_layout(&output, self.limit)?;
-        Ok(output)
+            pair(&weavon_data::concat3(name, "=", address), name, content)
+        }
     }
 
-    fn image(&mut self, attr: &Attr, items: &[Inline], target: &Target) -> Result<Doc> {
+    fn image(&mut self, attr: &Attr, items: &[Inline], target: &Target) -> Doc {
         if self.dialect == Dialect::Steam {
-            return Ok(empty());
+            return empty();
         }
-        check_output(target.url.len(), self.limit)?;
-        let alt = unsmart(&stringify(items), self.limit)?;
-        let open = match self.dialect {
-            Dialect::Phpbb => "img".into(),
-            Dialect::Fluxbb if !alt.is_empty() => weavon_data::concat2(
-                "img=",
-                &(self.inlines(items)?.render(None).replace(['[', ']'], "")),
-            ),
+        let alt = unsmart(&stringify(items));
+        let mut open = String::from("img");
+        match self.dialect {
+            Dialect::Phpbb => {}
+            Dialect::Fluxbb if !alt.is_empty() => {
+                open.push('=');
+                open.push_str(&self.inlines(items).render(None).replace(['[', ']'], ""));
+            }
             _ => {
-                let mut open = String::from("img");
                 for (key, value) in [("alt", alt.as_str()), ("title", target.title.as_str())] {
                     if !value.is_empty() {
-                        check_output(value.len(), self.limit)?;
-                        append_output(
-                            &mut open,
-                            &weavon_data::concat5(" ", key, "=\"", value, "\""),
-                            self.limit,
-                        )?;
+                        open.push_str(&fill(" {}=\"{}\"", &[key, value]));
                     }
                 }
                 if self.dialect == Dialect::Xenforo
                     && let Some(width) = percent_width(attr)
                 {
-                    append_output(
-                        &mut open,
-                        &weavon_data::concat2(" width=", width),
-                        self.limit,
-                    )?;
+                    weavon_data::push2(&mut open, " width=", width);
                 }
-                open
             }
-        };
-        check_output(
-            open.len()
-                .saturating_add(target.url.len())
-                .saturating_add(8),
-            self.limit,
-        )?;
-        Ok(pair(&open, "img", literal(target.url.as_str())))
+        }
+        pair(&open, "img", literal(target.url.as_str()))
     }
+}
+
+fn note_mark(index: usize) -> Doc {
+    literal(weavon_data::wrap_u64("(", (index + 1) as u64, ")"))
 }
 
 /// Returns the last `width` of `attr` when it is a whole percent.
@@ -516,20 +443,8 @@ fn percent_width(attr: &Attr) -> Option<&str> {
         .then_some(width.as_str())
 }
 
-fn unsmart(text: &str, limit: u64) -> Result<String> {
-    let size = text
-        .chars()
-        .map(|c| match c {
-            '‘' | '’' | '“' | '”' => 1,
-            '–' => 2,
-            _ => c.len_utf8(),
-        })
-        .sum();
-    check_output(size, limit)?;
-    Ok(text
-        .replace(['‘', '’'], "'")
-        .replace(['“', '”'], "\"")
-        .replace('…', "...")
-        .replace('–', "--")
-        .replace('—', "---"))
+static PLAIN: Escapes = Escapes::new("‘'\n’'\n“\"\n”\"\n…...\n–--\n—---");
+
+fn unsmart(text: &str) -> String {
+    PLAIN.apply(text)
 }
