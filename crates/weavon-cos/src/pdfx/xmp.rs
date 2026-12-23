@@ -11,6 +11,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
 use crate::sort::sorted_by;
+use crate::syntax::is_one_of;
 
 const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
 const EXTENSION_SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
@@ -104,7 +105,7 @@ impl Property {
             && match types.as_bytes().last() {
                 Some(b'd') => !value.is_empty() && value.lines().map(str::trim).all(is_date),
                 Some(b'm') => is_mime_type(value),
-                Some(b'b') => matches!(value, "True" | "False"),
+                Some(b'b') => is_one_of(value.as_bytes(), "True False"),
                 Some(b's') => self.is_structure,
                 _ => true,
             }
@@ -118,15 +119,15 @@ fn is_date(text: &str) -> bool {
     let shape: String = text.chars().map(digit).collect();
     let (day, time) = shape.split_once('T').unwrap_or((&shape, ""));
     if day.len() == shape.len() {
-        return matches!(day, "0000" | "0000-00" | "0000-00-00");
+        return is_one_of(day.as_bytes(), "0000 0000-00 0000-00-00");
     }
     let (time, zone) = time.split_at(time.find(['Z', '+', '-']).unwrap_or(time.len()));
     let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
     day == "0000-00-00"
-        && matches!(time, "00:00" | "00:00:00")
+        && is_one_of(time.as_bytes(), "00:00 00:00:00")
         && fraction.starts_with('0')
         && fraction.trim_matches('0').is_empty()
-        && matches!(zone, "" | "Z" | "+00:00" | "-00:00")
+        && (zone.is_empty() || is_one_of(zone.as_bytes(), "Z +00:00 -00:00"))
 }
 
 fn is_mime_type(text: &str) -> bool {
@@ -259,7 +260,8 @@ impl Reader {
             });
         } else if let Some(property) = &mut self.property {
             property.is_structure |= is_outside_rdf(name);
-            let is_array = *name.namespace == *RDF && matches!(&*name.local, "Alt" | "Seq" | "Bag");
+            let is_array =
+                *name.namespace == *RDF && is_one_of(name.local.as_bytes(), "Alt Seq Bag");
             if self.level == self.rdf + 3 && is_array {
                 property.array = name.local.as_bytes()[0];
             }

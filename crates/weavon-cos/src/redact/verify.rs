@@ -24,6 +24,7 @@ use crate::redact::{
 };
 use crate::repair;
 use crate::stream::Codec;
+use crate::syntax::is_one_of;
 use crate::text;
 use crate::xref::XrefEntry;
 
@@ -735,7 +736,7 @@ impl Check<'_> {
             let Some(properties @ Object::Dict(_)) = operands.get(1) else {
                 continue;
             };
-            if !matches!(operator.as_slice(), b"BDC" | b"DP") {
+            if !is_one_of(operator, "BDC DP") {
                 continue;
             }
             for (index, pattern) in self.patterns.iter().enumerate() {

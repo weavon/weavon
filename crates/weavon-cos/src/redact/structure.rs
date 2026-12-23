@@ -6,6 +6,7 @@ use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::redact::pattern::{self, Pattern};
 use crate::sort::insert_all;
+use crate::syntax::is_one_of;
 use crate::text::{self, text_string};
 
 /// A marked-content sequence: the page or the stream that holds it, and its
@@ -25,7 +26,7 @@ pub(crate) struct Removed<'r> {
 
 /// The entries of a structure element or of a property list that hold text
 /// about its content (ISO 32000-1, 14.9.3 to 14.9.5).
-pub(crate) const TEXT_KEYS: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
+pub(crate) const TEXT_KEYS: &str = "ActualText Alt E";
 
 const NEUTRAL_ALT: &str = "Redacted";
 
@@ -213,14 +214,14 @@ impl Pass<'_, '_> {
             lost_content = pruned.lost_content;
         }
         let mut lost_description = false;
-        for key in TEXT_KEYS {
-            let Some(value) = overlay.object(dict.get(key))? else {
+        for key in TEXT_KEYS.split(' ') {
+            let Some(value) = overlay.object(dict.get(key.as_bytes()))? else {
                 continue;
             };
             if lost_content || self.is_all_matches(&value) {
-                dict.remove(key);
+                dict.remove(key.as_bytes());
                 self.texts += 1;
-                lost_description |= key != b"E";
+                lost_description |= key != "E";
             }
         }
         if lost_description
@@ -252,7 +253,7 @@ impl Pass<'_, '_> {
             let Some(Object::Name(name)) = &role else {
                 return Ok(false);
             };
-            if matches!(name.as_bytes(), b"Figure" | b"Formula") {
+            if is_one_of(name.as_bytes(), "Figure Formula") {
                 return Ok(true);
             }
             role = overlay.object(self.roles.get(name.as_bytes()))?;

@@ -90,8 +90,7 @@ const SYNTAX: &str = "AFRelationship AIS ASCII85Decode ASCIIHexDecode AbsoluteCo
 /// Returns `true` for text that an operator shows. Its bytes are the codes of
 /// a font.
 pub(crate) fn is_shown_text(operator: &[u8], operand: &Object) -> bool {
-    matches!(operator, b"Tj" | b"TJ" | b"'" | b"\"")
-        && matches!(operand, Object::String(_) | Object::Array(_))
+    is_one_of(operator, "Tj TJ ' \"") && matches!(operand, Object::String(_) | Object::Array(_))
 }
 
 pub(crate) struct Names<'p> {
@@ -143,10 +142,7 @@ impl<'p> Names<'p> {
             Object::Dict(dict) => {
                 for (key, value) in dict.iter() {
                     self.take(&Object::Name(key.clone()), false);
-                    self.take(
-                        value,
-                        matches!(key.as_bytes(), b"Differences" | b"Encoding"),
-                    );
+                    self.take(value, is_one_of(key.as_bytes(), "Differences Encoding"));
                 }
             }
             _ => {}
@@ -261,17 +257,15 @@ impl<'p> Names<'p> {
         for (key, value) in dict.iter() {
             let new_key = self.escaped(key);
             let new_value = match value {
-                Object::Name(dest) if matches!(key.as_bytes(), b"Dest" | b"D") => {
+                Object::Name(dest) if is_one_of(key.as_bytes(), "Dest D") => {
                     self.destination(dest).map(Object::Name)
                 }
                 _ => self.clean(value),
             };
             changed |= new_key.is_some() || new_value.is_some();
-            let is_typed = matches!(
-                key.as_bytes(),
-                b"CreationDate" | b"ModDate" | b"M" | b"Lang"
-            );
-            if is_typed && matches!(new_value, Some(Object::String(_))) {
+            if matches!(new_value, Some(Object::String(_)))
+                && is_one_of(key.as_bytes(), "CreationDate ModDate M Lang")
+            {
                 continue;
             }
             new.push((

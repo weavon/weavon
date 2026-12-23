@@ -182,10 +182,13 @@ fn read_numbers(
 }
 
 fn kids_of(overlay: &Overlay<'_, '_>, element: ObjRef) -> Result<Vec<Object>> {
-    let dict = overlay.dict_at(element)?;
-    Ok(match (overlay.array(dict.get(b"K"))?, dict.get(b"K")) {
-        (Some(kids), _) => kids,
-        (None, kid) => kid.cloned().into_iter().collect(),
+    items_of(overlay, overlay.dict_at(element)?.get(b"K"))
+}
+
+fn items_of(overlay: &Overlay<'_, '_>, value: Option<&Object>) -> Result<Vec<Object>> {
+    Ok(match overlay.array(value)? {
+        Some(items) => items,
+        None => value.cloned().into_iter().collect(),
     })
 }
 
@@ -251,10 +254,8 @@ fn describe(
     }
     attributes.insert("Desc", Object::String(name));
     let mut attributes = Object::Dict(attributes);
-    if let Some(old) = dict.get(b"A") {
-        let mut all = overlay
-            .array(Some(old))?
-            .unwrap_or_else(|| vec![old.clone()]);
+    let mut all = items_of(overlay, dict.get(b"A"))?;
+    if !all.is_empty() {
         all.push(attributes);
         attributes = Object::Array(all);
     }

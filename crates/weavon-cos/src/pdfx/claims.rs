@@ -1,11 +1,12 @@
 use std::io::Write;
 
 use super::xmp::Xmp;
-use super::{follow, list_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::Result;
 use crate::incremental::IncrementalWriter;
-use crate::object::{Dict, Indirect, ObjRef, Object};
+use crate::object::{Dict, ObjRef};
+use crate::overlay::Overlay;
+use crate::syntax::is_one_of;
 
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 pub(super) const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
@@ -45,7 +46,7 @@ impl PdfAClaim {
     /// `B` or `U`.
     pub fn packet(&self) -> Option<String> {
         let PdfAClaim { part, conformance } = self;
-        if !matches!(&**part, "1" | "2" | "3") || !matches!(&**conformance, "A" | "B" | "U") {
+        if !is_one_of(part.as_bytes(), "1 2 3") || !is_one_of(conformance.as_bytes(), "A B U") {
             return None;
         }
         Some(format!(
@@ -103,10 +104,9 @@ impl StandardClaims {
 /// [`IncrementalWriter::write_to`].
 pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
-    if let Some((Some(r), mut dict, text)) = packet_without(doc, broken)? {
-        for key in [&b"Filter"[..], b"DecodeParms"] {
-            dict.remove(key);
-        }
+    if let Some((r, mut dict, text)) = packet_without(doc, broken)? {
+        dict.remove(b"Filter");
+        dict.remove(b"DecodeParms");
         writer.set_stream(r, dict, text.into_bytes());
     }
     writer.write_to(out)
@@ -157,22 +157,24 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
 fn packet_without(
     doc: &CosDoc<'_>,
     broken: &StandardClaims,
-) -> Result<Option<(Option<ObjRef>, Dict, String)>> {
-    let Some((r, Indirect::Stream(packet))) = follow(doc, doc.catalog()?.get(b"Metadata"))? else {
+) -> Result<Option<(ObjRef, Dict, String)>> {
+    let overlay = Overlay::new(doc);
+    let Some((r, packet)) = overlay.stream(doc.catalog()?.get(b"Metadata"))? else {
         return Ok(None);
     };
-    let data = doc.decode_stream(&packet)?;
+    let data = overlay.decode(&packet)?;
     let text = Xmp::without(&data, &broken.namespaces(), doc.limits())?;
     Ok(Some((r, packet.dict, text)))
 }
 
 fn intent_channels(doc: &CosDoc<'_>) -> Result<Option<i64>> {
-    for intent in list_of(doc, &doc.catalog()?, b"OutputIntents")? {
-        if let Some((_, Indirect::Object(Object::Dict(intent)))) = follow(doc, Some(&intent))?
-            && let Some((_, Indirect::Stream(profile))) =
-                follow(doc, intent.get(b"DestOutputProfile"))?
-        {
-            return Ok(value_of(doc, &profile.dict, b"N")?.and_then(|n| n.as_int()));
+    let overlay = Overlay::new(doc);
+    let intents = overlay.array(doc.catalog()?.get(b"OutputIntents"))?;
+    for intent in intents.unwrap_or_default() {
+        let intent = overlay.dict(Some(&intent))?.unwrap_or_default();
+        if let Some((_, profile)) = overlay.stream(intent.get(b"DestOutputProfile"))? {
+            let channels = overlay.object(profile.dict.get(b"N"))?;
+            return Ok(channels.and_then(|channels| channels.as_int()));
         }
     }
     Ok(None)

@@ -7,7 +7,7 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
-const LINKS: [&str; 6] = ["Parent", "Prev", "Next", "First", "Last", "Count"];
+const LINKS: &str = "Parent Prev Next First Last Count";
 
 pub(crate) struct Outline<'a, 's> {
     root: ObjRef,
@@ -100,7 +100,7 @@ impl<'a, 's> Read<'_, 'a, 's> {
             next = dict.get_ref(b"Next");
             let first_kid = dict.get_ref(b"First");
             let open = dict.get_int(b"Count").is_some_and(|count| count > 0);
-            for key in LINKS {
+            for key in LINKS.split(' ') {
                 dict.remove(key.as_bytes());
             }
             let to = self.copier.reserve()?;

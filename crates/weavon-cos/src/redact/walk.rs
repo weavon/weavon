@@ -10,6 +10,7 @@ use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
+use crate::syntax::is_one_of;
 
 pub(crate) struct Glyph {
     pub(crate) item: usize,
@@ -315,7 +316,7 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
-                if matches!(operator, b"s" | b"b" | b"b*") {
+                if is_one_of(operator, "s b b*") {
                     self.close_subpath(false);
                 }
                 if let Some(OpenPath {
@@ -337,7 +338,7 @@ impl Walker<'_, '_, '_, '_> {
                     }
                     let [a, b, c, d, _, _] = self.state.ctm.0;
                     let mut half = self.state.line_width / 2.0;
-                    if matches!(operator, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*") {
+                    if is_one_of(operator, "S s B B* b b*") {
                         half *= self.state.stroke.reach(joins);
                     }
                     let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));

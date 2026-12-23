@@ -378,12 +378,13 @@ impl<'p> Redactor<'p> {
             self.lost.insert(Span { owner, mcid });
         }
         let mut kept = properties.clone();
-        for key in TEXT_KEYS {
-            let Some(Object::String(value)) = overlay.object(properties.get(key))? else {
+        for key in TEXT_KEYS.split(' ') {
+            let Some(Object::String(value)) = overlay.object(properties.get(key.as_bytes()))?
+            else {
                 continue;
             };
             if lost || pattern::scrub(self.patterns, &text::decode(&value.bytes)).is_some() {
-                kept.remove(key);
+                kept.remove(key.as_bytes());
                 self.stats.strings += 1;
             }
         }

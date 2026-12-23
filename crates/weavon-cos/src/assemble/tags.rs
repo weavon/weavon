@@ -11,6 +11,7 @@ use crate::overlay::Overlay;
 use crate::page_edit::{content_refs, join_content};
 use crate::pages::{Page, PageTree};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
+use crate::syntax::is_one_of;
 
 /// The files that gave their pages to the PDF of [`merge_tags`].
 pub struct TagSources<'a, 's> {
@@ -104,7 +105,7 @@ pub fn merge_tags<'s>(
     )?;
     write_pages(&mut copier, &pages, pages_root)?;
     for (key, value) in pdf.catalog()?.iter() {
-        let merged = [&b"MarkInfo"[..], b"StructTreeRoot"].contains(&key.as_bytes());
+        let merged = is_one_of(key.as_bytes(), "MarkInfo StructTreeRoot");
         if !merged && dict.get(key.as_bytes()).is_none() {
             dict.insert(key.clone(), copier.remap(main, value)?);
         }
@@ -138,7 +139,7 @@ fn adopt<'a, 's>(
         let form = content_form((source.doc, page), (main.doc, copy), form_name)?;
         copier.stand_in(source, page.r, form.unwrap_or(copy.r));
         let holder = match form {
-            Some(form) => read(main.doc, form)?,
+            Some(form) => read(main.doc, Some(&Object::Ref(form)))?,
             None => Some(Object::Dict(copy.materialized())),
         };
         let resources = holder
@@ -190,30 +191,16 @@ fn lend_values<'a, 's>(
     value: Option<&Object>,
     copy: Option<&Object>,
 ) -> Result<()> {
-    let resolved = |doc: &CosDoc<'_>, one: &Object, other: &Object| match (one, other) {
-        (Object::Ref(r), Object::Array(_) | Object::Dict(_)) => read(doc, *r),
-        _ => Ok(Some(one.clone())),
-    };
-    let (Some(value), Some(copy)) = (value, copy) else {
-        return Ok(());
-    };
-    let value_and_copy = resolved(source.doc, value, copy)?.zip(resolved(main.doc, copy, value)?);
-    let mut stack = Vec::from_iter(value_and_copy);
+    let mut stack = Vec::from_iter(read(source.doc, value)?.zip(read(main.doc, copy)?));
     while let Some(next) = stack.pop() {
         copier.check()?;
-        let next = match next {
+        match next {
             (Object::Ref(from), Object::Ref(to)) => {
-                if copier.has_page(source, from) || !copier.stand_in(source, from, to) {
-                    continue;
-                }
-                match (read(source.doc, from)?, read(main.doc, to)?) {
-                    (Some(value), Some(copy)) => (value, copy),
-                    _ => continue,
+                if !copier.has_page(source, from) && copier.stand_in(source, from, to) {
+                    let value = read(source.doc, Some(&Object::Ref(from)))?;
+                    stack.extend(value.zip(read(main.doc, Some(&Object::Ref(to)))?));
                 }
             }
-            other => other,
-        };
-        match next {
             (Object::Array(items), Object::Array(copies)) => {
                 stack.extend(items.into_iter().zip(copies));
             }
@@ -230,8 +217,11 @@ fn lend_values<'a, 's>(
     Ok(())
 }
 
-fn read(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Object>> {
-    Ok(skip_damage(doc.get_object(r))?.map(|found| match found {
+fn read(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    Ok(skip_damage(doc.resolve(value))?.map(|found| match found {
         Indirect::Object(object) => object,
         Indirect::Stream(stream) => Object::Dict(stream.dict),
     }))

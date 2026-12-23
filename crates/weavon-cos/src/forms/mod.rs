@@ -223,7 +223,7 @@ impl TerminalField {
     }
 }
 
-const INHERITED: [&str; 6] = ["FT", "Ff", "V", "DA", "Q", "MaxLen"];
+const INHERITED: &str = "FT Ff V DA Q MaxLen";
 
 pub(crate) struct FieldTree {
     pub(crate) form_ref: Option<ObjRef>,
@@ -275,7 +275,7 @@ impl FieldTree {
         };
         self.parents.insert(r, parent);
         let mut own = inherited.clone();
-        for key in INHERITED {
+        for key in INHERITED.split(' ') {
             if let Some(value) = overlay.object(dict.get(key.as_bytes()))? {
                 own.insert(key, value);
             }

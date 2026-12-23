@@ -115,7 +115,7 @@ pub struct RedactStats {
 /// The keys that name a stream of glyph programs or glyph numbers. These
 /// are the embedded font programs of a font descriptor (ISO 32000-1,
 /// Table 122) and the map of a CIDFont from CIDs to glyphs (Table 117).
-const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"CIDToGIDMap"];
+const GLYPH_DATA_KEYS: &str = "FontFile FontFile2 FontFile3 CIDToGIDMap";
 
 #[derive(Default)]
 pub(crate) struct GlyphData {
@@ -139,7 +139,8 @@ pub(crate) fn glyph_data(
         let mut values = Vec::new();
         while let Some((dict, names_programs)) = dicts.pop() {
             if names_programs {
-                let programs = GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key));
+                let programs = GLYPH_DATA_KEYS.split(' ');
+                let programs = programs.filter_map(|key| dict.get_ref(key.as_bytes()));
                 found.programs.extend(programs);
             }
             if dict.has_name(b"Type", b"Font") {
