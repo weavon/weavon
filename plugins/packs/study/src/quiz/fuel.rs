@@ -1,0 +1,154 @@
+//! The fuel to write a quiz, which the plugin takes before it writes.
+//!
+//! A quiz with many usual questions can use more fuel than the restricted limit
+//! of a host, and it fits the default limit. A different quiz must fit the
+//! restricted limit.
+
+use weavon_plugin_sdk::Failure;
+
+use super::markdown::is_plain;
+use super::{Question, Quiz};
+
+/// The fuel of a run that fits the restricted limit, and of a run that fits the
+/// default limit.
+const MAX_UNITS: u64 = 23_500_000;
+const MAX_UNITS_OF_USUAL_QUIZ: u64 = 47_000_000;
+/// The fuel of the parts of a quiz that a usual quiz has, for its texts before
+/// the questions and for each question with a text.
+const USUAL_START: u64 = 300_000;
+const USUAL_QUESTION: u64 = 250_000;
+const USUAL_CHOICES: usize = 8;
+/// The fuel above the fuel of the usual parts that a usual quiz can have.
+const MAX_UNUSUAL: u64 = 1_000_000;
+
+/// The measured fuel of the parts of the output with no text.
+const UNITS_PER_ROW: u64 = 5_000;
+const UNITS_PER_BUBBLE: u64 = 2_300;
+const UNITS_PER_KEY_ROW: u64 = 9_000;
+const UNITS_PER_ITEM: u64 = 3_600;
+const UNITS_PER_FIELD: u64 = 3_700;
+const UNITS_PER_SECTION: u64 = 6_000;
+
+/// The measured fuel of a text with no marks.
+const UNITS_PER_BYTE: u64 = 65;
+const UNITS_PER_WORD: u64 = 520;
+/// The measured fuel of a text in Markdown.
+const UNITS_PER_MARKDOWN: u64 = 16_000;
+const UNITS_PER_MARKDOWN_BYTE: u64 = 85;
+/// The measured fuel of a line that starts with a mark, for example a list item.
+const UNITS_PER_MARKED_LINE: u64 = 3_500;
+/// The measured fuel of a cell that a row of a table does not have.
+const UNITS_PER_MISSING_CELL: u64 = 800;
+/// The measured fuel to write a byte of the address of a link again.
+const UNITS_PER_LINK_BYTE: u64 = 5;
+
+fn units_of_text(text: &str) -> u64 {
+    if !is_plain(text) {
+        return units_of_markdown(text);
+    }
+    let words = 1 + text.bytes().filter(u8::is_ascii_whitespace).count();
+    text.len() as u64 * UNITS_PER_BYTE + words as u64 * UNITS_PER_WORD
+}
+
+fn units_of_markdown(text: &str) -> u64 {
+    let len = text.len() as u64;
+    let mut units = UNITS_PER_MARKDOWN + len * UNITS_PER_MARKDOWN_BYTE;
+    let (mut lines, mut bars, mut most_bars, mut links) = (0, 0, 0, 0);
+    let mut is_line_start = true;
+    for byte in text.bytes() {
+        units += match byte {
+            b'*' | b'_' | b'~' | b'^' => 1_900,
+            b'`' | b'$' => 950,
+            b'<' => 2_200,
+            b'[' => 5_500,
+            b'&' | b'|' => 3_100,
+            b'\\' => 1_100,
+            b'!' | b'"' => 250,
+            b' ' | b'\t' | b'\r' => 500,
+            b'\n' => 2_500,
+            _ => 0,
+        };
+        match byte {
+            b'\n' => {
+                lines += 1;
+                bars = 0;
+            }
+            b'|' => {
+                bars += 1;
+                most_bars = bars.max(most_bars);
+            }
+            b'[' => links += 1,
+            _ => {}
+        }
+        if is_line_start && !byte.is_ascii_alphabetic() && byte < 0x80 {
+            units += UNITS_PER_MARKED_LINE;
+        }
+        is_line_start = byte == b'\n';
+    }
+    units += lines * most_bars * UNITS_PER_MISSING_CELL;
+    if text.contains("]:") {
+        units += links * len * UNITS_PER_LINK_BYTE;
+    }
+    units
+}
+
+struct Units {
+    usual: u64,
+    unusual: u64,
+}
+
+impl Units {
+    /// Adds the fuel of a part. The fuel above `usual` is not usual.
+    fn add(&mut self, units: u64, usual: u64) {
+        self.usual += units.min(usual);
+        self.unusual += units.saturating_sub(usual);
+    }
+
+    fn question(&mut self, question: &Question, shows_key: bool) {
+        let texts = question.text.iter().chain(&question.explanation);
+        let texts = texts.chain(question.choices.iter().filter(|choice| !choice.is_empty()));
+        let texts: u64 = texts.map(|text| UNITS_PER_ITEM + units_of_text(text)).sum();
+        let bubbles = |count: usize| count as u64 * UNITS_PER_BUBBLE;
+        let count = question.choices.len();
+        let key = u64::from(shows_key) * UNITS_PER_KEY_ROW;
+        let units = UNITS_PER_ROW + key + texts + bubbles(count.min(USUAL_CHOICES));
+        let usual = match question.text {
+            Some(_) => USUAL_QUESTION,
+            None => 0,
+        };
+        self.add(units, usual);
+        self.add(bubbles(count.saturating_sub(USUAL_CHOICES)), 0);
+    }
+}
+
+/// Gives [`Failure::Limit`] for a quiz that needs too much fuel. `read` is the
+/// fuel that the run used before.
+pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
+    let mut units = Units {
+        usual: read,
+        unusual: 0,
+    };
+    let titles = quiz
+        .sections
+        .iter()
+        .filter_map(|section| section.title.as_ref());
+    let titles = titles.map(|title| UNITS_PER_SECTION + units_of_text(title));
+    let fields = quiz.student.iter();
+    let fields = fields.map(|field| UNITS_PER_FIELD + units_of_text(field));
+    let texts = quiz.title.iter().chain(&quiz.instructions);
+    let start = titles.sum::<u64>()
+        + fields.sum::<u64>()
+        + texts.map(|text| units_of_text(text)).sum::<u64>();
+    units.add(start, USUAL_START);
+    let shows_key = quiz.shows_key && quiz.questions().any(|question| question.answer.is_some());
+    for question in quiz.questions() {
+        units.question(question, shows_key);
+    }
+    let cap = if units.unusual <= MAX_UNUSUAL {
+        MAX_UNITS_OF_USUAL_QUIZ
+    } else {
+        MAX_UNITS
+    };
+    let fits = units.usual + units.unusual <= cap;
+    fits.then_some(()).ok_or(Failure::Limit)
+}

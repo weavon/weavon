@@ -2,6 +2,7 @@
 //! the questions, an answer sheet that a scanner can read (optical mark
 //! recognition, OMR), and the answer key.
 
+mod fuel;
 mod markdown;
 mod page;
 mod parse;
@@ -166,11 +167,11 @@ impl Quiz {
     }
 }
 
-/// The fuel to parse one byte in a quiz that gives no output. A question with
-/// its output uses approximately three times the units of its bytes and marks,
-/// so the budget is sufficient for each quiz that fits the default limit of the
-/// host.
-const UNITS_PER_BYTE: u64 = 110;
+/// The budget to read a quiz, before the plugin writes it.
+const UNITS: u64 = 18_000_000;
+/// The fuel to read one byte. The budget has 18 units for 25 units of measured
+/// fuel, because the marks of a quiz give less fuel than their price.
+const UNITS_PER_BYTE: u64 = 150;
 /// The fuel of each byte above `USUAL_TEXT_BYTES`, in addition to
 /// `UNITS_PER_BYTE`. A long text gives less output for its fuel than a question,
 /// so the budget has all the fuel.
@@ -209,12 +210,14 @@ fn units_of_text(len: usize) -> u64 {
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read_all(input, MAX_QUIZ_BYTES)?;
-    let work = Work::default();
+    let work = Work::new(UNITS);
     let len = bytes.len();
     work.spend(len, UNITS_PER_BYTE)?;
     let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
     // Text that is not UTF-8 becomes longer.
     work.spend(text.len().saturating_sub(len), UNITS_PER_BYTE)?;
     work.spend(1, units_of_marks(&text))?;
-    page::write(&Quiz::from_yaml(&text)?, output)
+    let quiz = Quiz::from_yaml(&text)?;
+    fuel::check(&quiz, UNITS - work.left())?;
+    page::write(&quiz, output)
 }

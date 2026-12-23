@@ -67,7 +67,7 @@ impl Markdown {
 
 /// Finds a paragraph of words. The Markdown reader uses much more fuel for
 /// such a text.
-fn is_plain(text: &str) -> bool {
+pub(super) fn is_plain(text: &str) -> bool {
     let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
     let starts_list = text.starts_with(['-', '+'])
         || after_number.len() < text.len() && after_number.starts_with(['.', ')']);
