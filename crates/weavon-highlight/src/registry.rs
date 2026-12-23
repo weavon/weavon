@@ -640,14 +640,14 @@ impl Registry {
     /// lower-case keys.
     fn builtin_by_lower(
         &self,
-        table: &[u8],
+        table: &[usize],
         key: fn(&BuiltinMeta) -> &'static str,
         lower: &str,
     ) -> Option<&Syntax> {
         let metas = builtins();
-        let order = |i: &u8| {
+        let order = |i: &usize| {
             metas
-                .get(usize::from(*i))
+                .get(*i)
                 .map_or(std::cmp::Ordering::Less, |meta| cmp_lower(key(meta), lower))
         };
         let start = table.partition_point(|i| order(i).is_lt());
@@ -655,7 +655,7 @@ impl Registry {
             .get(start..)?
             .iter()
             .take_while(|i| order(i).is_eq())
-            .find_map(|i| self.resolve_builtin(usize::from(*i)))
+            .find_map(|i| self.resolve_builtin(*i))
     }
 
     /// Finds the syntax of the first class that names a language, as
@@ -1185,10 +1185,10 @@ mod tests {
             let lower = lang.to_lowercase();
             for (table, key) in [
                 (
-                    index.by_name.as_ref(),
+                    &index.by_name,
                     BuiltinMeta::name as fn(&BuiltinMeta) -> &'static str,
                 ),
-                (index.by_short_name.as_ref(), BuiltinMeta::short_name),
+                (&index.by_short_name, BuiltinMeta::short_name),
             ] {
                 let found = registry
                     .builtin_by_lower(table, key, &lower)

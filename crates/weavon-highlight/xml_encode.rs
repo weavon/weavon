@@ -1,5 +1,5 @@
 //! Build-time compiler from KDE XML syntax trees into the shared compact binary
-//! syntax format decoded by `src/clean/mod.rs`.
+//! syntax format that `syntax_pack.rs` reads.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -366,7 +366,7 @@ fn get_context(
 }
 
 /// Compiles a parsed `<language>` XML element into the shared binary syntax
-/// format decoded by `src/clean/mod.rs`.
+/// format that `syntax_pack.rs` reads.
 pub(crate) fn encode_xml_language(root: &Element) -> Result<Vec<u8>, String> {
     if root.name != "language" {
         return Err("Root element is not language".to_string());
