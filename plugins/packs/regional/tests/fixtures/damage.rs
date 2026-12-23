@@ -4,7 +4,7 @@ use weavon_plugin_sdk::Failure;
 use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
 use super::jtd::{self, RECORD};
 use super::ofd::{self, Content, text};
-use super::{cfb, close_longest_chain, le16, share_stream};
+use super::{Property, cfb, close_longest_chain, le16, property_set, share_stream};
 
 const SUCCESS: i32 = 0;
 const MALFORMED: i32 = Failure::Malformed.status();
@@ -119,6 +119,19 @@ fn hwp_cases() -> Vec<Case> {
         hwp::record(hwp::PARA_HEADER, 0, &[]),
         hwp::record(hwp::PARA_TEXT, 1, &le16(&[0])),
     ];
+    let distributed = |len: usize| {
+        let key = hwp::record(hwp::DISTRIBUTE_DOC_DATA, 0, &[0; 256]);
+        let section = [key, vec![0; len]].concat();
+        cfb(&[
+            ("FileHeader", hwp::file_header(hwp::DISTRIBUTION)),
+            ("DocInfo", hwp::info()),
+            ("ViewText/Section0", section),
+        ])
+    };
+    let long_equations = |token: &str| {
+        let script = token.repeat(30_000);
+        hwp::hwp(&[&script; 4].map(|script| para("").equation(script)))
+    };
     let compressed = hwp::deflate(&hwp::section(&[para(&"text ".repeat(500))]));
     let mut long_record = hwp::section(&[para("text")]);
     long_record.extend([0x42, 0, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -332,6 +345,22 @@ fn hwp_cases() -> Vec<Case> {
             SUCCESS,
         ),
         (
+            "a distribution document with a section that is too long",
+            distributed(200 << 10),
+            LIMIT,
+        ),
+        (
+            "a paragraph with only ideographic spaces",
+            hwp::hwp(&[para("").units(&vec![0x3000; 300_000])]),
+            LIMIT,
+        ),
+        ("equations with many letters", long_equations("a "), LIMIT),
+        (
+            "equations with only empty texts",
+            long_equations("\"\""),
+            LIMIT,
+        ),
+        (
             "an equation in too many braces",
             equation("{".repeat(5_000)),
             SUCCESS,
@@ -381,11 +410,14 @@ fn jtd_cases() -> Vec<Case> {
         }
         jtd::file(store)
     };
-    let mut wide = jtd::top_line(20);
-    for line in 0..20 {
-        let posts: Vec<u16> = (0..60).map(|post| 1 + post * 11 + line % 2 * 5).collect();
-        wide.extend(jtd::ruled_line(&posts, &["a"; 59], true));
-    }
+    let wide = |text: &str| {
+        let mut wide = jtd::top_line(20);
+        for line in 0..20 {
+            let posts: Vec<u16> = (0..60).map(|post| 1 + post * 11 + line % 2 * 5).collect();
+            wide.extend(jtd::ruled_line(&posts, &[text; 59], true));
+        }
+        wide
+    };
     vec![
         (
             "a store that ends too early",
@@ -573,7 +605,30 @@ fn jtd_cases() -> Vec<Case> {
             jtd::jtd(&jtd::line_header(&[0xFFFF; 200])),
             SUCCESS,
         ),
-        ("a ruled area with too many rules", jtd::jtd(&wide), SUCCESS),
+        (
+            "a ruled area with too many rules",
+            jtd::jtd(&wide("a")),
+            SUCCESS,
+        ),
+        (
+            "too many ruled areas with no text",
+            jtd::jtd(&[wide(""), jtd::text("a\n")].concat().repeat(10)),
+            LIMIT,
+        ),
+        (
+            "many rules with the longest distances",
+            jtd::jtd(&jtd::line_header(&[0xFFFF; 200]).repeat(1_000)),
+            SUCCESS,
+        ),
+        (
+            "a summary with only commas",
+            {
+                let commas = property_set(&[(5, Property::Bytes(&[b','; 500_000]))]);
+                let text = jtd::store(&[jtd::text_stream(&[], &[])]);
+                cfb(&[("DocumentText", text), ("\u{5}SummaryInformation", commas)])
+            },
+            LIMIT,
+        ),
     ]
 }
 
@@ -593,6 +648,16 @@ fn ofd_cases() -> Vec<Case> {
     let code = |attributes: &str| {
         one_page(&format!(
             r#"<ofd:TextObject ID="1" Boundary="1 1 9 9" Size="3"><ofd:TextCode X="0" Y="3" {attributes}>text</ofd:TextCode></ofd:TextObject>"#
+        ))
+    };
+    let path = |data: &str| {
+        one_page(&format!(
+            r#"<ofd:PathObject ID="1" Boundary="0 0 9 9"><ofd:AbbreviatedData>{data}</ofd:AbbreviatedData></ofd:PathObject>"#
+        ))
+    };
+    let long_text = |boundary: &str, distances: &str, text: &str| {
+        one_page(&format!(
+            r#"<ofd:TextObject ID="1" Boundary="{boundary}" Size="3"><ofd:TextCode X="0" Y="3" DeltaX="{distances}">{text}</ofd:TextCode></ofd:TextObject>"#
         ))
     };
     let blocks = |depth: usize| {
@@ -654,6 +719,14 @@ fn ofd_cases() -> Vec<Case> {
             .collect();
         zip_with_blocks(&files, EmptyBlock::Stored)
     };
+    let short_names = |count: usize| {
+        let root = (ofd::ROOT.into(), ofd::root(ofd::DOC_ID).into());
+        let names = (0..count).map(|at| [&[0xE1; 4][..], format!("{at:06}").as_bytes()].concat());
+        let files = [root]
+            .into_iter()
+            .chain(names.map(|name| (name, Vec::new())));
+        zip_with_blocks(&files.collect::<Vec<_>>(), EmptyBlock::Stored)
+    };
     let largest_size = || {
         // The ZIP64 field with a size.
         const EXTRA: [u8; 4] = [1, 0, 8, 0];
@@ -668,15 +741,15 @@ fn ofd_cases() -> Vec<Case> {
         zip.splice(end..end, [&EXTRA[..], &[0xFF; 8]].concat());
         zip
     };
-    let grid: Vec<[f32; 4]> = (0..200)
-        .flat_map(|line| {
-            let at = 5.0 + line as f32;
-            [[5.0, at, 204.0, at], [at, 5.0, at, 204.0]]
-        })
-        .collect();
-    let grid = Content::default()
-        .lines(&grid)
-        .text(&[text(20.0, 20.0, 3.0, "text")]);
+    let grid = |lines: usize, posts: usize| {
+        let (width, height) = (5.0 + posts as f32, 5.0 + lines as f32);
+        let lines = (0..lines).map(|line| 5.0 + line as f32);
+        let posts = (0..posts).map(|post| 5.0 + post as f32);
+        let lines = lines.map(|at| [5.0, at, width, at]);
+        let all = lines.chain(posts.map(|at| [at, 5.0, at, height]));
+        let content = Content::default().lines(&all.collect::<Vec<_>>());
+        content.text(&[text(20.0, 20.0, 3.0, "text")])
+    };
     vec![
         (
             "a missing document",
@@ -755,7 +828,21 @@ fn ofd_cases() -> Vec<Case> {
             ofd::ofd(&[Content::default()]),
             SUCCESS,
         ),
-        ("a grid with too many places", ofd::ofd(&[grid]), SUCCESS),
+        (
+            "a grid with too many places",
+            ofd::ofd(&[grid(200, 200)]),
+            SUCCESS,
+        ),
+        (
+            "too many grids with too many places",
+            ofd::ofd(&[(); 10].map(|()| grid(200, 200))),
+            LIMIT,
+        ),
+        (
+            "a grid with one text and many places",
+            ofd::ofd(&[grid(480, 30)]),
+            LIMIT,
+        ),
         ("elements in too many elements", blocks(60), LIMIT),
         (
             "a tag that repeats a long text",
@@ -771,6 +858,51 @@ fn ofd_cases() -> Vec<Case> {
         (
             "a page with too many elements",
             one_page(&"<a/>".repeat(100_000)),
+            LIMIT,
+        ),
+        (
+            "a path with too many points",
+            path(&"M 1.1 2.2 L 3.3 4.4 ".repeat(15_000)),
+            LIMIT,
+        ),
+        (
+            "too many paths with no point",
+            one_page(&r#"<ofd:PathObject Boundary="0 0 9 9"/>"#.repeat(20_000)),
+            LIMIT,
+        ),
+        (
+            "a rectangle with too many numbers",
+            long_text(&"1.5 ".repeat(40_000), "", "a"),
+            SUCCESS,
+        ),
+        (
+            "distances that no letter uses",
+            long_text("0 0 9 9", &"g 0 1 ".repeat(40_000), "a"),
+            LIMIT,
+        ),
+        (
+            "a text with only spaces and their distances",
+            long_text("0 0 9 9", &"1 ".repeat(60_000), &" ".repeat(60_000)),
+            LIMIT,
+        ),
+        (
+            "a text with only references to a space",
+            long_text("0 0 9 9", "", &"&#x20;".repeat(60_000)),
+            LIMIT,
+        ),
+        (
+            "references that no element shows",
+            one_page(&"&#x20;".repeat(60_000)),
+            LIMIT,
+        ),
+        (
+            "comments with no text",
+            one_page(&"<!---->".repeat(60_000)),
+            LIMIT,
+        ),
+        (
+            "an archive with short names of code page 437",
+            short_names(4_000),
             LIMIT,
         ),
         ("an archive with 8,000 files", with_entries(8_000, 1), LIMIT),
