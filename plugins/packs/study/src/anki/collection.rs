@@ -18,8 +18,8 @@ const MAX_JSON_DEPTH: usize = 32;
 const DECK_MARK: char = '\u{1F}';
 
 /// The measured fuel to keep a card, and to put it in the order of the notes.
-const UNITS_PER_CARD: u64 = 800;
-const UNITS_PER_SORTED_CARD: u64 = 1_100;
+pub(super) const UNITS_PER_CARD: u64 = 800;
+pub(super) const UNITS_PER_SORTED_CARD: u64 = 1_100;
 /// The measured fuel of a field that a note does not have, in a table where a
 /// different note has it.
 const UNITS_PER_MISSING_FIELD: u64 = 300;
@@ -44,7 +44,7 @@ pub(crate) struct Note {
     fields: String,
     /// The tags with white space between them.
     pub(crate) tags: String,
-    /// The note has a text with a mark, which is not only words.
+    /// A field or the tags have a mark, so they are not only words.
     pub(crate) has_marks: bool,
 }
 
@@ -106,7 +106,8 @@ impl Collection {
     }
 }
 
-/// The size of the table with the notes of one note type.
+/// The size of one table with all the notes of a note type. Each deck has its own
+/// table, so the output can have fewer missing fields.
 #[derive(Default)]
 struct Size {
     notes: usize,
@@ -141,7 +142,7 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
         let tags = row.text(tags)?.unwrap_or_default();
         let mut units = Units::default();
         units.add(&fields);
-        if !tags.trim().is_empty() {
+        if !tags.is_empty() {
             units.add(&tags);
         }
         fuel.note(&units)?;

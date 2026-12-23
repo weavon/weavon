@@ -149,7 +149,12 @@ impl Units {
         has_end.then_some(rest.len())
     }
 
-    /// The fuel of the bytes, but of `max` bytes or less.
+    /// The bytes, but `max` or less.
+    pub(super) fn len(&self, max: usize) -> usize {
+        max.min(self.bytes + self.tree_bytes)
+    }
+
+    /// The fuel to write the bytes, but of `max` bytes or less.
     pub(super) fn of_bytes(&self, max: usize) -> u64 {
         let tree_bytes = self.tree_bytes.min(max);
         let bytes = self.bytes.min(max - tree_bytes);

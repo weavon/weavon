@@ -32,9 +32,9 @@ const LIMITS: Limits = Limits {
     ratio: 1_000,
 };
 
-/// The fuel for the steps of a package that can give no output. Each step takes
-/// its measured fuel or more, so this budget can be near the limit of a
-/// restricted run.
+/// The fuel for the steps of a package that can give no output, and for the texts
+/// of a collection that is not usual. Each step takes its measured fuel or more,
+/// so this budget can be near the limit of a restricted run.
 const UNITS: u64 = 22_000_000;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {

@@ -1,4 +1,5 @@
-//! The fuel to read and to write a quiz, which the plugin takes before each step.
+//! The fuel to read and to write a quiz. The plugin checks the total before it
+//! writes.
 //!
 //! A quiz with many usual questions can use more fuel than the restricted limit
 //! of a host, and it fits the default limit. A different quiz must fit the
@@ -13,20 +14,19 @@ use super::{Question, Quiz};
 /// default limit.
 const MAX_UNITS: u64 = 23_500_000;
 const MAX_UNITS_OF_USUAL_QUIZ: u64 = 50_000_000;
-/// The fuel of the parts of a quiz that a usual quiz has, for its texts before
-/// the questions and for each question with a text.
+/// The fuel that a usual quiz has for its titles, fields, and instructions
+/// together, and for each question with a text.
 const USUAL_START: u64 = 300_000;
 const USUAL_QUESTION: u64 = 250_000;
 const USUAL_CHOICES: usize = 8;
 /// The fuel above the fuel of the usual parts that a usual quiz can have.
 const MAX_UNUSUAL: u64 = 1_000_000;
 
-/// The price to read one byte. The budget to read has 18 units for 25 units of
-/// measured fuel, because the marks of a quiz give less fuel than their price.
+/// The price of one byte in the budget to read. The prices of this budget are not
+/// the measured fuel, which [`Marks`] gives also.
 pub(super) const UNITS_PER_READ_BYTE: u64 = 150;
 /// The price of each byte above `USUAL_TEXT_BYTES`, in addition to
-/// `UNITS_PER_READ_BYTE`. A long text gives less output for its fuel than a
-/// question, so the budget has all the fuel.
+/// `UNITS_PER_READ_BYTE`.
 const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
 /// The usual length of a text between two colons, commas, or line ends.
 const USUAL_TEXT_BYTES: usize = 2_048;

@@ -8,18 +8,21 @@
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
-use super::UNITS;
 use super::field::Units;
+use super::{UNITS, collection};
 
 /// The fuel of a run that fits the default limit.
 const MAX_UNITS: u64 = 49_000_000;
 /// The fuel of a run at the end of its notes, before the first text. A larger
 /// collection must fit the budget, so the restricted limit does not end its run.
 const MAX_UNITS_WITH_NOTES: u64 = 24_000_000;
-/// The fuel that the database takes for a note with no text, and that the reader
-/// takes for a card.
-const UNITS_PER_ROW: u64 = 600;
-const UNITS_PER_CARD: u64 = 1_900;
+/// The fuel that the database takes for the row of a note, for a byte of its
+/// text, and for the row of a card.
+const UNITS_PER_NOTE_ROW: u64 = 800;
+const UNITS_PER_READ_BYTE: u64 = 16;
+const UNITS_PER_CARD_ROW: u64 = 1_100;
+const UNITS_PER_CARD: u64 =
+    UNITS_PER_CARD_ROW + collection::UNITS_PER_CARD + collection::UNITS_PER_SORTED_CARD;
 /// The other measured fuel of a note, and the fuel of each of its fields.
 const UNITS_PER_NOTE: u64 = 1_500;
 const UNITS_PER_FIELD: u64 = 950;
@@ -40,18 +43,19 @@ pub(super) struct NoteFuel<'w> {
 }
 
 impl<'w> NoteFuel<'w> {
-    /// Starts the count for a collection with `notes` and `cards`. The budget
-    /// gives back the fuel of these rows before the database takes it.
+    /// Starts the count for a collection with `notes` and `cards`. When the
+    /// collection can be usual, the budget first gets the fuel that the rows of
+    /// the notes and of the usual cards take later.
     pub(super) fn new(work: &'w Work, notes: usize, cards: usize) -> Self {
         let usual_cards = cards.min(notes.saturating_mul(USUAL_CARDS));
         let units = |count: usize, units: u64| (count as u64).saturating_mul(units);
         let unusual = units(cards - usual_cards, UNITS_PER_CARD);
         let spent = UNITS.saturating_sub(work.left());
-        let is_usual = spent.saturating_add(units(notes, UNITS_PER_ROW + UNITS_PER_NOTE))
+        let is_usual = spent.saturating_add(units(notes, UNITS_PER_NOTE_ROW + UNITS_PER_NOTE))
             <= MAX_UNITS_WITH_NOTES
             && unusual <= MAX_UNUSUAL;
         let waiting = if is_usual {
-            units(notes, UNITS_PER_ROW) + units(usual_cards, UNITS_PER_CARD)
+            units(notes, UNITS_PER_NOTE_ROW) + units(usual_cards, UNITS_PER_CARD)
         } else {
             0
         };
@@ -68,6 +72,9 @@ impl<'w> NoteFuel<'w> {
     pub(super) fn note(&mut self, texts: &Units) -> Result<(), Failure> {
         let steps = texts.steps + UNITS_PER_NOTE + texts.fields as u64 * UNITS_PER_FIELD;
         let usual = steps.min(USUAL_STEPS) + texts.of_bytes(USUAL_BYTES);
+        let read = texts.len(USUAL_BYTES) as u64 * UNITS_PER_READ_BYTE;
+        self.work.give_back(read);
+        self.waiting += read;
         self.spend(usual, steps + texts.of_bytes(usize::MAX) - usual)
     }
 
@@ -96,7 +103,8 @@ impl<'w> NoteFuel<'w> {
         fits.then_some(()).ok_or(Failure::Limit)
     }
 
-    /// Ends the count. The other steps of the run have the fuel that is left.
+    /// Ends the count. When the waiting fuel is more than the budget has, the
+    /// other steps of the run have `MAX_UNUSUAL` units or less.
     pub(super) fn end(mut self) -> Result<(), Failure> {
         if self.waiting <= self.work.left() {
             return self.take();
