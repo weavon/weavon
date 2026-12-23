@@ -11,7 +11,7 @@ use crate::sqlite::Database;
 use crate::zstd;
 use fixtures::{
     NEW, NEW_NOTES, NEW_START, OLD, OLD_NOTES, OLD_START, QUIZ, QUIZ_OUTLINE, WEIGHTS_255,
-    WEIGHTS_256, damage, entry, huffman_frame, short,
+    WEIGHTS_256, ZstdBlock, damage, entry, huffman_frame, short, zstd_frame,
 };
 
 const TIME: i64 = 1_766_361_600;
@@ -241,8 +241,7 @@ fn writer_refuses_a_cloze_text_with_no_valid_gap() {
 #[test]
 fn zstandard_data_can_have_more_than_one_frame() {
     let frame = entry(NEW, "collection.anki21b");
-    let decompress =
-        |bytes: &[u8], cap| zstd::decompress(bytes, cap, bytes.len(), &Work::default());
+    let decompress = |bytes: &[u8], cap| zstd::decompress(bytes, cap, &Work::default());
     let content = decompress(&frame, 1 << 20).expect("the frame reads");
     assert!(content.starts_with(b"SQLite format 3\0"));
     let skippable = [&[0x5F, 0x2A, 0x4D, 0x18, 3, 0, 0, 0][..], b"abc"].concat();
@@ -256,11 +255,26 @@ fn zstandard_data_can_have_more_than_one_frame() {
 fn huffman_table_has_a_symbol_for_each_byte_value_and_no_more() {
     let read = |weights, code: &[u8]| {
         let frame = huffman_frame(weights, code);
-        zstd::decompress(&frame, 1 << 10, frame.len(), &Work::default())
+        zstd::decompress(&frame, 1 << 10, &Work::default())
     };
     assert_eq!(read(WEIGHTS_255, &[0, 1]), Ok(vec![0]));
     assert_eq!(read(WEIGHTS_255, &[0xFF]), Ok(vec![255]));
     assert_eq!(read(WEIGHTS_256, &[0, 1]), Err(Failure::Malformed));
+}
+
+#[test]
+fn frame_with_more_data_than_its_size_is_malformed() {
+    let one_match = [0, 1, 0x54, 0, 0, 0, 1];
+    let blocks = [
+        ZstdBlock::Raw(vec![b'x'; 9]),
+        ZstdBlock::Compressed(one_match.to_vec()),
+    ];
+    let read = |size| zstd::decompress(&zstd_frame(size, &blocks), 1 << 10, &Work::default());
+    assert_eq!(read(None), Ok(vec![b'x'; 12]));
+    assert_eq!(read(Some(12)), Ok(vec![b'x'; 12]));
+    for size in [1, 9, 11] {
+        assert_eq!(read(Some(size)), Err(Failure::Malformed), "{size}");
+    }
 }
 
 #[test]

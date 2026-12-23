@@ -58,7 +58,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if is_zstd {
         let cap = input.len().saturating_mul(LIMITS.ratio);
         let cap = cap.clamp(RATIO_MIN_BYTES, LIMITS.entry_bytes);
-        bytes = zstd::decompress(&bytes, cap as usize, compressed as usize, &work)?;
+        bytes = zstd::decompress(&bytes, cap as usize, &work)?;
         spend_repeated(bytes.len() as u64)?;
     }
     let collection = Collection::read(&Database::open(&bytes, &work)?, &work)?;

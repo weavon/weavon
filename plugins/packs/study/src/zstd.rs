@@ -23,15 +23,18 @@ const MAX_WEIGHTS: usize = 255;
 const TRUSTED_RATIO: usize = 16;
 
 /// The measured fuel of a frame or a block with no data.
-const UNITS_PER_BLOCK: u64 = 450;
-/// The measured fuel to make the largest tables of one compressed block.
+const UNITS_PER_BLOCK: u64 = 800;
+/// The measured fuel to make the largest Huffman table of a block.
+const UNITS_PER_HUFFMAN_TABLE: u64 = 115_000;
+/// The measured fuel to make the three largest tables for the sequences of a
+/// block.
 const UNITS_PER_TABLES: u64 = 170_000;
-/// The measured fuel of a sequence that uses no bits. Four literals of one bit
-/// use less.
-const UNITS_PER_STEP: u64 = 1_100;
-const LITERALS_PER_STEP: usize = 4;
-/// Common data has more than this number of bytes for each step.
-const BYTES_PER_STEP: usize = 2;
+/// The measured fuel of a sequence.
+const UNITS_PER_SEQUENCE: u64 = 400;
+/// The measured fuel to copy a part of a match that is longer than its distance.
+const UNITS_PER_REPEAT: u64 = 60;
+/// The measured fuel of a literal that has a Huffman code.
+const UNITS_PER_LITERAL: u64 = 34;
 
 const LITERAL_LENGTHS: Code = Code {
     max_accuracy: 9,
@@ -42,7 +45,7 @@ const LITERAL_LENGTHS: Code = Code {
             1, 1, 1, -1, -1, -1, -1,
         ],
     },
-    max_symbol: 35,
+    symbols: &ranges::<36>(&LITERAL_LENGTH_BITS),
 };
 const OFFSETS: Code = Code {
     max_accuracy: 8,
@@ -53,7 +56,7 @@ const OFFSETS: Code = Code {
             -1,
         ],
     },
-    max_symbol: 31,
+    symbols: &ranges::<32>(&OFFSET_BITS),
 };
 const MATCH_LENGTHS: Code = Code {
     max_accuracy: 9,
@@ -64,11 +67,10 @@ const MATCH_LENGTHS: Code = Code {
             1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1,
         ],
     },
-    max_symbol: 52,
+    symbols: &ranges::<53>(&MATCH_LENGTH_BITS),
 };
 
-/// The extra bits of each literal length code from 16. The first value of a
-/// code is the sum of the ranges before it.
+/// The extra bits of each literal length code from 16.
 const LITERAL_LENGTH_BITS: [u8; 20] = [
     1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
 ];
@@ -77,15 +79,53 @@ const MATCH_LENGTH_BITS: [u8; 21] = [
     1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
 ];
 
+/// The extra bits of each offset code.
+const OFFSET_BITS: [u8; 32] = {
+    let mut bits = [0; 32];
+    let mut code = 0;
+    while code < bits.len() {
+        bits[code] = code as u8;
+        code += 1;
+    }
+    bits
+};
+
+/// Each symbol of the code for the weights of a Huffman table is a weight.
+static WEIGHTS: [Range; 256] = ranges(&[]);
+
+/// The values of a symbol.
+#[derive(Clone, Copy, std::default::Default)]
+struct Range {
+    first: u32,
+    bits: u8,
+}
+
+/// The ranges of `N` codes. The last codes have the extra bits `bits`, and each
+/// code before them has one value.
+const fn ranges<const N: usize>(bits: &[u8]) -> [Range; N] {
+    let mut ranges = [Range { first: 0, bits: 0 }; N];
+    let (mut code, mut first) = (0, 0_u32);
+    while code < N {
+        let bits = match (code + bits.len()).checked_sub(N) {
+            Some(at) => bits[at],
+            None => 0,
+        };
+        ranges[code] = Range { first, bits };
+        first = first.wrapping_add(1 << bits);
+        code += 1;
+    }
+    ranges
+}
+
 struct Default {
-    accuracy: u32,
+    accuracy: u8,
     counts: &'static [i16],
 }
 
 struct Code {
-    max_accuracy: u32,
+    max_accuracy: u8,
     default: Default,
-    max_symbol: usize,
+    symbols: &'static [Range],
 }
 
 struct Bytes<'a>(&'a [u8]);
@@ -108,83 +148,128 @@ impl<'a> Bytes<'a> {
 }
 
 /// Reads bits from the end of a byte sequence to its start.
-struct Bits<'a> {
-    bytes: &'a [u8],
-    /// The bits that are not read. Below zero, the reader gave zeros that
-    /// the sequence does not have.
-    left: i64,
+struct Bits {
+    /// Eight zero bytes, and then the sequence.
+    bytes: Vec<u8>,
+    /// The position of the last bit that is not read.
+    at: i64,
 }
 
-impl<'a> Bits<'a> {
-    fn new(bytes: &'a [u8]) -> Result<Self> {
+impl Bits {
+    /// The position of the first bit of the sequence.
+    const START: i64 = 64;
+
+    fn new(bytes: &[u8]) -> Result<Self> {
         let last = *bytes.last().ok_or(Failure::Malformed)?;
         // The highest set bit of the last byte marks the end.
         let end = last.checked_ilog2().ok_or(Failure::Malformed)?;
         Ok(Bits {
-            bytes,
-            left: (bytes.len() as i64 - 1) * 8 + i64::from(end),
+            bytes: [&[0; 8], bytes].concat(),
+            at: Self::START + (bytes.len() as i64 - 1) * 8 + i64::from(end),
         })
     }
 
-    /// The next `count` bits, 32 or less. After the start of the sequence
-    /// the bits are zero.
-    fn peek(&self, count: u32) -> u64 {
-        let low = self.left - i64::from(count);
-        let first = low.div_euclid(8);
-        let word = match usize::try_from(first) {
-            Ok(first) if first + 8 <= self.bytes.len() => {
-                let bytes = self.bytes.get(first..).and_then(<[u8]>::first_chunk);
-                bytes.map_or(0, |bytes| u64::from_le_bytes(*bytes))
-            }
-            _ => (0..8).fold(0, |word, at| {
-                let byte = usize::try_from(first + at).ok();
-                let byte = byte.and_then(|byte| self.bytes.get(byte));
-                word | u64::from(byte.copied().unwrap_or(0)) << (8 * at)
-            }),
-        };
-        word >> low.rem_euclid(8) & ((1 << count) - 1)
+    /// The next 57 or more bits. Before the start of the sequence the bits are
+    /// zero.
+    #[inline(always)]
+    fn peek(&self) -> Word {
+        let start = (self.at - 57) >> 3;
+        let bytes = self.bytes.get(start as usize..);
+        let word = bytes.and_then(<[u8]>::first_chunk).map_or(0, |bytes| {
+            u64::from_le_bytes(*bytes) << ((start << 3) + 64 - self.at)
+        });
+        Word { word, used: 0 }
     }
 
-    fn read(&mut self, count: u32) -> u64 {
-        let value = self.peek(count);
-        self.left -= i64::from(count);
+    #[inline(always)]
+    fn skip(&mut self, count: u64) {
+        self.at -= count as i64;
+    }
+
+    fn read(&mut self, count: u8) -> usize {
+        let value = self.peek().take(count);
+        self.skip(count.into());
+        value as usize
+    }
+
+    fn check_end(&self) -> Result<()> {
+        if self.at == Self::START {
+            Ok(())
+        } else {
+            Err(Failure::Malformed)
+        }
+    }
+
+    /// Tells that the reader gave bits that the sequence does not have.
+    #[inline(always)]
+    fn is_past_start(&self) -> bool {
+        self.at < Self::START
+    }
+}
+
+/// The next bits of a sequence, from the highest bit.
+struct Word {
+    word: u64,
+    used: u64,
+}
+
+impl Word {
+    /// The next `count` bits, 32 or less.
+    #[inline(always)]
+    fn take(&mut self, count: u8) -> u64 {
+        let count = u64::from(count);
+        let value = self.word >> 1 >> (!count & 63);
+        self.word <<= count;
+        self.used += count;
         value
     }
 }
 
 #[derive(Clone, Copy, std::default::Default)]
 struct State {
-    symbol: u8,
+    symbol: Range,
     bits: u8,
     base: u16,
 }
 
+impl State {
+    #[inline(always)]
+    fn value(&self, word: &mut Word) -> usize {
+        self.symbol.first as usize + word.take(self.symbol.bits) as usize
+    }
+
+    #[inline(always)]
+    fn next(&self, word: &mut Word) -> usize {
+        usize::from(self.base) + word.take(self.bits) as usize
+    }
+}
+
 /// The table of a finite state entropy code.
-#[derive(Clone)]
 struct Fse {
     states: Vec<State>,
-    accuracy: u32,
+    accuracy: u8,
 }
 
 impl Fse {
-    fn single(symbol: u8) -> Self {
+    fn single(symbol: Range) -> Self {
+        let state = State {
+            symbol,
+            ..State::default()
+        };
         Fse {
-            states: vec![State {
-                symbol,
-                ..State::default()
-            }],
+            states: vec![state],
             accuracy: 0,
         }
     }
 
-    fn new(accuracy: u32, counts: &[i16]) -> Result<Self> {
+    fn new(accuracy: u8, counts: &[i16], symbols: &[Range]) -> Result<Self> {
         let size = 1_usize << accuracy;
         let mut states = vec![State::default(); size];
         let mut free = size;
         for (symbol, _) in counts.iter().enumerate().filter(|(_, count)| **count == -1) {
             free = free.checked_sub(1).ok_or(Failure::Malformed)?;
             if let Some(state) = states.get_mut(free) {
-                state.symbol = symbol as u8;
+                state.base = symbol as u16;
             }
         }
         let step = (size >> 1) + (size >> 3) + 3;
@@ -192,7 +277,7 @@ impl Fse {
         for (symbol, &count) in counts.iter().enumerate() {
             for _ in 0..count {
                 if let Some(state) = states.get_mut(at) {
-                    state.symbol = symbol as u8;
+                    state.base = symbol as u16;
                 }
                 loop {
                     at = (at + step) & (size - 1);
@@ -204,17 +289,18 @@ impl Fse {
         }
         let mut next: Vec<u32> = counts.iter().map(|&count| count.max(1) as u32).collect();
         for state in &mut states {
-            let next = next.get_mut(usize::from(state.symbol));
-            let next = next.ok_or(Failure::Malformed)?;
-            let bits = accuracy - next.ilog2().min(accuracy);
-            state.bits = bits as u8;
+            let symbol = usize::from(state.base);
+            let next = next.get_mut(symbol).ok_or(Failure::Malformed)?;
+            state.symbol = *symbols.get(symbol).ok_or(Failure::Malformed)?;
+            let bits = accuracy - (next.ilog2() as u8).min(accuracy);
+            state.bits = bits;
             state.base = ((*next << bits) - size as u32) as u16;
             *next += 1;
         }
         Ok(Fse { states, accuracy })
     }
 
-    fn read(bytes: &mut Bytes<'_>, max_accuracy: u32, max_symbol: usize) -> Result<Self> {
+    fn read(bytes: &mut Bytes<'_>, max_accuracy: u8, symbols: &[Range]) -> Result<Self> {
         let mut at = 0;
         let mut bits = |count: u32, take: u32| -> Result<u32> {
             let first = at / 8;
@@ -229,7 +315,7 @@ impl Fse {
             }
             Ok(value)
         };
-        let accuracy = bits(4, 4)? + 5;
+        let accuracy = bits(4, 4)? as u8 + 5;
         if accuracy > max_accuracy {
             return Err(Failure::Malformed);
         }
@@ -264,7 +350,7 @@ impl Fse {
                     }
                 }
             }
-            if counts.len() > max_symbol + 1 {
+            if counts.len() > symbols.len() {
                 return Err(Failure::Malformed);
             }
         }
@@ -272,17 +358,21 @@ impl Fse {
             return Err(Failure::Malformed);
         }
         bytes.take(at.div_ceil(8))?;
-        Fse::new(accuracy, &counts)
+        Fse::new(accuracy, &counts, symbols)
     }
 
-    fn state(&self, at: usize) -> State {
-        self.states.get(at).copied().unwrap_or_default()
+    #[inline(always)]
+    fn state(&self, at: usize) -> Result<&State> {
+        self.states.get(at).ok_or(Failure::Malformed)
     }
 }
 
+const HUFFMAN_ENTRIES: usize = 1 << MAX_HUFFMAN_BITS;
+
 struct Huffman {
-    entries: Vec<(u8, u8)>,
-    max_bits: u32,
+    /// For each value of the next bits, the number of the bits in the code, and
+    /// from bit 8 the symbol.
+    entries: Box<[u16; HUFFMAN_ENTRIES]>,
 }
 
 impl Huffman {
@@ -297,13 +387,10 @@ impl Huffman {
             weights.truncate(count);
         } else {
             let mut bytes = Bytes(bytes.take(head)?);
-            let table = Fse::read(&mut bytes, 6, 255)?;
+            let table = Fse::read(&mut bytes, 6, &WEIGHTS)?;
             let mut bits = Bits::new(bytes.0)?;
-            let mut states = [
-                bits.read(table.accuracy) as usize,
-                bits.read(table.accuracy) as usize,
-            ];
-            if bits.left < 0 {
+            let mut states = [bits.read(table.accuracy), bits.read(table.accuracy)];
+            if bits.is_past_start() {
                 return Err(Failure::Malformed);
             }
             'weights: loop {
@@ -311,11 +398,11 @@ impl Huffman {
                     if weights.len() == MAX_WEIGHTS {
                         return Err(Failure::Malformed);
                     }
-                    let state = table.state(states[turn]);
-                    weights.push(state.symbol);
-                    states[turn] = usize::from(state.base) + bits.read(state.bits.into()) as usize;
-                    if bits.left < 0 {
-                        weights.push(table.state(states[1 - turn]).symbol);
+                    let state = table.state(states[turn])?;
+                    weights.push(state.symbol.first as u8);
+                    states[turn] = usize::from(state.base) + bits.read(state.bits);
+                    if bits.is_past_start() {
+                        weights.push(table.state(states[1 - turn])?.symbol.first as u8);
                         break 'weights;
                     }
                 }
@@ -338,30 +425,41 @@ impl Huffman {
             return Err(Failure::Malformed);
         }
         weights.push(rest.ilog2() as u8 + 1);
-        let mut entries = Vec::with_capacity(1 << max_bits);
+        let mut entries = Vec::with_capacity(HUFFMAN_ENTRIES);
         for weight in 1..=max_bits as u8 {
+            let bits = max_bits as u16 + 1 - u16::from(weight);
             let symbols = weights.iter().enumerate();
             for (symbol, _) in symbols.filter(|(_, found)| **found == weight) {
-                let entry = (symbol as u8, max_bits as u8 + 1 - weight);
-                entries.resize(entries.len() + (1 << (weight - 1)), entry);
+                let entry = (symbol as u16) << 8 | bits;
+                entries.resize(entries.len() + (HUFFMAN_ENTRIES >> bits), entry);
             }
         }
-        Ok(Huffman { entries, max_bits })
+        let entries = entries.try_into().map_err(|_| Failure::Malformed)?;
+        Ok(Huffman { entries })
     }
 
-    fn decode(&self, stream: &[u8], count: usize, out: &mut Vec<u8>) -> Result<()> {
+    fn decode(&self, stream: &[u8], out: &mut [u8]) -> Result<()> {
         let mut bits = Bits::new(stream)?;
-        for _ in 0..count {
-            let entry = self.entries.get(bits.peek(self.max_bits) as usize);
-            let &(symbol, len) = entry.ok_or(Failure::Malformed)?;
-            bits.left -= i64::from(len);
-            out.push(symbol);
+        let (words, rest) = out.as_chunks_mut::<5>();
+        for word in words {
+            self.decode_word(&mut bits, word);
         }
-        if bits.left == 0 {
-            Ok(())
-        } else {
-            Err(Failure::Malformed)
+        self.decode_word(&mut bits, rest);
+        bits.check_end()
+    }
+
+    /// Reads the symbols of `out`, five or less.
+    #[inline(always)]
+    fn decode_word(&self, bits: &mut Bits, out: &mut [u8]) {
+        let mut word = bits.peek().word;
+        let mut lens = 0;
+        for symbol in out {
+            let entry = self.entries[(word >> (u64::BITS - MAX_HUFFMAN_BITS)) as usize];
+            *symbol = (entry >> 8) as u8;
+            word <<= entry & 63;
+            lens += u64::from(entry);
         }
+        bits.skip(lens & 0xFF);
     }
 }
 
@@ -372,19 +470,11 @@ struct Content {
     /// its size.
     expected: usize,
     work: Work,
-    stored_left: usize,
-    free_steps: usize,
 }
 
 impl Content {
     fn len(&self) -> usize {
         self.bytes.len()
-    }
-
-    fn spend_steps(&mut self, steps: usize) -> Result<()> {
-        let explained = steps.min(self.free_steps);
-        self.free_steps -= explained;
-        self.work.spend(steps - explained, UNITS_PER_STEP)
     }
 
     fn reserve(&mut self, len: usize) -> Result<()> {
@@ -406,19 +496,29 @@ impl Content {
         Ok(())
     }
 
-    /// Copies `len` bytes from the distance `offset`. The copy can read
-    /// bytes that it wrote.
-    fn copy_match(&mut self, offset: usize, len: usize) -> Result<()> {
-        self.reserve(len)?;
-        let start = self.len() - offset;
-        let mut left = len;
-        while left > 0 {
-            let count = left.min(self.len() - start);
-            self.bytes.extend_from_within(start..start + count);
-            left -= count;
-        }
-        Ok(())
+    /// The bytes with room for the longest block after them, but not after the
+    /// end of the frame.
+    fn with_room(&mut self) -> Result<&mut [u8]> {
+        let room = MAX_BLOCK.min(self.expected.saturating_sub(self.len()));
+        self.reserve(room)?;
+        self.bytes.resize(self.len() + room, 0);
+        Ok(&mut self.bytes)
     }
+}
+
+/// Copies `len` bytes to `at` from the distance `offset`. The copy can read
+/// bytes that it wrote. The result is the number of parts of the copy.
+#[inline(always)]
+fn copy_match(bytes: &mut [u8], at: usize, offset: usize, len: usize) -> usize {
+    let mut parts = 0;
+    let mut copied = 0;
+    while copied < len {
+        let count = (len - copied).min(offset + copied);
+        bytes.copy_within(at - offset..at - offset + count, at + copied);
+        copied += count;
+        parts += 1;
+    }
+    parts
 }
 
 struct Frame {
@@ -430,22 +530,14 @@ struct Frame {
     literals: Vec<u8>,
 }
 
-/// Decompresses the frames of `bytes`, which has `stored_len` bytes in its
-/// archive.
-pub(crate) fn decompress(
-    bytes: &[u8],
-    cap: usize,
-    stored_len: usize,
-    work: &Work,
-) -> Result<Vec<u8>> {
+/// Decompresses the frames of `bytes`.
+pub(crate) fn decompress(bytes: &[u8], cap: usize, work: &Work) -> Result<Vec<u8>> {
     let mut bytes = Bytes(bytes);
     let mut out = Content {
         bytes: Vec::new(),
         cap,
         expected: cap,
         work: work.clone(),
-        stored_left: stored_len,
-        free_steps: 0,
     };
     while !bytes.0.is_empty() {
         work.spend(1, UNITS_PER_BLOCK)?;
@@ -508,12 +600,7 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
         match head >> 1 & 3 {
             0 => out.extend(bytes.take(len)?)?,
             1 => out.repeat(bytes.byte()?, len)?,
-            2 => {
-                let stored = len.min(out.stored_left);
-                out.stored_left -= stored;
-                out.free_steps += stored / BYTES_PER_STEP;
-                frame.block(Bytes(bytes.take(len)?), out)?;
-            }
+            2 => frame.block(Bytes(bytes.take(len)?), out)?,
             _ => return Err(Failure::Malformed),
         }
         if head & 1 != 0 {
@@ -531,7 +618,6 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
 
 impl Frame {
     fn block(&mut self, mut bytes: Bytes<'_>, out: &mut Content) -> Result<()> {
-        out.work.spend(1, UNITS_PER_TABLES)?;
         self.read_literals(&mut bytes, out)?;
         let count = match usize::from(bytes.byte()?) {
             few @ 0..128 => few,
@@ -541,7 +627,8 @@ impl Frame {
         if count == 0 {
             return out.extend(&self.literals);
         }
-        out.spend_steps(count)?;
+        out.work.spend(1, UNITS_PER_TABLES)?;
+        out.work.spend(count, UNITS_PER_SEQUENCE)?;
         let modes = bytes.byte()?;
         let [lengths, offsets, matches] = &mut self.tables;
         let lengths = LITERAL_LENGTHS.table(modes >> 6, &mut bytes, lengths)?;
@@ -549,39 +636,57 @@ impl Frame {
         let matches = MATCH_LENGTHS.table(modes >> 2 & 3, &mut bytes, matches)?;
 
         let mut bits = Bits::new(bytes.0)?;
-        let mut length_at = bits.read(lengths.accuracy) as usize;
-        let mut offset_at = bits.read(offsets.accuracy) as usize;
-        let mut match_at = bits.read(matches.accuracy) as usize;
+        let mut length_at = bits.read(lengths.accuracy);
+        let mut offset_at = bits.read(offsets.accuracy);
+        let mut match_at = bits.read(matches.accuracy);
         let mut literals = Bytes(&self.literals);
-        let block_start = out.len();
+        let mut last_offsets = self.offsets;
+        let mut parts = 0;
+        let mut at = out.len();
+        let too_long = if out.expected == out.cap && out.cap - at < MAX_BLOCK {
+            Failure::Limit
+        } else {
+            Failure::Malformed
+        };
+        let room = out.with_room()?;
+        let [lengths, offsets, matches] =
+            [lengths, offsets, matches].map(|table| &table.states[..]);
         for left in (0..count).rev() {
-            let length_state = lengths.state(length_at);
-            let offset_state = offsets.state(offset_at);
-            let match_state = matches.state(match_at);
-            let offset_bits = u32::from(offset_state.symbol);
-            let offset = (1 << offset_bits) + bits.read(offset_bits);
-            let match_len = 3 + value(match_state.symbol, 32, &MATCH_LENGTH_BITS, &mut bits);
-            let literal_len = value(length_state.symbol, 16, &LITERAL_LENGTH_BITS, &mut bits);
+            let length_state = lengths.get(length_at).ok_or(Failure::Malformed)?;
+            let offset_state = offsets.get(offset_at).ok_or(Failure::Malformed)?;
+            let match_state = matches.get(match_at).ok_or(Failure::Malformed)?;
+            let mut word = bits.peek();
+            let offset = offset_state.value(&mut word);
+            let match_len = 3 + match_state.value(&mut word);
+            bits.skip(word.used);
+            let mut word = bits.peek();
+            let literal_len = length_state.value(&mut word);
             if left > 0 {
-                let mut next =
-                    |state: State| usize::from(state.base) + bits.read(state.bits.into()) as usize;
-                length_at = next(length_state);
-                match_at = next(match_state);
-                offset_at = next(offset_state);
+                length_at = length_state.next(&mut word);
+                match_at = match_state.next(&mut word);
+                offset_at = offset_state.next(&mut word);
             }
-            if bits.left < 0 {
+            bits.skip(word.used);
+            if bits.is_past_start() {
                 return Err(Failure::Malformed);
             }
-            out.extend(literals.take(literal_len)?)?;
-            let offset = next_offset(&mut self.offsets, offset, literal_len)?;
-            if offset > out.len() - self.start || out.len() - block_start > MAX_BLOCK {
+            let offset = next_offset(&mut last_offsets, offset, literal_len)?;
+            let copied = literals.take(literal_len)?;
+            match room.get_mut(at..at + literal_len + match_len) {
+                Some(room) => room[..literal_len].copy_from_slice(copied),
+                None => return Err(too_long),
+            }
+            at += literal_len;
+            if offset > at - self.start {
                 return Err(Failure::Malformed);
             }
-            out.copy_match(offset, match_len)?;
+            parts += copy_match(room, at, offset, match_len);
+            at += match_len;
         }
-        if bits.left != 0 {
-            return Err(Failure::Malformed);
-        }
+        out.bytes.truncate(at);
+        out.work.spend(parts - count, UNITS_PER_REPEAT)?;
+        self.offsets = last_offsets;
+        bits.check_end()?;
         out.extend(literals.0)
     }
 
@@ -614,24 +719,30 @@ impl Frame {
         let len = (sizes & mask) as usize;
         let mut body = Bytes(bytes.take((sizes >> width & mask) as usize)?);
         self.reserve_literals(len)?;
-        out.spend_steps(len / LITERALS_PER_STEP)?;
+        out.work.spend(len, UNITS_PER_LITERAL)?;
         if kind == 2 {
+            out.work.spend(1, UNITS_PER_HUFFMAN_TABLE)?;
             self.huffman = Some(Huffman::read(&mut body)?);
         }
         let huffman = self.huffman.as_ref().ok_or(Failure::Malformed)?;
+        self.literals.resize(len, 0);
         if form == 0 {
-            return huffman.decode(body.0, len, &mut self.literals);
+            return huffman.decode(body.0, &mut self.literals);
         }
         let mut streams = [0; 3];
         for stream in &mut streams {
             *stream = body.number(2)? as usize;
         }
         let part = len.div_ceil(4);
-        for stream in streams {
-            huffman.decode(body.take(stream)?, part, &mut self.literals)?;
+        if len < 3 * part {
+            return Err(Failure::Malformed);
         }
-        let last = len.checked_sub(3 * part).ok_or(Failure::Malformed)?;
-        huffman.decode(body.0, last, &mut self.literals)
+        let mut parts = self.literals.chunks_mut(part.max(1));
+        for stream in streams {
+            let part = parts.next().unwrap_or_default();
+            huffman.decode(body.take(stream)?, part)?;
+        }
+        huffman.decode(body.0, parts.next().unwrap_or_default())
     }
 }
 
@@ -643,55 +754,32 @@ impl Code {
         last: &'t mut Option<Fse>,
     ) -> Result<&'t Fse> {
         let table = match mode {
-            0 => Fse::new(self.default.accuracy, self.default.counts)?,
+            0 => Fse::new(self.default.accuracy, self.default.counts, self.symbols)?,
             1 => {
-                let symbol = bytes.byte()?;
-                if usize::from(symbol) > self.max_symbol {
-                    return Err(Failure::Malformed);
-                }
-                Fse::single(symbol)
+                let symbol = self.symbols.get(usize::from(bytes.byte()?));
+                Fse::single(*symbol.ok_or(Failure::Malformed)?)
             }
-            2 => Fse::read(bytes, self.max_accuracy, self.max_symbol)?,
+            2 => Fse::read(bytes, self.max_accuracy, self.symbols)?,
             _ => return last.as_ref().ok_or(Failure::Malformed),
         };
         Ok(last.insert(table))
     }
 }
 
-/// The value of a length code. A code below `direct` is its own value.
-fn value(code: u8, direct: u8, extra: &[u8], bits: &mut Bits<'_>) -> usize {
-    let Some(at) = code.checked_sub(direct) else {
-        return code.into();
-    };
-    let (before, rest) = extra.split_at(usize::from(at).min(extra.len()));
-    let start: usize = before.iter().map(|&bits| 1 << bits).sum();
-    let count = rest.first().copied().unwrap_or(0);
-    usize::from(direct) + start + bits.read(count.into()) as usize
-}
-
-/// The distance of a match. The values 1 to 3 name one of the last three
+/// The distance of a match. The values 0 to 2 name one of the last three
 /// distances.
-fn next_offset(last: &mut [usize; 3], value: u64, literal_len: usize) -> Result<usize> {
+#[inline(always)]
+fn next_offset(last: &mut [usize; 3], value: usize, literal_len: usize) -> Result<usize> {
     let [first, second, third] = *last;
-    let repeat = if value > 3 {
-        3
-    } else {
-        value as usize - usize::from(literal_len > 0)
+    *last = match (value, literal_len) {
+        (3.., _) => [value - 2, first, second],
+        (0, 1..) => return Ok(first),
+        (1, 1..) | (0, 0) => [second, first, third],
+        (2, 1..) | (1, 0) => [third, first, second],
+        (2, 0) => [first - 1, first, second],
     };
-    let offset = match (value > 3, repeat) {
-        (true, _) => usize::try_from(value - 3).map_err(|_| Failure::Malformed)?,
-        (false, 0) => return Ok(first),
-        (false, 1) => second,
-        (false, 2) => third,
-        (false, _) => first.checked_sub(1).ok_or(Failure::Malformed)?,
-    };
-    if offset == 0 {
+    if last[0] == 0 {
         return Err(Failure::Malformed);
     }
-    *last = if value <= 3 && repeat == 1 {
-        [offset, first, third]
-    } else {
-        [offset, first, second]
-    };
-    Ok(offset)
+    Ok(last[0])
 }
