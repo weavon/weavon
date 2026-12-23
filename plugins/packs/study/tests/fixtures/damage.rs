@@ -1,5 +1,5 @@
 use weavon_archive::zip::ArchiveWriter;
-use weavon_plugin_kit::testing::{EmptyBlock, zip_with_blocks};
+use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::{
@@ -43,6 +43,63 @@ pub(crate) fn cases() -> Vec<Case> {
     .concat()
 }
 
+fn collection_name_with_other_case(number: usize) -> Vec<u8> {
+    let mut letter = 0;
+    let bytes = b"collection.anki2".iter().map(|byte| {
+        if !byte.is_ascii_alphabetic() {
+            return *byte;
+        }
+        letter += 1;
+        byte ^ ((number >> (letter - 1) & 1) as u8) << 5
+    });
+    bytes.collect()
+}
+
+fn empty_pages() -> Vec<u8> {
+    const LEAF: u8 = 13;
+    const CHILDREN: u32 = 64;
+    const FIRST_LEAF: u32 = 133;
+    let interior = |children: std::ops::Range<u32>| {
+        const INTERIOR: u8 = 5;
+        let last = children.end - 1;
+        let count = children.len() - 1;
+        let mut page = vec![INTERIOR, 0, 0, 0, count as u8, 0, 0, 0];
+        page.extend(last.to_be_bytes());
+        let cells = page.len() + 2 * count;
+        page.extend((0..count).flat_map(|at| ((cells + 5 * at) as u16).to_be_bytes()));
+        page.extend(
+            (children.start..last).flat_map(|child| [&child.to_be_bytes()[..], &[1]].concat()),
+        );
+        page.resize(PAGE, 0);
+        page
+    };
+    let object = cell(
+        1,
+        &[
+            text("table"),
+            text("notetypes"),
+            (0, &[]),
+            (1, &[2]),
+            text("CREATE TABLE notetypes (id integer primary key, name)"),
+        ],
+    );
+    let start = PAGE - object.len();
+    let mut file = entry(OLD, "collection.anki2")[..100].to_vec();
+    file.extend([LEAF, 0, 0, 0, 1, 0, 0, 0]);
+    file.extend((start as u16).to_be_bytes());
+    file.resize(start, 0);
+    file.extend(object);
+    file.extend(interior(3..5));
+    file.extend((3..FIRST_LEAF).flat_map(|page| {
+        let first = 5 + (page - 3) * CHILDREN;
+        interior(first..first + CHILDREN)
+    }));
+    let mut leaf = vec![LEAF];
+    leaf.resize(PAGE, 0);
+    file.extend(leaf.repeat(((FIRST_LEAF - 5) * CHILDREN) as usize));
+    file
+}
+
 fn package_cases() -> Vec<Case> {
     let old = entry(OLD, "collection.anki2");
     let new = entry(NEW, "collection.anki21b");
@@ -66,6 +123,21 @@ fn package_cases() -> Vec<Case> {
         let files = names.map(|name| (name, Vec::new()));
         zip_with_blocks(&files.collect::<Vec<_>>(), EmptyBlock::Stored)
     };
+    let stored = |collection: &[u8]| raw_zip(&[RawFile::stored("collection.anki2", collection)]);
+    let long_stored = |len: usize| {
+        let mut collection = old.clone();
+        collection.resize(len, 0);
+        stored(&collection)
+    };
+    let same_names = |count: usize, extra: &[u8]| {
+        let files = (0..count).map(|number| {
+            let mut file = RawFile::stored(collection_name_with_other_case(number), b"");
+            file.extra = extra.to_vec();
+            file
+        });
+        raw_zip(&files.collect::<Vec<_>>())
+    };
+    let path_with_wrong_checksum = [0x75, 0x70, 5, 0, 1, 0, 0, 0, 0];
     let mut other_magic = new.clone();
     other_magic[0] = 0;
     let mut long_block = zstd(&old);
@@ -89,6 +161,28 @@ fn package_cases() -> Vec<Case> {
             long_names(0xE1),
             UNKNOWN,
         ),
+        (
+            "an archive with many forms of one name",
+            same_names(16_000, b""),
+            LIMIT,
+        ),
+        (
+            "an archive with many names in the fields of its entries",
+            same_names(40, &path_with_wrong_checksum.repeat(7_200)),
+            LIMIT,
+        ),
+        ("a collection with no compression", stored(&old), SUCCESS),
+        (
+            "a long collection with no compression",
+            long_stored(8 << 20),
+            LIMIT,
+        ),
+        (
+            "a collection with no compression that is longer than the memory",
+            long_stored(17 << 20),
+            LIMIT,
+        ),
+        ("pages with no row", stored(&empty_pages()), LIMIT),
         ("a collection with no byte", old_package(b""), MALFORMED),
         (
             "a collection that is text",
@@ -619,6 +713,17 @@ fn block_cases() -> Vec<Case> {
     };
     let empty_frame = zstd_frame(Some(0), &[ZstdBlock::Raw(Vec::new())]);
     let frames = [zstd(&file), empty_frame.repeat(60_000)].concat();
+    let long_skipped = {
+        const LEN: usize = 2_000_000;
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        let mut frame = [0x184D_2A50, LEN as u32].map(u32::to_le_bytes).concat();
+        frame.extend((0..LEN).map(|_| numbers.below(256) as u8));
+        let sequences = compressed(&[0, 255, 1, 0, RLE_CODES, 0, 0, 0, 1]);
+        let mut blocks = raw_blocks(&file);
+        blocks.resize(blocks.len() + 12, sequences);
+        frame.extend(zstd_frame(None, &blocks));
+        frame
+    };
     let skipped = [0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0];
     let skipped = [zstd(&file), skipped.repeat(160_000)].concat();
     vec![
@@ -649,6 +754,11 @@ fn block_cases() -> Vec<Case> {
         ),
         ("frames with no data", new_package(&frames), LIMIT),
         ("frames that the reader skips", new_package(&skipped), LIMIT),
+        (
+            "blocks with sequences of no bits after a frame that the reader skips",
+            new_package(&long_skipped),
+            LIMIT,
+        ),
     ]
 }
 
@@ -728,6 +838,21 @@ fn quiz_cases() -> Vec<Case> {
         ("YAML with other keys", b"openapi: 3.0.0".to_vec(), UNKNOWN),
         ("text that is not YAML", b"questions: [".to_vec(), MALFORMED),
         ("no question", b"questions: []".to_vec(), MALFORMED),
+        (
+            "too many lines with only a comment",
+            quiz("#\n".repeat(900_000) + "questions: []"),
+            LIMIT,
+        ),
+        (
+            "too many empty lists for a key that is not correct",
+            quiz(format!("questions: []\nx: [{}]", "[], ".repeat(100_000))),
+            LIMIT,
+        ),
+        (
+            "too many empty items for a key that is not correct",
+            quiz(format!("questions: []\nx:\n{}", "- \n".repeat(100_000))),
+            LIMIT,
+        ),
         (
             "a question with no choice",
             b"questions: [{}]".to_vec(),
