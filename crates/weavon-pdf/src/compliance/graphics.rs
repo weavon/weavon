@@ -8,6 +8,8 @@ use crate::reader::parser::Stream;
 mod jpx;
 mod objects;
 
+pub(super) use objects::image_file;
+
 const BLEND_MODES: &str = "Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge \
     ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity";
 const INTENTS: &str = "RelativeColorimetric AbsoluteColorimetric Perceptual Saturation";

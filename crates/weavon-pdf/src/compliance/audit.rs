@@ -1,3 +1,4 @@
+use super::graphics::image_file;
 use super::*;
 use weavon_ast::join_text;
 use weavon_core::byte_source::SliceSource;
@@ -26,7 +27,7 @@ pub struct PdfAuditSurface {
     pub extra_xmp: Vec<(String, String)>,
     /// Link annotation `/URI` and `/Contents` entries `(location, value)`.
     pub link_uris: Vec<(String, String)>,
-    /// Raw embedded JPEG streams `(location, bytes)` found in each image stream and inline image.
+    /// Embedded JPEG files `(location, bytes)` found in each image stream and inline image.
     pub embedded_jpegs: Vec<(String, Vec<u8>)>,
     /// Each text of the file that [`weavon_cos::audit_text`] finds, such as the strings, the names,
     /// the comments, the scripts, the XFA form and the attached files.
@@ -292,29 +293,16 @@ pub(super) fn audit_resources_recursive(
                     .and_then(|o| o.as_name().map(str::to_owned));
                 match subtype.as_deref() {
                     Some("Image") => {
-                        let is_dct = match doc.lookup(&stream.dict, "Filter") {
-                            Ok(Object::Name(f)) => f.as_ref() == "DCTDecode",
-                            Ok(Object::Array(arr)) => arr.iter().any(|f| {
-                                matches!(doc.resolve(f), Ok(Object::Name(name)) if &*name == "DCTDecode")
-                            }),
-                            _ => false,
-                        };
-                        if is_dct {
-                            match doc.encoded_stream_bytes(&stream) {
-                                Ok(Some(data)) => surface.embedded_jpegs.push((
-                                    join_text!(loc_prefix, ":image-", name),
-                                    data.into_owned(),
-                                )),
-                                Ok(None) => surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": the encrypted JPEG data is not valid"
-                                )),
-                                Err(err) => surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": JPEG stream read error: ",
-                                    err
-                                )),
-                            }
+                        match image_file(doc, &stream, "DCTDecode") {
+                            Some(Ok(jpeg)) => surface
+                                .embedded_jpegs
+                                .push((join_text!(loc_prefix, ":image-", name), jpeg)),
+                            Some(Err(reason)) => surface.incomplete_reasons.push(join_text!(
+                                xobj_loc,
+                                ": the JPEG data does not decode: ",
+                                reason
+                            )),
+                            None => {}
                         }
                         extract_stream_xmp(
                             doc,
