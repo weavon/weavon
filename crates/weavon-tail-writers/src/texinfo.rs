@@ -310,9 +310,6 @@ fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
 
 static TEXT: Escapes = Escapes::new("\u{a0}@ \n’'\n—---\n–--\n…@dots{}\n@@@\n{@{\n}@}");
 
-/// The escape of `’` has one byte, and `’` has three.
-const MAX_SHRINK: usize = 3;
-
 fn escape(text: &str) -> String {
     TEXT.apply(text)
 }
@@ -600,11 +597,10 @@ impl Renderer<'_> {
     fn inline(&mut self, inline: &Inline) -> Doc {
         match inline {
             Inline::Str(value) => {
-                if value.len() / MAX_SHRINK > self.text_limit {
+                let Some(value) = TEXT.apply_within(value, self.text_limit) else {
                     self.output_left = None;
                     return Doc::default();
-                }
-                let value = escape(value);
+                };
                 text(if self.link_label {
                     argument(&value)
                 } else {

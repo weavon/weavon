@@ -476,12 +476,12 @@ impl Renderer<'_> {
         match item {
             Inline::Str(value) => {
                 let left = usize::try_from(self.text_budget).unwrap_or(usize::MAX);
-                let Some(bytes) = TEXT.applied_len_within(value, left) else {
+                let Some(value) = TEXT.apply_within(value, left) else {
                     self.text_limit_exceeded = true;
                     return Doc::default();
                 };
-                self.text_budget -= bytes as u64;
-                text(TEXT.apply(value))
+                self.text_budget -= value.len() as u64;
+                text(value)
             }
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),

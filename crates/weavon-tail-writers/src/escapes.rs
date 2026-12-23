@@ -16,6 +16,7 @@ const EMPTY: Line = Line {
 pub(crate) struct Escapes {
     char_and_form_lines: &'static str,
     first_bytes: [u64; 4],
+    max_growth: usize,
     lines_by_last_byte: [Line; SLOTS],
 }
 
@@ -24,7 +25,7 @@ impl Escapes {
         let bytes = char_and_form_lines.as_bytes();
         assert!(bytes.len() < 256);
         let (mut first_bytes, mut lines) = ([0; 4], [EMPTY; SLOTS]);
-        let (mut start, mut count) = (0, 0);
+        let (mut start, mut count, mut max_growth) = (0, 0, 1);
         while start < bytes.len() {
             let first = bytes[start];
             first_bytes[(first >> 6) as usize] |= bit(first);
@@ -43,12 +44,17 @@ impl Escapes {
                 end: end as u8,
             };
             count += 1;
+            let growth = (end - form).div_ceil(form - start);
+            if growth > max_growth {
+                max_growth = growth;
+            }
             assert!(count < SLOTS);
             start = end + 1;
         }
         Self {
             char_and_form_lines,
             first_bytes,
+            max_growth,
             lines_by_last_byte: lines,
         }
     }
@@ -109,7 +115,14 @@ impl Escapes {
         out
     }
 
-    pub(crate) fn applied_len_within(&self, text: &str, limit: usize) -> Option<usize> {
+    pub(crate) fn apply_within(&self, text: &str, limit: usize) -> Option<String> {
+        if text.len().saturating_mul(self.max_growth) > limit {
+            self.applied_len_within(text, limit)?;
+        }
+        Some(self.apply(text))
+    }
+
+    fn applied_len_within(&self, text: &str, limit: usize) -> Option<usize> {
         let (mut left, mut from) = (limit, 0);
         while let Some((at, next, form)) =
             self.find(text, from, from.saturating_add(left).saturating_add(1))
@@ -145,8 +158,10 @@ mod tests {
         let len = expected.len();
         assert_eq!(SAMPLE.applied_len_within(text, usize::MAX), Some(len));
         assert_eq!(SAMPLE.applied_len_within(text, len), Some(len));
+        assert_eq!(SAMPLE.apply_within(text, len).as_deref(), Some(expected));
         for limit in 0..len {
             assert_eq!(SAMPLE.applied_len_within(text, limit), None, "{limit}");
+            assert_eq!(SAMPLE.apply_within(text, limit), None, "{limit}");
         }
     }
 

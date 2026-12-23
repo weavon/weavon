@@ -209,11 +209,10 @@ impl Renderer {
 
     fn unsmart(&mut self, text: &str) -> String {
         let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
-        if PLAIN.applied_len_within(text, limit).is_none() {
+        PLAIN.apply_within(text, limit).unwrap_or_else(|| {
             self.over_limit = true;
-            return String::new();
-        }
-        PLAIN.apply(text)
+            String::new()
+        })
     }
 
     fn take_notes(&mut self) -> Vec<Doc> {
