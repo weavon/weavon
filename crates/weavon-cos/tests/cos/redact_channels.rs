@@ -12,8 +12,7 @@ use crate::redact::{redacted, report, text_target};
 const TERM: &str = "PAT_SECRET_101";
 const PAGE_TREE: &str = "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>";
 
-/// A page with the content of object 4 and the font F1. The last object
-/// that this function writes is 5.
+/// The last object that this function writes is 5.
 fn page(catalog: &str, content: &[u8], resources: &str) -> Pdf {
     let mut pdf = Pdf::new();
     pdf.object(1, &format!("<</Type /Catalog /Pages 2 0 R {catalog}>>"))
@@ -51,7 +50,6 @@ fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
     remaining_text(&doc, &targets).unwrap()
 }
 
-/// A JPEG file with one application segment and one comment.
 fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
     let mut data = b"\xFF\xD8\xFF\xE0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xFF".to_vec();
     data.push(marker);
@@ -305,41 +303,54 @@ fn an_image_loses_its_metadata_and_keeps_its_scan() {
     assert_eq!(unchecked, 1);
 }
 
-#[test]
-fn a_jpeg_2000_image_hides_no_term() {
+/// A JPEG 2000 file with `text` in an XML box, in the main header and in the
+/// header of the second tile-part (ISO/IEC 15444-1, Annex A and Annex I).
+fn jpeg_2000(text: &str) -> [Vec<u8>; 2] {
     let boxed = |kind: &[u8], body: &[u8]| {
         [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
     };
-    let comment = [&b"\xFF\x64\x00\x12\x00\x01"[..], TERM.as_bytes()].concat();
-    let code = |comment: &[u8]| {
-        [
-            &b"\xFF\x4F\xFF\x51\x00\x04ab"[..],
-            comment,
-            b"\xFF\x90\x00\x0A00000000",
-        ]
-        .concat()
+    let len = (text.len() as u16 + 4).to_be_bytes();
+    let comment = [b"\xFF\x64", &len[..], b"\x00\x01", text.as_bytes()].concat();
+    let tile = |header: &[u8], len: u32| {
+        let start = [&b"\xFF\x90\x00\x0A\0\0"[..], &len.to_be_bytes(), b"\0\x01"].concat();
+        [&start[..], header, b"\xFF\x93\xFF\x10data"].concat()
     };
-    let file = |xml: &[u8], comment: &[u8]| {
-        [
-            boxed(b"jP  ", b"\r\n\x87\n"),
-            xml.to_vec(),
-            boxed(b"jp2c", &code(comment)),
-        ]
-        .concat()
-    };
-    let xml = boxed(b"xml ", format!("<a>{TERM}</a>").as_bytes());
-    for (data, after) in [
-        (file(&xml, b""), file(b"", b"")),
-        (code(&comment), code(b"")),
-    ] {
+    let code = [
+        &b"\xFF\x4F\xFF\x51\x00\x04ab"[..],
+        &comment,
+        &tile(b"", 20),
+        &tile(&comment, 0),
+        b"\xFF\xD9",
+    ]
+    .concat();
+    let file = [
+        boxed(b"jP  ", b"\r\n\x87\n"),
+        boxed(b"xml ", text.as_bytes()),
+        boxed(b"jp2c", &code),
+    ]
+    .concat();
+    [file, code]
+}
+
+#[test]
+fn a_jpeg_2000_image_hides_no_term() {
+    let files = jpeg_2000(TERM).into_iter();
+    for (data, after) in files.zip(jpeg_2000(&" ".repeat(TERM.len()))) {
         let mut pdf = page("", b"/Im0 Do", "/XObject <</Im0 9 0 R>>");
         pdf.stream(9, &format!("{IMAGE} /Filter /JPXDecode"), &data);
         let base = finish(pdf);
-        let found = remaining(&base, &[]);
-        assert!(found.texts.iter().any(|text| text.contains(TERM)));
+        let found = remaining(&base, &[]).texts;
+        let places = data
+            .windows(TERM.len())
+            .filter(|part| *part == TERM.as_bytes());
+        let texts = found.iter().filter(|text| text.contains(TERM));
+        assert_eq!(texts.count(), places.count());
         let (out, stats) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
         assert_eq!(stats.unchecked, 0);
         assert!(report(&out, &[TERM]).clean);
+        assert!(contains(&out, &after));
+        let (out, unchecked) = without_image_metadata(&base);
+        assert_eq!(unchecked, 0);
         assert!(contains(&out, &after));
     }
 }
