@@ -1,60 +1,75 @@
 use crate::CrateResult as Result;
-use std::borrow::Cow;
 use weavon_ast::{CitationMode, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, LogMessage, WrapOption};
-use weavon_layout::{Doc, after_break, cr, literal, space};
 
 use super::Render;
 use crate::shared::{raw_format, scheme};
 
 impl Render<'_> {
-    pub(super) fn inlines(&mut self, inlines: &[Inline], depth: usize) -> Result<Doc> {
+    pub(super) fn inlines(&mut self, inlines: &[Inline], depth: usize) -> Result<()> {
         self.depth(depth)?;
-        let mut doc = Doc::default();
         for (position, inline) in inlines.iter().enumerate() {
             // A line must not start with a list marker or a footnote reference.
-            let glued = match inlines.get(position + 1) {
-                Some(Inline::Note(_)) => true,
-                Some(Inline::Str(mark)) => list_word(mark),
-                _ => false,
-            };
-            if matches!(inline, Inline::Space | Inline::SoftBreak) && glued {
-                doc += literal(" ");
+            if matches!(inline, Inline::Space | Inline::SoftBreak)
+                && match inlines.get(position + 1) {
+                    Some(Inline::Note(_)) => true,
+                    Some(Inline::Str(mark)) => list_word(mark),
+                    _ => false,
+                }
+            {
+                self.out.text(" ");
             } else {
-                doc += self.inline(inline, depth)?;
+                self.inline(inline, depth)?;
             }
         }
-        Ok(doc)
+        Ok(())
     }
 
-    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<Doc> {
-        let smart = self.enabled(Extension::Smart) || self.enabled(Extension::SmartQuotes);
-        let rendered = match inline {
-            Inline::Str(text) => {
-                let special =
-                    self.enabled(Extension::SpecialStrings) || self.enabled(Extension::Smart);
-                let text = if special && text.contains(['—', '–', '…', '’', '\u{ad}']) {
-                    Cow::Owned(
-                        text.replace('—', "---")
-                            .replace('–', "--")
-                            .replace('…', "...")
-                            .replace('’', "'")
-                            .replace('\u{ad}', "\\-"),
-                    )
-                } else {
-                    Cow::Borrowed(&**text)
-                };
-                let escape = text.starts_with(['*', '#', '|']);
-                if escape {
-                    after_break("\u{200b}") + literal(text)
-                } else {
-                    literal(text)
-                }
+    fn space(&mut self) {
+        if self.nowrap {
+            self.out.text(" ");
+        } else {
+            self.out.space();
+        }
+    }
+
+    fn string(&mut self, text: &str) {
+        if text.starts_with(['*', '#', '|']) {
+            self.out.at_line_start("\u{200b}");
+        }
+        let special = |c| matches!(c, '—' | '–' | '…' | '’' | '\u{ad}');
+        if text.is_ascii()
+            || !text.contains(special)
+            || !(self.enabled(Extension::SpecialStrings) || self.enabled(Extension::Smart))
+        {
+            return self.out.text(text);
+        }
+        let mut plain = String::with_capacity(text.len());
+        for c in text.chars() {
+            match c {
+                '—' => plain.push_str("---"),
+                '–' => plain.push_str("--"),
+                '…' => plain.push_str("..."),
+                '’' => plain.push('\''),
+                '\u{ad}' => plain.push_str("\\-"),
+                c => plain.push(c),
             }
-            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
-            Inline::Space | Inline::SoftBreak if self.fixed_spaces => literal(" "),
-            Inline::Space | Inline::SoftBreak => space(),
-            Inline::LineBreak => literal("\\\\") + cr(),
+        }
+        self.out.text(&plain);
+    }
+
+    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
+        match inline {
+            Inline::Str(text) => self.string(text),
+            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => {
+                self.out.cr();
+            }
+            Inline::Space | Inline::SoftBreak if self.fixed_spaces => self.out.text(" "),
+            Inline::Space | Inline::SoftBreak => self.space(),
+            Inline::LineBreak => {
+                self.out.text("\\\\");
+                self.out.cr();
+            }
             Inline::Emph(body) => self.delimit("/", body, "/", depth)?,
             Inline::Strong(body) => self.delimit("*", body, "*", depth)?,
             Inline::Underline(body) => self.delimit("_", body, "_", depth)?,
@@ -71,7 +86,7 @@ impl Render<'_> {
                     && (self.options.native_features
                         || b.0.classes.is_empty() && b.0.attributes.is_empty()) =>
             {
-                literal(weavon_data::concat3("<<", &b.0.id, ">>"))
+                self.out.text(&weavon_data::concat3("<<", &b.0.id, ">>"));
             }
             Inline::Span(b) => {
                 let (_, body) = &**b;
@@ -80,17 +95,14 @@ impl Render<'_> {
             Inline::Code(b) => {
                 let (_, s) = &**b;
                 let marker = if s.contains('=') && !s.contains('~') {
-                    '~'
+                    "~"
                 } else {
-                    '='
+                    "="
                 };
-                literal(weavon_data::concat3(
-                    (marker).encode_utf8(&mut [0; 4]),
-                    s,
-                    (marker).encode_utf8(&mut [0; 4]),
-                ))
+                self.out.text(&weavon_data::concat3(marker, s, marker));
             }
             Inline::Quoted(kind, body) => {
+                let smart = self.enabled(Extension::Smart) || self.enabled(Extension::SmartQuotes);
                 let (start, end) = match (kind, smart) {
                     (QuoteType::SingleQuote, false) => ("‘", "’"),
                     (QuoteType::DoubleQuote, false) => ("“", "”"),
@@ -104,9 +116,9 @@ impl Render<'_> {
                     MathType::InlineMath => ("\\(", "\\)"),
                     MathType::DisplayMath => ("\\[", "\\]"),
                 };
-                literal(weavon_data::concat3(start, body, end))
+                self.out.text(&weavon_data::concat3(start, body, end));
             }
-            Inline::RawInline(b) if raw_format(&b.0) => literal(&b.1),
+            Inline::RawInline(b) if raw_format(&b.0) => self.out.text(&b.1),
             Inline::RawInline(_) => {
                 self.context
                     .report(LogMessage::InlineNotRendered(weavon_native::show_inline(
@@ -116,7 +128,6 @@ impl Render<'_> {
                             .max_nesting_depth
                             .min(crate::shared::STACK_LIMIT),
                     )));
-                Doc::default()
             }
             Inline::Link(b) => {
                 let (_, body, target) = &**b;
@@ -124,11 +135,13 @@ impl Render<'_> {
             }
             Inline::Image(b) => {
                 let (_, _, target) = &**b;
-                literal(weavon_data::concat3("[[", &url(target), "]]"))
+                self.out
+                    .text(&weavon_data::concat3("[[", &url(target), "]]"));
             }
             Inline::Note(blocks) => {
                 self.notes.push((blocks.clone(), depth + 1));
-                literal(weavon_data::wrap_u64("[fn:", self.notes.len() as u64, "]"))
+                let number = self.notes.len() as u64;
+                self.out.text(&weavon_data::wrap_u64("[fn:", number, "]"));
             }
             Inline::Cite(b) if self.enabled(Extension::Citations) && !b.0.is_empty() => {
                 let (citations, _) = &**b;
@@ -137,41 +150,44 @@ impl Render<'_> {
                     [citation] if citation.mode == CitationMode::SuppressAuthor => "/na",
                     _ => "",
                 };
-                let mut doc = literal(weavon_data::concat3("[cite", style, ":"));
+                self.out.text(&weavon_data::concat3("[cite", style, ":"));
                 for (index, citation) in citations.iter().enumerate() {
                     if index > 0 {
-                        doc += literal(";") + space();
+                        self.out.text(";");
+                        self.space();
                     }
                     if !citation.prefix.is_empty() {
-                        doc += self.inlines(&citation.prefix, depth + 1)? + space();
+                        self.inlines(&citation.prefix, depth + 1)?;
+                        self.space();
                     }
-                    doc += literal(weavon_data::concat2("@", &citation.id));
-                    doc += self.citation_suffix(&citation.suffix, depth)?;
+                    self.out.text(&weavon_data::concat2("@", &citation.id));
+                    self.citation_suffix(&citation.suffix, depth)?;
                 }
-                doc + literal("]")
+                self.out.text("]");
             }
             Inline::Cite(b) => {
                 let (_, body) = &**b;
-                self.inlines(body, depth + 1)?
+                self.inlines(body, depth + 1)?;
             }
-        };
-        Ok(rendered)
+        }
+        Ok(())
     }
 
     /// Writes a citation suffix. A suffix that does not start with white space
     /// loses its leading comma, and a comma separates it from the key unless it
     /// starts with a locator such as `p. 12`.
-    fn citation_suffix(&mut self, suffix: &[Inline], depth: usize) -> Result<Doc> {
+    fn citation_suffix(&mut self, suffix: &[Inline], depth: usize) -> Result<()> {
         if matches!(suffix.first(), Some(Inline::Space | Inline::SoftBreak)) {
             let start = suffix
                 .iter()
                 .position(|inline| !matches!(inline, Inline::Space | Inline::SoftBreak))
                 .unwrap_or(suffix.len());
             if start == suffix.len() {
-                return Ok(Doc::default());
+                return Ok(());
             }
             let suffix = locator_space(suffix.get(start..).unwrap_or_default());
-            return Ok(space() + self.inlines(&suffix, depth + 1)?);
+            self.space();
+            return self.inlines(&suffix, depth + 1);
         }
         let mut suffix = suffix.to_vec();
         if let Some(Inline::Str(first)) = suffix.first_mut()
@@ -188,31 +204,45 @@ impl Render<'_> {
             .position(|inline| !matches!(inline, Inline::Space | Inline::SoftBreak))
             .unwrap_or(suffix.len());
         if start == suffix.len() {
-            return Ok(Doc::default());
+            return Ok(());
         }
-        let text = self.inlines(
-            &locator_space(suffix.get(start..).unwrap_or_default()),
-            depth + 1,
-        )?;
-        if locator(&text.render(None)) {
-            Ok(space() + text)
-        } else {
-            Ok(space() + literal(",") + space() + text)
+        let suffix = locator_space(suffix.get(start..).unwrap_or_default());
+        // The locator check reads the text with breakable spaces.
+        let nowrap = std::mem::replace(&mut self.nowrap, false);
+        let outer = self.out.begin();
+        self.inlines(&suffix, depth + 1)?;
+        let text = self.out.end(outer);
+        self.nowrap = nowrap;
+        self.space();
+        if !locator(&self.out.render(&text.tape)) {
+            self.out.text(",");
+            self.space();
         }
+        self.out
+            .append(if nowrap { text.unwrapped() } else { text });
+        Ok(())
     }
 
-    fn delimit(&mut self, start: &str, body: &[Inline], end: &str, depth: usize) -> Result<Doc> {
-        Ok(literal(start) + self.inlines(body, depth + 1)? + literal(end))
+    fn delimit(&mut self, start: &str, body: &[Inline], end: &str, depth: usize) -> Result<()> {
+        self.out.text(start);
+        self.inlines(body, depth + 1)?;
+        self.out.text(end);
+        Ok(())
     }
 
-    fn link(&mut self, body: &[Inline], target: &Target, depth: usize) -> Result<Doc> {
+    fn link(&mut self, body: &[Inline], target: &Target, depth: usize) -> Result<()> {
         let destination = url(target);
-        let outer = std::mem::replace(&mut self.fixed_spaces, true);
-        let description = self.inlines(body, depth + 1)?;
-        self.fixed_spaces = outer;
-        let text = description.render(None);
+        let fixed_spaces = std::mem::replace(&mut self.fixed_spaces, true);
+        let nowrap = std::mem::replace(&mut self.nowrap, false);
+        let outer = self.out.begin();
+        self.inlines(body, depth + 1)?;
+        let text = self.out.end_text(outer);
+        self.fixed_spaces = fixed_spaces;
+        self.nowrap = nowrap;
         if text == target.url && !text.contains(char::is_whitespace) {
-            return Ok(literal(weavon_data::concat3("[[", &destination, "]]")));
+            self.out
+                .text(&weavon_data::concat3("[[", &destination, "]]"));
+            return Ok(());
         }
         let trailing_bracket = text.ends_with(']');
         let content = text.strip_suffix(']').unwrap_or(&text);
@@ -231,13 +261,14 @@ impl Render<'_> {
         } else {
             "]]"
         };
-        Ok(literal(weavon_data::concat5(
+        self.out.text(&weavon_data::concat5(
             "[[",
             &destination,
             "][",
             &escaped,
             end,
-        )))
+        ));
+        Ok(())
     }
 }
 
