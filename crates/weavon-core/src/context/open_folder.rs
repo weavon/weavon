@@ -96,13 +96,15 @@ mod unix {
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
     use std::io;
+    #[cfg(target_os = "linux")]
+    use std::os::fd::BorrowedFd;
     use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
     use std::os::unix::fs::MetadataExt as _;
     use std::path::{Path, PathBuf};
 
     use nix::errno::Errno;
     use nix::fcntl::{AtFlags, OFlag, open, openat, readlinkat, renameat};
-    use nix::sys::stat::{FileStat, Mode, SFlag, fstatat, mkdirat};
+    use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat, lstat, mkdirat};
     use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
 
     use super::{OpenFolder, PathKind, single_name};
@@ -123,6 +125,15 @@ mod unix {
     pub(in crate::context) struct Entry(FileStat);
 
     impl Entry {
+        pub(in crate::context) fn at_path(path: &str) -> io::Result<Self> {
+            Ok(Entry(lstat(path)?))
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(in crate::context) fn of_open(file: BorrowedFd<'_>) -> io::Result<Self> {
+            Ok(Entry(fstat(file)?))
+        }
+
         fn file_type(self) -> SFlag {
             SFlag::from_bits_truncate(self.0.st_mode) & SFlag::S_IFMT
         }
@@ -137,6 +148,19 @@ mod unix {
                 SFlag::S_IFLNK => PathKind::SymbolicLink,
                 _ => PathKind::File,
             }
+        }
+
+        pub(in crate::context) fn mode(self) -> u32 {
+            permission_bits(self.0.st_mode)
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        pub(in crate::context) fn is_unchanged_from(self, before: Entry) -> bool {
+            let facts = |Entry(stat): Entry| {
+                let number = (stat.st_dev, stat.st_ino);
+                (number, stat.st_mode, stat.st_uid, stat.st_gid)
+            };
+            facts(self) == facts(before)
         }
 
         pub(in crate::context) fn stat(&self) -> &FileStat {
@@ -202,7 +226,15 @@ mod unix {
         }
 
         pub(in crate::context) fn own_entry(&self) -> io::Result<Entry> {
-            Ok(Entry(nix::sys::stat::fstat(&self.folder)?))
+            Ok(Entry(fstat(&self.folder)?))
+        }
+
+        /// Opens the entry `name`, also a link or an entry that permits no
+        /// read. The file gives the facts of the entry and not its contents.
+        #[cfg(target_os = "linux")]
+        pub(in crate::context) fn open_entry(&self, name: &OsStr) -> io::Result<File> {
+            let flags = OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+            Ok(openat(&self.folder, single_name(name)?, flags, Mode::empty())?.into())
         }
 
         pub(in crate::context) fn entry(&self, name: &OsStr) -> io::Result<Option<Entry>> {
@@ -348,6 +380,10 @@ mod unix {
             let target = readlinkat(&self.folder, single_name(name)?)?;
             Ok(OsString::from_vec(target.into_vec()).into())
         }
+    }
+
+    fn permission_bits(mode: impl Into<u32>) -> u32 {
+        mode.into() & 0o7777
     }
 
     fn bits(mode: u32) -> Mode {

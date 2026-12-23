@@ -152,9 +152,9 @@ impl CapabilityPolicy {
 /// uses the open folder and not a path. So no access reads, lists or changes
 /// an entry outside the roots. A method that acts on a link itself, such as
 /// [`Host::remove_file`], needs the link and its target in a root.
-/// [`Host::entry_access`] is the exception. The host reads the access control
-/// list by path, and compares the owner, the group, the kind and the mode with
-/// the entry of the open folder.
+/// [`Host::entry_access`] reads the access control list of the open entry on
+/// Linux. On macOS, it finds the list by the device and the inode number of
+/// the entry, and checks that the entry is still in the open folder.
 ///
 /// On Windows, a read refuses a link that takes the place of the file. The
 /// host cannot prevent this race for another access on Windows, on other

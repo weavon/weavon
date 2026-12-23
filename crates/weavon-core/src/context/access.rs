@@ -133,8 +133,12 @@ pub struct WindowsAccounts {
 
 mod windows;
 
+#[cfg(target_os = "linux")]
+pub(super) use unix::open_entry_access;
 #[cfg(unix)]
 pub(super) use unix::{accounts, entry_access};
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(super) use unix::{open_volume, unmoved_entry_access};
 #[cfg(windows)]
 pub(super) use windows::{accounts, entry_access};
 
@@ -168,52 +172,135 @@ pub(super) fn accounts() -> std::io::Result<Accounts> {
 )]
 mod unix {
     use std::io;
-    use std::os::unix::fs::MetadataExt;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    use nix::sys::statfs::{Statfs as Volume, fstatfs, statfs};
+
+    use super::super::open_folder::Entry;
     use super::{Accounts, EntryAccess, PathKind, Principal, UnixAccounts, UnixEntry, UnixGroup};
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) struct Volume;
 
     pub(crate) fn entry_access(paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
         paths.iter().map(|path| entry(path)).collect()
     }
 
     fn entry(path: &str) -> io::Result<EntryAccess> {
-        let meta = std::fs::symlink_metadata(path)?;
-        let file_type = meta.file_type();
-        let kind = if file_type.is_symlink() {
-            PathKind::SymbolicLink
-        } else if file_type.is_dir() {
-            PathKind::Directory
+        let entry = Entry::at_path(path)?;
+        let volume = if entry.kind() == PathKind::SymbolicLink {
+            parent(path)
         } else {
-            PathKind::File
+            path
         };
-        let link = kind == PathKind::SymbolicLink;
-        let owner_name = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(meta.uid()))
+        facts(entry, &volume_of(volume)?, |group| acl_writers(path, group))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_entry_access(file: std::os::fd::BorrowedFd<'_>) -> io::Result<EntryAccess> {
+        use std::os::fd::AsRawFd as _;
+        // `fgetxattr` refuses a file that `O_PATH` opened. This path names
+        // the open file itself.
+        let path = weavon_ast::join_text!("/proc/self/fd/", file.as_raw_fd());
+        facts(Entry::of_open(file)?, &open_volume(file)?, |group| {
+            acl_writers(&path, group).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => io::Error::other(
+                    "Weavon reads the access control list of an open file through /proc, which this system does not show",
+                ),
+                _ => error,
+            })
+        })
+    }
+
+    /// Calls `entry` before and after the read, and returns `None` when its
+    /// two results differ.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn unmoved_entry_access(
+        entry: impl Fn() -> io::Result<Entry>,
+        volume: impl FnOnce(PathKind) -> io::Result<Volume>,
+    ) -> io::Result<Option<EntryAccess>> {
+        let before = entry()?;
+        let access = access_by_number(before, || volume(before.kind()));
+        // APFS and HFS+ give an inode number to a second file only after
+        // they used each other number, so an equal number is the same file.
+        if entry()?.is_unchanged_from(before) {
+            access.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn access_by_number(
+        entry: Entry,
+        volume: impl FnOnce() -> io::Result<Volume>,
+    ) -> io::Result<EntryAccess> {
+        // The kernel gives no entry in `/.vol` for a volume of these types,
+        // and the volume has no access control lists.
+        const NO_LISTS: [&str; 3] = ["devfs", "exfat", "msdos"];
+        if entry.kind() == PathKind::SymbolicLink {
+            return facts(entry, &volume()?, |_| Ok(Vec::new()));
+        }
+        let stat = entry.stat();
+        let path = weavon_ast::join_text!("/.vol/", stat.st_dev, "/", stat.st_ino);
+        match volume_of(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let volume = volume()?;
+                facts(entry, &volume, |_| {
+                    if NO_LISTS.contains(&volume.filesystem_type_name()) {
+                        Ok(Vec::new())
+                    } else {
+                        Err(io::Error::other(
+                            "the volume does not give the access control list of an open entry",
+                        ))
+                    }
+                })
+            }
+            volume => facts(entry, &volume?, |group| acl_writers(&path, group)),
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn access_by_number(
+        entry: Entry,
+        volume: impl FnOnce() -> io::Result<Volume>,
+    ) -> io::Result<EntryAccess> {
+        facts(entry, &volume()?, |group| acl_writers("the entry", group))
+    }
+
+    fn facts(
+        entry: Entry,
+        volume: &Volume,
+        acl_writers: impl FnOnce(&str) -> io::Result<Vec<Principal>>,
+    ) -> io::Result<EntryAccess> {
+        use nix::unistd::{Gid, Group, Uid, User};
+        let (kind, stat) = (entry.kind(), entry.stat());
+        let owner_name = User::from_uid(Uid::from_raw(stat.st_uid))
             .ok()
             .flatten()
-            .map_or_else(|| meta.uid().to_string(), |user| user.name);
-        let group_name = nix::unistd::Group::from_gid(nix::unistd::Gid::from_raw(meta.gid()))
+            .map_or_else(|| stat.st_uid.to_string(), |user| user.name);
+        let group_name = Group::from_gid(Gid::from_raw(stat.st_gid))
             .ok()
             .flatten()
-            .map_or_else(|| meta.gid().to_string(), |group| group.name);
-        let volume = if link { parent(path) } else { path };
-        if network_volume(volume)? {
+            .map_or_else(|| stat.st_gid.to_string(), |group| group.name);
+        if network_volume(volume) {
             return Err(io::Error::other(
                 "the entry is on a network volume, and only its server knows who can change it",
             ));
         }
-        let acl_writers = if link {
+        let acl_writers = if kind == PathKind::SymbolicLink {
             Vec::new()
         } else {
-            acl_writers(path, &group_name)?
+            acl_writers(&group_name)?
         };
         Ok(EntryAccess::Unix(UnixEntry {
             kind,
-            uid: meta.uid(),
+            uid: stat.st_uid,
             owner_name: owner_name.into(),
-            gid: meta.gid(),
+            gid: stat.st_gid,
             group_name: group_name.into(),
-            mode: meta.mode() & 0o7777,
-            ignores_owners: ignores_owners(volume)?,
+            mode: entry.mode(),
+            ignores_owners: ignores_owners(volume),
             acl_writers,
         }))
     }
@@ -226,38 +313,55 @@ mod unix {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn volume_of(path: &str) -> io::Result<Volume> {
+        Ok(statfs(path)?)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn open_volume(file: impl std::os::fd::AsFd) -> io::Result<Volume> {
+        Ok(fstatfs(file)?)
+    }
+
     #[cfg(target_os = "macos")]
-    fn ignores_owners(path: &str) -> io::Result<bool> {
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(volume
+    fn ignores_owners(volume: &Volume) -> bool {
+        volume
             .flags()
-            .contains(nix::mount::MntFlags::MNT_IGNORE_OWNERSHIP))
+            .contains(nix::mount::MntFlags::MNT_IGNORE_OWNERSHIP)
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn ignores_owners(_path: &str) -> io::Result<bool> {
-        Ok(false)
+    fn ignores_owners(_volume: &Volume) -> bool {
+        false
     }
 
     /// `true` for an entry on an SMB or CIFS mount of Linux. The owner and
     /// the mode that Linux shows there do not show the access rules of the
     /// server.
     #[cfg(target_os = "linux")]
-    fn network_volume(path: &str) -> io::Result<bool> {
+    fn network_volume(volume: &Volume) -> bool {
         const SMB: [u32; 3] = [0x517B, 0xFF53_4D42, 0xFE53_4D42];
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(SMB.contains(&(volume.filesystem_type().0 as u32)))
+        SMB.contains(&(volume.filesystem_type().0 as u32))
     }
 
     #[cfg(target_os = "macos")]
-    fn network_volume(path: &str) -> io::Result<bool> {
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(!volume.flags().contains(nix::mount::MntFlags::MNT_LOCAL))
+    fn network_volume(volume: &Volume) -> bool {
+        !volume.flags().contains(nix::mount::MntFlags::MNT_LOCAL)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn network_volume(_path: &str) -> io::Result<bool> {
-        Ok(false)
+    fn volume_of(_path: &str) -> io::Result<Volume> {
+        Ok(Volume)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn open_volume(_file: impl std::os::fd::AsFd) -> io::Result<Volume> {
+        Ok(Volume)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn network_volume(_volume: &Volume) -> bool {
+        false
     }
 
     #[cfg(target_os = "macos")]
@@ -296,7 +400,7 @@ mod unix {
         let unreadable = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                weavon_ast::join_text!(path, " has an access control list that Weavon cannot read"),
+                "the entry has an access control list that Weavon cannot read",
             )
         };
         let mut writers = match xattr(path, "system.nfs4_acl")? {
@@ -340,12 +444,12 @@ mod unix {
                 Err(error)
             }
         };
-        let size = match rustix::fs::lgetxattr_query(path, name) {
+        let size = match rustix::fs::getxattr_query(path, name) {
             Ok(size) => size,
             Err(error) => return none(error),
         };
         let mut bytes = vec![0; size];
-        let size = match rustix::fs::lgetxattr(path, name, &mut bytes[..]) {
+        let size = match rustix::fs::getxattr(path, name, &mut bytes[..]) {
             Ok(size) => size,
             Err(error) => return none(error),
         };
