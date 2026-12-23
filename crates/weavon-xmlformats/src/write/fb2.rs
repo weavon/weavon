@@ -5,7 +5,7 @@ use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target, Text};
 use weavon_core::{LogMessage, shared::stringify_meta};
 use weavon_layout::{Doc, after_break, cr, hcat, literal};
 
-use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};
+use super::{Write, compact_tag, empty_tag, limit_error, meta_items, number_marker, tagged};
 
 pub(super) const INDENT: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
@@ -196,7 +196,7 @@ impl Write<'_> {
                 info.push(compact_tag("keywords", "", self.esc(&keywords)));
             }
         }
-        for key in ["date", "lang"] {
+        for &key in &["date", "lang"] {
             if let Some(value) = doc.meta.get(key) {
                 info.push(compact_tag(key, "", self.esc(&stringify_meta(value))));
             }
@@ -305,7 +305,7 @@ impl Write<'_> {
             let outer = self.fb2_markers.len();
             let prefix = attrs.map_or_else(
                 || "•".into(),
-                |a| marker(a.start.saturating_add(i as i64), a),
+                |a| number_marker(a, a.start.saturating_add(i as i64)),
             );
             self.fb2_markers.push_str(&prefix);
             self.fb2_markers.push('\u{a0}');

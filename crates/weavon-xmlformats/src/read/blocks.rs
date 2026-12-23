@@ -94,7 +94,7 @@ impl<'a> Read<'a, '_> {
             let previous_base = self.section_base;
             let (section, inner_level, skip) = if self.dialect == Dialect::Fb2 && tag == "section" {
                 let mut a = id(el);
-                a.classes.push(weavon_core::shared::text_from("section"));
+                add_class(&mut a, "section");
                 (Some(a), level + 1, &[][..])
             } else if self.dialect != Dialect::Fb2 && self.is_section(tag) {
                 let (_, level) = self.section_start(el, level, depth, &mut frame.out)?;
@@ -272,7 +272,7 @@ impl<'a> Read<'a, '_> {
         content.extend(math);
         self.mark(NodeKind::Div, el);
         let mut attributes = id(el);
-        attributes.classes.push("disp-formula".into());
+        add_class(&mut attributes, "disp-formula");
         out.push(Block::div(attributes, content));
         Ok(())
     }
@@ -281,7 +281,7 @@ impl<'a> Read<'a, '_> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
         let mut attributes = id(el);
-        attributes.classes.push(weavon_core::shared::text_from(tag));
+        add_class(&mut attributes, tag);
         let mut children = Vec::new();
         if docbook {
             children.push(self.title_div(el, depth)?);
@@ -315,7 +315,7 @@ impl<'a> Read<'a, '_> {
                 None => Vec::new(),
             };
             if label.is_empty() {
-                label.push(Inline::Str(href.into()));
+                label.push(str(href));
             }
             let title = el.attr(XLINK, "title").unwrap_or_default();
             let link = Inline::link(Attr::default(), label, Target::new(href, title));
@@ -352,20 +352,10 @@ impl<'a> Read<'a, '_> {
                 )
             }
             "programlisting" | "screen" | "synopsis" | "preformat" | "code" => code_block(el),
-            "mediaobject" if docbook => {
-                let Some(image) = self.image(el, depth)? else {
-                    return Ok(true);
-                };
+            "mediaobject" | "graphic" if docbook == (tag == "mediaobject") => {
+                let image = self.image(el, depth)?;
                 self.mark(NodeKind::Image, el);
                 Block::Para(vec![image])
-            }
-            "graphic" if !docbook => {
-                if let Some(image) = self.image(el, depth)? {
-                    self.mark(NodeKind::Image, el);
-                    Block::Para(vec![image])
-                } else {
-                    return Ok(true);
-                }
             }
             "alternatives" if !docbook => {
                 let Some(Inline::Math(_, tex)) = self.math(el) else {
@@ -588,7 +578,7 @@ impl<'a> Read<'a, '_> {
             if docbook { &skip } else { &skip[1..] },
         )?;
         if let Some(attribution) = el.child_local(key) {
-            let mut label = vec![Inline::Str(weavon_core::shared::text_from("— "))];
+            let mut label = vec![str("— ")];
             append(&mut label, self.inlines(&attribution.children, depth)?);
             self.mark(NodeKind::Para, attribution);
             blocks.push(Block::Para(label));
@@ -682,18 +672,12 @@ impl<'a> Read<'a, '_> {
                 let term = self.inlines(&element.children, depth)?;
                 if self.dialect.docbook() {
                     if !terms.is_empty() {
-                        append(
-                            &mut terms,
-                            [Inline::Str(weavon_core::shared::text_from("; "))],
-                        );
+                        append(&mut terms, [str("; ")]);
                     }
                     append(&mut terms, term);
                 } else {
                     if !terms.is_empty() {
-                        terms.extend([
-                            Inline::Str(weavon_core::shared::text_from(",")),
-                            Inline::Space,
-                        ]);
+                        terms.extend([str(","), Inline::Space]);
                     }
                     terms.extend(term);
                 }
@@ -761,28 +745,23 @@ impl<'a> Read<'a, '_> {
                 "title" | "caption" | "label" => {}
                 "alt-text" if use_figure_alt => {}
                 "mediaobject" if docbook => {
-                    if let Some(image) = self.image(child, depth)? {
-                        self.mark(NodeKind::Image, child);
-                        self.mark(NodeKind::Plain, child);
-                        body.push(Block::Plain(vec![image]));
-                    }
+                    let image = self.image(child, depth)?;
+                    self.mark(NodeKind::Image, child);
+                    self.mark(NodeKind::Plain, child);
+                    body.push(Block::Plain(vec![image]));
                 }
                 "graphic" | "alternatives" if !docbook => {
-                    for graphic in (name(child) == "graphic")
-                        .then_some(child)
-                        .into_iter()
-                        .chain(child.children_local("graphic"))
-                    {
-                        if let Some(mut image) = self.image(graphic, depth)? {
-                            if let Inline::Image(image) = &mut image
-                                && let Some(alt) = figure_alt.take()
-                            {
-                                image.1 = alt;
-                            }
-                            self.mark(NodeKind::Image, graphic);
-                            self.mark(NodeKind::Para, graphic);
-                            body.push(Block::Para(vec![image]));
+                    let own = (name(child) == "graphic").then_some(child);
+                    for graphic in own.into_iter().chain(child.children_local("graphic")) {
+                        let mut image = self.image(graphic, depth)?;
+                        if let Inline::Image(image) = &mut image
+                            && let Some(alt) = figure_alt.take()
+                        {
+                            image.1 = alt;
                         }
+                        self.mark(NodeKind::Image, graphic);
+                        self.mark(NodeKind::Para, graphic);
+                        body.push(Block::Para(vec![image]));
                     }
                 }
                 "legend" => body.extend(self.blocks(&child.children, level, depth)?),
@@ -833,14 +812,10 @@ const SECTION_SKIP: &[&str] = &[
 pub(super) fn code_block(el: &Element) -> Block {
     let mut attributes = id(el);
     if let Some(language) = el.attr_local("language") {
-        attributes
-            .classes
-            .push(weavon_core::shared::text_from(language));
+        add_class(&mut attributes, language);
     }
     if attr(el, "linenumbering") == "numbered" {
-        attributes
-            .classes
-            .push(weavon_core::shared::text_from("numberLines"));
+        add_class(&mut attributes, "numberLines");
     }
     let code = el.all_text();
     Block::code_block(

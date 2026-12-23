@@ -512,7 +512,7 @@ impl Write<'_> {
             if !a.classes.is_empty() {
                 self.push_attr(&mut attrs, "role", &a.classes.join(" "));
             }
-            for (key, db) in [("width", "width"), ("height", "depth")] {
+            for &(key, db) in &[("width", "width"), ("height", "depth")] {
                 if let Some(size) = a.get(key).and_then(Dimension::parse_finite) {
                     self.push_attr(&mut attrs, db, &size.css());
                 }
@@ -555,7 +555,7 @@ impl Write<'_> {
             // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes each valid length in CSS form, for example
             // `50.0%` or `7px`, and drops an invalid length. Weavon also
             // drops an infinite length, which Pandoc writes as `Infinity`.
-            for key in ["width", "height"] {
+            for &key in &["width", "height"] {
                 if let Some(value) = a.get(key).and_then(Dimension::parse_finite) {
                     self.push_attr(&mut attrs, key, &value.css());
                 }

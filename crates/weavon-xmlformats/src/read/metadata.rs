@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
-use weavon_ast::{Attr, Block, Inline, MetaValue};
+use weavon_ast::{Attr, Block, Inline, MetaValue, Text};
 
 use super::{Element, Read, attr, name, words};
 
@@ -34,7 +34,7 @@ impl<'a> Read<'a, '_> {
     }
 
     fn docbook_meta_fields(&mut self, el: &'a Element, depth: usize) -> Result<()> {
-        for key in ["title", "subtitle", "date", "releaseinfo"] {
+        for &key in &["title", "subtitle", "date", "releaseinfo"] {
             if let Some(child) = el.child_local(key) {
                 self.meta_inlines(key, child, depth)?;
             }
@@ -141,11 +141,10 @@ impl<'a> Read<'a, '_> {
                 authors.push(MetaValue::MetaInlines(inlines));
             }
         }
-        for aff in el.children_local("aff").chain(
-            el.children_local("contrib-group")
-                .flat_map(|group| group.children_local("aff")),
-        ) {
-            institutes.push(MetaValue::MetaInlines(self.inlines(&aff.children, depth)?));
+        for parent in std::iter::once(el).chain(el.children_local("contrib-group")) {
+            for aff in parent.children_local("aff") {
+                institutes.push(MetaValue::MetaInlines(self.inlines(&aff.children, depth)?));
+            }
         }
         if let Some(MetaValue::MetaInlines(last)) = authors.last_mut()
             && let Some(notes) = el.child_local("author-notes")
@@ -169,12 +168,15 @@ impl<'a> Read<'a, '_> {
                 .insert("institute", MetaValue::MetaList(institutes));
         }
         if let Some(date) = el.child_local("pub-date") {
-            let parts = date_parts(date);
-            if !parts.is_empty() {
-                let mut normalized = parts[0].to_string();
-                for part in &parts[1..] {
+            let mut normalized = String::new();
+            for part in date_parts(date) {
+                if normalized.is_empty() {
+                    normalized = part.to_string();
+                } else {
                     normalized.push_str(&format!("-{part:02}"));
                 }
+            }
+            if !normalized.is_empty() {
                 self.meta
                     .insert("date", MetaValue::MetaInlines(words(&normalized)));
             }
@@ -185,42 +187,30 @@ impl<'a> Read<'a, '_> {
         }
         if let Some(permissions) = el.child_local("permissions") {
             let mut copyright = BTreeMap::new();
-            for (tag, key) in [
-                ("copyright-statement", "statement"),
-                ("copyright-year", "year"),
-                ("copyright-holder", "holder"),
-            ] {
-                if let Some(child) = permissions.child_local(tag) {
-                    copyright.insert(
-                        weavon_core::shared::text_from(key),
-                        MetaValue::MetaString(child.all_text()),
-                    );
-                }
-            }
+            child_texts(
+                permissions,
+                &[
+                    ("copyright-statement", "statement"),
+                    ("copyright-year", "year"),
+                    ("copyright-holder", "holder"),
+                ],
+                &mut copyright,
+            );
             if !copyright.is_empty() {
                 self.meta.insert("copyright", MetaValue::MetaMap(copyright));
             }
             if let Some(license) = permissions.child_local("license") {
                 let mut fields = BTreeMap::new();
                 if let Some(kind) = license.attr_local("license-type") {
-                    fields.insert(
-                        weavon_core::shared::text_from("type"),
-                        MetaValue::MetaString(weavon_core::shared::text_from(kind)),
-                    );
+                    put(&mut fields, "type", kind);
                 }
                 if let Some(link) =
                     license.child("http://www.niso.org/schemas/ali/1.0/", "license_ref")
                 {
-                    fields.insert(
-                        weavon_core::shared::text_from("link"),
-                        MetaValue::MetaString(link.all_text()),
-                    );
+                    put(&mut fields, "link", &link.all_text());
                 }
                 if let Some(text) = license.child_local("license-p") {
-                    fields.insert(
-                        weavon_core::shared::text_from("text"),
-                        MetaValue::MetaString(text.text()),
-                    );
+                    put(&mut fields, "text", &text.text());
                 }
                 if !fields.is_empty() {
                     self.meta.insert("license", MetaValue::MetaMap(fields));
@@ -249,30 +239,24 @@ impl<'a> Read<'a, '_> {
                 ids.push_str(id);
             }
             let mut map = BTreeMap::new();
-            map.insert(
-                weavon_core::shared::text_from("id"),
-                MetaValue::MetaString(weavon_core::shared::text_from(id)),
-            );
+            put(&mut map, "id", id);
             if let Some(citation) = reference
                 .elements()
                 .find(|el| matches!(name(el), "element-citation" | "nlm-citation"))
             {
-                for (tag, key) in [
-                    ("article-title", "title"),
-                    ("source", "container-title"),
-                    ("volume", "volume"),
-                    ("issue", "issue"),
-                    ("publisher-name", "publisher"),
-                    ("publisher-loc", "publisher-place"),
-                    ("fpage", "page-first"),
-                ] {
-                    if let Some(value) = citation.child_local(tag) {
-                        map.insert(
-                            weavon_core::shared::text_from(key),
-                            MetaValue::MetaString(value.all_text()),
-                        );
-                    }
-                }
+                child_texts(
+                    citation,
+                    &[
+                        ("article-title", "title"),
+                        ("source", "container-title"),
+                        ("volume", "volume"),
+                        ("issue", "issue"),
+                        ("publisher-name", "publisher"),
+                        ("publisher-loc", "publisher-place"),
+                        ("fpage", "page-first"),
+                    ],
+                    &mut map,
+                );
                 let typ = attr(citation, "publication-type");
                 if !typ.is_empty() {
                     let csl = match typ {
@@ -281,17 +265,11 @@ impl<'a> Read<'a, '_> {
                         "web" => "webpage",
                         other => other,
                     };
-                    map.insert(
-                        weavon_core::shared::text_from("type"),
-                        MetaValue::MetaString(weavon_core::shared::text_from(csl)),
-                    );
+                    put(&mut map, "type", csl);
                 }
                 for pid in citation.children_local("pub-id") {
                     if attr(pid, "pub-id-type") == "doi" {
-                        map.insert(
-                            weavon_core::shared::text_from("DOI"),
-                            MetaValue::MetaString(pid.all_text()),
-                        );
+                        put(&mut map, "DOI", &pid.all_text());
                     }
                 }
                 let date = date_parts(citation);
@@ -320,9 +298,9 @@ impl<'a> Read<'a, '_> {
                             "collab-name" if self.context.compat_mode().is_native() => {
                                 let literal = person.all_text();
                                 if !literal.trim().is_empty() {
-                                    authors.push(MetaValue::MetaMap(
-                                        [("literal".into(), MetaValue::MetaString(literal))].into(),
-                                    ));
+                                    let mut fields = BTreeMap::new();
+                                    put(&mut fields, "literal", &literal);
+                                    authors.push(MetaValue::MetaMap(fields));
                                 }
                                 continue;
                             }
@@ -330,18 +308,15 @@ impl<'a> Read<'a, '_> {
                             _ => continue,
                         }
                         let mut fields = BTreeMap::new();
-                        for (tag, key) in [
-                            ("surname", "family"),
-                            ("given-names", "given"),
-                            ("suffix", "suffix"),
-                        ] {
-                            if let Some(child) = person.child_local(tag) {
-                                fields.insert(
-                                    weavon_core::shared::text_from(key),
-                                    MetaValue::MetaString(child.all_text()),
-                                );
-                            }
-                        }
+                        child_texts(
+                            person,
+                            &[
+                                ("surname", "family"),
+                                ("given-names", "given"),
+                                ("suffix", "suffix"),
+                            ],
+                            &mut fields,
+                        );
                         authors.push(MetaValue::MetaMap(fields));
                     }
                 }
@@ -390,16 +365,32 @@ pub(super) fn name_parts(el: &Element, fields: &[&str]) -> String {
         .join(" ")
 }
 
+fn put(map: &mut BTreeMap<Text, MetaValue>, key: &str, value: &str) {
+    map.insert(
+        weavon_core::shared::text_from(key),
+        MetaValue::MetaString(weavon_core::shared::text_from(value)),
+    );
+}
+
+/// Stores the text of the named children under their metadata keys.
+fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut BTreeMap<Text, MetaValue>) {
+    for (tag, key) in names {
+        if let Some(child) = el.child_local(tag) {
+            put(map, key, &child.all_text());
+        }
+    }
+}
+
 fn date_parts(el: &Element) -> Vec<u32> {
     let mut out = Vec::new();
-    for key in ["year", "month", "day"] {
-        let Some(v) = el
+    for &key in &["year", "month", "day"] {
+        let Some(part) = el
             .child_local(key)
-            .and_then(|c| c.all_text().trim().parse().ok())
+            .and_then(|part| weavon_data::parse_u32(part.all_text().trim()))
         else {
             break;
         };
-        out.push(v);
+        out.push(part);
     }
     out
 }

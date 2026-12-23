@@ -240,7 +240,7 @@ impl Write<'_> {
             }
         }
         fields.extend(self.citation_names(reference, "editor"));
-        for (key, tag) in [
+        for &(key, tag) in &[
             ("publisher", "publisher-name"),
             ("publisher-place", "publisher-loc"),
         ] {
@@ -264,12 +264,12 @@ impl Write<'_> {
                 date,
             ));
         }
-        for key in ["volume", "issue"] {
+        for &key in &["volume", "issue"] {
             if let Some(value) = reference.get(key) {
                 fields.push(tagged(key, "", self.esc(&stringify_meta(value))));
             }
         }
-        for (key, kind) in [("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
+        for &(key, kind) in &[("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
             if let Some(value) = reference.get(key).or_else(|| reference.get(kind)) {
                 fields.push(tagged(
                     "pub-id",

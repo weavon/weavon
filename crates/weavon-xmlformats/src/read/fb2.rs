@@ -5,7 +5,7 @@ use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
 use super::metadata::name_parts;
-use super::{Dialect, Element, Node, Read, attr, class, id, limit_error, name, words};
+use super::{Dialect, Element, Node, Read, attr, class, id, limit_error, name, str, words};
 
 impl<'a> Read<'a, '_> {
     pub(super) fn fb2_block(
@@ -107,7 +107,7 @@ impl<'a> Read<'a, '_> {
     }
 
     fn fb2_meta(&mut self, info: &'a Element, depth: usize) -> Result<()> {
-        for (tag, key) in [("book-title", "title"), ("date", "date")] {
+        for &(tag, key) in &[("book-title", "title"), ("date", "date")] {
             if let Some(child) = info.child_local(tag) {
                 self.meta_inlines(key, child, depth)?;
             }
@@ -189,9 +189,7 @@ impl<'a> Read<'a, '_> {
 
 pub(super) fn image(el: &Element, block: bool) -> Inline {
     let href = attr(el, "href");
-    let alt = el
-        .attr_local("alt")
-        .map(|text| Inline::Str(weavon_core::shared::text_from(text)));
+    let alt = el.attr_local("alt").map(str);
     let (attributes, title) = if block {
         (id(el), attr(el, "title"))
     } else {

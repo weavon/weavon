@@ -193,7 +193,7 @@ impl Write<'_> {
         for (i, blocks) in items.iter().enumerate() {
             let number = a.start.saturating_add(i as i64);
             let prefix = if attrs.is_some() {
-                marker(number, *a)
+                number_marker(*a, number)
             } else {
                 "•".into()
             };

@@ -151,7 +151,7 @@ impl Write<'_> {
             if !self.compat && !table.attr.classes.is_empty() {
                 self.push_attr(&mut attrs, "class", &table.attr.classes.join(" "));
             }
-            for (key, field) in [("role", "role"), ("custom-style", "tabstyle")] {
+            for &(key, field) in &[("role", "role"), ("custom-style", "tabstyle")] {
                 if let Some(value) = table.attr.get(key).filter(|_| !self.compat) {
                     self.push_attr(&mut attrs, field, value);
                 }

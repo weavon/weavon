@@ -5,7 +5,7 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::*;
 
 use crate::limit_error;
-use crate::read::{Read, attr, id, name, plain_caption};
+use crate::read::{Read, add_classes, attr, id, name, plain_caption, set};
 
 pub(crate) fn check_grid(rows: usize, cols: usize, limit: usize) -> Result<usize> {
     rows.max(1)
@@ -32,13 +32,35 @@ pub(crate) fn align_name(align: Alignment) -> &'static str {
     }
 }
 
-fn rows(el: &XmlElement) -> impl Iterator<Item = &XmlElement> {
-    el.elements().filter(|el| matches!(name(el), "row" | "tr"))
+fn rows(el: &XmlElement) -> Vec<&XmlElement> {
+    el.elements()
+        .filter(|el| matches!(name(el), "row" | "tr"))
+        .collect()
 }
 
-fn cells(el: &XmlElement) -> impl Iterator<Item = &XmlElement> {
+fn child_rows<'a>(el: &'a XmlElement, tag: &str) -> Vec<&'a XmlElement> {
+    el.child_local(tag).map(rows).unwrap_or_default()
+}
+
+fn cells(el: &XmlElement) -> Vec<&XmlElement> {
     el.elements()
         .filter(|el| weavon_ast::is_name!(name(el), "entry" | "td" | "th"))
+        .collect()
+}
+
+fn widest(rows: &[&XmlElement]) -> Option<usize> {
+    rows.iter().map(|row| cells(row).len()).max()
+}
+
+/// Takes the cells of a table from the cells that the document may still have.
+fn take_grid(state: &mut Read, rows: usize, cols: usize) -> Result<()> {
+    let limit = state.context.limits.max_table_cells;
+    let grid = check_grid(rows, cols, limit)?;
+    state.table_cells_left = state
+        .table_cells_left
+        .checked_sub(grid)
+        .ok_or_else(|| limit_error("Document table cell count", limit))?;
+    Ok(())
 }
 
 pub(crate) fn read<'a>(
@@ -50,37 +72,22 @@ pub(crate) fn read<'a>(
     let docbook = state.dialect.docbook();
     let group = el.child_local("tgroup").unwrap_or(el);
     let cal = name(group) == "tgroup";
-    let limit = state.context.limits.max_table_cells;
-    let head: Vec<_> = group
-        .child_local("thead")
-        .into_iter()
-        .flat_map(rows)
-        .collect();
-    let foot: Vec<_> = group
-        .child_local("tfoot")
-        .into_iter()
-        .flat_map(rows)
-        .collect();
-    let mut bodies: Vec<Vec<_>> = group
-        .children_local("tbody")
-        .map(|body| rows(body).collect())
-        .collect();
+    let head = child_rows(group, "thead");
+    let foot = child_rows(group, "tfoot");
+    let mut bodies: Vec<_> = group.children_local("tbody").map(rows).collect();
     if docbook && bodies.is_empty() {
-        bodies.push(rows(group).collect());
+        bodies.push(rows(group));
     }
-    let widest_head = head.iter().map(|row| cells(row).count()).max();
-    let widest_body = bodies.iter().flatten().map(|row| cells(row).count()).max();
-    let columns: Vec<_> = group
-        .elements()
-        .flat_map(|child| {
-            let cols = matches!(name(child), "colspec" | "col").then_some(child);
-            cols.into_iter().chain(
-                child
-                    .children_local("col")
-                    .filter(|_| name(child) == "colgroup"),
-            )
-        })
-        .collect();
+    let widest_head = widest(&head);
+    let widest_body = bodies.iter().filter_map(|rows| widest(rows)).max();
+    let mut columns = Vec::new();
+    for child in group.elements() {
+        match name(child) {
+            "colspec" | "col" => columns.push(child),
+            "colgroup" => columns.extend(child.children_local("col")),
+            _ => {}
+        }
+    }
     let widths: Vec<_> = columns
         .iter()
         .map(|column| {
@@ -91,10 +98,7 @@ pub(crate) fn read<'a>(
             } else {
                 return None;
             };
-            value
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite() && *value >= 0.0)
+            weavon_data::parse_f64(value).filter(|value| value.is_finite() && *value >= 0.0)
         })
         .collect();
     let cols = if docbook {
@@ -106,19 +110,14 @@ pub(crate) fn read<'a>(
         };
         width_cols.max(widest_head.max(widest_body).unwrap_or(0))
     } else {
-        attr(group, "cols")
-            .parse::<usize>()
-            .unwrap_or_else(|_| columns.len().max(widest_body.or(widest_head).unwrap_or(0)))
+        parse_count(attr(group, "cols"))
+            .unwrap_or_else(|| columns.len().max(widest_body.or(widest_head).unwrap_or(0)))
     };
     let row_count = head
         .len()
         .saturating_add(foot.len())
         .saturating_add(bodies.iter().map(Vec::len).sum());
-    let grid = check_grid(row_count, cols, limit)?;
-    state.table_cells_left = state
-        .table_cells_left
-        .checked_sub(grid)
-        .ok_or_else(|| limit_error("Document table cell count", limit))?;
+    take_grid(state, row_count, cols)?;
     let widths = &widths[..widths.len().min(cols)];
     let has_width = widths.iter().any(Option::is_some);
     let total = if cal {
@@ -144,17 +143,10 @@ pub(crate) fn read<'a>(
     let mut table = Table {
         attr: if docbook {
             let mut attributes = id(el);
-            attributes.classes.extend(
-                attr(el, "class")
-                    .split_whitespace()
-                    .map(weavon_ast::Text::new),
-            );
-            for (field, key) in [("role", "role"), ("tabstyle", "custom-style")] {
+            add_classes(&mut attributes, attr(el, "class"));
+            for (field, key) in &[("role", "role"), ("tabstyle", "custom-style")] {
                 if let Some(value) = el.attr_local(field) {
-                    attributes.attributes.push((
-                        weavon_core::shared::text_from(key),
-                        weavon_core::shared::text_from(value),
-                    ));
+                    set(&mut attributes, key, value);
                 }
             }
             attributes
@@ -211,7 +203,7 @@ pub(crate) fn read_fb2<'a>(
     level: i64,
     depth: usize,
 ) -> Result<Block> {
-    let rows: Vec<_> = rows(el).collect();
+    let rows = rows(el);
     let limit = state.context.limits.max_table_cells;
     let max_cols = state.table_cells_left / rows.len().max(1);
     let mut occupied = Vec::new();
@@ -235,17 +227,13 @@ pub(crate) fn read_fb2<'a>(
         }
     }
     let cols = occupied.len();
-    let grid = check_grid(rows.len(), cols, limit)?;
-    state.table_cells_left = state
-        .table_cells_left
-        .checked_sub(grid)
-        .ok_or_else(|| limit_error("Document table cell count", limit))?;
+    take_grid(state, rows.len(), cols)?;
 
     let head = rows
         .iter()
         .take_while(|row| {
-            cells(row).next().is_some()
-                && cells(row).all(|cell| name(cell) == "th" && cell_span(cell, "rowspan") == 1)
+            let cells = cells(row);
+            !cells.is_empty() && header_cells(&cells) == cells.len()
         })
         .count();
     let (head, body) = rows.split_at(head);
@@ -259,8 +247,10 @@ pub(crate) fn read_fb2<'a>(
         let row_head_columns = body
             .iter()
             .map(|row| {
-                cells(row)
-                    .take_while(|cell| name(cell) == "th" && cell_span(cell, "rowspan") == 1)
+                let cells = cells(row);
+                cells
+                    .iter()
+                    .take(header_cells(&cells))
                     .fold(0usize, |count, cell| {
                         count.saturating_add(cell_span(cell, "colspan"))
                     })
@@ -277,8 +267,20 @@ pub(crate) fn read_fb2<'a>(
     Ok(Block::Table(Box::new(table)))
 }
 
+/// Counts the first header cells that cover one row.
+fn header_cells(cells: &[&XmlElement]) -> usize {
+    cells
+        .iter()
+        .take_while(|cell| name(cell) == "th" && cell_span(cell, "rowspan") == 1)
+        .count()
+}
+
+fn parse_count(value: &str) -> Option<usize> {
+    weavon_data::parse_u64(value)?.try_into().ok()
+}
+
 fn cell_span(cell: &XmlElement, attr_name: &str) -> usize {
-    attr(cell, attr_name).parse().unwrap_or(1).max(1)
+    parse_count(attr(cell, attr_name)).unwrap_or(1).max(1)
 }
 
 fn convert_rows<'a>(
@@ -306,8 +308,7 @@ fn convert_rows<'a>(
             }
             let (mut rowspan, mut colspan) = (1usize, 1usize);
             if docbook && cal {
-                rowspan = attr(cell, "morerows")
-                    .parse::<usize>()
+                rowspan = parse_count(attr(cell, "morerows"))
                     .unwrap_or_default()
                     .saturating_add(1);
                 if let (Some(start), Some(end)) = (

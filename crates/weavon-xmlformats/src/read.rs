@@ -9,6 +9,7 @@ use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
 
 use weavon_ast::SortCold as _;
+use weavon_core::shared::PushCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::{
@@ -214,28 +215,43 @@ pub(crate) fn id(el: &Element) -> Attr {
 }
 
 pub(crate) fn class(name: &str) -> Attr {
-    Attr::new("", vec![weavon_core::shared::text_from(name)], Vec::new())
+    let mut attr = Attr::default();
+    add_class(&mut attr, name);
+    attr
+}
+
+fn add_class(attr: &mut Attr, name: &str) {
+    attr.classes.push(weavon_core::shared::text_from(name));
+}
+
+pub(crate) fn add_classes(attr: &mut Attr, names: &str) {
+    for name in names.split_whitespace() {
+        add_class(attr, name);
+    }
+}
+
+pub(crate) fn set(attr: &mut Attr, key: &str, value: &str) {
+    attr.attributes.push((
+        weavon_core::shared::text_from(key),
+        weavon_core::shared::text_from(value),
+    ));
+}
+
+fn str(value: &str) -> Inline {
+    Inline::Str(weavon_core::shared::text_from(value))
 }
 
 fn heading_attr(el: &Element, docbook: bool) -> Attr {
     let mut result = id(el);
     if docbook {
         if let Some(role) = el.attr_local("role") {
-            result.attributes.push((
-                weavon_core::shared::text_from("role"),
-                weavon_core::shared::text_from(role),
-            ));
+            set(&mut result, "role", role);
         }
         if name(el) == "simplesect" {
-            result
-                .classes
-                .push(weavon_core::shared::text_from("unnumbered"));
+            add_class(&mut result, "unnumbered");
         }
         if let Some(abbrev) = el.child_local("titleabbrev") {
-            result.attributes.push((
-                weavon_core::shared::text_from("titleabbrev"),
-                weavon_core::shared::text_from(abbrev.all_text().trim()),
-            ));
+            set(&mut result, "titleabbrev", abbrev.all_text().trim());
         }
     }
     result
@@ -267,7 +283,7 @@ fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
     use Inline::*;
     for item in part {
         match (items.last_mut(), item) {
-            (Some(Str(left)), Str(right)) => left.push_str(&right),
+            (Some(Str(left)), Str(right)) => left.push_str_cold(&right),
             (Some(previous @ Space), SoftBreak) => *previous = SoftBreak,
             (Some(previous @ (Space | SoftBreak)), LineBreak) => *previous = LineBreak,
             (Some(Space | SoftBreak | LineBreak), Space | SoftBreak) => {}
@@ -290,7 +306,7 @@ fn text(items: &mut Vec<Inline>, mut value: &str) {
             .unwrap_or(value.len());
         let (run, rest) = value.split_at(end);
         let item = if !whitespace {
-            Inline::Str(weavon_core::shared::text_from(run))
+            str(run)
         } else if run.contains(['\n', '\r']) {
             Inline::SoftBreak
         } else {

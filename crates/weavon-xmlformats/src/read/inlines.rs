@@ -122,17 +122,10 @@ impl<'a> Read<'a, '_> {
             "anchor" if docbook => Inline::span(id(el), Vec::new()),
             "phrase" if docbook && el.attr_local("role").is_some() => {
                 let role = attr(el, "role");
-                Inline::span(
-                    Attr::new(
-                        attr(el, "id"),
-                        vec![weavon_core::shared::text_from(role)],
-                        vec![(
-                            weavon_core::shared::text_from("role"),
-                            weavon_core::shared::text_from(role),
-                        )],
-                    ),
-                    self.inline_content(&el.children, depth)?,
-                )
+                let mut attributes = id(el);
+                add_class(&mut attributes, role);
+                set(&mut attributes, "role", role);
+                Inline::span(attributes, self.inline_content(&el.children, depth)?)
             }
             "email" => {
                 let addr = el.all_text();
@@ -172,11 +165,7 @@ impl<'a> Read<'a, '_> {
                     out.push(fb2::image(el, false));
                     return Ok(());
                 }
-                if let Some(image) = self.image(el, depth)? {
-                    image
-                } else {
-                    return Ok(());
-                }
+                self.image(el, depth)?
             }
             "footnote" | "fn" => Inline::Note(self.blocks(&el.children, 1, depth)?),
             "xref" => self.xref(el, depth)?,
@@ -195,22 +184,16 @@ impl<'a> Read<'a, '_> {
                 Inline::Quoted(kind, inlines?)
             }
             "replaceable" if docbook => {
-                append(out, [Inline::Str(weavon_core::shared::text_from("<"))]);
+                append(out, [str("<")]);
                 append(out, self.inlines(&el.children, depth)?);
-                append(out, [Inline::Str(weavon_core::shared::text_from(">"))]);
+                append(out, [str(">")]);
                 return Ok(());
             }
             "simplelist" if docbook && attr(el, "type") == "inline" => {
                 let mut first = true;
                 for member in el.children_local("member") {
                     if !first {
-                        append(
-                            out,
-                            [
-                                Inline::Str(weavon_core::shared::text_from(",")),
-                                Inline::Space,
-                            ],
-                        );
+                        append(out, [str(","), Inline::Space]);
                     }
                     first = false;
                     append(out, self.inlines(&member.children, depth)?);
@@ -218,20 +201,18 @@ impl<'a> Read<'a, '_> {
                 return Ok(());
             }
             "optional" if docbook => {
-                append(out, [Inline::Str(weavon_core::shared::text_from("["))]);
+                append(out, [str("[")]);
                 append(out, self.inline_content(&el.children, depth)?);
-                append(out, [Inline::Str(weavon_core::shared::text_from("]"))]);
+                append(out, [str("]")]);
                 return Ok(());
             }
             "citerefentry" if docbook => {
-                let title = el
-                    .child_local("refentrytitle")
-                    .map(Element::all_text)
-                    .unwrap_or_default();
-                let volume = el
-                    .child_local("manvolnum")
-                    .map(Element::all_text)
-                    .unwrap_or_default();
+                let text = |tag| {
+                    el.child_local(tag)
+                        .map(Element::all_text)
+                        .unwrap_or_default()
+                };
+                let (title, volume) = (text("refentrytitle"), text("manvolnum"));
                 Inline::code(
                     class("citerefentry"),
                     weavon_core::shared::text_owned(weavon_data::concat4(
@@ -267,18 +248,18 @@ impl<'a> Read<'a, '_> {
 
     fn index_term(&self, el: &Element) -> Attr {
         let mut result = id(el);
-        result.classes.push("indexterm".into());
-        result.classes.extend(el.attr_local("role").map(Text::from));
-        for key in ["role", "significance", "startref", "scope", "class"] {
+        add_class(&mut result, "indexterm");
+        if let Some(role) = el.attr_local("role") {
+            add_class(&mut result, role);
+        }
+        for key in &["role", "significance", "startref", "scope", "class"] {
             if let Some(value) = el.attr_local(key) {
-                result.attributes.push((key.into(), value.into()));
+                set(&mut result, key, value);
             }
         }
         if self.context.compat_mode().is_native() {
             for child in el.elements() {
-                result
-                    .attributes
-                    .push((name(child).into(), child.all_text()));
+                set(&mut result, name(child), &child.all_text());
             }
         }
         result
@@ -291,24 +272,25 @@ impl<'a> Read<'a, '_> {
         {
             return Ok(None);
         }
-        let graphic = el
-            .children_local("inline-graphic")
-            .chain(el.child_local("alternatives").into_iter().flat_map(|alt| {
-                alt.children_local("inline-graphic")
-                    .chain(alt.children_local("graphic"))
-            }))
-            .find(|graphic| !attr(graphic, "href").is_empty());
+        let source = |parent: &'a Element, tag: &str| {
+            let mut graphics = parent.children_local(tag);
+            graphics.find(|graphic| !attr(graphic, "href").is_empty())
+        };
+        let graphic = source(el, "inline-graphic").or_else(|| {
+            let alternatives = el.child_local("alternatives")?;
+            source(alternatives, "inline-graphic").or_else(|| source(alternatives, "graphic"))
+        });
         let Some(graphic) = graphic else {
             return Ok(None);
         };
         let mut image = self.image(graphic, depth)?;
-        if let Some(Inline::Image(image)) = &mut image
+        if let Inline::Image(image) = &mut image
             && image.1.is_empty()
             && let Some(alt) = el.child_local("alt-text")
         {
             image.1 = self.inlines(&alt.children, depth)?;
         }
-        Ok(image)
+        Ok(Some(image))
     }
 
     pub(super) fn math(&self, el: &Element) -> Option<Inline> {
@@ -431,14 +413,11 @@ impl<'a> Read<'a, '_> {
             return Ok(note);
         }
         if label.is_empty() && self.id_element(key).is_none() {
-            label.push(Inline::Str(weavon_core::shared::text_from("???")));
+            label.push(str("???"));
         }
         let mut attributes = id(el);
         if !typ.is_empty() {
-            attributes.attributes.push((
-                weavon_core::shared::text_from("ref-type"),
-                weavon_core::shared::text_from(typ),
-            ));
+            set(&mut attributes, "ref-type", typ);
         }
         Ok(Inline::link(
             attributes,
@@ -464,30 +443,21 @@ impl<'a> Read<'a, '_> {
                     label.into()
                 } else {
                     let tag = name(target);
-                    weavon_ast::match_name! { tag,
+                    let title = weavon_ast::match_name! { tag,
                         "book" | "chapter" | "part" | "figure" | "table" | "section" | "sect1"
-                        | "sect2" | "sect3" | "sect4" | "sect5" => target
-                            .child_local("title")
-                            .or_else(|| target.child_local("info")?.child_local("title"))
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        "cmdsynopsis" => target
-                            .child_local("command")
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        "funcsynopsis" => descendant(target, "function")
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        _ => weavon_data::concat2(tag, "_title"),
+                        | "sect2" | "sect3" | "sect4" | "sect5" => Some(
+                            target
+                                .child_local("title")
+                                .or_else(|| target.child_local("info")?.child_local("title")),
+                        ),
+                        "cmdsynopsis" => Some(target.child_local("command")),
+                        "funcsynopsis" => Some(descendant(target, "function")),
+                        _ => None,
+                    };
+                    match title {
+                        Some(Some(title)) => title.all_text().into_string(),
+                        Some(None) => "???".into(),
+                        None => weavon_data::concat2(tag, "_title"),
                     }
                 }
             } else {
@@ -528,7 +498,7 @@ impl<'a> Read<'a, '_> {
         Ok(Some(Inline::Note(result?)))
     }
 
-    pub(super) fn image(&mut self, el: &'a Element, depth: usize) -> Result<Option<Inline>> {
+    pub(super) fn image(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
         let docbook = self.dialect.docbook();
         let graphic = if docbook && name(el) != "imagedata" {
             descendant(el, "imagedata").unwrap_or(el)
@@ -557,39 +527,24 @@ impl<'a> Read<'a, '_> {
         };
         let mut attributes = id(graphic);
         if self.dialect.jats() {
-            attributes.classes.extend(
-                attr(graphic, "role")
-                    .split_whitespace()
-                    .map(weavon_ast::Text::new),
-            );
+            add_classes(&mut attributes, attr(graphic, "role"));
         }
-        for (field, key) in [
-            ("width", "width"),
-            (if docbook { "depth" } else { "height" }, "height"),
-        ] {
+        let height = if docbook { "depth" } else { "height" };
+        for (field, key) in [("width", "width"), (height, "height")] {
             if let Some(value) = graphic.attr_local(field) {
-                attributes.attributes.push((
-                    weavon_core::shared::text_from(key),
-                    weavon_core::shared::text_from(value),
-                ));
+                set(&mut attributes, key, value);
             }
         }
-        let title = if docbook {
-            el.child_local("imageobject")
-                .and_then(|image| image.child_local("objectinfo"))
-                .and_then(|info| info.child_local("title"))
-                .map_or_else(
-                    || weavon_core::shared::text_from(attr(graphic, "title")),
-                    Element::all_text,
-                )
-        } else {
-            weavon_core::shared::text_from(attr(graphic, "title"))
-        };
-        Ok(Some(Inline::image(
-            attributes,
-            alt,
-            Target::new(url, title),
-        )))
+        let title = el
+            .child_local("imageobject")
+            .filter(|_| docbook)
+            .and_then(|image| image.child_local("objectinfo"))
+            .and_then(|info| info.child_local("title"))
+            .map_or_else(
+                || weavon_core::shared::text_from(attr(graphic, "title")),
+                Element::all_text,
+            );
+        Ok(Inline::image(attributes, alt, Target::new(url, title)))
     }
 }
 

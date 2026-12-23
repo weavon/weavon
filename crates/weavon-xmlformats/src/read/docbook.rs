@@ -3,7 +3,8 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MathType};
 
 use super::{
-    Element, Node, Read, append, attr, class, id, mathml_to_tex, name, plain_caption, space,
+    Element, Node, Read, add_class, append, attr, class, id, mathml_to_tex, name, plain_caption,
+    set, space, str,
 };
 
 pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
@@ -17,7 +18,7 @@ pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
                 .find(|c: char| !(c.is_ascii_digit() || c == '.'))
                 .unwrap_or(value.len());
             return (end > 0)
-                .then(|| weavon_core::shared::str_to(value, end).parse::<f64>().ok())
+                .then(|| weavon_data::parse_f64(weavon_core::shared::str_to(value, end)))
                 .flatten()
                 .filter(|width| width.is_finite());
         }
@@ -27,37 +28,23 @@ pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
 
 pub(super) fn element_attr(el: &Element) -> Attr {
     let mut attributes = id(el);
-    attributes
-        .classes
-        .push(weavon_core::shared::text_from(name(el)));
+    add_class(&mut attributes, name(el));
     if let Some(role) = el.attr_local("role") {
-        attributes.attributes.push((
-            weavon_core::shared::text_from("role"),
-            weavon_core::shared::text_from(role),
-        ));
+        set(&mut attributes, "role", role);
     }
     attributes
 }
 
 pub(super) fn role_wrapper(role: &str) -> Attr {
-    Attr::new(
-        "",
-        Vec::new(),
-        vec![
-            (
-                weavon_core::shared::text_from("wrapper"),
-                weavon_core::shared::text_from("1"),
-            ),
-            (
-                weavon_core::shared::text_from("role"),
-                weavon_core::shared::text_from(role),
-            ),
-        ],
-    )
+    let mut attributes = Attr::default();
+    set(&mut attributes, "wrapper", "1");
+    set(&mut attributes, "role", role);
+    attributes
 }
 
 pub(super) fn layout_text(out: &mut Vec<Inline>, value: &str) {
-    for (index, line) in value.replace("\r\n", "\n").split(['\r', '\n']).enumerate() {
+    let value = weavon_core::shared::normalize_line_endings(value);
+    for (index, line) in value.split('\n').enumerate() {
         if index > 0 {
             out.push(Inline::LineBreak);
         }
@@ -154,10 +141,7 @@ impl<'a> Read<'a, '_> {
         blocks.retain(|block| !matches!(block, Block::Para(lines) if lines.is_empty()));
         if let Some(Block::Para(first)) = blocks.first_mut() {
             let label = if name(el) == "question" { "Q:" } else { "A:" };
-            let mut lines = vec![
-                Inline::Strong(vec![Inline::Str(weavon_core::shared::text_from(label))]),
-                Inline::Str(weavon_core::shared::text_from(" ")),
-            ];
+            let mut lines = vec![Inline::Strong(vec![str(label)]), str(" ")];
             append(&mut lines, std::mem::take(first));
             self.mark_label(el);
             *first = lines;
