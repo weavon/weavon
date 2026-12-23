@@ -279,7 +279,21 @@ fn a_trust_file_gives_each_certificate_or_an_error() {
         "two-crlf.pem",
         format!("{other}{own}").replace('\n', "\r\n"),
     );
-    for file in ["one.pem", "two.pem", "two-crlf.pem"] {
+    let [lf, crlf] = ["\n", "\r\n"].map(|end| {
+        let headers = format!("X-Owner: test{end}{end}");
+        let block = own.replacen('\n', &format!("\n{headers}"), 1);
+        block.replace("\n-----END", &format!("{end}{end}-----END"))
+    });
+    work.write(
+        "lf-crlf.pem",
+        lf.replace("\n\n-----END", "\r\n\r\n-----END"),
+    );
+    work.write(
+        "crlf-lf.pem",
+        crlf.replace("\r\n\r\n-----END", "\n\n-----END"),
+    );
+    let files = ["one.pem", "two.pem", "two-crlf.pem"];
+    for file in files.into_iter().chain(["lf-crlf.pem", "crlf-lf.pem"]) {
         let (code, report) = work.check("contract.signed.pdf", &["--trust", file]);
         assert_eq!(code, 0, "{file}: {report}");
         assert_eq!(report["signatures"][0]["certificate"]["trusted"], true);
