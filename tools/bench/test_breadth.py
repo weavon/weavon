@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Offline tests of breadth.py and breadth_inputs.py with fake weavon and Pandoc programs."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import csv
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ElementTree
+import zipfile
+from unittest import mock
+
+BENCH_DIR = pathlib.Path(__file__).resolve().parent
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
+
+import breadth  # noqa: E402
+import breadth_inputs  # noqa: E402
+
+FAKE = """\
+#!/bin/sh
+case "$*" in
+  *--version*) echo "{version}"; exit 0 ;;
+  --list-input-formats) printf 'csv\\nris\\n{extra}\\n'; exit 0 ;;
+  --list-output-formats) printf 'html\\npdf\\n'; exit 0 ;;
+  *"-f {broken}"*) echo "cannot read $HOME/x" >&2; exit 1 ;;
+esac
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+echo "{text}" > "$out"
+"""
+
+
+def tool(instructions: list[int] | None = None, cpu: float = 10.0, **other: object) -> dict:
+    record = {"cpu_ms": [cpu], "wall_ms": [cpu], "output_bytes": 100, "output_sha256": "a", **other}
+    return record | {"instructions": instructions} if instructions else record
+
+
+def job(name: str, scale: int = 200, **tools: dict) -> dict:
+    return {"id": name, "suite": name.partition(":")[0], "scale": scale, "tools": {key.replace("_", "-"): value for key, value in tools.items()}}
+
+
+def result(*jobs: dict) -> dict:
+    return {"jobs": list(jobs)}
+
+
+class ProgramTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = pathlib.Path(folder.name)
+        self.weavon = self.fake("weavon", "weavon 9.9.9 (compatible with Pandoc 3.14)", broken="ris")
+        self.new = self.fake("new", "pandoc 3.15", extra="onlynew")
+        self.old = self.fake("old", "pandoc 3.14")
+
+    def fake(self, name: str, version: str, extra: str = "", broken: str = "none", text: str = "page") -> pathlib.Path:
+        path = self.dir / name
+        path.write_text(FAKE.format(version=version, extra=extra, broken=broken, text=text), encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def main(self, *args: object) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = breadth.main([str(arg) for arg in args])
+        return code, out.getvalue(), err.getvalue()
+
+    def measure(self, *args: object) -> dict:
+        out = self.dir / "result.json"
+        code, _, err = self.main("run", "--weavon", self.weavon, "--pandoc", self.new, "--pandoc", self.old, "--runs", 2, "--out", out, *args)
+        self.assertEqual(code, 0, err)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+
+class RunTest(ProgramTest):
+    def test_the_matrix_has_each_format_that_all_versions_list(self):
+        measured = self.measure("--suite", "matrix", "--only", "read:")
+        self.assertEqual({job["id"] for job in measured["jobs"]}, {"read:csv", "read:ris"})
+        csv_job = next(job for job in measured["jobs"] if job["id"] == "read:csv" and job["scale"] == 200)
+        self.assertEqual(set(csv_job["tools"]), {"weavon", "pandoc-3.15", "pandoc-3.14"})
+        self.assertEqual([len(tool["cpu_ms"]) for tool in csv_job["tools"].values()], [2, 2, 2])
+        self.assertNotIn(str(self.dir), json.dumps(measured))
+
+    def test_a_format_that_only_weavon_fails_breaks_the_check(self):
+        self.measure("--suite", "matrix", "--only", "read:ris")
+        code, out, _ = self.main("check", self.dir / "result.json")
+        self.assertEqual(code, 1)
+        self.assertIn("Weavon fails: read:ris x200: exit code 1: cannot read ~/x", out)
+        self.assertIn("| read:ris x200 | weavon | exit code 1: cannot read ~/x |", self.main("show", self.dir / "result.json")[1])
+
+    def test_the_inputs_stay_in_the_work_folder(self):
+        work = self.dir / "work"
+        first = self.measure("--suite", "matrix", "--only", "read:csv", "--work", work)
+        times = {path: path.stat().st_mtime_ns for path in work.rglob("*.csv")}
+        second = self.measure("--suite", "matrix", "--only", "read:csv", "--work", work)
+        self.assertEqual(first["inputs"], second["inputs"])
+        self.assertEqual(times, {path: path.stat().st_mtime_ns for path in work.rglob("*.csv")})
+
+    def test_a_wrong_program_is_an_error(self):
+        out = self.dir / "result.json"
+        code, _, err = self.main("run", "--weavon", self.old, "--pandoc", self.new, "--out", out)
+        self.assertEqual((code, out.exists()), (2, False))
+        self.assertIn("is not Weavon", err)
+        code, _, err = self.main("run", "--weavon", self.weavon, "--pandoc", self.weavon, "--out", out)
+        self.assertEqual(code, 2)
+        self.assertIn("is not a Pandoc version", err)
+        code, _, err = self.main("run", "--weavon", self.weavon, "--pandoc", self.new, "--pandoc", self.new, "--out", out)
+        self.assertEqual(code, 2)
+        self.assertIn("the same version", err)
+
+    def test_a_run_without_a_job_is_an_error(self):
+        code, _, err = self.main("run", "--weavon", self.weavon, "--pandoc", self.new, "--suite", "start", "--only", "absent", "--out", self.dir / "x")
+        self.assertEqual(code, 2)
+        self.assertIn("no job matches", err)
+
+    def test_a_file_that_is_not_a_result_is_an_error(self):
+        other = self.dir / "other.json"
+        other.write_text('{"kind": "x"}', encoding="utf-8")
+        code, _, err = self.main("check", other)
+        self.assertEqual(code, 2)
+        self.assertIn("is not a weavon-breadth-result file", err)
+
+
+class CommandLineTest(unittest.TestCase):
+    def test_only_pandoc_gets_a_heap_limit(self):
+        with mock.patch.dict(os.environ, {"GHCRTS": "-M3g"}):
+            self.assertNotIn("GHCRTS", breadth.Tool("weavon", pathlib.Path("w")).env())
+            self.assertEqual(breadth.Tool("pandoc-3.15", pathlib.Path("p"), heap="-M20g").env()["GHCRTS"], "-M20g")
+
+    def test_a_native_job_has_no_compat_mode(self):
+        weavon = breadth.Tool("weavon", pathlib.Path("w"), ("--compat=pandoc-3.14",))
+        source, out = pathlib.Path("in"), pathlib.Path("out.pdf")
+        (pdf,), (_, empty) = breadth_inputs.pdf_jobs(), breadth_inputs.start_jobs()
+        self.assertNotIn("--compat=pandoc-3.14", breadth.argv_of(weavon, pdf, source, out))
+        self.assertIn("--compat=pandoc-3.14", breadth.argv_of(weavon, empty, source, out))
+
+
+class SummaryTest(unittest.TestCase):
+    def test_the_ratio_is_the_smaller_one_of_time_and_instructions(self):
+        (row,) = breadth.rows(result(job("read:a", weavon=tool([10], cpu=2.0), pandoc_3=tool([30], cpu=20.0))))
+        self.assertEqual((row.cpu_ratio, row.instruction_ratio, row.ratio), (10.0, 3.0, 3.0))
+        (row,) = breadth.rows(result(job("read:a", weavon=tool(cpu=2.0), pandoc_3=tool([30], cpu=20.0))))
+        self.assertEqual((row.instruction_ratio, row.ratio), (None, 10.0))
+
+    def test_the_verdict_names_the_catch_up(self):
+        times = {0.9: "Pandoc is faster", 1.5: "no speed claim", 4.9: "find the limiter", 5.0: ""}
+        for ratio, verdict in times.items():
+            (row,) = breadth.rows(result(job("read:a", weavon=tool(cpu=1.0), pandoc_3=tool(cpu=ratio))))
+            self.assertEqual(row.verdict, verdict)
+
+    def test_the_output_state_shows_a_document_that_lost_content(self):
+        weavon = tool()
+        self.assertEqual(breadth.output_state(weavon, tool()), "equal")
+        self.assertEqual(breadth.output_state(weavon, tool(output_sha256="b", output_bytes=105)), "different")
+        self.assertEqual(breadth.output_state(weavon, tool(output_sha256="b", output_bytes=1000)), "different size, 100 against 1,000 B")
+
+    def test_the_growth_does_not_depend_on_the_fixed_cost(self):
+        jobs = [job("matrix:a", scale, weavon=tool([5_000 + scale**2])) for scale in (50, 100, 200)]
+        jobs += [job("matrix:b", scale, weavon=tool([9_000_000 + 3 * scale])) for scale in (50, 100, 200)]
+        found = breadth.growth(result(*jobs))
+        self.assertAlmostEqual(found["matrix:a"], 2.0)
+        self.assertAlmostEqual(found["matrix:b"], 1.0)
+        self.assertEqual(breadth.broken_limits(result(*jobs)), ["matrix:a: growth exponent 2.00, limit 1.10"])
+
+    def test_the_first_use_is_the_difference_of_two_documents(self):
+        jobs = [
+            job("first-use:emoji", 1, weavon=tool([25_000_000]), pandoc_3=tool([230_000_000])),
+            job("first-use:emoji/without", 1, weavon=tool([20_000_000]), pandoc_3=tool([229_000_000])),
+        ]
+        self.assertEqual(breadth.first_use(result(*jobs)), {"emoji": {"weavon": 5_000_000, "pandoc-3": 1_000_000}})
+        self.assertIn("first use of emoji: 5.0M instructions, limit 1M", breadth.broken_limits(result(*jobs)))
+
+    def test_a_format_that_no_tool_can_do_is_not_a_failure_of_weavon(self):
+        failed = {"error": "exit code 1"}
+        self.assertEqual(breadth.weavon_failures(result(job("read:a", weavon=failed, pandoc_3=copy.copy(failed)))), [])
+
+
+class InputTest(unittest.TestCase):
+    def test_the_xml_and_json_records_are_valid_at_each_scale(self):
+        for scale in (1, 3):
+            for name in ("bits", "endnotexml"):
+                ElementTree.fromstring(breadth_inputs.RECORDS[name].text(scale).encode())
+            self.assertEqual(len(json.loads(breadth_inputs.RECORDS["csljson"].text(scale))), scale)
+
+    def test_a_record_has_no_open_placeholder(self):
+        for name, records in breadth_inputs.RECORDS.items():
+            text = records.text(2)
+            self.assertNotIn("{n}", text, name)
+            self.assertNotEqual(records.text(1), records.text(2), name)
+
+    def test_the_workbook_has_the_rows_of_the_csv_file(self):
+        rows = list(csv.reader(breadth_inputs.RECORDS["csv"].text(1).splitlines()))
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = pathlib.Path(tmp, "1.xlsx"), pathlib.Path(tmp, "2.xlsx")
+            breadth_inputs.workbook(first, rows)
+            breadth_inputs.workbook(second, rows)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            with zipfile.ZipFile(first) as archive:
+                sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+                for name in archive.namelist():
+                    ElementTree.fromstring(archive.read(name))
+        cells = [["".join(cell.itertext()) for cell in row] for row in sheet[0]]
+        self.assertEqual(cells, rows)
+
+    def test_a_trigger_and_its_base_are_different_jobs(self):
+        jobs = {job.id: job for job in breadth_inputs.first_use_jobs()}
+        texts = breadth_inputs.trigger_texts()
+        for name in breadth_inputs.TRIGGERS:
+            used, without = jobs[f"first-use:{name}"], jobs[f"first-use:{name}/without"]
+            self.assertNotEqual((texts[used.source], used.options), (texts[without.source], without.options), name)
+
+    def test_a_document_that_pandoc_cannot_write_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = breadth_inputs.Inputs(pathlib.Path(tmp), pathlib.Path("/usr/bin/false"), "pandoc-3.14")
+            with self.assertRaisesRegex(breadth_inputs.InputError, "cannot write the input 2.docx"):
+                inputs.path(("docx", 2))
+            self.assertEqual([path.name for path in inputs.folder.iterdir()], ["2.markdown"])
+
+
+if __name__ == "__main__":
+    unittest.main()
