@@ -507,6 +507,10 @@ fn slow_inline_step<'a>(
                 return ControlFlow::Break(());
             }
             cur.res.saw_non_empty = true;
+            if text.is_empty() {
+                cur.step(inlines);
+                return ControlFlow::Continue(());
+            }
             if is_plain_text(text) {
                 if let Some(next @ (Inline::Space | Inline::SoftBreak)) = inlines.get(cur.idx + 1)
                     && (matches!(next, Inline::Space) || wraps)

@@ -1740,3 +1740,19 @@ fn unicode_line_separators_in_a_url() {
         expected
     );
 }
+
+#[test]
+fn empty_word_between_spaces() {
+    let input = r###"{"pandoc-api-version": [1, 23, 1], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Str", "c": ""}, {"t": "Space"}, {"t": "Str", "c": "b"}]}]}"###;
+    let body = "$body$\nz";
+    assert_eq!(
+        render(input, "latex", |options| {
+            options.template = Template::compile("t", body, 8, &mut |_| Err(())).ok();
+        }),
+        "a b\nz"
+    );
+    assert_eq!(
+        render(input, "beamer", |_| {}),
+        "\\begin{frame}\na b\n\\end{frame}"
+    );
+}
