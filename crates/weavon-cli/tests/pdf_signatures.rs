@@ -350,7 +350,7 @@ fn the_sandbox_reads_a_trust_file_only_in_the_current_folder() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("\"trusted\":true"), "{stdout}");
     let absolute = work.0.join("ca.der");
-    let mut paths = vec!["../ca.der", absolute.to_str().unwrap()];
+    let mut paths = vec!["../ca.der", "../missing.der", absolute.to_str().unwrap()];
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("../ca.der", project.0.join("link.der")).unwrap();

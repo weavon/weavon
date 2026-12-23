@@ -32,8 +32,13 @@ impl Work {
     }
 
     fn run(&self, args: &[&str]) -> (i32, String) {
+        self.run_with(args, &[])
+    }
+
+    fn run_with(&self, args: &[&str], variables: &[(&str, PathBuf)]) -> (i32, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .args(args)
+            .envs(variables.iter().map(|(name, value)| (name, value)))
             .current_dir(self.0.join("project"))
             .env_remove("WEAVON_COMPAT")
             .stdin(Stdio::null())
@@ -173,6 +178,201 @@ fn check_gives_the_same_result_for_an_input_in_the_current_folder() {
     assert_eq!(work.run(&evidence).0, 0);
     let verify = work.run(&["check", "--evidence", "bundle.zip"]);
     assert_eq!(verify.0, 0, "{}", verify.1);
+}
+
+const OUTSIDE: &str =
+    "it is outside the current folder. --sandbox reads only files in that folder.";
+
+#[test]
+fn check_reads_no_signing_key_outside_the_current_folder() {
+    let work = Work::new("key-outside");
+    work.write("../outside.key", &"a1".repeat(32));
+    work.write("../short.key", SECRET);
+    let absolute = work.0.join("outside.key");
+    let mut keys = vec![
+        "../outside.key",
+        "../short.key",
+        "../missing.key",
+        "../outside.kee",
+        "../private",
+        absolute.to_str().unwrap(),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../outside.key", work.0.join("project/link.key")).unwrap();
+        symlink("../missing.key", work.0.join("project/dangling.key")).unwrap();
+        symlink("..", work.0.join("project/linked")).unwrap();
+        keys.extend(["link.key", "dangling.key", "linked/outside.key"]);
+    }
+    let files = || {
+        let names = fs::read_dir(&work.0).unwrap();
+        let mut names: Vec<_> = names.map(|one| one.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = files();
+    for key in keys {
+        let check = ["check", "--sandbox", "--evidence", "out.zip", "note.md"];
+        let (code, text) = work.run(&[&check[..], &["--signing-key", key]].concat());
+        let refusal = format!("error: cannot read {key}: {OUTSIDE}\n");
+        assert_eq!((code, text), (1, refusal));
+        let (_, text) = work.run(&[&check[..], &["--signing-key", key, "--json"]].concat());
+        assert!(text.contains("E_PERMISSION"), "{key}: {text}");
+        assert!(!work.0.join("project/out.zip").exists(), "{key}");
+        assert_eq!(files(), before, "{key}");
+    }
+    let same = ["../private/../secret.md", "../nowhere/../secret.md"];
+    for key in same {
+        let check = ["check", "--sandbox", "--evidence", "out.zip"];
+        let (code, text) =
+            work.run(&[&check[..], &["--signing-key", key, "../secret.md"]].concat());
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains(OUTSIDE), "{key}: {text}");
+    }
+}
+
+#[test]
+fn check_signs_with_a_key_in_the_current_folder() {
+    let work = Work::new("key-inside");
+    work.write("inside.key", &"a1".repeat(32));
+    let absolute = work.0.join("project/inside.key");
+    let mut keys = vec![
+        "inside.key",
+        "notes/../inside.key",
+        absolute.to_str().unwrap(),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("inside.key", work.0.join("project/link.key")).unwrap();
+        keys.push("link.key");
+    }
+    let signer = |key, sandbox: &[&str]| {
+        let check = ["check", "--evidence", "out.zip", "--signing-key", key];
+        let (code, text) = work.run(&[&check[..], &["note.md"], sandbox].concat());
+        assert_eq!(code, 0, "{key}: {text}");
+        let (code, text) = work.run(&["check", "--evidence", "out.zip"]);
+        assert_eq!(code, 0, "{key}: {text}");
+        fs::remove_file(work.0.join("project/out.zip")).unwrap();
+        text
+    };
+    let plain = signer("inside.key", &[]);
+    assert!(plain.contains("Ed25519 public key"), "{plain}");
+    for key in keys {
+        assert_eq!(signer(key, &["--sandbox"]), plain, "{key}");
+    }
+}
+
+#[test]
+fn a_missing_file_outside_the_current_folder_gives_the_same_error_as_a_file() {
+    let work = Work::new("missing-outside");
+    let mut paths = vec!["../secret.md", "../secrets.md", "../nowhere/secret.md"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../nowhere.md", work.0.join("project/link.md")).unwrap();
+        paths.push("link.md");
+    }
+    for path in paths {
+        for (command, code, text) in work.run_each_command(path) {
+            assert_eq!(code, 1, "{command} {path}: {text}");
+            assert!(text.contains(OUTSIDE), "{command} {path}: {text}");
+        }
+        let (code, text) = work.run(&["check", path, "--sandbox"]);
+        assert_eq!(
+            (code, text),
+            (1, format!("error: cannot read {path}: {OUTSIDE}\n"))
+        );
+    }
+    let (code, text) = work.run(&["check", "notes/sorce.md", "--sandbox"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("did you mean 'notes/source.md'"), "{text}");
+}
+
+#[test]
+fn check_reads_no_data_folder_and_no_font_outside_the_current_folder() {
+    let work = Work::new("data-outside");
+    fs::create_dir_all(work.0.join("data/templates")).unwrap();
+    work.write("../data/templates/default.latex", "KESTREL$bad");
+    work.write("../font.ttf", "KESTREL");
+    let options = [
+        ["--data-dir", "../data"],
+        ["--data-dir", "../nowhere"],
+        ["-V", "mainfont=../font.ttf"],
+        ["-V", "mainfont=../nowhere.ttf"],
+        ["-M", "pdf-font=../font.ttf#1"],
+    ];
+    for option in options {
+        for check in [&["--checks", "fonts,audit"][..], &["--preflight"]] {
+            let (code, text) =
+                work.run(&[&["check", "note.md", "--sandbox"], check, &option].concat());
+            let path = option[1].trim_start_matches("mainfont=");
+            let path = path.trim_start_matches("pdf-font=").trim_end_matches("#1");
+            let refusal = format!("error: cannot read {path}: {OUTSIDE}\n");
+            assert_eq!((code, text), (1, refusal), "{option:?}");
+        }
+    }
+}
+
+#[test]
+fn check_reads_no_default_data_folder_in_the_sandbox() {
+    let work = Work::new("data-default");
+    fs::create_dir_all(work.0.join("pandoc/templates")).unwrap();
+    work.write("../pandoc/templates/default.latex", "KESTREL$bad");
+    let check = ["check", "note.md", "--checks", "fonts"];
+    for (name, folder) in [("XDG_DATA_HOME", ""), ("PANDOC_DATA_DIRS", "pandoc")] {
+        let variables = [(name, work.0.join(folder))];
+        let (code, text) = work.run_with(&check, &variables);
+        assert_eq!(code, 5, "{name}: {text}");
+        let sandbox = [&check[..], &["--sandbox"]].concat();
+        let (code, text) = work.run_with(&sandbox, &variables);
+        assert_eq!(code, 0, "{name}: {text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn check_follows_no_link_out_of_a_data_folder() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("data-links");
+    fs::create_dir_all(work.0.join("project/data/templates")).unwrap();
+    let audit = ["check", "note.md", "--checks", "audit", "-t"];
+    let data = ["--sandbox", "--data-dir", "data"];
+    let clean = work.run(&[&audit[..], &["pdf"], &data].concat());
+    assert_eq!(clean.0, 0, "{}", clean.1);
+
+    work.write("data/templates/default.latex", "KESTREL$bad");
+    let (code, text) = work.run(&[&audit[..], &["pdf"], &data].concat());
+    assert_eq!(code, 5, "{text}");
+    fs::remove_file(work.0.join("project/data/templates/default.latex")).unwrap();
+
+    work.write("../bad.latex", "KESTREL$bad");
+    fs::write(work.0.join("bad.txt"), b"\xff\xfe").unwrap();
+    let link = |target, name| symlink(target, work.0.join("project/data").join(name)).unwrap();
+    link("../../../bad.latex", "templates/default.latex");
+    link("../../bad.txt", "abbreviations");
+    assert_eq!(work.run(&[&audit[..], &["pdf"], &data].concat()), clean);
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn check_runs_no_script_outside_the_current_folder() {
+    let work = Work::new("script");
+    let script = "function Reader() return pandoc.Pandoc({}) end\n\
+                  function Writer() io.stderr:write('RAN') return '' end\n";
+    work.write("../script.lua", script);
+    work.write("script.lua", script);
+    let audit = ["check", "note.md", "--sandbox", "--checks", "audit"];
+    for path in ["../script.lua", "../nowhere.lua"] {
+        for option in [&["-t", path][..], &["-t", "plain", "-f", path]] {
+            let (code, text) = work.run(&[&audit[..], option].concat());
+            let refusal = format!("error: cannot read {path}: {OUTSIDE}\n");
+            assert_eq!((code, text), (1, refusal), "{option:?}");
+        }
+    }
+    let (code, text) = work.run(&[&audit[..], &["-t", "script.lua"]].concat());
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("RAN"), "{text}");
 }
 
 #[test]
