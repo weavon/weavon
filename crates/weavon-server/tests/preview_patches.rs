@@ -537,6 +537,18 @@ fn a_document_that_reads_a_file_shows_a_change_of_the_file() {
 }
 
 #[test]
+fn a_block_after_windows_line_ends_has_its_source_line() {
+    let handle = preview();
+    handle.update(
+        "doc.md",
+        "# Title\r\n\r\nSome text.\r\n\r\nThe last paragraph.\r\n",
+    );
+    let page = get(handle.local_addr(), "/content");
+    let last = "<p data-source-line=\"5\" data-source-line-end=\"5\">The last";
+    assert!(page.contains(last), "{page}");
+}
+
+#[test]
 fn the_page_and_its_header_have_the_same_version() {
     let handle = preview();
     for count in 1..4 {
