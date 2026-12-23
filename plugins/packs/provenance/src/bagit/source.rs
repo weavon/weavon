@@ -2,7 +2,7 @@
 
 use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
 use weavon_plugin_kit::work::Work;
-use weavon_plugin_kit::zip::{self, Archive};
+use weavon_plugin_kit::zip::{self, Archive, OtherName};
 use weavon_plugin_kit::{compare, read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
 
@@ -80,7 +80,9 @@ pub(super) struct Item {
     pub(super) len: u64,
     /// The index of a ZIP entry, or the offset of a file in a tar archive.
     pub(super) at: u64,
-    pub(super) other_names: Option<Vec<String>>,
+    /// The names that a different program can read, or `None` for an entry with a
+    /// damaged header.
+    pub(super) other_names: Option<Vec<OtherName>>,
 }
 
 #[derive(Default)]
@@ -176,8 +178,10 @@ pub(super) fn path_problem(path: &str) -> Option<&'static str> {
     }
 }
 
+/// The path of a folder with no slash at its end. The root folder keeps its slash.
 fn folder_path(path: &str) -> &str {
-    path.strip_suffix('/').unwrap_or(path)
+    let folder = path.strip_suffix('/').filter(|folder| !folder.is_empty());
+    folder.unwrap_or(path)
 }
 
 /// An archive from a system that is not Unix has no file type.
@@ -219,23 +223,82 @@ fn base(items: &[Item]) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// `path` from the folder of the bag, or the full path when nothing is left.
+fn shown<'p>(path: &'p str, base: &str) -> &'p str {
+    let inside = path.strip_prefix(base).filter(|path| !path.is_empty());
+    match inside.unwrap_or(path) {
+        "" => "(no path)",
+        path => path,
+    }
+}
+
+fn other_program(path: &str, base: &str) -> String {
+    let path = shown(path, base);
+    format!("A different program can read the path {path} for this entry.")
+}
+
 fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
     let Some(others) = &item.other_names else {
         findings.error(name, "The entry has a damaged header.");
         return;
     };
-    let others = others.iter();
-    let others = others.map(|other| other.strip_prefix(base).unwrap_or(other));
-    let is_unsafe = |other: &&str| path_problem(folder_path(other)).is_some();
-    let Some(other) = others.clone().find(is_unsafe).or(others.clone().next()) else {
+    let is_different = |other: &&OtherName| matches!(other, OtherName::Different(_));
+    if let Some(other) = others.iter().find(is_different) {
+        findings.error(name, other_program(other.as_str(), base));
         return;
-    };
-    let text = format!("A different program can read the path {other} for this entry.");
-    // An old program needs a second name for a name that is not ASCII.
-    if is_unsafe(&other) || others.chain([name]).all(str::is_ascii) {
-        findings.error(name, text);
+    }
+    for other in others {
+        if let OtherName::Utf8(path) = other {
+            findings.warning(name, other_program(path, base));
+        }
+    }
+}
+
+/// A path that selects a file on a disk, with the entry that has it.
+struct Placed<'i> {
+    place: String,
+    item: &'i Item,
+    /// The path, when only a program with a different encoding reads it.
+    reading: Option<&'i str>,
+}
+
+/// The places of the entries, in an order that puts a folder before its files.
+fn places(items: &[Item]) -> Vec<Placed<'_>> {
+    let mut places = Vec::with_capacity(items.len());
+    for item in items {
+        places.push(Placed {
+            place: place(&item.path),
+            item,
+            reading: None,
+        });
+        for name in item.other_names.iter().flatten() {
+            if let OtherName::Utf8(path) | OtherName::Cp437(path) = name {
+                places.push(Placed {
+                    place: place(path),
+                    item,
+                    reading: Some(path),
+                });
+            }
+        }
+    }
+    places.sort_by(|a, b| compare(a.place.as_bytes(), b.place.as_bytes()));
+    places
+}
+
+/// The problem of two entries that select one file on a disk. `previous` is
+/// before `next` in the order of [`places`].
+fn clash(previous: &Placed, next: &Placed) -> Option<&'static str> {
+    let is_folder = |placed: &Placed| placed.item.kind == Kind::Folder;
+    let are_folders = is_folder(previous) && is_folder(next);
+    if previous.place == next.place && !are_folders {
+        Some("The archive has more than one entry with this path.")
+    } else if !is_folder(previous)
+        && !previous.place.is_empty()
+        && next.place.starts_with(&previous.place)
+    {
+        Some("A file has the path of a folder of this entry.")
     } else {
-        findings.warning(name, text);
+        None
     }
 }
 
@@ -243,27 +306,22 @@ fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
 /// path of each entry of the archive.
 fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
     // The name of the folder of the bag can start with `~`, for example `~bag/`.
-    let base_problem = path_problem(folder_path(base.trim_start_matches('~')));
-    let places = items.iter().map(|item| (place(&item.path), item));
-    let mut places: Vec<_> = places.collect();
-    places.sort_by(|(a, _), (b, _)| compare(a.as_bytes(), b.as_bytes()));
+    let base_problem = path_problem(folder_path(base).trim_start_matches('~'));
     let mut others = 0;
-    let mut previous: Option<&(String, &Item)> = None;
-    for entry in &places {
-        let (place, item) = entry;
+    let mut previous: Option<&Placed> = None;
+    for placed in &places(items) {
+        let clashing = previous.replace(placed);
+        let problem = clashing.and_then(|previous| clash(previous, placed));
+        let item = placed.item;
+        if let Some(reading) = placed.reading {
+            if problem.is_some() {
+                let name = shown(&item.path, base);
+                findings.error(name, other_program(reading, base));
+            }
+            continue;
+        }
         let inside = item.path.strip_prefix(base);
         let path = inside.unwrap_or(&item.path);
-        let clash = |(known, previous): &(String, &Item)| {
-            let are_folders = previous.kind == Kind::Folder && item.kind == Kind::Folder;
-            if known == place && !are_folders {
-                Some("The archive has more than one entry with this path.")
-            } else if previous.kind != Kind::Folder && !known.is_empty() && place.starts_with(known)
-            {
-                Some("A file has the path of a folder of this entry.")
-            } else {
-                None
-            }
-        };
         let plain = match item.kind {
             Kind::File => path,
             _ => folder_path(path),
@@ -278,13 +336,12 @@ fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
                 Kind::Link => Some("A bag cannot have a link."),
                 Kind::Other => Some("The entry is not a file or a folder."),
             },
-            previous.and_then(clash),
+            problem,
         ];
         for problem in problems.into_iter().flatten() {
             findings.error(name, problem);
         }
         others += usize::from(inside.is_none() && item.kind == Kind::File);
-        previous = Some(entry);
     }
     if others > 0 {
         let files = count(others, "file that is", "files that are");
@@ -322,7 +379,7 @@ impl<'i> Source<'i> {
                     Err(failure) => return Err(failure),
                 };
                 for name in other_names.iter().flatten() {
-                    work.spend(name.len(), UNITS_PER_PATH_BYTE)?;
+                    work.spend(name.as_str().len(), UNITS_PER_PATH_BYTE)?;
                 }
                 items.push(Item {
                     path: entry.name.clone(),

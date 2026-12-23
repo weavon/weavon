@@ -1,6 +1,5 @@
 //! A ZIP archive (PKWARE APPNOTE) that reads each entry at its offset.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use flate2::Crc;
@@ -37,6 +36,8 @@ pub struct Limits {
 
 const UNITS_PER_HEADER: u64 = 4_000;
 const UNITS_PER_NAME_BYTE: u64 = 120;
+/// The measured fuel to decode one byte of a name that is not UTF-8.
+const UNITS_PER_WRONG_BYTE: u64 = 300;
 const UNITS_PER_EXTRA_BYTE: u64 = 40;
 const UNITS_PER_STORED_BYTE: u64 = 12;
 /// The measured fuel to skip a header, and one of its bytes.
@@ -238,6 +239,30 @@ impl Location {
     }
 }
 
+/// A name, other than [`Entry::name`], that a different program can read for an
+/// entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtherName {
+    /// A name from a different place. The stored name does not agree with a
+    /// Unicode Path field, or two fields do not agree.
+    Different(String),
+    /// The stored name in UTF-8. [`Entry::name`] is the stored name in code page
+    /// 437.
+    Utf8(String),
+    /// The stored name in code page 437. [`Entry::name`] is the stored name in
+    /// UTF-8.
+    Cp437(String),
+}
+
+impl OtherName {
+    /// The text of the name.
+    pub fn as_str(&self) -> &str {
+        match self {
+            OtherName::Different(name) | OtherName::Utf8(name) | OtherName::Cp437(name) => name,
+        }
+    }
+}
+
 /// An entry of the central directory.
 pub struct Entry {
     /// The name of the entry.
@@ -248,7 +273,7 @@ pub struct Entry {
     /// Tells whether the external attributes have the folder bit of MS-DOS.
     pub is_dos_folder: bool,
     raw_name: Vec<u8>,
-    other_names: Vec<String>,
+    unicode_paths: Vec<Vec<u8>>,
     location: Location,
 }
 
@@ -322,13 +347,16 @@ fn unicode_paths<'b>(raw: &[u8], extra: &'b [u8]) -> Vec<&'b [u8]> {
     paths
 }
 
-/// Without Unicode Path fields, each program reads `raw`.
-fn other_names(name: &str, raw: &[u8], unicode_paths: &[&[u8]]) -> Vec<String> {
-    let raw = unicode_paths.first().map(|_| &raw);
-    let names = raw.into_iter().chain(unicode_paths);
-    let names = names.map(|other| String::from_utf8_lossy(other));
-    let others = names.filter(|other| other != name);
-    others.map(Cow::into_owned).collect()
+fn units_per_name_byte(name: &[u8]) -> u64 {
+    match std::str::from_utf8(name) {
+        Ok(_) => UNITS_PER_NAME_BYTE,
+        Err(_) => UNITS_PER_WRONG_BYTE,
+    }
+}
+
+fn utf8(name: &[u8], work: &Work) -> Result<String, Failure> {
+    work.spend(name.len(), units_per_name_byte(name))?;
+    Ok(String::from_utf8_lossy(name).into_owned())
 }
 
 fn entries(
@@ -357,7 +385,7 @@ fn entries(
         }
         if let Some(work) = work {
             work.spend(1, UNITS_PER_HEADER)?;
-            work.spend(name.len(), UNITS_PER_NAME_BYTE)?;
+            work.spend(name.len(), units_per_name_byte(name))?;
             work.spend(extra.len(), UNITS_PER_EXTRA_BYTE)?;
         }
         fields.take(4)?;
@@ -377,11 +405,10 @@ fn entries(
         }
         .widen(extra)?;
         let paths = unicode_paths(name, extra);
-        let shown = entry_name(name, flags, &paths)?;
         names.push(name);
         entries.push(Entry {
-            other_names: other_names(&shown, name, &paths),
-            name: shown,
+            name: entry_name(name, flags, &paths)?,
+            unicode_paths: paths.into_iter().map(<[u8]>::to_vec).collect(),
             unix_mode: (attributes >> 16) as u16,
             is_dos_folder: attributes & 0x10 != 0,
             raw_name: name.to_vec(),
@@ -561,25 +588,50 @@ impl<'i> Archive<'i> {
         Ok(())
     }
 
-    /// The names, other than [`Entry::name`], that a different program can read
-    /// for the entry at `index`. An entry with no Unicode Path field has none.
-    /// The names are the stored name and the names in the Unicode Path fields of
-    /// both headers.
+    /// The names that a different program can read for the entry at `index`,
+    /// from the stored name and from the Unicode Path fields of both headers.
     ///
     /// # Errors
     ///
     /// [`Failure::Malformed`] for a local header that is not the header of the
     /// entry, and [`Failure::Limit`] when the budget is too small.
-    pub fn other_names(&self, index: usize) -> Result<Vec<String>, Failure> {
+    pub fn other_names(&self, index: usize) -> Result<Vec<OtherName>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
         let extra = self.local_extra(entry)?;
         let len = extra.end - extra.start;
         self.work.spend(len as usize, UNITS_PER_EXTRA_BYTE)?;
         let extra = read(self.input, extra.start, len, len)?;
-        let paths = unicode_paths(&entry.raw_name, &extra);
-        let mut names = other_names(&entry.name, &entry.raw_name, &paths);
-        names.extend_from_slice(&entry.other_names);
+        let name = entry.name.as_bytes();
+        let mut paths = unicode_paths(&entry.raw_name, &extra);
+        paths.extend(entry.unicode_paths.iter().map(Vec::as_slice));
+        let others = paths.iter().filter(|path| **path != name);
+        let others = others.map(|path| utf8(path, &self.work).map(OtherName::Different));
+        let mut names = others.collect::<Result<Vec<_>, _>>()?;
+        if entry.location.flags & UTF8_NAME == 0 {
+            names.extend(self.other_reading(entry, !paths.is_empty())?);
+        }
         Ok(names)
+    }
+
+    /// The name that a program with no regard to Unicode Path fields, or with a
+    /// different encoding, reads for `entry`. Bit 11 is not set. Text in code page
+    /// 437 is not usual in UTF-8, so it counts only for an entry that `has_path`.
+    fn other_reading(&self, entry: &Entry, has_path: bool) -> Result<Option<OtherName>, Failure> {
+        let raw = entry.raw_name.as_slice();
+        let is_name = raw == entry.name.as_bytes();
+        let is_old = !has_path && std::str::from_utf8(raw).is_err();
+        if is_old || (is_name && raw.is_ascii()) {
+            return Ok(None);
+        }
+        self.work.spend(raw.len(), UNITS_PER_WRONG_BYTE)?;
+        let old = cp437(raw)?;
+        Ok(Some(if is_name {
+            OtherName::Cp437(old)
+        } else if old == entry.name {
+            OtherName::Utf8(utf8(raw, &self.work)?)
+        } else {
+            OtherName::Different(utf8(raw, &self.work)?)
+        }))
     }
 
     fn data_start(&self, entry: &Entry) -> Result<u64, Failure> {

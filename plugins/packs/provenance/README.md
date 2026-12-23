@@ -77,7 +77,10 @@ A program that writes the archive to a disk must get the same files that the plu
 - An entry of a ZIP archive with the attributes of a folder and no slash at the end of its name, or with the mode of a file and a slash.
 - A path that the archive has more than one time. The paths `data/a` and `data//a` are the same path.
 - A file with the path of a folder. For example, the archive has the files `data/a` and `data/a/b`.
-- An entry of a ZIP archive with a second name that is not safe. A different program can read the name in the local header, the name in a Unicode Path field (`0x7075`), or the name in a different encoding. A second name that is safe gives a warning when one of the names is not ASCII, and an error when all of them are ASCII.
+- An entry of a ZIP archive with a second name. A different program can read the stored name, or the name in a Unicode Path field (`0x7075`) of one of the two headers.
+- An entry of a ZIP archive with a name that is the path of a different entry in a different encoding. The two encodings are UTF-8 and code page 437.
+
+A name in code page 437 that has a Unicode Path field with the same name in UTF-8 gives a warning, because a program that reads only UTF-8 gets a different name. A name with no bit for UTF-8 gives the same warning when its bytes are correct UTF-8. The plugin does not know other code pages, so an entry with a stored name in a different code page and a Unicode Path field is an error.
 
 A bag can have only one payload manifest and one tag manifest for each algorithm. A second one is an error, also when its name has a different form, for example `manifest-sha-256.txt` next to `manifest-sha256.txt`.
 
