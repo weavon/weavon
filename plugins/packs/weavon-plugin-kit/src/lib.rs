@@ -44,8 +44,9 @@ pub fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, F
     input.read_slice_at(offset, len, cap).map_err(read_failure)
 }
 
-/// Compares two byte strings. For strings with a long equal start, this uses
-/// much less fuel in WebAssembly than the comparison of the standard library.
+/// Compares the bytes of `a` and `b`. When they have a long equal start, this
+/// uses much less fuel in WebAssembly than the comparison of the standard
+/// library.
 pub fn compare(a: &[u8], b: &[u8]) -> Ordering {
     let words = a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0);
     let equal = words.take_while(|(a, b)| a == b).count() * 8;

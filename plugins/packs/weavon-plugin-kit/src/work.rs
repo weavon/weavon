@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use weavon_plugin_sdk::Failure;
 
-/// A plugin cannot read its fuel limit. This budget fits the 25 million units
-/// of a restricted run, and the other units are for the output.
+/// A plugin cannot read its fuel limit. This budget fits the limit of a
+/// restricted run, and the other fuel of the run is for the output.
 const UNITS: u64 = 18_000_000;
 
 /// The fuel that the steps of one run can use. A plugin spends the measured
