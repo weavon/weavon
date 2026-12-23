@@ -1,14 +1,15 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, Inline, Row, Table};
-use weavon_layout::{self as layout, Doc};
+use weavon_layout as layout;
 
 use crate::size_error;
 
-use super::{Render, block_attr};
+use super::out::{Held, width};
+use super::{Render, other_bullet};
 
 impl<'a> Render<'a> {
-    pub(super) fn table(&mut self, table: &'a Table, depth: usize) -> Result<Doc> {
+    pub(super) fn table(&mut self, table: &'a Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let head = table.head.rows.len();
         let rows = table
@@ -55,7 +56,7 @@ impl<'a> Render<'a> {
         columns: usize,
         head: usize,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let aligns = (0..columns)
             .map(|index| {
                 table
@@ -70,15 +71,11 @@ impl<'a> Render<'a> {
             rendered.push(self.row(row, &mut widths, depth + 1)?);
         }
         if rendered.is_empty() {
-            let body = block_attr(&table.attr).above(layout::literal("|--|"));
-            if table.caption.long.is_empty() {
-                return Ok(body);
+            if self.block_attr(&table.attr) {
+                self.out.put(Held::Cr);
             }
-            return Ok(body.above_blank(layout::hang(
-                2,
-                layout::literal("^ "),
-                layout::chomp(self.blocks(&table.caption.long, depth + 1)?),
-            )));
+            self.out.text("|--|");
+            return self.caption(table, true, depth);
         }
         // Pandoc writes the separator after the first header row. Without a
         // header, only the alignment of the first column decides.
@@ -94,74 +91,79 @@ impl<'a> Render<'a> {
         if min_row.saturating_mul(rows) > self.budget {
             return Err(size_error());
         }
-        let pipe = |row: &[String]| {
-            let cell_lines: Vec<Vec<&str>> = (0..widths.len())
-                .map(|index| {
-                    row.get(index)
-                        .map_or("", String::as_str)
-                        .split('\n')
-                        .collect()
-                })
-                .collect();
-            let height = cell_lines.iter().map(Vec::len).max().unwrap_or(1).max(1);
-            if columns == 0 {
-                return layout::literal("|  |");
+        if self.block_attr(&table.attr) {
+            self.out.put(Held::Cr);
+        }
+        let mut line = String::new();
+        let mut first = true;
+        let mut below = |render: &mut Self| {
+            if !std::mem::take(&mut first) {
+                render.out.put(Held::Cr);
             }
-            let mut sub_rows = Vec::with_capacity(height);
-            for line_index in 0..height {
-                let mut out = String::from("|");
-                for (index, (width, alignment)) in widths.iter().zip(&aligns).enumerate() {
-                    let value = cell_lines.at(index).get(line_index).copied().unwrap_or("");
+        };
+        for index in 0..=rendered.len() {
+            if separator && index == head {
+                below(self);
+                line.push('|');
+                for (width, align) in widths.iter().zip(&aligns) {
+                    let left = matches!(align, Alignment::AlignLeft | Alignment::AlignCenter);
+                    let right = matches!(align, Alignment::AlignRight | Alignment::AlignCenter);
+                    let colons = usize::from(left) + usize::from(right);
+                    let dashes = if colons > 0 {
+                        width + 2 - colons
+                    } else {
+                        *width
+                    };
+                    line.push_str(if left { ":" } else { "" });
+                    line.extend(std::iter::repeat_n('-', dashes));
+                    line.push_str(if right { ":|" } else { "|" });
+                }
+                self.out.text(&line);
+                line.clear();
+            }
+            let Some(row) = rendered.get(index) else {
+                break;
+            };
+            let mut cells = row.iter().map(|cell| cell.split('\n')).collect::<Vec<_>>();
+            let height = row.iter().map(|cell| cell.split('\n').count()).max();
+            for _ in 0..height.unwrap_or(1) {
+                below(self);
+                line.push_str(if columns == 0 { "|  |" } else { "|" });
+                for ((cell, width), alignment) in cells.iter_mut().zip(&widths).zip(&aligns) {
+                    let value = cell.next().unwrap_or_default();
                     let pad = width.saturating_sub(layout::literal(value).offset());
                     let left = match alignment {
                         Alignment::AlignRight => pad,
                         Alignment::AlignCenter => pad / 2,
                         _ => 0,
                     };
-                    out.push_str(&" ".repeat(left + 1));
-                    out.push_str(value);
-                    out.push_str(&" ".repeat(pad - left + 1));
-                    out.push('|');
+                    line.extend(std::iter::repeat_n(' ', left + 1));
+                    line.push_str(value);
+                    line.extend(std::iter::repeat_n(' ', pad - left + 1));
+                    line.push('|');
                 }
-                sub_rows.push(layout::literal(out));
-            }
-            layout::vcat(sub_rows)
-        };
-        let mut lines = Vec::new();
-        for index in 0..=rendered.len() {
-            if separator && index == head {
-                let mut out = String::from("|");
-                for (width, align) in widths.iter().zip(&aligns) {
-                    let left = matches!(align, Alignment::AlignLeft | Alignment::AlignCenter);
-                    let right = matches!(align, Alignment::AlignRight | Alignment::AlignCenter);
-                    if left {
-                        out.push(':');
-                    }
-                    out.push_str(&"-".repeat(if left || right {
-                        width + 2 - usize::from(left) - usize::from(right)
-                    } else {
-                        *width
-                    }));
-                    if right {
-                        out.push(':');
-                    }
-                    out.push('|');
-                }
-                lines.push(layout::literal(out));
-            }
-            if let Some(row) = rendered.get(index) {
-                lines.push(pipe(row));
+                self.out.text(&line);
+                line.clear();
             }
         }
-        let body = block_attr(&table.attr).above(layout::vcat(lines));
+        self.caption(table, false, depth)
+    }
+
+    fn caption(&mut self, table: &'a Table, chomp: bool, depth: usize) -> Result<()> {
         if table.caption.long.is_empty() {
-            return Ok(body);
+            return Ok(());
         }
-        Ok(body.above_blank(layout::hang(
-            2,
-            layout::literal("^ "),
-            self.blocks(&table.caption.long, depth + 1)?,
-        )))
+        self.out.put(Held::Blank);
+        self.out.text("^ ");
+        self.out.put(Held::Nest(2));
+        let scope = self.out.open(&[]);
+        self.blocks(&table.caption.long, depth + 1)?;
+        if chomp {
+            self.out.chomp(&scope);
+        }
+        self.out.close(&scope, true);
+        self.out.put(Held::Close);
+        Ok(())
     }
 
     fn list_table(
@@ -169,36 +171,44 @@ impl<'a> Render<'a> {
         rows: &[Vec<Option<&'a Cell>>],
         head: usize,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         // The table is written as a bullet list of rows, each a bullet list
         // of cells, so the markers follow the same alternation as nested
         // bullet lists. Without a header row the first item holds an empty
         // list of cells, which still switches the marker.
-        let outer = layout::literal(weavon_data::concat2(&self.bullet.to_string(), " "));
+        let outer = weavon_data::concat2(&self.bullet.to_string(), " ");
         let saved = self.enter();
-        let mut rendered = Vec::new();
+        self.out.text("{.table}");
+        self.out.put(Held::Cr);
         if head == 0 {
-            rendered.push(outer.clone());
-            self.bullet = super::other_bullet(self.bullet);
+            self.out.text(&outer);
+            self.bullet = other_bullet(self.bullet);
         }
-        for row in rows {
-            let marker = weavon_data::concat2(&self.bullet.to_string(), " ");
-            let mut cells = Vec::with_capacity(row.len());
-            for cell in row {
-                let blocks = cell.map_or(&[][..], |cell| cell.content.as_slice());
-                let content = self.blocks(blocks, depth)?;
-                cells.push(if content.is_empty() {
-                    layout::literal(marker.trim_end())
-                } else {
-                    layout::hang(2, layout::literal(marker.clone()), content)
-                });
+        for (index, row) in rows.iter().enumerate() {
+            if head == 0 || index > 0 {
+                self.out.put(Held::Blank);
             }
-            self.bullet = super::other_bullet(self.bullet);
-            rendered.push(layout::hang(2, outer.clone(), layout::vsep(cells)));
+            self.out.text(&outer);
+            self.out.put(Held::Nest(2));
+            let bullet = self.bullet;
+            for (index, cell) in row.iter().enumerate() {
+                if index > 0 {
+                    self.out.put(Held::Blank);
+                }
+                let blocks = cell.map_or(&[][..], |cell| cell.content.as_slice());
+                let gap = if blocks.is_empty() { "" } else { " " };
+                self.out
+                    .text(&weavon_data::concat2(&bullet.to_string(), gap));
+                self.out.put(Held::Nest(2));
+                self.blocks(blocks, depth)?;
+                self.out.put(Held::Close);
+            }
+            self.out.put(Held::Close);
+            self.bullet = other_bullet(self.bullet);
         }
         self.leave(saved);
-        self.bullet = super::other_bullet(self.bullet);
-        Ok(layout::literal("{.table}").above(layout::vsep(rendered)))
+        self.bullet = other_bullet(self.bullet);
+        Ok(())
     }
 
     fn row(
@@ -208,14 +218,18 @@ impl<'a> Render<'a> {
         depth: usize,
     ) -> Result<Vec<String>> {
         let mut rendered = Vec::with_capacity(row.len());
-        for (cell, width) in row.into_iter().zip(widths) {
-            let doc = match cell.map(|cell| cell.content.as_slice()) {
-                Some([Block::Plain(nodes) | Block::Para(nodes)]) => self.inlines(nodes, depth)?,
-                _ => Doc::default(),
-            };
-            *width = (*width).max(doc.offset());
-            let text = doc.render_limited(self.budget).ok_or_else(size_error)?;
-            rendered.push(text);
+        for (cell, column) in row.into_iter().zip(widths) {
+            let recording = self.out.record();
+            if let Some([Block::Plain(nodes) | Block::Para(nodes)]) =
+                cell.map(|cell| cell.content.as_slice())
+            {
+                self.inlines(nodes, depth)?;
+            }
+            let tape = self.out.end(recording);
+            *column = (*column).max(width(&tape));
+            let text = tape.render_limited_with_stop(None, self.budget, None);
+            rendered.push(text.ok_or_else(size_error)?);
+            self.out.recycle(tape);
         }
         Ok(rendered)
     }

@@ -1,30 +1,74 @@
 use weavon_ast::Attr;
-use weavon_ast::slicing::EditExt as _;
-use weavon_layout::{self as layout, Doc};
 
-pub(super) fn block_attr(attr: &Attr) -> Doc {
-    match brace_body(attr, "") {
-        Some(body) => layout::hang(1, layout::literal("{"), body),
-        None => layout::empty(),
-    }
-}
+use super::Render;
+use super::out::Held;
 
-pub(super) fn attributes(attr: &Attr, title: &str) -> Doc {
-    brace_body(attr, title).map_or_else(layout::empty, |body| layout::literal("{") + body)
-}
+impl Render<'_> {
+    /// Writes the attributes of a block, and tells whether there are any.
+    pub(super) fn block_attr(&mut self, attr: &Attr) -> bool {
+        self.braces(&attr.id, attr, "", Some(1), None)
+    }
 
-fn brace_body(attr: &Attr, title: &str) -> Option<Doc> {
-    let mut parts = attribute_parts(attr);
-    if !title.is_empty() {
-        parts.insert_at(
-            0,
-            weavon_data::concat3("title=\"", &escape_attribute(title), "\""),
-        );
+    pub(super) fn attributes(&mut self, attr: &Attr, title: &str) {
+        self.braces(&attr.id, attr, title, None, None);
     }
-    if parts.is_empty() {
-        return None;
+
+    /// Writes `attr` with another `id`, and without the key `hidden`. The
+    /// lines after the first line have an indent of `nest` spaces.
+    pub(super) fn braces(
+        &mut self,
+        id: &str,
+        attr: &Attr,
+        title: &str,
+        nest: Option<usize>,
+        hidden: Option<&str>,
+    ) -> bool {
+        let mut wrote = false;
+        if !title.is_empty() {
+            self.pair("title", title, nest, &mut wrote);
+        }
+        if !id.is_empty() {
+            self.part(&["#", id], nest, &mut wrote);
+        }
+        for class in &attr.classes {
+            self.part(&[".", class], nest, &mut wrote);
+        }
+        for (key, value) in &attr.attributes {
+            if hidden != Some(key.as_str()) {
+                self.pair(key, value, nest, &mut wrote);
+            }
+        }
+        if wrote {
+            self.out.text("}");
+            if nest.is_some() {
+                self.out.put(Held::Close);
+            }
+        }
+        wrote
     }
-    Some(layout::hsep(parts.into_iter().map(layout::literal)) + layout::literal("}"))
+
+    fn pair(&mut self, key: &str, value: &str, nest: Option<usize>, wrote: &mut bool) {
+        let mut escaped = String::with_capacity(value.len());
+        for c in value.chars() {
+            if matches!(c, '\\' | '"' | ':') {
+                escaped.push('\\');
+            }
+            escaped.push(c);
+        }
+        self.part(&[key, "=\"", &escaped, "\""], nest, wrote);
+    }
+
+    fn part(&mut self, texts: &[&str], nest: Option<usize>, wrote: &mut bool) {
+        if std::mem::replace(wrote, true) {
+            self.out.put(Held::Space);
+        } else {
+            self.out.text("{");
+            if let Some(indent) = nest {
+                self.out.put(Held::Nest(indent));
+            }
+        }
+        self.out.text(&weavon_data::concat_slices(texts));
+    }
 }
 
 pub(super) fn section_attr(section: &Attr, heading: &Attr) -> Attr {
@@ -43,33 +87,4 @@ pub(super) fn section_attr(section: &Attr, heading: &Attr) -> Attr {
         }
     }
     merged
-}
-
-fn attribute_parts(attr: &Attr) -> Vec<String> {
-    let mut parts = Vec::new();
-    if !attr.id.is_empty() {
-        parts.push(weavon_data::concat2("#", &attr.id));
-    }
-    parts.extend(
-        attr.classes
-            .iter()
-            .map(|class| weavon_data::concat2(".", class)),
-    );
-    parts.extend(
-        attr.attributes
-            .iter()
-            .map(|(k, v)| weavon_data::concat4(k, "=\"", &escape_attribute(v), "\"")),
-    );
-    parts
-}
-
-fn escape_attribute(text: &str) -> String {
-    let mut result = String::new();
-    for c in text.chars() {
-        if matches!(c, '\\' | '"' | ':') {
-            result.push('\\');
-        }
-        result.push(c);
-    }
-    result
 }

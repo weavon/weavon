@@ -1,26 +1,27 @@
-use weavon_ast::slicing::EditExt as _;
-
 mod attributes;
 mod captions;
+mod escape;
 mod notes;
+mod out;
 mod tables;
 
-use std::borrow::Cow;
-
+use weavon_ast::walk::query_inlines;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Pandoc,
     QuoteType, Target,
 };
 use weavon_core::{
     Context, FormatId, WrapOption, WriterOptions,
-    shared::{meta_context::meta_to_context, stringify},
+    shared::{meta_context::meta_to_context, str_to, stringify},
 };
-use weavon_layout::{self as layout, Doc, Parts, Stream};
+use weavon_layout::{self as layout, Tape, tape_to_doc};
 use weavon_templates::Val;
 
 use crate::{CrateResult as Result, depth_error, heading_text, identifier, size_error};
-use attributes::{attributes, block_attr, section_attr};
+use attributes::section_attr;
+use escape::Place;
 use notes::Note;
+use out::{Held, Out};
 
 pub(crate) fn write(
     doc: &Pandoc,
@@ -37,13 +38,12 @@ pub(crate) fn write(
     } else {
         None
     };
-    let mut render = Render::new(options, context);
-    let mut body = Stream::limited(width, render.budget).with_stop(context.layout_stop());
-    render.blocks_into(&doc.blocks, 0, &mut body)?;
-    let notes = render.notes()?;
-    let references = layout::vcat(std::mem::take(&mut render.references));
-    body.push_below(references.above(layout::vsep(notes)));
-    let text = body.finish_limited();
+    let budget = budget(context);
+    let out = Out::new(width, budget, context.layout_stop());
+    let mut render = Render::new(options, context, out);
+    render.blocks(&doc.blocks, 0)?;
+    render.end(!doc.blocks.is_empty())?;
+    let text = render.out.finish();
     crate::check_deadline(context)?;
     let mut text = text.ok_or_else(size_error)?;
     if let Some(template) = &options.template {
@@ -52,11 +52,15 @@ pub(crate) fn write(
             &options.variables,
             context.limits.max_nesting_depth,
             &mut |blocks| {
-                Ok(layout::chomp(
-                    Render::new(options, context).blocks(blocks, 0)?,
-                ))
+                let mut render = Render::new(options, context, Out::recorder());
+                render.blocks(blocks, 0)?;
+                Ok(layout::chomp(tape_to_doc(&render.out.into_tape())))
             },
-            &mut |inlines| Ok(Render::new(options, context).inlines(inlines, 0)?),
+            &mut |inlines| {
+                let mut render = Render::new(options, context, Out::recorder());
+                render.inlines(inlines, 0)?;
+                Ok(tape_to_doc(&render.out.into_tape()))
+            },
         )?;
         if fields.get("body").is_none() {
             fields.insert("body", Val::Simple(layout::literal(text)));
@@ -67,20 +71,32 @@ pub(crate) fn write(
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    if text.len() > render.budget {
+    if text.len() > budget {
         return Err(size_error());
     }
     Ok(text)
 }
 
+fn budget(context: &Context) -> usize {
+    let limits = &context.limits;
+    let budget = limits
+        .max_input_size
+        .min(limits.max_archive_size)
+        .min(limits.max_output_size);
+    usize::try_from(budget).unwrap_or(usize::MAX)
+}
+
 struct Render<'a> {
+    out: Out,
+    /// The text of the current word, when it differs from its source.
+    word: String,
     options: &'a WriterOptions,
     context: &'a Context,
     table_cells: usize,
     budget: usize,
     notes: Vec<Note<'a>>,
     notes_before: Option<usize>,
-    references: Vec<Doc>,
+    references: Vec<String>,
     fence: usize,
     /// The marker for the next bullet list: `-` after any block but a
     /// bullet list, which switches it between `-` and `+`.
@@ -94,7 +110,7 @@ struct Render<'a> {
     /// chomped.
     in_tight_tail: bool,
     /// How many of each brace-able delimiter are open around the current
-    /// inline, indexed by [`delimiter_slot`].
+    /// inline, in the order of `DELIMITERS`.
     open: [usize; 6],
 }
 
@@ -115,19 +131,14 @@ fn is_blank(node: &Inline) -> bool {
 }
 
 impl<'a> Render<'a> {
-    fn new(options: &'a WriterOptions, context: &'a Context) -> Self {
+    fn new(options: &'a WriterOptions, context: &'a Context, out: Out) -> Self {
         Self {
+            out,
+            word: String::new(),
             options,
             context,
             table_cells: context.limits.max_table_cells,
-            budget: usize::try_from(
-                context
-                    .limits
-                    .max_input_size
-                    .min(context.limits.max_archive_size)
-                    .min(context.limits.max_output_size),
-            )
-            .unwrap_or(usize::MAX),
+            budget: budget(context),
             notes: Vec::new(),
             notes_before: None,
             references: Vec::new(),
@@ -147,32 +158,24 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    fn blocks(&mut self, blocks: &'a [Block], depth: usize) -> Result<Doc> {
-        let mut out = Doc::default();
-        self.blocks_into(blocks, depth, &mut out)?;
-        Ok(out)
-    }
-
-    fn blocks_into(
-        &mut self,
-        blocks: &'a [Block],
-        depth: usize,
-        out: &mut impl Parts,
-    ) -> Result<()> {
+    fn blocks(&mut self, blocks: &'a [Block], depth: usize) -> Result<()> {
         self.depth(depth)?;
         let saved_tail = self.in_tight_tail;
         let last = blocks.len().saturating_sub(1);
         for (index, block) in blocks.iter().enumerate() {
             self.in_tight_tail = saved_tail && index == last;
-            out.push_below(self.block(block, depth)?);
+            if index > 0 {
+                self.out.put(Held::Cr);
+            }
+            self.block(block, depth)?;
         }
         self.in_tight_tail = saved_tail;
         Ok(())
     }
 
-    fn block(&mut self, block: &'a Block, depth: usize) -> Result<Doc> {
+    fn block(&mut self, block: &'a Block, depth: usize) -> Result<()> {
         self.depth(depth)?;
-        let doc = self.block_doc(block, depth + 1)?;
+        self.block_body(block, depth + 1)?;
         match block {
             Block::BulletList(_) => self.bullet = other_bullet(self.bullet),
             // `table` sets the marker that follows it, and a wrapper div
@@ -181,60 +184,67 @@ impl<'a> Render<'a> {
             Block::Div(b) if b.0.get("wrapper") == Some("1") && b.1.len() == 1 => {}
             _ => self.bullet = '-',
         }
-        Ok(doc)
+        Ok(())
     }
 
-    fn block_doc(&mut self, block: &'a Block, next: usize) -> Result<Doc> {
-        let doc = match block {
+    fn block_body(&mut self, block: &'a Block, next: usize) -> Result<()> {
+        match block {
             Block::Plain(nodes) | Block::Para(nodes) => self.inlines(nodes, next)?,
             Block::LineBlock(lines) => {
-                let mut out = Vec::with_capacity(lines.len());
-                for (index, line) in lines.iter().enumerate() {
-                    out.push(if index + 1 < lines.len() {
+                if let Some((last, lines)) = lines.split_last() {
+                    for (index, line) in lines.iter().enumerate() {
+                        if index > 0 {
+                            self.out.put(Held::Cr);
+                        }
                         let end = line
                             .iter()
                             .rposition(|node| !is_blank(node))
                             .map_or(0, |last| last + 1);
                         let line = line.get(..end).unwrap_or_default();
-                        self.inlines_then(line, next, Some(&HARD_BREAK))? + layout::literal("\\")
-                    } else {
-                        self.inlines(line, next)?
-                    });
+                        self.inlines_then(line, next, Some(&HARD_BREAK))?;
+                        self.out.text("\\");
+                    }
+                    let lead: &[Held] = if lines.is_empty() { &[] } else { &[Held::Cr] };
+                    let scope = self.out.open(lead);
+                    self.inlines(last, next)?;
+                    let keep = self.out.has_items(&scope);
+                    self.out.close(&scope, keep);
                 }
-                layout::vcat(out)
             }
             Block::CodeBlock(b) => {
                 let (attr, content) = &**b;
-                let info = match attr.get("lang") {
-                    Some(lang) if !lang.is_empty() => weavon_data::concat2(" ", lang),
-                    _ => String::new(),
-                };
-                block_attr(attr).above(code_block(content, &info))
+                if self.block_attr(attr) {
+                    self.out.put(Held::Cr);
+                }
+                let lang = attr.get("lang").unwrap_or_default();
+                let space = if lang.is_empty() { "" } else { " " };
+                self.code_block(content, [space, lang]);
             }
             Block::RawBlock(b) => {
                 let (format, content) = &**b;
                 if is_raw_djot(format) {
-                    layout::literal(content.as_str())
+                    self.out.text(content);
                 } else {
-                    code_block(content, &weavon_data::concat2("=", &format.0))
+                    self.code_block(content, ["=", &format.0]);
                 }
             }
             Block::Header(b) => {
                 let (level, attr, nodes) = &**b;
-                self.heading(*level, attr, nodes, next)?
+                self.heading(*level, attr, nodes, next)?;
             }
-            Block::HorizontalRule => layout::literal("* * * *"),
-            Block::BlockQuote(blocks) if blocks.is_empty() => layout::literal(">"),
+            Block::HorizontalRule => self.out.text("* * * *"),
+            Block::BlockQuote(blocks) if blocks.is_empty() => self.out.text(">"),
             Block::BlockQuote(blocks) => {
                 let saved = self.enter();
-                let inner = self.blocks(blocks, next)?;
+                self.out.put(Held::Quote);
+                self.blocks(blocks, next)?;
+                self.out.put(Held::Close);
                 self.leave(saved);
-                layout::prefixed("> ", inner)
             }
             Block::BulletList(items) => self.list(items, None, next)?,
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
-                self.list(items, Some(*attr), next)?
+                self.list(items, Some(*attr), next)?;
             }
             Block::DefinitionList(items) => {
                 let saved = self.enter();
@@ -243,36 +253,44 @@ impl<'a> Render<'a> {
                     .iter()
                     .flat_map(|(_, defs)| defs)
                     .all(|def| is_tight_item(def, remaining_depth));
-                let mut out = Vec::new();
-                for (term, defs) in items {
-                    let term = self.inlines(term, next)?;
-                    let mut defs_out = Vec::with_capacity(defs.len());
-                    for def in defs {
-                        let d = self.blocks(def, next)?;
-                        let chomped = layout::chomp(d.clone());
-                        if chomped.is_empty() {
-                            continue;
-                        }
-                        defs_out.push(if tight { chomped } else { d });
+                for (index, (term, defs)) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.out.put(Held::Cr);
                     }
-                    let body = term.above_blank(layout::vsep(defs_out));
-                    let mark = if body.is_empty() { ":" } else { ": " };
-                    let item = layout::hang(2, layout::literal(mark), body);
-                    out.push(if tight {
-                        item
-                    } else {
-                        item + layout::blankline()
-                    });
+                    self.out.text(":");
+                    let item = self.out.open(&[Held::Gap, Held::Nest(2)]);
+                    self.inlines(term, next)?;
+                    for def in defs {
+                        let blank: &[Held] = if self.out.has_items(&item) {
+                            &[Held::Blank]
+                        } else {
+                            &[]
+                        };
+                        let scope = self.out.open(blank);
+                        self.blocks(def, next)?;
+                        let keep = !self.out.is_blank(&scope);
+                        if keep && tight {
+                            self.out.chomp(&scope);
+                        }
+                        self.out.close(&scope, keep);
+                    }
+                    let keep = self.out.has_items(&item);
+                    self.out.put(Held::Close);
+                    self.out.close(&item, keep);
+                    if !tight {
+                        self.out.put(Held::Blank);
+                    }
                 }
                 self.leave(saved);
-                layout::vcat(out)
             }
             Block::Table(table) => self.table(table, next)?,
             Block::Div(b) => {
                 let (attr, children) = &**b;
                 if attr.get("wrapper") == Some("1") && children.len() == 1 {
-                    let attr = block_attr(&without_wrapper(attr));
-                    return Ok(attr.above(self.blocks(children, next)?));
+                    if self.braces(&attr.id, attr, "", Some(1), Some("wrapper")) {
+                        self.out.put(Held::Cr);
+                    }
+                    return self.blocks(children, next);
                 }
                 if (self.allow_section_div || attr.has_class("section"))
                     && !attr
@@ -284,43 +302,52 @@ impl<'a> Render<'a> {
                 {
                     let (level, head_attr, nodes) = &**b;
                     let merged = section_attr(attr, head_attr);
-                    let header = self.heading(*level, &merged, nodes, next)? + layout::blankline();
+                    self.heading(*level, &merged, nodes, next)?;
+                    self.out.put(Held::Blank);
                     self.bullet = '-';
-                    return Ok(header.above(self.blocks(rest, next)?));
-                } else {
-                    let saved = self.fence;
-                    let saved_tail = self.in_tight_tail;
-                    self.fence = 2;
-                    self.in_tight_tail = false;
-                    let contents = if children.is_empty() {
-                        None
-                    } else {
-                        Some(self.blocks(children, next)?)
-                    };
-                    self.in_tight_tail = saved_tail;
-                    self.div(attr, contents, saved)
+                    if !rest.is_empty() {
+                        self.out.put(Held::Cr);
+                    }
+                    return self.blocks(rest, next);
                 }
+                let saved = self.fence;
+                let saved_tail = self.in_tight_tail;
+                self.fence = 2;
+                self.in_tight_tail = false;
+                let recording = self.out.record();
+                if !children.is_empty() {
+                    self.blocks(children, next)?;
+                }
+                let contents = self.out.end(recording);
+                self.in_tight_tail = saved_tail;
+                self.div(attr, contents, saved);
             }
             Block::Figure(b) => {
                 let (attr, caption, children) = &**b;
                 let saved = self.enter();
-                let body = self.blocks(children, next)?;
+                let recording = self.out.record();
+                self.blocks(children, next)?;
+                if !children.is_empty() {
+                    self.out.put(Held::Cr);
+                }
                 let inner = self.fence;
                 self.fence = 2;
-                let caption = if caption.long.is_empty() {
-                    None
-                } else {
-                    Some(self.blocks(&caption.long, next)?)
-                };
+                let lines = self.out.record();
+                if !caption.long.is_empty() {
+                    self.blocks(&caption.long, next)?;
+                }
+                let caption = self.out.end(lines);
                 let class = vec![weavon_core::shared::text_from("caption")];
-                let caption =
-                    self.div(&Attr::new("", class, vec![]), caption, inner) + layout::blankline();
+                self.div(&Attr::new("", class, vec![]), caption, inner);
+                self.out.put(Held::Blank);
+                let contents = self.out.end(recording);
                 self.allow_section_div = saved.1;
                 self.in_tight_tail = saved.2;
-                self.div(attr, Some(body.above(caption)), saved.0)
+                self.div(attr, contents, saved.0);
             }
-        };
-        Ok(doc + layout::blankline())
+        }
+        self.out.put(Held::Blank);
+        Ok(())
     }
 
     const fn enter(&mut self) -> (usize, bool, bool) {
@@ -333,19 +360,20 @@ impl<'a> Render<'a> {
         (self.fence, self.allow_section_div, self.in_tight_tail) = saved;
     }
 
-    /// Writes a fenced div. `contents` is `None` for a div without blocks,
-    /// whose fences Pandoc writes on adjacent lines.
-    fn div(&mut self, attr: &Attr, contents: Option<Doc>, old: usize) -> Doc {
+    /// Writes a fenced div. The width of the fences depends on the divs in
+    /// `contents`, so the contents come from a tape.
+    fn div(&mut self, attr: &Attr, contents: Tape, old: usize) {
         let width = self.fence + 1;
         self.fence = old.saturating_add(width.saturating_sub(2));
-        let fence = layout::literal(":".repeat(width));
-        let Some(contents) = contents else {
-            return block_attr(attr).above(fence.clone()).above(fence);
-        };
-        block_attr(attr)
-            .above(fence.clone())
-            .above(contents)
-            .above(fence)
+        let fence = ":".repeat(width);
+        if self.block_attr(attr) {
+            self.out.put(Held::Cr);
+        }
+        self.out.text(&fence);
+        self.out.put(Held::Cr);
+        self.out.append(contents);
+        self.out.put(Held::Cr);
+        self.out.text(&fence);
     }
 
     fn heading(
@@ -354,34 +382,42 @@ impl<'a> Render<'a> {
         attr: &Attr,
         nodes: &'a [Inline],
         depth: usize,
-    ) -> Result<Doc> {
-        let mut attr = attr.clone();
-        if attr.id == identifier(&heading_text(nodes)) {
-            attr.id.clear();
-        }
+    ) -> Result<()> {
+        let automatic = !attr.id.is_empty() && attr.id == identifier(&heading_text(nodes));
+        let id = if automatic { "" } else { attr.id.as_str() };
         let level = usize::try_from(level.max(1)).map_err(|_| size_error())?;
         if level > self.budget {
             return Err(size_error());
         }
-        let (notes, references) = (self.notes.len(), self.references.len());
-        let mut body = self.inlines(nodes, depth)?;
-        if self.context.compat_mode().is_compat()
-            && self.allow_section_div
-            && (self.notes.len(), self.references.len()) != (notes, references)
-        {
-            for note in self.notes.iter_mut().skip(notes) {
-                note.heading = Some(note.number.to_string());
+        if self.context.compat_mode().is_compat() && self.allow_section_div && has_target(nodes) {
+            let (notes, references) = (self.notes.len(), self.references.len());
+            let recording = self.out.record();
+            self.inlines(nodes, depth)?;
+            let first = self.out.end(recording);
+            self.out.recycle(first);
+            if (self.notes.len(), self.references.len()) != (notes, references) {
+                for note in self.notes.iter_mut().skip(notes) {
+                    note.heading = Some(note.number.to_string());
+                }
             }
-            body = self.inlines(nodes, depth)?;
         }
-        let mut heading = layout::literal("#".repeat(level));
-        if !body.is_empty() {
-            if !matches!(nodes.first(), Some(Inline::SoftBreak)) {
-                heading += layout::space();
-            }
-            heading += layout::chomp(body);
+        if self.braces(id, attr, "", Some(1), None) {
+            self.out.put(Held::Cr);
         }
-        Ok(block_attr(&attr).above(heading))
+        self.out.text(&"#".repeat(level));
+        let space: &[Held] = if matches!(nodes.first(), Some(Inline::SoftBreak)) {
+            &[]
+        } else {
+            &[Held::Space]
+        };
+        let scope = self.out.open(space);
+        self.inlines(nodes, depth)?;
+        let keep = self.out.has_items(&scope);
+        if keep {
+            self.out.chomp(&scope);
+        }
+        self.out.close(&scope, keep);
+        Ok(())
     }
 
     fn list(
@@ -389,52 +425,67 @@ impl<'a> Render<'a> {
         items: &'a [Vec<Block>],
         attrs: Option<ListAttributes>,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let saved = self.enter();
         let bullet = self.bullet;
-        let mut rendered = Vec::new();
         let remaining_depth = self.context.limits.max_nesting_depth.saturating_sub(depth);
         let tight = is_tight_list(items, remaining_depth);
         let last_index = items.len().saturating_sub(1);
         for (i, item) in items.iter().enumerate() {
-            let mark = attrs.map_or_else(
+            if i > 0 {
+                self.out.put(Held::Cr);
+            }
+            let mut mark = attrs.map_or_else(
                 || bullet.to_string(),
                 |attr| number_marker(attr, attr.start.saturating_add(i as i64)),
             );
-            let width = mark.len() + 1;
+            let nest = Held::Nest(mark.len() + 1);
             let chomp_tail = saved.2 && i == last_index;
             self.in_tight_tail = tight || chomp_tail;
-            let contents = self.blocks(item, depth)?;
-            let contents = if tight || chomp_tail {
-                layout::chomp(contents)
+            if chomp_tail {
+                let recording = self.out.record();
+                let scope = self.out.open(&[]);
+                self.blocks(item, depth)?;
+                let blank = self.out.is_blank(&scope);
+                self.out.chomp(&scope);
+                self.out.close(&scope, true);
+                let contents = self.out.end(recording);
+                let quoted = |block: &Block| matches!(block, Block::BlockQuote(_));
+                let bare =
+                    blank || !item.iter().skip(1).any(quoted) && contents.render(None).is_empty();
+                self.out.text(&mark);
+                if !bare {
+                    self.out.text(" ");
+                    self.out.put(nest);
+                    self.out.append(contents);
+                    self.out.put(Held::Close);
+                }
+            } else if tight {
+                self.out.text(&mark);
+                let scope = self.out.open(&[Held::Gap, nest]);
+                self.blocks(item, depth)?;
+                let keep = !self.out.is_blank(&scope);
+                self.out.chomp(&scope);
+                self.out.put(Held::Close);
+                self.out.close(&scope, keep);
+            } else if item.is_empty() {
+                self.out.text(&mark);
             } else {
-                contents
-            };
-            let bare = contents.is_empty()
-                || (chomp_tail
-                    && !item
-                        .get(1..)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|b| matches!(b, Block::BlockQuote(_)))
-                    && contents.render(None).is_empty());
-            let item_doc = if bare {
-                layout::literal(mark)
-            } else {
-                let start = weavon_data::concat2(&mark, " ");
-                layout::hang(width, layout::literal(start), contents)
-            };
-            rendered.push(if tight {
-                item_doc
-            } else {
-                item_doc + layout::blankline()
-            });
+                mark.push(' ');
+                self.out.text(&mark);
+                self.out.put(nest);
+                self.blocks(item, depth)?;
+                self.out.put(Held::Close);
+            }
+            if !tight {
+                self.out.put(Held::Blank);
+            }
         }
         self.leave(saved);
-        Ok(layout::vcat(rendered))
+        Ok(())
     }
 
-    fn inlines(&mut self, nodes: &'a [Inline], depth: usize) -> Result<Doc> {
+    fn inlines(&mut self, nodes: &'a [Inline], depth: usize) -> Result<()> {
         self.inlines_then(nodes, depth, None)
     }
 
@@ -444,9 +495,8 @@ impl<'a> Render<'a> {
         nodes: &'a [Inline],
         depth: usize,
         then: Option<&'a Inline>,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         self.depth(depth)?;
-        let mut docs = Vec::with_capacity(nodes.len());
         let mut after_markup = false;
         let mut after_linebreak = false;
         let mut after_newline = false;
@@ -467,33 +517,29 @@ impl<'a> Render<'a> {
                 continue;
             }
             if (after_linebreak || after_newline) && matches!(node, Inline::Space) {
-                docs.push(layout::literal("{}"));
+                self.out.text("{}");
                 after_linebreak = false;
             } else if matches!(prev, None | Some(Inline::SoftBreak)) && starts_with_space(group) {
-                docs.push(layout::after_break("{}"));
+                self.out.after_break("{}");
             }
             let trailing_dollar = !matches!(next_node, Some(Inline::Space));
             let mut ends_with_space = matches!(node, Inline::Space);
-            let doc = if matches!(node, Inline::Str(_)) {
-                let mut text = match group {
-                    [Inline::Str(text)] => Cow::Borrowed(text.as_str()),
-                    _ => Cow::Owned(
-                        group
-                            .iter()
-                            .filter_map(|node| match node {
-                                Inline::Str(text) => Some(text.as_str()),
-                                _ => None,
-                            })
-                            .collect::<String>(),
-                    ),
+            let mut empty_str = false;
+            if let Inline::Str(first) = node {
+                let joined;
+                let mut text = if group.len() == 1 {
+                    first.as_str()
+                } else {
+                    joined = join(group);
+                    &joined
                 };
+                empty_str = text.is_empty();
                 if matches!(next_node, Some(Inline::LineBreak)) {
                     // Pandoc drops the spaces and tabs that end the last
                     // string before a hard break.
                     if let Some(Inline::Str(last)) = group.last() {
                         let kept = last.trim_end_matches([' ', '\t']).len();
-                        let end = text.len() - (last.len() - kept);
-                        text.to_mut().truncate_at(end);
+                        text = str_to(text, text.len() - (last.len() - kept));
                     }
                 }
                 let line_start = after_linebreak || after_newline;
@@ -501,24 +547,20 @@ impl<'a> Render<'a> {
                     after_newline = text.ends_with('\n');
                 }
                 ends_with_space = text.ends_with(' ');
-                escape(
-                    &text,
+                let place = Place {
                     after_markup,
                     trailing_dollar,
                     line_start,
                     after_space,
-                )
+                };
+                self.escape(text, place);
             } else if matches!(node, Inline::Space) && after_space {
                 after_newline = false;
-                layout::literal(" ")
+                self.out.text(" ");
             } else {
                 after_newline = false;
-                self.inline(node, depth, after_markup, trailing_dollar)?
-            };
-            let empty_str = group
-                .iter()
-                .all(|node| matches!(node, Inline::Str(s) if s.is_empty()));
-            docs.push(doc);
+                self.inline(node, depth)?;
+            }
             after_markup = matches!(
                 node,
                 Inline::Code(..) | Inline::Link(..) | Inline::Image(..)
@@ -529,88 +571,79 @@ impl<'a> Render<'a> {
                 prev = group.last();
             }
         }
-        Ok(layout::hcat(docs))
+        Ok(())
     }
 
-    fn inline(
-        &mut self,
-        node: &'a Inline,
-        depth: usize,
-        after_markup: bool,
-        trailing_dollar: bool,
-    ) -> Result<Doc> {
+    fn wrapped(&mut self, start: &str, end: &str, nodes: &'a [Inline], depth: usize) -> Result<()> {
+        self.out.text(start);
+        self.inlines(nodes, depth)?;
+        self.out.text(end);
+        Ok(())
+    }
+
+    fn inline(&mut self, node: &'a Inline, depth: usize) -> Result<()> {
         let next = depth + 1;
-        let wrapped = |start: &str, end: &str, text: Doc| {
-            layout::literal(start) + text + layout::literal(end)
-        };
-        Ok(match node {
-            Inline::Str(text) => escape(text, after_markup, trailing_dollar, false, false),
-            Inline::Space => layout::space(),
-            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => layout::cr(),
-            Inline::SoftBreak => layout::space(),
-            Inline::LineBreak => layout::literal("\\") + layout::cr(),
-            Inline::Emph(nodes) => self.delimited("_", nodes, next)?,
-            Inline::Strong(nodes) => self.delimited("*", nodes, next)?,
-            Inline::Strikeout(nodes) => wrapped("{-", "-}", self.inlines(nodes, next)?),
-            Inline::Superscript(nodes) => self.delimited("^", nodes, next)?,
-            Inline::Subscript(nodes) => self.delimited("~", nodes, next)?,
-            Inline::SmallCaps(nodes) => wrapped("[", "]{.smallcaps}", self.inlines(nodes, next)?),
-            Inline::Underline(nodes) => wrapped("[", "]{.underline}", self.inlines(nodes, next)?),
-            Inline::Quoted(kind, nodes) => {
-                let q = if *kind == QuoteType::SingleQuote {
-                    "'"
-                } else {
-                    "\""
-                };
-                self.delimited(q, nodes, next)?
+        match node {
+            // `inlines_then` writes the text nodes.
+            Inline::Str(_) => {}
+            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => {
+                self.out.put(Held::Cr);
             }
-            Inline::Cite(b) => {
-                let (_, nodes) = &**b;
-                self.inlines(nodes, next)?
+            Inline::Space | Inline::SoftBreak => self.out.put(Held::Space),
+            Inline::LineBreak => {
+                self.out.text("\\");
+                self.out.put(Held::Cr);
             }
+            Inline::Emph(nodes) => self.delimited(0, nodes, next)?,
+            Inline::Strong(nodes) => self.delimited(1, nodes, next)?,
+            Inline::Superscript(nodes) => self.delimited(2, nodes, next)?,
+            Inline::Subscript(nodes) => self.delimited(3, nodes, next)?,
+            Inline::Quoted(QuoteType::DoubleQuote, nodes) => self.delimited(4, nodes, next)?,
+            Inline::Quoted(QuoteType::SingleQuote, nodes) => self.delimited(5, nodes, next)?,
+            Inline::Strikeout(nodes) => self.wrapped("{-", "-}", nodes, next)?,
+            Inline::SmallCaps(nodes) => self.wrapped("[", "]{.smallcaps}", nodes, next)?,
+            Inline::Underline(nodes) => self.wrapped("[", "]{.underline}", nodes, next)?,
+            Inline::Cite(b) => self.inlines(&b.1, next)?,
             Inline::Code(b) => {
                 let (attr, text) = &**b;
-                code_inline(text) + attributes(attr, "")
+                self.code("", text, "");
+                self.attributes(attr, "");
             }
-            Inline::Math(kind, text) => {
-                layout::literal(if *kind == MathType::InlineMath {
-                    "$"
-                } else {
-                    "$$"
-                }) + code_inline(text)
-            }
+            Inline::Math(MathType::InlineMath, text) => self.code("$", text, ""),
+            Inline::Math(MathType::DisplayMath, text) => self.code("$$", text, ""),
             Inline::RawInline(b) => {
                 let (format, text) = &**b;
                 if is_raw_djot(format) {
-                    layout::literal(text.as_str())
+                    self.out.text(text);
                 } else {
-                    code_inline(text) + layout::literal(weavon_data::concat3("{=", &format.0, "}"))
+                    self.code("", text, &weavon_data::concat3("{=", &format.0, "}"));
                 }
             }
             Inline::Span(b) => {
                 let (attr, nodes) = &**b;
-                let contents = self.inlines(nodes, next)?;
                 if attr.get("wrapper") == Some("1") {
-                    contents + attributes(&without_wrapper(attr), "")
+                    self.inlines(nodes, next)?;
+                    self.braces(&attr.id, attr, "", None, Some("wrapper"));
                 } else if attr.id.is_empty()
                     && attr.attributes.is_empty()
                     && attr.classes.as_slice() == ["mark"]
                 {
-                    wrapped("{=", "=}", contents)
+                    self.wrapped("{=", "=}", nodes, next)?;
                 } else if attr.is_empty() {
                     // Pandoc keeps a span without attributes as `[x]{}`.
-                    wrapped("[", "]{}", contents)
+                    self.wrapped("[", "]{}", nodes, next)?;
                 } else {
-                    wrapped("[", "]", contents) + attributes(attr, "")
+                    self.wrapped("[", "]", nodes, next)?;
+                    self.attributes(attr, "");
                 }
             }
             Inline::Link(b) => {
                 let (attr, nodes, target) = &**b;
-                self.link(false, attr, nodes, target, next)?
+                self.link(false, attr, nodes, target, next)?;
             }
             Inline::Image(b) => {
                 let (attr, nodes, target) = &**b;
-                self.link(true, attr, nodes, target, next)?
+                self.link(true, attr, nodes, target, next)?;
             }
             Inline::Note(blocks) => {
                 self.depth(next)?;
@@ -622,29 +655,33 @@ impl<'a> Render<'a> {
                     depth: next,
                 });
                 let number = number - self.notes_before.unwrap_or_default();
-                layout::literal(weavon_data::wrap_u64("[^", number as u64, "]"))
+                self.out
+                    .text(&weavon_data::wrap_u64("[^", number as u64, "]"));
             }
-        })
+        }
+        Ok(())
     }
 
     /// Writes inlines between a delimiter that Djot only recognizes in some
     /// positions, adding braces (`{_ x_}`) where Pandoc does: when the content
     /// is empty or has whitespace at its edges, or when the same delimiter is
     /// already open.
-    fn delimited(&mut self, delim: &'static str, nodes: &'a [Inline], depth: usize) -> Result<Doc> {
-        let slot = delimiter_slot(delim);
+    fn delimited(&mut self, slot: usize, nodes: &'a [Inline], depth: usize) -> Result<()> {
+        const DELIMITERS: [[&str; 3]; 6] = [
+            ["_", "{_", "_}"],
+            ["*", "{*", "*}"],
+            ["^", "{^", "^}"],
+            ["~", "{~", "~}"],
+            ["\"", "{\"", "\"}"],
+            ["'", "{'", "'}"],
+        ];
+        let [plain, start, end] = DELIMITERS[slot];
         let braces = self.open[slot] > 0 || needs_braces(nodes);
         self.open[slot] += 1;
-        let contents = self.inlines(nodes, depth);
+        let (start, end) = if braces { (start, end) } else { (plain, plain) };
+        self.wrapped(start, end, nodes, depth)?;
         self.open[slot] -= 1;
-        let contents = contents?;
-        Ok(if braces {
-            layout::literal(weavon_data::concat2("{", delim))
-                + contents
-                + layout::literal(weavon_data::concat2(delim, "}"))
-        } else {
-            layout::literal(delim) + contents + layout::literal(delim)
-        })
+        Ok(())
     }
 
     fn link(
@@ -654,94 +691,79 @@ impl<'a> Render<'a> {
         nodes: &'a [Inline],
         target: &Target,
         depth: usize,
-    ) -> Result<Doc> {
-        let mut attr = attr.clone();
+    ) -> Result<()> {
         for &(class, scheme) in &[("uri", ""), ("email", "mailto:")] {
             if !image
                 && attr.has_class(class)
                 && let Some(address) = target.url.strip_prefix(scheme)
                 && stringify(nodes) == address
             {
+                self.out.text(&weavon_data::concat3("<", address, ">"));
+                let mut attr = attr.clone();
                 attr.classes.retain(|name| name != class);
-                return Ok(layout::literal(weavon_data::concat3("<", address, ">"))
-                    + attributes(&attr, &target.title));
+                self.attributes(&attr, &target.title);
+                return Ok(());
             }
         }
+        self.wrapped(if image { "![" } else { "[" }, "]", nodes, depth)?;
         let url = target.url.replace('\\', "\\\\");
-        let attr = attributes(&attr, &target.title);
-        let start = if image { "![" } else { "[" };
-        let label = self.inlines(nodes, depth)?;
         let tail = if self.options.reference_links {
-            let index = self.references.len() + 1;
-            self.references.push(layout::literal(weavon_data::concat4(
-                "[",
-                &weavon_data::usize_str(index),
-                "]: ",
-                &url,
-            )));
-            weavon_data::wrap_u64("][", (index) as u64, "]")
+            let index = weavon_data::usize_str(self.references.len() + 1);
+            let line = weavon_data::concat4("[", &index, "]: ", &url);
+            self.references.push(line);
+            weavon_data::concat3("[", &index, "]")
         } else {
-            weavon_data::concat3("](", &url, ")")
+            weavon_data::concat3("(", &url, ")")
         };
-        Ok(layout::literal(start) + label + layout::literal(tail) + attr)
+        self.out.text(&tail);
+        self.attributes(attr, &target.title);
+        Ok(())
+    }
+
+    /// Writes `text` in backticks between `before` and `after`.
+    fn code(&mut self, before: &str, text: &str, after: &str) {
+        let fence = "`".repeat(max_ticks(text) + 1);
+        let pad = if text.starts_with('`') || text.ends_with('`') {
+            " "
+        } else {
+            ""
+        };
+        self.out.text(&weavon_data::concat_slices(&[
+            before, &fence, pad, text, pad, &fence, after,
+        ]));
+    }
+
+    fn code_block(&mut self, text: &str, info: [&str; 2]) {
+        let fence = "`".repeat((max_ticks(text) + 1).max(3));
+        let end = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let [space, info] = info;
+        self.out.text(&weavon_data::concat_slices(&[
+            &fence, space, info, "\n", text, end, &fence,
+        ]));
     }
 }
 
-/// Escapes text for Djot. A space that starts a line gets an empty `{}`
-/// before it, as Pandoc writes, so that the line keeps its leading space.
-/// `line_start` tells whether the text itself starts a line.
-///
-/// Each lone space becomes a breakable space, so that a line can wrap
-/// there, as Pandoc does.
-fn escape(
-    text: &str,
-    after_markup: bool,
-    trailing_dollar: bool,
-    line_start: bool,
-    mut after_space: bool,
-) -> Doc {
-    let mut doc = Doc::default();
-    let mut result = String::with_capacity(text.len());
-    let mut after_bracket = after_markup;
-    let mut at_line_start = line_start;
-    for (offset, c) in text.char_indices() {
-        let rest = weavon_core::shared::str_from(text, offset + c.len_utf8());
-        let line_space = at_line_start && c == ' ';
-        if line_space {
-            result.push_str("{}");
-        }
-        at_line_start = c == '\n';
-        let lone = c == ' ' && !after_space;
-        after_space = c == ' ';
-        let bracket_before = std::mem::replace(&mut after_bracket, c == ']');
-        if lone {
-            doc += layout::literal(std::mem::take(&mut result)) + layout::space();
-            continue;
-        }
-        match c {
-            '…' => result.push_str("..."),
-            '–' => result.push_str("--"),
-            '—' => result.push_str("---"),
-            '’' => result.push('\''),
-            '“' => result.push('"'),
-            '\\' | '`' | '*' | '_' | '^' | '~' | '[' | ']' | '{' | '}' | '<' | '>' | '|' | '\''
-            | '"' => {
-                result.push('\\');
-                result.push(c);
-            }
-            '!' if rest.starts_with('[') || text == "!" => result.push_str("\\!"),
-            '$' if (trailing_dollar && rest.is_empty()) || rest.starts_with('`') => {
-                result.push_str("\\$")
-            }
-            '-' if rest.starts_with('-') => result.push_str("\\-"),
-            '.' if rest.starts_with("..") => result.push_str("\\."),
-            ':' if bracket_before || rest.chars().next().is_some_and(|c| !c.is_whitespace()) => {
-                result.push_str("\\:");
-            }
-            _ => result.push(c),
-        }
+fn join(group: &[Inline]) -> String {
+    let texts = group.iter().filter_map(|node| match node {
+        Inline::Str(text) => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// Tells whether `nodes` have a note or a link, which gets a number.
+fn has_target(nodes: &[Inline]) -> bool {
+    let mut found = false;
+    for node in nodes {
+        query_inlines(node, |node| {
+            found |= matches!(node, Inline::Note(_) | Inline::Link(_) | Inline::Image(_));
+        });
     }
-    doc + layout::literal(result)
+    found
 }
 
 fn starts_with_space(group: &[Inline]) -> bool {
@@ -764,27 +786,6 @@ fn max_ticks(text: &str) -> usize {
         }
     }
     longest
-}
-
-fn code_inline(text: &str) -> Doc {
-    let fence = "`".repeat(max_ticks(text) + 1);
-    let pad = if text.starts_with('`') || text.ends_with('`') {
-        " "
-    } else {
-        ""
-    };
-    layout::literal(weavon_data::concat5(&fence, pad, text, pad, &fence))
-}
-
-fn delimiter_slot(delim: &str) -> usize {
-    weavon_ast::match_name! { delim,
-        "_" => 0,
-        "*" => 1,
-        "^" => 2,
-        "~" => 3,
-        "\"" => 4,
-        _ => 5,
-    }
 }
 
 /// Walks inline nodes forwards or backwards, looking through citations,
@@ -839,12 +840,6 @@ fn needs_braces(nodes: &[Inline]) -> bool {
     atoms(nodes, false).next().is_none() || edge(false) || edge(true)
 }
 
-fn without_wrapper(attr: &Attr) -> Attr {
-    let mut attr = attr.clone();
-    attr.attributes.retain(|(key, _)| key != "wrapper");
-    attr
-}
-
 fn is_raw_djot(format: &weavon_ast::Format) -> bool {
     format.0 == FormatId::Djot
 }
@@ -874,18 +869,6 @@ fn is_tight_item(item: &[Block], remaining_depth: usize) -> bool {
         [Block::OrderedList(b)] => remaining_depth > 0 && is_tight_list(&b.1, remaining_depth - 1),
         _ => false,
     }
-}
-
-fn code_block(text: &str, info: &str) -> Doc {
-    let fence = "`".repeat((max_ticks(text) + 1).max(3));
-    let trailing = if text.is_empty() || text.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    layout::literal(weavon_data::concat_slices(&[
-        &fence, info, "\n", text, trailing, &fence,
-    ]))
 }
 
 #[inline(never)]
