@@ -643,6 +643,11 @@ fn text_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "tags with too many slashes",
+            of(&vec![format!("<b {}>", "a/".repeat(29_000)); 4]),
+            LIMIT,
+        ),
+        (
             "settings with too many numbers",
             of_settings(
                 &format!(
