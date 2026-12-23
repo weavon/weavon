@@ -57,11 +57,13 @@ impl<'a> Walk<'a> {
         let element = open.element;
         let start = &open.controls;
         match name {
+            // `Walk::image` puts the name of an image button in the text.
+            "input" if has_type(element, "image") => {}
             "input" | "select" | "textarea" => {
                 // The words in a control are its value and not its label.
                 self.text.truncate(open.text_start);
                 let needs_no_label = name == "input"
-                    && ["hidden", "submit", "reset", "button", "image"]
+                    && ["hidden", "submit", "reset", "button"]
                         .iter()
                         .any(|kind| has_type(element, kind));
                 if !needs_no_label
