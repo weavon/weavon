@@ -11,19 +11,23 @@ mod syntax;
 mod write;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
+use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
 use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::shared::ascii_words_to_inlines as words;
 use weavon_core::{
-    Context, Error, FormatId, Limits, Reader, ReaderOptions, Result, Sources, TemplateWriter,
-    Writer, WriterOptions,
+    Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
+    WriterOptions,
 };
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
 type Fields = BTreeMap<Text, MetaValue>;
+
+type Located = (Range<usize>, MetaValue);
 
 /// Returns the text reader for BibTeX, BibLaTeX or RIS.
 pub fn reader(format: &str) -> Option<Reader> {
@@ -33,25 +37,14 @@ pub fn reader(format: &str) -> Option<Reader> {
         Some(FormatId::Ris) => BibFormat::Ris,
         Some(FormatId::Endnotexml) => {
             return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    endnote::read(s, o, c).map_err(Into::into)
-                },
+                |s: &Sources, o: &ReaderOptions, c: &mut Context| unboxed(endnote::read(s, o, c)),
             )));
         }
         _ => return None,
     };
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            let mut remaining = context.limits.max_input_size;
-            for (index, source) in sources.0.iter().enumerate() {
-                charge(&mut remaining, source.text.len())?;
-                charge(&mut remaining, usize::from(index > 0))?;
-                charge(
-                    &mut remaining,
-                    usize::from(!source.text.is_empty() && !source.text.ends_with('\n')),
-                )?;
-            }
-            let text = sources.concat();
+            let text = joined(sources, context)?;
             let mut start = 0;
             let locations = Locations::Sources(
                 sources
@@ -66,7 +59,8 @@ pub fn reader(format: &str) -> Option<Reader> {
                     })
                     .collect(),
             );
-            read_references(context, &text, format, &locations).map(document)
+            let references = read_references(context, &text, format, &locations)?;
+            Ok(document(references, context))
         },
     )))
 }
@@ -80,9 +74,17 @@ pub fn writer(format: &str) -> Option<Writer> {
     };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            write::write(doc, options, context, latex).map_err(Into::into)
+            unboxed(write::write(doc, options, context, latex))
         },
     ))))
+}
+
+fn joined(sources: &Sources, context: &Context) -> CrateResult<Text> {
+    let text = sources.concat();
+    let mut remaining = context.limits.max_input_size;
+    charge(&mut remaining, text.len())?;
+    crate::check_deadline(context)?;
+    Ok(text)
 }
 
 /// Reads bibliography references for the citation filter.
@@ -93,8 +95,9 @@ pub fn references(
     text: &str,
     file: &str,
     format: BibFormat,
-) -> Result<Vec<MetaValue>> {
-    read_references(context, text, format, &Locations::Bibliography(file))
+) -> weavon_core::Result<Vec<MetaValue>> {
+    let references = read_references(context, text, format, &Locations::Bibliography(file))?;
+    Ok(references.into_iter().map(|(_, value)| value).collect())
 }
 
 fn read_references(
@@ -102,23 +105,37 @@ fn read_references(
     text: &str,
     format: BibFormat,
     locations: &Locations<'_>,
-) -> Result<Vec<MetaValue>> {
+) -> CrateResult<Vec<Located>> {
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     match format {
-        BibFormat::Ris => (ris::read(text, locations)).map_err(Into::into),
+        BibFormat::Ris => ris::read(text, locations, context),
         BibFormat::BibTeX | BibFormat::BibLaTeX => {
             let mut limits = context.limits;
             // Field and citation case parsers use the thread stack.
             limits.max_nesting_depth = limits
                 .max_nesting_depth
                 .min(Limits::default().max_nesting_depth);
-            (bib::read(text, &limits, format == BibFormat::BibLaTeX, locations)).map_err(Into::into)
+            let latex = format == BibFormat::BibLaTeX;
+            bib::read(text, &limits, latex, locations, context)
         }
     }
 }
 
-fn document(references: Vec<MetaValue>) -> Pandoc {
+/// The path of a span is the index of its reference in `references`.
+fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
+    if context.track_source_spans() {
+        for (index, (place, _)) in (0..).zip(&references) {
+            if let Some(span) =
+                SourceSpan::from_range(place.clone()).filter(|span| !span.is_empty())
+            {
+                let path = NodePath::from_indices([index]);
+                let table = context.span_table_mut();
+                table.insert(path, NodeKind::Cite, span);
+            }
+        }
+    }
+    let references = references.into_iter().map(|(_, value)| value).collect();
     let mut meta = Meta::default();
     let citation = Citation {
         id: weavon_core::shared::text_from("*"),
@@ -142,18 +159,22 @@ fn document(references: Vec<MetaValue>) -> Pandoc {
     }
 }
 
-fn charge(remaining: &mut u64, amount: usize) -> Result<()> {
+fn charge(remaining: &mut u64, amount: usize) -> CrateResult<()> {
     *remaining = remaining
         .checked_sub(amount as u64)
         .ok_or_else(|| crate::app_err("the bibliography exceeds the input size limit"))?;
     Ok(())
 }
 
-fn depth_error() -> Error {
-    crate::app_err("the bibliography is nested too deeply")
+fn depth_error() -> BoxError {
+    crate::app_err("the bibliography is nested too deeply").into()
 }
 
-fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Option<Vec<Inline>>> {
+fn parse_field(
+    text: &str,
+    options: FieldOptions,
+    limits: &Limits,
+) -> CrateResult<Option<Vec<Inline>>> {
     match parse_field_inlines(text, options, limits) {
         Ok(parts) => Ok(Some(parts)),
         Err(Error::Parse(message)) if message == "the document is nested too deeply" => {
@@ -162,22 +183,18 @@ fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Opt
         Err(Error::Parse(message))
             if message == "the bibliography field exceeds the input size limit" =>
         {
-            Err(Error::App(message))
+            Err(Error::App(message).into())
         }
         Err(Error::Parse(_)) => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
-fn string(map: &mut Fields, key: &str, value: impl Into<Text>) {
-    string_inner(map, key, value.into());
-}
-
 #[inline(never)]
-fn string_inner(map: &mut Fields, key: &str, value: Text) {
+fn string(map: &mut Fields, key: &str, value: &str) {
     map.insert(
         weavon_core::shared::text_from(key),
-        MetaValue::MetaString(value),
+        MetaValue::MetaString(weavon_core::shared::text_from(value)),
     );
 }
 
@@ -204,7 +221,7 @@ fn diagnostic(
     expected: Option<&str>,
     locations: &Locations<'_>,
     end: EndOfInput,
-) -> Error {
+) -> BoxError {
     let (start, name) = locations.source(offset);
     let text = weavon_core::shared::str_from(text, start);
     let offset = offset - start;
@@ -248,7 +265,8 @@ fn diagnostic(
         return Error::Bibliography {
             file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
             message: weavon_core::shared::text_owned(message),
-        };
+        }
+        .into();
     }
     let location = if name.is_empty() {
         String::new()
@@ -266,6 +284,7 @@ fn diagnostic(
             &(format_args!("{:>column$}", "^")).to_string(),
         ],
     )))
+    .into()
 }
 
 enum EndOfInput {
@@ -278,12 +297,22 @@ pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
+
 #[cfg(test)]
 mod tests {
 
     use super::*;
 
-    fn bib(input: &str, format: BibFormat) -> Result<Vec<MetaValue>> {
+    fn bib(input: &str, format: BibFormat) -> weavon_core::Result<Vec<MetaValue>> {
         references(&mut Context::pure(), input, "test.bib", format)
     }
 

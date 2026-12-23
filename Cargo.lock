@@ -1092,6 +1092,7 @@ name = "weavon-ipynb"
 version = "0.3.2"
 dependencies = [
  "serde_json",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",

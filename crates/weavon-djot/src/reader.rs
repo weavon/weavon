@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::SliceExt as _;
 
@@ -7,15 +8,14 @@ use weavon_ast::{
     ListNumberStyle, Pandoc, Row, Table, TableBody, Target,
     walk::{VisitorMut, walk_mut},
 };
-use weavon_core::{
-    Context, Extension, LogMessage, ReaderOptions, SourcePos, Sources, shared::stringify,
-};
+use weavon_core::{Context, Extension, LogMessage, ReaderOptions, SourcePos, Sources};
 
-use crate::{attrs, depth_error, identifier, inlines, size_error};
+use crate::{attrs, depth_error, heading_text, identifier, inlines, size_error};
 
 mod lists;
 mod references;
 mod tables;
+mod trace;
 
 use lists::list_marker;
 use tables::table_parts;
@@ -56,14 +56,39 @@ impl<'a> Line<'a> {
 struct State<'a, 's> {
     context: &'a mut Context,
     sourcepos: bool,
+    exact: bool,
     east_asian: bool,
     ids: HashSet<String>,
     suffixes: HashMap<String, usize>,
     headings: HashMap<String, String>,
-    references: Vec<(String, (Attr, String))>,
-    notes: Vec<(String, Vec<Line<'s>>)>,
+    references: Definitions<(Attr, String)>,
+    notes: Definitions<Vec<Line<'s>>>,
     budget: usize,
     table_cells: usize,
+    div_fence: Option<usize>,
+}
+
+struct Definitions<T> {
+    index: HashMap<String, usize>,
+    items: Vec<T>,
+}
+
+impl<T> Definitions<T> {
+    fn new() -> Self {
+        Self {
+            index: HashMap::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, key: &str, item: T) {
+        self.index.insert(key.into(), self.items.len());
+        self.items.push(item);
+    }
+
+    fn get(&self, key: &str) -> Option<&T> {
+        self.items.get(*self.index.get(key)?)
+    }
 }
 
 pub(crate) fn read(
@@ -75,9 +100,38 @@ pub(crate) fn read(
         size.saturating_add(source.text.len() as u64)
     });
     if size > context.limits.max_input_size {
-        return Err(crate::BoxError::from(size_error()));
+        return Err(size_error());
     }
-    let source = expand_tabs((sources.concat()).into_string(), options.tab_stop);
+    let source = sources.concat();
+    let mut expanded = Cow::Borrowed(source.as_str());
+    if source.contains('\t') {
+        let mut text = String::with_capacity(source.len());
+        expand_tabs(&source, options.tab_stop, &mut |_, _, c| text.push(c));
+        expanded = Cow::Owned(text);
+    }
+    let doc = parse(&expanded, options, context, size, false)?;
+    if context.track_source_spans() {
+        let positioned = parse(&expanded, options, context, size, true)?;
+        let spans = context.span_table_mut();
+        trace::record(
+            &source,
+            options.tab_stop,
+            &doc.blocks,
+            &positioned.blocks,
+            spans,
+        );
+        crate::check_deadline(context)?;
+    }
+    Ok(doc)
+}
+
+fn parse(
+    source: &str,
+    options: &ReaderOptions,
+    context: &mut Context,
+    size: u64,
+    exact: bool,
+) -> Result<Pandoc> {
     let lines = source
         .split_inclusive('\n')
         .enumerate()
@@ -93,7 +147,8 @@ pub(crate) fn read(
         })
         .collect::<Vec<_>>();
     let mut state = State {
-        sourcepos: options.extensions.contains(Extension::Sourcepos),
+        sourcepos: exact || options.extensions.contains(Extension::Sourcepos),
+        exact,
         east_asian: options.extensions.contains(Extension::EastAsianLineBreaks),
         budget: usize::try_from(
             context
@@ -108,8 +163,9 @@ pub(crate) fn read(
         ids: HashSet::new(),
         suffixes: HashMap::new(),
         headings: HashMap::new(),
-        references: Vec::new(),
-        notes: Vec::new(),
+        references: Definitions::new(),
+        notes: Definitions::new(),
+        div_fence: None,
     };
     let mut blocks = state.blocks(&lines, 0)?;
     state.resolve(&mut blocks, 0)?;
@@ -157,15 +213,16 @@ impl Frame {
 
 impl<'s> State<'_, 's> {
     fn check_depth(&self, depth: usize) -> Result<()> {
+        crate::check_deadline(self.context)?;
         if depth > self.context.limits.max_nesting_depth {
-            Err(crate::BoxError::from(depth_error()))
-        } else {
-            Ok(())
+            return Err(depth_error());
         }
+        Ok(())
     }
 
     fn blocks(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
+        let outer_div = self.div_fence;
         let mut frames = vec![Frame {
             depth,
             ..Frame::default()
@@ -188,6 +245,7 @@ impl<'s> State<'_, 's> {
                 continue;
             }
             let level_depth = frame.depth + frame.sections.len();
+            self.check_depth(level_depth)?;
             if let Some((width, name)) = fence(trimmed.text, ':') {
                 if name.is_empty()
                     && frame
@@ -233,11 +291,7 @@ impl<'s> State<'_, 's> {
                     while note.last().is_some_and(|line| line.text.trim().is_empty()) {
                         note.pop();
                     }
-                    if let Some((_, slot)) = self.notes.iter_mut().find(|(k, _)| k == key) {
-                        *slot = note;
-                    } else {
-                        self.notes.push((key.into(), note));
-                    }
+                    self.notes.insert(key, note);
                 } else {
                     let mut url = body.split_whitespace().collect::<String>();
                     while let Some(next) = lines.get(cursor).filter(|line| {
@@ -246,15 +300,12 @@ impl<'s> State<'_, 's> {
                         url.push_str(next.text.trim());
                         cursor += 1;
                     }
-                    let val = (std::mem::take(&mut frame.pending), url);
-                    if let Some((_, slot)) = self.references.iter_mut().find(|(k, _)| k == key) {
-                        *slot = val;
-                    } else {
-                        self.references.push((key.into(), val));
-                    }
+                    let attr = std::mem::take(&mut frame.pending);
+                    self.references.insert(key, (attr, url));
                 }
                 continue;
             }
+            self.div_fence = frame.div.as_ref().map(|(width, ..)| *width);
             let (node, next) = self.one(
                 lines,
                 cursor,
@@ -265,7 +316,7 @@ impl<'s> State<'_, 's> {
             if let (Block::Header(b), Some(attr)) = (&node.block, node.heading) {
                 let (level, _, title) = &**b;
                 let level = *level;
-                let text = stringify(title);
+                let text = heading_text(title);
                 self.close_sections(&mut frame.sections, &mut frame.blocks, level)?;
                 self.check_depth(frame.depth + frame.sections.len() + 1)?;
                 frame.sections.push(Section {
@@ -288,6 +339,7 @@ impl<'s> State<'_, 's> {
             return Ok(Vec::new());
         };
         self.close_sections(&mut root.sections, &mut root.blocks, 0)?;
+        self.div_fence = outer_div;
         Ok(root.blocks)
     }
 
@@ -297,9 +349,7 @@ impl<'s> State<'_, 's> {
             && let Some(parent) = frames.last_mut()
         {
             self.close_sections(&mut frame.sections, &mut frame.blocks, 0)?;
-            if self.sourcepos {
-                set_pos(&mut attr, first, last);
-            }
+            self.set_pos(&mut attr, first, last);
             parent.append(Block::div(attr, frame.blocks), last);
         }
         Ok(())
@@ -347,9 +397,7 @@ impl<'s> State<'_, 's> {
             )?;
             self.headings
                 .insert(section.title, section.attr.id.to_string());
-            if self.sourcepos {
-                set_pos(&mut section.attr, section.first, section.last);
-            }
+            self.set_pos(&mut section.attr, section.first, section.last);
             let block = Block::div(section.attr, section.blocks);
             if let Some(parent) = sections.last_mut() {
                 parent.last = section.last;
@@ -406,12 +454,17 @@ impl<'s> State<'_, 's> {
             }
         } else if let Some((level, text)) = headline(line.text) {
             let mut parts = vec![line.tail(line.text.len() - text.len())];
+            parts.retain(|line| !line.text.is_empty());
             while let Some(next) = lines.get(cursor).copied() {
                 let next = next.trim();
-                if next.text.is_empty() || block_start(next.text) {
+                if next.text.is_empty() || self.closes_div(next.text) {
                     break;
                 }
-                parts.push(next);
+                parts.push(
+                    next.tail(
+                        headline(next.text).map_or(0, |(_, text)| next.text.len() - text.len()),
+                    ),
+                );
                 cursor += 1;
             }
             heading = Some(std::mem::take(&mut attr));
@@ -450,7 +503,7 @@ impl<'s> State<'_, 's> {
                 self.check_depth(depth + 2 + chain.len())?;
                 let first = quotes.at(0).trim();
                 let last = quotes.copy_at(quotes.len() - 1);
-                chain.push(self.position(first, last));
+                chain.push(self.position((first.number, first.column), end(last)));
                 for index in 0..quotes.len() {
                     let trimmed = quotes.at(index).trim();
                     if let Some(offset) = quote(trimmed.text) {
@@ -464,7 +517,7 @@ impl<'s> State<'_, 's> {
             }
             let mut children = self.blocks(&quotes, depth + 1 + chain.len())?;
             for attr in chain.into_iter().rev() {
-                children = vec![attrs::block(attr, Block::BlockQuote(children))];
+                children = vec![attrs::block(attr, Block::BlockQuote(children), self.exact)];
             }
             Block::BlockQuote(children)
         } else if let Some(marker) = list_marker(line.text) {
@@ -479,7 +532,7 @@ impl<'s> State<'_, 's> {
             let mut parts = vec![line];
             while let Some(next) = lines.get(cursor).copied() {
                 let next = next.trim();
-                if next.text.is_empty() || (block_start(next.text) && !horizontal(next.text)) {
+                if next.text.is_empty() || self.one_line(line.text) || self.closes_div(next.text) {
                     break;
                 }
                 parts.push(next);
@@ -497,14 +550,12 @@ impl<'s> State<'_, 's> {
                 | Block::DefinitionList(_)
                 | Block::Table(_)
         ) {
-            line_boundary(last_line)
+            self.line_boundary(last_line)
         } else {
             end(last_line)
         };
-        if self.sourcepos {
-            set_pos(&mut attr, (line.number, line.column), positioned_end);
-        }
-        let block = attrs::block(attr, block);
+        self.set_pos(&mut attr, (line.number, line.column), positioned_end);
+        let block = attrs::block(attr, block, self.exact);
         Ok((
             Positioned {
                 block,
@@ -516,12 +567,43 @@ impl<'s> State<'_, 's> {
         ))
     }
 
-    fn position(&self, first: Line<'_>, last: Line<'_>) -> Attr {
-        let mut attr = Attr::default();
-        if self.sourcepos {
-            set_pos(&mut attr, (first.number, first.column), end(last));
+    fn closes_div(&self, text: &str) -> bool {
+        self.div_fence.is_some_and(|open| {
+            fence(text, ':').is_some_and(|(width, name)| width >= open && name.is_empty())
+        })
+    }
+
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ends a paragraph
+    /// that starts with a brace at the end of its first line.
+    fn one_line(&self, text: &str) -> bool {
+        text.starts_with('{') && self.context.compat_mode().is_compat()
+    }
+
+    fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {
+        if self.exact {
+            end(line)
+        } else if let Some(end) = line.quote_end {
+            end
+        } else if line.newline {
+            (line.number + 1, 0)
+        } else {
+            end(line)
         }
+    }
+
+    fn position(&self, first: (usize, usize), last: (usize, usize)) -> Attr {
+        let mut attr = Attr::default();
+        self.set_pos(&mut attr, first, last);
         attr
+    }
+
+    fn set_pos(&self, attr: &mut Attr, first: (usize, usize), last: (usize, usize)) {
+        if self.sourcepos {
+            attr.attributes.push((
+                weavon_core::shared::text_from(inlines::position_key(self.exact)),
+                weavon_core::shared::text_owned(inlines::position_text(first, last)),
+            ));
+        }
     }
 
     fn inline_lines(&self, lines: &[Line<'_>], depth: usize) -> Result<Vec<Inline>> {
@@ -547,6 +629,7 @@ impl<'s> State<'_, 's> {
                 lines
                     .iter()
                     .map(|line| (line.number, line.column, line.quote_end.is_some())),
+                self.exact,
             )
         });
         let mut nodes = inlines::parse(
@@ -589,34 +672,10 @@ fn quote_line(line: Line<'_>, offset: usize) -> Line<'_> {
     }
 }
 
-fn line_boundary(line: Line<'_>) -> (usize, usize) {
-    if let Some(end) = line.quote_end {
-        end
-    } else if line.newline {
-        (line.number + 1, 0)
-    } else {
-        end(line)
-    }
-}
-
-fn set_pos(attr: &mut Attr, first: (usize, usize), last: (usize, usize)) {
-    attr.attributes.push((
-        weavon_core::shared::text_from("data-pos"),
-        weavon_core::shared::text_owned(weavon_data::concat_slices(&[
-            &weavon_data::usize_str(first.0),
-            ":",
-            &weavon_data::usize_str(first.1),
-            "-",
-            &weavon_data::usize_str(last.0),
-            ":",
-            &weavon_data::usize_str(last.1),
-        ])),
-    ));
-}
-
 fn headline(text: &str) -> Option<(i64, &str)> {
     let count = text.bytes().take_while(|b| *b == b'#').count();
-    if count > 0 && weavon_core::shared::str_from(text, count).starts_with(char::is_whitespace) {
+    let rest = weavon_core::shared::str_from(text, count);
+    if count > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)) {
         Some((
             count as i64,
             weavon_core::shared::str_from(text, count).trim_start(),
@@ -632,12 +691,9 @@ fn fence(text: &str, marker: char) -> Option<(usize, &str)> {
 }
 
 fn horizontal(text: &str) -> bool {
-    let Some(marker @ ('*' | '-')) = text.chars().next() else {
-        return false;
-    };
     let mut count = 0;
     for c in text.chars() {
-        if c == marker {
+        if matches!(c, '*' | '-') {
             count += 1;
         } else if !c.is_whitespace() {
             return false;
@@ -697,11 +753,15 @@ fn make_plain(blocks: &mut [Block]) {
 }
 
 fn unposition(node: &Inline) -> &Inline {
-    if let Inline::Span(b) = node
-        && b.0.get("wrapper") == Some("1")
-        && b.0.get("data-pos").is_some()
-        && let [inner] = b.1.as_slice()
-    {
+    let Inline::Span(b) = node else { return node };
+    let (attr, [inner]) = (&b.0, b.1.as_slice()) else {
+        return node;
+    };
+    let exact = attr.get(inlines::wrapper_key(true)).is_some()
+        && attr.id.is_empty()
+        && attr.classes.is_empty()
+        && attr.attributes.len() == 2;
+    if exact || attr.get("wrapper") == Some("1") && attr.get("data-pos").is_some() {
         inner
     } else {
         node
@@ -712,29 +772,24 @@ fn east_asian(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
 }
 
-fn expand_tabs(source: String, tab_stop: i64) -> String {
-    if !source.contains('\t') {
-        return source;
-    }
+fn expand_tabs(source: &str, tab_stop: i64, emit: &mut dyn FnMut(usize, usize, char)) {
     let stop = usize::try_from(tab_stop)
         .ok()
         .filter(|width| (1..=16).contains(width))
         .unwrap_or(4);
-    let mut out = String::with_capacity(source.len());
     let mut column = 0;
-    for c in source.chars() {
-        if c == '\t' {
-            let width = stop - column % stop;
-            out.extend(std::iter::repeat_n(' ', width));
-            column += width;
+    for (offset, c) in source.char_indices() {
+        let (width, c) = if c == '\t' {
+            (stop - column % stop, ' ')
         } else {
-            out.push(c);
-            if c == '\n' {
-                column = 0;
-            } else {
-                column += 1;
-            }
+            (1, c)
+        };
+        for _ in 0..width {
+            emit(offset, column, c);
+            column += 1;
+        }
+        if c == '\n' {
+            column = 0;
         }
     }
-    out
 }

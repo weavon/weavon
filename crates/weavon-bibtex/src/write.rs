@@ -3,6 +3,7 @@ use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
+use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
@@ -17,6 +18,7 @@ pub(crate) fn write(
     context: &mut Context,
     latex: bool,
 ) -> Result<Text> {
+    crate::check_deadline(context)?;
     let body = entries(doc, options, context, latex)?;
     let Some(template) = &options.template else {
         return Ok(weavon_core::shared::text_owned(body));
@@ -30,10 +32,9 @@ pub(crate) fn write(
         &mut |_| Ok(Doc::default()),
     )?;
     fields.insert("body", Val::text(body.strip_suffix('\n').unwrap_or(&body)));
-    (context
-        .render_template_owned(template, fields, None)
-        .map(Into::into))
-    .map_err(Into::into)
+    Ok(context
+        .render_template_owned(template, fields, None)?
+        .into())
 }
 
 fn entries(
@@ -59,6 +60,7 @@ fn entries(
     // Each field renders the whole template, so its text has a total budget.
     let mut template_budget = context.limits.max_input_size;
     for entry in entries {
+        crate::check_deadline(context)?;
         let MetaValue::MetaMap(map) = entry else {
             continue;
         };
@@ -68,7 +70,10 @@ fn entries(
         else {
             continue;
         };
-        check_metadata(entry, context.limits.max_nesting_depth)?;
+        let limit = context.limits.max_nesting_depth.min(128);
+        if inspect_tree(&[], map.values(), limit, |_| {}).is_err() {
+            return Err(depth_error());
+        }
         let mut writer = EntryWriter {
             map,
             options: &options,
@@ -96,134 +101,11 @@ fn entries(
             output.push('\n');
         }
         output.push_str("}\n");
+        if output.len() as u64 > context.limits.max_output_size {
+            return Err(crate::app_err("the bibliography exceeds the output size limit").into());
+        }
     }
     Ok(output)
-}
-
-enum Node<'a> {
-    Meta(&'a MetaValue),
-    Inlines(&'a [Inline]),
-    Blocks(&'a [Block]),
-}
-
-fn check_metadata(root: &MetaValue, limit: usize) -> Result<()> {
-    let limit = limit.min(128);
-    let mut stack = vec![(Node::Meta(root), 0)];
-    while let Some((node, depth)) = stack.pop() {
-        if depth > limit {
-            return Err(crate::BoxError::from(depth_error()));
-        }
-        let next = depth + 1;
-        match node {
-            Node::Meta(MetaValue::MetaMap(map)) => {
-                stack.extend(map.values().map(|value| (Node::Meta(value), next)));
-            }
-            Node::Meta(MetaValue::MetaList(items)) => {
-                stack.extend(items.iter().map(|value| (Node::Meta(value), next)));
-            }
-            Node::Meta(MetaValue::MetaInlines(parts)) => stack.push((Node::Inlines(parts), next)),
-            Node::Meta(MetaValue::MetaBlocks(blocks)) => stack.push((Node::Blocks(blocks), next)),
-            Node::Meta(_) => {}
-            Node::Inlines(parts) => {
-                for part in parts {
-                    match part {
-                        Inline::Emph(parts)
-                        | Inline::Underline(parts)
-                        | Inline::Strong(parts)
-                        | Inline::Strikeout(parts)
-                        | Inline::Superscript(parts)
-                        | Inline::Subscript(parts)
-                        | Inline::SmallCaps(parts)
-                        | Inline::Quoted(_, parts) => stack.push((Node::Inlines(parts), next)),
-                        Inline::Span(b) => {
-                            let (_, parts) = &**b;
-                            stack.push((Node::Inlines(parts), next))
-                        }
-                        Inline::Image(b) | Inline::Link(b) => {
-                            let (_, parts, _) = &**b;
-                            stack.push((Node::Inlines(parts), next))
-                        }
-                        Inline::Cite(b) => {
-                            let (citations, parts) = &**b;
-                            stack.push((Node::Inlines(parts), next));
-                            for citation in citations {
-                                stack.push((Node::Inlines(&citation.prefix), next));
-                                stack.push((Node::Inlines(&citation.suffix), next));
-                            }
-                        }
-                        Inline::Note(blocks) => stack.push((Node::Blocks(blocks), next)),
-                        _ => {}
-                    }
-                }
-            }
-            Node::Blocks(blocks) => {
-                for block in blocks {
-                    let mut push = |node| stack.push((node, next));
-                    match block {
-                        Block::Plain(parts) | Block::Para(parts) => push(Node::Inlines(parts)),
-                        Block::Header(b) => {
-                            let (_, _, parts) = &**b;
-                            push(Node::Inlines(parts))
-                        }
-                        Block::LineBlock(lines) => {
-                            for line in lines {
-                                push(Node::Inlines(line));
-                            }
-                        }
-                        Block::BlockQuote(blocks) => push(Node::Blocks(blocks)),
-                        Block::Div(b) => {
-                            let (_, blocks) = &**b;
-                            push(Node::Blocks(blocks))
-                        }
-                        Block::BulletList(items) => {
-                            for blocks in items {
-                                push(Node::Blocks(blocks));
-                            }
-                        }
-                        Block::OrderedList(b) => {
-                            let (_, items) = &**b;
-                            for blocks in items {
-                                push(Node::Blocks(blocks));
-                            }
-                        }
-                        Block::DefinitionList(items) => {
-                            for (term, definitions) in items {
-                                push(Node::Inlines(term));
-                                for blocks in definitions {
-                                    push(Node::Blocks(blocks));
-                                }
-                            }
-                        }
-                        Block::Figure(b) => {
-                            let (_, caption, body) = &**b;
-                            if let Some(short) = &caption.short {
-                                push(Node::Inlines(short));
-                            }
-                            push(Node::Blocks(&caption.long));
-                            push(Node::Blocks(body));
-                        }
-                        Block::Table(table) => {
-                            if let Some(short) = &table.caption.short {
-                                push(Node::Inlines(short));
-                            }
-                            push(Node::Blocks(&table.caption.long));
-                            let rows = table.head.rows.iter().chain(&table.foot.rows).chain(
-                                table
-                                    .bodies
-                                    .iter()
-                                    .flat_map(|body| body.head.iter().chain(&body.body)),
-                            );
-                            for cell in rows.flat_map(|row| &row.cells) {
-                                push(Node::Blocks(&cell.content));
-                            }
-                        }
-                        Block::CodeBlock(_) | Block::RawBlock(_) | Block::HorizontalRule => {}
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 struct EntryWriter<'a> {
@@ -265,7 +147,7 @@ impl EntryWriter<'_> {
                 _ => "misc",
             },
         };
-        for (key, target) in [
+        for &(key, target) in &[
             ("author", "author"),
             ("editor", "editor"),
             ("translator", "translator"),
@@ -300,7 +182,7 @@ impl EntryWriter<'_> {
             },
             _ => {}
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("collection-title", "series"),
             ("edition", "edition"),
             ("volume", "volume"),
@@ -308,7 +190,7 @@ impl EntryWriter<'_> {
         ] {
             self.normal(key, target)?;
         }
-        for key in ["issue", "collection-number", "number"] {
+        for &key in &["issue", "collection-number", "number"] {
             if self.map.contains_key(key) {
                 self.normal(key, "number")?;
                 break;
@@ -329,7 +211,7 @@ impl EntryWriter<'_> {
         if !self.latex {
             self.normal("note", "note")?;
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("URL", "url"),
             ("DOI", "doi"),
             ("ISBN", "isbn"),
@@ -419,7 +301,7 @@ impl EntryWriter<'_> {
 
     fn dates(&mut self) -> Result<()> {
         if self.latex {
-            for (key, target) in [
+            for &(key, target) in &[
                 ("issued", "date"),
                 ("event-date", "eventdate"),
                 ("accessed", "urldate"),
@@ -622,7 +504,7 @@ fn date(value: &MetaValue) -> Option<Date> {
                             parts
                                 .iter()
                                 .take(3)
-                                .map(|p| stringify_meta(p).parse().unwrap_or(0))
+                                .map(|p| weavon_data::parse_i64(&stringify_meta(p)).unwrap_or(0))
                                 .collect(),
                         ))
                     })
@@ -661,7 +543,7 @@ fn date(value: &MetaValue) -> Option<Date> {
 fn date_parts(map: &Fields) -> Option<DateParts> {
     let get = |key| {
         map.get(key)
-            .and_then(|value| stringify_meta(value).parse::<i64>().ok())
+            .and_then(|value| weavon_data::parse_i64(&stringify_meta(value)))
     };
     let year = get("year")?;
     let mut parts = vec![year];

@@ -13,7 +13,7 @@ fn read(source: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
 fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
     let mut options = WriterOptions::default();
     options.wrap_text = WrapOption::WrapNone;
-    super::writer::write(doc, &options, context)
+    super::unboxed(super::writer::write(doc, &options, context))
 }
 
 #[test]

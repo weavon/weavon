@@ -138,12 +138,8 @@ fn native_jats_inline_formula_images_take_a_graphic_and_the_formula_alt_text()
         ]
     );
     let doc = read("jats", input, &mut Context::pure())?;
-    let mut compat = vec![Block::Para(vec![]); 4];
-    compat.push(Block::Para(vec![Inline::Math(
-        MathType::InlineMath,
-        "17+24".into(),
-    )]));
-    assert_eq!(doc.blocks, compat);
+    let math = Inline::Math(MathType::InlineMath, "17+24".into());
+    assert_eq!(doc.blocks, [Block::Para(vec![math])]);
     Ok(())
 }
 
@@ -1227,7 +1223,7 @@ fn xml_depth_uses_context_limit() {
 #[test]
 fn fb2_writer_budgets_generated_prefixes() {
     let mut context = Context::pure();
-    context.limits.max_input_size = 200;
+    context.limits.max_input_size = 100;
     let nested = |wrap: fn(Vec<Block>) -> Block| {
         (0..12).fold(para("x"), |block, _| wrap(vec![para("x"), block]))
     };

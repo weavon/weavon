@@ -16,9 +16,7 @@ pub fn reader(format: &str) -> Option<Reader> {
         Reader::Text(Arc::new(
             |s: &weavon_core::Sources,
              o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| {
-                reader::read(s, o, c).map_err(Into::into)
-            },
+             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
         ))
     })
 }
@@ -33,22 +31,34 @@ pub fn writer(format: &str) -> Option<Writer> {
     };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |document: &_, options: &_, context: &mut _| {
-            writer::write(document, options, context, dialect).map_err(Into::into)
+            unboxed(writer::write(document, options, context, dialect))
         },
     ))))
 }
 
-fn limit(kind: &str) -> Error {
+#[cold]
+fn limit(kind: &str) -> BoxError {
     Error::Parse(weavon_core::shared::text_owned(weavon_data::concat3(
         "AsciiDoc ",
         kind,
         " limit exceeded",
     )))
+    .into()
 }
 
 pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
 
 #[cfg(test)]
 mod tests;

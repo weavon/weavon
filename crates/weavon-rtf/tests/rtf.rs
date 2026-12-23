@@ -846,3 +846,14 @@ fn native_reads_the_code_page_of_the_selected_font() {
         );
     }
 }
+
+#[test]
+fn two_styles_with_each_other_as_the_base_take_both_formats() {
+    let text = r"{\rtf1{\stylesheet{\s1\sbasedon2\b A;}{\s2\sbasedon1\i B;}}\pard\s1 x\par}";
+    assert_eq!(
+        read(text, &mut Context::pure()).unwrap().blocks,
+        [Block::Para(vec![Inline::Strong(vec![Inline::Emph(vec![
+            Inline::Str("x".into())
+        ])])])],
+    );
+}

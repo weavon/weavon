@@ -33,11 +33,7 @@ pub(super) fn table_parts(text: &str) -> Option<Vec<(usize, &str)>> {
         }
         cursor += 1;
     }
-    if start == body.len() && !out.is_empty() {
-        Some(out)
-    } else {
-        None
-    }
+    if start == body.len() { Some(out) } else { None }
 }
 
 fn alignment(text: &str) -> Option<Alignment> {
@@ -153,11 +149,15 @@ impl<'s> State<'_, 's> {
         }
         if let Some(body) = table.bodies.last_mut().filter(|body| !body.head.is_empty()) {
             body.body = rows;
-        } else {
+        } else if !rows.is_empty() {
             table.bodies.push(TableBody {
                 body: rows,
                 ..TableBody::default()
             });
+        }
+        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives each table a head row.
+        if table.head.rows.is_empty() && self.context.compat_mode().is_compat() {
+            table.head.rows.push(Row::default());
         }
         let cap_start = cursor
             + usize::from(

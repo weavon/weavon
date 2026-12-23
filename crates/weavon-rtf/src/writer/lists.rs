@@ -1,10 +1,11 @@
-use std::cell::Cell;
 use std::fmt::Write as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
 
-use super::{ListMarker, Paragraph, Renderer, paragraph_prefix};
+use super::{Paragraph, Renderer};
+
+pub(super) const HANGING: &str = "\\fi-360";
 
 impl Renderer<'_> {
     pub(super) fn list(
@@ -22,33 +23,49 @@ impl Renderer<'_> {
             self.lists.len()
         };
         let start = out.len();
+        let outer = p.lead;
+        let mut rest = String::new();
+        if id != 0 {
+            weavon_data::push_wrap_u64(&mut rest, "\\ls", id as u64, "\\ilvl");
+            weavon_data::push_usize(&mut rest, level);
+        }
         let p = Paragraph {
-            list: Some((id, level)),
             list_level: level + 1,
             indent: p.indent + 360,
             ..p
         };
         for (index, item) in items.iter().enumerate() {
-            let marker = ListMarker {
-                text: match attrs {
-                    Some(attrs) => list_marker(attrs, index, level),
-                    None => bullet(level).to_owned(),
-                },
-                id,
-                level,
-                pending: Cell::new(true),
-                parent: p.marker,
+            let text = match attrs {
+                Some(attrs) => list_marker(attrs, index, level),
+                None => bullet(level).to_owned(),
             };
-            let p = Paragraph {
-                marker: Some(&marker),
-                ..p
-            };
-            if item.is_empty() {
-                paragraph_prefix(out, p, true);
-                write_markers(out, &marker, true);
-                out.push_str("\\par}\n");
+            let marker = if id == 0 {
+                weavon_data::concat3(" ", &text, "\\tx360\\tab")
             } else {
-                self.blocks(out, item, p)?;
+                weavon_data::concat4(&rest, "\\tx360 {\\listtext\\tab ", &text, "\\tab}")
+            };
+            // Pandoc also starts the first text in a list with the code of the
+            // lists around it.
+            let pending = |out: &str| if out.len() > start { "" } else { outer };
+            let mut hanging = pending(out).to_owned();
+            if !hanging.contains(HANGING) {
+                hanging.push_str(HANGING);
+            }
+            if let Some((first, others)) = item.split_first() {
+                let lead = weavon_data::concat2(&hanging, &marker);
+                self.block(out, first, Paragraph { lead: &lead, ..p })?;
+                for block in others {
+                    let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(_));
+                    let own = if nested { "" } else { rest.as_str() };
+                    let lead = weavon_data::concat2(own, pending(out));
+                    self.block(out, block, Paragraph { lead: &lead, ..p })?;
+                }
+            } else {
+                self.paragraph_prefix(out, p, true);
+                let (before, after) = if id == 0 { ("", " ") } else { (" ", "") };
+                weavon_data::push3(out, &hanging, before, &marker);
+                out.push_str(after);
+                out.push_str("\\par}\n");
             }
         }
         add_spacing(out, start);
@@ -96,40 +113,6 @@ impl Renderer<'_> {
     }
 }
 
-pub(super) fn write_markers(out: &mut String, marker: &ListMarker<'_>, empty: bool) {
-    fn render(out: &mut String, marker: &ListMarker<'_>) {
-        if let Some(parent) = marker.parent
-            && parent.pending.replace(false)
-        {
-            render(out, parent);
-        }
-        let ListMarker {
-            id, level, text, ..
-        } = marker;
-        if *id == 0 {
-            weavon_data::push3(out, " ", text, "\\tx360\\tab");
-        } else {
-            {
-                weavon_data::push_wrap_u64(out, "\\ls", (*id) as u64, "\\ilvl");
-                weavon_data::push_usize(out, *level);
-                (out).push_str("\\tx360 {\\listtext\\tab ");
-                (out).push_str(text);
-                (out).push_str("\\tab}");
-            }
-        }
-    }
-
-    marker.pending.set(false);
-    out.push_str("\\fi-360");
-    if empty && marker.id != 0 {
-        out.push(' ');
-    }
-    render(out, marker);
-    if !empty {
-        out.push(' ');
-    }
-}
-
 pub(super) fn add_spacing(out: &mut String, start: usize) {
     if out.len() > start && out.ends_with("\\par}\n") {
         out.insert_str(out.len() - "\\par}\n".len(), "\\sa180");
@@ -148,10 +131,12 @@ fn list_marker(attrs: ListAttributes, index: usize, level: usize) -> String {
     let number = attrs
         .start
         .saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
-    let style = match (attrs.style, level % 3) {
-        (ListNumberStyle::DefaultStyle, 1) => ListNumberStyle::LowerAlpha,
-        (ListNumberStyle::DefaultStyle, 2) => ListNumberStyle::LowerRoman,
-        (style, _) => style,
+    let default = attrs.style == ListNumberStyle::DefaultStyle
+        && attrs.delim == ListNumberDelim::DefaultDelim;
+    let style = if default && !level.is_multiple_of(2) {
+        ListNumberStyle::LowerAlpha
+    } else {
+        attrs.style
     };
     let value = match style {
         ListNumberStyle::UpperRoman => roman(number),
@@ -166,19 +151,26 @@ fn list_marker(attrs: ListAttributes, index: usize, level: usize) -> String {
         }
         _ => number.to_string(),
     };
-    match attrs.delim {
-        ListNumberDelim::OneParen => weavon_data::concat2(&value, ")"),
-        ListNumberDelim::TwoParens => weavon_data::concat3("(", &value, ")"),
-        _ => weavon_data::concat2(&value, "."),
-    }
+    delimited_marker(attrs.delim, &value)
 }
 
+#[inline(never)]
+fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
+    let (open, close) = match delim {
+        ListNumberDelim::OneParen => ("", ")"),
+        ListNumberDelim::TwoParens => ("(", ")"),
+        _ => ("", "."),
+    };
+    weavon_data::concat3(open, value, close)
+}
+
+#[inline(never)]
 fn roman(mut number: i64) -> String {
     if !(1..=3999).contains(&number) {
         return number.to_string();
     }
     let mut result = String::new();
-    for (value, digit) in [
+    for &(value, digit) in &[
         (1000, "M"),
         (900, "CM"),
         (500, "D"),

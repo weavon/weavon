@@ -23,15 +23,18 @@ impl<'a> Render<'a> {
             )
             .chain(&table.foot.rows)
             .collect::<Vec<_>>();
-        let columns = table
-            .col_specs
-            .len()
-            .max(rows.iter().map(|r| r.cells.len()).max().unwrap_or(0));
+        let columns = table.col_specs.len();
         self.table_cells = self
             .table_cells
             .checked_sub(rows.len().max(1).saturating_mul(columns))
             .ok_or_else(size_error)?;
-        let rows = rectangular_rows(&rows, columns);
+        // Pandoc drops the header rows of a table without columns.
+        let (rows, head) = if columns == 0 {
+            (rows.get(head..).unwrap_or_default(), 0)
+        } else {
+            (rows.as_slice(), head)
+        };
+        let rows = rectangular_rows(rows, columns);
         if rows
             .iter()
             .flatten()
@@ -61,7 +64,7 @@ impl<'a> Render<'a> {
                     .map_or(Alignment::AlignDefault, |spec| spec.align)
             })
             .collect::<Vec<_>>();
-        let mut widths = vec![1; columns];
+        let mut widths = vec![0; columns];
         let mut rendered = Vec::new();
         for row in rows {
             rendered.push(self.row(row, &mut widths, depth + 1)?);
@@ -77,13 +80,19 @@ impl<'a> Render<'a> {
                 layout::chomp(self.blocks(&table.caption.long, depth + 1)?),
             )));
         }
-        let separator = head > 0 || aligns.iter().any(|align| *align != Alignment::AlignDefault);
+        // Pandoc writes the separator after the first header row. Without a
+        // header, only the alignment of the first column decides.
+        let head = head.min(1);
+        let separator = head > 0
+            || aligns
+                .first()
+                .is_some_and(|align| *align != Alignment::AlignDefault);
         let min_row = widths.iter().fold(2usize, |total, &width| {
             total.saturating_add(width.saturating_add(3))
         });
         let rows = rendered.len().saturating_add(usize::from(separator));
         if min_row.saturating_mul(rows) > self.budget {
-            return Err(crate::BoxError::from(size_error()));
+            return Err(size_error());
         }
         let pipe = |row: &[String]| {
             let cell_lines: Vec<Vec<&str>> = (0..widths.len())
@@ -95,6 +104,9 @@ impl<'a> Render<'a> {
                 })
                 .collect();
             let height = cell_lines.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            if columns == 0 {
+                return layout::literal("|  |");
+            }
             let mut sub_rows = Vec::with_capacity(height);
             for line_index in 0..height {
                 let mut out = String::from("|");
@@ -163,6 +175,7 @@ impl<'a> Render<'a> {
         // bullet lists. Without a header row the first item holds an empty
         // list of cells, which still switches the marker.
         let outer = layout::literal(weavon_data::concat2(&self.bullet.to_string(), " "));
+        let saved = self.enter();
         let mut rendered = Vec::new();
         if head == 0 {
             rendered.push(outer.clone());
@@ -183,6 +196,7 @@ impl<'a> Render<'a> {
             self.bullet = super::other_bullet(self.bullet);
             rendered.push(layout::hang(2, outer.clone(), layout::vsep(cells)));
         }
+        self.leave(saved);
         self.bullet = super::other_bullet(self.bullet);
         Ok(layout::literal("{.table}").above(layout::vsep(rendered)))
     }
@@ -211,7 +225,11 @@ fn complex_cell(cell: &Cell) -> bool {
     match cell.content.as_slice() {
         [] => false,
         [Block::Plain(nodes) | Block::Para(nodes)] => {
-            nodes.iter().any(|node| matches!(node, Inline::LineBreak))
+            let mut found = false;
+            weavon_ast::walk::query_inlines(nodes, |node| {
+                found |= matches!(node, Inline::LineBreak);
+            });
+            found
         }
         _ => true,
     }

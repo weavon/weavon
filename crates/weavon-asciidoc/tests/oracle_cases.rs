@@ -1,0 +1,40 @@
+//! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+
+use serde_json::Value;
+use weavon_ast::json;
+use weavon_core::{Context, Output, WriterOptions};
+
+#[test]
+fn each_case_matches_the_recorded_output() {
+    let mut failures = Vec::new();
+    let cases = include_str!("oracle_cases.jsonl");
+    for (index, line) in cases.lines().enumerate() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let format = case["format"].as_str().unwrap();
+        let doc = serde_json::json!({
+            "pandoc-api-version": [1, 23, 1, 2],
+            "meta": {},
+            "blocks": case["blocks"],
+        });
+        let doc = json::from_json(&doc.to_string()).unwrap();
+        let writer = weavon_asciidoc::writer(format).unwrap();
+        let options = WriterOptions::default();
+        let output = writer.write(&doc, &options, &mut Context::pure()).unwrap();
+        let Output::Text(actual) = output else {
+            panic!("Expected text output.");
+        };
+        let expected = case["expected"].as_str().unwrap();
+        if actual != expected {
+            let line = index + 1;
+            failures.push(format!(
+                "line {line} ({format})\n  expected {expected:?}\n    actual {actual:?}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

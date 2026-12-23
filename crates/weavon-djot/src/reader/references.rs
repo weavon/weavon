@@ -1,25 +1,23 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+use weavon_ast::source::NodeRef;
 
 struct Expansion {
-    pub(super) key: Option<String>,
-    pub(super) blocks: Vec<Block>,
-    pub(super) references: std::vec::IntoIter<(String, usize)>,
-    pub(super) notes: Vec<Option<Vec<Block>>>,
+    key: Option<String>,
+    blocks: Vec<Block>,
+    references: std::vec::IntoIter<(String, usize)>,
+    notes: Vec<Option<Vec<Block>>>,
 }
 
 impl Expansion {
-    pub(super) fn new(
-        blocks: Vec<Block>,
-        depth: usize,
-        limit: usize,
-        key: Option<String>,
-    ) -> Result<Self> {
+    fn new(blocks: Vec<Block>, depth: usize, limit: usize, key: Option<String>) -> Result<Self> {
         let mut references = NoteReferences {
             limit,
             items: Vec::new(),
         };
-        references.blocks(&blocks, depth)?;
+        for block in &blocks {
+            references.node(NodeRef::Block(block), depth)?;
+        }
         Ok(Self {
             key,
             blocks,
@@ -31,90 +29,25 @@ impl Expansion {
 
 struct NoteReferences {
     limit: usize,
-    pub(super) items: Vec<(String, usize)>,
+    items: Vec<(String, usize)>,
 }
 
 impl NoteReferences {
-    pub(super) fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
-        let next = depth + 1;
-        for block in blocks {
-            if depth > self.limit {
-                return Err(crate::BoxError::from(depth_error()));
+    fn node(&mut self, node: NodeRef<'_>, depth: usize) -> Result<()> {
+        let mut next = depth + 1;
+        match node {
+            NodeRef::Block(_) | NodeRef::Inline(_) if depth > self.limit => {
+                return Err(depth_error());
             }
-            match block {
-                Block::Plain(nodes) | Block::Para(nodes) => {
-                    self.inlines(nodes, depth)?;
-                }
-                Block::Header(b) => {
-                    let (_, _, nodes) = &**b;
-                    self.inlines(nodes, depth)?;
-                }
-                Block::BlockQuote(blocks) => self.blocks(blocks, next)?,
-                Block::Div(b) => {
-                    let (_, blocks) = &**b;
-                    self.blocks(blocks, next)?
-                }
-                Block::BulletList(items) => {
-                    for item in items {
-                        self.blocks(item, next)?;
-                    }
-                }
-                Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    for item in items {
-                        self.blocks(item, next)?;
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (term, definitions) in items {
-                        self.inlines(term, next)?;
-                        for blocks in definitions {
-                            self.blocks(blocks, next)?;
-                        }
-                    }
-                }
-                Block::Table(table) => {
-                    self.blocks(&table.caption.long, next)?;
-                    let body = table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body));
-                    for row in table.head.rows.iter().chain(body).chain(&table.foot.rows) {
-                        for cell in &row.cells {
-                            self.blocks(&cell.content, next)?;
-                        }
-                    }
-                }
-                _ => {}
+            NodeRef::Inline(Inline::RawInline(b)) if b.0.0 == inlines::NOTE => {
+                self.items.push((b.1.to_string(), next));
             }
+            NodeRef::Block(Block::Plain(_) | Block::Para(_) | Block::Header(_)) => next = depth,
+            NodeRef::Block(_) | NodeRef::Inline(_) => {}
+            _ => next = depth,
         }
-        Ok(())
-    }
-
-    pub(super) fn inlines(&mut self, nodes: &[Inline], depth: usize) -> Result<()> {
-        for node in nodes {
-            if depth > self.limit {
-                return Err(crate::BoxError::from(depth_error()));
-            }
-            match node {
-                Inline::RawInline(b) if b.0.0 == inlines::NOTE => {
-                    self.items.push((b.1.to_string(), depth + 1));
-                }
-                Inline::Emph(nodes)
-                | Inline::Strong(nodes)
-                | Inline::Subscript(nodes)
-                | Inline::Superscript(nodes)
-                | Inline::Quoted(_, nodes) => self.inlines(nodes, depth + 1)?,
-                Inline::Span(b) => {
-                    let (_, nodes) = &**b;
-                    self.inlines(nodes, depth + 1)?
-                }
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, nodes, _) = &**b;
-                    self.inlines(nodes, depth + 1)?
-                }
-                _ => {}
-            }
+        for child in node.children() {
+            self.node(child, next)?;
         }
         Ok(())
     }
@@ -135,7 +68,7 @@ impl<'s> State<'_, 's> {
                 break;
             };
             if let Some((key, next_depth)) = frame.references.next() {
-                if let Some((_, lines)) = self.notes.iter().find(|(k, _)| k == &key)
+                if let Some(lines) = self.notes.get(&key)
                     && !active.contains(&key)
                 {
                     let bytes = lines.iter().fold(EXPANSION_OVERHEAD, |size, line| {
@@ -208,9 +141,7 @@ impl<'s> State<'_, 's> {
                     .position(|(key, _)| key == inlines::REFERENCE)
                 {
                     let (_, label) = attr.attributes.remove_at(index);
-                    if let Some((_, (ref_attr, url))) =
-                        self.references.iter().find(|(k, _)| k == label.as_str())
-                    {
+                    if let Some((ref_attr, url)) = self.references.get(label.as_str()) {
                         let size = url
                             .len()
                             .saturating_add(ref_attr.id.len())
@@ -231,7 +162,7 @@ impl<'s> State<'_, 's> {
                             id.len().saturating_add(1 + EXPANSION_OVERHEAD),
                         )?;
                         target.url = weavon_core::shared::text_owned(weavon_data::concat2("#", id));
-                    } else {
+                    } else if !self.exact {
                         self.context.report(LogMessage::ReferenceNotFound(
                             label,
                             SourcePos::new("", 0, 0),

@@ -1,17 +1,17 @@
+use crate::CrateResult as Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
-use weavon_core::{
-    Result,
-    shared::{emoji_from_alias, stringify},
-};
+use weavon_core::shared::PushCold as _;
+use weavon_core::shared::emoji_from_alias;
 
-use crate::{attrs, depth_error};
+use crate::{attrs, depth_error, heading_text};
+
+mod positions;
+pub(crate) use positions::{Positions, is_position, position_key, position_text, wrapper_key};
 
 pub(crate) const REFERENCE: &str = "\0djot-reference";
 pub(crate) const NOTE: &str = "\0djot-note";
-
-const POSITION_STEP: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Opening {
@@ -19,103 +19,6 @@ struct Opening {
     slot: usize,
     previous: Option<usize>,
     start: usize,
-}
-
-#[derive(Clone, Copy)]
-struct Position {
-    offset: usize,
-    line: usize,
-    column: usize,
-    quoted: bool,
-}
-
-pub(crate) struct Positions<'a> {
-    source: &'a str,
-    checkpoints: Vec<Position>,
-}
-
-impl<'a> Positions<'a> {
-    pub(crate) fn new(
-        source: &'a str,
-        lines: impl IntoIterator<Item = (usize, usize, bool)>,
-    ) -> Self {
-        let mut iter = lines.into_iter();
-        Self::new_dyn(source, &mut iter)
-    }
-
-    #[inline(never)]
-    fn new_dyn(source: &'a str, lines: &mut dyn Iterator<Item = (usize, usize, bool)>) -> Self {
-        let mut checkpoints = Vec::new();
-        let mut offset = 0;
-        for (text, (line, column, quoted)) in source.split('\n').zip(lines) {
-            checkpoints.push(Position {
-                offset,
-                line,
-                column,
-                quoted,
-            });
-            let mut next = POSITION_STEP;
-            for (index, (byte, _)) in text.char_indices().enumerate() {
-                if byte >= next {
-                    checkpoints.push(Position {
-                        offset: offset + byte,
-                        line,
-                        column: column + index,
-                        quoted,
-                    });
-                    next = byte + POSITION_STEP;
-                }
-            }
-            offset += text.len() + 1;
-        }
-        Self {
-            source,
-            checkpoints,
-        }
-    }
-
-    fn range(&self, start: usize, end: usize) -> Option<String> {
-        let (start_line, start_column) = self.coordinate(start, false)?;
-        let (line, column) = self.coordinate(end.checked_sub(1)?, true)?;
-        Some(weavon_data::concat_slices(&[
-            &weavon_data::usize_str(start_line),
-            ":",
-            &weavon_data::usize_str(start_column),
-            "-",
-            &weavon_data::usize_str(line),
-            ":",
-            &weavon_data::usize_str(column),
-        ]))
-    }
-
-    fn coordinate(&self, offset: usize, end: bool) -> Option<(usize, usize)> {
-        let byte = *self.source.as_bytes().get(offset)?;
-        let next = self
-            .checkpoints
-            .partition_point(|point| point.offset <= offset);
-        if end && byte == b'\n' {
-            let point = self.checkpoints.get(next)?;
-            return Some((
-                point.line,
-                if point.quoted {
-                    point.column.saturating_sub(1)
-                } else {
-                    0
-                },
-            ));
-        }
-        let point = self.checkpoints.get(next.checked_sub(1)?)?;
-        // Count UTF-8 leading bytes to include the character at the end offset.
-        let width = self
-            .source
-            .as_bytes()
-            .get(point.offset..=offset)
-            .unwrap_or_default()
-            .iter()
-            .filter(|&&b| b & 0xc0 != 0x80)
-            .count();
-        Some((point.line, point.column + width - 1))
-    }
 }
 
 struct Token {
@@ -215,6 +118,16 @@ impl Scan<'_> {
         });
     }
 
+    fn trim_space(&mut self) {
+        while self
+            .nodes
+            .last()
+            .is_some_and(|last| matches!(last.node, Inline::Space))
+        {
+            self.nodes.pop();
+        }
+    }
+
     fn finish(&mut self, end: usize) {
         if let Some(node) = self.nodes.last_mut()
             && node.end == usize::MAX
@@ -303,6 +216,9 @@ impl Scan<'_> {
         if c == '\\' && next.is_some_and(|c| matches!(c, ' ' | '\t' | '\n')) {
             let rest = after.trim_start_matches([' ', '\t']);
             if let Some(rest) = rest.strip_prefix('\n') {
+                if self.positions.is_none() {
+                    self.trim_space();
+                }
                 self.emit(Inline::LineBreak, self.cursor);
                 return Some(self.source.len() - rest.len());
             }
@@ -439,7 +355,7 @@ impl Scan<'_> {
         {
             if let Some((_, children)) = self.pop(index) {
                 let key = if key.is_empty() {
-                    stringify(&children)
+                    heading_text(&children)
                 } else {
                     weavon_core::shared::text_from(key)
                 };
@@ -500,7 +416,16 @@ impl Scan<'_> {
         let explicit_end = next == Some('}');
         let close = prev.is_some_and(|c| !c.is_whitespace())
             && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
-        let opening = if explicit_end {
+        let quote = matches!(c, '\'' | '"');
+        let opening = if quote {
+            // Pandoc does not close a quotation that has an open mark in it.
+            let last = self.open.len().checked_sub(1);
+            last.filter(|&i| {
+                let slot = self.open.at(i).slot;
+                slot == marker && (close || explicit_end)
+                    || slot == explicit_slot(marker) && explicit_end
+            })
+        } else if explicit_end {
             self.tops.at(explicit_slot(marker)).or(self.tops[marker])
         } else if close {
             self.tops[marker].filter(|&i| self.open.at(i).start + 1 < pos)
@@ -513,11 +438,16 @@ impl Scan<'_> {
             self.emit(delimited(c, children), opening.start);
             return Ok(Some(pos + if explicit_end { 2 } else { 1 }));
         }
-        let opens = next.is_some_and(|c| !c.is_whitespace())
-            && !(matches!(c, '\'' | '"') && prev.is_some_and(char::is_alphanumeric))
-            && !(c == '\''
-                && matches!(prev, Some('`' | ')' | ']'))
-                && next.is_some_and(char::is_alphanumeric));
+        let opens = match c {
+            '"' => !explicit_end,
+            '\'' => {
+                !explicit_end
+                    && prev.is_none_or(|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{')
+                    })
+            }
+            _ => next.is_some_and(|c| !c.is_whitespace()),
+        };
         if opens && !matches!(c, '+' | '=' | '-') {
             self.push(
                 marker,
@@ -629,8 +559,10 @@ impl Scan<'_> {
         } = at;
         match c {
             ' ' | '\t' => {
+                let plain = self.positions.is_none();
                 if let Some(last) = self.nodes.last_mut()
-                    && matches!(last.node, Inline::Space)
+                    && (matches!(last.node, Inline::Space)
+                        || plain && matches!(last.node, Inline::LineBreak | Inline::SoftBreak))
                 {
                     last.end = usize::MAX;
                 } else {
@@ -643,23 +575,17 @@ impl Scan<'_> {
             }
             '\n' => {
                 if self.positions.is_none() || !prev.is_some_and(|c| matches!(c, ' ' | '\t')) {
-                    while self
-                        .nodes
-                        .last()
-                        .is_some_and(|last| matches!(last.node, Inline::Space))
-                    {
-                        self.nodes.pop();
-                    }
+                    self.trim_space();
                 }
                 self.emit(Inline::SoftBreak, self.cursor);
                 pos + c.len_utf8()
             }
             '\'' => {
                 self.literal("’");
-                pos + c.len_utf8()
+                pos + if after.starts_with('}') { 2 } else { 1 }
             }
             '"' => {
-                self.literal("”");
+                self.literal(if after.starts_with('}') { "”" } else { "“" });
                 pos + c.len_utf8()
             }
             '.' if text.starts_with("...") => {
@@ -718,7 +644,7 @@ impl Scan<'_> {
         if let Some(last) = self.nodes.pop() {
             let Token { node, start, end } = self.attribute_word(last);
             self.nodes.push(Token {
-                node: attrs::inline(attr, node),
+                node: attrs::inline(attr, node, self.positions.is_some_and(|p| p.exact)),
                 start,
                 end,
             });
@@ -905,7 +831,7 @@ fn collect(tokens: Vec<Token>, positions: Option<&Positions<'_>>) -> Vec<Inline>
             }
             end = token.end;
             match (plain.last_mut(), token.node) {
-                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
+                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str_cold(&text),
                 (_, node) => plain.push(node),
             }
         } else {
@@ -914,7 +840,15 @@ fn collect(tokens: Vec<Token>, positions: Option<&Positions<'_>>) -> Vec<Inline>
                     .drain(..)
                     .map(|node| positioned(node, positions, start, end)),
             );
-            out.push(positioned(token.node, positions, token.start, token.end));
+            match (out.last_mut(), token.node) {
+                (Some(Inline::Emph(last)), Inline::Emph(nodes))
+                | (Some(Inline::Strong(last)), Inline::Strong(nodes))
+                | (Some(Inline::Subscript(last)), Inline::Subscript(nodes))
+                | (Some(Inline::Superscript(last)), Inline::Superscript(nodes)) => {
+                    last.extend(nodes);
+                }
+                (_, node) => out.push(positioned(node, positions, token.start, token.end)),
+            }
         }
     }
     out.extend(
@@ -940,32 +874,15 @@ fn positioned(node: Inline, positions: Option<&Positions<'_>>, start: usize, end
             "",
             vec![],
             vec![(
-                weavon_core::shared::text_from("data-pos"),
+                weavon_core::shared::text_from(position_key(positions.exact)),
                 weavon_core::shared::text_owned(pos),
             )],
         ),
         node,
+        positions.exact,
     )
 }
 
 fn explicit_slot(marker: usize) -> usize {
     if marker == 18 { 19 } else { marker + 8 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Positions;
-
-    #[test]
-    fn source_positions_use_sparse_checkpoints() {
-        let source = format!("{}\n{}", "é".repeat(4096), "a".repeat(2048));
-        let positions = Positions::new(&source, [(1, 1, false), (2, 3, false)]);
-        assert!(positions.checkpoints.len() <= 41);
-        assert_eq!(
-            positions.range(8188, 8192).as_deref(),
-            Some("1:4095-1:4096")
-        );
-        assert_eq!(positions.range(8192, 8193).as_deref(), Some("1:4097-2:0"));
-        assert_eq!(positions.range(8193, 8194).as_deref(), Some("2:3-2:3"));
-    }
 }

@@ -10,7 +10,11 @@ use weavon_core::{
 fn read(source: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("ipynb");
-    super::reader::read(&Sources::from_text(source), &options, context)
+    super::unboxed(super::reader::read(
+        &Sources::from_text(source),
+        &options,
+        context,
+    ))
 }
 
 fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
@@ -18,7 +22,7 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
     options.extensions = default_extensions("ipynb");
     options.wrap_text = WrapOption::WrapNone;
     options.native_features = context.compat_mode().is_native();
-    super::writer::write(doc, &options, context).map(weavon_ast::Text::into_string)
+    super::unboxed(super::writer::write(doc, &options, context)).map(weavon_ast::Text::into_string)
 }
 
 #[test]
