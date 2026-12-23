@@ -266,7 +266,9 @@ impl Engine<'_> {
             }
             Action::Immediate => self.run_immediate()?,
             Action::ParTokenName => {
-                if let Some(name) = self.fetch()?.and_then(Token::as_name) {
+                if let Some(name) = self.fetch()?.and_then(Token::as_name)
+                    && !self.names.is_font(name)
+                {
                     self.names.par = name;
                 }
             }

@@ -476,6 +476,13 @@ FAULTS = [
         "let excess = line.width.excess_over(width);",
         "let excess = i64::from((line.width - width).0);",
     ),
+    (
+        "T64",
+        "the name of a font can end a paragraph",
+        "execute.rs",
+        "&& !self.names.is_font(name)",
+        "&& true",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.

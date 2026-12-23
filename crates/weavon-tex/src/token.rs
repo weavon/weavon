@@ -337,6 +337,7 @@ impl Names {
             }
         }
         require(self.spellings.len() == count)?;
+        require(!self.is_font(self.par))?;
         Ok(count)
     }
 }
