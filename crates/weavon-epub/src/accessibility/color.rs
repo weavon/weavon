@@ -51,11 +51,14 @@ impl CssColor {
     /// Returns `None` when a program ignores the value.
     pub(super) fn parse(lowercase: &str) -> Option<Self> {
         let value = lowercase;
+        if is_undecided(value) {
+            return Some(Self::Unknown);
+        }
         if let Some(digits) = value.strip_prefix('#') {
             return Color::from_hex(digits).map(Self::Is);
         }
         if let Some((name, arguments)) = value.split_once('(') {
-            let arguments = arguments.strip_suffix(')')?;
+            let arguments = arguments.strip_suffix(')').unwrap_or(arguments);
             return match name {
                 "rgb" | "rgba" => Self::from_rgb(arguments),
                 "hsl" | "hsla" => Self::from_hsl(arguments),
@@ -157,7 +160,7 @@ impl Color {
 
     fn luminance(self) -> f64 {
         let [red, green, blue] = self.channels.map(|channel| {
-            if channel <= 0.03928 {
+            if channel <= 0.04045 {
                 channel / 12.92
             } else {
                 ((channel + 0.055) / 1.055).powf(2.4)
@@ -182,6 +185,14 @@ impl Color {
         }
         out
     }
+}
+
+/// Tells whether a value has an escape, or a function whose result the check
+/// does not know. A program takes each value with such a function as correct.
+pub(super) fn is_undecided(lowercase: &str) -> bool {
+    ["\\", "var(", "env(", "attr("]
+        .iter()
+        .any(|part| lowercase.contains(part))
 }
 
 fn has_expression(arguments: &str) -> bool {

@@ -6,7 +6,7 @@ use weavon_archive::zip::Archive;
 use weavon_core::Context;
 
 use super::style::{Matched, Media, OutOfSteps, Sheet, Steps, Style};
-use super::{Report, Rule, descendants_last_first, has_word, quoted};
+use super::{Report, Rule, has_word, quoted};
 use crate::reader::archive_error;
 use crate::{CrateResult, path};
 
@@ -130,19 +130,10 @@ impl Contrast {
         archive: &mut Archive<'_>,
         context: &Context,
     ) -> CrateResult<Option<Vec<Rc<Sheet>>>> {
-        let mut sources: Vec<&XmlElement> = descendants_last_first(html)
-            .filter(|element| is_style(element))
-            .collect();
-        sources.reverse();
         let mut size = 0usize;
-        let mut sheets = Vec::with_capacity(sources.len());
-        for source in sources {
+        let mut sheets = Vec::new();
+        for (source, media) in style_sources(html) {
             context.check_deadline()?;
-            let media = match source.attr_unqualified("title") {
-                // The reader can select one of the styles with a title.
-                Some(_) => Media::Unknown,
-                None => Media::parse(source.attr_unqualified("media").unwrap_or_default()),
-            };
             if media == Media::Never {
                 continue;
             }
@@ -192,6 +183,31 @@ impl Contrast {
         self.files.insert(key, sheet.clone());
         Ok(sheet)
     }
+}
+
+/// Returns the styles of a page in the order of the page.
+fn style_sources(html: &XmlElement) -> Vec<(&XmlElement, Media)> {
+    let mut sources = Vec::new();
+    let mut stack = vec![(html, false)];
+    while let Some((element, is_optional)) = stack.pop() {
+        let name = element.name.local.as_str();
+        if name == "template" {
+            continue;
+        }
+        if is_style(element) {
+            let media = match element.attr_unqualified("media") {
+                // The reader can select one of the styles with a title.
+                _ if is_optional || element.attr_unqualified("title").is_some() => Media::Unknown,
+                media => Media::parse(media.unwrap_or_default()),
+            };
+            sources.push((element, media));
+        }
+        // A reader with scripts ignores the content of a `noscript`.
+        let is_optional = is_optional || name == "noscript";
+        stack.extend(element.elements().map(|child| (child, is_optional)));
+    }
+    sources.reverse();
+    sources
 }
 
 fn is_style(element: &XmlElement) -> bool {
@@ -272,7 +288,10 @@ struct LowContrast {
 
 impl LowContrast {
     fn of(style: Style) -> Option<Self> {
-        let ground = style.ground.filter(|_| !style.is_unmeasurable)?;
+        let is_visible = style.pixels.is_none_or(|pixels| pixels > 0.0);
+        let ground = style
+            .ground
+            .filter(|_| is_visible && !style.is_unmeasurable)?;
         let ink = style.ink?.over_opaque(ground);
         let is_large = style.pixels.is_none_or(|pixels| {
             pixels >= LARGE_PIXELS || (style.is_bold && pixels >= LARGE_PIXELS_OF_BOLD)

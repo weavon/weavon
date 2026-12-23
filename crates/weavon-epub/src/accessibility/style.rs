@@ -4,18 +4,19 @@
 //! that this module cannot decide, for example a rule for `p:first-child`,
 //! makes each color that the rule sets unknown.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use weavon_archive::xml::XmlElement;
 use weavon_core::Context;
-use weavon_core::shared::{str_from, str_range};
+use weavon_core::shared::str_from;
 
-use super::color::{Color, CssColor, number};
+use super::color::{Color, CssColor, is_undecided, number};
+use super::css::{Cursor, replace_comments, split_name, words};
 use super::has_word;
 use crate::CrateResult;
 
 const ROOT_ELEMENT: &str = "html";
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const PIXELS_OF_ROOT: f64 = 16.0;
 
 const STEPS_OF_ELEMENT: usize = 16;
@@ -46,6 +47,10 @@ const NAMED_SIZES: [(&str, f64); 9] = [
 
 const WORDS_OF_BACKGROUND: &str = "none repeat repeat-x repeat-y no-repeat space round center top left \
     bottom right scroll fixed local cover contain auto border-box padding-box content-box initial unset";
+
+const IMAGE_FUNCTIONS: &str = "url src image image-set -webkit-image-set cross-fade -webkit-cross-fade \
+    element -moz-element paint";
+const MATH_FUNCTIONS: &str = "calc min max clamp";
 
 const INTERACTIVE_STATES: &str = "active focus focus-visible focus-within hover target visited";
 const PSEUDO_ELEMENTS: &str = "after before first-letter first-line";
@@ -79,15 +84,58 @@ pub(super) struct Declared {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Rank {
     important: bool,
-    specificity: u32,
+    place: Place,
+    specificity: Specificity,
     sheet: usize,
     selector: usize,
 }
 
-const CLASS: u32 = 1 << 10;
-const ID: u32 = 1 << 20;
-const MAX_SPECIFICITY: u32 = 1 << 31;
-const SPECIFICITY_OF_ATTRIBUTE: u32 = u32::MAX;
+/// The place of a declaration, in the order of CSS Cascade 5 for values with
+/// `!important`. The value of a layer is always unknown, so the order of the
+/// layers has no effect.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Sheet,
+    Layer,
+    Attribute,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Specificity {
+    ids: u32,
+    classes: u32,
+    names: u32,
+}
+
+impl Specificity {
+    const NAME: Self = Self {
+        names: 1,
+        ..Self::NONE
+    };
+    const CLASS: Self = Self {
+        classes: 1,
+        ..Self::NONE
+    };
+    const ID: Self = Self {
+        ids: 1,
+        ..Self::NONE
+    };
+    const NONE: Self = Self {
+        ids: 0,
+        classes: 0,
+        names: 0,
+    };
+    const MAX: Self = Self {
+        ids: u32::MAX,
+        ..Self::NONE
+    };
+
+    fn add(&mut self, other: Self) {
+        self.ids = self.ids.saturating_add(other.ids);
+        self.classes = self.classes.saturating_add(other.classes);
+        self.names = self.names.saturating_add(other.names);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Matched {
@@ -103,6 +151,8 @@ pub(super) struct Matched {
 pub(super) enum Media {
     Applies,
     Unknown,
+    /// The rules are in a `@layer`, which not each reader knows.
+    InLayer,
     Never,
 }
 
@@ -115,7 +165,8 @@ enum Test {
 
 struct Selector {
     parts_upward: Vec<Part>,
-    specificity: u32,
+    place: Place,
+    specificity: Specificity,
     declared: usize,
 }
 
@@ -171,7 +222,7 @@ enum Content {
 impl Declared {
     fn of_attribute(text: &str) -> Self {
         let mut declared = Self::default();
-        let mut cursor = Cursor { text, at: 0 };
+        let mut cursor = Cursor::new(text);
         let content = declared.read_block(&mut cursor);
         declared.is_unmeasurable |= content == Content::HasNestedRule || cursor.at < text.len();
         declared
@@ -186,7 +237,7 @@ impl Declared {
                     content = Content::HasNestedRule;
                     cursor.skip_block();
                 }
-                _ => self.declare(&without_comments(text)),
+                _ => self.declare(&replace_comments(text, " ")),
             }
             if matches!(end, None | Some(b'}')) {
                 return content;
@@ -198,12 +249,18 @@ impl Declared {
         let Some((property, value)) = text.split_once(':') else {
             return;
         };
+        if property.contains('\\') {
+            self.is_unmeasurable = true;
+        }
         let value = value.trim().to_ascii_lowercase();
-        let (value, important) = match value.rsplit_once('!') {
-            Some((value, word)) if word.trim() == "important" => (value.trim_end(), true),
-            _ => (value.as_str(), false),
-        };
-        if value.is_empty() || value.contains('!') {
+        let mut cursor = Cursor::new(&value);
+        let (value, end) = cursor.until_top_level(b"!");
+        let important = end.is_some();
+        if important && str_from(cursor.text, cursor.at).trim() != "important" {
+            return;
+        }
+        let value = value.trim_end();
+        if value.is_empty() {
             return;
         }
         let is_one_of = |words: &str| has_word(words, value);
@@ -248,9 +305,11 @@ impl Declared {
                 set(&mut self.is_bold, important, Some(true));
             }
             "opacity" => self.is_unmeasurable |= number(value) != Some(1.0),
-            "display" => self.is_unmeasurable |= value == "none",
+            "display" => self.is_unmeasurable |= value == "none" || is_undecided(value),
             "visibility" => self.is_unmeasurable |= value != "visible",
-            "position" => self.is_unmeasurable |= is_one_of("absolute fixed"),
+            "position" => {
+                self.is_unmeasurable |= is_one_of("absolute fixed") || is_undecided(value);
+            }
             "all"
             | "backdrop-filter"
             | "background-blend-mode"
@@ -316,7 +375,7 @@ struct Background {
 
 impl Background {
     fn parse(value: &str) -> Option<Self> {
-        if value == "inherit" {
+        if value == "inherit" || is_undecided(value) {
             return Some(Self {
                 color: CssColor::Unknown,
                 has_image: true,
@@ -324,27 +383,28 @@ impl Background {
         }
         let mut color = None;
         let mut has_image = false;
-        let mut cursor = Cursor { text: value, at: 0 };
-        loop {
-            let (word, end) = cursor.until_top_level(b" \t\r\n\x0c,/");
-            let is_function = word.contains('(');
-            let is_color = word.starts_with('#')
-                || (is_function && (word.starts_with("rgb") || word.starts_with("hsl")))
-                || (!is_function
-                    && word.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && !has_word(WORDS_OF_BACKGROUND, word));
-            if is_color {
-                let other = color.replace(CssColor::parse(word)?);
-                if other.is_some() {
-                    return None;
+        for word in words(value) {
+            let is_color = match word.split_once('(') {
+                Some((name, _)) => {
+                    let is_image = name.ends_with("gradient") || has_word(IMAGE_FUNCTIONS, name);
+                    has_image |= is_image;
+                    !is_image && !has_word(MATH_FUNCTIONS, name)
                 }
-            }
-            has_image |= is_function && !is_color;
-            if end.is_none() {
-                let color = color.or_else(|| CssColor::parse("transparent"))?;
-                return Some(Self { color, has_image });
+                None if word.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+                    !has_word(WORDS_OF_BACKGROUND, word)
+                }
+                None => word.starts_with('#'),
+            };
+            if is_color {
+                color = Some(match (color, CssColor::parse(word)?) {
+                    (None, only) => only,
+                    (Some(CssColor::Is(_)), CssColor::Is(_)) => return None,
+                    _ => CssColor::Unknown,
+                });
             }
         }
+        let color = color.or_else(|| CssColor::parse("transparent"))?;
+        Some(Self { color, has_image })
     }
 }
 
@@ -372,6 +432,8 @@ fn size(value: &str) -> Option<Size> {
         "in" => Size::Pixels(count * 96.0),
         "cm" => Size::Pixels(count * 96.0 / 2.54),
         "mm" => Size::Pixels(count * 96.0 / 25.4),
+        // The size of the parent can be unknown.
+        "em" | "%" | "rem" if count == 0.0 => Size::Pixels(0.0),
         "em" => Size::OfParent(count),
         "%" => Size::OfParent(count / 100.0),
         "rem" => Size::OfRoot(count),
@@ -402,8 +464,8 @@ impl Media {
 }
 
 impl Sheet {
-    /// Returns `None` for a sheet with a nested rule or an `@import`, because
-    /// the check reads neither of them.
+    /// Returns `None` for a sheet with a nested rule, an `@import`, a `@scope`
+    /// or names of another namespace, because the check reads none of them.
     pub(super) fn parse(css: &str, media: Media, context: &Context) -> CrateResult<Option<Self>> {
         let mut sheet = Self {
             declared: Vec::new(),
@@ -413,7 +475,7 @@ impl Sheet {
             by_name: HashMap::new(),
             others: Vec::new(),
         };
-        let mut cursor = Cursor { text: css, at: 0 };
+        let mut cursor = Cursor::new(css);
         let mut open_media = vec![media];
         let mut count = 0usize;
         while let Some(first) = cursor.next_rule_start() {
@@ -429,7 +491,8 @@ impl Sheet {
                 (_, true) => b"{}",
                 (_, false) => b"{",
             });
-            let prelude = without_comments(prelude);
+            let separator = if first == b'@' { " " } else { "" };
+            let prelude = replace_comments(prelude, separator);
             let rule = prelude.trim().strip_prefix('@').map(|rule| {
                 let end = rule.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
                 rule.split_at(end.unwrap_or(rule.len()))
@@ -441,14 +504,16 @@ impl Sheet {
                 (Some(b'{'), Some((name, condition))) => {
                     let inner = match &*name.to_ascii_lowercase() {
                         "media" => Media::parse(condition),
-                        "container" | "document" | "-moz-document" | "layer" | "scope"
-                        | "starting-style" | "supports" => Media::Unknown,
+                        "container" | "document" | "-moz-document" | "starting-style"
+                        | "supports" => Media::Unknown,
+                        "layer" => Media::InLayer,
+                        "scope" => return Ok(None),
                         _ => Media::Never,
                     };
                     match (inner, media) {
                         (Media::Never, _) => cursor.skip_block(),
-                        (Media::Applies, _) => open_media.push(media),
-                        (Media::Unknown, _) => open_media.push(Media::Unknown),
+                        (Media::Applies, _) | (_, Media::InLayer) => open_media.push(media),
+                        (Media::Unknown | Media::InLayer, _) => open_media.push(inner),
                     }
                 }
                 (Some(b'{'), None) => {
@@ -461,6 +526,11 @@ impl Sheet {
                     }
                 }
                 (_, Some((name, _))) if name.eq_ignore_ascii_case("import") => return Ok(None),
+                (_, Some((name, value)))
+                    if name.eq_ignore_ascii_case("namespace") && is_other_namespace(value) =>
+                {
+                    return Ok(None);
+                }
                 _ => {}
             }
         }
@@ -468,11 +538,13 @@ impl Sheet {
     }
 
     fn add(&mut self, prelude: &str, declared: Declared, media: Media) {
-        let mut cursor = Cursor {
-            text: prelude,
-            at: 0,
-        };
+        let mut cursor = Cursor::new(prelude);
         let mut selectors = Vec::new();
+        let place = if media == Media::InLayer {
+            Place::Layer
+        } else {
+            Place::Sheet
+        };
         // A program ignores the rule when it does not know one selector, for
         // example a name of a vendor.
         let mut is_known = media == Media::Applies && !prelude.contains(":-");
@@ -490,7 +562,7 @@ impl Sheet {
             }
         }
         for mut selector in selectors {
-            selector.declared = self.declared.len();
+            (selector.declared, selector.place) = (self.declared.len(), place);
             let index = self.selectors.len();
             let tests = selector
                 .parts_upward
@@ -539,7 +611,12 @@ impl Sheet {
                 && selector.matches(path, steps)?
                 && let Some(declared) = self.declared.get(selector.declared)
             {
-                matched.add(*declared, selector.specificity, (sheet_index, *index));
+                matched.add(
+                    *declared,
+                    selector.place,
+                    selector.specificity,
+                    (sheet_index, *index),
+                );
             }
         }
         Ok(())
@@ -600,11 +677,11 @@ impl Test {
         }
     }
 
-    fn specificity(&self) -> u32 {
+    fn specificity(&self) -> Specificity {
         match self {
-            Self::Name(_) => 1,
-            Self::Class(_) | Self::Root => CLASS,
-            Self::Id(_) => ID,
+            Self::Name(_) => Specificity::NAME,
+            Self::Class(_) | Self::Root => Specificity::CLASS,
+            Self::Id(_) => Specificity::ID,
         }
     }
 }
@@ -615,14 +692,47 @@ struct Parsed {
     never_matches_text: bool,
 }
 
+/// Tells whether the text of a `@namespace` rule sets a namespace other than
+/// XHTML for the names without a prefix.
+fn is_other_namespace(text: &str) -> bool {
+    let text = text.trim_start();
+    let has_prefix =
+        !text.starts_with(['"', '\'']) && !text.to_ascii_lowercase().starts_with("url(");
+    !has_prefix
+        && text
+            .split(['"', '\'', '(', ')'])
+            .all(|part| part.trim() != XHTML)
+}
+
+/// Returns the namespace prefix of a name and the text after the bar.
+fn split_prefix(text: &str) -> Option<(&str, &str)> {
+    let (prefix, rest) = if let Some(rest) = text.strip_prefix('*') {
+        ("*", rest)
+    } else {
+        split_name(text)
+    };
+    let name = rest.strip_prefix('|')?;
+    let is_name = name.starts_with('*') || !split_name(name).0.is_empty();
+    is_name.then_some((prefix, name))
+}
+
 fn parse_selector(text: &str) -> Option<Parsed> {
     let mut parts = vec![Part::default()];
-    let mut specificity = 0u32;
+    let mut specificity = Specificity::NONE;
     let mut tests_are_complete = true;
     let mut never_matches_text = false;
     let mut is_empty = true;
     let mut rest = text.trim();
-    while let Some(first) = rest.chars().next() {
+    loop {
+        if is_empty && let Some((prefix, name)) = split_prefix(rest) {
+            // The names of the page are in one namespace, but the prefix can
+            // be for another.
+            tests_are_complete &= prefix == "*";
+            rest = name;
+        }
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
         let after = str_from(rest, first.len_utf8());
         let (name, after_name) = split_name(after);
         let is_name = !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit());
@@ -632,18 +742,11 @@ fn parse_selector(text: &str) -> Option<Parsed> {
             '#' => (test, rest) = (Some(Test::Id(name.into())), after_name),
             '.' => (test, rest) = (Some(Test::Class(name.into())), after_name),
             '*' if is_empty => rest = after,
-            '|' => {
-                // The name before the bar is a namespace.
-                if let Some(part) = parts.last_mut() {
-                    part.tests.clear();
-                }
-                (tests_are_complete, rest) = (false, after);
-            }
             '[' => {
-                let mut cursor = Cursor { text: after, at: 0 };
+                let mut cursor = Cursor::new(after);
                 cursor.until_top_level(b"]");
                 rest = str_from(after, cursor.at);
-                specificity = specificity.saturating_add(CLASS);
+                specificity.add(Specificity::CLASS);
                 tests_are_complete = false;
             }
             ':' => {
@@ -658,18 +761,15 @@ fn parse_selector(text: &str) -> Option<Parsed> {
                     tests_are_complete &= part.is_empty();
                     rest = "";
                 } else {
-                    specificity = specificity.saturating_add(CLASS);
+                    specificity.add(Specificity::CLASS);
                     tests_are_complete = false;
                 }
                 if let Some(arguments) = rest.strip_prefix('(') {
-                    let mut cursor = Cursor {
-                        text: arguments,
-                        at: 0,
-                    };
+                    let mut cursor = Cursor::new(arguments);
                     cursor.until_top_level(b")");
                     rest = str_from(arguments, cursor.at);
                     // An argument can bring a higher specificity.
-                    specificity = specificity.saturating_add(MAX_SPECIFICITY);
+                    specificity = Specificity::MAX;
                     tests_are_complete = false;
                 }
             }
@@ -709,7 +809,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
         }
         is_empty = false;
         if let Some(test) = test {
-            specificity = specificity.saturating_add(test.specificity());
+            specificity.add(test.specificity());
             let has_escape = match &test {
                 Test::Name(name) | Test::Id(name) | Test::Class(name) => name.contains('\\'),
                 Test::Root => false,
@@ -727,6 +827,7 @@ fn parse_selector(text: &str) -> Option<Parsed> {
     parts.reverse();
     let selector = Selector {
         parts_upward: parts,
+        place: Place::Sheet,
         specificity,
         declared: 0,
     };
@@ -742,26 +843,17 @@ fn rest_after_pseudo_element(after_colon: &str) -> Option<&str> {
     has_word(PSEUDO_ELEMENTS, &name.to_ascii_lowercase()).then_some(rest)
 }
 
-fn split_name(text: &str) -> (&str, &str) {
-    let mut end = 0;
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
-        if c == '\\' {
-            chars.next();
-        } else if c.is_ascii() && !c.is_ascii_alphanumeric() && c != '-' && c != '_' {
-            break;
-        }
-        end = at + c.len_utf8();
-        if c == '\\' {
-            end = text.len() - chars.as_str().len();
-        }
-    }
-    (str_range(text, 0, end), str_from(text, end))
-}
-
 fn take<T>(best: &mut Option<(Rank, T)>, value: Option<(bool, T)>, rank: Rank) {
     if let Some((important, value)) = value {
-        let rank = Rank { important, ..rank };
+        let place = match rank.place {
+            Place::Layer if !important => Place::Sheet,
+            place => place,
+        };
+        let rank = Rank {
+            important,
+            place,
+            ..rank
+        };
         if best.as_ref().is_none_or(|(other, _)| *other < rank) {
             *best = Some((rank, value));
         }
@@ -769,9 +861,16 @@ fn take<T>(best: &mut Option<(Rank, T)>, value: Option<(bool, T)>, rank: Rank) {
 }
 
 impl Matched {
-    fn add(&mut self, declared: Declared, specificity: u32, (sheet, selector): (usize, usize)) {
+    fn add(
+        &mut self,
+        declared: Declared,
+        place: Place,
+        specificity: Specificity,
+        (sheet, selector): (usize, usize),
+    ) {
         let rank = Rank {
             important: false,
+            place,
             specificity,
             sheet,
             selector,
@@ -787,7 +886,8 @@ impl Matched {
     pub(super) fn add_attribute(&mut self, style: &str) {
         self.add(
             Declared::of_attribute(style),
-            SPECIFICITY_OF_ATTRIBUTE,
+            Place::Attribute,
+            Specificity::NONE,
             (0, 0),
         );
     }
@@ -816,107 +916,9 @@ impl Matched {
         Style {
             ink,
             ground: ground.filter(|_| !has_image),
-            pixels,
+            pixels: pixels.filter(|pixels| pixels.is_finite()),
             is_bold: self.is_bold.map_or(default.is_bold, |(_, is_bold)| is_bold),
             is_unmeasurable: default.is_unmeasurable || self.is_unmeasurable,
         }
     }
-}
-
-struct Cursor<'a> {
-    text: &'a str,
-    at: usize,
-}
-
-impl<'a> Cursor<'a> {
-    /// Returns the text up to one of the ASCII characters `ends`, and moves
-    /// after that character. A character in a string, a comment, parentheses
-    /// or square brackets is not an end.
-    fn until_top_level(&mut self, ends: &[u8]) -> (&'a str, Option<u8>) {
-        let bytes = self.text.as_bytes();
-        let start = self.at;
-        let mut depth = 0usize;
-        while let Some(byte) = bytes.get(self.at).copied() {
-            if depth == 0 && ends.contains(&byte) {
-                let text = str_range(self.text, start, self.at);
-                self.at += 1;
-                return (text, Some(byte));
-            }
-            match byte {
-                b'\\' => self.at += 1,
-                b'(' | b'[' => depth += 1,
-                b')' | b']' => depth = depth.saturating_sub(1),
-                b'"' | b'\'' => self.skip_string(byte),
-                b'/' if bytes.get(self.at + 1) == Some(&b'*') => {
-                    self.skip_comment();
-                    continue;
-                }
-                _ => {}
-            }
-            self.at += 1;
-        }
-        self.at = bytes.len();
-        (str_from(self.text, start), None)
-    }
-
-    fn skip_string(&mut self, quote: u8) {
-        let bytes = self.text.as_bytes();
-        self.at += 1;
-        while let Some(byte) = bytes.get(self.at).copied() {
-            match byte {
-                b'\\' => self.at += 1,
-                // CSS ends a string without a closing quote at the line end.
-                b'\n' | b'\r' | b'\x0c' => return,
-                _ if byte == quote => return,
-                _ => {}
-            }
-            self.at += 1;
-        }
-    }
-
-    fn skip_comment(&mut self) {
-        let end = str_from(self.text, self.at + 2).find("*/");
-        self.at = end.map_or(self.text.len(), |end| self.at + end + 4);
-    }
-
-    fn next_rule_start(&mut self) -> Option<u8> {
-        loop {
-            let rest = str_from(self.text, self.at);
-            let text = rest.trim_start();
-            self.at += rest.len() - text.len();
-            if text.starts_with("/*") {
-                self.skip_comment();
-            } else if let Some(mark) = ["<!--", "-->"].iter().find(|mark| text.starts_with(**mark))
-            {
-                self.at += mark.len();
-            } else {
-                return text.bytes().next();
-            }
-        }
-    }
-
-    fn skip_block(&mut self) {
-        let mut depth = 1usize;
-        while depth > 0 {
-            match self.until_top_level(b"{}").1 {
-                Some(b'{') => depth += 1,
-                Some(_) => depth -= 1,
-                None => return,
-            }
-        }
-    }
-}
-
-fn without_comments(text: &str) -> Cow<'_, str> {
-    let Some((before, mut rest)) = text.split_once("/*") else {
-        return Cow::Borrowed(text);
-    };
-    let mut out = before.to_owned();
-    while let Some((_, after)) = rest.split_once("*/") {
-        out.push(' ');
-        let (before, comment) = after.split_once("/*").unwrap_or((after, ""));
-        out.push_str(before);
-        rest = comment;
-    }
-    Cow::Owned(out)
 }
