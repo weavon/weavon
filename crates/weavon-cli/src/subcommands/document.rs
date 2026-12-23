@@ -109,31 +109,56 @@ pub(super) fn read_input(path: &str, sandbox: bool) -> Result<Vec<u8>> {
 
 #[cold]
 #[inline(never)]
-pub(super) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
-    let failed = |error: std::io::Error| crate::native::hints::native_io_error(path, &error);
-    let folder = std::env::current_dir().and_then(std::fs::canonicalize);
-    let folder = folder.map_err(failed)?;
-    let file = std::fs::canonicalize(path).map_err(failed)?;
-    let Ok(below) = file.strip_prefix(&folder) else {
-        return Err(Error::file(
-            path,
-            weavon::error::FileFailure::Permission,
-            &std::io::ErrorKind::PermissionDenied.into(),
-            weavon::ast::join_text!(
-                "error: cannot read ",
-                path,
-                ": it is outside the current folder. --sandbox reads only files in that folder."
-            )
-            .into_text(),
-        ));
+pub(crate) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
+    match read_beneath_current_folder(path, limit) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(outside_current_folder(path)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+    }
+}
+
+/// Returns `None` for a path that leads out of the current folder, also when
+/// no file has that path.
+pub(crate) fn read_beneath_current_folder(
+    path: &str,
+    limit: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let Some(below) = path_beneath_current_folder(path)? else {
+        return Ok(None);
     };
     #[cfg(unix)]
-    let opened = open_beneath(nix::fcntl::AT_FDCWD, below).map_err(std::io::Error::from);
+    let file = open_beneath(nix::fcntl::AT_FDCWD, &below)?;
     #[cfg(not(unix))]
-    let opened = weavon::open_regular_nofollow(&folder.join(below));
-    opened
-        .and_then(|file| read_regular(file, limit))
-        .map_err(failed)
+    let file = weavon::open_regular_nofollow(&below)?;
+    read_regular(file, limit).map(Some)
+}
+
+pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
+    match path_beneath_current_folder(path) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(outside_current_folder(path)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+    }
+}
+
+fn path_beneath_current_folder(path: &str) -> std::io::Result<Option<std::path::PathBuf>> {
+    let folder = std::env::current_dir()?.canonicalize()?;
+    let real = crate::convert::real_path(&folder.join(path), true);
+    Ok(real.strip_prefix(&folder).ok().map(Path::to_path_buf))
+}
+
+fn outside_current_folder(path: &str) -> Error {
+    Error::file(
+        path,
+        weavon::error::FileFailure::Permission,
+        &std::io::ErrorKind::PermissionDenied.into(),
+        weavon::ast::join_text!(
+            "error: cannot read ",
+            path,
+            ": it is outside the current folder. --sandbox reads only files in that folder."
+        )
+        .into_text(),
+    )
 }
 
 fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {

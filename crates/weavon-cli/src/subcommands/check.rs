@@ -37,6 +37,7 @@ use weavon::{
 use super::args::{Arg, Args};
 use super::document::{
     is_stdin, native_context, read_bytes, read_in_folder, read_input, refuse_output_over_input,
+    refuse_outside_current_folder,
 };
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
@@ -431,6 +432,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.unwrap_or_else(|| "-".to_owned());
+    if settings.sandbox {
+        settings.native.current_folder_only = true;
+        let fonts = crate::convert::caller_font_files(&settings);
+        for path in settings.data_dir.iter().chain(&fonts) {
+            refuse_outside_current_folder(path)?;
+        }
+    }
     if preflight {
         return preflight::check(settings, input, format, fail_on, overlay);
     }
@@ -464,18 +472,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
 
-    if let Some(path) = signing_key
-        && !stdin
-        && crate::convert::same_file(input.as_ref(), path.as_ref())
-    {
-        return Err(crate::opt_err("The signing key cannot be the input file."));
-    }
     let sandbox = settings.sandbox;
     let snapshot = match bundle.is_some() || shared_stdin {
         true => Some(evidence::snapshot(&input, sandbox)?),
         false if sandbox && !stdin => Some(read_input(&input, sandbox)?),
         false => None,
     };
+    if let Some(path) = signing_key
+        && !stdin
+        && crate::convert::same_file(input.as_ref(), path.as_ref())
+    {
+        return Err(crate::opt_err("The signing key cannot be the input file."));
+    }
     let read = || -> Result<Cow<'_, [u8]>> {
         match &snapshot {
             Some(bytes) => Ok(Cow::Borrowed(bytes)),
@@ -544,7 +552,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         names.insert(names.partition_point(|other| *other < name), name);
     }
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
-        evidence::write(path, signing_key, &input, &bytes, &report, &names)?;
+        evidence::write(path, signing_key, sandbox, &input, &bytes, &report, &names)?;
     }
     write_with_details(&details, &report, format, fail_on, &names)
 }

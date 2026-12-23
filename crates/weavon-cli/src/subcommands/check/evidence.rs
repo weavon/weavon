@@ -16,6 +16,7 @@ const SCHEMA: &str = "weavon.check.evidence";
 const MAX_SOURCE: usize = 64 << 20;
 const MAX_RECORD: usize = 8 << 20;
 const MAX_BUNDLE: usize = MAX_SOURCE + MAX_RECORD + 1024;
+const MAX_KEY: usize = 66;
 const MAX_VALUES: usize = 1 << 20;
 
 fn safe_name(name: &str) -> bool {
@@ -65,9 +66,12 @@ fn archive(
     zip.finish().ok()
 }
 
-fn key_bytes(path: &str) -> Result<[u8; 32]> {
-    let mut data = weavon::read_regular_nofollow_file(Path::new(path), Some(66))
-        .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
+fn key_bytes(path: &str, sandbox: bool) -> Result<[u8; 32]> {
+    let mut data = match sandbox {
+        true => super::read_in_folder(path, MAX_KEY as u64)?,
+        false => weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_KEY))
+            .map_err(|e| weavon::error::io_error(path, "readFile", &e))?,
+    };
     let key = data.as_slice().try_into().ok().or_else(|| {
         let hex = std::str::from_utf8(&data).ok()?.trim_end();
         Some(
@@ -122,6 +126,7 @@ pub(super) fn bundle(path: &str) -> Result<&str> {
 pub(super) fn write(
     path: &str,
     key: Option<&str>,
+    sandbox: bool,
     input: &str,
     source: &[u8],
     report: &Report,
@@ -142,7 +147,7 @@ pub(super) fn write(
     }
     let mut seed = [0; 32];
     if let Some(file) = key {
-        seed = key_bytes(file)?;
+        seed = key_bytes(file, sandbox)?;
     } else {
         getrandom::fill(&mut seed)
             .map_err(|_| crate::io_err("Cannot generate an Ed25519 signing key."))?;
@@ -241,7 +246,7 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
             Severity::Error,
             "The evidence bundle is invalid or has changed.".to_owned(),
         ),
-        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file)? => (
+        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file, false)? => (
             Severity::Error,
             "The evidence signer does not match --verify-key.".to_owned(),
         ),

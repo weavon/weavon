@@ -12,7 +12,7 @@ mod chunk;
 mod completions;
 mod diff;
 mod doctor;
-mod document;
+pub(crate) mod document;
 #[cfg(feature = "office-edit")]
 mod edit;
 #[cfg(not(feature = "office-edit"))]

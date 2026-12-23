@@ -521,7 +521,11 @@ pub(crate) fn load_custom(
                 data_dir,
                 &context.state.data_dirs,
             );
-            let source = weavon_lua::read_script(&file, max_script_bytes(context))?;
+            let max_bytes = max_script_bytes(context);
+            let source = match settings.native.current_folder_only {
+                true => crate::subcommands::document::read_in_folder(&file, max_bytes as u64)?,
+                false => weavon_lua::read_script(&file, max_bytes)?,
+            };
             (file, source)
         }
     };

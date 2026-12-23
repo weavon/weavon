@@ -191,6 +191,9 @@ pub struct NativeSettings {
     pub pdf_watermark: Option<String>,
     /// `--pdf-bates=SPEC` stamps sequential Bates numbers (e.g. `CASE-000001`) on every page.
     pub pdf_bates: Option<String>,
+    /// `weavon check --sandbox`: read a file only from the current folder,
+    /// also when an option names it or a data folder has it.
+    pub current_folder_only: bool,
     /// Mark layout findings on PNG output.
     pub overlay: bool,
     /// Tile the pages in a single PNG file.

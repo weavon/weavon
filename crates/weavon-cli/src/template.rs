@@ -35,6 +35,8 @@ pub struct TemplateText {
 pub struct TemplateFiles<'a> {
     /// True with `--sandbox`: the reads go past the host of the sandbox.
     pub native: bool,
+    /// Read a file only from the current folder.
+    pub current_folder_only: bool,
     /// The user data folder.
     pub data_dir: &'a str,
     /// The resource path, for a template file and its partials.
@@ -48,6 +50,7 @@ impl<'a> TemplateFiles<'a> {
     pub fn new(settings: &'a Settings, data_dir: &'a str) -> Self {
         TemplateFiles {
             native: settings.sandbox,
+            current_folder_only: settings.native.current_folder_only,
             data_dir,
             resource_path: &settings.resource_path,
             depfile: settings.native.depfile.as_ref(),
@@ -56,7 +59,9 @@ impl<'a> TemplateFiles<'a> {
 
     /// Reads a template file or a partial.
     pub fn read(&self, path: &str, context: &mut Context) -> std::io::Result<Vec<u8>> {
-        if self.native {
+        if self.current_folder_only {
+            crate::convert::read_current_folder_file(path, usize::MAX)
+        } else if self.native {
             let bytes = weavon::Host::read_file(&mut weavon::NativeHost, path)?;
             if let Some(depfile) = self.depfile {
                 depfile.record(path);
@@ -1149,6 +1154,7 @@ mod tests {
     fn files() -> TemplateFiles<'static> {
         TemplateFiles {
             native: false,
+            current_folder_only: false,
             data_dir: "/u",
             resource_path: &RESOURCE_PATH,
             depfile: None,

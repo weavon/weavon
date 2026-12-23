@@ -31,13 +31,21 @@ pub struct SandboxHost {
     /// a regular file in the font pack folder after all links.
     font_packs: HashSet<String>,
     extract_media: Option<String>,
+    current_folder_only: bool,
+}
+
+/// Reads a file of `weavon check --sandbox`. A file outside the current folder
+/// gives the same error as a missing file.
+pub(crate) fn read_current_folder_file(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    crate::subcommands::document::read_beneath_current_folder(path, max_bytes as u64)?
+        .ok_or_else(|| std::io::ErrorKind::NotFound.into())
 }
 
 /// Returns the font files that the caller names for the embedded PDF engine:
 /// the `-V` and `-M` values of [`weavon_pdf::EMBEDDED_FONT_FIELDS`] (also
 /// from a defaults file) that name font files. The document metadata is not
 /// in `settings`, so it never adds a file.
-pub(in crate::convert) fn caller_font_files(settings: &Settings) -> HashSet<String> {
+pub(crate) fn caller_font_files(settings: &Settings) -> HashSet<String> {
     fn json_texts(value: &VarJson, out: &mut Vec<String>) {
         match value {
             VarJson::String(text) => out.push(text.clone()),
@@ -173,6 +181,7 @@ impl SandboxHost {
                 .into_iter()
                 .collect(),
             extract_media: settings.extract_media.clone(),
+            current_folder_only: settings.native.current_folder_only,
         }
     }
 
@@ -199,6 +208,9 @@ impl weavon::Host for SandboxHost {
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            return read_current_folder_file(path, max_bytes);
+        }
         weavon::read_real_file_limited(path, max_bytes)
     }
 
@@ -210,6 +222,9 @@ impl weavon::Host for SandboxHost {
         max_bytes: Option<usize>,
     ) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            return read_current_folder_file(path, max_bytes.unwrap_or(usize::MAX));
+        }
         read_regular_file_nofollow(path, max_bytes)
     }
 
@@ -219,6 +234,11 @@ impl weavon::Host for SandboxHost {
         max_bytes: u64,
     ) -> std::io::Result<Box<dyn weavon::byte_source::ByteSource>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+            let bytes = read_current_folder_file(path, max_bytes)?;
+            return Ok(Box::new(weavon::byte_source::SliceSource(bytes)));
+        }
         let source = weavon::byte_source::FileByteSource::open(Path::new(path))?;
         if weavon::byte_source::ByteSource::len(&source) > max_bytes {
             return Err(std::io::Error::new(
@@ -233,7 +253,10 @@ impl weavon::Host for SandboxHost {
     /// data folder. Only regular files read, so a device or a pipe never
     /// opens.
     fn read_font(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-        if self.fonts.contains(path) {
+        let named = self.fonts.contains(path);
+        if self.current_folder_only && (named || self.font_packs.contains(path)) {
+            read_current_folder_file(path, max_bytes)
+        } else if named {
             weavon::Host::read_regular_file(&mut weavon::NativeHost, path, Some(max_bytes))
         } else if self.font_packs.contains(path) {
             read_font_pack(path, max_bytes)
@@ -510,6 +533,25 @@ mod tests {
         assert!(open(&link, 9).is_err());
         assert!(open(&folder, 9).is_err());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_host_of_the_current_folder_reads_no_input_outside_it() {
+        let inputs = ["Cargo.toml", "../weavon/Cargo.toml"].map(str::to_owned);
+        let mut settings = Settings::default();
+        for current_folder_only in [false, true] {
+            settings.native.current_folder_only = current_folder_only;
+            let mut host = SandboxHost::new(&settings, &inputs, "");
+            for path in &inputs {
+                let reads = [
+                    weavon::Host::read_file(&mut host, path).is_ok(),
+                    weavon::Host::read_regular_file(&mut host, path, None).is_ok(),
+                    weavon::Host::open_regular_file(&mut host, path, u64::MAX).is_ok(),
+                ];
+                let readable = !current_folder_only || path == "Cargo.toml";
+                assert_eq!(reads, [readable; 3], "{path}");
+            }
+        }
     }
 
     #[test]

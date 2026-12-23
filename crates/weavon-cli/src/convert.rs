@@ -36,10 +36,12 @@ pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
 pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
 pub(crate) use read_policy::{build_read_policy, local_candidates};
-pub(crate) use resources::read_syntax_definition_paths;
 pub use resources::{
     SandboxHost, check_highlight_style, data_file, data_path, print_highlight_style,
     resource_candidates,
+};
+pub(crate) use resources::{
+    caller_font_files, read_current_folder_file, read_syntax_definition_paths,
 };
 pub(crate) use tracks::outputs;
 pub use tracks::{OutputFile, Step};

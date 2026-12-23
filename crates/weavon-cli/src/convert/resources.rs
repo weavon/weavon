@@ -15,7 +15,7 @@ use super::{check_utf8, is_http_url, write_error};
 use crate::cli::HIGHLIGHT_STYLES;
 use crate::settings::{Filter, Settings, VarJson, VarValue};
 pub use sandbox_host::SandboxHost;
-pub(super) use sandbox_host::caller_font_files;
+pub(crate) use sandbox_host::{caller_font_files, read_current_folder_file};
 
 /// Checks a highlighting style name or a theme file, returning the loaded
 /// theme bytes when `style` names a `.theme` file so writers reuse them
