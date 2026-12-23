@@ -1,0 +1,132 @@
+//! Collections with a small number of notes or settings that need much fuel.
+
+use weavon_plugin_kit::testing::{RawFile, raw_zip};
+
+use super::damage::{
+    Case, LARGE_PAGE, LIMIT, MALFORMED, NOTES, SUCCESS, Table, Value, cards, cell, collection,
+    long_cell, notes, old_collection, old_package, one_card, one_note, pages, text,
+};
+
+/// The number of the first note in a collection with more than one card.
+const FIRST_NOTE: u32 = 1 << 24;
+const USUAL_NOTES: u32 = 2_000;
+
+fn of_settings(models: &str) -> Vec<u8> {
+    let of = |next: u32| {
+        let (row, rest) = long_cell(&[text(models), text("{}")], next);
+        let settings = ("col", "models, decks", pages([row]));
+        (collection(&[one_note(), one_card(), settings]), rest)
+    };
+    let pages = of(0).0.len() / LARGE_PAGE;
+    let (file, rest) = of(pages as u32 + 1);
+    let collection = [file, rest].concat();
+    raw_zip(&[RawFile::stored("collection.anki2", &collection)])
+}
+
+fn of_fields(fields: &[String]) -> Vec<u8> {
+    old_package(&old_collection(notes(fields), one_card()))
+}
+
+fn note_with_tags(tags: &str) -> Vec<u8> {
+    cell(1, &[(0, &[]), (1, &[1]), text(tags), text("a")])
+}
+
+/// Notes with a card for each note.
+fn deck(fields: &[String], cards_of_first: u32) -> Vec<u8> {
+    let numbered = (FIRST_NOTE..).zip(fields).map(|(id, fields)| {
+        let id = id.to_be_bytes();
+        let id: Value<'_> = (4, &id);
+        cell(1, &[id, (1, &[1]), text(""), text(fields)])
+    });
+    let columns = NOTES.replace(" integer primary key", "");
+    let notes: Table<'_> = ("notes", &columns, pages(numbered));
+    let count = fields.len() as u32 + cards_of_first;
+    let cards = cards(count, |at| FIRST_NOTE + at.saturating_sub(cards_of_first));
+    old_package(&old_collection(notes, cards))
+}
+
+fn usual_notes_and(heavy: &[String], cards_of_first: u32) -> Vec<u8> {
+    let usual = (0..USUAL_NOTES).map(|at| format!("word {at}\u{1F}a short answer"));
+    let fields: Vec<String> = usual.chain(heavy.iter().cloned()).collect();
+    deck(&fields, cards_of_first)
+}
+
+pub(super) fn cases() -> Vec<Case> {
+    const DEPTH: usize = 28;
+    let tower = format!("{}1{}", "{\"\":".repeat(DEPTH), "}".repeat(DEPTH));
+    let towers = |count: usize| {
+        let towers = vec![tower.as_str(); count].join(",");
+        format!("{{\"1\":{{\"name\":\"\",\"flds\":[],\"a\":[{towers}]}}}}")
+    };
+    let quotes = |count: usize| of_fields(&vec!["\"".repeat(20_000); count]);
+    let tags = |tags: &str, count: usize| {
+        let notes = ("notes", NOTES, pages(vec![note_with_tags(tags); count]));
+        old_package(&old_collection(notes, one_card()))
+    };
+    let bold = "<b>a</b> ".repeat(2_000);
+    vec![
+        (
+            "settings with deep objects",
+            of_settings(&towers(200)),
+            SUCCESS,
+        ),
+        (
+            "settings with 1,500 deep objects",
+            of_settings(&towers(1_500)),
+            LIMIT,
+        ),
+        (
+            "settings with 2,700 deep objects",
+            of_settings(&towers(2_700)),
+            LIMIT,
+        ),
+        (
+            "settings with 2,700 deep objects and a wrong end",
+            of_settings(&(towers(2_700) + "}")),
+            LIMIT,
+        ),
+        (
+            "settings with deep objects and a wrong end",
+            of_settings(&(towers(200) + "}")),
+            MALFORMED,
+        ),
+        ("a note with many quotation marks", quotes(1), SUCCESS),
+        ("5 notes with many quotation marks", quotes(5), LIMIT),
+        ("10 notes with many quotation marks", quotes(10), LIMIT),
+        (
+            "a note with many slashes in its tags",
+            tags(&"/".repeat(30_000), 1),
+            SUCCESS,
+        ),
+        (
+            "15 notes with many slashes in their tags",
+            tags(&"/".repeat(30_000), 15),
+            LIMIT,
+        ),
+        (
+            "15 notes with many short tags",
+            tags(&"/ ".repeat(15_000), 15),
+            LIMIT,
+        ),
+        (
+            "2,000 usual notes and a note with many bold words",
+            usual_notes_and(&[bold], 0),
+            LIMIT,
+        ),
+        (
+            "2,000 usual notes and a note with a long text",
+            usual_notes_and(&["a".repeat(60_000), "a".repeat(60_000)], 0),
+            LIMIT,
+        ),
+        (
+            "2,000 usual notes and a note with many fields",
+            usual_notes_and(&["a\u{1F}".repeat(1_000)], 0),
+            LIMIT,
+        ),
+        (
+            "2,000 usual notes and too many cards for one note",
+            usual_notes_and(&[], 5_000),
+            LIMIT,
+        ),
+    ]
+}

@@ -3,10 +3,11 @@ use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
 use super::{
-    NEW, OLD, QUIZ, ZSTD_BLOCK, ZstdBlock, compressed, entry, raw_blocks, zip, zstd, zstd_frame,
+    NEW, OLD, QUIZ, ZSTD_BLOCK, ZstdBlock, compressed, entry, heavy, raw_blocks, zip, zstd,
+    zstd_frame,
 };
 
-const SUCCESS: i32 = 0;
+pub(super) const SUCCESS: i32 = 0;
 const UNKNOWN: i32 = Failure::UnknownFormat.status();
 pub(super) const MALFORMED: i32 = Failure::Malformed.status();
 pub(super) const LIMIT: i32 = Failure::Limit.status();
@@ -32,6 +33,7 @@ pub(crate) fn cases() -> Vec<Case> {
     [
         package_cases(),
         compressed::cases(),
+        heavy::cases(),
         overflow_cases(),
         schema_cases(),
         row_cases(),
@@ -306,21 +308,52 @@ fn varint(value: usize) -> Vec<u8> {
 }
 
 /// The kind of a value in a record, and its bytes.
-type Value<'v> = (usize, &'v [u8]);
+pub(super) type Value<'v> = (usize, &'v [u8]);
 
-fn text(value: &str) -> Value<'_> {
+pub(super) fn text(value: &str) -> Value<'_> {
     (13 + 2 * value.len(), value.as_bytes())
 }
 
-fn cell(row: u8, values: &[Value<'_>]) -> Vec<u8> {
+fn record(values: &[Value<'_>]) -> Vec<u8> {
     let kinds: Vec<_> = values.iter().flat_map(|(kind, _)| varint(*kind)).collect();
     let mut record = varint(1 + kinds.len());
     record.extend(kinds);
     record.extend(values.iter().flat_map(|(_, bytes)| *bytes));
+    record
+}
+
+pub(super) fn cell(row: u8, values: &[Value<'_>]) -> Vec<u8> {
+    let record = record(values);
     [varint(record.len()), vec![row], record].concat()
 }
 
-const LARGE_PAGE: usize = 1 << 16;
+/// A cell with a record that continues on the page `next`, and the pages of
+/// the other bytes of the record.
+pub(super) fn long_cell(values: &[Value<'_>], next: u32) -> (Vec<u8>, Vec<u8>) {
+    const CONTENT: usize = LARGE_PAGE - 4;
+    const SHORTEST: usize = (LARGE_PAGE - 12) * 32 / 255 - 23;
+    let record = record(values);
+    let local = SHORTEST + (record.len() - SHORTEST) % CONTENT;
+    let local = if local > LARGE_PAGE - 35 {
+        SHORTEST
+    } else {
+        local
+    };
+    let (start, rest) = record.split_at(local);
+    let cell = [&varint(record.len())[..], &[1], start, &next.to_be_bytes()].concat();
+    let count = rest.len().div_ceil(CONTENT) as u32;
+    let pages = (next + 1..)
+        .zip(rest.chunks(CONTENT))
+        .flat_map(|(after, content)| {
+            let after = if after == next + count { 0 } else { after };
+            let mut page = [&after.to_be_bytes()[..], content].concat();
+            page.resize(LARGE_PAGE, 0);
+            page
+        });
+    (cell, pages.collect())
+}
+
+pub(super) const LARGE_PAGE: usize = 1 << 16;
 
 fn leaf(head: &[u8], copies: usize, cells: &[Vec<u8>]) -> Vec<u8> {
     const LEAF: u8 = 13;
@@ -360,9 +393,9 @@ fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
     old_package(&leaf(&file_head(), count, &[cell(1, &values)]))
 }
 
-type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
+pub(super) type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
 
-fn collection(tables: &[Table<'_>]) -> Vec<u8> {
+pub(super) fn collection(tables: &[Table<'_>]) -> Vec<u8> {
     const INTERIOR: u8 = 5;
     let mut pages: Vec<Vec<u8>> = Vec::new();
     let mut objects = Vec::new();
@@ -413,12 +446,12 @@ fn long_description(pages: usize) -> Vec<u8> {
     old_package(&file)
 }
 
-const NOTES: &str = "id integer primary key, mid, tags, flds";
+pub(super) const NOTES: &str = "id integer primary key, mid, tags, flds";
 const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data";
 const NAMES: &str = "id integer primary key, name";
 const FIELDS: &str = "ntid, name";
 
-fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
+pub(super) fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
     let mut leaves = Vec::new();
     let (mut page, mut size) = (Vec::new(), 8);
     for cell in cells {
@@ -433,11 +466,11 @@ fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
     leaves
 }
 
-fn note(kind: &[u8], fields: &str) -> Vec<u8> {
+pub(super) fn note(kind: &[u8], fields: &str) -> Vec<u8> {
     cell(1, &[(0, &[]), (kind.len(), kind), text(""), text(fields)])
 }
 
-fn notes(fields: &[String]) -> Table<'static> {
+pub(super) fn notes(fields: &[String]) -> Table<'static> {
     let cells = fields.iter().map(|fields| note(&[1], fields));
     ("notes", NOTES, pages(cells))
 }
@@ -463,12 +496,12 @@ pub(super) fn one_card() -> Table<'static> {
     ("cards", CARDS, pages([card(&[1], 1)]))
 }
 
-fn cards(count: u32, note: impl Fn(u32) -> u32) -> Table<'static> {
+pub(super) fn cards(count: u32, note: impl Fn(u32) -> u32) -> Table<'static> {
     let id = |at| [&[1, 0x80], &note(at).to_be_bytes()[..]].concat();
     ("cards", CARDS, pages((0..count).map(|at| card(&id(at), 1))))
 }
 
-fn settings(models: &str, count: usize) -> Table<'static> {
+pub(super) fn settings(models: &str, count: usize) -> Table<'static> {
     let row = cell(1, &[text(models), text("{}")]);
     ("col", "models, decks", pages(vec![row; count]))
 }
