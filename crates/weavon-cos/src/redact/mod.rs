@@ -685,11 +685,9 @@ impl Run<'_> {
         let holds = |data: &[u8]| self.redactor.holds_pattern(data);
         let format = image::format(codec);
         let clean = match format {
-            Some(format) if self.options.image_metadata => format.without_metadata(data),
-            Some(format) => format.text_parts(data).map(|mut parts| {
-                parts.retain(|part| holds(&data[part.clone()]));
-                format.without(data, &parts)
-            }),
+            Some(format) => {
+                format.without(data, &|text| self.options.image_metadata || holds(text))
+            }
             None => Some(data.to_vec()),
         };
         let is_clean = match &clean {

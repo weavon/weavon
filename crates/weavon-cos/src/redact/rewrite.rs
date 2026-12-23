@@ -14,7 +14,7 @@ use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::redact::{RedactStats, image, inline_image};
-use crate::serialize::write_dict;
+use crate::serialize::{write_dict, write_object};
 use crate::sort::insert_all;
 use crate::syntax::is_one_of;
 use crate::text;
@@ -341,7 +341,7 @@ impl<'p> Redactor<'p> {
             };
             let format = image::format(&codec);
             if let Some(format) = format.filter(|_| self.strips_images) {
-                let Some(clean) = format.without_metadata(&decoded) else {
+                let Some(clean) = format.without(&decoded, &|_| true) else {
                     self.stats.unchecked += 1;
                     continue;
                 };
@@ -349,8 +349,14 @@ impl<'p> Redactor<'p> {
                     for key in [&b"F"[..], b"DP", b"L"] {
                         dict.remove(key);
                     }
-                    *dict = image::with_codec(dict, &codec);
-                    data.clone_from(&clean);
+                    // The samples can hold `EI`, which ends the data of the image.
+                    let filter = ("ASCIIHexDecode".into(), None);
+                    *dict = image::with_codec(dict, &[&[filter], &codec[..]].concat());
+                    let mut string = Vec::new();
+                    let samples = Object::String(PdfString::hex(clean.as_slice()));
+                    write_object(&samples, &mut string);
+                    // The data has the `>` of a hexadecimal string and not the `<`.
+                    *data = string.split_off(1);
                     decoded = clean;
                     is_stripped = true;
                 }
