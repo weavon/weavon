@@ -735,7 +735,7 @@ impl Breaker {
         node: Option<usize>,
     ) -> (i32, Fit, Scaled, Scaled) {
         let excess = line.width.excess_over(width);
-        let mut shortfall = width - line.width;
+        let mut shortfall = Scaled((-excess).clamp(i32::MIN.into(), i32::MAX.into()) as i32);
         let (badness, fit) = if excess < 0 {
             if !line.is_finite() {
                 if self.last_line_fit > 0

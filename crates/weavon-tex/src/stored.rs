@@ -98,8 +98,7 @@ records! {
     Rule { width height depth }
 }
 
-/// The largest difference of two sizes, for glue of 1sp.
-const LARGEST_GLUE_RATIO: f64 = u32::MAX as f64;
+const LARGEST_GLUE_RATIO: f64 = i32::MAX as f64 - i32::MIN as f64;
 
 choices! {
     Encoding { 0 Utf8 1 Bytes }

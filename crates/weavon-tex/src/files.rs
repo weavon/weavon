@@ -89,8 +89,6 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    /// The check comes before the extension, because `a/..` with `.tex` is a
-    /// different name.
     pub(crate) fn read_host_file(&mut self, name: &str, extension: &str) -> Run<Option<Rc<[u8]>>> {
         let has_file = !matches!(name.rsplit('/').next(), None | Some("" | "."));
         if !has_file || !is_relative_entry_name(name.as_bytes()) {

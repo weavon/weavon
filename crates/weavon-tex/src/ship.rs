@@ -164,7 +164,7 @@ struct Shipper {
 struct Copies {
     next: i64,
     step: i64,
-    end: i64,
+    last: i64,
 }
 
 /// TeX makes the space for leaders larger by this size, because the sizes of
@@ -175,10 +175,9 @@ impl Copies {
     const NONE: Copies = Copies {
         next: 1,
         step: 1,
-        end: 0,
+        last: 0,
     };
 
-    /// Each copy ends in the space, and at a position that fits in 32 bits.
     fn new(kind: LeaderKind, start: Scaled, space: Scaled, size: Scaled, edge: Scaled) -> Self {
         if size <= Scaled::ZERO || space <= Scaled::ZERO {
             return Copies::NONE;
@@ -197,7 +196,7 @@ impl Copies {
         Copies {
             next: start + offset,
             step: size + gap,
-            end: (start + space).min(i64::from(i32::MAX)) - size,
+            last: (start + space).min(i64::from(i32::MAX)) - size,
         }
     }
 }
@@ -207,7 +206,7 @@ impl Iterator for Copies {
 
     fn next(&mut self) -> Option<Scaled> {
         let at = self.next;
-        (at <= self.end).then(|| {
+        (at <= self.last).then(|| {
             self.next += self.step;
             Scaled(at as i32)
         })

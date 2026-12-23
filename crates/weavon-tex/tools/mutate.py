@@ -478,13 +478,20 @@ FAULTS = [
     ),
     (
         "T63",
+        "the rest of the last line has 32 bits",
+        "paragraph.rs",
+        "Scaled((-excess).clamp(i32::MIN.into(), i32::MAX.into()) as i32)",
+        "width - line.width",
+    ),
+    (
+        "T64",
         "a name without a file goes to the host with an extension",
         "files.rs",
         "if !has_file || !is_relative_entry_name(name.as_bytes()) {",
         "if !is_relative_entry_name(name.as_bytes()) {",
     ),
     (
-        "T64",
+        "T65",
         "the name of a font can end a paragraph",
         "execute.rs",
         "&& !self.names.is_font(name)",

@@ -51,7 +51,6 @@ impl Scaled {
     pub(crate) const ZERO: Scaled = Scaled(0);
     pub(crate) const MAX: Scaled = Scaled(MAX_DIMEN);
 
-    /// The exact difference, which can need 33 bits.
     pub(crate) fn excess_over(self, other: Scaled) -> i64 {
         i64::from(self.0) - i64::from(other.0)
     }
@@ -87,8 +86,7 @@ impl Scaled {
 pub(crate) const INFINITELY_BAD: i32 = 10_000;
 
 /// The badness of a line that needs `excess` and has `available` stretch or
-/// shrink. It is approximately 100 times the cube of the ratio. An `excess`
-/// below zero is infinitely bad.
+/// shrink. It is approximately 100 times the cube of the ratio.
 pub(crate) fn badness(excess: i64, available: Scaled) -> i32 {
     // The limits keep the products below 31 bits, and TeX documents depend on
     // the exact result of the rounding.
