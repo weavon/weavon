@@ -450,6 +450,35 @@ fn group_cases() -> Vec<Case> {
             "\\lstnewenvironment{py}{}{}",
             "\\begin{py}\n}\n\\end{py}",
         ),
+        (
+            "lstinline with a bracket in an option",
+            "",
+            "Some \\lstinline[morekeywords={]a}]|}| text",
+        ),
+        (
+            "lstinline with a star and a bracket in an option",
+            "",
+            "Some \\lstinline*[morekeywords={]a}]|}| text",
+        ),
+        (
+            "mintinline with a bracket in an option",
+            "",
+            "Some \\mintinline[foo={]a}]{c}|}| text",
+        ),
+        (
+            "mintinline with a star and a bracket in an option",
+            "",
+            "Some \\mintinline*[foo={]a}]{c}|}| text",
+        ),
+        ("verb with tabs", "", "Some \\verb\t}\t text"),
+        ("verb with a star and tabs", "", "Some \\verb*\t}\t text"),
+        ("verb with U+00A0", "", "Some \\verb\u{a0}}\u{a0} text"),
+        ("verb with U+2003", "", "Some \\verb\u{2003}}\u{2003} text"),
+        ("verb with U+000C", "", "Some \\verb\u{c}}\u{c} text"),
+        ("verb with U+000B", "", "Some \\verb\u{b}}\u{b} text"),
+        ("verb with U+0085", "", "Some \\verb\u{85}}\u{85} text"),
+        ("verb with U+3000", "", "Some \\verb\u{3000}}\u{3000} text"),
+        ("lstinline after a tab", "", "Some \\lstinline\t|}| text"),
     ] {
         groups.extend([
             (
@@ -478,6 +507,24 @@ fn group_cases() -> Vec<Case> {
     for open in ["\\bgroup", "Some { \\begingroup a }"] {
         let text = format!("{open}\n\n\\section{{A}}\n\n{RENEW}");
         groups.push(("group that a command starts", "", text));
+    }
+    for (name, preamble, open) in [
+        ("letter after a command", "", "\\bgroup a \\egroup\u{e9}"),
+        (
+            "colon in a command",
+            "\\ExplSyntaxOn",
+            "\\bgroup a \\egroup:x",
+        ),
+        (
+            "command that starts a group",
+            "\\newcommand{\\op}{\\bgroup}",
+            "\\op",
+        ),
+        ("name of an open brace", "\\let\\op={", "\\op"),
+        ("name of a group command", "\\let\\op\\bgroup", "\\op"),
+    ] {
+        let text = format!("{open}\n\n\\section{{A}}\n\n{RENEW}");
+        groups.push((name, preamble, text));
     }
     let long_code = format!("{{ \\verb|{}}}|", "x".repeat(9000));
     let text = format!("{long_code}\n\n\\section{{A}}\n\n{RENEW}");
@@ -517,6 +564,51 @@ fn group_cases() -> Vec<Case> {
         ] {
             cases.push(case(start, "", &text, end));
         }
+    }
+    cases.push(case(
+        "command that starts an environment",
+        "\\newcommand{\\op}{\\begin{sloppypar}}",
+        &format!("\\op\n\n\\section{{A}}\n\n{RENEW}"),
+        "\\end{sloppypar}",
+    ));
+    for (name, lead) in [
+        (
+            "verbatim preamble",
+            "{\nUse \\verb@\\documentclass@ and \\verb|\\begin{document}|.",
+        ),
+        (
+            "verbatim class and start in a comment",
+            "{\nUse \\verb|\\documentclass| and \\verb@x@. % \\begin{document}",
+        ),
+        (
+            "class in a condition",
+            "\\iffalse\n\\documentclass{article}\n\\fi\n{\n\\verb x % \\begin{document}",
+        ),
+        (
+            "class in a condition after a package",
+            "\\RequirePackage{a} \\iffalse\n\\documentclass{article}\n\\fi\n{\n\\verb x % \\begin{document}",
+        ),
+        (
+            "class in an equation",
+            "$a\n\\documentclass{article}$\n{\n\\verb x % \\begin{document}",
+        ),
+        (
+            "class in an argument",
+            "\\newcommand{\\x}{\n\\documentclass{article}\n}\n{\n\\verb x % \\begin{document}",
+        ),
+        (
+            "class with a longer name",
+            "\\documentclassx{article}\n{\n\\verb x % \\begin{document}",
+        ),
+    ] {
+        cases.push(Case {
+            name,
+            extension: "tex",
+            document: format!(
+                "{lead}\n\n\\section{{A}}\n\n{RENEW}\n\nText.\n\n}}\n\n\\section{{B}}\n\nPlain word here.\n\n\\section{{C}}\n\nEnd.\n"
+            ),
+            edit: ("word here", "\\emph{word} here"),
+        });
     }
     cases
 }
@@ -1015,6 +1107,9 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
         "Some % {",
         "The set $\\{ x \\}$ and \\{",
         "Some \\verb|{| and \\url{https://example.org/a%20b}",
+        "Some \\verb\t{\t and \\verb*|{| and \\nolinkurl{a%b}",
+        "Some \\lstinline[morekeywords={]a}]|{| and \\mintinline{c}|{|",
+        "See \\href{https://example.org/a%20b}{\\textbf{this}} page",
         "\\begin{verbatim}\nint f() {\n\n}\n}\n\\end{verbatim}",
         "{\\small Some \\textbf{text}} % the end",
     ] {
@@ -1022,6 +1117,25 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
             "tex",
             &latex.replace("First text.", text),
             &[("Third text", "Third \\emph{new} text", true)],
+        );
+    }
+    let class = "\\documentclass{article}";
+    let start = "\\begin{document}";
+    let long = "\\newcommand{\\note}[1]{First.\n\n#1}";
+    let equation = "\\newcommand{\\be}{\\begin{equation}}";
+    let options = "% Options\n\\PassOptionsToPackage{unicode}{hyperref}\n\n\\RequirePackage{x}\n";
+    for (before, after) in [
+        ("", long),
+        ("", equation),
+        (options, long),
+        (options, equation),
+        ("\\makeatletter\n\\makeatother\n", ""),
+    ] {
+        let preamble = format!("{before}{class}\n{after}\n{start}");
+        check(
+            "tex",
+            &latex.replace(&format!("{class}\n{start}"), &preamble),
+            &[("Third text", "Third new text", true)],
         );
     }
     let typst = "= One\n\nFirst text.\n\n= Two\n\n#show \"new\": [BOOM]\n\nSecond text.\n\n= Three\n\nThird text.\n";
@@ -1280,6 +1394,64 @@ fn an_edit_that_closes_an_earlier_tag_or_comment_gives_the_page_of_a_full_render
     check("md", code, &[("Now here.", "Now '> here.", true)]);
     let document = "Here a < b and Vec\\<T> hold.\n\nNow here.\n\nLast words.\n";
     check("md", document, &[("Now here.", "Now a > b here.", true)]);
+}
+
+#[test]
+fn an_edit_that_ends_an_earlier_tag_with_mixed_quotation_marks_gives_the_page_of_a_full_render() {
+    let mut texts = Vec::new();
+    for tag in [
+        "<b", "<div", "<span", "<script", "<style", "<a", "</div", "\\\\<b",
+    ] {
+        texts.push(format!("Text {tag} x=a'b\" c='d> words"));
+        texts.push(format!("Text {tag} x=a\"b' c=\"d> words"));
+    }
+    texts.extend(
+        [
+            "\u{4e2d}\u{6587} <b x=a'b\" c='d> words",
+            "Text <b x=a'b\" c='d> e",
+            "Text <b x=a' b=\"c'd> words",
+            "Text <b x=a\" b='c\"d> words",
+            "Text <b x=a' b=c\" d='e> words",
+            "Text <b x=a\" b=c' d=\"e> words",
+            "Text <b y= x=\"a c=\" d> words",
+            "Text <b/x='a> words",
+            "Text <\u{e9} title='a words",
+            "Text <code>&lt;b x</code> and <b title='a words",
+            "\\newcommand{\\x}{a<b}\n\nText $\\x$ and <b title='a words",
+        ]
+        .map(str::to_owned),
+    );
+    let failed: Vec<String> = texts
+        .iter()
+        .flat_map(|text| [(text, "'>"), (text, "\">")])
+        .filter_map(|(text, end)| {
+            let document = format!("{text}\n\nMiddle.\n\nNow here.\n\nLast words.\n");
+            let changed = document.replace("Now here.", &format!("Now {end} here."));
+            let (_, differences) = Client::open("md", &document).compare(&changed);
+            (!differences.is_empty()).then(|| format!("{text:?} {end}: {differences:#?}"))
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} texts:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_edit_after_a_complete_tag_is_a_patch() {
+    for text in [
+        "Text <img src=\"a.png\" alt='b' width=50%> words",
+        "Text <a href=\"https://example.org/a>b\">it's</a> words",
+        "Text <br/> and <input disabled> it's",
+        "<img\n  src=\"a.png\"\n  alt=\"b\">",
+        "See <https://example.org/Zorn's_lemma> and $x<y$ and $a <b$",
+        "<!-- it's a \"comment\" -->\n\nText",
+    ] {
+        let document = format!("{text}\n\nNow here.\n\nLast words.\n");
+        check("md", &document, &[("Now here.", "Now '> \"> here.", true)]);
+    }
 }
 
 struct Random(u64);
