@@ -293,22 +293,23 @@ fn table_records(
     dir: usize,
     limits: &FontLimits,
 ) -> Result<Vec<([u8; 4], Span)>, FontError> {
-    let magic = u32_at(data, dir).ok_or(FontError::Truncated(tag::SFNT))?;
+    const TRUNCATED: FontError = FontError::Truncated(tag::SFNT);
+    let magic = u32_at(data, dir).ok_or(TRUNCATED)?;
     match magic {
         0x0001_0000 | 0x7472_7565 | 0x4F54_544F => {}
         TTCF => return Err(FontError::BadCollection("a face is a nested collection")),
         other => return Err(FontError::BadMagic(other)),
     }
-    let num_tables = u16_at(data, dir + 4).ok_or(FontError::Truncated(tag::SFNT))?;
+    let num_tables = u16_at(data, dir + 4).ok_or(TRUNCATED)?;
     if num_tables > limits.max_table_count {
         return Err(FontError::TooManyTables(num_tables));
     }
     let mut tables: Vec<([u8; 4], Span)> = Vec::with_capacity(usize::from(num_tables));
     for i in 0..usize::from(num_tables) {
         let rec = dir + 12 + 16 * i;
-        let t = tag_at(data, rec).ok_or(FontError::Truncated(tag::SFNT))?;
-        let off = u32_at(data, rec + 8).ok_or(FontError::Truncated(tag::SFNT))?;
-        let len = u32_at(data, rec + 12).ok_or(FontError::Truncated(tag::SFNT))?;
+        let t = tag_at(data, rec).ok_or(TRUNCATED)?;
+        let off = u32_at(data, rec + 8).ok_or(TRUNCATED)?;
+        let len = u32_at(data, rec + 12).ok_or(TRUNCATED)?;
         let off = usize::try_from(off).map_err(|_| FontError::Truncated(t))?;
         let len = usize::try_from(len).map_err(|_| FontError::Truncated(t))?;
         if slice(data, off, len).is_none() {
@@ -398,14 +399,15 @@ impl<'a> Face<'a> {
         if hmtx.len < 4 * usize::from(num_h_metrics) {
             return Err(FontError::Truncated(tag::HMTX));
         }
-        let has_cff = find(tag::CFF).is_some() || find(tag::CFF2).is_some();
-        let has_glyf = find(tag::GLYF).is_some() && find(tag::LOCA).is_some();
-        let has_color_bitmap =
-            find(tag::SBIX).is_some() || find(tag::CBDT).is_some() || find(tag::CBLC).is_some();
-        let has_bitmap = has_color_bitmap || find(tag::EBDT).is_some() || find(tag::EBLC).is_some();
-        let outline = if has_cff {
+        let [loca, glyf, cff, cff2] = [tag::LOCA, tag::GLYF, tag::CFF, tag::CFF2].map(find);
+        let [kern, gpos, gsub] = [tag::KERN, tag::GPOS, tag::GSUB].map(find);
+        let [os2, post, name] = [tag::OS2, tag::POST, tag::NAME].map(find);
+        let has = |tags: &[[u8; 4]]| tables.iter().any(|(t, _)| tags.contains(t));
+        let has_color_bitmap = has(&[tag::SBIX, tag::CBDT, tag::CBLC]);
+        let has_bitmap = has_color_bitmap || has(&[tag::EBDT, tag::EBLC]);
+        let outline = if cff.is_some() || cff2.is_some() {
             OutlineFormat::Cff
-        } else if has_glyf {
+        } else if glyf.is_some() && loca.is_some() {
             OutlineFormat::TrueType
         } else if has_bitmap {
             OutlineFormat::Bitmap
@@ -413,11 +415,11 @@ impl<'a> Face<'a> {
             OutlineFormat::TrueType
         };
         let (loca, glyf) = match outline {
-            OutlineFormat::Cff => (find(tag::LOCA), find(tag::GLYF)),
+            OutlineFormat::Cff => (loca, glyf),
             OutlineFormat::Bitmap => (None, None),
             OutlineFormat::TrueType => {
-                let loca = need(tag::LOCA)?;
-                let glyf = need(tag::GLYF)?;
+                let loca = loca.ok_or(FontError::MissingTable(tag::LOCA))?;
+                let glyf = glyf.ok_or(FontError::MissingTable(tag::GLYF))?;
                 let entry = if loca_long { 4 } else { 2 };
                 if loca.len < (usize::from(num_glyphs) + 1) * entry {
                     return Err(FontError::Truncated(tag::LOCA));
@@ -431,15 +433,12 @@ impl<'a> Face<'a> {
             OutlineFormat::TrueType => {
                 if !has_color_bitmap {
                     false
-                } else if let (Some(loca_span), Some(glyf_span)) = (loca, glyf) {
-                    let start_gid = if num_glyphs > 1 { 1 } else { 0 };
-                    let total = usize::from(num_glyphs - start_gid).max(1);
-                    let mut vector = 0usize;
-                    for gid in start_gid..num_glyphs {
-                        if glyf_has_vector_outline(data, loca_span, glyf_span, loca_long, gid) {
-                            vector += 1;
-                        }
-                    }
+                } else if let (Some(loca), Some(glyf)) = (loca.map(get), glyf.map(get)) {
+                    let glyphs = u16::from(num_glyphs > 1)..num_glyphs;
+                    let total = glyphs.len();
+                    let vector =
+                        glyphs.filter(|&gid| glyf_has_vector_outline(loca, glyf, loca_long, gid));
+                    let vector = vector.count();
                     vector == 0 || vector * 2 < total
                 } else {
                     true
@@ -464,21 +463,21 @@ impl<'a> Face<'a> {
                 loca,
                 glyf,
                 cmap,
-                kern: find(tag::KERN),
-                gpos: find(tag::GPOS),
-                gsub: find(tag::GSUB),
-                os2: find(tag::OS2),
-                post: find(tag::POST),
-                name: find(tag::NAME),
-                cff: find(tag::CFF),
-                cff2: find(tag::CFF2),
+                kern,
+                gpos,
+                gsub,
+                os2,
+                post,
+                name,
+                cff,
+                cff2,
                 units_per_em,
                 num_glyphs,
                 num_h_metrics,
                 loca_long,
                 outline,
                 max_depth: limits.max_composite_depth,
-                cid_keyed: find(tag::CFF).is_some_and(|span| cff_is_cid_keyed(get(span))),
+                cid_keyed: cff.is_some_and(|span| cff_is_cid_keyed(get(span))),
                 has_bitmap,
                 bitmap_only,
             },
@@ -641,10 +640,9 @@ impl<'a> Face<'a> {
             OutlineFormat::Bitmap => false,
             OutlineFormat::Cff => true,
             OutlineFormat::TrueType => {
-                let (Some(loca), Some(glyf)) = (self.idx.loca, self.idx.glyf) else {
-                    return false;
-                };
-                glyf_has_vector_outline(self.data, loca, glyf, self.idx.loca_long, g.0)
+                let loca = self.opt_table(self.idx.loca);
+                let glyf = self.opt_table(self.idx.glyf);
+                glyf_has_vector_outline(loca, glyf, self.idx.loca_long, g.0)
             }
         }
     }

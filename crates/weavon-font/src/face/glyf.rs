@@ -1,6 +1,8 @@
-use super::{Face, GlyphId, OutlineFormat, PathSink, Rect, Span, bad, tag};
+use std::ops::Range;
+
+use super::{Face, GlyphId, OutlineFormat, PathSink, Rect, bad, tag};
 use crate::error::FontError;
-use crate::reader::{i16_at, u8_at, u16_at, u32_at};
+use crate::reader::{f2dot14_at, i8_at, i16_at, offset32_at, u8_at, u16_at};
 
 /// The largest number of components that one outline call visits.
 const MAX_COMPONENTS: usize = 4096;
@@ -54,10 +56,6 @@ pub(crate) enum GlyphData<'a> {
     Composite(&'a [u8]),
 }
 
-fn f2dot14(v: i16) -> f32 {
-    f32::from(v) / 16384.0
-}
-
 /// Applies the affine transform `t` to a point.
 fn apply(t: &[f32; 6], x: f32, y: f32) -> (f32, f32) {
     (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
@@ -79,119 +77,109 @@ const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// Parses a simple glyph. `data` holds the whole glyph record.
 pub(crate) fn parse_simple(data: &[u8]) -> Result<Simple, FontError> {
-    let t = tag::GLYF;
-    let trunc = FontError::Truncated(t);
-    let n_contours = usize::try_from(i16_at(data, 0).ok_or(trunc.clone())?)
-        .map_err(|_| bad(t, "negative contour count in simple glyph"))?;
-    let mut end_pts = Vec::with_capacity(n_contours);
-    let mut prev: Option<u16> = None;
+    read_simple(data)
+        .ok_or(FontError::Truncated(tag::GLYF))?
+        .map_err(|reason| bad(tag::GLYF, reason))
+}
+
+/// Reads a simple glyph. The result is `None` when the data is too short.
+fn read_simple(data: &[u8]) -> Option<Result<Simple, &'static str>> {
+    let Ok(n_contours) = usize::try_from(i16_at(data, 0)?) else {
+        return Some(Err("negative contour count in simple glyph"));
+    };
+    let mut end_pts: Vec<u16> = Vec::with_capacity(n_contours);
     for i in 0..n_contours {
-        let e = u16_at(data, 10 + 2 * i).ok_or(trunc.clone())?;
-        if prev.is_some_and(|p| e <= p) {
-            return Err(bad(t, "contour end points are not increasing"));
+        let end = u16_at(data, 10 + 2 * i)?;
+        if end_pts.last().is_some_and(|&last| end <= last) {
+            return Some(Err("contour end points are not increasing"));
         }
-        prev = Some(e);
-        end_pts.push(e);
+        end_pts.push(end);
     }
-    let n_points = prev.map_or(0, |p| usize::from(p) + 1);
-    let ilen_pos = 10 + 2 * n_contours;
-    let ilen = usize::from(u16_at(data, ilen_pos).ok_or(trunc.clone())?);
-    let istart = ilen_pos + 2;
-    let iend = istart + ilen;
+    let n_points = end_pts.last().map_or(0, |&last| usize::from(last) + 1);
+    let istart = 12 + 2 * n_contours;
+    let iend = istart + usize::from(u16_at(data, istart - 2)?);
     if iend > data.len() {
-        return Err(trunc);
+        return None;
     }
     let mut pos = iend;
     let mut flags = Vec::with_capacity(n_points);
     while flags.len() < n_points {
-        let f = u8_at(data, pos).ok_or(trunc.clone())?;
+        let flag = u8_at(data, pos)?;
         pos += 1;
-        let mut count = 1usize;
-        if f & 0x08 != 0 {
-            count += usize::from(u8_at(data, pos).ok_or(trunc.clone())?);
+        let mut count = 1;
+        if flag & 0x08 != 0 {
+            count += usize::from(u8_at(data, pos)?);
             pos += 1;
         }
-        for _ in 0..count.min(n_points - flags.len()) {
-            flags.push(f);
-        }
+        flags.resize(n_points.min(flags.len() + count), flag);
     }
-    let mut xs = Vec::with_capacity(n_points);
-    let mut v = 0i32;
-    for &f in &flags {
-        if f & 0x02 != 0 {
-            let b = i32::from(u8_at(data, pos).ok_or(trunc.clone())?);
-            pos += 1;
-            v += if f & 0x10 != 0 { b } else { -b };
-        } else if f & 0x10 == 0 {
-            v += i32::from(i16_at(data, pos).ok_or(trunc.clone())?);
-            pos += 2;
+    let mut axis = |short: u8, same: u8| {
+        let mut value = 0i32;
+        let mut values = Vec::with_capacity(n_points);
+        for flag in &flags {
+            if flag & short != 0 {
+                let delta = i32::from(u8_at(data, pos)?);
+                pos += 1;
+                value += if flag & same != 0 { delta } else { -delta };
+            } else if flag & same == 0 {
+                value += i32::from(i16_at(data, pos)?);
+                pos += 2;
+            }
+            values.push(value);
         }
-        xs.push(v);
-    }
-    let mut points = Vec::with_capacity(n_points);
-    v = 0;
-    for (&f, &x) in flags.iter().zip(&xs) {
-        if f & 0x04 != 0 {
-            let b = i32::from(u8_at(data, pos).ok_or(trunc.clone())?);
-            pos += 1;
-            v += if f & 0x20 != 0 { b } else { -b };
-        } else if f & 0x20 == 0 {
-            v += i32::from(i16_at(data, pos).ok_or(trunc.clone())?);
-            pos += 2;
-        }
-        points.push((x, v, f & 0x01 != 0));
-    }
-    Ok(Simple {
+        Some(values)
+    };
+    let (xs, ys) = (axis(0x02, 0x10)?, axis(0x04, 0x20)?);
+    let places = xs.into_iter().zip(ys);
+    let points = places
+        .zip(&flags)
+        .map(|((x, y), flag)| (x, y, flag & 0x01 != 0));
+    Some(Ok(Simple {
         end_pts,
-        points,
+        points: points.collect(),
         instructions: (istart, iend),
         end: pos,
-    })
+    }))
 }
 
 /// Parses the component records of a composite glyph.
 pub(crate) fn parse_composite(data: &[u8]) -> Result<Composite, FontError> {
-    let trunc = FontError::Truncated(tag::GLYF);
+    read_composite(data).ok_or(FontError::Truncated(tag::GLYF))
+}
+
+fn read_composite(data: &[u8]) -> Option<Composite> {
     let mut pos = 10usize;
     let mut components = Vec::new();
     loop {
-        let flags = u16_at(data, pos).ok_or(trunc.clone())?;
-        let glyph = u16_at(data, pos + 2).ok_or(trunc.clone())?;
+        let flags = u16_at(data, pos)?;
         let glyph_pos = pos + 2;
+        let glyph = u16_at(data, glyph_pos)?;
         pos += 4;
-        let xy = flags & comp::ARGS_ARE_XY_VALUES != 0;
         let (dx, dy) = if flags & comp::ARG_1_AND_2_ARE_WORDS != 0 {
-            let a = i16_at(data, pos).ok_or(trunc.clone())?;
-            let b = i16_at(data, pos + 2).ok_or(trunc.clone())?;
             pos += 4;
-            (f32::from(a), f32::from(b))
+            (i16_at(data, pos - 4)?, i16_at(data, pos - 2)?)
         } else {
-            let a = u8_at(data, pos).ok_or(trunc.clone())?;
-            let b = u8_at(data, pos + 1).ok_or(trunc.clone())?;
             pos += 2;
-            (
-                f32::from(i8::from_be_bytes([a])),
-                f32::from(i8::from_be_bytes([b])),
-            )
+            (i8_at(data, pos - 2)?.into(), i8_at(data, pos - 1)?.into())
         };
         // Point matching is rare; it places the component without offset.
-        let (dx, dy) = if xy { (dx, dy) } else { (0.0, 0.0) };
-        let mut m = [1.0, 0.0, 0.0, 1.0];
-        if flags & comp::WE_HAVE_A_SCALE != 0 {
-            let s = f2dot14(i16_at(data, pos).ok_or(trunc.clone())?);
-            pos += 2;
-            m = [s, 0.0, 0.0, s];
+        let (dx, dy) = if flags & comp::ARGS_ARE_XY_VALUES != 0 {
+            (f32::from(dx), f32::from(dy))
+        } else {
+            (0.0, 0.0)
+        };
+        let scale = |k: usize| f2dot14_at(data, pos + 2 * k);
+        let (m, size) = if flags & comp::WE_HAVE_A_SCALE != 0 {
+            let s = scale(0)?;
+            ([s, 0.0, 0.0, s], 2)
         } else if flags & comp::WE_HAVE_AN_X_AND_Y_SCALE != 0 {
-            let sx = f2dot14(i16_at(data, pos).ok_or(trunc.clone())?);
-            let sy = f2dot14(i16_at(data, pos + 2).ok_or(trunc.clone())?);
-            pos += 4;
-            m = [sx, 0.0, 0.0, sy];
+            ([scale(0)?, 0.0, 0.0, scale(1)?], 4)
         } else if flags & comp::WE_HAVE_A_TWO_BY_TWO != 0 {
-            for (k, slot) in m.iter_mut().enumerate() {
-                *slot = f2dot14(i16_at(data, pos + 2 * k).ok_or(trunc.clone())?);
-            }
-            pos += 8;
-        }
+            ([scale(0)?, scale(1)?, scale(2)?, scale(3)?], 8)
+        } else {
+            ([1.0, 0.0, 0.0, 1.0], 0)
+        };
+        pos += size;
         let (ex, ey) = if flags & comp::SCALED_COMPONENT_OFFSET != 0 {
             (m[0] * dx + m[2] * dy, m[1] * dx + m[3] * dy)
         } else {
@@ -207,14 +195,14 @@ pub(crate) fn parse_composite(data: &[u8]) -> Result<Composite, FontError> {
             break;
         }
     }
-    Ok(Composite {
+    Some(Composite {
         components,
         end: pos,
     })
 }
 
 /// Sends one closed contour of quadratic points to `sink`.
-fn emit_contour(pts: &[(f32, f32, bool)], sink: &mut impl PathSink) {
+fn emit_contour(pts: &[(f32, f32, bool)], sink: &mut dyn PathSink) {
     let n = pts.len();
     let (Some(&first), Some(&last)) = (pts.first(), pts.last()) else {
         return;
@@ -259,76 +247,48 @@ struct Budget {
     points: usize,
 }
 
+/// Returns the place of a glyph in the `glyf` table.
+fn glyph_range(loca: &[u8], loca_long: bool, gid: u16) -> Option<Range<usize>> {
+    let offset = |index: usize| {
+        if loca_long {
+            offset32_at(loca, 4 * index)
+        } else {
+            Some(2 * usize::from(u16_at(loca, 2 * index)?))
+        }
+    };
+    let index = usize::from(gid);
+    Some(offset(index)?..offset(index + 1)?)
+}
+
 /// Returns `true` when `gid` in a TrueType `glyf` table has a real vector
 /// outline (a composite glyph, or a simple glyph with at least one contour of
 /// three or more points). Color bitmap fonts such as Apple Color Emoji store
 /// 1-point dummy contours in `glyf` solely to provide bounding boxes for
 /// `sbix` strikes; those return `false`.
-pub(super) fn glyf_has_vector_outline(
-    data: &[u8],
-    loca: Span,
-    glyf: Span,
-    loca_long: bool,
-    gid: u16,
-) -> bool {
-    let loca_bytes = data
-        .get(loca.off..loca.off.saturating_add(loca.len))
-        .unwrap_or_default();
-    let glyf_bytes = data
-        .get(glyf.off..glyf.off.saturating_add(glyf.len))
-        .unwrap_or_default();
-    let i = usize::from(gid);
-    let (start, end) = if loca_long {
-        (
-            u32_at(loca_bytes, 4 * i).and_then(|v| usize::try_from(v).ok()),
-            u32_at(loca_bytes, 4 * i + 4).and_then(|v| usize::try_from(v).ok()),
-        )
-    } else {
-        (
-            u16_at(loca_bytes, 2 * i).map(|v| 2 * usize::from(v)),
-            u16_at(loca_bytes, 2 * i + 2).map(|v| 2 * usize::from(v)),
-        )
-    };
-    let (Some(start), Some(end)) = (start, end) else {
-        return false;
-    };
-    if start >= end {
-        return false;
-    }
-    let Some(glyph) = glyf_bytes.get(start..end) else {
-        return false;
-    };
-    if glyph.len() < 10 {
-        return false;
-    }
-    let Some(n_contours) = i16_at(glyph, 0) else {
-        return false;
-    };
-    if n_contours < 0 {
-        return true;
-    }
-    let Ok(n_contours) = usize::try_from(n_contours) else {
-        return false;
-    };
-    if n_contours == 0 {
-        return false;
-    }
-    let mut prev: Option<u16> = None;
-    for k in 0..n_contours {
-        let Some(end_pt) = u16_at(glyph, 10 + 2 * k) else {
-            return false;
-        };
-        let count = match prev {
-            None => usize::from(end_pt) + 1,
-            Some(p) if end_pt > p => usize::from(end_pt - p),
-            Some(_) => return false,
-        };
-        if count >= 3 {
-            return true;
+pub(super) fn glyf_has_vector_outline(loca: &[u8], glyf: &[u8], loca_long: bool, gid: u16) -> bool {
+    let has_outline = || {
+        let glyph = glyf.get(glyph_range(loca, loca_long, gid)?)?;
+        if glyph.len() < 10 {
+            return None;
         }
-        prev = Some(end_pt);
-    }
-    false
+        let Ok(n_contours) = usize::try_from(i16_at(glyph, 0)?) else {
+            return Some(true);
+        };
+        // The number of points up to the end of the contour before.
+        let mut before = 0;
+        for k in 0..n_contours {
+            let points = usize::from(u16_at(glyph, 10 + 2 * k)?) + 1;
+            if points <= before {
+                return None;
+            }
+            if points - before >= 3 {
+                return Some(true);
+            }
+            before = points;
+        }
+        None
+    };
+    has_outline().unwrap_or(false)
 }
 
 impl<'a> Face<'a> {
@@ -342,21 +302,8 @@ impl<'a> Face<'a> {
         }
         let loca = self.opt_table(self.idx.loca);
         let glyf = self.opt_table(self.idx.glyf);
-        let i = usize::from(g.0);
-        let (start, end) = if self.idx.loca_long {
-            (
-                u32_at(loca, 4 * i).and_then(|v| usize::try_from(v).ok()),
-                u32_at(loca, 4 * i + 4).and_then(|v| usize::try_from(v).ok()),
-            )
-        } else {
-            (
-                u16_at(loca, 2 * i).map(|v| 2 * usize::from(v)),
-                u16_at(loca, 2 * i + 2).map(|v| 2 * usize::from(v)),
-            )
-        };
-        let (Some(start), Some(end)) = (start, end) else {
-            return Err(FontError::Truncated(tag::LOCA));
-        };
+        let Range { start, end } =
+            glyph_range(loca, self.idx.loca_long, g.0).ok_or(FontError::Truncated(tag::LOCA))?;
         if start == end {
             return Ok(GlyphData::Empty);
         }
@@ -421,13 +368,14 @@ impl<'a> Face<'a> {
         self.outline_rec(g, &IDENTITY, 0, &mut budget, sink)
     }
 
+    // A trait object, so that the program has one copy for all sinks.
     fn outline_rec(
         &self,
         g: GlyphId,
         t: &[f32; 6],
         depth: u8,
         budget: &mut Budget,
-        sink: &mut impl PathSink,
+        sink: &mut dyn PathSink,
     ) -> Result<(), FontError> {
         match self.glyph_data(g)? {
             GlyphData::Empty => Ok(()),

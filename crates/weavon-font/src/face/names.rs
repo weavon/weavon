@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use super::Face;
 use crate::reader::{slice, u16_at};
 
@@ -31,70 +29,28 @@ impl<'a> Face<'a> {
         const MAX_LOOKUP_NAMES: usize = 64;
         const MAX_LOOKUP_NAME_BYTES: usize = 64 * 1024;
 
-        let name = self.opt_table(self.idx.name);
-        let (Some(count), Some(storage)) = (u16_at(name, 2), u16_at(name, 4)) else {
-            return Vec::new();
-        };
-        let count = usize::from(count);
-        let storage = usize::from(storage);
-        let mut out = Vec::new();
-        let mut seen: HashSet<(u16, String)> = HashSet::new();
+        let mut out: Vec<(u16, String)> = Vec::new();
         let mut decoded_bytes = 0usize;
-        for i in 0..count {
+        for record in self.name_records() {
             if out.len() >= MAX_LOOKUP_NAMES || decoded_bytes >= MAX_LOOKUP_NAME_BYTES {
                 break;
             }
-            let r = 6 + 12 * i;
-            let (Some(p), Some(e), Some(nid), Some(len), Some(off)) = (
-                u16_at(name, r),
-                u16_at(name, r + 2),
-                u16_at(name, r + 6),
-                u16_at(name, r + 8),
-                u16_at(name, r + 10),
-            ) else {
-                break;
-            };
-            if !matches!(nid, 1 | 4 | 6 | 16) {
-                continue;
-            }
-            let utf16 = match (p, e) {
-                (3, 1 | 10) | (0, _) => true,
-                (1, 0) => false,
-                _ => continue,
-            };
-            let Some(bytes) = slice(name, storage + usize::from(off), usize::from(len)) else {
+            let (Some(encoding), 1 | 4 | 6 | 16) = (record.encoding, record.id) else {
                 continue;
             };
-            if bytes.is_empty() {
-                continue;
-            }
             let remaining = MAX_LOOKUP_NAME_BYTES - decoded_bytes;
-            if bytes.len() > remaining {
-                continue;
-            }
-            let text: String = if utf16 {
-                let units = bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|&pair| u16::from_be_bytes(pair));
-                char::decode_utf16(units)
-                    .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
-                    .collect()
-            } else {
-                bytes
-                    .iter()
-                    .map(|&b| if b < 0x80 { char::from(b) } else { '?' })
-                    .collect()
-            };
+            let bytes = record
+                .bytes
+                .filter(|bytes| (1..=remaining).contains(&bytes.len()));
+            let Some(bytes) = bytes else { continue };
+            let text = encoding.decode(bytes);
             decoded_bytes = decoded_bytes.saturating_add(bytes.len().max(text.len()));
             if text.is_empty() || text.len() > remaining {
                 continue;
             }
-            let key = (nid, text);
-            if !seen.contains(&key) {
-                out.push(key.clone());
-                seen.insert(key);
+            let name = (record.id, text);
+            if !out.contains(&name) {
+                out.push(name);
             }
         }
         out
@@ -103,55 +59,81 @@ impl<'a> Face<'a> {
     /// Returns the text of a `name` ID, for example the name of an axis or of
     /// a named instance. An English record has priority.
     pub fn name_string(&self, id: u16) -> Option<String> {
-        let name = self.opt_table(self.idx.name);
-        let count = usize::from(u16_at(name, 2)?);
-        let storage = usize::from(u16_at(name, 4)?);
-        let mut best: Option<(u8, &[u8], bool)> = None;
-        for i in 0..count {
-            let r = 6 + 12 * i;
-            let (Some(p), Some(e), Some(lang), Some(nid), Some(len), Some(off)) = (
-                u16_at(name, r),
-                u16_at(name, r + 2),
-                u16_at(name, r + 4),
-                u16_at(name, r + 6),
-                u16_at(name, r + 8),
-                u16_at(name, r + 10),
-            ) else {
-                break;
-            };
-            if nid != id {
-                continue;
-            }
-            let (score, utf16) = match (p, e) {
-                (3, 1 | 10) if lang == 0x409 => (4, true),
-                (3, 1 | 10) => (3, true),
-                (0, _) => (2, true),
-                (1, 0) if lang == 0 => (1, false),
+        let mut best: Option<(u8, Encoding, &[u8])> = None;
+        for record in self.name_records().filter(|record| record.id == id) {
+            let (score, encoding) = match (record.platform, record.encoding) {
+                (3, Some(encoding)) if record.language == 0x409 => (4, encoding),
+                (3, Some(encoding)) => (3, encoding),
+                (0, Some(encoding)) => (2, encoding),
+                (1, Some(encoding)) if record.language == 0 => (1, encoding),
                 _ => continue,
             };
-            let Some(bytes) = slice(name, storage + usize::from(off), usize::from(len)) else {
-                continue;
-            };
-            if best.is_none_or(|(s, _, _)| score > s) {
-                best = Some((score, bytes, utf16));
+            if let Some(bytes) = record.bytes
+                && best.is_none_or(|(best, ..)| score > best)
+            {
+                best = Some((score, encoding, bytes));
             }
         }
-        let (_, bytes, utf16) = best?;
-        let text: String = if utf16 {
-            let units = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| u16::from_be_bytes(pair));
-            char::decode_utf16(units)
-                .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect()
-        } else {
-            bytes
+        let (_, encoding, bytes) = best?;
+        Some(encoding.decode(bytes)).filter(|text| !text.is_empty())
+    }
+
+    /// Returns the complete records of the `name` table.
+    fn name_records(&self) -> impl Iterator<Item = NameRecord<'a>> + use<'a> {
+        let name = self.opt_table(self.idx.name);
+        let header = u16_at(name, 2).zip(u16_at(name, 4));
+        let (count, storage) = header.unwrap_or_default();
+        (0..usize::from(count)).map_while(move |index| {
+            let record = slice(name, 6 + 12 * index, 12)?;
+            let field = |at: usize| u16_at(record, at);
+            let platform = field(0)?;
+            let start = usize::from(storage) + usize::from(field(10)?);
+            Some(NameRecord {
+                platform,
+                encoding: match (platform, field(2)?) {
+                    (3, 1 | 10) | (0, _) => Some(Encoding::Utf16),
+                    (1, 0) => Some(Encoding::MacRoman),
+                    _ => None,
+                },
+                language: field(4)?,
+                id: field(6)?,
+                bytes: slice(name, start, usize::from(field(8)?)),
+            })
+        })
+    }
+}
+
+struct NameRecord<'a> {
+    platform: u16,
+    /// The encoding of the text, or `None` for an encoding that the reader
+    /// does not know.
+    encoding: Option<Encoding>,
+    language: u16,
+    id: u16,
+    /// The text, or `None` when the record points outside the table.
+    bytes: Option<&'a [u8]>,
+}
+
+#[derive(Clone, Copy)]
+enum Encoding {
+    Utf16,
+    MacRoman,
+}
+
+impl Encoding {
+    fn decode(self, bytes: &[u8]) -> String {
+        match self {
+            Self::Utf16 => {
+                let pairs = bytes.as_chunks::<2>().0;
+                let units = pairs.iter().map(|&pair| u16::from_be_bytes(pair));
+                char::decode_utf16(units)
+                    .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+                    .collect()
+            }
+            Self::MacRoman => bytes
                 .iter()
                 .map(|&b| if b < 0x80 { char::from(b) } else { '?' })
-                .collect()
-        };
-        if text.is_empty() { None } else { Some(text) }
+                .collect(),
+        }
     }
 }
