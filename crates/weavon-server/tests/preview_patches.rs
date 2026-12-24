@@ -400,8 +400,8 @@ fn markdown(
     }
 }
 
-/// Documents that change `\\emph` in a group of more paragraphs. The text before
-/// the change has a `}` that does not close the group.
+/// Documents that change `\emph` in a group of more than one paragraph. Most of
+/// them have a `}` before the change that does not close the group.
 fn group_cases() -> Vec<Case> {
     const RENEW: &str = "\\renewcommand{\\emph}[1]{HI #1}";
     let quote = "\\begin{quote}\nQ.\n\\end{quote}";
@@ -479,15 +479,46 @@ fn group_cases() -> Vec<Case> {
         let text = format!("{open}\n\n\\section{{A}}\n\n{RENEW}");
         groups.push(("group that a command starts", "", text));
     }
-    let case = |(name, preamble, text): (&'static str, &str, String)| {
-        let mut case = latex(name, &text, "\\emph{word} here");
-        case.document = case.document.replace("Intro.\n", "Intro.\n\n}\n").replace(
-            "\\begin{document}",
-            &format!("{preamble}\n\\begin{{document}}"),
-        );
+    let long_code = format!("{{ \\verb|{}}}|", "x".repeat(9000));
+    let text = format!("{long_code}\n\n\\section{{A}}\n\n{RENEW}");
+    groups.push(("long verb", "", text));
+    let case = |name, preamble: &str, text: &str, end: &str| {
+        let mut case = latex(name, text, "\\emph{word} here");
+        case.document = case
+            .document
+            .replace("Intro.\n", &format!("Intro.\n\n{end}\n"))
+            .replace(
+                "\\begin{document}",
+                &format!("{preamble}\n\\begin{{document}}"),
+            );
         case
     };
-    groups.into_iter().map(case).collect()
+    let mut cases: Vec<_> = groups
+        .into_iter()
+        .map(|(name, preamble, text)| case(name, preamble, &text, "}"))
+        .collect();
+    for (start, end) in [
+        ("\\begin{sloppypar}", "\\end{sloppypar}"),
+        ("\\begin {sloppypar}", "\\end{sloppypar}"),
+        (
+            "\\begin{sloppypar}\n\\iffalse\n\\end{sloppypar}\n\\fi",
+            "\\end{sloppypar}",
+        ),
+        (
+            "\\let\\start\\begin\n\\start{sloppypar}",
+            "\\end{sloppypar}",
+        ),
+        ("\\begin{obeylines}", "\\end{obeylines}"),
+    ] {
+        for text in [
+            format!("{start}\n\n\\section{{A}}\n\n{RENEW}"),
+            format!("{start}\n\nText.\n\n\\section{{A}}\n\n{RENEW}"),
+            format!("{start}\n\n{RENEW}\n\n\\section{{A}}"),
+        ] {
+            cases.push(case(start, "", &text, end));
+        }
+    }
+    cases
 }
 
 fn cases() -> Vec<Case> {
