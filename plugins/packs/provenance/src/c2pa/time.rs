@@ -28,9 +28,13 @@ pub(super) struct Time {
 impl Time {
     /// Reads digits such as `20261222083000`.
     pub(super) fn parse(digits: &[u8]) -> Option<Time> {
+        Self::parse_with_offset(digits, 0)
+    }
+
+    fn parse_with_offset(digits: &[u8], offset: i64) -> Option<Time> {
         let (year, parts) = digits.split_first_chunk::<4>()?;
         let year = number(year)?;
-        Self::with_year(year, parts)
+        Self::with_year(year, parts, offset)
     }
 
     /// Reads digits such as `261222083000`. The year is in 1950 to 2049 (RFC 5280,
@@ -39,18 +43,31 @@ impl Time {
         let (year, parts) = digits.split_first_chunk::<2>()?;
         let year = number(year)?;
         let century = if year < 50 { 2000 } else { 1900 };
-        Self::with_year(century + year, parts)
+        Self::with_year(century + year, parts, 0)
     }
 
-    fn with_year(year: u32, digits: &[u8]) -> Option<Time> {
+    /// `offset` is the number of minutes from UTC to the time. Only the last minute
+    /// of a month in UTC can have a leap second (RFC 3339, section 5.7).
+    fn with_year(year: u32, digits: &[u8], offset: i64) -> Option<Time> {
+        const LAST_MINUTE: i64 = 24 * 60 - 1;
+        const LAST_MINUTE_OF_NEXT_DAY: i64 = LAST_MINUTE + 24 * 60;
         let digits: &[u8; 10] = digits.try_into().ok()?;
         let mut parts = [0; 5];
         for (part, pair) in parts.iter_mut().zip(digits.as_chunks::<2>().0) {
             *part = number(pair)?;
         }
         let [month, day, hour, minute, second] = parts;
-        let is_valid =
-            (1..=days(year, month)).contains(&day) && hour < 24 && minute < 60 && second <= 60;
+        let last_day = days(year, month);
+        let has_leap_second = match i64::from(hour * 60 + minute) - offset {
+            -1 => day == 1,
+            LAST_MINUTE => day == last_day,
+            LAST_MINUTE_OF_NEXT_DAY => day + 1 == last_day,
+            _ => false,
+        };
+        let is_valid = (1..=last_day).contains(&day)
+            && hour < 24
+            && minute < 60
+            && (second < 60 || (second == 60 && has_leap_second));
         is_valid.then_some(Time { year, parts })
     }
 }
@@ -87,23 +104,27 @@ pub(super) fn without_fraction(text: &str) -> Option<&str> {
 pub(super) fn is_rfc_3339(text: &str) -> bool {
     const LEN: usize = "2026-12-22T08:30:00".len();
     const OFFSET_LEN: usize = "+01:00".len();
-    let is_offset = |text: &str| {
-        let hours = text
-            .strip_prefix(['+', '-'])
-            .and_then(|text| text.split_once(':'));
-        hours.is_some_and(|(hour, minute)| {
-            let is_below = |text: &str, end| {
-                text.len() == 2 && is_digits(text) && text.parse().is_ok_and(|n: u8| n < end)
-            };
-            is_below(hour, 24) && is_below(minute, 60)
-        })
+    let minutes = |text: &str| {
+        let (sign, text) = match text.strip_prefix('-') {
+            Some(text) => (-1, text),
+            None => (1, text.strip_prefix('+')?),
+        };
+        let (hour, minute) = text.split_once(':')?;
+        let below = |text: &str, end| {
+            let number = (text.len() == 2).then(|| number(text.as_bytes()))?;
+            number.filter(|number| *number < end).map(i64::from)
+        };
+        Some(sign * (below(hour, 24)? * 60 + below(minute, 60)?))
     };
     let offset_at = text.len().saturating_sub(OFFSET_LEN);
-    let time = text.strip_suffix('Z').or_else(|| {
-        let (time, offset) = text.split_at_checked(offset_at)?;
-        is_offset(offset).then_some(time)
-    });
-    let Some(time) = time.and_then(without_fraction) else {
+    let parts = match text.strip_suffix('Z') {
+        Some(time) => Some((time, 0)),
+        None => text
+            .split_at_checked(offset_at)
+            .and_then(|(time, offset)| Some((time, minutes(offset)?))),
+    };
+    let time = parts.and_then(|(time, offset)| Some((without_fraction(time)?, offset)));
+    let Some((time, offset)) = time else {
         return false;
     };
     let has_marks = time.len() == LEN
@@ -111,5 +132,5 @@ pub(super) fn is_rfc_3339(text: &str) -> bool {
             .iter()
             .all(|(at, mark)| time.as_bytes().get(*at) == Some(mark));
     let digits: String = time.split(['-', 'T', ':']).collect();
-    has_marks && Time::parse(digits.as_bytes()).is_some()
+    has_marks && Time::parse_with_offset(digits.as_bytes(), offset).is_some()
 }
