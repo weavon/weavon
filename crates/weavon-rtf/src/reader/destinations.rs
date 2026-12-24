@@ -8,7 +8,7 @@ use weavon_core::shared::IntoText as _;
 use super::{
     Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
 };
-use crate::lexer::{CodePage, Token};
+use crate::lexer::{CodePage, Token, Word};
 
 impl Parser<'_> {
     #[allow(
@@ -18,7 +18,7 @@ impl Parser<'_> {
     pub(super) fn group(
         &mut self,
         tokens: &[Token<'_>],
-        name: &str,
+        name: Word,
         start: usize,
         end: usize,
         state: State,
@@ -26,65 +26,68 @@ impl Parser<'_> {
         link: Option<&str>,
     ) -> Result<bool> {
         let at = self.budget.trace.at;
-        weavon_ast::match_name! { name,
-            "fonttbl" => self.fonts(tokens, start, end),
-            "stylesheet" => self.stylesheet(tokens, start, end),
-            "listtable" => {
-                for (start, end) in named(tokens, start, end, "list") {
-                    if let Some(id) = number(tokens, start, end, "listid") {
-                        let levels = named(tokens, start, end, "listlevel")
-                            .into_iter()
+        match name {
+            Word::Fonttbl => self.fonts(tokens, start, end),
+            Word::Stylesheet => self.stylesheet(tokens, start, end),
+            Word::Listtable => {
+                for (start, end) in named(tokens, start, end, Word::List) {
+                    if let Some(id) = number(tokens, start, end, Word::Listid) {
+                        let levels = named(tokens, start, end, Word::Listlevel)
                             .map(|(start, end)| Level {
-                                kind: number(tokens, start, end, "levelnfc").unwrap_or(0),
-                                start: number(tokens, start, end, "levelstartat").unwrap_or(1),
+                                kind: number(tokens, start, end, Word::Levelnfc).unwrap_or(0),
+                                start: number(tokens, start, end, Word::Levelstartat).unwrap_or(1),
                             })
                             .collect();
                         self.definitions.lists.set(id, levels);
                     }
                 }
-            },
-            "listoverridetable" => {
-                for (start, end) in named(tokens, start, end, "listoverride") {
+            }
+            Word::Listoverridetable => {
+                for (start, end) in named(tokens, start, end, Word::Listoverride) {
                     if let (Some(id), Some(list)) = (
-                        number(tokens, start, end, "ls"),
-                        number(tokens, start, end, "listid"),
+                        number(tokens, start, end, Word::Ls),
+                        number(tokens, start, end, Word::Listid),
                     ) {
-                        let start = named(tokens, start, end, "lfolevel")
-                            .first()
-                            .and_then(|(start, end)| number(tokens, *start, *end, "levelstartat"));
+                        let start = named(tokens, start, end, Word::Lfolevel).next().and_then(
+                            |(start, end)| number(tokens, start, end, Word::Levelstartat),
+                        );
                         self.definitions.overrides.set(id, (list, start));
                     }
                 }
-            },
-            "pn" => {
-                if let Some(id) = number(tokens, start, end, "ls") {
+            }
+            Word::Pn => {
+                if let Some(id) = number(tokens, start, end, Word::Ls) {
                     let mut kind = 0;
                     for token in direct(tokens, start, end) {
                         kind = match token {
-                            Token::Word("pnlvlblt", _) => 23,
-                            Token::Word("pnucrm", _) => 1,
-                            Token::Word("pnlcrm", _) => 2,
-                            Token::Word("pnucltr", _) => 3,
-                            Token::Word("pnlcltr", _) => 4,
+                            Token::Word(Word::Pnlvlblt, _) => 23,
+                            Token::Word(Word::Pnucrm, _) => 1,
+                            Token::Word(Word::Pnlcrm, _) => 2,
+                            Token::Word(Word::Pnucltr, _) => 3,
+                            Token::Word(Word::Pnlcltr, _) => 4,
                             _ => kind,
                         };
                     }
-                    let start = number(tokens, start, end, "pnstart").unwrap_or(1);
+                    let start = number(tokens, start, end, Word::Pnstart).unwrap_or(1);
                     self.definitions.legacy.set(id, Level { kind, start });
                 }
-            },
-            "listtext" | "pntext" => {
+            }
+            Word::Listtext => {
                 self.paragraph(output, link)?;
                 output.marker = Some(at);
-            },
-            "info" => self.info(tokens, start, end, state)?,
-            "generator" => self.metadata(name, tokens, start, end, state)?,
-            "bkmkstart" | "bkmkend" => {
+            }
+            Word::Info => self.info(tokens, start, end, state)?,
+            Word::Generator => self.metadata(name, tokens, start, end, state)?,
+            Word::Bkmkstart | Word::Bkmkend => {
                 let id = self.destination_text(tokens, start, end, state)?;
                 let compat = self.context.compat_mode().is_compat();
-                let open = if compat { &output.runs.anchor } else { &output.bookmark };
-                if name == "bkmkstart" || open.as_ref() == Some(&id) {
-                    let id = (name == "bkmkstart").then_some(id);
+                let open = if compat {
+                    &output.runs.anchor
+                } else {
+                    &output.bookmark
+                };
+                if name == Word::Bkmkstart || open.as_ref() == Some(&id) {
+                    let id = (name == Word::Bkmkstart).then_some(id);
                     if compat {
                         output.runs.flush(link);
                         output.runs.anchor = id;
@@ -93,8 +96,8 @@ impl Parser<'_> {
                         output.bookmark = id;
                     }
                 }
-            },
-            "footnote" => {
+            }
+            Word::Footnote => {
                 output.high_surrogate = None;
                 if state.hidden {
                     return Ok(true);
@@ -104,7 +107,7 @@ impl Parser<'_> {
                     ..state
                 };
                 let mut start = start;
-                if matches!(tokens.get(start), Some(Token::Word("chftn", _))) {
+                if matches!(tokens.get(start), Some(Token::Word(Word::Chftn, _))) {
                     start += 1;
                     if matches!(tokens.get(start), Some(Token::Symbol('~'))) {
                         start += 1;
@@ -124,44 +127,41 @@ impl Parser<'_> {
                 output.runs.note_run(state.para.level, 0);
                 output.runs.at = at;
                 output.runs.inline(Inline::Note(blocks), 0, link);
-            },
-            "field" => {
+            }
+            Word::Field => {
                 if !state.html_rtf {
                     self.field(tokens, start, end, state, output)?;
                 }
-            },
-            "pict" => {
+            }
+            Word::Pict => {
                 if let Some(image) = self.picture(tokens, start, end)? {
                     self.inline(output, state, image, link);
                 }
-            },
-            "shp" | "shpinst" | "shppict" | "nonshppict" => {
+            }
+            Word::Shape => {
                 let mut cursor = start;
                 while cursor < end {
                     if let Token::Open(close) = tokens[cursor] {
                         let (name, start, _) = destination(tokens, cursor + 1, close);
-                        if name == "pict" {
+                        if name == Word::Pict {
                             if let Some(image) = self.picture(tokens, start, close)? {
                                 self.inline(output, state, image, link);
                             }
                             cursor = close;
-                        } else if name == "shptxt" {
+                        } else if name == Word::Shptxt {
                             self.walk(tokens, start, close, state, output, link, false)?;
                             cursor = close;
-                        } else if name == "shprslt" {
+                        } else if name == Word::Shprslt {
                             cursor = close;
                         }
                     }
                     cursor += 1;
                 }
-            },
-            "nesttableprops" => {
+            }
+            Word::Nesttableprops => {
                 self.walk(tokens, start, end, state, output, link, false)?;
-            },
-            "colortbl" | "filetbl" | "revtbl" | "rsidtbl" | "header" | "headerl" | "headerr"
-            | "headerf" | "footer" | "footerl" | "footerr" | "footerf" | "nonesttables"
-            | "object" | "annotation" | "fldinst" | "datafield" | "xmlnstbl" | "themedata"
-            | "colorschememapping" | "mmathpr" | "listpicture" => {},
+            }
+            Word::Ignored | Word::Fldinst | Word::Opaque => {}
             _ => return Ok(false),
         }
         Ok(true)
@@ -170,8 +170,8 @@ impl Parser<'_> {
     fn stylesheet(&mut self, tokens: &[Token<'_>], start: usize, end: usize) {
         for (name, start, end) in groups(tokens, start, end) {
             let id = match tokens.get(start.wrapping_sub(1)) {
-                Some(Token::Word("s", Some(id))) => *id,
-                _ if matches!(name, "cs" | "ts") => 0,
+                Some(Token::Word(Word::S, Some(id))) => *id,
+                _ if name == Word::OtherStyle => 0,
                 _ => continue,
             };
             let mut style = Style::default();
@@ -184,13 +184,13 @@ impl Parser<'_> {
                     if format_enabled(name, value) {
                         style.flags |= flag;
                     }
-                    weavon_ast::match_name! { name,
-                        "sbasedon" => style.base = number,
-                        "outlinelevel" => style.outline = number,
-                        "itap" => style.table = number,
-                        "caps" => style.uppercase = Some(value != 0),
-                        "v" => style.hidden = Some(value != 0),
-                        "f" => style.font = number,
+                    match name {
+                        Word::Sbasedon => style.base = number,
+                        Word::Outlinelevel => style.outline = number,
+                        Word::Itap => style.table = number,
+                        Word::Caps => style.uppercase = Some(value != 0),
+                        Word::V => style.hidden = Some(value != 0),
+                        Word::F => style.font = number,
                         _ => {}
                     }
                 }
@@ -207,7 +207,7 @@ impl Parser<'_> {
                         tokens[prefix - 1],
                         Token::Text(_)
                             | Token::Hex(_)
-                            | Token::Word("u" | "uc", _)
+                            | Token::Word(Word::U | Word::Uc, _)
                             | Token::Symbol(_)
                     )
                 {
@@ -224,21 +224,16 @@ impl Parser<'_> {
 
     fn info(&mut self, tokens: &[Token<'_>], start: usize, end: usize, state: State) -> Result<()> {
         for (name, start, end) in groups(tokens, start, end) {
-            weavon_ast::match_name! { name,
-                "title" | "author" | "subject" | "keywords" | "operator" | "company"
-                | "manager" | "category" | "comment" | "doccomm" | "hlinkbase" | "generator" => {
-                    self.metadata(name, tokens, start, end, state)?;
-                },
-                "upr" => {
-                    if let Some(&(start, end)) = named(tokens, start, end, "ud").first() {
-                        let mut state = state;
-                        if let Some(fallback) = number(tokens, start, end, "uc") {
-                            state.fallback = usize::try_from(fallback).unwrap_or_default();
-                        }
-                        self.info(tokens, start, end, state)?;
-                    }
-                },
-                _ => {}
+            if name.field().is_some() {
+                self.metadata(name, tokens, start, end, state)?;
+            } else if name == Word::Upr
+                && let Some((start, end)) = named(tokens, start, end, Word::Ud).next()
+            {
+                let mut state = state;
+                if let Some(fallback) = number(tokens, start, end, Word::Uc) {
+                    state.fallback = usize::try_from(fallback).unwrap_or_default();
+                }
+                self.info(tokens, start, end, state)?;
             }
         }
         Ok(())
@@ -247,19 +242,17 @@ impl Parser<'_> {
     fn fonts(&mut self, tokens: &[Token<'_>], start: usize, end: usize) {
         let native = self.context.compat_mode().is_native();
         let mut parts = groups(tokens, start, end);
-        parts.push(("", start, end));
+        parts.push((Word::Other, start, end));
         for (name, start, end) in parts {
             let mut id = match (name, tokens.get(start.wrapping_sub(1))) {
-                ("f", Some(Token::Word("f", id))) => *id,
+                (Word::F, Some(Token::Word(Word::F, id))) => *id,
                 _ => None,
             };
             let mut charset = None;
             let mut code_page = None;
-            let mut words = direct(tokens, start, end);
-            words.push(Token::Word("f", None));
-            for token in words {
+            for token in direct(tokens, start, end).chain([Token::Word(Word::F, None)]) {
                 match token {
-                    Token::Word("f", font) => {
+                    Token::Word(Word::F, font) => {
                         if native
                             && let Some(id) = id
                             && let Some(page) = code_page
@@ -272,9 +265,9 @@ impl Parser<'_> {
                         charset = None;
                         code_page = None;
                     }
-                    Token::Word("fcharset", value) => charset = value,
-                    Token::Word("cpg", value) => code_page = value,
-                    Token::Word("fmodern", _) => {
+                    Token::Word(Word::Fcharset, value) => charset = value,
+                    Token::Word(Word::Cpg, value) => code_page = value,
+                    Token::Word(Word::Fmodern, _) => {
                         if let Some(id) = id {
                             self.definitions.fonts.set(id, ());
                         }
@@ -287,14 +280,16 @@ impl Parser<'_> {
 
     fn metadata(
         &mut self,
-        name: &str,
+        name: Word,
         tokens: &[Token<'_>],
         start: usize,
         end: usize,
         state: State,
     ) -> Result<()> {
         let inlines = self.content(tokens, start, end, state)?;
-        self.meta.insert(name, MetaValue::MetaInlines(inlines));
+        if let Some(name) = name.field() {
+            self.meta.insert(name, MetaValue::MetaInlines(inlines));
+        }
         Ok(())
     }
 
@@ -337,7 +332,8 @@ impl Parser<'_> {
         else {
             return Ok(());
         };
-        let ("fldinst", instruction, true) = destination(tokens, start + 1, instruction_end) else {
+        let (Word::Fldinst, instruction, true) = destination(tokens, start + 1, instruction_end)
+        else {
             return Ok(());
         };
         let (instruction_tokens, grouped) = match tokens.get(instruction) {
@@ -352,7 +348,8 @@ impl Parser<'_> {
         };
         let url = hyperlink(instruction_tokens, grouped);
         let url = url.as_deref();
-        if let Some(&(first, close)) = named(tokens, instruction_end + 1, end, "fldrslt").first() {
+        if let Some((first, close)) = named(tokens, instruction_end + 1, end, Word::Fldrslt).next()
+        {
             if url.is_some() {
                 output.runs.flush(None);
             }
@@ -381,11 +378,11 @@ impl Parser<'_> {
         while index < end {
             match tokens.copy_at(index) {
                 Token::Open(close) => index = close,
-                Token::Word("pngblip", _) => format = Some(("png", "image/png")),
-                Token::Word("jpegblip", _) => format = Some(("jpg", "image/jpeg")),
-                Token::Word("emfblip", _) => format = Some(("emf", "image/emf")),
-                Token::Word("picwgoal", Some(value)) => width = Some(value),
-                Token::Word("pichgoal", Some(value)) => height = Some(value),
+                Token::Word(Word::Pngblip, _) => format = Some(("png", "image/png")),
+                Token::Word(Word::Jpegblip, _) => format = Some(("jpg", "image/jpeg")),
+                Token::Word(Word::Emfblip, _) => format = Some(("emf", "image/emf")),
+                Token::Word(Word::Picwgoal, Some(value)) => width = Some(value),
+                Token::Word(Word::Pichgoal, Some(value)) => height = Some(value),
                 Token::Binary(text) => binary |= !text.is_empty(),
                 Token::Text(_) => {
                     if hex.end != index {
@@ -503,37 +500,46 @@ fn picture_pair(first: char, second: Option<char>) -> u8 {
     }
 }
 
-fn groups<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<(&'a str, usize, usize)> {
+fn groups(tokens: &[Token<'_>], mut start: usize, end: usize) -> Vec<(Word, usize, usize)> {
     let mut groups = Vec::new();
     while start < end {
-        if let Token::Open(close) = tokens.copy_at(start) {
-            let (name, first, _) = destination(tokens, start + 1, close);
-            groups.push((name, first, close));
-            start = close;
-        }
+        let token = tokens.copy_at(start);
         start += 1;
+        if let Token::Open(close) = token {
+            let (name, first, _) = destination(tokens, start, close);
+            groups.push((name, first, close));
+            start = close + 1;
+        }
     }
     groups
 }
 
-fn named(tokens: &[Token<'_>], start: usize, end: usize, wanted: &str) -> Vec<(usize, usize)> {
-    groups(tokens, start, end)
-        .into_iter()
-        .filter(|(name, _, _)| *name == wanted)
-        .map(|(_, start, end)| (start, end))
-        .collect()
+fn named(
+    tokens: &[Token<'_>],
+    start: usize,
+    end: usize,
+    wanted: Word,
+) -> impl Iterator<Item = (usize, usize)> {
+    let groups = groups(tokens, start, end).into_iter();
+    groups.filter_map(move |(name, start, end)| (name == wanted).then_some((start, end)))
 }
 
-fn direct<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<Token<'a>> {
-    let mut direct = Vec::new();
-    while start < end {
-        match tokens.copy_at(start) {
-            Token::Open(close) => start = close,
-            token => direct.push(token),
+fn direct<'a>(
+    tokens: &[Token<'a>],
+    mut start: usize,
+    end: usize,
+) -> impl Iterator<Item = Token<'a>> {
+    std::iter::from_fn(move || {
+        while start < end {
+            let token = tokens.copy_at(start);
+            start += 1;
+            match token {
+                Token::Open(close) => start = close + 1,
+                token => return Some(token),
+            }
         }
-        start += 1;
-    }
-    direct
+        None
+    })
 }
 
 fn windows_charset_page(charset: i64) -> Option<i64> {
@@ -550,11 +556,9 @@ fn windows_charset_page(charset: i64) -> Option<i64> {
     })
 }
 
-fn number(tokens: &[Token<'_>], start: usize, end: usize, name: &str) -> Option<i64> {
-    direct(tokens, start, end)
-        .into_iter()
-        .find_map(|token| match token {
-            Token::Word(word, value) if word == name => value,
-            _ => None,
-        })
+fn number(tokens: &[Token<'_>], start: usize, end: usize, name: Word) -> Option<i64> {
+    direct(tokens, start, end).find_map(|token| match token {
+        Token::Word(word, value) if word == name => value,
+        _ => None,
+    })
 }

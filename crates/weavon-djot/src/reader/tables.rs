@@ -67,22 +67,18 @@ impl<'s> State<'_, 's> {
                 .table_cells
                 .checked_sub(parts.len())
                 .ok_or_else(size_error)?;
-            let mut alignments = Some(Vec::with_capacity(parts.len()));
+            let mut alignments = Vec::with_capacity(parts.len());
             for (_, part) in &parts {
-                let Some(a) = alignment(part.trim()) else {
-                    alignments = None;
+                let Some(alignment) = alignment(part.trim()) else {
                     break;
                 };
-                if let Some(vec) = &mut alignments {
-                    vec.push(a);
-                }
+                alignments.push(alignment);
             }
-            if let Some(alignments) = alignments {
-                if table.col_specs.is_empty()
-                    || table
-                        .col_specs
-                        .iter()
-                        .all(|spec| spec.align == Alignment::AlignDefault)
+            if alignments.len() == parts.len() {
+                if table
+                    .col_specs
+                    .iter()
+                    .all(|spec| spec.align == Alignment::AlignDefault)
                 {
                     table.col_specs = alignments
                         .iter()

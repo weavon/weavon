@@ -74,6 +74,30 @@ fn identifier(text: &str) -> String {
     if id.is_empty() { "sec".into() } else { id }
 }
 
+const STARTS_MARKUP: u8 = 1;
+const NEEDS_ESCAPE: u8 = 2;
+
+static BYTE_CLASSES: [u8; 256] = {
+    let classes = with_class([0; 256], b" \t\n\\`$[]!{}_*~^+=-<:'\".", STARTS_MARKUP);
+    with_class(classes, b" \n\\`*_^~[]{}<>|'\"!$-.:\xe2", NEEDS_ESCAPE)
+};
+
+const fn with_class(mut classes: [u8; 256], mut bytes: &[u8], class: u8) -> [u8; 256] {
+    while let [byte, rest @ ..] = bytes {
+        classes[*byte as usize] |= class;
+        bytes = rest;
+    }
+    classes
+}
+
+fn can_start_markup(byte: u8) -> bool {
+    BYTE_CLASSES[usize::from(byte)] & STARTS_MARKUP != 0
+}
+
+fn can_need_escape(byte: u8) -> bool {
+    BYTE_CLASSES[usize::from(byte)] & NEEDS_ESCAPE != 0
+}
+
 fn depth_error() -> BoxError {
     weavon_core::error::app_err("Djot exceeds the nesting limit").into()
 }

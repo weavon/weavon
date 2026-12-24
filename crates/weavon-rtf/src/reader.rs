@@ -14,7 +14,7 @@ use weavon_ast::{
 use weavon_core::{Context, LogMessage, MediaItem, ReaderOptions, SourceSpan, Sources};
 
 use crate::blocks::{Budget, Flow, ListItem, Trace, Traced};
-use crate::lexer::{self, CodePage, Token};
+use crate::lexer::{self, CodePage, Token, Word};
 
 #[derive(Clone, Copy)]
 struct State {
@@ -81,12 +81,13 @@ impl Runs {
         if self.text.is_empty() {
             return;
         }
-        let text = std::mem::take(&mut self.text);
         let items = if self.style & MONO != 0 {
+            let text = std::mem::take(&mut self.text);
             vec![Inline::code(Attr::default(), text.into_text())]
         } else {
-            words(&text)
+            words(&self.text)
         };
+        self.text.clear();
         self.push(items, self.style, self.span, link);
     }
 
@@ -124,7 +125,7 @@ impl Runs {
         self.flush(link);
         let mut inlines = Vec::new();
         let mut outer = 0;
-        for (style, span, mut items) in std::mem::take(&mut self.parts) {
+        for (style, span, mut items) in self.parts.drain(..) {
             for (flag, mark) in MARKS {
                 if style & !self.plain & flag != 0 {
                     items = vec![mark(items)];
@@ -193,6 +194,14 @@ const MARKS: [(u8, Mark); 7] = [
     (BOLD, Inline::Strong),
 ];
 
+fn extend(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
+    if items.is_empty() {
+        *items = run;
+    } else {
+        items.append(&mut run);
+    }
+}
+
 fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
     if let (Some(last), [first]) = (items.last_mut(), &mut run[..])
         && std::mem::discriminant(last) == std::mem::discriminant(first)
@@ -214,33 +223,31 @@ fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
         before.append(after);
         true
     } else {
-        items.append(&mut run);
+        extend(items, run);
         false
     }
 }
 
-fn words(text: &str) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    let mut start = 0;
-    for (index, character) in text.char_indices() {
-        if matches!(character, ' ' | '\t') {
-            if start != index {
-                inlines.push(Inline::Str(weavon_core::shared::text_from(
-                    weavon_core::shared::str_range(text, start, index),
-                )));
-            }
-            if !matches!(inlines.last(), Some(Inline::Space)) {
-                inlines.push(Inline::Space);
-            }
-            start = index + character.len_utf8();
+fn words(mut text: &str) -> Vec<Inline> {
+    let spaces = text.bytes().filter(|byte| matches!(byte, b' ' | b'\t'));
+    let mut inlines = Vec::with_capacity(2 * spaces.count() + 1);
+    loop {
+        let bytes = text.bytes();
+        let end = bytes
+            .take_while(|byte| !matches!(byte, b' ' | b'\t'))
+            .count();
+        if end > 0 {
+            let word = weavon_core::shared::str_to(text, end);
+            inlines.push(Inline::Str(weavon_core::shared::text_from(word)));
         }
+        if end == text.len() {
+            return inlines;
+        }
+        if !matches!(inlines.last(), Some(Inline::Space)) {
+            inlines.push(Inline::Space);
+        }
+        text = weavon_core::shared::str_from(text, end + 1);
     }
-    if start < text.len() {
-        inlines.push(Inline::Str(weavon_core::shared::text_from(
-            weavon_core::shared::str_from(text, start),
-        )));
-    }
-    inlines
 }
 
 fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {
@@ -291,14 +298,14 @@ struct Output {
 
 impl Output {
     fn bookmark_part(&mut self, link: Option<&str>) {
-        let mut items = self.runs.take(link);
+        let items = self.runs.take(link);
         if let Some(id) = &self.bookmark
             && !items.is_empty()
         {
             self.inlines
                 .push(Inline::span(Attr::new(id, vec![], vec![]), items));
         } else {
-            self.inlines.append(&mut items);
+            extend(&mut self.inlines, items);
         }
     }
 
@@ -349,22 +356,22 @@ struct Style {
     prefix: Option<(usize, usize)>,
 }
 
-fn format_flag(name: &str) -> u8 {
-    weavon_ast::match_name! { name,
-        "b" => BOLD,
-        "i" => ITALIC,
-        "ul" | "ulnone" => UNDERLINE,
-        "strike" | "deleted" => STRIKE,
-        "super" | "up" => SUPER,
-        "sub" | "dn" => SUB,
-        "scaps" => CAPS,
-        "nosupersub" => SUPER | SUB,
+const fn format_flag(name: Word) -> u8 {
+    match name {
+        Word::B => BOLD,
+        Word::I => ITALIC,
+        Word::Ul | Word::Ulnone => UNDERLINE,
+        Word::Strike => STRIKE,
+        Word::Super => SUPER,
+        Word::Sub => SUB,
+        Word::Scaps => CAPS,
+        Word::Nosupersub => SUPER | SUB,
         _ => 0,
     }
 }
 
-fn format_enabled(name: &str, value: i64) -> bool {
-    !matches!(name, "ulnone" | "nosupersub") && value != 0
+const fn format_enabled(name: Word, value: i64) -> bool {
+    !matches!(name, Word::Ulnone | Word::Nosupersub) && value != 0
 }
 
 #[derive(Default)]
@@ -463,7 +470,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     if size.is_none_or(|size| size > context.limits.max_input_size) {
         return Err(crate::app_err("The RTF input size limit was exceeded.").into());
     }
-    let input = sources.concat();
+    let input = sources.as_cow();
     let mut trace = Trace {
         recorder: context.span_recorder(),
         ..Trace::default()
@@ -672,7 +679,7 @@ impl Parser<'_> {
                     self.budget.trace.at = self.budget.trace.at.cover(self.token_span(close));
                     // Pandoc reads a note only when its group has no star.
                     let ignored =
-                        starred && name == "footnote" && self.context.compat_mode().is_compat();
+                        starred && name == Word::Footnote && self.context.compat_mode().is_compat();
                     if ignored
                         || self.group(tokens, name, content, close, state, output, link)?
                         || starred
@@ -720,7 +727,7 @@ impl Parser<'_> {
                     self.text(output, state, character.encode_utf8(&mut [0; 4]), link);
                 }
                 Token::Binary(_) => {}
-                Token::Word("u", Some(unit)) => {
+                Token::Word(Word::U, Some(unit)) => {
                     skip = state.fallback;
                     let unit = unit as u16;
                     let high = output.high_surrogate.take();
@@ -738,7 +745,7 @@ impl Parser<'_> {
                         self.text(output, state, character.encode_utf8(&mut [0; 4]), link);
                     }
                 }
-                Token::Word("s", Some(id)) => {
+                Token::Word(Word::S, Some(id)) => {
                     self.apply_style(tokens, id, &mut state, output, link)?;
                 }
                 Token::Word(name, number) => {
@@ -750,7 +757,7 @@ impl Parser<'_> {
                         link,
                         !root || !stack.is_empty(),
                     )?;
-                    if name == "pard" {
+                    if name == Word::Pard {
                         self.apply_style(tokens, 0, &mut state, output, link)?;
                     }
                 }
@@ -793,7 +800,7 @@ impl Parser<'_> {
 
     fn control(
         &mut self,
-        name: &str,
+        name: Word,
         number: Option<i64>,
         state: &mut State,
         output: &mut Output,
@@ -810,12 +817,12 @@ impl Parser<'_> {
             }
             return Ok(());
         }
-        weavon_ast::match_name! { name,
-            "ansi" => state.code_page = CodePage::Ansi,
-            "mac" => state.code_page = CodePage::Mac,
-            "pc" => state.code_page = CodePage::Pc,
-            "pca" => state.code_page = CodePage::Pca,
-            "ansicpg" => {
+        match name {
+            Word::Ansi => state.code_page = CodePage::Ansi,
+            Word::Mac => state.code_page = CodePage::Mac,
+            Word::Pc => state.code_page = CodePage::Pc,
+            Word::Pca => state.code_page = CodePage::Pca,
+            Word::Ansicpg => {
                 if !self.context.compat_mode().is_compat()
                     && let Some(page) = CodePage::windows(value)
                 {
@@ -823,65 +830,65 @@ impl Parser<'_> {
                 } else if value != 1252 {
                     self.context.report(LogMessage::UnsupportedCodePage(value));
                 }
-            },
-            "uc" => {
+            }
+            Word::Uc => {
                 if number.is_some() {
                     state.fallback = usize::try_from(value).unwrap_or_default();
                 }
-            },
-            "deff" => {
+            }
+            Word::Deff => {
                 self.default_font = value;
                 state.font = value;
-            },
-            "f" => {
+            }
+            Word::F => {
                 if scoped {
                     state.font = value;
                 }
-            },
-            "v" => state.hidden = value != 0,
-            "caps" => state.uppercase = value != 0,
-            "htmlrtf" => state.html_rtf = value != 0,
-            "plain" => {
+            }
+            Word::V => state.hidden = value != 0,
+            Word::Caps => state.uppercase = value != 0,
+            Word::Htmlrtf => state.html_rtf = value != 0,
+            Word::Plain => {
                 state.style = 0;
                 state.font = self.default_font;
                 state.hidden = false;
                 state.uppercase = false;
-            },
-            "outlinelevel" => state.para.level = number,
-            "rtlpar" => state.para.rtl = true,
-            "ltrpar" => state.para.rtl = false,
-            "ls" => state.para.list = Some(value),
-            "ilvl" => state.para.list_level = self.depth(value)?,
-            "intbl" | "itap" => {
+            }
+            Word::Outlinelevel => state.para.level = number,
+            Word::Rtlpar => state.para.rtl = true,
+            Word::Ltrpar => state.para.rtl = false,
+            Word::Ls => state.para.list = Some(value),
+            Word::Ilvl => state.para.list_level = self.depth(value)?,
+            Word::Intbl | Word::Itap => {
                 self.paragraph(output, link)?;
-                state.para.table = if name == "intbl" {
+                state.para.table = if name == Word::Intbl {
                     state.para.table.max(1)
                 } else {
                     self.depth(value)?
                 };
-                if name == "itap" {
+                if name == Word::Itap {
                     output
                         .flow
                         .leave_completed(state.para.table, &mut self.budget)?;
                 }
-            },
-            "par" | "pard" => {
+            }
+            Word::Par | Word::Pard => {
                 self.paragraph(output, link)?;
-                if name == "pard" {
+                if name == Word::Pard {
                     state.para = Paragraph::default();
                     state.style = 0;
                     state.hidden = false;
                     state.uppercase = false;
                     state.font = self.default_font;
                 }
-            },
-            "line" => self.inline(output, *state, Inline::LineBreak, link),
-            "cell" | "nestcell" | "row" | "nestrow" => {
-                let cell = name.ends_with("cell");
+            }
+            Word::Line => self.inline(output, *state, Inline::LineBreak, link),
+            Word::Cell | Word::Nestcell | Word::Row | Word::Nestrow => {
+                let cell = matches!(name, Word::Cell | Word::Nestcell);
                 if cell || state.para.table > 0 {
                     self.paragraph(output, link)?;
                 }
-                let depth = if name.starts_with("nest") {
+                let depth = if matches!(name, Word::Nestcell | Word::Nestrow) {
                     state.para.table.max(2)
                 } else {
                     1
@@ -894,22 +901,22 @@ impl Parser<'_> {
                 } else {
                     output.flow.row(depth, &mut self.budget)?;
                 }
-            },
-            "tab" => self.text(output, *state, "\t", link),
+            }
+            Word::Tab => self.text(output, *state, "\t", link),
             _ => {
-                let text = weavon_ast::match_name! { name,
-                    "zwnj" => "\u{200c}",
-                    "zwj" => "\u{200d}",
-                    "ltrmark" => "\u{200e}",
-                    "rtlmark" => "\u{200f}",
-                    "emdash" => "—",
-                    "endash" => "–",
-                    "emspace" | "enspace" | "qmspace" => " ",
-                    "lquote" => "‘",
-                    "rquote" => "’",
-                    "ldblquote" => "“",
-                    "rdblquote" => "”",
-                    "bullet" => "•",
+                let text = match name {
+                    Word::Zwnj => "\u{200c}",
+                    Word::Zwj => "\u{200d}",
+                    Word::Ltrmark => "\u{200e}",
+                    Word::Rtlmark => "\u{200f}",
+                    Word::Emdash => "—",
+                    Word::Endash => "–",
+                    Word::WideSpace => " ",
+                    Word::Lquote => "‘",
+                    Word::Rquote => "’",
+                    Word::Ldblquote => "“",
+                    Word::Rdblquote => "”",
+                    Word::Bullet => "•",
                     _ => return Ok(()),
                 };
                 // Pandoc loses the joiners and the direction marks.
@@ -931,11 +938,11 @@ impl Parser<'_> {
     }
 }
 
-fn destination<'a>(tokens: &[Token<'a>], start: usize, end: usize) -> (&'a str, usize, bool) {
+fn destination(tokens: &[Token<'_>], start: usize, end: usize) -> (Word, usize, bool) {
     let starred = matches!(tokens.get(start), Some(Token::Symbol('*')));
     let cursor = start + usize::from(starred);
     match tokens.get(cursor).filter(|_| cursor < end) {
-        Some(Token::Word(name, _)) => (name, cursor + 1, starred),
-        _ => ("", cursor, starred),
+        Some(&Token::Word(name, _)) => (name, cursor + 1, starred),
+        _ => (Word::Other, cursor, starred),
     }
 }
