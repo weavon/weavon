@@ -131,7 +131,7 @@ pub(super) fn cases() -> Vec<Case> {
         ),
         (
             "a note with some names of characters",
-            of_fields(&["&eacute;".repeat(1_000)]),
+            of_fields(&["&eacute;".repeat(500)]),
             SUCCESS,
         ),
         (

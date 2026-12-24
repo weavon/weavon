@@ -82,7 +82,7 @@ pub(super) struct Units {
 
 impl Units {
     /// Adds a text with one field or more. The count stops when it has more than
-    /// `max` steps, because the note then passes the limit.
+    /// `max` units, because the note then passes the limit.
     pub(super) fn add(&mut self, mut text: &str, max: u64) {
         while self.steps <= max
             && let Some(rest) = self.add_field(text.as_bytes(), max)
@@ -96,7 +96,8 @@ impl Units {
         let (mut words, mut marks) = (1, 0);
         let (mut is_tree, mut is_in_tag, mut has_end) = (false, false, false);
         let mut rest = text;
-        while marks + words * UNITS_PER_WORD <= max
+        let bytes = |rest: &[u8]| (text.len() - rest.len()) as u64 * UNITS_PER_BYTE;
+        while marks + words * UNITS_PER_WORD + bytes(rest) <= max
             && let Some(at) = rest.iter().position(|&byte| HAS_UNITS[usize::from(byte)])
             && let Some((&byte, next)) = rest.get(at..).and_then(<[u8]>::split_first)
         {
@@ -131,7 +132,7 @@ impl Units {
                 b'}' if next.first() == Some(&b'}') => 8_000,
                 b'}' => 120,
                 b'&' if next.starts_with(b"nbsp") => 1_100,
-                b'&' if next.first().is_some_and(u8::is_ascii_alphabetic) => 2_200,
+                b'&' if next.first().is_some_and(u8::is_ascii_alphabetic) => 3_200,
                 b'&' => 1_100,
                 b'\\' if matches!(next, [b'(' | b')' | b'[' | b']', ..]) => 2_750,
                 b'[' if matches!(next, [b's' | b'l' | b'$', ..]) => 5_700,

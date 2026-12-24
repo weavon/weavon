@@ -170,6 +170,8 @@ A quiz has a budget to read it and a check before its first text (`src/quiz/fuel
 
 A media file uses approximately 200 fuel, because the plugin reads only its name in the package.
 
+The first name of a character such as `&eacute;` uses approximately 12 million fuel, because the plugin makes the table of all names. The names `&amp;`, `&apos;`, `&gt;`, `&lt;`, `&nbsp;`, and `&quot;` do not use the table.
+
 The release profile builds this module for speed (`opt-level = 3`).
 
 ## Not read

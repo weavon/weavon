@@ -34,6 +34,8 @@ const USUAL_CARDS: usize = 2;
 /// and fields together is `USUAL_STEPS` or less.
 const USUAL_BYTES: usize = 10_000;
 const USUAL_STEPS: u64 = 300_000;
+/// More than the fuel of a usual note.
+const USUAL_NOTE: u64 = 2_000_000;
 /// The fuel above the fuel of usual notes that a usual collection can have.
 const MAX_UNUSUAL: u64 = 1_000_000;
 
@@ -72,9 +74,9 @@ impl<'w> NoteFuel<'w> {
         }
     }
 
-    /// The most steps of a note. A note with more steps passes the limit.
-    pub(super) fn max_steps(&self) -> u64 {
-        self.work.left() + USUAL_STEPS + MAX_UNUSUAL
+    /// The most units of a note. A note with more units passes the limit.
+    pub(super) fn max_note(&self) -> u64 {
+        self.work.left() + USUAL_NOTE + MAX_UNUSUAL
     }
 
     /// Takes the fuel to write the texts of a note.
