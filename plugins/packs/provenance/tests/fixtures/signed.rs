@@ -6,8 +6,8 @@ use super::der::{
     CertificateParts, GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_from,
     certificate_with, certificate_with_fields, common_name, element, extensions, ocsp_response,
     ocsp_response_at, ocsp_response_with, ocsp_response_with_data, ocsp_response_with_fields,
-    ocsp_response_with_no_answer, revocation_list, rsassa_pss, sequence, stamp, stamp_from,
-    stamp_info, stamp_response, stamp_response_with, stamp_with,
+    ocsp_response_with_no_answer, organization, revocation_list, rsassa_pss, sequence, stamp,
+    stamp_from, stamp_info, stamp_response, stamp_response_with, stamp_with,
 };
 use super::tampered::{FORGED, signed_with, signed_with_parts};
 
@@ -373,8 +373,12 @@ pub(crate) fn certificate_with_names() -> Vec<u8> {
 }
 
 pub(crate) fn with_signer_name(tag: u8, text: &[u8]) -> Vec<u8> {
+    with_signer_names(&[common_name(tag, text)])
+}
+
+pub(crate) fn with_signer_names(names: &[Vec<u8>]) -> Vec<u8> {
     let certificate = certificate_from(&CertificateParts {
-        name: &common_name(tag, text),
+        name: &names.concat(),
         ..CertificateParts::default()
     });
     let header = Value::Map(vec![
@@ -595,6 +599,22 @@ pub(crate) fn wrong_messages() -> Vec<(&'static str, Vec<u8>)> {
         (
             "a certificate with bytes in the place of the text of its name",
             with_signer_name(4, b"Good\0Name"),
+        ),
+        (
+            "a certificate with bytes in the place of the text of its second name",
+            with_signer_names(&[common_name(0x0C, b"Good"), common_name(4, b"Evil")]),
+        ),
+        (
+            "a certificate with a number in the place of the text of its second name",
+            with_signer_names(&[common_name(0x0C, b"Good"), common_name(2, b"\x07")]),
+        ),
+        (
+            "a certificate with no value in the place of the text of its second name",
+            with_signer_names(&[common_name(0x0C, b"Good"), common_name(5, b"")]),
+        ),
+        (
+            "a certificate with bytes in the place of the text of its second organization",
+            with_signer_names(&[organization(0x0C, b"Good"), organization(4, b"Evil")]),
         ),
         (
             "a certificate with a text in its first date",
