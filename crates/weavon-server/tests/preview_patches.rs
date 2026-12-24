@@ -708,6 +708,11 @@ fn cases() -> Vec<Case> {
             EMPH,
         ),
         (
+            "emph with a switch",
+            "\\newtoggle{big}\n\\renewcommand{\\emph}[1]{\\iftoggle{big}{BOOM}{#1}}\n\nOne.\n\n\\toggletrue{big}\n\nTwo.",
+            EMPH,
+        ),
+        (
             "emph with a counter",
             "\\newcounter{c}\n\\renewcommand{\\emph}[1]{\\arabic{c} #1}\n\nOne.\n\n\\setcounter{c}{7}\n\nTwo.",
             EMPH,
@@ -887,7 +892,7 @@ fn an_edit_of_a_long_typst_document_with_rules_is_a_patch() {
             break;
         }
         document += &format!(
-            "== Section {n}\n\nParagraph {n} of #name shows a #link(\"https://example.org/{n}\")[link].\n\nText {n} has *strong* words.\n\n#figure(image(\"p{n}.png\"), caption: [Picture {n}])\n\n+ one of {n}\n+ two of {n}\n\n"
+            "== Section {n}\n\nParagraph {n} of #name shows a #link(\"https://example.org/{n}\")[link].\n\nText {n} has *strong* words.\n\nSome #emph[words] follow.\n\n+ one of {n}\n+ two of {n}\n\n"
         );
         if n % 50 == 0 {
             document += "#{ count += 1 }\n\n";
@@ -900,7 +905,7 @@ fn an_edit_of_a_long_typst_document_with_rules_is_a_patch() {
         &[
             ("Text 3 has", "Text 3 has magic and", true),
             ("Text 300 has", "Text 300 has magic and", true),
-            ("one of 600\n", "one of 600\n+ more\n", true),
+            ("one of 601\n", "one of 601\n+ more\n", true),
             ("count += 1", "count += 2", false),
         ],
     );

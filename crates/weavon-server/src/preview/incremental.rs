@@ -24,6 +24,7 @@ use weavon_core::FormatId;
 
 use super::annotate::{annotate, find_tag_end};
 use super::page::{Page, Part, Rendered, split};
+use super::typst;
 
 const MAX_CHANGED: usize = 32 << 10;
 const MAX_LEAD: usize = 16 << 10;
@@ -297,7 +298,7 @@ impl<'a> Alone<'a> {
             let text = source.text.get(at..from)?;
             if !part.is_section {
                 alone.has_hidden_definition = syntax.has_defining_command(text);
-            } else if syntax != Syntax::Markdown && syntax.definitions(text).next().is_some() {
+            } else if syntax != Syntax::Markdown && syntax.changes_meaning(text) {
                 // A group that an earlier part opens can end before the edit.
                 depth += syntax.depth(source.text.get(counted..at)?);
                 counted = at;
@@ -307,8 +308,11 @@ impl<'a> Alone<'a> {
             }
             alone.before.push(part);
             alone.before_text.push_str(text);
+            if alone.before_text.len() > MAX_LEAD {
+                return None;
+            }
         }
-        (alone.before_text.len() <= MAX_LEAD).then_some(alone)
+        Some(alone)
     }
 
     fn fixed_words<'t>(&self, text: &'t str) -> Option<Vec<&'t str>> {
@@ -482,6 +486,34 @@ fn has_open_mark(text: &str) -> bool {
     })
 }
 
+fn latex_definitions(text: &str) -> impl Iterator<Item = usize> {
+    const STARTS: [&str; 17] = [
+        "Declare",
+        "ExplSyntax",
+        "New",
+        "Provide",
+        "Renew",
+        "catcode",
+        "csname",
+        "def",
+        "edef",
+        "gdef",
+        "global",
+        "let",
+        "makeat",
+        "new",
+        "provide",
+        "renew",
+        "xdef",
+    ];
+    text.match_indices('\\').filter_map(|(at, _)| {
+        let name = command_name(text.get(at + 1..)?);
+        let is_definition = STARTS.iter().any(|start| name.starts_with(start))
+            && !["newline", "newpage"].contains(&name);
+        is_definition.then_some(at)
+    })
+}
+
 fn command_name(text: &str) -> &str {
     let len = text.bytes().take_while(u8::is_ascii_alphabetic).count();
     text.at(..len)
@@ -516,39 +548,12 @@ impl Syntax {
         }
     }
 
-    fn definitions(self, text: &str) -> impl Iterator<Item = usize> {
-        const TYPST: [&str; 5] = ["import", "include", "let", "set", "show"];
-        const LATEX: [&str; 17] = [
-            "Declare",
-            "ExplSyntax",
-            "New",
-            "Provide",
-            "Renew",
-            "catcode",
-            "csname",
-            "def",
-            "edef",
-            "gdef",
-            "global",
-            "let",
-            "makeat",
-            "new",
-            "provide",
-            "renew",
-            "xdef",
-        ];
-        let mark = if self == Self::Typst { '#' } else { '\\' };
-        text.match_indices(mark).filter_map(move |(at, _)| {
-            let name = command_name(text.get(at + 1..)?);
-            let is_definition = match self {
-                Self::Typst => TYPST.contains(&name),
-                Self::Markdown | Self::Latex => {
-                    LATEX.iter().any(|start| name.starts_with(start))
-                        && !["newline", "newpage"].contains(&name)
-                }
-            };
-            is_definition.then_some(at)
-        })
+    /// Returns whether the text can change the meaning of later text.
+    fn changes_meaning(self, text: &str) -> bool {
+        match self {
+            Self::Typst => typst::changes_state(text),
+            Self::Markdown | Self::Latex => latex_definitions(text).next().is_some(),
+        }
     }
 
     /// Returns the number of groups that the text opens and does not close.
@@ -565,9 +570,9 @@ impl Syntax {
             .sum()
     }
 
-    /// Returns whether a LaTeX command can define others where the document
-    /// uses it. Such a command has a definition in its body, or is a copy of a
-    /// definition command.
+    /// Returns whether a definition in the text can get a different meaning
+    /// with no later definition. A LaTeX command can have a definition or a
+    /// condition in its body, or be a copy of a definition command.
     fn has_defining_command(self, text: &str) -> bool {
         let is_copied = |at: usize| {
             let before = text.at(..at).trim_end_matches([' ', '=']);
@@ -579,12 +584,15 @@ impl Syntax {
         };
         let mut from = 0;
         let mut depth = 0;
-        self == Self::Latex
-            && self.definitions(text).any(|at| {
+        match self {
+            Self::Markdown => false,
+            Self::Typst => typst::has_rule_in_function(text),
+            Self::Latex => latex_definitions(text).any(|at| {
                 depth += self.depth(text.at(from..at));
                 from = at;
-                depth > 0 || is_copied(at)
-            })
+                depth > 0 || text.contains("\\if") || is_copied(at)
+            }),
+        }
     }
 
     fn fixed_words(self, text: &str, has_hidden_definition: bool) -> Option<Vec<&str>> {
@@ -602,18 +610,13 @@ impl Syntax {
             "\\refstepcounter",
             "\\setcounter",
         ];
-        if NAMES.iter().any(|name| text.contains(name)) || self.definitions(text).next().is_some() {
+        if NAMES.iter().any(|name| text.contains(name)) || self.changes_meaning(text) {
             return None;
         }
         if self != Self::Markdown && !self.is_balanced(text) {
             return None;
         }
-        // Typst code can assign a value to a name of the document.
-        let is_code = || text.contains("#(") || (text.contains('#') && text.contains('{'));
-        if self == Self::Typst && (has_hidden_definition || is_code()) {
-            return None;
-        }
-        if has_hidden_definition && text.contains('\\') {
+        if has_hidden_definition && (self == Self::Typst || text.contains('\\')) {
             return None;
         }
         // A comment, raw HTML and a definition give a meaning to plain

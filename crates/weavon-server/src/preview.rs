@@ -78,6 +78,7 @@ mod annotate;
 mod connection;
 mod incremental;
 mod page;
+mod typst;
 
 use incremental::{Change, Converted, Edit};
 use page::{Page, Part, Rendered};
