@@ -166,6 +166,7 @@ impl<'a> Evaluator<'a, '_> {
         }
         self.work(count / 16, pos)?;
         let source = file.source.get_or_init(|| source);
+        self.budget.add_source(source);
         let marks = parser::parse(source, &path, self.max_depth)?;
         file.marks.get_or_init(|| marks);
         file.path.get_or_init(|| path);

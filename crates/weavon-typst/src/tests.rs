@@ -211,6 +211,49 @@ fn reader_rejects_unbounded_evaluation() {
 }
 
 #[test]
+fn reader_accepts_a_long_document() -> Result<()> {
+    let words = "a ".repeat(520_000);
+    let doc = read(&words, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 1_039_999));
+
+    let words = "word ".repeat(260_000);
+    let page = format!("#show: doc => [#doc]\n#show: doc => [#doc]\n{words}");
+    let doc = read(&page, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 519_999));
+    Ok(())
+}
+
+#[test]
+fn reader_rejects_unbounded_evaluation_in_a_long_document() {
+    let comment = "x".repeat(1_000_000);
+    for input in [
+        "#while true {}",
+        "#let f(n) = f(n + 1)\n#f(0)",
+        "#let s = \"x\"\n#for i in range(60) { s = s + s }\n#s",
+        "#let c = [xxxxxxxx]\n#for i in range(60) { c = [#c#c] }\n#c",
+        "#{ \"a\" * 1000000000 }",
+    ] {
+        let input = format!("/* {comment} */\n{input}");
+        assert!(
+            matches!(
+                read(&input, &options(), &mut Context::pure()),
+                Err(Error::Parse(message)) if message.contains("evaluation limit")
+            ),
+            "{:.80}",
+            input.get(comment.len()..).unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn reader_stops_a_loop_at_the_deadline() {
+    let mut context = Context::pure();
+    context.set_deadline(Some(std::time::Instant::now()));
+    let result = read("#while true {}", &options(), &mut context);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
 fn reader_checks_depth_on_a_two_mib_stack() -> std::io::Result<()> {
     let thread = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

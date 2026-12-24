@@ -114,6 +114,20 @@ fn spellings_of_one_path_name_one_file() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_book_of_long_chapters_is_within_the_limit() -> Result<()> {
+    let chapter = |first: &str| first.to_owned() + &" b".repeat(260_000);
+    let mut context = pure(&[("1.typ", &chapter("x")), ("2.typ", &chapter("y"))]);
+    let text = "#include \"1.typ\"\n#include \"2.typ\"";
+    let book = read("main.typ", text, &mut context)?;
+    assert!(book.starts_with("x b") && book.contains("y b"));
+
+    let twice = "#include \"1.typ\"\n".repeat(100);
+    let result = read("main.typ", &twice, &mut context);
+    assert!(has_message(&result, "evaluation limit"), "{result:?}");
+    Ok(())
+}
+
 struct Drive;
 
 impl Host for Drive {

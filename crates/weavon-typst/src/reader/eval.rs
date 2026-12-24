@@ -366,8 +366,22 @@ struct Rule<'a> {
 
 struct Budget {
     active: Vec<String>,
+    /// The steps that the evaluation can still take.
     fuel: usize,
+    /// The bytes that the evaluation can still copy or make.
     expansion: usize,
+}
+
+impl Budget {
+    /// Adds the budget for a new source. A step reads one byte at least, and
+    /// each template around a document can copy the document two times. The
+    /// budget depends on the source only, so an endless loop reaches it.
+    fn add_source(&mut self, source: &str) {
+        let per_byte = |count| source.len().saturating_mul(count);
+        let copies = per_byte(64).min(per_byte(16).max(1 << 30));
+        self.fuel = self.fuel.saturating_add(per_byte(4));
+        self.expansion = self.expansion.saturating_add(copies);
+    }
 }
 
 pub(super) struct Evaluator<'a, 'c> {
@@ -413,8 +427,9 @@ pub(super) fn evaluate<'a>(
     let mut budget = Budget {
         active: vec![path.to_owned()],
         fuel: 1_000_000,
-        expansion: (16 * 1024 * 1024).max(source.len().saturating_mul(16)),
+        expansion: 16 * 1024 * 1024,
     };
+    budget.add_source(source);
     let mut eval = Evaluator {
         files,
         source,
@@ -568,11 +583,12 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     pub(super) fn work(&mut self, cost: usize, pos: usize) -> Result<()> {
-        self.budget.fuel = self
-            .budget
-            .fuel
-            .checked_sub(cost)
-            .ok_or_else(|| limit_error(pos, self.source))?;
+        let left =
+            (self.budget.fuel.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        let checks = |fuel| fuel / 4096;
+        if checks(std::mem::replace(&mut self.budget.fuel, left)) != checks(left) {
+            self.context.check_deadline()?;
+        }
         Ok(())
     }
 
@@ -603,11 +619,10 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn step(&mut self, pos: usize, depth: usize) -> Result<()> {
-        if self.budget.fuel == 0 || depth == 0 {
+        if depth == 0 {
             return Err(crate::BoxError::from(limit_error(pos, self.source)));
         }
-        self.budget.fuel -= 1;
-        Ok(())
+        self.work(1, pos)
     }
 
     pub(super) fn spend(&mut self, value: usize, pos: usize) -> Result<()> {
