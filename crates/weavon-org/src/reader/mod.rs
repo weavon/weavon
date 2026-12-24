@@ -4,7 +4,7 @@ mod inlines;
 mod lists;
 mod tables;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Meta, Pandoc};
@@ -26,7 +26,7 @@ struct Parser<'a> {
     exclude: Vec<String>,
     custom_exclude: bool,
     titles: Vec<String>,
-    targets: HashSet<String>,
+    targets: HashMap<String, String>,
     notes: Vec<(String, Footnote)>,
     active_notes: Vec<String>,
     active_macros: Vec<String>,
@@ -99,7 +99,7 @@ pub(super) fn read(
         exclude: vec!["noexport".into()],
         custom_exclude: false,
         titles: Vec::new(),
-        targets: HashSet::new(),
+        targets: HashMap::new(),
         notes: Vec::new(),
         active_notes: Vec::new(),
         active_macros: Vec::new(),

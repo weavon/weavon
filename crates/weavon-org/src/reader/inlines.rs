@@ -470,8 +470,10 @@ impl Parser<'_> {
                 && let Some(close) = index.find(position + 2, ">>")
                 && valid_target(weavon_core::shared::str_range(text, position + 2, close))
             {
-                self.targets
-                    .insert(weavon_core::shared::str_range(text, position + 2, close).into());
+                self.targets.insert(
+                    weavon_core::shared::str_range(text, position + 2, close).into(),
+                    String::new(),
+                );
                 close + 2
             } else if let Some((end, _, _)) = raw_inline(text, &index, position) {
                 end

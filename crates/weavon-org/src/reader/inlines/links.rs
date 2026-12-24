@@ -55,7 +55,7 @@ impl Parser<'_> {
         };
         if let Some(file) = url.strip_prefix("file:") {
             url = file.into();
-        } else if self.targets.contains(&url) {
+        } else if self.targets.contains_key(&url) {
             url.insert(0, '#');
         } else if !scheme_candidate(&url)
             && !url.starts_with(['#', '/'])
