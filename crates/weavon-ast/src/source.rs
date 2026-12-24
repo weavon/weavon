@@ -724,18 +724,17 @@ impl<'a> NodeRef<'a> {
                 Block::DefinitionList(items) => items.iter().map(NodeRef::DefItem).collect(),
                 Block::Table(table) => {
                     let mut out = vec![NodeRef::Caption(&table.caption)];
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(body.body.iter())),
-                        )
-                        .chain(table.foot.rows.iter());
-                    out.extend(rows.flat_map(|row| row.cells.iter().map(NodeRef::Cell)));
+                    let mut cells = |rows: &'a [crate::Row]| {
+                        for row in rows {
+                            out.extend(row.cells.iter().map(NodeRef::Cell));
+                        }
+                    };
+                    cells(&table.head.rows);
+                    for body in &table.bodies {
+                        cells(&body.head);
+                        cells(&body.body);
+                    }
+                    cells(&table.foot.rows);
                     out
                 }
                 Block::Figure(b) => {
