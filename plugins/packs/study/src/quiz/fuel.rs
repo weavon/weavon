@@ -42,7 +42,7 @@ const USUAL_TEXT_BYTES: usize = 2_048;
 const UNITS_PER_ADDED: u64 = 420;
 /// The start of the full name of a tag such as `!!str`.
 const CORE_TAGS: &str = "tag:yaml.org,2002:";
-/// The measured fuel to compare one tag with one `%TAG` line, and with each byte of it.
+/// The measured fuel to compare a tag with a `%TAG` line, and with each byte of it.
 const UNITS_PER_TAG_AND_LINE: u64 = 150;
 const UNITS_PER_TAG_AND_LINE_BYTE: u64 = 55;
 /// The measured fuel to compare the text after a `*` with the names of anchors.
