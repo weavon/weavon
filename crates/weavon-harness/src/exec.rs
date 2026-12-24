@@ -285,6 +285,7 @@ fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<V
 struct Setup<'a> {
     files: &'a BTreeMap<String, Vec<u8>>,
     env: &'a BTreeMap<String, String>,
+    unset_env: &'a [String],
     capture: Option<&'a CaptureFiles>,
     /// The folder that holds the fixtures that the arguments name.
     repo_root: Option<&'a Path>,
@@ -326,6 +327,7 @@ impl Program {
         let setup = Setup {
             files,
             env: &BTreeMap::new(),
+            unset_env: &[],
             capture: None,
             repo_root: None,
         };
@@ -362,6 +364,7 @@ impl Program {
         let setup = Setup {
             files: &unit.files,
             env: &unit.env,
+            unset_env: &unit.unset_env,
             capture: unit.capture_files.as_ref(),
             repo_root: Some(repo_root),
         };
@@ -381,6 +384,7 @@ impl Program {
         let Setup {
             files,
             env,
+            unset_env,
             capture,
             repo_root,
         } = setup;
@@ -467,6 +471,9 @@ impl Program {
                     command.env(key, value);
                 }
             }
+        }
+        for name in unset_env {
+            command.env_remove(name);
         }
         if let Some(options) = self.ghcrts {
             command.env("GHCRTS", options);

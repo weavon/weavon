@@ -37,6 +37,8 @@ struct CaseDef {
     files: BTreeMap<String, String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    unset_env: Vec<String>,
     capture_files: Option<CaptureFiles>,
     /// The reader rejects the input, so the case has no write units.
     reader_error: Option<bool>,
@@ -87,6 +89,7 @@ pub(crate) struct Unit {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Additional environment variables.
     pub(crate) env: BTreeMap<String, String>,
+    pub(crate) unset_env: Vec<String>,
     pub(crate) capture_files: Option<CaptureFiles>,
     /// The contents of the files in `conformance/fixtures/` that the
     /// arguments name, by argument value. The run copies these files into
@@ -135,7 +138,7 @@ impl Unit {
                 hash.field(path.as_bytes());
             }
         }
-        // Only units with fixtures or variables hash them, so other fingerprints stay valid.
+        // Only units with one of these parts hash it, so other fingerprints stay valid.
         if !self.fixtures.is_empty() {
             hash.field(b"\0fixtures");
             for (name, contents) in &self.fixtures {
@@ -150,6 +153,12 @@ impl Unit {
                 hash.field(value.as_bytes());
             }
         }
+        if !self.unset_env.is_empty() {
+            hash.field(b"\0unset-env");
+            for name in &self.unset_env {
+                hash.field(name.as_bytes());
+            }
+        }
         format!("{:016x}", hash.0)
     }
 
@@ -159,6 +168,8 @@ impl Unit {
         format!("{case}#read")
     }
 }
+
+const UNSETTABLE: [&str; 4] = ["SOURCE_DATE_EPOCH", "TZ", "LANG", "LC_ALL"];
 
 /// The prefix of an argument that names a fixture file.
 pub(crate) const FIXTURE_PREFIX: &str = "conformance/fixtures/";
@@ -324,6 +335,16 @@ fn expand_case(
         }
     }
     if let Some(name) = case
+        .unset_env
+        .iter()
+        .find(|name| !UNSETTABLE.contains(&name.as_str()) || case.env.contains_key(*name))
+    {
+        return Err(format!(
+            "unset_env '{name}' is not one of {}, or 'env' sets it",
+            UNSETTABLE.join(", ")
+        ));
+    }
+    if let Some(name) = case
         .oracle_data
         .iter()
         .find(|name| !is_plain_file_name(name))
@@ -362,6 +383,7 @@ fn expand_case(
             stdin,
             files: files.clone(),
             env: case.env.clone(),
+            unset_env: case.unset_env.clone(),
             capture_files: capture_files.cloned(),
             fixtures,
             from: from.map(base_format),
@@ -907,6 +929,7 @@ cmd = ["--version"]
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
             env: BTreeMap::new(),
+            unset_env: Vec::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -931,6 +954,7 @@ cmd = ["--version"]
                 .map(|(k, v)| ((*k).to_owned(), v.as_bytes().to_vec()))
                 .collect(),
             env: BTreeMap::new(),
+            unset_env: Vec::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,

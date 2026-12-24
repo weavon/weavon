@@ -17,6 +17,9 @@ use super::scratch::Scratch;
 use super::{Selection, parse_config, write_json};
 
 #[cfg(unix)]
+mod stability;
+
+#[cfg(unix)]
 const LIMIT: Duration = Duration::from_secs(super::exec::DEFAULT_WALL_SECONDS);
 
 fn args(list: &[&str]) -> Vec<String> {

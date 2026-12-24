@@ -527,6 +527,9 @@ pub(super) fn show(mut session: Session) -> Result<bool, String> {
     for (name, value) in &unit.env {
         println!("environment: {name}={value}");
     }
+    for name in &unit.unset_env {
+        println!("environment: {name} is not set");
+    }
     if let Some(stdin) = session.stdin(unit) {
         print_block("stdin", &stdin);
     }
