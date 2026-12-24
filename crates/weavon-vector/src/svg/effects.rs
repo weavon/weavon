@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::VecResult;
 use crate::scene::{
     ClipPath, Color, CompositeOperator, Extent, FillRule, Filter, FilterEffect, FilterInput,
@@ -7,24 +5,26 @@ use crate::scene::{
 };
 use crate::svg_path::{Cursor, obb_transform, rect_path};
 
+use super::css::{Prop, Props};
+use super::dom::{Node, Tag};
 use super::paint::{server_length, units_or};
 use super::style::{StyleState, apply_properties, extract_url_id, parse_fraction};
-use super::{Node, SvgParser, is_none, push_clip};
+use super::{SvgParser, push_clip};
 
 const MAX_FILTER_PRIMITIVES: usize = 64;
 
-pub(super) struct Effects {
-    filter: Option<usize>,
-    mask: Option<usize>,
-    bbox_clip_id: Option<String>,
+pub(super) struct Effects<'a> {
+    filter: Option<&'a Node<'a>>,
+    mask: Option<&'a Node<'a>>,
+    bbox_clip_id: Option<&'a str>,
 }
 
-impl Effects {
+impl Effects<'_> {
     fn owns_style(&self) -> bool {
         self.filter.is_some() || self.mask.is_some()
     }
 
-    pub(super) fn content_style(&self, style: &StyleState) -> StyleState {
+    pub(super) fn content_style<'s>(&self, style: &StyleState<'s>) -> StyleState<'s> {
         let mut style = style.clone();
         if self.owns_style() {
             style.clip = None;
@@ -34,36 +34,36 @@ impl Effects {
     }
 }
 
-impl SvgParser<'_> {
+impl<'a> SvgParser<'a> {
     pub(super) fn element_effects(
         &mut self,
-        tag: &str,
-        props: &HashMap<String, String>,
-        bbox_clip_id: Option<&str>,
-    ) -> Option<Effects> {
-        let filter = self.effect_element(props, "filter");
-        let mask = self.effect_element(props, "mask");
-        let is_shape = matches!(
-            tag,
-            "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path"
-        );
-        let clip = bbox_clip_id
-            .filter(|_| !is_shape || filter.is_some() || mask.is_some())
-            .map(str::to_owned);
-        (filter.is_some() || mask.is_some() || clip.is_some()).then_some(Effects {
+        node: &Node<'_>,
+        props: &Props<'_>,
+        bbox_clip_id: Option<&'a str>,
+    ) -> Option<Effects<'a>> {
+        let filter = self.effect_element(props, Prop::Filter);
+        let mask = self.effect_element(props, Prop::Mask);
+        let is_group = filter.is_some() || mask.is_some();
+        let is_shape = node.tag.is_some_and(Tag::is_shape);
+        let bbox_clip_id = bbox_clip_id.filter(|_| is_group || !is_shape);
+        (is_group || bbox_clip_id.is_some()).then_some(Effects {
             filter,
             mask,
-            bbox_clip_id: clip,
+            bbox_clip_id,
         })
     }
 
-    fn effect_element(&mut self, props: &HashMap<String, String>, name: &str) -> Option<usize> {
-        let value = props.get(name).filter(|_| !is_none(props, name))?;
+    /// Returns the element that `prop` names, which is `Prop::Filter` or `Prop::Mask`.
+    fn effect_element(&mut self, props: &Props<'_>, prop: Prop) -> Option<&'a Node<'a>> {
+        let value = props.get(prop).filter(|_| !props.is_none(prop))?;
+        let (name, tag) = if prop == Prop::Mask {
+            ("mask", Tag::Mask)
+        } else {
+            ("filter", Tag::Filter)
+        };
         let target = extract_url_id(value)
-            .and_then(|id| self.ids.get(&id).copied())
-            .filter(|&id| {
-                self.draws_effects && self.nodes.get(id).is_some_and(|node| node.tag == name)
-            });
+            .and_then(|id| self.by_id(id))
+            .filter(|node| self.draws_effects && node.is(tag));
         if target.is_none() {
             self.note_unsupported(name, &weavon_ast::join_text!(name, "=\"", value, "\""));
         }
@@ -72,9 +72,9 @@ impl SvgParser<'_> {
 
     pub(super) fn group(
         &mut self,
-        effects: &Effects,
+        effects: &Effects<'a>,
         items: Vec<Item>,
-        style: &StyleState,
+        style: &StyleState<'a>,
         xform: Transform,
         depth: usize,
     ) -> VecResult<Option<Item>> {
@@ -93,19 +93,19 @@ impl SvgParser<'_> {
             group.clip = style.clip.clone();
             group.opacity = style.opacity;
         }
-        if let Some(id) = &effects.bbox_clip_id
+        if let Some(id) = effects.bbox_clip_id
             && let Some(clip) = self.resolve_obb_clip(id, bounds, xform, depth)?
         {
             group.clip = Some(push_clip(&group.clip, clip));
         }
-        if let Some(id) = effects.filter {
-            group.filter = self.resolve_filter(id, xform, bounds);
+        if let Some(node) = effects.filter {
+            group.filter = self.resolve_filter(node, xform, bounds);
             if let Some(filter) = &group.filter {
                 group.clip = Some(push_clip(&group.clip, rect_clip(filter.region, xform)));
             }
         }
-        if let Some(id) = effects.mask
-            && let Some((mask, region)) = self.resolve_mask(id, xform, bounds, depth)?
+        if let Some(node) = effects.mask
+            && let Some((mask, region)) = self.resolve_mask(node, xform, bounds, depth)?
         {
             group.clip = Some(push_clip(&group.clip, rect_clip(region, xform)));
             group.mask = Some(mask);
@@ -116,22 +116,19 @@ impl SvgParser<'_> {
 
     fn resolve_mask(
         &mut self,
-        node_id: usize,
+        node: &'a Node<'a>,
         xform: Transform,
         bounds: Option<[f64; 4]>,
         depth: usize,
     ) -> VecResult<Option<(Mask, [f64; 4])>> {
-        if self.mask_stack.contains(&node_id) {
+        if self.mask_stack.contains(&node.id) {
             return Ok(None);
         }
-        let Some(node) = self.nodes.get(node_id) else {
-            return Ok(None);
-        };
         let region = self.effect_region(node, "maskUnits", bounds);
         let content_units = units_or(node.attr("maskContentUnits"), GradientUnits::UserSpaceOnUse);
         let content_xform = xform.multiply(obb_transform(content_units, bounds));
-        let props = self.collect_properties(node_id);
-        let kind = match props.get("mask-type").map(String::as_str) {
+        let props = self.collect_properties(node);
+        let kind = match props.get(Prop::MaskType) {
             Some("alpha") => MaskKind::Alpha,
             _ => MaskKind::Luminance,
         };
@@ -139,11 +136,11 @@ impl SvgParser<'_> {
         style.opacity = 1.0;
         let bbox_clip = self.apply_clip_path(&props, xform, depth, &mut style)?;
 
-        self.mask_stack.push(node_id);
+        self.mask_stack.push(node.id);
         let ancestors = std::mem::take(&mut self.ancestors);
         let mut items = Vec::new();
-        let mut res = self.visit_children(node_id, &style, content_xform, depth, &mut items);
-        let mask = self.effect_element(&props, "mask");
+        let mut res = self.visit_children(node, &style, content_xform, depth, &mut items);
+        let mask = self.effect_element(&props, Prop::Mask);
         if res.is_ok() && (mask.is_some() || bbox_clip.is_some()) {
             let effects = Effects {
                 filter: None,
@@ -168,7 +165,7 @@ impl SvgParser<'_> {
         Ok(Some((Mask { items, kind }, region)))
     }
 
-    fn effect_region(&self, node: &Node, units: &str, bounds: Option<[f64; 4]>) -> [f64; 4] {
+    fn effect_region(&self, node: &Node<'_>, units: &str, bounds: Option<[f64; 4]>) -> [f64; 4] {
         let units = units_or(node.attr(units), GradientUnits::ObjectBoundingBox);
         let defaults = ["-10%", "-10%", "120%", "120%"];
         self.region(node, units, bounds, |index| {
@@ -186,7 +183,7 @@ impl SvgParser<'_> {
 
     fn region(
         &self,
-        node: &Node,
+        node: &Node<'_>,
         units: GradientUnits,
         bounds: Option<[f64; 4]>,
         default: impl Fn(usize) -> Option<f64>,
@@ -206,11 +203,10 @@ impl SvgParser<'_> {
 
     fn resolve_filter(
         &mut self,
-        node_id: usize,
+        node: &'a Node<'a>,
         xform: Transform,
         bounds: Option<[f64; 4]>,
     ) -> Option<Filter> {
-        let node = self.nodes.get(node_id)?;
         let mut chain = FilterChain {
             region: self.effect_region(node, "filterUnits", bounds),
             units: units_or(node.attr("primitiveUnits"), GradientUnits::UserSpaceOnUse),
@@ -218,15 +214,14 @@ impl SvgParser<'_> {
             names: Vec::new(),
             primitives: Vec::new(),
         };
-        let inherited = self.collect_properties(node_id);
-        for child in self.element_children(node_id) {
+        let inherited = self.collect_properties(node);
+        for child in self.elements(node) {
             if self.add_primitive(&mut chain, child, &inherited).is_none() {
-                let tag = self.nodes.get(child).map(|n| n.tag.clone());
                 self.note_unsupported(
                     "filter",
                     &weavon_ast::join_text!(
                         "the filter primitive <",
-                        tag.unwrap_or_default(),
+                        child.name.to_ascii_lowercase(),
                         "> or one of its values is not supported"
                     ),
                 );
@@ -247,18 +242,17 @@ impl SvgParser<'_> {
     fn add_primitive(
         &self,
         chain: &mut FilterChain,
-        node_id: usize,
-        inherited: &HashMap<String, String>,
+        node: &'a Node<'a>,
+        inherited: &Props<'_>,
     ) -> Option<()> {
-        let node = self.nodes.get(node_id)?;
-        if matches!(node.tag.as_str(), "title" | "desc" | "metadata") {
+        if matches!(node.tag, Some(Tag::Title | Tag::Desc | Tag::Metadata)) {
             return Some(());
         }
         if chain.primitives.len() >= MAX_FILTER_PRIMITIVES {
             return None;
         }
-        let props = self.collect_properties(node_id);
-        let space = "color-interpolation-filters";
+        let props = self.collect_properties(node);
+        let space = Prop::ColorInterpolationFilters;
         let space = props.get(space).or_else(|| inherited.get(space));
         let linear = !space.is_some_and(|space| space.eq_ignore_ascii_case("sRGB"));
         let has_region = ["x", "y", "width", "height"].map(|name| node.attr(name).is_some());
@@ -275,8 +269,8 @@ impl SvgParser<'_> {
             value.is_finite().then_some(value)
         };
         let flood = || {
-            let color = props.get("flood-color").and_then(|v| Color::parse(v));
-            let opacity = props.get("flood-opacity").and_then(|v| parse_fraction(v));
+            let color = props.get(Prop::FloodColor).and_then(Color::parse);
+            let opacity = props.get(Prop::FloodOpacity).and_then(parse_fraction);
             let color = color.unwrap_or(Color::BLACK);
             FilterEffect::Flood(color.with_opacity(opacity.unwrap_or(1.0)))
         };
@@ -293,34 +287,36 @@ impl SvgParser<'_> {
             chain.lengths([x, y]).map(|v| v.max(0.0))
         };
         let input = chain.input(node.attr("in"));
-        let effect = weavon_ast::match_name! { node.tag.as_str(),
-            "fegaussianblur" => FilterEffect::Blur(input?, deviation(0.0)),
-            "feoffset" => FilterEffect::Offset(input?, offset(0.0)),
-            "fecolormatrix" => FilterEffect::ColorMatrix(input?, color_matrix(node)?),
-            "feflood" => flood(),
-            "fecomposite" | "feblend" => {
+        let effect = match node.tag? {
+            Tag::Blur => FilterEffect::Blur(input?, deviation(0.0)),
+            Tag::Offset => FilterEffect::Offset(input?, offset(0.0)),
+            Tag::ColorMatrix => FilterEffect::ColorMatrix(input?, color_matrix(node)?),
+            Tag::Flood => flood(),
+            Tag::Composite | Tag::Blend => {
                 let backdrop = chain.input(node.attr("in2"))?;
                 composite(node, input?, backdrop, number)?
-            },
-            "femerge" => {
-                let nodes = self.element_children(node_id);
-                let inputs = nodes.iter().filter_map(|id| self.nodes.get(*id));
-                let inputs = inputs.map(|node| chain.input(node.attr("in")));
+            }
+            Tag::Merge => {
+                let inputs = self.elements(node).map(|node| chain.input(node.attr("in")));
                 FilterEffect::Merge(inputs.collect::<Option<_>>()?)
-            },
-            "fedropshadow" => {
+            }
+            Tag::DropShadow => {
                 let (deviation, offset) = (deviation(2.0), offset(2.0));
                 let shape = chain.push(FilterEffect::Blur(input?, deviation), linear, None);
                 let shape = chain.push(FilterEffect::Offset(shape, offset), linear, None);
                 let color = chain.push(flood(), linear, None);
                 let operator = CompositeOperator::In;
                 let shadow = chain.push(
-                    FilterEffect::Composite { input: color, backdrop: shape, operator },
+                    FilterEffect::Composite {
+                        input: color,
+                        backdrop: shape,
+                        operator,
+                    },
                     linear,
                     None,
                 );
                 FilterEffect::Merge(vec![shadow, input?])
-            },
+            }
             _ => return None,
         };
         let result = chain.push(effect, linear, region);
@@ -379,12 +375,12 @@ impl FilterChain {
 }
 
 fn composite(
-    node: &Node,
+    node: &Node<'_>,
     input: FilterInput,
     backdrop: FilterInput,
     number: impl Fn(&'static str) -> Option<f64>,
 ) -> Option<FilterEffect> {
-    let name = if node.tag == "feblend" {
+    let name = if node.is(Tag::Blend) {
         "mode"
     } else {
         "operator"
@@ -412,7 +408,7 @@ fn composite(
 /// The share of each channel in the luminance, as SVG rounds it for `feColorMatrix`.
 const LUMINANCE: [f64; 3] = [0.213, 0.715, 0.072];
 
-fn color_matrix(node: &Node) -> Option<[f64; 20]> {
+fn color_matrix(node: &Node<'_>) -> Option<[f64; 20]> {
     let mut values = Cursor::new(node.attr("values").unwrap_or(""));
     weavon_ast::match_name! { node.attr("type").unwrap_or("matrix").trim(),
         "matrix" => {

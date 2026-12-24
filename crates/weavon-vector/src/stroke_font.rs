@@ -503,12 +503,46 @@ const ASCII_GLYPHS: [&[u8]; 95] = [
     &[mv(0, 3), ln(1, 2), ln(3, 4), ln(4, 3)], // '~'
 ];
 
+const STROKE_BYTES: usize = {
+    let mut total = 0;
+    let mut glyph = 0;
+    while glyph < ASCII_GLYPHS.len() {
+        total += ASCII_GLYPHS[glyph].len();
+        glyph += 1;
+    }
+    total
+};
+
+struct Strokes {
+    offsets: [u16; ASCII_GLYPHS.len() + 1],
+    bytes: [u8; STROKE_BYTES],
+}
+
+static STROKES: Strokes = {
+    let mut strokes = Strokes {
+        offsets: [0; ASCII_GLYPHS.len() + 1],
+        bytes: [0; STROKE_BYTES],
+    };
+    let mut end = 0;
+    let mut glyph = 0;
+    while glyph < ASCII_GLYPHS.len() {
+        let mut i = 0;
+        while i < ASCII_GLYPHS[glyph].len() {
+            strokes.bytes[end] = ASCII_GLYPHS[glyph][i];
+            end += 1;
+            i += 1;
+        }
+        glyph += 1;
+        strokes.offsets[glyph] = end as u16;
+    }
+    strokes
+};
+
 fn ascii_strokes(ch: char) -> &'static [u8] {
-    let code = u32::from(ch);
-    if (0x20..=0x7E).contains(&code) {
-        ASCII_GLYPHS[(code - 0x20) as usize]
-    } else {
-        UNKNOWN_GLYPH
+    let glyph = (ch as usize).wrapping_sub(0x20);
+    match STROKES.offsets.get(glyph..).and_then(<[_]>::first_chunk) {
+        Some(&[start, end]) => &STROKES.bytes[usize::from(start)..usize::from(end)],
+        None => UNKNOWN_GLYPH,
     }
 }
 

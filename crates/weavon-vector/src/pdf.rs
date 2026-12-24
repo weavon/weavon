@@ -4,7 +4,7 @@
 //! operators inside an isolated `q ... Q` block spanning `[0..scene.width,
 //! 0..scene.height]` in standard Y-up PDF user space.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use weavon_ast::slicing::EditExt as _;
 
 use crate::VectorError;
@@ -140,12 +140,6 @@ struct Content<'a, 't> {
     table: Option<ResourceTable<'t>>,
 }
 
-impl Content<'_, '_> {
-    fn push_str(&mut self, text: &str) {
-        let _ = self.write_str(text);
-    }
-}
-
 impl<'a, 't> Content<'a, 't> {
     fn new(
         out: &'a mut String,
@@ -163,14 +157,17 @@ impl<'a, 't> Content<'a, 't> {
     }
 }
 
-impl fmt::Write for Content<'_, '_> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        if self.exceeded || text.len() > self.end - self.out.len() {
-            self.exceeded = true;
-            return Err(fmt::Error);
+impl Content<'_, '_> {
+    fn push_str(&mut self, text: &str) {
+        self.exceeded |= text.len() > self.end - self.out.len();
+        if !self.exceeded {
+            self.out.push_str(text);
         }
-        self.out.push_str(text);
-        Ok(())
+    }
+
+    fn use_resource(&mut self, prefix: &str, number: usize, op: &str) {
+        self.push_str(prefix);
+        write_nums(self, &[number as f64], op);
     }
 }
 
@@ -354,7 +351,7 @@ fn emit_fill_only(
                 return;
             };
             out.alpha(eff_opacity as f32, 1.0);
-            let _ = writeln!(out, "/Pattern cs /P{number} scn");
+            out.use_resource("/Pattern cs /P", number, " scn\n");
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
@@ -374,7 +371,7 @@ fn emit_stroke_only(
             return;
         };
         out.alpha(1.0, eff_opacity as f32);
-        let _ = writeln!(out, "/Pattern CS /P{number} SCN");
+        out.use_resource("/Pattern CS /P", number, " SCN\n");
     } else if !shading::select_stroke(out, segs, stroke, eff_opacity, ctm) {
         let color = stroke.paint.representative_color();
         if color.a == 0 {
@@ -840,12 +837,7 @@ fn write_nums(out: &mut Content<'_, '_>, nums: &[f64], op: &str) {
         return;
     }
     let start = out.out.len();
-    for (i, &v) in nums.iter().enumerate() {
-        if i > 0 {
-            out.out.push(' ');
-        }
-        push_num(out.out, v);
-    }
+    push_nums(out.out, nums);
     out.out.push_str(op);
     if out.out.len() > out.end {
         out.out.truncate_at(start);
@@ -894,5 +886,20 @@ fn push_num(out: &mut String, v: f64) {
             fraction %= divisor;
             divisor /= 10;
         }
+    }
+}
+
+fn push_array(out: &mut String, nums: &[f64]) {
+    out.push('[');
+    push_nums(out, nums);
+    out.push(']');
+}
+
+fn push_nums(out: &mut String, nums: &[f64]) {
+    for (i, &v) in nums.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        push_num(out, v);
     }
 }

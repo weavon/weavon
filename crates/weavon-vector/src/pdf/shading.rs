@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use crate::raster::clamp_focus;
 use crate::scene::{
     Bounds, Color, FillRule, GradientStop, Paint, PathSeg, SpreadMethod, Stroke, Transform,
@@ -9,7 +7,7 @@ use crate::svg_path::{obb_transform, path_bounds};
 
 use super::effects::transparency_group;
 use super::resources::{PdfDirectResource, PdfResources, quantize_alpha};
-use super::{Content, PDF_SCALE, clip_op, is_valid_pdf_cm, push_num, write_cm, write_path_ops};
+use super::{Content, PDF_SCALE, clip_op, is_valid_pdf_cm, push_array, write_cm, write_path_ops};
 
 const MAX_PERIODS: f64 = 1024.0;
 
@@ -215,17 +213,6 @@ fn push_stitched(out: &mut String, start: f64, pieces: &[Piece]) {
     out.push_str("] >>");
 }
 
-fn push_array(out: &mut String, numbers: &[f64]) {
-    out.push('[');
-    for (index, number) in numbers.iter().enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        push_num(out, *number);
-    }
-    out.push(']');
-}
-
 impl Content<'_, '_> {
     fn direct_resource(
         &mut self,
@@ -266,9 +253,9 @@ impl Content<'_, '_> {
         let Some(number) = self.shading(gradient, Channels::Alpha) else {
             return;
         };
-        let form = transparency_group(self, painted, |form| {
+        let form = transparency_group(self, painted, &mut |form| {
             write_cm(form, gradient.transform);
-            let _ = writeln!(form, "/Sh{number} sh");
+            form.use_resource("/Sh", number, " sh\n");
         });
         if let Some(form) = form {
             self.soft_mask("Luminosity", form);
@@ -301,7 +288,7 @@ pub(super) fn emit_fill(
     out.push_str(clip_op(rule));
     out.gradient_alpha(&gradient, painted, opacity);
     write_cm(out, gradient.transform);
-    let _ = writeln!(out, "/Sh{number} sh");
+    out.use_resource("/Sh", number, " sh\n");
     out.push_str("Q\n");
     true
 }
@@ -332,7 +319,7 @@ pub(super) fn select_stroke(
     dict.push_str(" >>");
     if let Some(number) = out.direct_resource("SP", |r| &mut r.shading_patterns, dict) {
         out.gradient_alpha(&gradient, painted, opacity);
-        let _ = writeln!(out, "/Pattern CS /SP{number} SCN");
+        out.use_resource("/Pattern CS /SP", number, " SCN\n");
     }
     true
 }

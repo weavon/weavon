@@ -1,6 +1,5 @@
 //! The grid, the cells, the cell styles and the print setup of a sheet.
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
 use weavon_ast::SortCold as _;
@@ -14,6 +13,10 @@ use crate::para::{Border, Direction};
 use crate::shape::{Fill, Paint};
 use crate::table::RowHeight;
 use crate::units::{Fraction, Length, Scale, SignedLength};
+
+mod merges;
+
+use merges::separate;
 
 /// An index of a row or a column of a sheet, from 0.
 pub trait GridIndex: Copy + Ord {
@@ -478,36 +481,6 @@ impl SheetGrid {
     pub(crate) fn dropped(&self) -> (usize, usize) {
         (self.dropped_cells, self.dropped_merges)
     }
-}
-
-fn separate(mut merges: Vec<CellRange>) -> (Vec<CellRange>, usize) {
-    merges.retain(|range| !range.is_one_cell());
-    let all = merges.len();
-    merges.sort_cold_by_key(|range| range.first());
-    let mut last_kept: BTreeMap<ColIx, CellRange> = BTreeMap::new();
-    let mut ended = Vec::new();
-    merges.retain(|range| {
-        let mut free = true;
-        for (&col, before) in last_kept.range(..=range.cols.last).rev() {
-            if before.cols.last < range.cols.first {
-                break;
-            }
-            if before.rows.last >= range.rows.first {
-                free = false;
-                break;
-            }
-            ended.push(col);
-        }
-        for col in ended.drain(..) {
-            last_kept.remove(&col);
-        }
-        if free {
-            last_kept.insert(range.cols.first, *range);
-        }
-        free
-    });
-    let dropped = all - merges.len();
-    (merges, dropped)
 }
 
 /// A cell of a sheet.

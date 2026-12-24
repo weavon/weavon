@@ -773,6 +773,26 @@ fn a_dropped_cell_and_a_dropped_merged_range_give_one_warning_each() {
 }
 
 #[test]
+fn a_merged_range_stays_only_when_it_shares_no_cell_with_one_before_it() {
+    let pos = |row, col| CellPos::new(RowIx::new(row).unwrap(), ColIx::new(col).unwrap());
+    let area = |r0, c0, r1, c1| CellRange::new(pos(r0, c0), pos(r1, c1));
+    let wide = area(0, 100, 2, 300);
+    let last = area(0, 16_382, 3, 16_383);
+    let below = area(3, 0, 3, 16_381);
+    let merges = vec![
+        area(1, 299, 5, 16_000),
+        area(2, 127, 4, 128),
+        below,
+        last,
+        area(3, 16_383, 4, 16_383),
+        wide,
+        area(4, 0, 5, 100),
+    ];
+    let grid = SheetGrid::from_source(vec![], merges);
+    assert_eq!(grid.merges(), [wide, last, below, area(4, 0, 5, 100)]);
+}
+
+#[test]
 fn the_budget_counts_the_cells_the_shapes_and_the_styles() {
     let budget = |max| SceneBuilder::new(Family::Xlsx, DocSettings::default(), max);
     let over = |max_bytes| Err(SceneError::Budget { max_bytes });

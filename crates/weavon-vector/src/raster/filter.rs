@@ -2,7 +2,7 @@ use std::f64::consts::TAU;
 
 use super::plan::work_area;
 use super::{FlattenBudget, Rgba8};
-use crate::VectorError;
+use crate::VecResult;
 use crate::scene::{
     Bounds, Color, CompositeOperator, Filter, FilterAreas, FilterEffect, FilterInput,
     FilterPrimitive, Transform, intersect, moved, rect_bounds,
@@ -38,7 +38,7 @@ pub(super) fn apply(
     source: Rgba8,
     xform: Transform,
     budget: &FlattenBudget<'_>,
-) -> Result<Rgba8, VectorError> {
+) -> VecResult<Rgba8> {
     let xform = xform.multiply(filter.transform);
     let last_uses = last_uses(&filter.primitives);
     let mut results: Vec<Option<Buffer>> = Vec::with_capacity(last_uses.len());
@@ -102,7 +102,7 @@ impl FilterEffect {
         rest: impl Iterator<Item = Buffer>,
         xform: Transform,
         budget: &FlattenBudget<'_>,
-    ) -> Result<Buffer, VectorError> {
+    ) -> VecResult<Buffer> {
         match self {
             Self::Blur(_, deviation) => {
                 let [across, down] = xform.ellipse_half_extents(*deviation);
@@ -131,16 +131,13 @@ impl FilterEffect {
             }
             Self::Composite { operator, .. } => {
                 for backdrop in rest {
-                    image.blend(&backdrop, |a, b| composite(*operator, a, b));
+                    image.blend(&backdrop, Some(*operator));
                 }
             }
             Self::Merge(_) => {
                 for upper in rest {
                     budget.check_deadline()?;
-                    image.blend(&upper, |lower, upper| {
-                        let keep = 1.0 - upper[3];
-                        std::array::from_fn(|i| upper[i] + lower[i] * keep)
-                    });
+                    image.blend(&upper, None);
                 }
             }
         }
@@ -148,14 +145,16 @@ impl FilterEffect {
     }
 }
 
-fn composite(operator: CompositeOperator, a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+/// Puts `b` over `a` when there is no operator.
+fn composite(operator: Option<CompositeOperator>, a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let (keep_a, keep_b) = match operator {
-        CompositeOperator::In => (b[3], 0.0),
-        CompositeOperator::Out => (1.0 - b[3], 0.0),
-        CompositeOperator::Atop => (b[3], 1.0 - a[3]),
-        CompositeOperator::Xor => (1.0 - b[3], 1.0 - a[3]),
-        CompositeOperator::Lighter => (1.0, 1.0),
-        CompositeOperator::Arithmetic(k) => {
+        None => (1.0 - b[3], 1.0),
+        Some(CompositeOperator::In) => (b[3], 0.0),
+        Some(CompositeOperator::Out) => (1.0 - b[3], 0.0),
+        Some(CompositeOperator::Atop) => (b[3], 1.0 - a[3]),
+        Some(CompositeOperator::Xor) => (1.0 - b[3], 1.0 - a[3]),
+        Some(CompositeOperator::Lighter) => (1.0, 1.0),
+        Some(CompositeOperator::Arithmetic(k)) => {
             let [k1, k2, k3, k4] = k.map(|v| v as f32);
             let out: [f32; 4] =
                 std::array::from_fn(|i| k1 * a[i] * b[i] + k2 * a[i] + k3 * b[i] + k4);
@@ -194,9 +193,9 @@ impl Buffer {
         part
     }
 
-    fn blend(&mut self, other: &Self, mix: impl Fn([f32; 4], [f32; 4]) -> [f32; 4]) {
+    fn blend(&mut self, other: &Self, operator: Option<CompositeOperator>) {
         for (pixel, other) in self.pixels.iter_mut().zip(&other.pixels) {
-            *pixel = quantize(mix(unit(*pixel), unit(*other)));
+            *pixel = quantize(composite(operator, unit(*pixel), unit(*other)));
         }
     }
 
