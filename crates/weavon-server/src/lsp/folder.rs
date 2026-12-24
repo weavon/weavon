@@ -23,9 +23,13 @@ pub(super) type Listed = OpenFolder;
 
 /// Open handles that keep a folder at its path. While a handle without
 /// `FILE_SHARE_DELETE` is open, Windows does not rename or delete the folder,
-/// or a folder above it, so no other folder can take the path. `std` has no
-/// stable access to the volume and the index of a file there, which would tell
-/// two folders at one path apart.
+/// or a folder above it. So no other folder takes the path of a `Hold`.
+///
+/// A `Hold` does not protect the time before it exists. A folder that takes the
+/// path in that time is the folder that the `Hold` keeps. `std` has no stable
+/// access to the volume and the index of a file on Windows, and
+/// `PinnedRoot::identity` is zero there. So the server cannot find that the
+/// client meant an earlier folder.
 #[cfg(windows)]
 #[derive(Debug)]
 pub(super) struct Hold {
@@ -35,9 +39,13 @@ pub(super) struct Hold {
 
 #[cfg(windows)]
 impl Hold {
-    /// The account can lack the right to open a folder above `path`. The open
-    /// folder below protects that one too.
-    pub(super) fn new(path: &std::path::Path) -> io::Result<Self> {
+    /// Holds the folder that `shown` names, and gives its canonical path.
+    ///
+    /// The first handle follows the links of `shown`, and it is open before the
+    /// server finds the canonical path. So the folder stays at its path between
+    /// these two steps. When a link of `shown` changes there, the canonical path
+    /// names the new target, and the `Hold` keeps that folder.
+    pub(super) fn new(shown: &std::path::Path) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt as _;
 
         // Windows compares the share mode only with a handle that has a right
@@ -49,19 +57,23 @@ impl Hold {
         const FILE_SHARE_READ_AND_WRITE: u32 = 0x3;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        let open = |path: &std::path::Path| {
+        let open = |path: &std::path::Path, flags: u32| {
             std::fs::OpenOptions::new()
                 .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES)
                 .share_mode(FILE_SHARE_READ_AND_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags)
                 .open(path)
         };
-        let mut folders = vec![open(path)?];
+        let _shown = open(shown, 0)?;
+        let path = PinnedRoot::new(shown)?.path().to_path_buf();
+        let mut folders = vec![open(&path, FILE_FLAG_OPEN_REPARSE_POINT)?];
+        // The account can lack the right to open a folder above the path. The
+        // open folder below protects that one too.
         let above = path.ancestors().skip(1);
         let above = above.filter(|path| path.parent().is_some());
-        folders.extend(above.filter_map(|path| open(path).ok()));
+        folders.extend(above.filter_map(|path| open(path, FILE_FLAG_OPEN_REPARSE_POINT).ok()));
         Ok(Hold {
-            path: path.to_path_buf(),
+            path,
             _folders: folders,
         })
     }

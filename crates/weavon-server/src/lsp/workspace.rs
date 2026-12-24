@@ -53,9 +53,9 @@ pub(super) struct Root {
 impl Root {
     pub(super) fn new(shown: PathBuf) -> Option<Rc<Self>> {
         #[cfg(windows)]
-        let hold = Hold::new(PinnedRoot::new(&shown).ok()?.path()).ok()?;
+        let hold = Hold::new(&shown).ok()?;
         let pinned = PinnedRoot::new(&shown).ok()?;
-        // A folder of the path can change before the handles are open.
+        // A link of the path can change after the server opens the folder.
         #[cfg(windows)]
         if hold.path != pinned.path() {
             return None;
