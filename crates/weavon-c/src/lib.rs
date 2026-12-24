@@ -27,10 +27,11 @@
 mod proofs;
 
 mod call;
+mod diagnostics;
 mod documents;
 mod operations;
 
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::AssertUnwindSafe;
 #[cfg(not(kani))]
 use std::panic::catch_unwind;
@@ -42,7 +43,13 @@ use weavon::WEAVON_VERSION;
 use weavon::rag::ChunkOptions;
 use weavon_core::{CancelToken, DiagnosticFormat, Limits};
 
-use call::{Failure, compat_mode, finish, guarded};
+use call::{Failure, compat_mode, finish, guarded, guarded_with_progress};
+use diagnostics::progress_calls;
+pub use diagnostics::{
+    WEAVON_SEVERITY_ERROR, WEAVON_SEVERITY_HINT, WEAVON_SEVERITY_INFO, WEAVON_SEVERITY_WARNING,
+    WeavonDiagnostic, WeavonDiagnostics, WeavonProgressCallback, WeavonProgressEvent, WeavonSpan,
+    weavon_diagnostics_count, weavon_diagnostics_free, weavon_diagnostics_get,
+};
 pub use documents::{
     WeavonDocumentOptions, weavon_check, weavon_chunk_ex, weavon_diff_ex,
     weavon_document_options_default, weavon_extract, weavon_inspect,
@@ -277,7 +284,73 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
     reference: *const u8,
     reference_len: usize,
 ) -> WeavonResult {
-    guarded(
+    // SAFETY: the pointer contracts are identical. The null callback and the
+    // null list pointer are permitted.
+    unsafe {
+        weavon_convert_with_diagnostics(
+            input,
+            input_len,
+            from,
+            to,
+            options,
+            reference,
+            reference_len,
+            None,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    }
+}
+
+/// Converts a document as [`weavon_convert_with_reference_doc`] does, sends
+/// each stage to `progress`, and gives the diagnostics of the conversion.
+///
+/// `progress` runs on the thread of the caller, and the conversion waits
+/// until it returns. `*diagnostics` gets a list when the conversion started,
+/// also when it failed, and null otherwise. Release the list with
+/// [`weavon_diagnostics_free`].
+///
+/// # Safety
+///
+/// The arguments follow the requirements of
+/// [`weavon_convert_with_reference_doc`]. `progress` is null or a function
+/// that accepts a valid event and `user_data`, that does not unwind or jump
+/// out of the call, and that keeps each argument of this call valid.
+/// `diagnostics` is null or points to a writable, aligned pointer. The old
+/// value of that pointer is not read or released.
+#[allow(
+    unsafe_code,
+    reason = "exports an unmangled C ABI symbol that takes raw pointers from the C caller"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the options struct of 0.3.2 cannot grow, because C callers get it by value"
+)]
+// SAFETY: the symbol name is unique in this library, and the signature
+// matches `weavon_convert_with_diagnostics` in `weavon.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn weavon_convert_with_diagnostics(
+    input: *const u8,
+    input_len: usize,
+    from: *const c_char,
+    to: *const c_char,
+    options: *const WeavonConvertOptions,
+    reference: *const u8,
+    reference_len: usize,
+    progress: WeavonProgressCallback,
+    user_data: *mut c_void,
+    diagnostics: *mut *mut WeavonDiagnostics,
+) -> WeavonResult {
+    if !diagnostics.is_null() {
+        // SAFETY: `diagnostics` is not null, and the caller guarantees a
+        // writable, aligned pointer.
+        unsafe { diagnostics.write(ptr::null_mut()) };
+    }
+    let mut report = None;
+    // SAFETY: the caller guarantees the contract of `progress`, and
+    // `guarded_with_progress` runs the function on this thread.
+    let on_progress = unsafe { progress_calls(progress, user_data) };
+    let result = guarded_with_progress(
         || {
             // SAFETY: the caller guarantees that `options` is null or satisfies `read_options`.
             let opts = unsafe {
@@ -329,8 +402,21 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
             };
             Ok((input, request))
         },
-        |(input, request)| convert(input, &request),
-    )
+        on_progress,
+        |(input, request), progress| {
+            let (output, taken) = convert(input, &request, progress);
+            report = Some(taken);
+            output
+        },
+    );
+    if !diagnostics.is_null()
+        && let Some(report) = report
+    {
+        // SAFETY: `diagnostics` is not null, and the caller keeps it writable
+        // until this call returns, also while `progress` runs.
+        unsafe { diagnostics.write(report.into_raw()) };
+    }
+    result
 }
 
 /// An opaque cooperative cancellation token for [`weavon_convert_ex`].

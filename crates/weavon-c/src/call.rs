@@ -4,8 +4,12 @@ use std::any::Any;
 use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
 
-use weavon_core::{CompatMode, Context, ConversionLimits, Error, Limits, PureHost};
+use weavon_core::{
+    CompatMode, Context, ConversionLimits, Error, Limits, ProgressEvent, ProgressSink, PureHost,
+};
 
 use crate::{
     CALL_STACK_BYTES, MAX_NESTING_DEPTH, WEAVON_ERR_CANCELLED, WEAVON_ERR_CONVERT,
@@ -81,23 +85,67 @@ pub(super) fn guarded<A: Send>(
     args: impl FnOnce() -> Result<A, Failure>,
     work: impl FnOnce(A) -> Result<Vec<u8>, Failure> + Send,
 ) -> WeavonResult {
-    let outcome = match catch_unwind(AssertUnwindSafe(args)) {
-        Ok(Ok(args)) => on_call_stack(move || work(args)),
-        Ok(Err(failure_value)) => Ok(Err(failure_value)),
-        Err(payload) => Err(payload),
-    };
-    finish(outcome)
+    guarded_with_progress(args, None::<fn(&ProgressEvent)>, |args, _| work(args))
+}
+
+/// Runs a call as [`guarded`] does. `on_progress` gets each event of the
+/// sink that `work` receives. It runs on the thread of the caller, and the
+/// work waits until it returns.
+pub(super) fn guarded_with_progress<A: Send>(
+    args: impl FnOnce() -> Result<A, Failure>,
+    on_progress: Option<impl FnMut(&ProgressEvent)>,
+    work: impl FnOnce(A, Option<Arc<dyn ProgressSink>>) -> Result<Vec<u8>, Failure> + Send,
+) -> WeavonResult {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let args = match args() {
+            Ok(args) => args,
+            Err(failure_value) => return Ok(Err(failure_value)),
+        };
+        let (steps, received) = channel();
+        let sink = on_progress.is_some().then(|| progress_sink(steps));
+        // The work owns the only sender, so the loop ends with the work.
+        let deliver = move || {
+            if let Some(mut on_progress) = on_progress {
+                for step in received {
+                    let Step { event, resume } = step;
+                    on_progress(&event);
+                    drop(resume);
+                }
+            }
+        };
+        on_call_stack(move || work(args, sink), deliver)
+    }));
+    finish(outcome.unwrap_or_else(Err))
+}
+
+/// One progress event on its way to the thread of the caller. The work goes
+/// on when `resume` is dropped.
+struct Step {
+    event: ProgressEvent,
+    resume: Sender<()>,
+}
+
+fn progress_sink(steps: Sender<Step>) -> Arc<dyn ProgressSink> {
+    Arc::new(move |event: &ProgressEvent| {
+        let (resume, resumed) = channel();
+        let event = event.clone();
+        if steps.send(Step { event, resume }).is_ok() {
+            let _ = resumed.recv();
+        }
+    })
 }
 
 /// Runs `work` on a new scoped thread with a stack of [`CALL_STACK_BYTES`]
-/// and catches each panic.
+/// and catches each panic. `meanwhile` runs on the thread of the caller.
 fn on_call_stack<T: Send>(
     work: impl FnOnce() -> Result<T, Failure> + Send,
+    meanwhile: impl FnOnce(),
 ) -> std::thread::Result<Result<T, Failure>> {
     std::thread::scope(|scope| {
         let spawned = std::thread::Builder::new()
             .stack_size(CALL_STACK_BYTES)
             .spawn_scoped(scope, move || catch_unwind(AssertUnwindSafe(work)));
+        meanwhile();
         match spawned {
             Ok(handle) => handle.join().unwrap_or_else(Err),
             Err(error) => {
@@ -135,13 +183,18 @@ pub(super) fn success(mut bytes: Vec<u8>) -> WeavonResult {
 }
 
 pub(super) fn failure(status: i32, message: &str) -> WeavonResult {
-    let message: Vec<u8> = message.bytes().filter(|byte| *byte != 0).collect();
     WeavonResult {
         status,
         data: ptr::null_mut(),
         len: 0,
-        error: CString::new(message).unwrap_or_default().into_raw(),
+        error: c_text(message).into_raw(),
     }
+}
+
+/// Returns `text` as a C string without its NUL characters.
+pub(super) fn c_text(text: &str) -> CString {
+    let bytes: Vec<u8> = text.bytes().filter(|byte| *byte != 0).collect();
+    CString::new(bytes).unwrap_or_default()
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> String {
