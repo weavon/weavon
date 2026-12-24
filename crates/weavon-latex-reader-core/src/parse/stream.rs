@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use super::*;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 
@@ -683,22 +685,31 @@ impl GroupDepths {
     }
 }
 
+pub struct GroupEnds(Vec<Option<NonZeroU32>>);
+
+impl GroupEnds {
+    pub fn of(&self, open: usize) -> Option<usize> {
+        let end = *self.0.get(open)?;
+        end.map(|end| end.get() as usize)
+    }
+}
+
 /// The position of the `}` of each `{` of the input, in one pass.
-pub fn match_groups(tokens: &[Tok]) -> HashMap<usize, usize> {
+pub fn match_groups(tokens: &[Tok]) -> GroupEnds {
     let mut open = Vec::new();
-    let mut ends = HashMap::new();
+    let mut ends = vec![None; tokens.len()];
     for (index, tok) in tokens.iter().enumerate() {
-        match tok.kind() {
-            Kind::Open => open.push(index),
-            Kind::Close => {
-                if let Some(start) = open.pop() {
-                    ends.insert(start, index);
+        match tok.tag() {
+            KindTag::Open => open.push(index),
+            KindTag::Close => {
+                if let Some(end) = open.pop().and_then(|start| ends.get_mut(start)) {
+                    *end = NonZeroU32::new(index as u32);
                 }
             }
             _ => {}
         }
     }
-    ends
+    GroupEnds(ends)
 }
 
 /// The `\begin{NAME}` and the `\end{NAME}` tokens of the input, by token index.

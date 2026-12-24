@@ -48,7 +48,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             self.scanned.set(self.scanned.get() + at - base);
             let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
-            let Some(&end) = ends.get(&at) else {
+            let Some(end) = ends.of(at) else {
                 return false;
             };
             return self
@@ -92,7 +92,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         if self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
             let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
-            return !ends.contains_key(&self.raw_position());
+            return ends.of(self.raw_position()).is_none();
         }
         let indexed = !plain_scans();
         let scanned = if indexed {

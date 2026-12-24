@@ -889,8 +889,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     .copied()
                     .unwrap_or(u32::MAX);
                 let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
-                return match ends.get(&base) {
-                    Some(&end) => (next_block as usize) < end,
+                return match ends.of(base) {
+                    Some(end) => (next_block as usize) < end,
                     None if self.native_features => self.tokens_hold_block(self.ahead()),
                     None => next_block != u32::MAX,
                 };

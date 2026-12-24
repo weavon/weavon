@@ -368,7 +368,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let ends = match_groups(&tokens);
         let mut from = 0;
         let mut to = tokens.len();
-        while to > from && ends.get(&from) == Some(&(to - 1)) {
+        while to > from && ends.of(from) == Some(to - 1) {
             from += 1;
             to -= 1;
         }

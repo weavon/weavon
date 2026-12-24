@@ -28,7 +28,7 @@ pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{
     Counted, FloatKey, FloatKind, Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning,
 };
-pub use stream::{EnvironmentMarks, GroupDepths, Rounds, after_document, match_groups};
+pub use stream::{EnvironmentMarks, GroupDepths, GroupEnds, Rounds, after_document, match_groups};
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -604,7 +604,7 @@ pub struct Parser<'a, 'c> {
     pub copied: usize,
     pub div_rule: DivRule,
     pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
-    pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
+    pub group_ends: std::cell::OnceCell<GroupEnds>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
