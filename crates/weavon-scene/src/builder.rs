@@ -141,6 +141,21 @@ impl fmt::Display for SceneError {
 
 impl std::error::Error for SceneError {}
 
+/// A [`SceneError`] in one word, for the checks that each object runs.
+struct Fault(Box<SceneError>);
+
+impl From<SceneError> for Fault {
+    fn from(error: SceneError) -> Self {
+        Self(Box::new(error))
+    }
+}
+
+impl From<Fault> for SceneError {
+    fn from(fault: Fault) -> Self {
+        *fault.0
+    }
+}
+
 /// Builds a [`SceneDoc`]. Each method that adds an object returns its id.
 /// The builder charges each object to a budget of bytes.
 pub struct SceneBuilder {
@@ -254,12 +269,13 @@ impl SceneBuilder {
         self.doc.drawing_story[id.index()].unwrap_or(self.doc.body)
     }
 
-    fn charge(&mut self, bytes: usize) -> Result<(), SceneError> {
+    fn charge(&mut self, bytes: usize) -> Result<(), Fault> {
         let used = self.used.saturating_add(bytes as u64);
         if used > self.max {
             return Err(SceneError::Budget {
                 max_bytes: self.max,
-            });
+            }
+            .into());
         }
         self.used = used;
         Ok(())
@@ -272,54 +288,54 @@ impl SceneBuilder {
         });
     }
 
-    fn check(&self, tag: u32, ix: u32, len: usize) -> Result<(), SceneError> {
+    fn check(&self, tag: u32, ix: u32, len: usize) -> Result<(), Fault> {
         if tag == self.tag() && (ix as usize) < len {
             Ok(())
         } else {
-            Err(SceneError::ForeignId)
+            Err(SceneError::ForeignId.into())
         }
     }
 
-    fn check_story(&self, id: StoryId) -> Result<(), SceneError> {
+    fn check_story(&self, id: StoryId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.stories.len())
     }
 
-    fn check_run_format(&self, id: RunFormatId) -> Result<(), SceneError> {
+    fn check_run_format(&self, id: RunFormatId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.run_formats.len())
     }
 
-    fn check_para_format(&self, id: ParaFormatId) -> Result<(), SceneError> {
+    fn check_para_format(&self, id: ParaFormatId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.para_formats.len())
     }
 
-    fn check_style(&self, id: StyleId) -> Result<(), SceneError> {
+    fn check_style(&self, id: StyleId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.styles.len())
     }
 
-    fn check_list(&self, id: ListId) -> Result<(), SceneError> {
+    fn check_list(&self, id: ListId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.lists.len())
     }
 
-    fn check_revision(&self, id: Option<RevisionId>) -> Result<(), SceneError> {
+    fn check_revision(&self, id: Option<RevisionId>) -> Result<(), Fault> {
         match id {
             Some(id) => self.check(id.tag, id.ix, self.doc.revisions.len()),
             None => Ok(()),
         }
     }
 
-    fn check_drawing(&self, id: DrawingId) -> Result<(), SceneError> {
+    fn check_drawing(&self, id: DrawingId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.drawings.len())
     }
 
-    fn check_table(&self, id: TableId) -> Result<(), SceneError> {
+    fn check_table(&self, id: TableId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.tables.len())
     }
 
-    fn check_para(&self, id: ParaId) -> Result<(), SceneError> {
+    fn check_para(&self, id: ParaId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.paras.len())
     }
 
-    fn check_fonts(&self, format: &RunFormat) -> Result<(), SceneError> {
+    fn check_fonts(&self, format: &RunFormat) -> Result<(), Fault> {
         self.check_font_set(&format.fonts)?;
         if let Some(style) = format.style {
             self.check_style(style)?;
@@ -327,7 +343,7 @@ impl SceneBuilder {
         Ok(())
     }
 
-    fn check_font_set(&self, fonts: &FontSet) -> Result<(), SceneError> {
+    fn check_font_set(&self, fonts: &FontSet) -> Result<(), Fault> {
         for font in [fonts.ascii, fonts.h_ansi, fonts.east_asia, fonts.cs]
             .into_iter()
             .flatten()
@@ -337,7 +353,7 @@ impl SceneBuilder {
         Ok(())
     }
 
-    fn new_story(&mut self, kind: StoryKind) -> Result<StoryId, SceneError> {
+    fn new_story(&mut self, kind: StoryKind) -> Result<StoryId, Fault> {
         self.charge(size_of::<Story>())?;
         let id = StoryId {
             tag: self.tag(),
@@ -367,7 +383,7 @@ impl SceneBuilder {
     pub fn font(&mut self, face: FontFace) -> Result<FontId, SceneError> {
         let tag = self.tag();
         let same = |ix: usize| self.doc.fonts.at(ix).name == face.name;
-        let slot = match self.font_index.find(&face.name, same) {
+        let slot = match self.font_index.find(&face.name, &same) {
             Ok(ix) => return Ok(FontId { tag, ix }),
             Err(slot) => slot,
         };
@@ -382,7 +398,7 @@ impl SceneBuilder {
     pub fn run_format(&mut self, format: RunFormat) -> Result<RunFormatId, SceneError> {
         let tag = self.tag();
         let same = |ix: usize| *self.doc.run_formats.at(ix) == format;
-        let slot = match self.run_index.find(&format, same) {
+        let slot = match self.run_index.find(&format, &same) {
             Ok(ix) => return Ok(RunFormatId { tag, ix }),
             Err(slot) => slot,
         };
@@ -398,7 +414,7 @@ impl SceneBuilder {
     pub fn para_format(&mut self, format: ParaFormat) -> Result<ParaFormatId, SceneError> {
         let tag = self.tag();
         let same = |ix: usize| *self.doc.para_formats.at(ix) == format;
-        let slot = match self.para_index.find(&format, same) {
+        let slot = match self.para_index.find(&format, &same) {
             Ok(ix) => return Ok(ParaFormatId { tag, ix }),
             Err(slot) => slot,
         };
@@ -416,7 +432,7 @@ impl SceneBuilder {
     pub fn style(&mut self, style: NamedStyle) -> Result<StyleId, SceneError> {
         let tag = self.tag();
         let same = |ix: usize| self.doc.styles.at(ix).id == style.id;
-        let slot = match self.doc.style_ids.find(&style.id, same) {
+        let slot = match self.doc.style_ids.find(&style.id, &same) {
             Ok(ix) => {
                 self.warn("scene-style-duplicate", style.id);
                 return Ok(StyleId { tag, ix });
@@ -444,7 +460,7 @@ impl SceneBuilder {
         let ix = self.doc.styles.len() as u32;
         self.doc.style_ids.insert(slot, ix);
         let same = |ix: usize| self.doc.styles.at(ix).name == style.name;
-        if let Err(slot) = self.doc.style_names.find(&style.name, same) {
+        if let Err(slot) = self.doc.style_names.find(&style.name, &same) {
             self.doc.style_names.insert(slot, ix);
         }
         self.doc.styles.push(style);
@@ -544,12 +560,12 @@ impl SceneBuilder {
 
     /// Adds a header story.
     pub fn header(&mut self) -> Result<StoryId, SceneError> {
-        self.new_story(StoryKind::Header)
+        Ok(self.new_story(StoryKind::Header)?)
     }
 
     /// Adds a footer story.
     pub fn footer(&mut self) -> Result<StoryId, SceneError> {
-        self.new_story(StoryKind::Footer)
+        Ok(self.new_story(StoryKind::Footer)?)
     }
 
     /// Adds a drawing whose run or anchor is in `story`. A text box gets its
@@ -632,7 +648,7 @@ impl SceneBuilder {
         Ok(())
     }
 
-    fn check_runs(&self, para: &Paragraph) -> Result<(), SceneError> {
+    fn check_runs(&self, para: &Paragraph) -> Result<(), Fault> {
         for run in &para.runs {
             self.check_run_format(run.format)?;
             self.check_revision(run.revision)?;
@@ -641,7 +657,7 @@ impl SceneBuilder {
                 RunKind::Drawing { drawing } => {
                     self.check_drawing(*drawing)?;
                     if self.listed.copy_at(drawing.index()) {
-                        return Err(SceneError::ShapeList { drawing: *drawing });
+                        return Err(SceneError::ShapeList { drawing: *drawing }.into());
                     }
                 }
                 RunKind::CommentStart { comment }
@@ -736,21 +752,21 @@ impl SceneBuilder {
         Ok((id, cells))
     }
 
-    fn check_attach(&mut self, attach: &Attach) -> Result<(), SceneError> {
+    fn check_attach(&mut self, attach: &Attach) -> Result<(), Fault> {
         match attach {
             Attach::Paras { pieces } => {
                 for piece in pieces.get() {
                     self.check_para(piece.para)?;
                     let runs = self.doc.paras.at(piece.para.index()).runs.len() as u32;
                     if piece.runs.start > piece.runs.end || piece.runs.end > runs {
-                        return Err(SceneError::RunsOutside { para: piece.para });
+                        return Err(SceneError::RunsOutside { para: piece.para }.into());
                     }
                     let claimed = self.claimed.at_mut(piece.para.index());
                     let overlaps = claimed.iter().any(|r| {
                         r.start < piece.runs.end && piece.runs.start < r.end || r == &piece.runs
                     });
                     if overlaps {
-                        return Err(SceneError::PiecesOverlap { para: piece.para });
+                        return Err(SceneError::PiecesOverlap { para: piece.para }.into());
                     }
                     claimed.push(piece.runs.clone());
                 }
@@ -768,7 +784,7 @@ impl SceneBuilder {
             Attach::Sheet { section } => {
                 self.check(section.tag, section.ix, self.doc.sections.len())?;
                 if self.doc.sheet(*section).is_none() {
-                    return Err(SceneError::NotASheet { section: *section });
+                    return Err(SceneError::NotASheet { section: *section }.into());
                 }
                 self.charge(size_of::<(TreePath, Attach)>())
             }

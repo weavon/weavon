@@ -287,8 +287,11 @@ impl Interner {
     }
 
     /// The index of the item that `same` accepts, or the slot for a new one.
-    pub(crate) fn find(&self, item: &impl Hash, same: impl Fn(usize) -> bool) -> Result<u32, u64> {
-        let mut slot = self.0.hasher().hash_one(item);
+    pub(crate) fn find(&self, item: &impl Hash, same: &dyn Fn(usize) -> bool) -> Result<u32, u64> {
+        self.probe(self.0.hasher().hash_one(item), same)
+    }
+
+    fn probe(&self, mut slot: u64, same: &dyn Fn(usize) -> bool) -> Result<u32, u64> {
         while let Some(&ix) = self.0.get(&slot) {
             if same(ix as usize) {
                 return Ok(ix);
@@ -582,8 +585,8 @@ impl SceneDoc {
     pub fn style_named(&self, name: &str) -> Option<StyleId> {
         let names = |ix: usize| self.styles.at(ix).name == name;
         let ids = |ix: usize| self.styles.at(ix).id == name;
-        let found = self.style_names.find(&name, names);
-        let ix = found.or_else(|_| self.style_ids.find(&name, ids)).ok()?;
+        let found = self.style_names.find(&name, &names);
+        let ix = found.or_else(|_| self.style_ids.find(&name, &ids)).ok()?;
         Some(StyleId { tag: self.tag, ix })
     }
 
