@@ -1,7 +1,9 @@
 #[path = "../tests/fixtures/mod.rs"]
 mod fixtures;
 
-use weavon_plugin_sdk::{Failure, run_on_bytes};
+use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::zip::{Archive, Limits};
+use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 
 use crate::{MAX_DEPTH, MAX_INDEX_ENTRIES, MAX_TABLE_RECORDS, MAX_TEXT_BYTES, MAX_XML_BYTES};
 use fixtures::*;
@@ -610,6 +612,35 @@ fn zip64_end_record_with_a_bad_length_is_malformed() {
     }
 }
 
+#[test]
+fn directory_that_is_too_small_for_its_entries_is_malformed() {
+    const NO_LIMITS: Limits = Limits {
+        entries: usize::MAX,
+        directory_bytes: u64::MAX,
+        entry_bytes: u64::MAX,
+        inflated_bytes: u64::MAX,
+        ratio: u64::MAX,
+    };
+    fn open(input: &Input, _: &mut Output) -> Result<(), Failure> {
+        Archive::open(input, NO_LIMITS).map(|_| ())
+    }
+    fn open_with(input: &Input, _: &mut Output) -> Result<(), Failure> {
+        Archive::open_with(input, NO_LIMITS, &Work::default()).map(|_| ())
+    }
+    fn open_files(input: &Input, _: &mut Output) -> Result<(), Failure> {
+        Archive::open_files(input, NO_LIMITS, &["a"], &Work::default()).map(|_| ())
+    }
+    let mut archive = stored_zip(&[], 0, true).to_vec();
+    let at = find(&archive, b"PK\x06\x06") + 24;
+    for count in [2, u64::MAX / 100 + 1, u64::MAX] {
+        archive[at..at + 8].copy_from_slice(&count.to_le_bytes());
+        archive[at + 8..at + 16].copy_from_slice(&count.to_le_bytes());
+        assert_eq!(run_on_bytes(open, &archive).status, MALFORMED);
+        assert_eq!(run_on_bytes(open_with, &archive).status, MALFORMED);
+        assert_eq!(run_on_bytes(open_files, &archive).status, MALFORMED);
+    }
+}
+
 fn page_path(entry: RawEntry) -> String {
     let outline = convert(&raw_zip(&[entry]));
     let line = outline
@@ -639,6 +670,11 @@ fn entry_names_are_code_page_437_unless_marked_as_unicode() {
     let marked =
         RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), "\u{C9}t\u{E9}.jpg".as_bytes());
     assert_eq!(page_path(marked), "\u{C9}t\u{E9}.jpg");
+    let both = RawEntry {
+        flags: UTF8_NAME,
+        ..RawEntry::stored(raw, page).unicode_path(name_crc(raw), b"other.jpg")
+    };
+    assert_eq!(page_path(both), "\u{E9}.jpg");
     let stale = RawEntry::stored(cp437, page)
         .unicode_path(name_crc(b"other.jpg"), "\u{C9}t\u{E9}.jpg".as_bytes());
     assert_eq!(page_path(stale), "\u{E9}.jpg");

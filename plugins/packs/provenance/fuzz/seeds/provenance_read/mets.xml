@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mets:mets xmlns:mets="http://www.loc.gov/METS/" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:premis="http://www.loc.gov/premis/v3" xmlns:dc="http://purl.org/dc/elements/1.1/" OBJID="book-7" LABEL="A small book" TYPE="Monograph">
+  <mets:metsHdr CREATEDATE="2026-12-22T08:30:00Z">
+    <mets:agent ROLE="CREATOR" TYPE="ORGANIZATION">
+      <mets:name>Example Archive</mets:name>
+    </mets:agent>
+  </mets:metsHdr>
+  <mets:dmdSec ID="DMD1">
+    <mets:mdWrap MDTYPE="DC">
+      <mets:xmlData>
+        <dc:title>A small book</dc:title>
+        <dc:creator>Zoë Müller</dc:creator>
+      </mets:xmlData>
+    </mets:mdWrap>
+  </mets:dmdSec>
+  <mets:amdSec ID="AMD1">
+    <mets:digiprovMD ID="DP1">
+      <mets:mdWrap MDTYPE="PREMIS:EVENT">
+        <mets:xmlData>
+          <premis:event>
+            <premis:eventIdentifier>
+              <premis:eventIdentifierType>local</premis:eventIdentifierType>
+              <premis:eventIdentifierValue>scan-1</premis:eventIdentifierValue>
+            </premis:eventIdentifier>
+            <premis:eventType>digitization</premis:eventType>
+            <premis:eventDateTime>2026-12-01T10:00:00Z</premis:eventDateTime>
+          </premis:event>
+        </mets:xmlData>
+      </mets:mdWrap>
+    </mets:digiprovMD>
+  </mets:amdSec>
+  <mets:fileSec>
+    <mets:fileGrp USE="master">
+      <mets:file ID="F1" MIMETYPE="image/tiff" SIZE="3" CHECKSUMTYPE="SHA-1" CHECKSUM="a9993e364706816aba3e25717850c26c9cd0d89d">
+        <mets:FLocat LOCTYPE="URL" xlink:href="page1.tif"/>
+      </mets:file>
+      <mets:file ID="F2" MIMETYPE="image/tiff" SIZE="3" CHECKSUMTYPE="SHA-256" CHECKSUM="a9993e364706816aba3e25717850c26c9cd0d89d">
+        <mets:FLocat LOCTYPE="URL" xlink:href="page2.tif"/>
+      </mets:file>
+    </mets:fileGrp>
+  </mets:fileSec>
+  <mets:structMap TYPE="PHYSICAL">
+    <mets:div TYPE="book" LABEL="A small book">
+      <mets:div TYPE="page" LABEL="Page 1">
+        <mets:fptr FILEID="F1"/>
+      </mets:div>
+      <mets:div TYPE="page" LABEL="Page 2">
+        <mets:fptr FILEID="F2"/>
+        <mets:fptr FILEID="F9"/>
+      </mets:div>
+    </mets:div>
+  </mets:structMap>
+</mets:mets>

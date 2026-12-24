@@ -62,7 +62,7 @@ The text of `head`, `script`, and `style` is not read. The plugin decodes the na
 
 A comic book archive is a ZIP archive of page images: `jpg`, `jpeg`, `png`, `webp`, `gif`, and `avif`. The pages are the images in the natural order of their paths, so `page2.jpg` comes before `page10.jpg`. The plugin ignores the files and folders whose names start with a dot, such as the `._` files in the `__MACOSX/` folder. Each page is a figure with the identifier `page-N`, the caption `Page N`, and the image. The plugin reads only the names of the images.
 
-The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. An Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name and its text is UTF-8.
+The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. For a name in code page 437, an Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name and its text is UTF-8.
 
 `ComicInfo.xml` gives the metadata. The plugin finds it, in any case, at the top of the archive or in the one folder that holds it. The file can be UTF-8 or UTF-16 with a byte order mark.
 

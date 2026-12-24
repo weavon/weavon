@@ -47,6 +47,17 @@ fn read_slice_at_checks_the_cap_and_the_input_size_before_it_allocates() {
     );
 }
 
+#[test]
+fn read_slice_at_refuses_a_range_that_is_larger_than_the_memory() {
+    let len = u64::MAX;
+    let input = Input {
+        len,
+        bytes: Vec::new(),
+    };
+    let result = input.read_slice_at(0, len, len);
+    assert_eq!(result, Err(Error::TooLarge { len, cap: len }));
+}
+
 fn echo_then(
     input: &Input,
     output: &mut Output,

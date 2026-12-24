@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use flate2::Crc;
 use weavon_ast::json::{from_json, parse_value, write_json};
 use weavon_ast::{Attr, Block, Inline, MetaValue};
 use weavon_core::byte_source::SliceSource;
@@ -21,6 +22,243 @@ use weavon_core::pack::{
 };
 use weavon_core::{Context, PureHost};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
+
+use crate::zip::LOCAL;
+
+/// Raw deflate data with no content. Each type of block has a string that ends
+/// at the end of a byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyBlock {
+    /// One stored block.
+    Stored,
+    /// Four blocks with the fixed codes.
+    Fixed,
+    /// One block with its own codes for 286 literals and 16 distances, and one
+    /// stored block.
+    Dynamic,
+}
+
+impl EmptyBlock {
+    const fn bytes(self) -> &'static [u8] {
+        match self {
+            EmptyBlock::Stored => &[0, 0, 0, 0xFF, 0xFF],
+            EmptyBlock::Fixed => &[0x02, 0x08, 0x20, 0x80, 0],
+            EmptyBlock::Dynamic => &[
+                0xEC, 0x0F, 0x05, 0x40, 0x10, 0x00, 0xC8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x9F, 0xFE, 0xFF,
+                0xFF, 0xFF, 0x7F, 0xF9, 0x9F, 0x47, 0x00, 0x00, 0x00, 0xFF, 0xFF,
+            ],
+        }
+    }
+
+    /// Deflate data with `count` strings of this block, and a last block.
+    pub fn repeat(self, count: usize) -> Vec<u8> {
+        let mut data = self.bytes().repeat(count);
+        data.extend([1, 0, 0, 0xFF, 0xFF]);
+        data
+    }
+}
+
+/// Deflate data that has `count` matches of the smallest length in one block
+/// with the fixed codes, and the content of the data.
+pub fn short_matches(count: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut bits = String::from("110");
+    bits.push_str("10101000");
+    bits.push_str(&"000000100000".repeat(count));
+    bits.push_str("0000000");
+    (bytes_of(&bits), vec![b'x'; 1 + 3 * count])
+}
+
+/// The bytes of the digits `bits`. The first digit is the lowest bit.
+fn bytes_of(bits: &str) -> Vec<u8> {
+    let bytes = bits.as_bytes().chunks(8).map(|bits| {
+        let bits = bits.iter().rev();
+        bits.fold(0, |byte, bit| byte << 1 | (bit & 1))
+    });
+    bytes.collect()
+}
+
+/// Deflate data that has `count` matches of the smallest length in one block,
+/// and the content of the data. The length and the distance of a match have
+/// the longest codes. Each match can have two literals before it, whose codes
+/// have ten bits.
+pub fn long_codes(count: usize, has_literals: bool) -> (Vec<u8>, Vec<u8>) {
+    const FIRST: u8 = b'a';
+    const TENTH: u8 = b'j';
+    const LAST: u8 = b'n';
+    // One code for each length from 1 to 14, and two codes of 15 bits. Each code
+    // is a number of ones and a zero, and the last code has only ones.
+    let code = |len: usize| "1".repeat(len - 1) + "0";
+    let longest = "1".repeat(15);
+    let literals = (0..=257_u16).map(|symbol| match u8::try_from(symbol) {
+        Ok(byte @ FIRST..=LAST) => byte - FIRST + 1,
+        Ok(_) => 0,
+        Err(_) => 15,
+    });
+    let distances = (0..16).map(|symbol| if symbol == 0 { 15 } else { symbol });
+    let mut bits = String::from("101");
+    // The codes of the lengths from 0 to 15 have four bits each.
+    bits.push_str("10000 11110 1111 000 000 000");
+    bits.push_str(&" 001".repeat(16));
+    for len in literals.chain(distances) {
+        bits.push_str(&format!(" {len:04b}"));
+    }
+    bits.push_str(&code(1));
+    let mut matched = longest + &code(15);
+    let mut content = vec![TENTH; 2];
+    if has_literals {
+        matched.insert_str(0, &code(10).repeat(2));
+        content.extend([TENTH; 3]);
+    } else {
+        content = vec![FIRST; 3];
+    }
+    bits.push_str(&matched.repeat(count));
+    bits.push_str(&code(15));
+    bits.retain(|bit| bit != ' ');
+    let content = [vec![FIRST], content.repeat(count)].concat();
+    (bytes_of(&bits), content)
+}
+
+/// An entry of [`raw_zip`]. A usual ZIP writer refuses a wrong name or a wrong
+/// field.
+#[derive(Debug, Clone)]
+pub struct RawFile {
+    /// The bytes of the name.
+    pub name: Vec<u8>,
+    /// The flags. Bit 11 tells that the name is UTF-8.
+    pub flags: u16,
+    /// The flags in the local header, or `None` for the same flags.
+    pub local_flags: Option<u16>,
+    /// The extra fields in the central directory.
+    pub extra: Vec<u8>,
+    /// The extra fields in the local header.
+    pub local_extra: Vec<u8>,
+    is_deflated: bool,
+    data: Vec<u8>,
+    len: usize,
+    crc: u32,
+}
+
+impl RawFile {
+    /// A file with no compression.
+    pub fn stored(name: impl Into<Vec<u8>>, content: &[u8]) -> RawFile {
+        let mut crc = Crc::new();
+        crc.update(content);
+        RawFile {
+            name: name.into(),
+            flags: 0,
+            local_flags: None,
+            extra: Vec::new(),
+            local_extra: Vec::new(),
+            is_deflated: false,
+            data: content.to_vec(),
+            len: content.len(),
+            crc: crc.sum(),
+        }
+    }
+
+    /// A file whose compressed data has `block`, and then the content with no
+    /// compression.
+    pub fn with_block(name: impl Into<Vec<u8>>, content: &[u8], block: EmptyBlock) -> RawFile {
+        let len = (content.len() as u16).to_le_bytes();
+        let last = [&[1], &len[..], &len.map(|byte| !byte)].concat();
+        RawFile::deflated(name, content, [block.bytes(), &last, content].concat())
+    }
+
+    /// A file whose content the deflate data `data` gives.
+    pub fn deflated(name: impl Into<Vec<u8>>, content: &[u8], data: Vec<u8>) -> RawFile {
+        RawFile {
+            is_deflated: true,
+            data,
+            ..RawFile::stored(name, content)
+        }
+    }
+
+    /// An Info-ZIP Unicode Path field (APPNOTE 4.6.9) with `name` for this
+    /// file.
+    pub fn unicode_path(&self, name: impl AsRef<[u8]>) -> Vec<u8> {
+        let name = name.as_ref();
+        let mut crc = Crc::new();
+        crc.update(&self.name);
+        let len = (name.len() as u16 + 5).to_le_bytes();
+        let crc = crc.sum().to_le_bytes();
+        [&[0x75, 0x70][..], &len, &[1], &crc, name].concat()
+    }
+}
+
+/// A ZIP archive of `files`, which are names and contents. The compressed data
+/// of a file has `block`, and then the content with no compression.
+pub fn zip_with_blocks(files: &[(Vec<u8>, Vec<u8>)], block: EmptyBlock) -> Vec<u8> {
+    let files = files.iter();
+    let files = files.map(|(name, content)| RawFile::with_block(name.clone(), content, block));
+    raw_zip(&files.collect::<Vec<_>>())
+}
+
+/// A ZIP archive of `files`.
+pub fn raw_zip(files: &[RawFile]) -> Vec<u8> {
+    let le16 = |number: usize| (number as u16).to_le_bytes();
+    let le32 = |number: usize| (number as u32).to_le_bytes();
+    let (mut archive, mut directory) = (Vec::new(), Vec::new());
+    for file in files {
+        let method = if file.is_deflated { 8 } else { 0 };
+        let fields = [
+            &[method, 0][..],
+            &[0; 4],
+            &file.crc.to_le_bytes(),
+            &le32(file.data.len()),
+            &le32(file.len),
+            &le16(file.name.len()),
+        ];
+        let fields = fields.concat();
+        let local_flags = file.local_flags.unwrap_or(file.flags);
+        directory.extend(
+            [
+                b"PK\x01\x02",
+                &[20, 0][..],
+                &[20, 0],
+                &file.flags.to_le_bytes(),
+                &fields,
+                &le16(file.extra.len()),
+                &[0; 10],
+                &le32(archive.len()),
+                &file.name,
+                &file.extra,
+            ]
+            .concat(),
+        );
+        let extra = &file.local_extra;
+        let extra_len = le16(extra.len());
+        archive.extend(
+            [
+                LOCAL,
+                &[20, 0][..],
+                &local_flags.to_le_bytes(),
+                &fields,
+                &extra_len,
+                &file.name,
+                extra,
+                &file.data,
+            ]
+            .concat(),
+        );
+    }
+    let count = le16(files.len());
+    let (start, len) = (le32(archive.len()), le32(directory.len()));
+    archive.extend(directory);
+    archive.extend(
+        [
+            b"PK\x05\x06",
+            &[0; 4][..],
+            &count,
+            &count,
+            &len,
+            &start,
+            &[0; 2],
+        ]
+        .concat(),
+    );
+    archive
+}
 
 fn attr_text(attr: &Attr) -> String {
     let mut text = String::new();

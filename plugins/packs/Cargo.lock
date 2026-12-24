@@ -477,6 +477,7 @@ dependencies = [
  "weavon-core",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -503,8 +504,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-plugin-provenance"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
+name = "weavon-plugin-regional"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
 name = "weavon-plugin-sdk"
 version = "0.1.0"
+
+[[package]]
+name = "weavon-plugin-study"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
 
 [[package]]
 name = "weavon-plugin-xliff"
