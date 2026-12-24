@@ -25,7 +25,7 @@ use weavon_scene::{
 };
 
 use crate::PdfResult as Result;
-use crate::display::Artifact;
+use crate::display::{Artifact, DisplayList};
 use crate::font::office::Metrics;
 use crate::layout::{Align, accepts_link};
 use crate::slides::stage::{Area, Stage, points, signed_points};
@@ -436,6 +436,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     let sheet = plan.contents.sheet;
     let sheet_work = plan.contents.work();
     let mut work = Work::of_pages(&sheet.name, sheet_work, plan.pages(), stage.page_count);
+    let mut kept = KeptHeaders::new();
     let mut first_of_sheet = true;
     for range in &plan.ranges {
         let mut tags = Tags::default();
@@ -445,7 +446,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
                 stage.outline(&sheet.name);
             }
             pane::draw_page(stage, plan, range, sheet_page, &mut tags, &mut work)?;
-            draw_headers(stage, plan, first_of_sheet)?;
+            draw_headers(stage, plan, first_of_sheet, &mut kept)?;
             stage.close_page()?;
             stage.page_number += 1;
             first_of_sheet = false;
@@ -454,7 +455,15 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     Ok(())
 }
 
-fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> {
+/// The drawings of the headers and the footers that are the same on each page.
+type KeptHeaders = HashMap<(StoryId, Align), DisplayList>;
+
+fn draw_headers(
+    stage: &mut Stage,
+    plan: &SheetPlan,
+    first: bool,
+    kept: &mut KeptHeaders,
+) -> Result<()> {
     let page = &plan.contents.sheet.page;
     let margins = page.setup.margins();
     let even = stage.page_number.is_multiple_of(2);
@@ -486,17 +495,26 @@ fn draw_headers(stage: &mut Stage, plan: &SheetPlan, first: bool) -> Result<()> 
         stage.running(artifact, |stage| {
             for (story, align) in sides {
                 let Some(story) = story else { continue };
+                if let Some(drawn) = kept.get(&(story, align)) {
+                    stage.place(drawn.clone());
+                    continue;
+                }
                 let mut paras = story_paras(stage, story, Fit::NONE)?;
                 for para in &mut paras {
                     para.align = align;
                 }
-                let laid = text::lay_out(stage, &paras, plan.body.w, true);
+                let mut laid = text::lay_out(stage, &paras, plan.body.w, true);
                 let y = match artifact {
                     Artifact::Footer => plan.page.1 - points(margins.footer) - laid.height,
                     _ => points(margins.header),
                 };
+                laid.drop_lines_outside(-y..plan.page.1 - y);
                 let area = Area::new(plan.body.x, y, plan.body.w, laid.height);
-                text::draw(stage, &laid, area, Tagging::Inside);
+                let drawn = stage.record(|stage| text::draw(stage, &laid, area, Tagging::Inside));
+                if !text::shows_page_number(stage.scene, story) {
+                    kept.insert((story, align), drawn.clone());
+                }
+                stage.place(drawn);
             }
             Ok(())
         })?;
