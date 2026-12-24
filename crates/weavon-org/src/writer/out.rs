@@ -1,8 +1,7 @@
 use weavon_layout::{Sink, Tape, doc_to_tape, nowrap, real_length, tape_to_doc};
 
-/// The layout has no event for a block in the middle of a line. This mark and
-/// `ROW_START` stand before the first line of a table row, and this mark and
-/// `ROW_LINE` stand before each later line. The marks have no width.
+/// The layout has no event for a block in the middle of a line. These marks of
+/// zero width show `place_rows` where the lines of a table row start.
 const ROW_MARK: char = '\u{fdd0}';
 const ROW_START: char = '\u{fdd1}';
 const ROW_LINE: char = '\u{fdd2}';
@@ -16,23 +15,17 @@ enum Waiting {
     Blank,
     Open(usize),
     Close,
-    /// A space after a list marker. It goes away when the item has no text.
     MarkerSpace,
 }
 
-/// The output of the writer. The breaks after the last text wait here, so
-/// that the end of a block can remove them.
 pub(super) struct Out {
     sink: Sink,
     waiting: Vec<Waiting>,
-    /// The number of texts and breaks.
     items: usize,
     texts: usize,
-    /// A table has a first row with more than one line.
-    marked: bool,
+    has_row_marks: bool,
 }
 
-/// The state of an [`Out`] at the start of a part.
 #[derive(Clone, Copy)]
 pub(super) struct Start {
     waiting: usize,
@@ -40,14 +33,12 @@ pub(super) struct Start {
     texts: usize,
 }
 
-/// The state of the output around a part.
 pub(super) struct Outer {
     items: usize,
     texts: usize,
     waiting: Vec<Waiting>,
 }
 
-/// A part that the writer keeps for later.
 pub(super) struct Part {
     pub(super) tape: Tape,
     waiting: Vec<Waiting>,
@@ -60,7 +51,7 @@ impl Out {
             waiting: Vec::new(),
             items: 0,
             texts: 0,
-            marked: false,
+            has_row_marks: false,
         }
     }
 
@@ -72,12 +63,10 @@ impl Out {
         }
     }
 
-    /// Returns `true` when a text or a break came after `start`.
     pub(super) fn wrote_since(&self, start: Start) -> bool {
         self.items != start.items
     }
 
-    /// Removes the breaks at the end of the part since `start`.
     pub(super) fn chomp(&mut self, start: Start) {
         if self.texts == start.texts {
             self.waiting.truncate(start.waiting);
@@ -116,7 +105,6 @@ impl Out {
         self.items += 1;
     }
 
-    /// Writes text as it is. A newline in it is a forced line break.
     pub(super) fn text(&mut self, text: &str) {
         let body = text.trim_end_matches('\n');
         if !body.is_empty() {
@@ -130,7 +118,6 @@ impl Out {
         }
     }
 
-    /// Writes text that only the start of an output line shows.
     pub(super) fn at_line_start(&mut self, text: &str) {
         self.flush();
         self.sink.after_break(text);
@@ -150,8 +137,6 @@ impl Out {
         self.wait(Waiting::Blank);
     }
 
-    /// Writes a list marker, without the space at its end when no text comes
-    /// before [`Out::end_marker`].
     pub(super) fn marker(&mut self, marker: &str) {
         self.text(marker.trim_end_matches(' '));
         self.waiting.push(Waiting::MarkerSpace);
@@ -175,7 +160,6 @@ impl Out {
         }
     }
 
-    /// Starts a part that [`Out::end`] or [`Out::end_tape`] returns.
     pub(super) fn begin(&mut self) -> Outer {
         self.sink.begin();
         Outer {
@@ -194,13 +178,11 @@ impl Out {
         }
     }
 
-    /// Returns the part with the breaks at its end.
     pub(super) fn end_tape(&mut self, outer: Outer) -> Tape {
         self.flush();
         self.end(outer).tape
     }
 
-    /// Returns the part as text without line wrapping.
     pub(super) fn end_text(&mut self, outer: Outer) -> String {
         let tape = self.end_tape(outer);
         let text = self.render(&tape);
@@ -223,10 +205,8 @@ impl Out {
         self.sink.recycle(part.tape);
     }
 
-    /// Writes the lines of a table row. Each line starts in the column of the
-    /// first line.
     pub(super) fn row_lines(&mut self, lines: &str) {
-        self.marked = true;
+        self.has_row_marks = true;
         self.flush();
         for (index, line) in lines.lines().enumerate() {
             if index > 0 {
@@ -244,7 +224,11 @@ impl Out {
     pub(super) fn finish(mut self) -> String {
         self.flush();
         let text = self.sink.finish().unwrap_or_default();
-        if self.marked { place_rows(&text) } else { text }
+        if self.has_row_marks {
+            place_rows(&text)
+        } else {
+            text
+        }
     }
 
     pub(super) fn take_tape(&mut self) -> Tape {
@@ -253,12 +237,15 @@ impl Out {
     }
 
     pub(super) fn placed(&self, text: String) -> String {
-        if self.marked { place_rows(&text) } else { text }
+        if self.has_row_marks {
+            place_rows(&text)
+        } else {
+            text
+        }
     }
 }
 
 impl Part {
-    /// Makes each breakable space a plain space.
     pub(super) fn unwrapped(self) -> Self {
         let mut out = Out::new(Sink::recorder());
         out.append(self);
@@ -270,8 +257,6 @@ impl Part {
     }
 }
 
-/// Removes the marks from rendered text, and moves each marked line to the
-/// column of the first line of its row.
 fn place_rows(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut column = 0;

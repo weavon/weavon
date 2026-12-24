@@ -78,9 +78,13 @@ fn line_number(index: usize) -> u32 {
     u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX)
 }
 
-/// Returns a physical line without its comment, and if the next line continues it.
-fn content(physical: &str, man: bool) -> (&str, bool) {
-    let mut rest = physical;
+struct Physical<'a> {
+    text: &'a str,
+    continues: bool,
+}
+
+fn without_comment(line: &str, man: bool) -> Physical<'_> {
+    let mut rest = line;
     while let Some((_, tail)) = rest.split_once('\\') {
         let mut chars = tail.chars();
         let continues = match chars.next() {
@@ -91,10 +95,15 @@ fn content(physical: &str, man: bool) -> (&str, bool) {
                 continue;
             }
         };
-        let end = physical.len() - tail.len() - 1;
-        return (weavon_core::shared::str_to(physical, end), continues);
+        return Physical {
+            text: weavon_core::shared::str_to(line, line.len() - tail.len() - 1),
+            continues,
+        };
     }
-    (physical, false)
+    Physical {
+        text: line,
+        continues: false,
+    }
 }
 
 pub(crate) fn scan<'a>(source: &str, text: &'a str, man: bool) -> Vec<Line<'a>> {
@@ -111,11 +120,11 @@ pub(crate) fn scan<'a>(source: &str, text: &'a str, man: bool) -> Vec<Line<'a>> 
         if logical.is_empty() && physical.starts_with(".\\\"") {
             continue;
         }
-        let (content, continues) = content(physical, man);
+        let Physical { text, continues } = without_comment(physical, man);
         if logical.is_empty() {
-            logical = Cow::Borrowed(content);
+            logical = Cow::Borrowed(text);
         } else {
-            logical.to_mut().push_str(content);
+            logical.to_mut().push_str(text);
         }
         pending = continues;
         if !continues {
@@ -234,7 +243,6 @@ pub(crate) fn append_words(out: &mut Vec<Inline>, text: &str, space: bool) {
     }
 }
 
-/// Adds a space, unless the output is empty or already ends with a space or a line break.
 pub(crate) fn separate(out: &mut Vec<Inline>) {
     if !matches!(out.last(), None | Some(Inline::Space | Inline::LineBreak)) {
         out.push(Inline::Space);

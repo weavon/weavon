@@ -24,7 +24,6 @@ struct Render<'a> {
     notes: Vec<(Vec<Block>, usize)>,
     /// The text of a link keeps each space, also at its ends.
     fixed_spaces: bool,
-    /// Each breakable space is a plain space.
     nowrap: bool,
     out: Out,
     /// The last block that has text has no line end.
@@ -105,8 +104,7 @@ fn too_deep() -> crate::BoxError {
 }
 
 impl Render<'_> {
-    /// Writes the notes below the output since `start`, in the order of their
-    /// numbers. A note in a note gets the next free number.
+    /// A note in a note gets the next free number.
     fn notes(&mut self, start: Start) -> Result<()> {
         let mut count = 0;
         while let Some((blocks, depth)) = self.notes.get_mut(count).map(std::mem::take) {

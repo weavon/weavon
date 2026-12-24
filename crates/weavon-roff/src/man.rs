@@ -587,7 +587,6 @@ fn code_block(cursor: &mut Cursor<'_>, until: &str) -> Block {
         }
         text.push('\n');
     }
-    // The last line has no line break.
     text.pop();
     Block::code_block(Attr::default(), text.into())
 }

@@ -641,8 +641,7 @@ fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenI
     ))
 }
 
-/// Returns the end of the characters from `start` that begin no token. The
-/// end is `start` when the character there can begin one.
+/// Returns the end of the text from `start` that the token tests can skip.
 fn plain_end(text: &str, start: usize, previous: Option<char>) -> usize {
     let bytes = text.as_bytes();
     let mut in_word = previous.is_some_and(char::is_alphanumeric);

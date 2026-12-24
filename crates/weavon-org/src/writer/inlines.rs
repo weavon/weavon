@@ -207,7 +207,8 @@ impl Render<'_> {
             return Ok(());
         }
         let suffix = locator_space(suffix.get(start..).unwrap_or_default());
-        // The locator check reads the text with breakable spaces.
+        // The layout drops a breakable space after text of zero width, and the
+        // locator check must read that text without the space.
         let nowrap = std::mem::replace(&mut self.nowrap, false);
         let outer = self.out.begin();
         self.inlines(&suffix, depth + 1)?;
