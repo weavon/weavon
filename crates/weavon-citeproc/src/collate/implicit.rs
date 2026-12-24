@@ -3,7 +3,7 @@ pub(crate) const FIRST_IDEOGRAPH: u32 = 0xFB40;
 
 /// The code points that most decomposed Latin text has.
 pub(crate) fn is_common(cp: u32) -> bool {
-    matches!(cp, 0..=0x36F | 0x2010..=0x2027)
+    matches!(cp, 0x20..=0x17F | 0x300..=0x328 | 0x2010..=0x2019)
 }
 
 /// The two primary weights of `calculateImplicitWeight`.
