@@ -247,7 +247,7 @@ impl<'d> Layout<'d, '_> {
             return calls;
         }
         for seg in lines.into_iter().flat_map(|line| &line.segs) {
-            if let Some(link) = self.ts.style(seg.style).link
+            if let Some(link) = seg.style.link()
                 && let Some(LinkInfo {
                     target: LinkTarget::Note(id),
                     ..

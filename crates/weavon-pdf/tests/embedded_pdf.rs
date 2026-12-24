@@ -1127,6 +1127,8 @@ fn extracted_text(pdf: &[u8]) -> String {
     weavon_core::shared::stringify_blocks(&read.blocks).into_string()
 }
 
+#[path = "embedded_pdf/archive_rules.rs"]
+mod archive_rules;
 #[path = "embedded_pdf/assembled_tags.rs"]
 mod assembled_tags;
 #[path = "embedded_pdf/assembly.rs"]

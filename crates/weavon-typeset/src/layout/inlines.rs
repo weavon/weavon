@@ -592,7 +592,7 @@ impl<'d> Layout<'d, '_> {
                 let Some(Piece::Text(_, id)) = pieces.get_mut(index) else {
                     continue;
                 };
-                let mut style = self.ts.style(*id).clone();
+                let mut style = self.ts.style_with_link(*id);
                 if style.font() != font {
                     continue;
                 }

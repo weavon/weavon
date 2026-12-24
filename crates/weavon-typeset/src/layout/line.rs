@@ -19,7 +19,6 @@ pub(crate) struct CodeBox {
     pub(crate) radius: f64,
 }
 
-/// The style of a run of text. The layout interns each style once.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RunStyle {
     pub(crate) size: f64,
@@ -68,8 +67,7 @@ impl RunStyle {
         self.size * self.scale * if self.caps { 0.85 } else { 1.0 }
     }
 
-    /// The bits of each field, for the intern table.
-    pub(super) fn key(&self) -> [u64; 23] {
+    pub(super) fn key(&self) -> [u64; 22] {
         let flags = u64::from(self.bold)
             | u64::from(self.italic) << 1
             | u64::from(self.mono) << 2
@@ -105,7 +103,6 @@ impl RunStyle {
             bg[2],
             self.scale.to_bits(),
             self.rise.to_bits(),
-            self.link.map_or(u64::MAX, |link| link as u64),
             em[0],
             em[1],
             em[2],
@@ -122,9 +119,21 @@ impl RunStyle {
     }
 }
 
-/// The index of an interned [`RunStyle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StyleId(pub(super) u16);
+pub(crate) struct StyleId {
+    index: u16,
+    link: Option<u32>,
+}
+
+impl StyleId {
+    pub(crate) fn link(self) -> Option<usize> {
+        self.link.map(|link| link as usize)
+    }
+
+    pub(super) fn index(self) -> usize {
+        usize::from(self.index)
+    }
+}
 
 const STEPS_BETWEEN_STOP_CHECKS: u32 = 256;
 
@@ -166,7 +175,7 @@ impl StopSignal {
 pub(crate) struct Typeset {
     pub(super) fonts: Fonts,
     pub(super) styles: Vec<RunStyle>,
-    pub(super) index: Vec<([u64; 23], StyleId)>,
+    pub(super) index: Vec<([u64; 22], u16)>,
     pub(super) word_breaks: hyphen::WordBreaks,
     pub(crate) scratch: knuth_plass::Scratch,
     pub(super) space: Option<(StyleId, f64)>,
@@ -189,29 +198,45 @@ impl Typeset {
     }
 
     pub(crate) fn intern(&mut self, style: &RunStyle) -> Result<StyleId> {
+        let link = match style.link {
+            Some(link) => {
+                Some(u32::try_from(link).map_err(|_| pdf_err("The document has too many links."))?)
+            }
+            None => None,
+        };
         let key = style.key();
-        match self.index.binary_search_by_key(&key, |&(k, _)| k) {
-            Ok(i) => Ok(self.index[i].1),
+        let index = match self.index.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(i) => self.index[i].1,
             Err(i) => {
-                let id = u16::try_from(self.styles.len())
-                    .map(StyleId)
+                let index = u16::try_from(self.styles.len())
                     .map_err(|_| pdf_err("The document has too many different text styles."))?;
                 self.fonts.prepare_stack(style.font())?;
-                self.styles.push(style.clone());
-                self.index.insert_at(i, (key, id));
-                Ok(id)
+                self.styles.push(RunStyle {
+                    link: None,
+                    ..style.clone()
+                });
+                self.index.insert_at(i, (key, index));
+                index
             }
+        };
+        Ok(StyleId { index, link })
+    }
+
+    pub(crate) fn style_with_link(&self, id: StyleId) -> RunStyle {
+        RunStyle {
+            link: id.link(),
+            ..self.style(id).clone()
         }
     }
 
     #[inline(never)]
     pub(crate) fn style(&self, id: StyleId) -> &RunStyle {
-        self.styles.at(usize::from(id.0))
+        self.styles.at(id.index())
     }
 
     #[inline(never)]
     pub(crate) fn measure(&mut self, text: &str, id: StyleId) -> f64 {
-        let Some(style) = self.styles.get(usize::from(id.0)) else {
+        let Some(style) = self.styles.get(id.index()) else {
             return 0.0;
         };
         self.fonts.measure(text, style.font()) * style.font_size()
@@ -230,7 +255,7 @@ impl Typeset {
 
     #[inline(never)]
     pub(crate) fn measure_prefer_cjk(&mut self, text: &str, id: StyleId) -> f64 {
-        let Some(style) = self.styles.get(usize::from(id.0)) else {
+        let Some(style) = self.styles.get(id.index()) else {
             return 0.0;
         };
         self.fonts.measure_prefer_cjk(text, style.font()) * style.font_size()
@@ -238,7 +263,7 @@ impl Typeset {
 
     #[inline(never)]
     pub(crate) fn measure_uncached(&self, text: &str, id: StyleId) -> f64 {
-        let Some(style) = self.styles.get(usize::from(id.0)) else {
+        let Some(style) = self.styles.get(id.index()) else {
             return 0.0;
         };
         let (font, size) = (style.font(), style.font_size());
@@ -273,7 +298,7 @@ impl Typeset {
         if self.styles.len() <= known {
             return Vec::new();
         }
-        self.index.retain(|(_, id)| usize::from(id.0) < known);
+        self.index.retain(|(_, index)| usize::from(*index) < known);
         self.space = None;
         self.styles.split_off(known)
     }

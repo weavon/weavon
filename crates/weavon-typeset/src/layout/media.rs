@@ -172,7 +172,7 @@ impl<'d> Layout<'d, '_> {
         }
         let left = self.image_left(piece.image.place, iw, sx, ew);
         let bottom = self.y - ih;
-        let link = self.ts.style(piece.style).link;
+        let link = piece.style.link();
         let link_elem = link.and_then(|link| self.link_elem(link));
         let parent = link_elem.unwrap_or_else(|| self.tags.top());
         self.draw_image(
