@@ -452,6 +452,44 @@ fn a_block_with_many_expansions_leaves_the_result_of_the_threads() {
     assert_eq!(reads, (1, 1));
 }
 
+#[test]
+fn an_error_in_the_metadata_ends_the_read_before_the_body() {
+    let label = format!("[m]: /{}\n\n[^n]: Note.\n\n", "z".repeat(80));
+    let cites = "[@a ".repeat(200);
+    let body = format!("{label}# A\n\nText[^n].\n\n{cites}\n\n") + &"# B\n\nText.\n\n".repeat(200);
+    OUTPUT.set(200);
+    for meta in [
+        "title: \"[m] [m] [m] [m]\"",
+        "a: \"[m]\"\nb: [\"[m]\", \"[m]\"]\nc: {d: \"[m]\"}",
+        "a: |\n  [m]\n\n  - [m] [m]\nb: \"[m]\"",
+    ] {
+        let text = format!("---\n{meta}\n---\n\n{body}");
+        let before = counts();
+        let (doc, log, _) = read(&text, &OUTPUT_LIMIT, (8, 100));
+        let [tried, counted, _, parts] = std::array::from_fn(|k| counts()[k] - before[k]);
+        assert_eq!((tried, counted, parts), (1, 1, 0), "{meta}");
+        assert!(matches!(doc, Err(Error::App(_))), "{doc:?}");
+        // The body uses the note, but the read ends before the body.
+        assert_eq!(log, [], "{meta}");
+        assert_same(&text, &OUTPUT_LIMIT);
+    }
+}
+
+#[test]
+fn the_expansion_limit_keeps_an_earlier_error() {
+    for error in [Error::Cancelled, Error::Timeout] {
+        let expected = format!("{error:?}");
+        let mut parser = crate::block::test_parser(&ReaderOptions::default());
+        parser.expansion_left = 0;
+        parser.fail(error);
+        assert!(!parser.charge_expansion(1));
+        assert_eq!(
+            format!("{:?}", parser.read_error),
+            format!("Some({expected})")
+        );
+    }
+}
+
 /// The error has the messages for the notes that one thread did not use
 /// before the error, so each thread count must stop at the same place.
 #[test]
