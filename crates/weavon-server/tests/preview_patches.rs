@@ -1070,6 +1070,25 @@ fn a_page_that_the_client_script_loads_holds_its_version() {
     }
 }
 
+#[test]
+fn an_edit_that_closes_an_earlier_tag_or_comment_gives_the_page_of_a_full_render() {
+    for (start, end) in [
+        ("<!-- open", "-->"),
+        ("<div class", ">"),
+        ("<div class=\"a", "\">"),
+        ("Text <b title='a", "'>"),
+    ] {
+        let document = format!("{start} words\n\nMiddle.\n\nNow here.\n\nLast words.\n");
+        for new in [end.to_owned(), format!("Now {end} here.")] {
+            Client::open("md", &document).update(&document.replace("Now here.", &new));
+        }
+    }
+    let document = "<b title=\"a words\n\nNow here.\n\nThen a > b.\n\nLast words.\n";
+    Client::open("md", document).update(&document.replace("words\n\nNow", "words\"\n\nNow"));
+    let document = "Here a < b and Vec\\<T> hold.\n\nNow here.\n\nLast words.\n";
+    check("md", document, &[("Now here.", "Now a > b here.", true)]);
+}
+
 struct Random(u64);
 
 impl Random {
