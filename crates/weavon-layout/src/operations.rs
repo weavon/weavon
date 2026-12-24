@@ -66,13 +66,7 @@ impl Stream {
     /// the text is longer than the limit of [`Stream::limited`] or a stop
     /// ended the layout.
     pub fn finish_limited(self) -> Option<String> {
-        Some(
-            self.layout
-                .finish()?
-                .into_iter()
-                .map(|attr| attr.text)
-                .collect(),
-        )
+        Some(self.layout.finish()?.into_text())
     }
 }
 
@@ -88,7 +82,7 @@ impl Doc {
     /// Renders the document as plain text. A width of `None` disables line
     /// wrapping.
     pub fn render(&self, width: Option<usize>) -> String {
-        render::render_plain(self, width.map(to_isize))
+        self.lay_out(width, None, None).unwrap_or_default()
     }
 
     /// Renders plain text without line wrapping, up to `max_bytes` bytes.
@@ -119,7 +113,16 @@ impl Doc {
         max_bytes: usize,
         stop: Option<Stop>,
     ) -> Option<String> {
-        render::render_plain_limited(self, width.map(to_isize), max_bytes, stop)
+        self.lay_out(width, Some(max_bytes), stop)
+    }
+
+    fn lay_out(
+        &self,
+        width: Option<usize>,
+        max_bytes: Option<usize>,
+        stop: Option<Stop>,
+    ) -> Option<String> {
+        Some(render::layout(self, width.map(to_isize), max_bytes, stop)?.into_text())
     }
 
     /// Renders text with ANSI styles and links, up to `max_bytes` bytes.
@@ -145,7 +148,8 @@ impl Doc {
         max_bytes: usize,
         stop: Option<Stop>,
     ) -> Option<String> {
-        render::render_ansi_limited(self, width.map(to_isize), max_bytes, stop)
+        let output = render::layout(self, width.map(to_isize), Some(max_bytes), stop)?;
+        render::encode_ansi(&output, max_bytes)
     }
 
     /// Estimates the bytes needed to keep this document in memory.
@@ -188,7 +192,9 @@ impl Doc {
     /// Renders the document with ANSI escape sequences for styles and OSC 8
     /// sequences for links. A width of `None` disables line wrapping.
     pub fn render_ansi(&self, width: Option<usize>) -> String {
-        render::render_ansi(self, width.map(to_isize))
+        render::layout(self, width.map(to_isize), None, None)
+            .and_then(|output| render::encode_ansi(&output, usize::MAX))
+            .unwrap_or_default()
     }
 
     /// Returns the width of the widest line of the document when it is not
@@ -816,7 +822,7 @@ pub fn freeze_space_before(mut doc: Doc, mut predicate: impl FnMut(&str) -> bool
         }
         at_start = false;
     }
-    let mut start = Some(&mut doc).filter(|_| froze_start);
+    let mut start = froze_start.then_some(&mut doc);
     while let Some(Doc(Node::Concat(items, summary))) = start {
         summary.lead = Lead::Text;
         start = items.first_mut();
@@ -869,14 +875,9 @@ fn block(
     } else {
         requested
     };
-    let (output, max_lines) = match max_bytes {
-        Some(limit) => {
-            let output = render::prerender_limited(doc, Some(wrap), limit)?;
-            let line_cost = std::mem::size_of::<BlockLine>() + std::mem::size_of::<render::Attr>();
-            (output, limit / line_cost)
-        }
-        None => (render::prerender(doc, Some(wrap)), usize::MAX),
-    };
+    let output = render::layout(doc, Some(wrap), max_bytes, None)?;
+    let line_cost = std::mem::size_of::<BlockLine>() + std::mem::size_of::<render::Attr>();
+    let max_lines = max_bytes.map_or(usize::MAX, |limit| limit / line_cost);
     let lines = render::chop(wrap, output, max_lines)?
         .into_iter()
         .map(|line| BlockLine {

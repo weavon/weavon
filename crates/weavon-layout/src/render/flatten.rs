@@ -3,7 +3,7 @@
 
 use weavon_layout_core::Stop;
 
-use super::{BlockLine, Line, line_starts_blank, stopped, text_starts_blank};
+use super::{BlockLine, line_starts_blank, stopped, text_starts_blank};
 use crate::style::StyleReq;
 use crate::width::str_length;
 use crate::{Doc, Node};
@@ -18,9 +18,7 @@ pub(super) enum Flat<'a> {
     Text(isize, &'a str),
     Block(isize, &'a [BlockLine]),
     VFill(isize, &'a str),
-    // The boxes keep an item at 32 bytes; the layout engine moves many items.
-    Cooked(isize, Box<Line>),
-    /// The prefix and the items, in one box.
+    /// The prefix and the items, in one box, which keeps an item at 32 bytes.
     Prefixed(Box<(&'a str, Vec<Flat<'a>>)>),
     BeforeNonBlank(Vec<Flat<'a>>),
     Flush(Vec<Flat<'a>>),
@@ -54,12 +52,18 @@ impl<'a> Flat<'a> {
         matches!(self, Flat::Block(..) | Flat::VFill(..))
     }
 
+    /// The number of lines that a block has on its own.
+    pub(super) fn height(&self) -> usize {
+        match self {
+            Flat::Block(_, lines) => lines.len(),
+            Flat::VFill(..) => 1,
+            _ => 0,
+        }
+    }
+
     pub(super) fn offset(&self) -> isize {
         match self {
-            Flat::Text(width, _)
-            | Flat::Block(width, _)
-            | Flat::VFill(width, _)
-            | Flat::Cooked(width, _) => *width,
+            Flat::Text(width, _) | Flat::Block(width, _) | Flat::VFill(width, _) => *width,
             Flat::BreakingSpace => 1,
             _ => 0,
         }
@@ -70,7 +74,6 @@ impl<'a> Flat<'a> {
         loop {
             return match item {
                 Flat::Text(_, text) => text_starts_blank(text),
-                Flat::Cooked(_, line) => line_starts_blank(line),
                 Flat::Block(width, lines) => {
                     *width > 0
                         && lines

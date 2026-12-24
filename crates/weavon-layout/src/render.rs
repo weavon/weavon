@@ -25,13 +25,75 @@ pub(crate) struct Attr {
     pub(crate) text: String,
 }
 
-impl Attr {
-    fn plain(text: String) -> Attr {
-        Attr {
-            link: None,
-            font: Font::default(),
-            text,
+/// The style of the output text from `start` to the next run.
+struct Run {
+    start: usize,
+    font: Font,
+    link: Option<String>,
+}
+
+/// The text of a layout with its styles, within a byte limit.
+pub(crate) struct Output {
+    text: String,
+    runs: Vec<Run>,
+    remaining_bytes: Option<usize>,
+    limit_exceeded: bool,
+}
+
+impl Output {
+    fn new(remaining_bytes: Option<usize>) -> Output {
+        Output {
+            text: String::new(),
+            runs: Vec::new(),
+            remaining_bytes,
+            limit_exceeded: false,
         }
+    }
+
+    fn fits(&mut self, bytes: usize) -> bool {
+        if self.remaining_bytes.is_some_and(|limit| bytes > limit) {
+            self.limit_exceeded = true;
+        }
+        !self.limit_exceeded
+    }
+
+    fn push(&mut self, text: &str, font: Font, link: Option<&str>) {
+        if text.is_empty() || !self.fits(text.len()) {
+            return;
+        }
+        if let Some(remaining) = &mut self.remaining_bytes {
+            *remaining -= text.len();
+        }
+        if self
+            .runs
+            .last()
+            .is_none_or(|run| run.font != font || run.link.as_deref() != link)
+        {
+            self.runs.push(Run {
+                start: self.text.len(),
+                font,
+                link: link.map(str::to_owned),
+            });
+        }
+        self.text.push_str(text);
+    }
+
+    fn push_plain(&mut self, text: &str) {
+        self.push(text, Font::default(), None);
+    }
+
+    /// The runs with their text.
+    fn pieces(&self) -> impl Iterator<Item = (&Run, &str)> {
+        let ends = self.runs.iter().skip(1).map(|run| run.start);
+        self.runs
+            .iter()
+            .zip(ends.chain([self.text.len()]))
+            .map(|(run, end)| (run, self.text.get(run.start..end).unwrap_or_default()))
+    }
+
+    /// The text without its styles.
+    pub(crate) fn into_text(self) -> String {
+        self.text
     }
 }
 
@@ -45,7 +107,21 @@ pub(crate) struct BlockLine {
 }
 
 pub(crate) fn line_length(line: &[Attr]) -> isize {
-    chars_length(line.iter().flat_map(|attr| attr.text.chars()))
+    match line {
+        [attr] => str_length(&attr.text),
+        _ => chars_length(line.iter().flat_map(|attr| attr.text.chars())),
+    }
+}
+
+/// The length of a block line with the spaces before it.
+fn indented_length(BlockLine { spaces, line }: &BlockLine) -> isize {
+    if *spaces > 0 {
+        // A combining character has no width after a space.
+        let chars = line.iter().flat_map(|attr| attr.text.chars());
+        chars_length(std::iter::once(' ').chain(chars)).wrapping_add(spaces - 1)
+    } else {
+        line_length(line)
+    }
 }
 
 fn line_starts_blank(line: &[Attr]) -> bool {
@@ -90,9 +166,7 @@ impl<'a> Prefix<'a> {
 }
 
 struct State<'a> {
-    output: Vec<Attr>,
-    remaining_bytes: Option<usize>,
-    limit_exceeded: bool,
+    output: Output,
     prefix: Prefix<'a>,
     prefix_bytes: usize,
     use_prefix: bool,
@@ -103,7 +177,6 @@ struct State<'a> {
     link: Option<&'a str>,
     /// The open links in `link`. They have no effect.
     inner_links: usize,
-    written: usize,
 }
 
 impl<'a> State<'a> {
@@ -111,122 +184,35 @@ impl<'a> State<'a> {
         self.fonts.last().copied().unwrap_or_default()
     }
 
-    fn fits(&mut self, bytes: usize) -> bool {
-        if self.remaining_bytes.is_some_and(|limit| bytes > limit) {
-            self.limit_exceeded = true;
-        }
-        !self.limit_exceeded
-    }
-
-    fn push(&mut self, attr: Attr) {
-        if self.reserve(attr.text.len()) {
-            if let Some(last) = self.mergeable(attr.font, attr.link.as_deref()) {
-                last.text.push_str(&attr.text);
-            } else {
-                self.output.push(attr);
-            }
-        }
-    }
-
-    /// Appends text without an allocation when the last run has the same
-    /// font and link.
-    fn push_str(&mut self, text: &str, font: Font, link: Option<&str>) {
-        if self.reserve(text.len()) {
-            if let Some(last) = self.mergeable(font, link) {
-                last.text.push_str(text);
-            } else {
-                self.output.push(Attr {
-                    link: link.map(str::to_owned),
-                    font,
-                    text: text.to_owned(),
-                });
-            }
-        }
-    }
-
-    /// Takes `bytes` from the byte limit. Returns `true` when there is text
-    /// to append and it fits.
-    fn reserve(&mut self, bytes: usize) -> bool {
-        if let Some(remaining) = &mut self.remaining_bytes {
-            let Some(left) = remaining.checked_sub(bytes) else {
-                self.limit_exceeded = true;
-                return false;
-            };
-            *remaining = left;
-        }
-        self.written += bytes;
-        bytes > 0
-    }
-
-    fn mergeable(&mut self, font: Font, link: Option<&str>) -> Option<&mut Attr> {
-        self.output
-            .last_mut()
-            .filter(|last| last.font == font && last.link.as_deref() == link)
-    }
-
     fn newline(&mut self) {
-        if self.column == 0 && self.use_prefix && !self.prefix.text.is_empty() {
-            let len = self.prefix.trimmed_len;
-            if !self.fits(len.saturating_add(1)) {
-                return;
-            }
-            let prefix = std::mem::take(&mut self.prefix.text);
-            self.push_str(&prefix[..len], Font::default(), None);
-            self.prefix.text = prefix;
+        if self.column == 0 && self.use_prefix {
+            self.output
+                .push_plain(&self.prefix.text[..self.prefix.trimmed_len]);
         }
-        self.push_str("\n", Font::default(), None);
+        self.output.push_plain("\n");
         self.column = 0;
         self.newlines += 1;
     }
 
-    fn current_prefix(&self) -> &str {
+    /// Writes the prefix at the start of a line.
+    fn start_line(&mut self, font: Font) {
+        if self.column != 0 {
+            return;
+        }
         if self.use_prefix {
-            &self.prefix.text
-        } else {
-            ""
+            self.output.push_plain(&self.prefix.text);
+        }
+        // Text with a style starts after the prefix, also when `flush` leaves the prefix out.
+        if self.use_prefix && !self.prefix.text.is_empty() || font != Font::default() {
+            self.column = self.prefix.length;
         }
     }
 
     fn out_text(&mut self, width: isize, text: &str) {
         let font = self.font();
-        let prefix_len = if self.column == 0 {
-            self.current_prefix().len()
-        } else {
-            0
-        };
-        if !self.fits(prefix_len.saturating_add(text.len())) {
-            return;
-        }
-        let link = self.link;
-        if self.column == 0 && !(prefix_len == 0 && font == Font::default()) {
-            let prefix = std::mem::take(&mut self.prefix.text);
-            let used = if self.use_prefix { &prefix[..] } else { "" };
-            self.push_str(used, Font::default(), None);
-            self.prefix.text = prefix;
-            self.push_str(text, font, link);
-            self.column = self.prefix.length.wrapping_add(width);
-        } else {
-            self.push_str(text, font, link);
-            self.column = self.column.wrapping_add(width);
-        }
-        self.newlines = 0;
-    }
-
-    fn out_cooked(&mut self, width: isize, line: Line) {
-        if self.column == 0 && !self.current_prefix().is_empty() {
-            if !self.fits(self.current_prefix().len()) {
-                return;
-            }
-            let prefix = std::mem::take(&mut self.prefix.text);
-            self.push_str(&prefix, Font::default(), None);
-            self.prefix.text = prefix;
-            self.column = self.prefix.length.wrapping_add(width);
-        } else {
-            self.column = self.column.wrapping_add(width);
-        }
-        for attr in line {
-            self.push(attr);
-        }
+        self.start_line(font);
+        self.output.push(text, font, self.link);
+        self.column = self.column.wrapping_add(width);
         self.newlines = 0;
     }
 
@@ -239,8 +225,8 @@ impl<'a> State<'a> {
             restore: Restore::Nothing,
         }];
         while let Some(frame) = frames.last_mut() {
-            if self.limit_exceeded || stopped(stop) {
-                self.limit_exceeded = true;
+            if self.output.limit_exceeded || stopped(stop) {
+                self.output.limit_exceeded = true;
                 break;
             }
             if frame.next >= frame.items.len() {
@@ -256,7 +242,7 @@ impl<'a> State<'a> {
                 }
                 continue;
             }
-            if let Some(child) = self.step(frame) {
+            if let Some(child) = self.step(frame, stop) {
                 frames.push(child);
             }
         }
@@ -267,7 +253,7 @@ impl<'a> State<'a> {
 
     /// Lays out the next item of `frame`. Returns a frame for the content of
     /// the item when the item has content to lay out.
-    fn step(&mut self, frame: &mut Frame<'a>) -> Option<Frame<'a>> {
+    fn step(&mut self, frame: &mut Frame<'a>, stop: &mut Option<Stop>) -> Option<Frame<'a>> {
         let i = frame.next;
         frame.next = i + 1;
         let items = &mut frame.items;
@@ -276,11 +262,6 @@ impl<'a> State<'a> {
             Flat::Text(width, text) => {
                 let (width, text) = (*width, *text);
                 self.out_text(width, text);
-            }
-            Flat::Cooked(width, line) => {
-                let width = *width;
-                let line = std::mem::take(&mut **line);
-                self.out_cooked(width, line);
             }
             Flat::StyleOpen(style) => {
                 let font = self.font().with(*style);
@@ -307,7 +288,7 @@ impl<'a> State<'a> {
                     Cow::Borrowed(*prefix)
                 } else {
                     let len = self.prefix.text.len().saturating_add(prefix.len());
-                    if !self.fits(self.prefix_bytes.saturating_add(len)) {
+                    if !self.output.fits(self.prefix_bytes.saturating_add(len)) {
                         return None;
                     }
                     Cow::Owned(format!("{}{prefix}", self.prefix.text))
@@ -339,30 +320,19 @@ impl<'a> State<'a> {
                 let newlines = to_isize(self.newlines);
                 if newlines <= num {
                     let count = 1isize.wrapping_add(num).wrapping_sub(newlines);
-                    if count > 0 && self.remaining_bytes.is_some() {
-                        let count = count.unsigned_abs();
-                        let trimmed = if self.use_prefix {
-                            self.prefix.trimmed_len
-                        } else {
-                            0
-                        };
-                        let prefixed_lines = count - usize::from(self.column != 0);
-                        if !self.fits(count.saturating_add(trimmed.saturating_mul(prefixed_lines)))
-                        {
-                            return None;
-                        }
-                        if trimmed == 0 {
-                            self.push(Attr::plain("\n".repeat(count)));
-                            self.column = 0;
-                            self.newlines += count;
-                            return None;
-                        }
+                    let trimmed = if self.use_prefix {
+                        self.prefix.trimmed_len
+                    } else {
+                        0
+                    };
+                    let lines = usize::try_from(count).unwrap_or(0);
+                    let prefixed = lines.saturating_sub(usize::from(self.column != 0));
+                    let bytes = lines.saturating_add(trimmed.saturating_mul(prefixed));
+                    if !self.output.fits(bytes) {
+                        return None;
                     }
                     for _ in 0..count {
                         self.newline();
-                        if self.limit_exceeded {
-                            break;
-                        }
                     }
                 }
             }
@@ -374,20 +344,17 @@ impl<'a> State<'a> {
             Flat::NewLine => self.newline(),
             Flat::BreakingSpace => {
                 let j = self.run_end(items, i, |x| matches!(x, Flat::BreakingSpace));
-                let following = items
-                    .iter()
-                    .skip(j)
-                    .take_while(|x| !x.is_breakable())
-                    .fold(0isize, |sum, x| sum.wrapping_add(x.offset()));
-                match self.line_length {
-                    Some(limit) if self.column.wrapping_add(1).wrapping_add(following) > limit => {
-                        self.newline();
-                    }
-                    _ => {
-                        if self.column > 0 {
-                            self.out_text(1, " ");
-                        }
-                    }
+                let wraps = self.line_length.is_some_and(|limit| {
+                    let word = items.iter().skip(j).take_while(|x| !x.is_breakable());
+                    let end = word.fold(self.column.wrapping_add(1), |end, x| {
+                        end.wrapping_add(x.offset())
+                    });
+                    end > limit
+                });
+                if wraps {
+                    self.newline();
+                } else if self.column > 0 {
+                    self.out_text(1, " ");
                 }
                 frame.next = j;
             }
@@ -401,9 +368,7 @@ impl<'a> State<'a> {
                 let j = self.run_end(items, i, Flat::is_block);
                 crate::steps::count(j - i);
                 frame.next = j;
-                let run = items.get(i..j).unwrap_or_default();
-                let blocks: Vec<&Flat<'a>> = run.iter().filter(|x| x.is_block()).collect();
-                return self.render_blocks(&blocks);
+                self.render_blocks(items.get(i..j).unwrap_or_default(), stop);
             }
         }
         None
@@ -429,124 +394,103 @@ impl<'a> State<'a> {
         closes
     }
 
-    /// Joins adjacent blocks line by line. Returns the frame that lays out
-    /// the joined lines with the current column as the prefix.
-    fn render_blocks(&mut self, blocks: &[&Flat<'a>]) -> Option<Frame<'a>> {
-        let font = self.font();
-        let height = blocks
-            .iter()
-            .map(|b| match b {
-                Flat::Block(_, lines) => lines.len(),
-                _ => 1,
-            })
-            .max()
-            .unwrap_or(0);
-        if self.remaining_bytes.is_some() {
-            let mut bytes = 0usize;
-            for (index, block) in blocks.iter().enumerate() {
-                let padding = index + 1 < blocks.len();
-                let cost = match block {
-                    Flat::Block(columns, lines) => {
-                        let missing = height.saturating_sub(lines.len());
-                        let width = usize::try_from(*columns).unwrap_or(0);
-                        let pad = |n| if padding { n } else { 0 };
-                        lines.iter().fold(
-                            pad(width.saturating_mul(missing)),
-                            |total, BlockLine { spaces: left, line }| {
-                                let length = left.wrapping_add(line_length(line));
-                                let spaces =
-                                    usize::try_from(columns.wrapping_sub(length)).unwrap_or(0);
-                                let left = usize::try_from(*left).unwrap_or(0);
-                                line.iter().fold(
-                                    total.saturating_add(left).saturating_add(pad(spaces)),
-                                    |total, attr| total.saturating_add(attr.text.len()),
-                                )
-                            },
-                        )
-                    }
-                    Flat::VFill(width, text) => {
-                        let spaces = if padding {
-                            usize::try_from(width.wrapping_sub(str_length(text))).unwrap_or(0)
-                        } else {
-                            0
-                        };
-                        text.len().saturating_add(spaces).saturating_mul(height)
-                    }
-                    _ => 0,
-                };
-                bytes = bytes.saturating_add(cost);
-            }
-            if !self.fits(bytes) {
-                return None;
-            }
-        }
-        let spec = |b: &Flat<'a>| -> BlockSpec {
-            match b {
-                Flat::Block(width, lines) => (
-                    *width,
-                    lines
-                        .iter()
-                        .map(
-                            |BlockLine {
-                                 spaces: left,
-                                 line: text,
-                             }| {
-                                let mut line = Vec::with_capacity(text.len() + 1);
-                                if *left > 0 {
-                                    line.push(spaces(*left));
-                                }
-                                line.extend_from_slice(text);
-                                (line_length(&line), line)
-                            },
-                        )
-                        .collect(),
-                ),
-                Flat::VFill(width, text) => {
-                    let attr = Attr {
-                        link: self.link.map(str::to_owned),
-                        font,
-                        text: (*text).to_owned(),
-                    };
-                    (*width, vec![(str_length(text), vec![attr]); height])
-                }
-                _ => (0, Vec::new()),
-            }
-        };
-        let mut specs = blocks.iter().copied();
-        let first = specs.next().map(spec).unwrap_or_default();
-        let (_, lines) = specs.fold(first, |acc, b| merge_blocks(height, acc, spec(b)));
-        let extra = self.column.wrapping_sub(self.prefix.length);
-        let restore = if extra > 0 {
-            let extra = extra.unsigned_abs();
-            let len = self.prefix.text.len().saturating_add(extra);
-            if !self.fits(self.prefix_bytes.saturating_add(len)) {
-                return None;
+    /// Writes adjacent blocks line by line. Each line starts at the current
+    /// column, and a line without text is left out.
+    fn render_blocks(&mut self, blocks: &[Flat<'a>], stop: &mut Option<Stop>) {
+        let mut outer = None;
+        let indent = self.column.wrapping_sub(self.prefix.length);
+        if indent > 0 {
+            let indent = indent.unsigned_abs();
+            let len = self.prefix.text.len().saturating_add(indent);
+            if !self.output.fits(self.prefix_bytes.saturating_add(len)) {
+                return;
             }
             let mut text = String::with_capacity(len);
             text.push_str(&self.prefix.text);
-            text.extend(std::iter::repeat_n(' ', extra));
+            text.extend(std::iter::repeat_n(' ', indent));
             let prefix = Prefix {
                 text: Cow::Owned(text),
                 trimmed_len: self.prefix.trimmed_len,
                 length: self.column,
             };
-            self.prefix_bytes += len;
-            Restore::Prefix(std::mem::replace(&mut self.prefix, prefix))
-        } else {
-            Restore::Nothing
-        };
-        let mut cooked = Vec::new();
-        for (_, line) in lines {
-            if line.iter().all(|attr| attr.text.is_empty()) {
-                continue;
-            }
-            if !cooked.is_empty() {
-                cooked.push(Flat::CarriageReturn);
-            }
-            cooked.push(Flat::Cooked(line_length(&line), Box::new(line)));
+            outer = Some(std::mem::replace(&mut self.prefix, prefix));
         }
-        Some(Frame::new(cooked, restore))
+        let height = blocks.iter().map(Flat::height).max().unwrap_or(0);
+        let mut line = BlockRow::default();
+        for row in 0..height {
+            if self.output.limit_exceeded || stopped(stop) {
+                self.output.limit_exceeded = true;
+                break;
+            }
+            self.render_row(blocks, row, &mut line);
+        }
+        if let Some(outer) = outer {
+            self.prefix = outer;
+        }
     }
+
+    fn render_row(&mut self, blocks: &[Flat<'a>], row: usize, line: &mut BlockRow) {
+        let mut gap = 0;
+        for block in blocks.iter().filter(|item| item.is_block()) {
+            self.row_spaces(line, gap);
+            let length = match block {
+                Flat::Block(_, lines) => lines.get(row).map_or(0, |block_line| {
+                    self.row_spaces(line, block_line.spaces);
+                    for attr in &block_line.line {
+                        self.row_text(line, &attr.text, attr.font, attr.link.as_deref());
+                    }
+                    indented_length(block_line)
+                }),
+                Flat::VFill(_, text) => {
+                    self.row_text(line, text, self.font(), self.link);
+                    str_length(text)
+                }
+                _ => 0,
+            };
+            gap = block.offset().wrapping_sub(length);
+        }
+        if let Some(start) = line.start.take() {
+            let text = self.output.text.get(start..).unwrap_or_default();
+            self.column = self.column.wrapping_add(str_length(text));
+            self.newlines = 0;
+            line.is_below = true;
+        }
+    }
+
+    fn row_spaces(&mut self, line: &mut BlockRow, count: isize) {
+        let count = usize::try_from(count).unwrap_or(0);
+        if let Some(spaces) = SPACES.get(..count) {
+            self.row_text(line, spaces, Font::default(), None);
+        } else if self.output.fits(count) {
+            self.row_text(line, &" ".repeat(count), Font::default(), None);
+        }
+    }
+
+    /// Writes a part of a block line. The first part with text starts the line.
+    fn row_text(&mut self, line: &mut BlockRow, text: &str, font: Font, link: Option<&str>) {
+        if text.is_empty() {
+            return;
+        }
+        if line.start.is_none() {
+            if line.is_below {
+                self.newline();
+            }
+            self.start_line(Font::default());
+            line.start = Some(self.output.text.len());
+        }
+        self.output.push(text, font, link);
+    }
+}
+
+const SPACES: &str = "                                                                ";
+
+/// The state of the lines that adjacent blocks write.
+#[derive(Default)]
+struct BlockRow {
+    /// Where the text of the current line starts in the output.
+    start: Option<usize>,
+    /// Whether a line with text is above.
+    is_below: bool,
 }
 
 /// What to reset when a frame ends.
@@ -577,29 +521,6 @@ fn to_isize(n: usize) -> isize {
     isize::try_from(n).unwrap_or(isize::MAX)
 }
 
-type BlockSpec = (isize, Vec<(isize, Line)>);
-
-fn spaces(count: isize) -> Attr {
-    Attr::plain(" ".repeat(usize::try_from(count).unwrap_or(0)))
-}
-
-fn merge_blocks(height: usize, first: BlockSpec, second: BlockSpec) -> BlockSpec {
-    let (w1, mut lines1) = first;
-    let (w2, mut lines2) = second;
-    lines1.resize(height, (0, Vec::new()));
-    lines2.resize(height, (0, Vec::new()));
-    let merged = lines1
-        .into_iter()
-        .zip(lines2)
-        .map(|((len1, mut l1), (len2, l2))| {
-            l1.push(spaces(w1.wrapping_sub(len1)));
-            l1.extend(l2);
-            (w1.wrapping_add(len2), l1)
-        })
-        .collect();
-    (w1.wrapping_add(w2), merged)
-}
-
 fn owned_break(item: &Flat<'_>) -> Option<Flat<'static>> {
     Some(match item {
         Flat::BreakingSpace => Flat::BreakingSpace,
@@ -611,9 +532,7 @@ fn owned_break(item: &Flat<'_>) -> Option<Flat<'static>> {
 }
 
 pub(crate) struct Stream {
-    output: Vec<Attr>,
-    remaining_bytes: Option<usize>,
-    limit_exceeded: bool,
+    output: Output,
     line_length: Option<isize>,
     stop: Option<Stop>,
     column: isize,
@@ -630,9 +549,7 @@ impl Stream {
         stop: Option<Stop>,
     ) -> Stream {
         Stream {
-            output: Vec::new(),
-            remaining_bytes,
-            limit_exceeded: false,
+            output: Output::new(remaining_bytes),
             line_length,
             stop,
             column: 0,
@@ -652,7 +569,7 @@ impl Stream {
     }
 
     pub(crate) fn push(&mut self, doc: Doc) {
-        if self.limit_exceeded {
+        if self.output.limit_exceeded {
             return;
         }
         if is_safe_split(&self.pending, &doc) {
@@ -666,7 +583,7 @@ impl Stream {
         let carry = std::mem::take(&mut self.carry);
         let already_joined = carry.len();
         let Some(list) = flatten(carry, doc, &mut self.stop) else {
-            self.limit_exceeded = true;
+            self.output.limit_exceeded = true;
             return;
         };
         let mut list = join_breaks(list, already_joined);
@@ -681,9 +598,7 @@ impl Stream {
             list.truncate(head);
         }
         let mut state = State {
-            output: std::mem::take(&mut self.output),
-            remaining_bytes: self.remaining_bytes,
-            limit_exceeded: false,
+            output: std::mem::replace(&mut self.output, Output::new(None)),
             prefix: Prefix::new(""),
             prefix_bytes: 0,
             use_prefix: true,
@@ -693,27 +608,24 @@ impl Stream {
             fonts: Vec::new(),
             link: None,
             inner_links: 0,
-            written: 0,
         };
+        let start = state.output.text.len();
         state.render_list(list, &mut self.stop);
-        crate::spend_kept(state.written);
         self.output = state.output;
-        self.remaining_bytes = state.remaining_bytes;
-        self.limit_exceeded = state.limit_exceeded;
+        crate::spend_kept(self.output.text.len() - start);
         self.column = state.column;
         self.newlines = state.newlines;
     }
 
-    pub(crate) fn finish(mut self) -> Option<Vec<Attr>> {
-        if !self.limit_exceeded {
+    pub(crate) fn finish(mut self) -> Option<Output> {
+        if !self.output.limit_exceeded {
             let mut part = std::mem::take(&mut self.pending);
             if self.chomp {
                 part = crate::chomp(part);
             }
             self.lay_out(&part, true);
         }
-        self.output.retain(|attr| !attr.text.is_empty());
-        (!self.limit_exceeded).then_some(self.output)
+        (!self.output.limit_exceeded).then_some(self.output)
     }
 }
 
@@ -770,89 +682,44 @@ fn edge_is_break(doc: &Doc, edge: fn(&[Doc]) -> Option<&Doc>) -> bool {
     }
 }
 
-/// Lays out a document into attributed output text.
-pub(crate) fn prerender(doc: &Doc, line_length: Option<isize>) -> Vec<Attr> {
-    layout(doc, line_length, None, None).unwrap_or_default()
-}
-
 fn stopped(stop: &mut Option<Stop>) -> bool {
     stop.as_mut().is_some_and(Stop::step)
 }
 
-fn layout(
+/// Lays out a document, or returns `None` when the text passes the byte limit
+/// or a stop ends the layout.
+pub(crate) fn layout(
     doc: &Doc,
     line_length: Option<isize>,
-    remaining_bytes: Option<usize>,
+    max_bytes: Option<usize>,
     stop: Option<Stop>,
-) -> Option<Vec<Attr>> {
-    let mut stream = Stream::new(line_length, remaining_bytes, stop);
+) -> Option<Output> {
+    let mut stream = Stream::new(line_length, max_bytes, stop);
     stream.lay_out(doc, true);
-    stream.output.retain(|attr| !attr.text.is_empty());
-    (!stream.limit_exceeded).then_some(stream.output)
+    (!stream.output.limit_exceeded).then_some(stream.output)
 }
 
-pub(crate) fn prerender_limited(
-    doc: &Doc,
-    line_length: Option<isize>,
-    max_bytes: usize,
-) -> Option<Vec<Attr>> {
-    layout(doc, line_length, Some(max_bytes), None)
-}
-
-pub(crate) fn render_plain_limited(
-    doc: &Doc,
-    line_length: Option<isize>,
-    max_bytes: usize,
-    stop: Option<Stop>,
-) -> Option<String> {
-    let mut attrs = layout(doc, line_length, Some(max_bytes), stop)?.into_iter();
-    let mut out = attrs.next().map_or_else(String::new, |attr| attr.text);
-    for attr in attrs {
-        out.push_str(&attr.text);
-    }
-    Some(out)
-}
-
-pub(crate) fn render_plain(doc: &Doc, line_length: Option<isize>) -> String {
-    prerender(doc, line_length)
-        .into_iter()
-        .map(|attr| attr.text)
-        .collect()
-}
-
-pub(crate) fn render_ansi(doc: &Doc, line_length: Option<isize>) -> String {
-    encode_ansi(prerender(doc, line_length), usize::MAX).unwrap_or_default()
-}
-
-pub(crate) fn render_ansi_limited(
-    doc: &Doc,
-    line_length: Option<isize>,
-    max_bytes: usize,
-    stop: Option<Stop>,
-) -> Option<String> {
-    encode_ansi(layout(doc, line_length, Some(max_bytes), stop)?, max_bytes)
-}
-
-fn encode_ansi(attrs: Vec<Attr>, max_bytes: usize) -> Option<String> {
+pub(crate) fn encode_ansi(output: &Output, max_bytes: usize) -> Option<String> {
     const OSC8_BYTES: usize = "\x1b]8;;\x1b\\".len();
     const RESET_BYTES: usize = "\x1b[0m".len() + OSC8_BYTES;
     let budget = max_bytes.checked_sub(RESET_BYTES)?;
-    let mut out = String::new();
+    let mut out = String::with_capacity(output.text.len());
     let mut sgr = String::new();
-    let mut link: Option<String> = None;
+    let mut link: Option<&str> = None;
     let mut font = Font::default();
-    for attr in attrs {
+    for (run, text) in output.pieces() {
         sgr.clear();
-        if attr.font != font {
-            attr.font.write_sgr(&mut sgr);
+        if run.font != font {
+            font = run.font;
+            font.write_sgr(&mut sgr);
         }
-        let link_bytes = if attr.link != link {
-            OSC8_BYTES.saturating_add(attr.link.as_ref().map_or(0, String::len))
+        let run_link = run.link.as_deref();
+        let link_bytes = if run_link != link {
+            OSC8_BYTES.saturating_add(run_link.map_or(0, str::len))
         } else {
             0
         };
-        if attr
-            .text
+        if text
             .len()
             .saturating_add(sgr.len())
             .saturating_add(link_bytes)
@@ -861,24 +728,33 @@ fn encode_ansi(attrs: Vec<Attr>, max_bytes: usize) -> Option<String> {
             return None;
         }
         out.push_str(&sgr);
-        if attr.link != link {
-            crate::style::write_osc8(attr.link.as_deref(), &mut out);
+        if run_link != link {
+            link = run_link;
+            crate::style::write_osc8(link, &mut out);
         }
-        out.push_str(&attr.text);
-        font = attr.font;
-        link = attr.link;
+        out.push_str(text);
     }
     Font::default().write_sgr(&mut out);
     crate::style::write_osc8(None, &mut out);
     Some(out)
 }
 
-/// Splits attributed text into lines at each newline.
-fn split_lines(attrs: Vec<Attr>, max_lines: usize) -> Option<Vec<Line>> {
+/// Splits the text into lines at each newline.
+fn split_lines(mut output: Output, max_lines: usize) -> Option<Vec<Line>> {
+    if let [_] = output.runs.as_slice()
+        && !output.text.contains('\n')
+    {
+        let run = output.runs.pop()?;
+        return Some(vec![vec![Attr {
+            link: run.link,
+            font: run.font,
+            text: output.text,
+        }]]);
+    }
     let mut lines = Vec::new();
     let mut current = Vec::new();
-    for attr in attrs {
-        for (index, piece) in attr.text.split('\n').enumerate() {
+    for (run, text) in output.pieces() {
+        for (index, piece) in text.split('\n').enumerate() {
             if index > 0 {
                 if lines.len() == max_lines {
                     return None;
@@ -887,8 +763,8 @@ fn split_lines(attrs: Vec<Attr>, max_lines: usize) -> Option<Vec<Line>> {
             }
             if !piece.is_empty() {
                 current.push(Attr {
-                    link: attr.link.clone(),
-                    font: attr.font,
+                    link: run.link.clone(),
+                    font: run.font,
                     text: piece.to_owned(),
                 });
             }
@@ -900,20 +776,20 @@ fn split_lines(attrs: Vec<Attr>, max_lines: usize) -> Option<Vec<Line>> {
 
 /// Splits each line that is wider than `width` into lines of at most
 /// `width` columns. A character of width 0 never starts a new line.
-pub(crate) fn chop(width: isize, attrs: Vec<Attr>, max_lines: usize) -> Option<Vec<Line>> {
-    let mut lines: Vec<(isize, Line)> = split_lines(attrs, max_lines)?
-        .into_iter()
-        .map(|line| (line_length(&line), line))
-        .collect();
-    if lines.last().is_some_and(|(len, _)| *len == 0) {
+pub(crate) fn chop(width: isize, output: Output, max_lines: usize) -> Option<Vec<Line>> {
+    let mut lines = split_lines(output, max_lines)?;
+    if lines.last().is_some_and(|line| line_length(line) == 0) {
         lines.pop();
     }
+    if lines.iter().all(|line| line_length(line) <= width) {
+        return (lines.len() <= max_lines).then_some(lines);
+    }
     let mut out = Vec::new();
-    for (len, line) in lines {
+    for line in lines {
         if out.len() == max_lines {
             return None;
         }
-        if len <= width {
+        if line_length(&line) <= width {
             out.push(line);
             continue;
         }
