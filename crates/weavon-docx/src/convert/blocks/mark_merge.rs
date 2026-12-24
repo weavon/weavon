@@ -91,7 +91,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                             prev.is_bibl_start = p.is_bibl_start;
                             prev.is_bibl_end = p.is_bibl_end;
                         }
-                        self.joiner().join(&mut prev.inlines, p.inlines);
+                        self.joiner().join_inlines(&mut prev.inlines, p.inlines);
                         prev.extend_extra(p.extra);
                         mode = next_mode;
                         if let Some(origins) = &mut origins

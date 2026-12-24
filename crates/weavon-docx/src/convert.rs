@@ -247,7 +247,8 @@ pub(crate) fn read_docx(
         if native_features {
             drop_unmatched_comment_ends(&mut doc);
         }
-        nest_comment_ends(&mut doc, context.limits.max_nesting_depth);
+        let max_depth = context.limits.max_nesting_depth;
+        nest_comment_ends(&mut doc, max_depth.saturating_sub(facts.max_inline_depth));
     }
 
     if let (Some(scene), Some(origins)) = (scene, provenance.as_deref()) {
@@ -491,6 +492,7 @@ struct BodyFacts {
     has_notes: bool,
     has_tracked_changes: bool,
     has_comments: bool,
+    max_inline_depth: usize,
     has_meta_divs: bool,
     has_headings: bool,
     has_nested_headings: bool,
@@ -546,6 +548,7 @@ struct Converter<'a, 'b> {
     /// `true` if any paragraph has a drop-cap or mergeable paragraph-mark change.
     has_mergeable_para: bool,
     moved_mark_text: Vec<Inline>,
+    max_inline_depth: usize,
     /// `true` if any `__docx_meta` wrapper div was emitted.
     has_meta_divs: bool,
     /// `true` if any `Block::Header` was emitted.
@@ -608,6 +611,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_comments: false,
             has_mergeable_para: false,
             moved_mark_text: Vec::new(),
+            max_inline_depth: 0,
             has_meta_divs: false,
             has_headings: false,
             has_nested_headings: false,
@@ -626,6 +630,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_notes: self.has_notes,
             has_tracked_changes: self.has_tracked_changes,
             has_comments: self.has_comments,
+            max_inline_depth: self.max_inline_depth,
             has_meta_divs: self.has_meta_divs,
             has_headings: self.has_headings,
             has_nested_headings: self.has_nested_headings,
@@ -712,11 +717,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                     out.push(BodyItem::Para(p));
                 }
                 KnownTag::CommentRangeStart if self.loose_comments.is_some() => {
-                    if let Some(span) = self.comment_start(el, ns)?
+                    if let Some(start) = self.comment_start(el, ns)?
                         && let Some(loose) = self.loose_comments.as_mut()
                     {
                         self.has_comments = true;
-                        loose.push(span);
+                        loose.extend(start.into_inlines());
                     }
                 }
                 KnownTag::CommentRangeEnd if self.loose_comments.is_some() => {
@@ -874,7 +879,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut inlines = if is_code_para {
             flatten_code_inlines(&resolved, &self.run_atoms, &self.run_text_buf)
         } else {
-            self.render_raw_inlines(&mut resolved)
+            self.render_raw_inlines(&mut resolved)?.into_inlines()
         };
         if !native && self.anchor_count > anchors_before {
             join::release_bookmarks(&mut inlines);
@@ -957,7 +962,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !moved.is_empty() && !moved.last().is_some_and(formatting::is_space) {
             moved.push(Inline::Space);
         }
-        joiner.join(moved, std::mem::take(inlines));
+        joiner.join_inlines(moved, std::mem::take(inlines));
         if mark_removed {
             return false;
         }

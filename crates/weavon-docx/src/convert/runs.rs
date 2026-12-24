@@ -7,6 +7,7 @@ use weavon_core::TrackChanges;
 
 use super::fields::has_whole_fields;
 use super::formatting::char_style_span;
+use super::join::Parts;
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
 use super::{ChangeInfo, Converter, ParaExtra};
 use crate::ns::DocxNs;
@@ -23,6 +24,7 @@ pub(super) enum RawInline {
         atoms: Range<usize>,
     },
     Inline(Inline),
+    Joined(Parts),
     Tracked {
         class: &'static str,
         info: ChangeInfo,
@@ -113,9 +115,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.parse_deleted(el, scope, mode, out, extra)?;
                 }
                 KnownTag::CommentRangeStart => {
-                    if let Some(span) = self.comment_start(el, ns)? {
+                    if let Some(start) = self.comment_start(el, ns)? {
                         self.has_comments = true;
-                        out.push(RawInline::Inline(span));
+                        out.push(RawInline::Joined(start));
                     } else {
                         self.push_removed(out);
                     }

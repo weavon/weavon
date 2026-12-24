@@ -4,84 +4,74 @@ use weavon_core::shared::{IntoText, text_from};
 use weavon_ast::{Attr, Inline, Target, Text};
 
 use super::Converter;
-use super::join::Joiner;
+use super::join::{Joiner, Parts};
 use super::runs::{RawInline, RunAtom, make_change_span};
+use crate::Result;
 use crate::styles::{RunFlag, RunProps, VertAlign};
 
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn joiner(&self) -> Joiner {
+        let max_depth = self.context.limits.max_nesting_depth;
         Joiner {
             native: self.context.compat_mode().is_native(),
-            max_depth: self.context.limits.max_nesting_depth,
+            depth_left: max_depth.saturating_sub(self.depth),
         }
     }
 
-    pub(super) fn render_raw_inlines(&mut self, items: &mut Vec<RawInline>) -> Vec<Inline> {
+    pub(super) fn render_raw_inlines(&mut self, items: &mut Vec<RawInline>) -> Result<Parts> {
         let mut atoms = std::mem::take(&mut self.run_atoms);
-        let text_buf = std::mem::take(&mut self.run_text_buf);
-        let mut scratch = std::mem::take(&mut self.inline_scratch);
-        scratch.clear();
-        self.render_items_into(items, &mut atoms, &text_buf, &mut scratch);
-        let mut inlines = Vec::with_capacity(scratch.len());
-        inlines.append(&mut scratch);
-        self.inline_scratch = scratch;
-        self.run_text_buf = text_buf;
+        let parts = self.render_items(items, &mut atoms, self.joiner());
         self.run_atoms = atoms;
-        inlines
+        self.max_inline_depth = self.max_inline_depth.max(parts.depth_bound());
+        if parts.depth_bound() > self.context.limits.max_nesting_depth {
+            return Err(self.nesting_error().into());
+        }
+        Ok(parts)
     }
 
     fn render_items(
         &self,
         items: &mut Vec<RawInline>,
         atoms: &mut [RunAtom],
-        text_buf: &str,
-    ) -> Vec<Inline> {
-        let mut out = Vec::new();
-        self.render_items_into(items, atoms, text_buf, &mut out);
-        out
-    }
-
-    fn render_items_into(
-        &self,
-        items: &mut Vec<RawInline>,
-        atoms: &mut [RunAtom],
-        text_buf: &str,
-        out: &mut Vec<Inline>,
-    ) {
-        let joiner = self.joiner();
+        joiner: Joiner,
+    ) -> Parts {
+        let mut out = Parts::default();
         for item in items.drain(..) {
             match item {
                 RawInline::Run { props, atoms: run } => {
                     let atoms = atoms.at_mut(run);
                     if !self.wraps_run(&props) {
-                        joiner.end_part(out);
-                        push_atoms(joiner, atoms, text_buf, out);
+                        joiner.end_part(&mut out);
+                        push_atoms(joiner, atoms, &self.run_text_buf, &mut out);
                     } else {
-                        let run = self.render_formatted_run(&props, atoms, text_buf);
-                        joiner.join(out, run);
+                        let run = self.render_formatted_run(&props, atoms, joiner);
+                        joiner.join(&mut out, run);
                     }
                 }
-                RawInline::Inline(inline) => joiner.join(out, vec![inline]),
+                RawInline::Inline(inline) => joiner.join(&mut out, joiner.parts([inline])),
+                RawInline::Joined(parts) => joiner.join(&mut out, parts),
                 RawInline::Tracked {
                     class,
                     info,
                     mut items,
                 } => {
-                    let inner = self.render_items(&mut items, atoms, text_buf);
-                    joiner.join(out, vec![make_change_span(class, &info, inner)]);
+                    let inner = self.render_items(&mut items, atoms, joiner.inside(1));
+                    let change = make_change_span(class, &info, Vec::new());
+                    joiner.join(&mut out, joiner.wrap(change, inner));
                 }
                 RawInline::Link {
                     target,
                     title,
                     mut items,
                 } => {
-                    let inner = self.render_items(&mut items, atoms, text_buf);
-                    let link = Inline::link(Attr::default(), inner, Target::new(target, title));
-                    joiner.join(out, vec![link]);
+                    let inner = self.render_items(&mut items, atoms, joiner.inside(1));
+                    let target = Target::new(target, title);
+                    let link = Inline::link(Attr::default(), Vec::new(), target);
+                    joiner.join(&mut out, joiner.wrap(link, inner));
                 }
                 RawInline::Group(mut items) => {
-                    let inner = self.render_items(&mut items, atoms, text_buf);
-                    joiner.join(out, inner);
+                    let inner = self.render_items(&mut items, atoms, joiner);
+                    joiner.join(&mut out, inner);
                 }
                 RawInline::FldBegin
                 | RawInline::FldSeparate
@@ -89,8 +79,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 | RawInline::FldInstr(_) => {}
             }
         }
-        joiner.end_part(out);
-        joiner.nest_empty_parts(out);
+        joiner.end_part(&mut out);
+        out
     }
 
     #[inline]
@@ -120,49 +110,52 @@ impl<'a, 'b> Converter<'a, 'b> {
         &self,
         props: &RunProps,
         atoms: &mut [RunAtom],
-        text_buf: &str,
-    ) -> Vec<Inline> {
+        joiner: Joiner,
+    ) -> Parts {
+        let text_buf = &self.run_text_buf;
         if props.is_code_char() {
-            return render_code_run(props, atoms, text_buf);
+            return render_code_run(joiner, props, atoms, text_buf);
         }
-        let mut inlines = Vec::new();
-        push_atoms(self.joiner(), atoms, text_buf, &mut inlines);
+        let mut parts = Parts::default();
+        push_atoms(joiner, atoms, text_buf, &mut parts);
         if props.is_on(RunFlag::Underline) {
-            inlines = vec![Inline::Underline(inlines)];
+            parts = joiner.wrap(Inline::Underline(Vec::new()), parts);
         }
         match props.vert_align() {
-            Some(VertAlign::Superscript) => inlines = vec![Inline::Superscript(inlines)],
-            Some(VertAlign::Subscript) => inlines = vec![Inline::Subscript(inlines)],
+            Some(VertAlign::Superscript) => {
+                parts = joiner.wrap(Inline::Superscript(Vec::new()), parts)
+            }
+            Some(VertAlign::Subscript) => parts = joiner.wrap(Inline::Subscript(Vec::new()), parts),
             _ => {}
         }
         if props.is_on(RunFlag::Rtl) {
             let attr = Attr::new("", vec![], vec![("dir".into(), "rtl".into())]);
-            inlines = vec![Inline::span(attr, inlines)];
+            parts = joiner.wrap(Inline::span(attr, Vec::new()), parts);
         }
         if props.is_strikeout() {
-            inlines = vec![Inline::Strikeout(inlines)];
+            parts = joiner.wrap(Inline::Strikeout(Vec::new()), parts);
         }
         if props.is_on(RunFlag::SmallCaps) {
-            inlines = vec![Inline::SmallCaps(inlines)];
+            parts = joiner.wrap(Inline::SmallCaps(Vec::new()), parts);
         }
         if props.is_on(RunFlag::Highlight) {
-            inlines = vec![mark_span(inlines)];
+            parts = joiner.wrap(mark_span(), parts);
         }
         if props.is_on(RunFlag::Bold) {
-            inlines = vec![Inline::Strong(inlines)];
+            parts = joiner.wrap(Inline::Strong(Vec::new()), parts);
         }
         if props.is_on(RunFlag::Italic) {
-            inlines = vec![Inline::Emph(inlines)];
+            parts = joiner.wrap(Inline::Emph(Vec::new()), parts);
         }
         if let Some(name) = self.kept_char_style(props) {
-            inlines = vec![char_style_span(name, inlines)];
+            parts = joiner.wrap(char_style_span(name, Vec::new()), parts);
         }
-        inlines
+        parts
     }
 }
 
-fn mark_span(inlines: Vec<Inline>) -> Inline {
-    Inline::span(Attr::new("", vec!["mark".into_text()], vec![]), inlines)
+fn mark_span() -> Inline {
+    Inline::span(Attr::new("", vec!["mark".into_text()], vec![]), Vec::new())
 }
 
 #[inline(always)]
@@ -170,7 +163,12 @@ fn take_atom(atom: &mut RunAtom) -> RunAtom {
     std::mem::replace(atom, RunAtom::Tab)
 }
 
-fn render_code_run(props: &RunProps, atoms: &mut [RunAtom], text_buf: &str) -> Vec<Inline> {
+fn render_code_run(
+    joiner: Joiner,
+    props: &RunProps,
+    atoms: &mut [RunAtom],
+    text_buf: &str,
+) -> Parts {
     let mut text = Text::default();
     let mut images = Vec::new();
     for atom in atoms {
@@ -181,20 +179,19 @@ fn render_code_run(props: &RunProps, atoms: &mut [RunAtom], text_buf: &str) -> V
             RunAtom::Inline(inl) => images.push(*inl),
         }
     }
-    let mut inlines = Vec::with_capacity(1 + images.len());
-    if !text.is_empty() {
-        inlines.push(Inline::code(Attr::default(), text));
-    }
-    inlines.append(&mut images);
+    let code = (!text.is_empty()).then(|| Inline::code(Attr::default(), text));
+    let mut parts = joiner.parts(code.into_iter().chain(images));
     match props.vert_align() {
-        Some(VertAlign::Superscript) => inlines = vec![Inline::Superscript(inlines)],
-        Some(VertAlign::Subscript) => inlines = vec![Inline::Subscript(inlines)],
+        Some(VertAlign::Superscript) => {
+            parts = joiner.wrap(Inline::Superscript(Vec::new()), parts);
+        }
+        Some(VertAlign::Subscript) => parts = joiner.wrap(Inline::Subscript(Vec::new()), parts),
         _ => {}
     }
     if props.is_on(RunFlag::Highlight) {
-        inlines = vec![mark_span(inlines)];
+        parts = joiner.wrap(mark_span(), parts);
     }
-    inlines
+    parts
 }
 
 pub(super) fn push_run_text(
@@ -209,15 +206,15 @@ pub(super) fn push_run_text(
     push_text_tokens(text, out, floor)
 }
 
-fn push_atoms(joiner: Joiner, atoms: &mut [RunAtom], text_buf: &str, out: &mut Vec<Inline>) {
+fn push_atoms(joiner: Joiner, atoms: &mut [RunAtom], text_buf: &str, out: &mut Parts) {
     for atom in atoms {
         match take_atom(atom) {
-            RunAtom::Text(r) => {
-                push_run_text(joiner, text_buf.at(r), out, 0);
-            }
-            RunAtom::Tab => joiner.push(out, Inline::Space),
-            RunAtom::LineBreak => joiner.push(out, Inline::LineBreak),
-            RunAtom::Inline(inline) => out.push(*inline),
+            RunAtom::Text(r) => out.edit_plain(|plain| {
+                push_run_text(joiner, text_buf.at(r), plain, 0);
+            }),
+            RunAtom::Tab => out.edit_plain(|plain| joiner.push(plain, Inline::Space)),
+            RunAtom::LineBreak => out.edit_plain(|plain| joiner.push(plain, Inline::LineBreak)),
+            RunAtom::Inline(inline) => out.extend(joiner.parts([*inline])),
         }
     }
 }

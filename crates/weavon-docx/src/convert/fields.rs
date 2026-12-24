@@ -9,6 +9,7 @@ use weavon_core::Error;
 
 use super::Converter;
 use super::formatting::tokenize_text_preserving_edges;
+use super::join::Parts;
 use super::runs::{RawInline, strip_hyperlink_underline};
 use crate::csl;
 
@@ -47,6 +48,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         items: Vec<RawInline>,
     ) -> Result<(Vec<RawInline>, SeqInfo)> {
         let mut seq = SeqInfo::default();
+        if !has_any_field(&items) {
+            return Ok((items, seq));
+        }
         let resolved = self.resolve_fields_inner(items, &mut seq, 0)?;
         Ok((resolved, seq))
     }
@@ -69,11 +73,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             )
             .into());
         }
-        // Without any fields anywhere in `items` (including inside links and
-        // tracked spans), each item stays as it is.
-        if !has_any_field(&items) {
-            return Ok(items);
-        }
         let mut out: Vec<RawInline> = Vec::with_capacity(items.len());
         let mut stack: Vec<ActiveFieldSlot> = Vec::new();
         let native = self.context.compat_mode().is_native();
@@ -81,7 +80,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         for item in items {
             match item {
                 RawInline::FldBegin => {
-                    if stack.len() >= max_depth {
+                    if field_depth + stack.len() >= max_depth {
                         return Err(Error::Parse(
                             weavon_ast::join_text!(
                                 "DOCX field nesting exceeded limit of ",
@@ -125,12 +124,15 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 RawInline::FldEnd => {
                     if let Some(field) = stack.pop() {
+                        let names_link = names_link(&field.instr);
                         let produced = if field.too_large {
                             field.result
                         } else {
-                            self.finish_field(field.instr, field.result, seq)
+                            self.finish_field(field.instr, field.result, seq)?
                         };
-                        let produced = if native {
+                        let is_link =
+                            names_link && matches!(produced[..], [RawInline::Link { .. }]);
+                        let produced = if native || is_link {
                             produced
                         } else {
                             vec![RawInline::Group(produced)]
@@ -148,7 +150,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 RawInline::Tracked { class, info, items } => {
-                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
                     let wrapped = RawInline::Tracked {
                         class,
                         info,
@@ -157,7 +160,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     push_field_item(&mut stack, &mut out, wrapped);
                 }
                 RawInline::Group(items) => {
-                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
                     push_field_item(&mut stack, &mut out, RawInline::Group(inner));
                 }
                 RawInline::Link {
@@ -165,7 +169,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     title,
                     items,
                 } => {
-                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
                     let wrapped = RawInline::Link {
                         target,
                         title,
@@ -198,7 +203,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         instr: String,
         mut result: Vec<RawInline>,
         seq: &mut SeqInfo,
-    ) -> Vec<RawInline> {
+    ) -> Result<Vec<RawInline>> {
         let trimmed = instr.trim();
         let upper = trimmed.to_ascii_uppercase();
         let native = self.context.compat_mode().is_native();
@@ -225,28 +230,28 @@ impl<'a, 'b> Converter<'a, 'b> {
             } else {
                 result
             };
-            let inlines = self.render_raw_inlines(&mut display);
-            return vec![self.preserve_field(trimmed, inlines, false)];
+            let content = self.render_raw_inlines(&mut display)?;
+            return Ok(vec![self.preserve_field(trimmed, content, false)]);
         }
 
         if upper.starts_with("SEQ ") {
             seq.has_any = true;
-            return result;
+            return Ok(result);
         }
 
         if upper.starts_with("XE ") {
             let args = split_field_args(trimmed.at(3..).trim());
             if let Some(entry) = args.first() {
-                return vec![RawInline::Inline(Inline::span(
+                return Ok(vec![RawInline::Inline(Inline::span(
                     Attr::new(
                         "",
                         vec!["indexref".into_text()],
                         vec![("entry".into_text(), entry.clone())],
                     ),
                     Vec::new(),
-                ))];
+                ))]);
             }
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
         if upper.starts_with("HYPERLINK ") {
@@ -255,13 +260,13 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.has_hash_links = true;
                 }
                 let stripped = strip_hyperlink_underline(result);
-                return vec![RawInline::Link {
+                return Ok(vec![RawInline::Link {
                     target,
                     title,
                     items: stripped,
-                }];
+                }]);
             }
-            return result;
+            return Ok(result);
         }
 
         if (upper.starts_with("PAGEREF ") || upper.starts_with("REF "))
@@ -271,11 +276,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             let mut target = Text::default();
             target.push('#');
             target.push_str(&anchor);
-            return vec![RawInline::Link {
+            return Ok(vec![RawInline::Link {
                 target,
                 title: Text::default(),
                 items: result,
-            }];
+            }]);
         }
 
         // Native mode reads Zotero and Mendeley citations also without the
@@ -291,35 +296,31 @@ impl<'a, 'b> Converter<'a, 'b> {
                     || upper.starts_with("ADDIN MENDELEY BIBLIOGRAPHY")
                     || upper.contains("CSL_BIBLIOGRAPHY"))
             {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             if (self.citations_enabled() || native || self.shadow.is_some())
-                && let Some(cite) = self.parse_csl_citation(trimmed, &mut result, rules)
+                && let Some(cite) = self.parse_csl_citation(trimmed, &mut result, rules)?
             {
-                return vec![if self.shadow.is_some() {
-                    self.preserve_field(trimmed, vec![cite], true)
+                return Ok(vec![if self.shadow.is_some() {
+                    self.preserve_field(trimmed, cite, true)
                 } else {
-                    RawInline::Inline(cite)
-                }];
+                    RawInline::Joined(cite)
+                }]);
             }
         }
 
-        result
+        Ok(result)
     }
 
-    fn preserve_field(
-        &mut self,
-        instruction: &str,
-        content: Vec<Inline>,
-        zotero: bool,
-    ) -> RawInline {
+    fn preserve_field(&mut self, instruction: &str, content: Parts, zotero: bool) -> RawInline {
+        let joiner = self.joiner();
         let Some(shadow) = &mut self.shadow else {
             let attr = Attr::new(
                 "",
                 vec!["word-field".into_text()],
                 vec![("instruction".into_text(), instruction.into_text())],
             );
-            return RawInline::Inline(Inline::span(attr, content));
+            return RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content));
         };
         let fields = if zotero {
             &mut shadow.zotero_fields
@@ -332,10 +333,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             fields.len() + 1
         );
         fields.insert(key.as_str().into_text(), Arc::from(instruction));
-        RawInline::Inline(Inline::span(
-            crate::shadow::field_attr(&key, instruction),
-            content,
-        ))
+        let attr = crate::shadow::field_attr(&key, instruction);
+        RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content))
     }
 
     /// Parses a Zotero or Mendeley citation field into a `Cite` with the
@@ -347,9 +346,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         instr: &str,
         result: &mut Vec<RawInline>,
         rules: csl::Rules,
-    ) -> Option<Inline> {
+    ) -> Result<Option<Parts>> {
         let max_depth = self.context.limits.max_nesting_depth;
-        let items = csl::parse(instr, max_depth, rules)?;
+        let Some(items) = csl::parse(instr, max_depth, rules) else {
+            return Ok(None);
+        };
         let mut citations = Vec::with_capacity(items.len());
         for item in items {
             if let Some(data) = &item.item_data {
@@ -377,8 +378,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 hash: 0,
             });
         }
-        let display_inlines = self.render_raw_inlines(result);
-        Some(Inline::cite(citations, display_inlines))
+        let display = self.render_raw_inlines(result)?;
+        let cite = Inline::cite(citations, Vec::new());
+        Ok(Some(self.joiner().wrap(cite, display)))
     }
 
     /// Adds the `itemData` reference of a citation item to the `references`
@@ -528,6 +530,12 @@ pub(super) fn is_caption_label(instr: &str) -> bool {
         .next()
         .is_some_and(|word| word.eq_ignore_ascii_case("SEQ"))
         && matches!(words.next(), Some("Table" | "Figure"))
+}
+
+fn names_link(instr: &str) -> bool {
+    let name = instr.split_whitespace().next().unwrap_or_default();
+    let links = ["HYPERLINK", "REF", "PAGEREF"];
+    links.iter().any(|link| name.eq_ignore_ascii_case(link))
 }
 
 fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
