@@ -97,14 +97,16 @@ fn the_pdfa_check_reads_the_appearance_of_each_annotation() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Each result is the result of veraPDF 1.30.4 for the same annotation.
+/// Each result is the result of veraPDF 1.30.4 for the same annotation, except for
+/// a string in the rectangle. There each entry must be a number.
 #[test]
 fn only_an_annotation_with_an_empty_rectangle_needs_no_appearance() {
-    let mut numbers = [0; 3];
+    let mut numbers = [0; 4];
     let pdf = with_objects(&sample(), |writer| {
-        numbers = ["1", "5", "/a"].map(|number| writer.add_object(parse(number)).num);
+        numbers = ["1", "5", "/a", "null"].map(|entry| writer.add_object(parse(entry)).num);
     });
-    let [one, five, name] = numbers.map(|number| format!("{number} 0 R"));
+    let mut wrong = Vec::new();
+    let [one, five, name, null] = numbers.map(|number| format!("{number} 0 R"));
     for (rectangle, is_empty) in [
         ("[1 2 3 2]", false),
         ("[1 2 1 4]", false),
@@ -121,17 +123,62 @@ fn only_an_annotation_with_an_empty_rectangle_needs_no_appearance() {
         (&format!("[{one} {one} {five} {five}]"), false),
         (&format!("[{name} {name} {name} {name}]"), false),
         ("[9999 0 R 9999 0 R 9999 0 R 9999 0 R]", false),
+        ("[1 2 1 2 /a]", false),
+        ("[1 2 1 2 null]", false),
+        ("[1 2 1 2 true]", false),
+        ("[1 2 1 2 []]", false),
+        ("[1 2 1 2 <<>>]", false),
+        ("[1 2 1 2 (3)]", false),
+        ("[1 2 1 2 3 /a]", false),
+        ("[1 2 1 2 /a 3]", false),
+        (&format!("[1 2 1 2 {name}]"), false),
+        (&format!("[1 2 1 2 {null}]"), false),
+        ("[1 2 1 2 9999 0 R]", false),
         ("[1 2 1 2]", true),
         ("[1.0 2 1 2.0]", true),
         ("[1 2 1 2 3]", true),
+        ("[1 2 1 2 3 4.5]", true),
+        (&format!("[1 2 1 2 {five}]"), true),
         (&format!("[{one} 2 {one} 2]"), true),
         (&format!("[{one} 2 1 2]"), true),
     ] {
-        let annotation =
-            format!("<</Type /Annot /Subtype /Square /F 4 /Contents (x) /Rect {rectangle}>>");
-        let new = with_graphics(&pdf, &[], "", "", &annotation);
-        assert_verdict(&new, is_empty, rectangle);
+        for subtype in ["/Square", "/Circle", "/Widget /FT /Tx"] {
+            let annotation =
+                format!("<</Type /Annot /Subtype {subtype} /F 4 /Contents (x) /Rect {rectangle}>>");
+            let new = with_graphics(&pdf, &[], "", "", &annotation);
+            let failed = failed_checks(&new);
+            if !failed.iter().eq((!is_empty).then_some("pdfa.annotations")) {
+                wrong.push((annotation, failed));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_pdfa_check_limits_the_entries_that_it_reads_in_rectangles() {
+    let mut rectangle = 0;
+    let numbers = "3 ".repeat(1 << 16);
+    let pdf = with_objects(&sample(), |writer| {
+        rectangle = writer
+            .add_object(parse(&format!("[1 2 1 2 {numbers}]")))
+            .num;
+    });
+    let entries = "/Type /Annot /Subtype /Square /F 4 /Contents (x)";
+    let annotation = format!("<<{entries} /Rect {rectangle} 0 R>>");
+    let pdf = with_graphics(&pdf, &[], "", "", &annotation);
+    assert_eq!(failed_checks(&pdf), [""; 0]);
+
+    let source = SliceSource(pdf.as_slice());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let page = doc.pages().unwrap().remove(0);
+    let mut dict = page.materialized();
+    let annotation = dict.get(b"Annots").unwrap().as_array().unwrap()[0].clone();
+    dict.insert("Annots", Object::Array(vec![annotation; 17]));
+    let pdf = with_objects(&pdf, |writer| {
+        writer.set_object(page.r, Object::Dict(dict));
+    });
+    assert!(failed_checks(&pdf).iter().any(|id| id == "pdf.limits"));
 }
 
 /// Each result is the result of veraPDF 1.30.4 for the same annotation.
