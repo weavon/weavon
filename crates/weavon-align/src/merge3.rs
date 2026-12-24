@@ -61,15 +61,15 @@ mod order;
 mod places;
 mod table;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use weavon_ast::align::{Budget, NoteBodies, key};
 use weavon_ast::json::JsonWriter;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Pandoc, SortCold as _, Text};
 use weavon_core::shared::stringify;
 
-use self::order::{Clash, Links, Slot, Triple, merge_order};
+use self::order::{Links, Slot, Triple, merge_order};
 use crate::address::Address;
 use crate::compare::{CompareError, CompareLimits, cap, checked_nodes, not_cancelled, text_of};
 use crate::similar::{Bag, Rarity};
@@ -229,10 +229,7 @@ pub fn merge(
         blocks,
     };
     if !conflicts.is_empty() {
-        let places = places::places(&document);
-        for conflict in &mut conflicts {
-            conflict.address = places.get(&conflict.number).cloned();
-        }
+        places::set_addresses(&mut conflicts, &document);
     }
     Ok(Merge {
         document,
@@ -256,10 +253,40 @@ impl<T> Three<T> {
             theirs: f(self.theirs),
         }
     }
+
+    fn of(&self, side: Side) -> &T {
+        match side {
+            Side::Base => &self.base,
+            Side::Ours => &self.ours,
+            Side::Theirs => &self.theirs,
+        }
+    }
 }
 
-/// The merged value when at most one side changed it, or both in the same
-/// way.
+#[derive(Debug, Clone, Copy)]
+enum Side {
+    Base,
+    Ours,
+    Theirs,
+}
+
+const SIDES: Three<Side> = Three {
+    base: Side::Base,
+    ours: Side::Ours,
+    theirs: Side::Theirs,
+};
+
+/// The side with the merged value when at most one side changed it, or both in
+/// the same way.
+fn pick_side(equal: &dyn Fn(Side, Side) -> bool) -> Option<Side> {
+    if equal(Side::Ours, Side::Theirs) || equal(Side::Theirs, Side::Base) {
+        Some(Side::Ours)
+    } else {
+        equal(Side::Ours, Side::Base).then_some(Side::Theirs)
+    }
+}
+
+/// The same decision as [`pick_side`] for three values.
 fn pick<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
     if ours == theirs || theirs == base {
         Some(ours)
@@ -283,11 +310,13 @@ fn merge_attr(base: &Attr, ours: &Attr, theirs: &Attr) -> Option<Attr> {
         }
     }
     let mut attributes = Vec::new();
-    let mut names = BTreeSet::new();
+    let mut names: Vec<&Text> = Vec::new();
     for (name, _) in ours.attributes.iter().chain(&theirs.attributes) {
-        if names.insert(name)
-            && let Some(value) = pick(base.get(name), ours.get(name), theirs.get(name))?
-        {
+        if names.contains(&name) {
+            continue;
+        }
+        names.push(name);
+        if let Some(value) = pick(base.get(name), ours.get(name), theirs.get(name))? {
             attributes.push((name.clone(), value.into()));
         }
     }
@@ -306,7 +335,83 @@ trait Part: Clone + PartialEq {
     fn hash(&self) -> u64;
     fn text(&self) -> String;
     fn merge(merger: &mut Merger<'_, '_>, parts: Three<&Self>) -> Option<Self>;
-    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self>;
+    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self;
+}
+
+/// Three lists with items of one type, and the list that the merge writes.
+trait Lists {
+    fn len(&self, side: Side) -> usize;
+    fn kind(&self, side: Side, at: usize) -> u8;
+    fn hash(&self, side: Side, at: usize) -> u64;
+    fn text(&self, side: Side, at: usize) -> String;
+    fn equal(&self, a: (Side, usize), b: (Side, usize)) -> bool;
+    /// Writes an item of a side.
+    fn copy(&mut self, side: Side, at: usize);
+    /// Writes the merge of three items. `false` means that they have none.
+    fn merge(&mut self, merger: &mut Merger<'_, '_>, at: Three<usize>) -> bool;
+    /// Writes the marker of a conflict.
+    fn conflict(&mut self, number: u32, kind: ConflictKind, at: Three<&[u32]>);
+}
+
+struct Parts<'p, P> {
+    sides: Three<&'p [P]>,
+    out: Vec<P>,
+}
+
+impl<'p, P> Parts<'p, P> {
+    fn new(sides: Three<&'p [P]>) -> Self {
+        Self {
+            sides,
+            out: Vec::new(),
+        }
+    }
+
+    fn item(&self, side: Side, at: usize) -> &'p P {
+        self.sides.of(side).at(at)
+    }
+}
+
+impl<P: Part> Lists for Parts<'_, P> {
+    fn len(&self, side: Side) -> usize {
+        self.sides.of(side).len()
+    }
+
+    fn kind(&self, side: Side, at: usize) -> u8 {
+        self.item(side, at).kind()
+    }
+
+    fn hash(&self, side: Side, at: usize) -> u64 {
+        self.item(side, at).hash()
+    }
+
+    fn text(&self, side: Side, at: usize) -> String {
+        self.item(side, at).text()
+    }
+
+    fn equal(&self, a: (Side, usize), b: (Side, usize)) -> bool {
+        self.item(a.0, a.1) == self.item(b.0, b.1)
+    }
+
+    fn copy(&mut self, side: Side, at: usize) {
+        self.out.push(self.item(side, at).clone());
+    }
+
+    fn merge(&mut self, merger: &mut Merger<'_, '_>, at: Three<usize>) -> bool {
+        let merged = P::merge(merger, SIDES.map(|side| self.item(side, *at.of(side))));
+        let is_merged = merged.is_some();
+        self.out.extend(merged);
+        is_merged
+    }
+
+    fn conflict(&mut self, number: u32, kind: ConflictKind, at: Three<&[u32]>) {
+        let items = SIDES.map(|side| {
+            let items = at.of(side).iter();
+            items
+                .map(|&at| self.item(side, at as usize).clone())
+                .collect()
+        });
+        self.out.push(P::conflict(number, kind, items));
+    }
 }
 
 impl Part for Block {
@@ -338,8 +443,8 @@ impl Part for Block {
         merger.block(parts)
     }
 
-    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self> {
-        vec![block_marker(number, kind, parts)]
+    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self {
+        block_marker(number, kind, parts)
     }
 }
 
@@ -353,15 +458,15 @@ impl Part for Vec<Block> {
     }
 
     fn merge(merger: &mut Merger<'_, '_>, parts: Three<&Self>) -> Option<Self> {
-        Some(merger.blocks(parts.base, parts.ours, parts.theirs))
+        Some(merger.sequence(parts.map(Vec::as_slice)))
     }
 
-    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self> {
+    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self {
         let list = |mut items: Vec<Self>| match items.len() {
             0 | 1 => items.pop().unwrap_or_default(),
             _ => vec![Block::BulletList(items)],
         };
-        vec![vec![block_marker(number, kind, parts.map(list))]]
+        vec![block_marker(number, kind, parts.map(list))]
     }
 }
 
@@ -383,13 +488,13 @@ impl Part for Definition {
         Some((term, definitions))
     }
 
-    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self> {
+    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self {
         let list = |items: Vec<Self>| match items.len() {
             0 => Vec::new(),
             _ => vec![Block::DefinitionList(items)],
         };
         let marker = block_marker(number, kind, parts.map(list));
-        vec![(Vec::new(), vec![vec![marker]])]
+        (Vec::new(), vec![vec![marker]])
     }
 }
 
@@ -406,9 +511,9 @@ impl Part for Vec<Inline> {
         Some(merger.inlines(parts.map(Vec::as_slice)))
     }
 
-    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self> {
+    fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self {
         let lines = |lines: Vec<Self>| lines.join(&Inline::LineBreak);
-        vec![vec![inline_marker(number, kind, parts.map(lines))]]
+        vec![inline_marker(number, kind, parts.map(lines))]
     }
 }
 
@@ -430,8 +535,8 @@ impl Part for Line<'_> {
         None
     }
 
-    fn conflict(_: u32, _: ConflictKind, parts: Three<Vec<Self>>) -> Vec<Self> {
-        parts.ours
+    fn conflict(_: u32, _: ConflictKind, _: Three<Vec<Self>>) -> Self {
+        Line("")
     }
 }
 
@@ -493,104 +598,108 @@ impl Merger<'_, '_> {
         number
     }
 
-    /// Runs `merge`, and forgets the conflicts that it records when it gives
-    /// no result.
-    fn attempt<T>(&mut self, merge: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+    /// Merges three items of the lists.
+    fn part(&mut self, lists: &mut dyn Lists, at: Three<usize>) {
+        let equal = |a: Side, b: Side| lists.equal((a, *at.of(a)), (b, *at.of(b)));
+        if let Some(side) = pick_side(&equal) {
+            return lists.copy(side, *at.of(side));
+        }
         let before = self.conflicts.len();
-        let merged = merge(self);
-        if merged.is_none() {
-            self.conflicts.truncate(before);
+        if lists.merge(self, at) {
+            return;
         }
-        merged
+        // The conflicts of a merge that has no result do not count.
+        self.conflicts.truncate(before);
+        let at = at.map(|at| [at as u32]);
+        let at = SIDES.map(|side| at.of(side).as_slice());
+        self.part_conflict(lists, ConflictKind::EditEdit, at);
     }
 
-    fn part<P: Part>(&mut self, parts: Three<&P>) -> Vec<P> {
-        if let Some(part) = pick(parts.base, parts.ours, parts.theirs) {
-            return vec![part.clone()];
-        }
-        if let Some(part) = self.attempt(|this| P::merge(this, parts)) {
-            return vec![part];
-        }
-        let number = self.record(ConflictKind::EditEdit, parts.map(P::text));
-        P::conflict(
-            number,
-            ConflictKind::EditEdit,
-            parts.map(|part| vec![part.clone()]),
-        )
+    fn part_conflict(&mut self, lists: &mut dyn Lists, kind: ConflictKind, at: Three<&[u32]>) {
+        let texts = SIDES.map(|side| {
+            let items = at.of(side).iter();
+            let texts: Vec<String> = items.map(|&at| lists.text(side, at as usize)).collect();
+            texts.join("\n")
+        });
+        let number = self.record(kind, texts);
+        lists.conflict(number, kind, at);
     }
 
-    fn sequence<P: Part>(&mut self, parts: Three<&[P]>) -> Vec<P> {
-        if let Some(parts) = pick(parts.base, parts.ours, parts.theirs) {
-            return parts.to_vec();
+    fn sequence<P: Part>(&mut self, sides: Three<&[P]>) -> Vec<P> {
+        let mut parts = Parts::new(sides);
+        self.lists(&mut parts);
+        parts.out
+    }
+
+    fn lists(&mut self, lists: &mut dyn Lists) {
+        let equal = |a: Side, b: Side| {
+            let len = lists.len(a);
+            len == lists.len(b) && (0..len).all(|at| lists.equal((a, at), (b, at)))
+        };
+        if let Some(side) = pick_side(&equal) {
+            for at in 0..lists.len(side) {
+                lists.copy(side, at);
+            }
+            return;
         }
-        let mut out = Vec::new();
-        for slot in self.order(parts) {
+        for slot in self.order(lists) {
             match slot {
-                Slot::One(Triple { base, ours, theirs }) => {
-                    let at = |side: &'_ [P], index: Option<u32>| {
-                        index.and_then(|index| side.get(index as usize)).cloned()
-                    };
-                    let ours = at(parts.ours, ours);
-                    let theirs = at(parts.theirs, theirs);
-                    match (at(parts.base, base), ours, theirs) {
-                        (Some(base), Some(ours), Some(theirs)) => {
-                            let three = Three {
-                                base: &base,
-                                ours: &ours,
-                                theirs: &theirs,
-                            };
-                            out.extend(self.part(three));
-                        }
-                        (_, ours, theirs) => out.extend(ours.or(theirs)),
+                Slot::One(Triple { base, ours, theirs }) => match (base, ours, theirs) {
+                    (Some(base), Some(ours), Some(theirs)) => {
+                        let at = Three { base, ours, theirs }.map(|at| at as usize);
+                        self.part(lists, at);
                     }
-                }
+                    (_, Some(ours), _) => lists.copy(Side::Ours, ours as usize),
+                    (_, None, Some(theirs)) => lists.copy(Side::Theirs, theirs as usize),
+                    (_, None, None) => {}
+                },
                 Slot::Clash(clash) => {
-                    let kind = clash.kind;
-                    let items = clash_items(&clash, parts);
-                    let texts = Three {
-                        base: texts(&items.base),
-                        ours: texts(&items.ours),
-                        theirs: texts(&items.theirs),
+                    let at = Three {
+                        base: clash.base.as_slice(),
+                        ours: &clash.ours,
+                        theirs: &clash.theirs,
                     };
-                    let number = self.record(kind, texts);
-                    out.extend(P::conflict(number, kind, items));
+                    self.part_conflict(lists, clash.kind, at);
                 }
             }
         }
-        out
     }
 
-    fn order<P: Part>(&mut self, parts: Three<&[P]>) -> Vec<Slot> {
-        let hashes = parts.map(|parts| parts.iter().map(P::hash).collect::<Vec<_>>());
+    fn order(&mut self, lists: &dyn Lists) -> Vec<Slot> {
         let budget = &mut *self.budget;
-        let bags = parts.map(|parts| {
-            let bag = |part: &P| Bag::of_text(&part.text(), budget);
-            parts.iter().map(bag).collect::<Vec<_>>()
+        let read = SIDES.map(|side| -> (Vec<u64>, Vec<Bag>) {
+            (0..lists.len(side))
+                .map(|at| {
+                    let bag = Bag::of_text(&lists.text(side, at), budget);
+                    (lists.hash(side, at), bag)
+                })
+                .unzip()
         });
-        let links = |side: &[P], keys: &[u64], side_bags: &[Bag], budget: &mut Budget<'_>| {
-            let rarity = Rarity::new(bags.base.iter().chain(side_bags));
+        let (base_keys, base_bags) = &read.base;
+        let mut links = |side: Side| {
+            let (keys, bags) = read.of(side);
+            let rarity = Rarity::new(base_bags.iter().chain(bags));
             let mut percent = |i: usize, j: usize, budget: &mut Budget<'_>| {
-                if parts.base.at(i).kind() != side.at(j).kind() {
+                if lists.kind(Side::Base, i) != lists.kind(side, j) {
                     return 0;
                 }
-                rarity.percent(bags.base.at(i), side_bags.at(j), budget)
+                rarity.percent(base_bags.at(i), bags.at(j), budget)
             };
-            let movable = |i: usize| bags.base.at(i).tokens().len() >= MOVE_WORDS;
+            let movable = |i: usize| base_bags.at(i).tokens().len() >= MOVE_WORDS;
             let mut links = Links::new(
-                &hashes.base,
+                base_keys,
                 keys,
                 PAIR_PERCENT,
                 &mut percent,
                 &movable,
                 budget,
             );
-            links.mark_equal(|i, j| parts.base.at(i as usize) == side.at(j as usize));
+            links.mark_equal(&mut |i, j| lists.equal((Side::Base, i as usize), (side, j as usize)));
             links
         };
-        let ours = links(parts.ours, &hashes.ours, &bags.ours, budget);
-        let theirs = links(parts.theirs, &hashes.theirs, &bags.theirs, budget);
+        let (ours, theirs) = (links(Side::Ours), links(Side::Theirs));
         merge_order(&ours, &theirs, &mut |i, j| {
-            parts.ours.at(i as usize) == parts.theirs.at(j as usize)
+            lists.equal((Side::Ours, i as usize), (Side::Theirs, j as usize))
         })
     }
 
@@ -611,22 +720,13 @@ impl Merger<'_, '_> {
             (Block::CodeBlock(b), Block::CodeBlock(o), Block::CodeBlock(t)) => {
                 let attr = merge_attr(&b.0, &o.0, &t.0)?;
                 let before = self.conflicts.len();
-                let lines = |text: &'_ Text| text.split('\n').map(str::to_owned).collect();
-                let three: Three<Vec<String>> = Three {
-                    base: lines(&b.1),
-                    ours: lines(&o.1),
-                    theirs: lines(&t.1),
-                };
-                let wrapped = Three {
-                    base: as_lines(&three.base),
-                    ours: as_lines(&three.ours),
-                    theirs: as_lines(&three.theirs),
-                };
-                let merged = self.sequence(Three {
-                    base: wrapped.base.as_slice(),
-                    ours: &wrapped.ours,
-                    theirs: &wrapped.theirs,
-                });
+                let lines = Three {
+                    base: b,
+                    ours: o,
+                    theirs: t,
+                }
+                .map(|code| code.1.split('\n').map(Line).collect::<Vec<_>>());
+                let merged = self.sequence(SIDES.map(|side| lines.of(side).as_slice()));
                 if self.conflicts.len() > before {
                     return None;
                 }
@@ -677,36 +777,38 @@ impl Merger<'_, '_> {
     }
 
     fn text_block(&mut self, parts: Three<&Block>) -> Option<Block> {
-        #[derive(PartialEq, Clone)]
-        enum Shell {
-            Plain,
-            Para,
-            Header(i64, Attr),
+        /// `true` for a paragraph, and the level and the attributes of a header.
+        type Shell<'b> = (bool, Option<(i64, &'b Attr)>);
+        fn split(block: &Block) -> Option<(Shell<'_>, &[Inline])> {
+            Some(match block {
+                Block::Plain(inlines) => ((false, None), inlines),
+                Block::Para(inlines) => ((true, None), inlines),
+                Block::Header(b) => ((false, Some((b.0, &b.1))), &b.2),
+                _ => return None,
+            })
         }
-        let split = |block: &Block| match block {
-            Block::Plain(inlines) => Some((Shell::Plain, inlines.clone())),
-            Block::Para(inlines) => Some((Shell::Para, inlines.clone())),
-            Block::Header(b) => Some((Shell::Header(b.0, b.1.clone()), b.2.clone())),
-            _ => None,
-        };
         let (base, base_text) = split(parts.base)?;
         let (ours, our_text) = split(parts.ours)?;
         let (theirs, their_text) = split(parts.theirs)?;
-        let shell = match (&base, &ours, &theirs) {
-            (Shell::Header(b, base), Shell::Header(o, ours), Shell::Header(t, theirs)) => {
-                Shell::Header(pick(*b, *o, *t)?, merge_attr(base, ours, theirs)?)
+        let (is_para, header) = match (base.1, ours.1, theirs.1) {
+            (Some(b), Some(o), Some(t)) => {
+                let level = pick(b.0, o.0, t.0)?;
+                (false, Some((level, merge_attr(b.1, o.1, t.1)?)))
             }
-            _ => pick(base, ours, theirs)?,
+            _ => {
+                let (is_para, header) = pick(base, ours, theirs)?;
+                (is_para, header.map(|(level, attr)| (level, attr.clone())))
+            }
         };
         let inlines = self.inlines(Three {
-            base: &base_text,
-            ours: &our_text,
-            theirs: &their_text,
+            base: base_text,
+            ours: our_text,
+            theirs: their_text,
         });
-        Some(match shell {
-            Shell::Plain => Block::Plain(inlines),
-            Shell::Para => Block::Para(inlines),
-            Shell::Header(level, attr) => Block::header(level, attr, inlines),
+        Some(match header {
+            Some((level, attr)) => Block::header(level, attr, inlines),
+            None if is_para => Block::Para(inlines),
+            None => Block::Plain(inlines),
         })
     }
 
@@ -731,7 +833,9 @@ impl Merger<'_, '_> {
         ours: &BTreeMap<Text, MetaValue>,
         theirs: &BTreeMap<Text, MetaValue>,
     ) -> BTreeMap<Text, MetaValue> {
-        let names: BTreeSet<&Text> = ours.keys().chain(theirs.keys()).collect();
+        let mut names: Vec<&Text> = ours.keys().chain(theirs.keys()).collect();
+        names.sort_cold();
+        names.dedup();
         let mut out = BTreeMap::new();
         for name in names {
             let values = Three { base, ours, theirs }.map(|map| map.get(name));
@@ -784,36 +888,16 @@ impl Merger<'_, '_> {
             return MetaInlines(vec![inline_marker(number, kind, three)]);
         }
         let sides = [values.ours, values.base, values.theirs];
-        let mut map: BTreeMap<Text, MetaValue> = places::SIDE_KEYS
-            .into_iter()
-            .zip(sides)
-            .filter_map(|(name, value)| Some((name.into(), value?.clone())))
-            .collect();
+        let mut map = BTreeMap::new();
+        for (name, value) in places::SIDE_KEYS.into_iter().zip(sides) {
+            if let Some(value) = value {
+                map.insert(name.into(), value.clone());
+            }
+        }
         let number = MetaValue::MetaString(number.to_string().into());
         map.insert(places::NUMBER.into(), number);
         MetaMap(map)
     }
-}
-
-fn as_lines(lines: &[String]) -> Vec<Line<'_>> {
-    lines.iter().map(|line| Line(line)).collect()
-}
-
-fn clash_items<P: Part>(clash: &Clash, parts: Three<&[P]>) -> Three<Vec<P>> {
-    let of = |indices: &[u32], side: &[P]| -> Vec<P> {
-        let items = indices.iter().filter_map(|&index| side.get(index as usize));
-        items.cloned().collect()
-    };
-    Three {
-        base: of(&clash.base, parts.base),
-        ours: of(&clash.ours, parts.ours),
-        theirs: of(&clash.theirs, parts.theirs),
-    }
-}
-
-fn texts<P: Part>(parts: &[P]) -> String {
-    let texts: Vec<String> = parts.iter().map(P::text).collect();
-    texts.join("\n")
 }
 
 fn meta_text(value: Option<&MetaValue>) -> String {
