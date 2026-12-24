@@ -216,6 +216,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let mut nesting = 0usize;
                 let mut closed = false;
                 while let Some(&t) = tokens.get(pos) {
+                    if self.must_stop_at(pos) {
+                        return Err(Stop::Late);
+                    }
                     pos += 1;
                     match t.literal_tag() {
                         KindTag::Open => nesting += 1,
@@ -297,6 +300,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let mut nesting = 0usize;
                 let mut closed = false;
                 while let Some(&tok) = self.tokens.get(p) {
+                    if self.must_stop_at(p) {
+                        return Err(Stop::Late);
+                    }
                     if !tok.span.is_source() {
                         return Ok(false);
                     }
