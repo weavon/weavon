@@ -3,6 +3,7 @@
 
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Text};
+use weavon_core::shared::text_from;
 use weavon_core::{Extension, Extensions};
 pub(crate) use weavon_html_reader_cold::special::{TextMode, read_integer, style_property};
 use weavon_tagsoup::BorrowedAttr;
@@ -417,7 +418,7 @@ impl<'a> std::ops::Deref for CleanAttrs<'a> {
 fn clean_attr_key(key: &str) -> &str {
     match key.strip_prefix("data-") {
         Some(rest) if !weavon_ast::is_name!(rest, in HTML_ATTRIBUTES) => rest,
-        _ if key == "xml:lang" => "lang",
+        None if key == "xml:lang" => "lang",
         _ => key,
     }
 }
@@ -474,29 +475,28 @@ pub(crate) fn clean_attributes_iter<'a>(
     raw: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> CleanAttrs<'a> {
     let mut out = CleanAttrs::new();
+    let mut seen_bits = 0u64;
     let mut seen: Option<std::collections::HashSet<&'a str>> = None;
     for (key, value) in raw {
         let name = clean_attr_key(key);
+        let first = name.bytes().next().unwrap_or_default();
+        let bit = 1u64 << ((usize::from(first) + name.len() * 7) % 64);
         let is_new = match &mut seen {
             Some(set) => set.insert(name),
             None => {
-                let slice = out.as_slice();
-                if slice.iter().any(|(existing, _)| *existing == name) {
-                    false
-                } else {
-                    if slice.len() >= 8 {
-                        let mut set = std::collections::HashSet::with_capacity(16);
-                        for &(existing, _) in slice {
-                            set.insert(existing);
-                        }
-                        set.insert(name);
-                        seen = Some(set);
-                    }
-                    true
+                let known = out.as_slice();
+                let is_new = seen_bits & bit == 0 || known.iter().all(|(known, _)| *known != name);
+                if is_new && known.len() >= 8 {
+                    let mut set: std::collections::HashSet<_> =
+                        known.iter().map(|(known, _)| *known).collect();
+                    set.insert(name);
+                    seen = Some(set);
                 }
+                is_new
             }
         };
         if is_new {
+            seen_bits |= bit;
             out.push((name, value));
         }
     }
@@ -557,20 +557,20 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     let mut classes: Vec<Text> = Vec::new();
     let mut epub_types: Option<&str> = None;
     let mut rest = Vec::new();
-    for &(key, value) in attributes {
-        weavon_ast::match_name! { key,
+    for (index, &(key, value)) in attributes.iter().enumerate() {
+        match key {
             "id" => id = Some(value),
             "name" => name = Some(value),
             "class" => classes = class_list(value),
-            "epub:type" => {
-                epub_types = Some(value);
-                if !exclude.contains(&key) {
-                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
-                }
-            },
             _ => {
+                if key == "epub:type" {
+                    epub_types = Some(value);
+                }
                 if !exclude.contains(&key) {
-                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
+                    if rest.is_empty() {
+                        rest = Vec::with_capacity(attributes.len() - index);
+                    }
+                    rest.push((text_from(key), text_from(value)));
                 }
             }
         }
@@ -587,12 +587,7 @@ pub(crate) fn to_heading_attr(attributes: &[(&str, &str)]) -> Attr {
     let rest = attributes
         .iter()
         .filter(|(key, _)| !weavon_ast::is_name!(*key, "id" | "class"))
-        .map(|(key, value)| {
-            (
-                weavon_core::shared::text_from(key),
-                weavon_core::shared::text_from(value),
-            )
-        });
+        .map(|(key, value)| (text_from(key), text_from(value)));
     Attr::new(
         attribute(attributes, "id").unwrap_or_default(),
         class_list(attribute(attributes, "class").unwrap_or_default()),
@@ -601,28 +596,48 @@ pub(crate) fn to_heading_attr(attributes: &[(&str, &str)]) -> Attr {
 }
 
 fn class_list(value: &str) -> Vec<Text> {
+    if !value.is_ascii() {
+        return value.split_whitespace().map(Text::new).collect();
+    }
     if value.is_empty() {
-        Vec::new()
-    } else if value.bytes().any(|b| b <= b' ' || b >= 0x80) {
-        value.split_whitespace().map(Text::new).collect()
-    } else {
-        vec![weavon_core::shared::text_from(value)]
+        return Vec::new();
+    }
+    let mut classes = Vec::with_capacity(4);
+    let mut rest = value;
+    loop {
+        // The white space characters of ASCII, as `char::is_whitespace` has them.
+        let end = rest.bytes().position(|b| matches!(b, b'\t'..=b'\r' | b' '));
+        let (class, after) = rest.split_at(end.unwrap_or(rest.len()));
+        if !class.is_empty() {
+            classes.push(text_from(class));
+        }
+        match after.get(1..) {
+            Some(after) => rest = after,
+            None => return classes,
+        }
     }
 }
 
+const URL_BYTES: [u64; 4] = {
+    let mut kept = [0; 4];
+    let mut byte = 0x21;
+    while byte < 0x80 {
+        if !matches!(
+            byte as u8,
+            b'<' | b'>' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
+        ) {
+            kept[byte / 64] |= 1 << (byte % 64);
+        }
+        byte += 1;
+    }
+    kept
+};
+
 /// Escapes the characters that Pandoc escapes in a URL.
-#[inline]
 pub(crate) fn escape_uri(url: &str) -> Text {
-    let needs_escape = |b: u8| {
-        b <= 0x20
-            || b >= 0x80
-            || matches!(
-                b,
-                b'<' | b'>' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
-            )
-    };
-    if !url.bytes().any(needs_escape) {
-        return weavon_core::shared::text_from(url);
+    let is_kept = |byte: u8| URL_BYTES.copy_at(usize::from(byte / 64)) >> (byte % 64) & 1 != 0;
+    if url.bytes().all(is_kept) {
+        return text_from(url);
     }
     weavon_html_reader_cold::special::escape_uri_cold(url)
 }
