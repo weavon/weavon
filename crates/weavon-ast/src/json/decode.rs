@@ -218,7 +218,6 @@ impl<T: Decode> Decode for Option<T> {
     }
 }
 
-/// The parts of a tuple or of a constructor, in order.
 struct Fields<'t>(Items<'t>);
 
 impl Fields<'_> {
@@ -579,7 +578,6 @@ fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
         )));
     }
     let mut entries: Vec<_> = value.entries().collect();
-    // The sort is stable, so the first of two equal keys stays the first.
     entries.sort_cold_by_key(|(key, _)| *key);
     entries.dedup_by_key(|(key, _)| *key);
     // A plain loop: an iterator chain here uses a large stack frame at each level.

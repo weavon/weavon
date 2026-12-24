@@ -804,25 +804,20 @@ pub fn resolve<'a>(blocks: &'a [Block], path: &NodePath) -> Option<NodeRef<'a>> 
     Some(node)
 }
 
-/// Resolves paths in document order. It keeps the children of each node on
-/// the way to the last path, so it lists the children of a node one time.
-struct Trail<'a> {
-    /// The path of the node whose children are the last level.
+struct OrderedResolver<'a> {
     parent: Vec<u32>,
-    /// The top-level blocks, then the children of each node of `parent`.
     levels: Vec<Vec<NodeRef<'a>>>,
 }
 
-impl<'a> Trail<'a> {
+impl<'a> OrderedResolver<'a> {
     fn new(blocks: &'a [Block]) -> Self {
-        Trail {
+        OrderedResolver {
             parent: Vec::new(),
             levels: vec![blocks.iter().map(NodeRef::Block).collect()],
         }
     }
 
-    /// Returns the same node as [`resolve`].
-    fn node(&mut self, path: &NodePath) -> Option<NodeRef<'a>> {
+    fn resolve(&mut self, path: &NodePath) -> Option<NodeRef<'a>> {
         let (last, parent) = path.indices().split_last()?;
         let pairs = self.parent.iter().zip(parent);
         let shared = pairs.take_while(|(a, b)| a == b).count();
@@ -951,11 +946,11 @@ impl SourceMap {
     /// keeps an entry when a node of the same kind moved to its path. After a
     /// step that changes the tree, call [`SourceMap::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
-        let mut trail = Trail::new(blocks);
+        let mut resolver = OrderedResolver::new(blocks);
         let valid: Vec<bool> = (self.entries.iter())
             .map(|(path, entry)| {
-                trail
-                    .node(path)
+                resolver
+                    .resolve(path)
                     .is_some_and(|node| entry.kind.matches(node.kind()))
             })
             .collect();

@@ -153,7 +153,6 @@ pub fn myers(
     search(n, m, limits, budget, &mut eq)
 }
 
-/// The search of [`myers`]. All callers share this one copy.
 fn search(
     n: usize,
     m: usize,

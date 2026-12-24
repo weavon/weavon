@@ -42,7 +42,7 @@ impl SourceMap {
         check: &mut dyn FnMut() -> bool,
     ) -> bool {
         let mut mover = Mover {
-            old: std::mem::take(&mut self.entries).into_iter().collect(),
+            old: SortedEntries(std::mem::take(&mut self.entries).into_iter().collect()),
             new: BTreeMap::new(),
             poll: Poll::new(TOTAL_WORK, check),
         };
@@ -58,20 +58,22 @@ impl SourceMap {
     }
 }
 
+struct SortedEntries(Vec<(NodePath, SpanEntry)>);
+
+impl SortedEntries {
+    fn starting_at(&self, path: &NodePath) -> &[(NodePath, SpanEntry)] {
+        let first = self.0.partition_point(|(entry, _)| entry < path);
+        self.0.at(first..)
+    }
+}
+
 struct Mover<'c> {
-    /// The entries in document order.
-    old: Vec<(NodePath, SpanEntry)>,
+    old: SortedEntries,
     new: BTreeMap<NodePath, SpanEntry>,
     poll: Poll<'c>,
 }
 
 impl Mover<'_> {
-    /// Returns the old entries of `path` and of each later node.
-    fn old_from(&self, path: &NodePath) -> &[(NodePath, SpanEntry)] {
-        let at = self.old.partition_point(|(old, _)| old < path);
-        self.old.at(at..)
-    }
-
     /// Moves the entries under the children `old` of `old_parent` to the
     /// children `new` of `new_parent`.
     fn children(
@@ -81,7 +83,7 @@ impl Mover<'_> {
         new_parent: &NodePath,
         new: &[NodeRef<'_>],
     ) {
-        let below = self.old_from(&old_parent.child(0)).first();
+        let below = self.old.starting_at(&old_parent.child(0)).first();
         if !below.is_some_and(|(path, _)| old_parent.is_prefix_of(path)) {
             return;
         }
@@ -126,7 +128,7 @@ impl Mover<'_> {
                 }
                 let (old_path, new_path) =
                     (old_parent.child(index(oi)), new_parent.child(index(nj)));
-                if let Some((path, entry)) = self.old_from(&old_path).first()
+                if let Some((path, entry)) = self.old.starting_at(&old_path).first()
                     && *path == old_path
                 {
                     self.new.insert(new_path.clone(), *entry);
@@ -145,8 +147,7 @@ impl Mover<'_> {
     /// the node at `to`.
     fn subtree(&mut self, from: &NodePath, to: &NodePath) {
         let depth = from.depth();
-        let first = self.old.partition_point(|(old, _)| old < from);
-        for (path, entry) in self.old.at(first..) {
+        for (path, entry) in self.old.starting_at(from) {
             if !from.is_prefix_of(path) || !self.poll.keep_going() {
                 return;
             }

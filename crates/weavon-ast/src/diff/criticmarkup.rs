@@ -24,7 +24,6 @@ fn change_class(attr: &Attr) -> Option<bool> {
     }
 }
 
-/// The text before and after an insertion or a deletion.
 fn change_marks(added: bool) -> (&'static str, &'static str) {
     if added {
         ("{++", "++}")
@@ -39,8 +38,6 @@ fn blocks_text(blocks: &[Block]) -> String {
     out
 }
 
-/// Writes the blocks with an empty line between them, and each block between
-/// the two marks.
 fn write_blocks(blocks: &[Block], (open, close): (&str, &str), out: &mut String) {
     for (index, block) in blocks.iter().enumerate() {
         if index > 0 {
@@ -52,8 +49,6 @@ fn write_blocks(blocks: &[Block], (open, close): (&str, &str), out: &mut String)
     }
 }
 
-/// Writes the blocks with `first` before the first line and `rest` before
-/// each other line.
 fn write_prefixed(blocks: &[Block], first: &str, rest: &str, out: &mut String) {
     for (index, line) in blocks_text(blocks).split('\n').enumerate() {
         if index > 0 {

@@ -314,7 +314,6 @@ fn retain_valid_keeps_the_entries_that_resolve() {
         map.insert(path.clone(), node.kind(), span(0, 1));
         true
     });
-    // Paths with no parent in either tree.
     map.insert(NodePath::root(), NodeKind::Para, span(0, 1));
     map.insert(path(&[0, 7, 0]), NodeKind::Para, span(0, 1));
     map.insert(path(&[9, 0, 0]), NodeKind::Str, span(0, 1));
@@ -350,7 +349,6 @@ fn retain_valid_takes_time_linear_in_the_number_of_entries() {
     }
 }
 
-/// A paragraph with `words` strings.
 fn para(words: u32) -> Block {
     Block::Para((0..words).map(|_| str_("x")).collect())
 }

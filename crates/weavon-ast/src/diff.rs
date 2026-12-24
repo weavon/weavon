@@ -212,21 +212,34 @@ const TOTAL_WORK: usize = 200_000_000;
 /// The number of new items that the pairing examines for each old item.
 const PAIR_WINDOW: usize = 4;
 
-/// One step of an alignment. The first position is in the old list and the
-/// second position is in the new list.
+/// One step of an alignment.
 #[derive(Clone, Copy)]
 enum Step {
     /// The old item and the new item are equal.
-    Same(usize, usize),
+    Same { old: usize, new: usize },
     /// The new item is a changed form of the old item.
-    Pair(usize, usize),
+    Pair { old: usize, new: usize },
     /// Only the old list has the item.
     Old(usize),
     /// Only the new list has the item.
     New(usize),
 }
 
-/// The old list and the new list of an alignment.
+#[derive(Clone, Copy)]
+enum Side {
+    Old,
+    New,
+}
+
+impl Side {
+    fn of<T>(self, old: T, new: T) -> T {
+        match self {
+            Side::Old => old,
+            Side::New => new,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Lists<'d, 'i> {
     Blocks(&'d [Block], &'d [Block]),
@@ -254,21 +267,16 @@ impl<'d> Lists<'d, '_> {
         }
     }
 
-    /// The hash of an item of the new list, or of the old list.
-    fn key(self, hashes: &mut BlockHashes<'d>, in_new: bool, at: usize) -> u64 {
+    fn key(self, hashes: &mut BlockHashes<'d>, side: Side, at: usize) -> u64 {
         match self {
-            Lists::Blocks(old, new) => hashes.key(if in_new { new } else { old }.at(at)),
-            Lists::Items(old, new) => hashes.key(if in_new { new } else { old }.at(at)),
-            Lists::Rows(old, new) => hashes.key(if in_new { new } else { old }.at(at)),
-            Lists::Inlines(old, new) => {
-                key(if in_new { new } else { old }.at(at), NoteBodies::Hash)
-            }
+            Lists::Blocks(old, new) => hashes.key(side.of(old, new).at(at)),
+            Lists::Items(old, new) => hashes.key(side.of(old, new).at(at)),
+            Lists::Rows(old, new) => hashes.key(side.of(old, new).at(at)),
+            Lists::Inlines(old, new) => key(side.of(old, new).at(at), NoteBodies::Hash),
         }
     }
 
-    /// Tells if an old item and a new item between two matches are one
-    /// changed item. `one_to_one` tells that the gap has no other item.
-    fn pair(self, i: usize, j: usize, one_to_one: bool) -> bool {
+    fn is_changed_item(self, i: usize, j: usize, one_to_one: bool) -> bool {
         match self {
             Lists::Blocks(old, new) => {
                 let (a, b) = (old.at(i), new.at(j));
@@ -293,10 +301,10 @@ fn align<'d>(
     let (old_len, new_len) = lists.lens();
     let known = unequal && old_len == 1 && new_len == 1;
     let shorter = if known { 0 } else { old_len.min(new_len) };
-    // Two blocks whose hashes differ need no deep comparison.
-    let hashed = !matches!(lists, Lists::Inlines(..));
+    let hashes_are_cached = !matches!(lists, Lists::Inlines(..));
     let mut equal = |i: usize, j: usize| {
-        (!hashed || lists.key(hashes, false, i) == lists.key(hashes, true, j)) && lists.equal(i, j)
+        (!hashes_are_cached || lists.key(hashes, Side::Old, i) == lists.key(hashes, Side::New, j))
+            && lists.equal(i, j)
     };
     let prefix = (0..shorter).take_while(|&i| equal(i, i)).count();
     let suffix = (0..shorter - prefix)
@@ -310,13 +318,13 @@ fn align<'d>(
     let edits = if n == 0 || m == 0 {
         None
     } else {
-        let mut keys = |in_new: bool, len: usize| -> Vec<u64> {
+        let mut keys = |side: Side, len: usize| -> Vec<u64> {
             let len = if known { 0 } else { len };
             (prefix..prefix + len)
-                .map(|at| lists.key(hashes, in_new, at))
+                .map(|at| lists.key(hashes, side, at))
                 .collect()
         };
-        let (old_keys, new_keys) = (keys(false, n), keys(true, m));
+        let (old_keys, new_keys) = (keys(Side::Old, n), keys(Side::New, m));
         let same = |i: usize, j: usize| {
             !known
                 && old_keys.copy_at(i) == new_keys.copy_at(j)
@@ -335,12 +343,12 @@ fn align<'d>(
     });
 
     let mut steps = Vec::with_capacity(old_len.max(new_len));
-    steps.extend((0..prefix).map(|i| Step::Same(i, i)));
+    steps.extend((0..prefix).map(|i| Step::Same { old: i, new: i }));
     let (mut i, mut j) = (prefix, prefix);
     let mut edits = edits.into_iter().peekable();
     while let Some(edit) = edits.next() {
         if edit == Edit::Same {
-            steps.push(Step::Same(i, j));
+            steps.push(Step::Same { old: i, new: j });
             i += 1;
             j += 1;
             continue;
@@ -359,7 +367,10 @@ fn align<'d>(
         }
         pair_gap(lists, start_i..i, start_j..j, &mut steps);
     }
-    steps.extend((0..suffix).map(|k| Step::Same(i + k, j + k)));
+    steps.extend((0..suffix).map(|k| Step::Same {
+        old: i + k,
+        new: j + k,
+    }));
     steps
 }
 
@@ -370,10 +381,10 @@ fn pair_gap(lists: Lists<'_, '_>, old: Range<usize>, new: Range<usize>, steps: &
     let mut next = new.start;
     for i in old {
         let end = (next + PAIR_WINDOW).min(new.end);
-        match (next..end).find(|&j| lists.pair(i, j, one_to_one)) {
+        match (next..end).find(|&j| lists.is_changed_item(i, j, one_to_one)) {
             Some(j) => {
                 steps.extend((next..j).map(Step::New));
-                steps.push(Step::Pair(i, j));
+                steps.push(Step::Pair { old: i, new: j });
                 next = j + 1;
             }
             None => steps.push(Step::Old(i)),
@@ -513,7 +524,7 @@ impl<'d> Differ<'d, '_, '_> {
                 break;
             }
             match step {
-                Step::Same(_, j) => {
+                Step::Same { new: j, .. } => {
                     counts.unchanged += 1;
                     out.push(new.at(j).clone());
                 }
@@ -525,7 +536,7 @@ impl<'d> Differ<'d, '_, '_> {
                     counts.added += 1;
                     out.push(self.added_blocks(std::slice::from_ref(new.at(j))));
                 }
-                Step::Pair(i, j) => {
+                Step::Pair { old: i, new: j } => {
                     let before = self.changes;
                     self.changed_block(old.at(i), new.at(j), &mut out, pair_differs);
                     if self.changes > before {
@@ -587,10 +598,10 @@ impl<'d> Differ<'d, '_, '_> {
         self.align(Lists::Items(old, new), unequal)
             .into_iter()
             .map(|step| match step {
-                Step::Same(_, j) => new.at(j).clone(),
+                Step::Same { new: j, .. } => new.at(j).clone(),
                 Step::Old(i) => vec![self.removed_blocks(old.at(i))],
                 Step::New(j) => vec![self.added_blocks(new.at(j))],
-                Step::Pair(i, j) => self.blocks(old.at(i), new.at(j), pair_differs).0,
+                Step::Pair { old: i, new: j } => self.blocks(old.at(i), new.at(j), pair_differs).0,
             })
             .collect()
     }
@@ -632,10 +643,10 @@ impl<'d> Differ<'d, '_, '_> {
         self.align(Lists::Rows(old, new), false)
             .into_iter()
             .map(|step| match step {
-                Step::Same(_, j) => new.at(j).clone(),
+                Step::Same { new: j, .. } => new.at(j).clone(),
                 Step::Old(i) => self.marked_row(old.at(i), false),
                 Step::New(j) => self.marked_row(new.at(j), true),
-                Step::Pair(i, j) => Row {
+                Step::Pair { old: i, new: j } => Row {
                     attr: new.at(j).attr.clone(),
                     cells: (old.at(i).cells)
                         .iter()
@@ -699,11 +710,11 @@ impl<'d> Differ<'d, '_, '_> {
             match step {
                 Step::Old(i) => deleted.push(old.at(i).clone()),
                 Step::New(j) => inserted.push(new.at(j).clone()),
-                Step::Same(_, j) => {
+                Step::Same { new: j, .. } => {
                     self.flush(&mut deleted, &mut inserted, &mut out, merge_strs);
                     out.push(new.at(j).clone());
                 }
-                Step::Pair(i, j) => {
+                Step::Pair { old: i, new: j } => {
                     self.flush(&mut deleted, &mut inserted, &mut out, merge_strs);
                     out.push(self.changed_inline(old.at(i), new.at(j)));
                 }
@@ -816,7 +827,10 @@ fn same_inline_shape(a: &Inline, b: &Inline) -> bool {
 /// that `a b` to `x y` gives one deletion and one insertion, not two of each.
 fn absorb_spaces(steps: Vec<Step>, new: &[Inline]) -> Vec<Step> {
     let is_change = |step: &Step| matches!(step, Step::Old(_) | Step::New(_));
-    let is_space = |step: &Step| matches!(step, Step::Same(_, j) if matches!(new.at(*j), Inline::Space | Inline::SoftBreak));
+    let is_space = |step: &Step| match step {
+        Step::Same { new: at, .. } => matches!(new.at(*at), Inline::Space | Inline::SoftBreak),
+        _ => false,
+    };
     let mut out = Vec::with_capacity(steps.len());
     let mut i = 0;
     while i < steps.len() {
@@ -835,7 +849,7 @@ fn absorb_spaces(steps: Vec<Step>, new: &[Inline]) -> Vec<Step> {
             && is_change(steps.at(i));
         for step in steps.at(start..i) {
             match (*step, absorb) {
-                (Step::Same(i, j), true) => out.extend([Step::Old(i), Step::New(j)]),
+                (Step::Same { old, new }, true) => out.extend([Step::Old(old), Step::New(new)]),
                 (other, _) => out.push(other),
             }
         }
