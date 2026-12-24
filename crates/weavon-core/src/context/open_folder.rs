@@ -174,7 +174,12 @@ mod unix {
         #[cfg(not(target_os = "linux"))]
         pub(in crate::context) fn is_unchanged_from(self, before: Entry) -> bool {
             let facts = |Entry(stat): Entry| {
-                let number = (stat.st_dev, stat.st_ino);
+                // macOS gives the generation number only to the superuser.
+                #[cfg(target_os = "macos")]
+                let generation = stat.st_gen;
+                #[cfg(not(target_os = "macos"))]
+                let generation = ();
+                let number = (stat.st_dev, stat.st_ino, generation);
                 (number, stat.st_mode, stat.st_uid, stat.st_gid)
             };
             facts(self) == facts(before)
@@ -220,9 +225,11 @@ mod unix {
         pub(in crate::context) fn open_same_folder(
             &self,
             name: &OsStr,
-            _before: Entry,
+            before: Entry,
         ) -> io::Result<Option<Self>> {
-            Ok(Some(self.open_folder(name)?))
+            let folder = self.open_folder(name)?;
+            let is_same = folder.own_entry()?.is_unchanged_from(before);
+            Ok(is_same.then_some(folder))
         }
 
         pub(in crate::context) fn identity(&self) -> io::Result<[u64; 2]> {

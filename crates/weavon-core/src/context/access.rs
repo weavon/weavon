@@ -275,7 +275,7 @@ mod unix {
 
     #[cfg(target_os = "macos")]
     fn number_path(stat: &nix::sys::stat::FileStat) -> String {
-        weavon_ast::join_text!("/.vol/", stat.st_dev, "/", stat.st_ino)
+        weavon_ast::join_text!("/.vol/", stat.st_dev.cast_unsigned(), "/", stat.st_ino)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
