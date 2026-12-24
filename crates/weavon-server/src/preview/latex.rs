@@ -1,26 +1,25 @@
 //! Finds the LaTeX definitions, and the groups that can end their effect.
 //!
-//! A definition stops at the end of its group. A part of a page starts after an
-//! empty line, so a group can hold a different part only when it has an empty
-//! line. The search reports each such group and does not look for its end in
-//! later text. Later text can have a `}` that ends no group, for example in the
-//! argument of a command that the user defines.
+//! A local definition stops at the end of its group. An environment is also a
+//! group. A part of a page starts after an empty line, so a group can hold a
+//! different part only when it has an empty line. The search reports each such
+//! group and does not look for its end in later text. Later text can have a `}`
+//! that ends no group, for example in the argument of a command that the user
+//! defines.
 //!
-//! Between two empty lines, the search skips the text in which the LaTeX reader
-//! finds no group: comments, escapes, verbatim text and addresses. When the
-//! search cannot know which `}` ends a group, it reports an open group.
-
-use std::collections::HashMap;
+//! The search skips the text in which the LaTeX reader finds no group. Examples
+//! are comments, escapes, verbatim text and addresses. When the search cannot
+//! know what ends a group, it reports an open group. It does not report an
+//! open group from before `\begin{document}`.
 
 use weavon_ast::slicing::SliceExt as _;
 
-/// The LaTeX reader does not look for the end of an address or of inline code
-/// after this number of characters.
+/// The search looks for the end of an argument only in this number of bytes.
 const MAX_ARGUMENT: usize = 8192;
 
 #[derive(Default)]
 pub(super) struct Groups {
-    /// A definition is in a group, for example in the text of a command.
+    /// A definition is or can be in a group, for example in the text of a command.
     pub hold_definition: bool,
     /// Later text can be in a group of this text.
     pub stay_open: bool,
@@ -28,9 +27,7 @@ pub(super) struct Groups {
 
 pub(super) fn groups(text: &str) -> Groups {
     let mut found = Groups::default();
-    // The expected end of each open group.
     let mut open = Vec::new();
-    let mut environments: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut is_unsure = false;
     let mut rest = text;
     while let Some(at) = rest.find(['\\', '{', '}', '%', '\n']) {
@@ -48,17 +45,16 @@ pub(super) fn groups(text: &str) -> Groups {
                 continue;
             }
             "{" => {
-                open.push("}");
+                open.push(("}", ""));
                 continue;
             }
             _ => {
-                is_unsure |= open.pop() != Some(mark);
+                is_unsure |= open.pop() != Some((mark, ""));
                 continue;
             }
         };
         rest = rest.at(name.len()..);
-        // A character has at most four bytes, so one of these places is between
-        // two characters.
+        // `MAX_ARGUMENT` can be in the middle of a character of UTF-8 text.
         let argument = (0..4).find_map(|less| rest.get(..MAX_ARGUMENT - less));
         let argument = argument.unwrap_or(rest);
         match name {
@@ -77,23 +73,25 @@ pub(super) fn groups(text: &str) -> Groups {
                     is_unsure |= after.is_none();
                     rest = after.map_or("", |(_, after)| after);
                 }
-                Some(name) => environments.entry(name).or_default().push(open.len()),
-                None => {}
+                Some(name) => open.push(("end", name)),
+                None => is_unsure = true,
             },
-            "begingroup" => open.push("endgroup"),
-            "bgroup" => open.push("egroup"),
-            "egroup" | "endgroup" => is_unsure |= open.pop() != Some(name),
+            "begingroup" => open.push(("endgroup", "")),
+            "bgroup" => open.push(("egroup", "")),
+            "egroup" | "endgroup" => is_unsure |= open.pop() != Some((name, "")),
             "end" => {
-                let starts = environment_name(argument).and_then(|name| environments.get_mut(name));
-                is_unsure |= starts
-                    .and_then(Vec::pop)
-                    .is_some_and(|start| start != open.len());
+                is_unsure |= environment_name(argument)
+                    .is_some_and(|environment| open.pop() != Some((name, environment)));
             }
             _ => {
                 if let Some(after) = after_verbatim(name, argument) {
-                    // After `\makeatletter`, `@` is a part of the name.
+                    // After `\makeatletter`, `@` is a part of the name. After
+                    // `\ExplSyntaxOn`, `:` and `_` are parts of the name.
                     is_unsure |= argument.starts_with(['@', ':', '_']);
                     rest = rest.at(argument.len() - after.len()..);
+                } else if has_verbatim_text(name) {
+                    // The end can be after the text that the search reads.
+                    is_unsure |= argument.len() < rest.len();
                 }
                 is_unsure |= is_condition(name) && !open.is_empty();
                 is_unsure |= name.ends_with("DocumentCommand") && has_verbatim_argument(argument);
@@ -126,6 +124,18 @@ fn environment_name(text: &str) -> Option<&str> {
     let name = text.trim_start_matches(' ').strip_prefix('{')?;
     let (name, _) = name.split_once('}')?;
     (!name.contains('\n')).then_some(name)
+}
+
+fn has_verbatim_text(command: &str) -> bool {
+    [
+        "href",
+        "lstinline",
+        "mintinline",
+        "nolinkurl",
+        "url",
+        "verb",
+    ]
+    .contains(&command)
 }
 
 /// Returns the text after the argument of a command whose argument has no
@@ -164,8 +174,8 @@ fn delimited(text: &str) -> Option<&str> {
     text.at(end..).strip_prefix(delimiter)
 }
 
-/// Returns the text between the first `{` and its `}` on the same line, and the
-/// text after it.
+/// For a text that starts with `{`, returns the text before its `}` on the same
+/// line, and the text after the `}`.
 fn braced(text: &str) -> Option<(&str, &str)> {
     let text = text.strip_prefix('{')?;
     let mut depth = 0_usize;
