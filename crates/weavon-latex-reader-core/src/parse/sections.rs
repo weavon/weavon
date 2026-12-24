@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::Parser;
-use weavon_ast::Text;
+use weavon_ast::{Text, join_text};
 use weavon_core::shared::{PushCold as _, text_from};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +117,7 @@ pub struct FloatKey {
 /// identifiers back, which that set does not permit.
 #[derive(Default)]
 pub struct Identifiers {
-    used: HashSet<Text>,
+    /// The next suffix of each identifier in use.
     next_suffix: HashMap<Text, usize>,
     added: Vec<Added>,
 }
@@ -130,29 +130,30 @@ struct Added {
 
 impl Identifiers {
     pub fn register(&mut self, id: &str) {
-        let id = text_from(id);
-        if self.used.insert(id.clone()) {
-            self.added.push(Added {
-                id,
-                suffix_before: None,
-            });
+        if !self.next_suffix.contains_key(id) {
+            self.add(text_from(id), None);
         }
     }
 
     pub fn unique(&mut self, base: &str) -> Text {
-        let mut id = text_from(if base.is_empty() { "section" } else { base });
-        let mut suffix_before = None;
-        if self.used.contains(&id) {
-            let base = id.clone();
-            let next = self.next_suffix.entry(base.clone()).or_insert(1);
-            suffix_before = Some((base.clone(), *next));
-            while self.used.contains(&id) {
-                id.clone_from(&base);
-                let _ = write!(id, "-{next}");
-                *next += 1;
+        let base = text_from(if base.is_empty() { "section" } else { base });
+        let Some(&before) = self.next_suffix.get(&base) else {
+            return self.add(base, None);
+        };
+        let mut next = before;
+        let id = loop {
+            let id = text_from(&join_text!(base, "-", next));
+            next += 1;
+            if !self.next_suffix.contains_key(&id) {
+                break id;
             }
-        }
-        self.used.insert(id.clone());
+        };
+        self.next_suffix.insert(base.clone(), next);
+        self.add(id, Some((base, before)))
+    }
+
+    fn add(&mut self, id: Text, suffix_before: Option<(Text, usize)>) -> Text {
+        self.next_suffix.insert(id.clone(), 1);
         self.added.push(Added {
             id: id.clone(),
             suffix_before,
@@ -164,7 +165,7 @@ impl Identifiers {
         while self.added.len() > len
             && let Some(last) = self.added.pop()
         {
-            self.used.remove(&last.id);
+            self.next_suffix.remove(&last.id);
             self.next_suffix.extend(last.suffix_before);
         }
     }
