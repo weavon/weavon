@@ -20,6 +20,8 @@ mod entities;
 mod escape;
 mod html;
 mod inlines;
+#[cfg(test)]
+mod limit_tests;
 mod llm;
 mod mdx;
 #[cfg(test)]
@@ -398,6 +400,9 @@ pub(crate) struct W<'a> {
     /// The number of note contents that the writer copied.
     #[cfg(test)]
     pub note_copies: usize,
+    /// The number of times that the writer read the deadline.
+    #[cfg(test)]
+    pub deadline_checks: std::cell::Cell<usize>,
 }
 
 impl<'a> W<'a> {
@@ -448,6 +453,8 @@ impl<'a> W<'a> {
             round_trip: false,
             #[cfg(test)]
             note_copies: 0,
+            #[cfg(test)]
+            deadline_checks: std::cell::Cell::new(0),
         }
     }
 
@@ -460,6 +467,8 @@ impl<'a> W<'a> {
     }
 
     pub(crate) fn check_deadline(&self) -> Result<()> {
+        #[cfg(test)]
+        self.deadline_checks.set(self.deadline_checks.get() + 1);
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             return Err(Error::Cancelled.into());
         }

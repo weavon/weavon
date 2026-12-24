@@ -53,6 +53,9 @@ pub(crate) struct Out {
     pub nowrap: bool,
     /// The number of enclosing list items.
     pub list_level: usize,
+    /// The number of tape events that this output took in again.
+    #[cfg(test)]
+    pub replayed: usize,
 }
 
 impl Out {
@@ -65,6 +68,8 @@ impl Out {
             inline_level: 0,
             nowrap: false,
             list_level: 0,
+            #[cfg(test)]
+            replayed: 0,
         }
     }
 
@@ -345,6 +350,10 @@ impl Out {
     }
 
     fn event(&mut self, event: TapeEvent<'_>) {
+        #[cfg(test)]
+        {
+            self.replayed += 1;
+        }
         match event {
             TapeEvent::Text(text, width) => {
                 self.text_sized(text, usize::try_from(width).unwrap_or(0));

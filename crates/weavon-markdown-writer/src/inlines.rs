@@ -851,18 +851,17 @@ mod tests {
 
     use crate::{Variant, W};
 
-    /// Nested emphasis, `n` levels of `Emph` and `Strong` in turn, with a
-    /// space at each end of the innermost text.
+    /// `n` levels of `Emph` and `Strong` in turn around `x`. Each level has a
+    /// space at each end.
     fn nested(n: usize) -> Vec<Inline> {
-        let mut inner = vec![Inline::Space, Inline::Str("x".into()), Inline::Space];
-        for level in 0..n {
-            inner = vec![if level % 2 == 0 {
+        let spaced = |inline| vec![Inline::Space, inline, Inline::Space];
+        (0..n).fold(spaced(Inline::Str("x".into())), |inner, level| {
+            spaced(if level % 2 == 0 {
                 Inline::Emph(inner)
             } else {
                 Inline::Strong(inner)
-            }];
-        }
-        inner
+            })
+        })
     }
 
     #[test]
@@ -870,20 +869,29 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(1 << 28)
             .spawn(|| {
-                for n in [1000, 4000] {
+                for n in [500, 1_000, 2_000, 4_000] {
+                    let marks = "***".repeat(n / 2);
+                    // The spaces of a heading do not break, so all of them stay.
+                    let spaces = " ".repeat(n + 1);
                     let list = nested(n);
-                    let options = options("markdown");
-                    let mut w = W::new(&options, Variant::Markdown, 2 * n + 10);
-                    let text = w
-                        .inline_list(&list, true)
-                        .map(|doc| weavon_layout::nowrap(doc).render(None));
-                    assert!(
-                        text.is_ok_and(|t| t.starts_with(" **")
-                            && t.ends_with("** ")
-                            && t.contains('x')),
-                        "{n}"
-                    );
-                    std::mem::forget(list);
+                    let heading = vec![Block::header(1, Attr::default(), list.clone())];
+                    let blocks = vec![Block::Para(list)];
+                    let mut options = options("markdown");
+                    options.columns = 100_000;
+                    for (blocks, text) in [
+                        (blocks, format!("{marks}x{marks}\n")),
+                        (heading, format!("# {spaces}{marks}x{marks}{spaces}\n")),
+                    ] {
+                        let mut w = W::new(&options, Variant::Markdown, 2 * n + 10);
+                        w.document(&blocks)
+                            .expect("the nesting is within the limit");
+                        // A replay at each level would take in about n² events.
+                        let replayed = w.out.replayed;
+                        assert!(replayed <= 8 * n, "{n}: {replayed} events");
+                        let written = w.finish();
+                        assert!(written == text, "{n}: {written}");
+                        std::mem::forget(blocks);
+                    }
                 }
             })
             .map(|thread| thread.join().is_ok())
