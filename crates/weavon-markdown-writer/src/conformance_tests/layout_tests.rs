@@ -48,3 +48,74 @@ fn an_exclamation_mark_before_a_link_has_a_backslash() {
     assert_eq!(write("plain", blocks.clone()), "one two\\!l");
     assert_eq!(write("markua", blocks), "one two\\![l](u)");
 }
+
+#[test]
+fn table_rows_keep_the_padding_of_pandoc() {
+    let row = |cells: [&str; 3]| {
+        table_row(
+            cells
+                .iter()
+                .map(|cell| match *cell {
+                    "" => table_cell(vec![]),
+                    cell => table_cell(vec![Block::Plain(words(cell))]),
+                })
+                .collect(),
+        )
+    };
+    let table = Block::Table(Box::new(Table {
+        col_specs: [
+            Alignment::AlignCenter,
+            Alignment::AlignRight,
+            Alignment::AlignLeft,
+        ]
+        .map(|align| ColSpec {
+            align,
+            width: ColWidth::ColWidthDefault,
+        })
+        .to_vec(),
+        head: TableHead {
+            rows: vec![row(["head", "b", "long"])],
+            ..TableHead::default()
+        },
+        bodies: vec![TableBody {
+            body: vec![
+                row(["1", "", ""]),
+                row(["", "", "2"]),
+                row(["x y", "22", "é"]),
+                // A soft hyphen has no width, and a combining mark has a
+                // width only at the start of a line.
+                row(["\u{ad} z", "\u{ad} z", "\u{ad} z"]),
+                row(["\u{301}e z", "\u{301}e z", "\u{301}e z"]),
+                row(["\u{200b}", "\u{ad} z", ""]),
+            ],
+            ..TableBody::default()
+        }],
+        ..Table::default()
+    }));
+    assert_eq!(
+        write("plain", vec![table.clone()]),
+        concat!(
+            "   head       b long\n",
+            "  ------ ------ ------\n",
+            "    1           \n",
+            "                2\n",
+            "   x y       22 é\n",
+            "    \u{ad}z         \u{ad}z \u{ad}z\n",
+            "   \u{301}e z     \u{301}e z  \u{301}e z\n",
+            "     \u{200b}         \u{ad}z "
+        )
+    );
+    assert_eq!(
+        write("gfm", vec![table]),
+        concat!(
+            "| head |    b | long |\n",
+            "|:----:|-----:|:-----|\n",
+            "|  1   |      |      |\n",
+            "|      |      | 2    |\n",
+            "| x y  |   22 | é    |\n",
+            "|  \u{ad} z  |    \u{ad}z | \u{ad} z   |\n",
+            "| \u{301}e z  | \u{301}e z  | \u{301}e z  |\n",
+            "|   \u{200b}   |    \u{ad}z |      |"
+        )
+    );
+}

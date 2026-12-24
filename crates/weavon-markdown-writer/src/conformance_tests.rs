@@ -1,8 +1,8 @@
 //! Regression cases checked against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 use weavon_ast::{
-    Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format, Inline,
-    MetaValue, Pandoc, Row, Table, TableBody, TableHead, Target,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
+    Inline, MetaValue, Pandoc, Row, Table, TableBody, TableHead, Target,
 };
 use weavon_core::{Context, FormatSpec, Output, WrapOption, WriterOptions};
 
