@@ -9,6 +9,32 @@ use std::num::NonZeroU32;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+/// The error message that sends a list that is not valid to the next rule.
+pub const NO_LIST: &str = "Expected list items";
+
+/// The state of the rule that reads a failed table or list again as an unknown
+/// environment.
+#[derive(Default)]
+pub struct DivRule {
+    /// The tables and the lists that failed, by their
+    /// [`Parser::source_position`], so that nested ones do not read their
+    /// content once for each rule.
+    pub failed: HashSet<(u32, u32)>,
+    /// The number of failures so far, also of environments without a position.
+    pub failures: usize,
+    /// The environment that the parser reads next has this rule.
+    pub is_next: bool,
+}
+
+impl Parser<'_, '_> {
+    /// True when the next rule reads the list again. `div_rule` is the number of
+    /// failures at the start of a list that has this rule. The native mode reads
+    /// the list again only after a failure in its content.
+    pub fn reads_again(&self, div_rule: Option<usize>) -> bool {
+        div_rule.is_some_and(|failed| !self.native_features || self.div_rule.failures > failed)
+    }
+}
+
 /// A jump over input tokens after a chosen branch.
 #[derive(Clone, Copy, Debug)]
 pub struct Skip {

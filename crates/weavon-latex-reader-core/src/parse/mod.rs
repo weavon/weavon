@@ -16,15 +16,19 @@ pub use arguments::{
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, Nesting, Role};
 pub use inline_content::{
-    URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
+    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
 pub use options::{flag_word, is_tex_conditional};
-pub use places::{Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, Skips};
+pub use places::{
+    Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
+};
 pub use raw_fast::{code_inlines_into, is_option_space};
-pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
-pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
+pub use sections::{
+    Counted, FloatKey, FloatKind, Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning,
+};
+pub use stream::{EnvironmentMarks, GroupDepths, Rounds, after_document, match_groups};
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,7 +36,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
-use weavon_core::shared::{IdentifierSet, nfc};
+use weavon_core::shared::nfc;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;
@@ -492,8 +496,7 @@ pub struct ColdHooks {
     pub is_latex_block_only: fn(&str) -> bool,
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
     pub raw_block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &mut Vec<Block>) -> R<bool>,
-    pub begin_environment:
-        for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>, bool) -> R<bool>,
+    pub begin_environment: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
 }
 
 /// Returns `true` if a control word starting with `(b0, b1)` (with length >= 5)
@@ -561,12 +564,13 @@ pub struct Parser<'a, 'c> {
     pub recorders: Recorders,
     pub floats: Vec<Float>,
     pub level_offset: i64,
-    pub identifiers: IdentifierSet,
+    pub identifiers: Identifiers,
     pub sections: SectionCounter,
     pub section_numbers: Vec<(Text, Text)>,
     pub has_section_refs: bool,
     pub theorems: Theorems,
     pub float_counts: HashMap<FloatKey, u64>,
+    pub counted: Vec<Counted>,
     pub note_count: u64,
     pub active_note: Option<u64>,
     pub footnote_marks: HashMap<Text, usize>,
@@ -596,8 +600,8 @@ pub struct Parser<'a, 'c> {
     pub source_name: Text,
     pub copies: usize,
     pub copied: usize,
-    pub failed_tables: HashSet<(u32, u32)>,
-    pub closed_begins: std::cell::OnceCell<HashSet<usize>>,
+    pub div_rule: DivRule,
+    pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
     pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
@@ -609,6 +613,7 @@ pub struct Parser<'a, 'c> {
     pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
+    pub in_list: bool,
     /// The value of `copies` in a `(...)` note of `\cites`.
     pub note_copies: Option<usize>,
     pub field: Option<FieldOptions>,
@@ -714,12 +719,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             recorders: Recorders::default(),
             floats: Vec::new(),
             level_offset,
-            identifiers: IdentifierSet::new(),
+            identifiers: Identifiers::default(),
             sections: SectionCounter::default(),
             section_numbers: Vec::new(),
             has_section_refs: false,
             theorems: Theorems::default(),
             float_counts: HashMap::new(),
+            counted: Vec::new(),
             note_count: 0,
             active_note: None,
             footnote_marks: HashMap::new(),
@@ -743,8 +749,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             source_name: Text::default(),
             copies: 0,
             copied: 0,
-            failed_tables: HashSet::new(),
-            closed_begins: std::cell::OnceCell::new(),
+            div_rule: DivRule::default(),
+            environment_marks: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
@@ -753,6 +759,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             failed_delimiters: HashMap::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
+            in_list: false,
             note_copies: None,
             field: None,
             cell_copies: 0,

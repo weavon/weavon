@@ -8,6 +8,7 @@ mod plain_scan;
 mod symbols;
 mod words;
 
+pub use fast_list::RawEnd;
 use fast_run::{FastRun, LastInline};
 pub use plain_scan::push_extracting_spaces_from;
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};

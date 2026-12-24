@@ -46,8 +46,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// The tokens of a math environment up to its `\end{NAME}`, which it
     /// consumes, and false when the input ends before that `\end`. Macros
-    /// expand, also into the `\end`, as in Pandoc.
+    /// expand, also into the `\end`, as in Pandoc. In the compat mode without
+    /// `raw_tex`, the first `\end{NAME}` ends the environment, as in Pandoc.
     fn math_body_tokens(&mut self, name: &str) -> R<(Vec<Tok>, bool)> {
+        let first_end = !self.native_features && !self.raw_tex();
         let mut nesting = 0usize;
         let mut body = Vec::new();
         let mut rounds = Rounds::default();
@@ -58,7 +60,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 && (word == "begin" || word == "end")
                 && self.environment_name_ahead_cow().as_deref() == Some(name)
             {
-                if word == "end" && nesting == 0 {
+                if word == "end" && (nesting == 0 || first_end) {
                     self.bump();
                     self.skip_argument_tokens();
                     return Ok((body, true));
@@ -78,15 +80,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// An environment. For a list, a table and an environment that Pandoc
     /// does not know, a parse error inside does not stop the document, as
-    /// in Pandoc: the reader reads the environment again with the next rule
-    /// of a chain (a table as an unknown environment, then the source text
-    /// as raw TeX, which only `raw_tex` keeps).
+    /// in Pandoc. The reader reads the environment again with the next rule
+    /// of a chain (a table or a list as an unknown environment, then the source
+    /// text as raw TeX, which only `raw_tex` keeps).
     pub(super) fn environment(
         &mut self,
         name: &str,
         class: Environment,
         blocks: &mut Vec<Block>,
-        in_item: bool,
     ) -> R<()> {
         let raw_tex = self.raw_tex();
         if raw_tex
@@ -102,11 +103,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             EnvironmentPolicy::Retry | EnvironmentPolicy::RawRetry
         ) {
             let Some(snapshot) = self.snapshot() else {
-                return self.known_environment(name, class.kind, blocks, in_item);
+                return self.known_environment(name, class.kind, blocks);
             };
             let prev_len = blocks.len();
-            match self.known_environment_tracked(name, class.kind, blocks, in_item) {
-                (Err(Stop::Unexpected(_)), true) => {
+            match self.known_environment_tracked(name, class.kind, blocks) {
+                (Err(Stop::Unexpected(message)), true) if message != NO_LIST => {
                     blocks.truncate(prev_len);
                     self.restore(snapshot);
                     return self.raw_fallback(name, blocks);
@@ -115,20 +116,54 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         let mut start = self.snapshot();
-        let failed = start.as_ref().and_then(|s| s.source_position);
-        let mut tabular_failed =
-            failed.is_some_and(|p| self.failed_tables.contains(&p)) && !plain_scans();
-        if !tabular_failed {
-            let snapshot = if class.kind == EnvironmentKind::Tabular && !raw_tex {
+        let position = start.as_ref().and_then(|s| s.source_position);
+        let has_div_rule = !raw_tex
+            && match class.kind {
+                EnvironmentKind::Tabular => position.is_some(),
+                EnvironmentKind::List => !self.in_list,
+                _ => false,
+            }
+            && start.is_some();
+        self.div_rule.is_next = has_div_rule;
+        let has_failed = position.is_some_and(|p| self.div_rule.failed.contains(&p));
+        let mut fails_as_list = class.kind == EnvironmentKind::List;
+        if !has_failed || plain_scans() {
+            let snapshot = if has_div_rule {
                 start.clone()
             } else {
                 start.take()
             };
             let Some(snapshot) = snapshot else {
-                return self.known_environment(name, class.kind, blocks, in_item);
+                return self.known_environment(name, class.kind, blocks);
             };
             let prev_len = blocks.len();
-            match self.known_environment(name, class.kind, blocks, in_item) {
+            match self.scope(|parser| parser.known_environment(name, class.kind, blocks)) {
+                Ok(()) => return Ok(()),
+                Err(Stop::Unexpected(message)) => {
+                    blocks.truncate(prev_len);
+                    self.restore(snapshot);
+                    let has_failed_list = message.as_str() == NO_LIST;
+                    if fails_as_list && self.native_features && !has_failed_list {
+                        return self.raw_fallback(name, blocks);
+                    }
+                    fails_as_list |= has_failed_list;
+                }
+                Err(other) => {
+                    blocks.truncate(prev_len);
+                    return Err(other);
+                }
+            }
+            if matches!(class.kind, EnvironmentKind::Tabular | EnvironmentKind::List) {
+                self.div_rule.failed.extend(position);
+            }
+        }
+        self.div_rule.failures += 1;
+        if has_div_rule && let Some(snapshot) = start {
+            let prev_len = blocks.len();
+            let outer = self.body.take();
+            let result = self.div_environment(name, blocks);
+            self.body = outer;
+            match result {
                 Ok(()) => return Ok(()),
                 Err(Stop::Unexpected(_)) => {
                     blocks.truncate(prev_len);
@@ -139,45 +174,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Err(other);
                 }
             }
-            tabular_failed = class.kind == EnvironmentKind::Tabular;
-            if let Some(position) = failed.filter(|_| tabular_failed) {
-                self.failed_tables.insert(position);
-            }
         }
-        if tabular_failed && !raw_tex {
-            // The memory of failed tables keeps nested failed tables from
-            // reading their content once for each rule of the chain.
-            if let Some(snapshot) = start.filter(|s| s.source_position.is_some()) {
-                let prev_len = blocks.len();
-                match self.div_environment(name, blocks) {
-                    Ok(()) => return Ok(()),
-                    Err(Stop::Unexpected(_)) => {
-                        blocks.truncate(prev_len);
-                        self.restore(snapshot);
-                    }
-                    Err(other) => {
-                        blocks.truncate(prev_len);
-                        return Err(other);
-                    }
-                }
-            }
+        if fails_as_list && self.native_features && self.in_list && !raw_tex {
+            return self.skip_raw_environment(name, RawEnd::OwnAndFirst);
         }
         self.raw_fallback(name, blocks)
     }
 
-    /// The last rule of the chain: the source text of the environment, which
-    /// only `raw_tex` keeps.
-    fn raw_fallback(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
-        let mut raw = Vec::new();
-        self.raw_environment(name, &mut raw)?;
-        if self.raw_tex() {
-            blocks.extend(raw);
-        }
-        Ok(())
-    }
-
     /// The source text of an environment as a `RawBlock`.
-    fn raw_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
+    pub(super) fn raw_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         self.start_record();
         self.bump();
         self.argument_tokens();
@@ -210,10 +215,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         name: &str,
         kind: EnvironmentKind,
         blocks: &mut Vec<Block>,
-        in_item: bool,
     ) -> R<()> {
-        self.known_environment_tracked(name, kind, blocks, in_item)
-            .0
+        self.known_environment_tracked(name, kind, blocks).0
     }
 
     /// An environment, and true when its body failed before its first
@@ -223,7 +226,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         name: &str,
         kind: EnvironmentKind,
         blocks: &mut Vec<Block>,
-        in_item: bool,
     ) -> (R<()>, bool) {
         self.bump();
         self.skip_argument_tokens();
@@ -234,7 +236,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             figure: kind == EnvironmentKind::Figure && name != "subfigure",
         };
         let outer = self.body.replace(body);
-        let result = self.environment_content(name, kind, blocks, in_item);
+        let result = self.environment_content(name, kind, blocks);
         let body = std::mem::replace(&mut self.body, outer);
         let failed_first = result.is_err() && body.is_some_and(|body| !body.committed);
         (result, failed_first)
@@ -245,7 +247,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         name: &str,
         kind: EnvironmentKind,
         blocks: &mut Vec<Block>,
-        in_item: bool,
     ) -> R<()> {
         match kind {
             EnvironmentKind::Theorem => return self.theorem(name, blocks),
@@ -269,7 +270,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.finished = true;
                 return Ok(());
             }
-            EnvironmentKind::List => return self.list_environment(name, blocks, in_item),
+            EnvironmentKind::List => return self.list_environment(name, blocks),
             EnvironmentKind::Quote => {
                 blocks.push(Block::BlockQuote(self.blocks(End::Environment(name))?));
             }
@@ -368,10 +369,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.close_environment(name)
     }
 
-    fn list_environment(&mut self, name: &str, blocks: &mut Vec<Block>, in_item: bool) -> R<()> {
-        match self.list(name, in_item) {
+    fn list_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
+        let in_list = std::mem::replace(&mut self.in_list, true);
+        let list = self.list(name, in_list);
+        self.in_list = in_list;
+        match list {
             Ok(Block::Div(..)) if self.raw_tex() => {
-                return Err(Stop::Unexpected("Expected list items".into_text()));
+                return Err(Stop::Unexpected(NO_LIST.into_text()));
             }
             Ok(list) => blocks.push(list),
             Err(Stop::NestedDocument) => {
@@ -420,7 +424,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn div_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         self.bump();
         self.skip_argument_tokens();
-        self.div_body(name, blocks)
+        let in_list = self.in_list;
+        self.in_list &= !self.native_features;
+        let result = self.div_body(name, blocks);
+        self.in_list = in_list;
+        result
     }
 
     /// An environment of a known name that Pandoc reads as one that it does
@@ -488,13 +496,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ))
     }
 
-    /// A list. A description item without a term, or an option of
-    /// `description`, makes a `Div` with the class of the environment, as in
-    /// Pandoc. A list without items is a list only when nothing stands
-    /// before its end: for `itemize` and `description` not even a space;
-    /// `enumerate` permits its option, spaces and a counter command of an
-    /// `enum` counter.
-    fn list(&mut self, name: &str, in_item: bool) -> R<Block> {
+    /// A list. A description item without a term, content before the first
+    /// item of `description`, or an option of `description` makes a `Div` with
+    /// the class of the environment, as in Pandoc. In a list, Pandoc has no
+    /// `Div` with items, so this rule fails there. A list without items is a
+    /// list only when nothing stands before its end. For `itemize` and
+    /// `description`, not even a space can stand there. `enumerate` permits its
+    /// option, spaces and a counter command of an `enum` counter.
+    fn list(&mut self, name: &str, in_list: bool) -> R<Block> {
         let mut attributes = ListAttributes {
             start: 1,
             style: ListNumberStyle::DefaultStyle,
@@ -515,16 +524,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             self.skip_blank();
         }
+        let is_description = name == "description";
+        let div_rule = self.div_rule.is_next.then_some(self.div_rule.failures);
         let mut valid = name != "enumerate" || self.option_is_closed() != Some(false);
         let option = self.bracket_tokens();
         match &option {
-            Some(_) if name == "description" => valid = false,
+            Some(_) if is_description => valid = false,
             Some(label) => {
                 (attributes.style, attributes.delim) = list_label(&self.tokens_text(label));
             }
             None => {}
         }
-        self.skip_blank();
+        while self.at_item_gap(is_description) {
+            self.bump();
+        }
         let mut bare = self.bumps == opened;
         if name == "enumerate" {
             match self.counter_start()? {
@@ -545,10 +558,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
-            self.skip_blank();
+            let keeps_par = is_description && items.is_empty();
+            while self.at_item_gap(keeps_par) {
+                self.bump();
+            }
             let Some(kind) = self.peek_kind()? else {
                 break;
             };
+            if self.at_item_gap(keeps_par) {
+                continue;
+            }
             let next_word = if kind == Kind::Word {
                 self.peek_raw().and_then(|tok| self.tok_word(tok))
             } else {
@@ -556,8 +575,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             if next_word != Some("item") {
                 if next_word == Some("end") {
+                    let end = self.environment_name_ahead();
+                    if !self.native_features && end.as_deref() != Some(name) {
+                        return Err(Stop::Unexpected(NO_LIST.into_text()));
+                    }
                     break;
                 }
+                valid &= !is_description || !items.is_empty();
+                self.in_list = valid || in_list;
                 let before = self.bumps;
                 let blocks = self.blocks(End::Item(name))?;
                 if items.is_empty() {
@@ -571,7 +596,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.skip_overlay(true);
             self.skip_word_spaces();
-            let term = if name == "description" {
+            let term = if is_description {
                 match self.bracket_tokens() {
                     Some(tokens) => Some(self.option_inlines_of(tokens)?),
                     None => None,
@@ -579,27 +604,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             } else {
                 self.scope(|parser| parser.bracket_inlines())?
             };
-            if name == "description" && term.is_none() && in_item {
-                let mut gap = self.ahead();
-                skip_option_gap(&mut gap, usize::MAX);
-                if gap.peek().is_some_and(|tok| tok.tag() == KindTag::Par) {
-                    return Err(Stop::Unexpected("Expected description term".into_text()));
-                }
+            let has_list_content =
+                in_list || valid && !items.is_empty() && self.reads_again(div_rule);
+            valid &= !is_description || term.is_some();
+            if has_list_content && !valid {
+                return Err(Stop::Unexpected(NO_LIST.into_text()));
             }
-            if name == "description" && term.is_none() {
-                valid = false;
-            }
-            if name != "description" {
+            self.in_list = valid;
+            if !is_description {
                 self.skip_options()?;
             }
-            let term = if name == "description" {
-                term.unwrap_or_default()
-            } else {
-                Vec::new()
-            };
             let content = self.blocks(End::Item(name))?;
-            if name == "description" {
-                terms.push(term);
+            if is_description {
+                terms.push(term.unwrap_or_default());
             }
             items.push(content);
         }
@@ -611,6 +628,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             });
         }
         if items.is_empty() || !valid {
+            if valid && self.reads_again(div_rule) {
+                return Err(Stop::Unexpected(NO_LIST.into_text()));
+            }
             let mut content = lead;
             content.extend(items.into_iter().flatten());
             return Ok(Block::div(
@@ -631,6 +651,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
+    /// With `keeps_par`, the word `\par` is content, as for Pandoc before the
+    /// first item of `description`.
+    fn at_item_gap(&self, keeps_par: bool) -> bool {
+        self.peek_raw().is_some_and(|tok| match tok.tag() {
+            KindTag::Space | KindTag::Newline | KindTag::Comment => true,
+            KindTag::Par => !keeps_par || self.tok_text(tok) != "\\par",
+            _ => false,
+        })
+    }
+
     /// A block environment inside inline content: its paragraphs become inlines.
     pub(super) fn block_environment_in_inlines(
         &mut self,
@@ -645,7 +675,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         begin.push(self.synthetic(Kind::Close, "}")?);
         self.pending.extend(begin.into_iter().rev());
         let mut blocks = Vec::new();
-        self.group(|parser| parser.environment(name, class, &mut blocks, false))?;
+        self.group(|parser| parser.environment(name, class, &mut blocks))?;
         for block in blocks {
             if let Block::Para(inlines) | Block::Plain(inlines) = block {
                 out.push(Inline::Space);

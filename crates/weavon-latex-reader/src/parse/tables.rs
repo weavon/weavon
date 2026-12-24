@@ -114,10 +114,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn number_float(&mut self, kind: FloatKind, label: &str, floats: u64) {
         if !label.is_empty() && floats > 0 {
             let chapter = self.sections.chapter();
-            let count = self
-                .float_counts
-                .entry(FloatKey { chapter, kind })
-                .or_default();
+            let key = FloatKey { chapter, kind };
+            self.counted.push(Counted::Floats(key, floats));
+            let count = self.float_counts.entry(key).or_default();
             *count += floats;
             let count = *count;
             self.section_numbers
@@ -340,26 +339,26 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// True when the next `\begin` has its `\end` in the input. A token of a
     /// macro expansion counts as closed.
-    fn begin_is_closed(&self) -> bool {
+    pub(super) fn begin_is_closed(&self) -> bool {
         if !self.pending.is_empty() {
             return true;
         }
-        let closed = self
-            .closed_begins
-            .get_or_init(|| match_environments(&self.tokens, self.input, &self.pool));
-        closed.contains(&self.raw_position())
+        let marks = self.environment_marks();
+        marks.closed_begins.contains_key(&self.raw_position())
     }
 
     /// A parse error inside a cell ends the cell, and the cell keeps the
     /// blocks before the error, as in Pandoc. An error of `$` math fails the
-    /// table instead.
+    /// table instead. In the native mode, a list in a cell is not in the list
+    /// around the table, so that a list that fails keeps its text as a `Div`.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {
         self.scope(|parser| {
             parser.with_tokens(tokens, |parser| {
-                let saved = (parser.cell_copies, parser.top_depth);
+                let saved = (parser.cell_copies, parser.top_depth, parser.in_list);
                 (parser.cell_copies, parser.top_depth) = (parser.copies, parser.depth);
+                parser.in_list &= !parser.native_features;
                 let cell = parser.cell_content();
-                (parser.cell_copies, parser.top_depth) = saved;
+                (parser.cell_copies, parser.top_depth, parser.in_list) = saved;
                 cell
             })
         })

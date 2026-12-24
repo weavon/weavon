@@ -936,6 +936,30 @@ mod tests {
     }
 
     #[test]
+    fn the_source_text_of_an_environment_ends_at_its_first_end() {
+        assert_ok(
+            "latex",
+            "\\begin{foo}\n}\n\\begin{foo}\na\n\\end{foo}\nc\n",
+            "[ Para [ Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{equation}\na\\begin{equation}\nb\n\\end{equation}\nc\n",
+            "[ Para\n    [ Math\n        DisplayMath\n        \"\\\\begin{equation}\\na\\\\begin{equation}\\nb\\n\\\\end{equation}\"\n    , SoftBreak\n    , Str \"c\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex+raw_tex",
+            "\\begin{itemize}\n\\begin{itemize}\n\\item a\n\\end{itemize}\n\\end{itemize}\nc\n",
+            "[ RawBlock\n    (Format \"latex\")\n    \"\\\\begin{itemize}\\n\\\\begin{itemize}\\n\\\\item a\\n\\\\end{itemize}\\n\\\\end{itemize}\"\n, Para [ Str \"c\" ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{align}\na\\begin{align}\nb\n\\end{align}\nd\\end{align}\nc\n",
+            "Error at (line 5, column 2):\nunexpected Tok (line 5, column 2) (CtrlSeq \"end\") \"\\\\end\"\nexpecting end of input\nd\\end{align}\n ^\n",
+        );
+    }
+
+    #[test]
     fn issue98_metadata_commands() {
         assert_standalone(
             "latex",

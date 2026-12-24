@@ -316,7 +316,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes.truncate(0);
         self.truncate_pending_tables(0);
         self.next_block_tokens = std::cell::OnceCell::new();
-        self.closed_begins = std::cell::OnceCell::new();
+        self.environment_marks = std::cell::OnceCell::new();
         self.conditionals = std::cell::OnceCell::new();
         self.failed_arguments = None;
         self.failed_delimiters.clear();
@@ -386,6 +386,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    /// The start and the length of the next token in the source, or `None` for
+    /// a token of a macro.
+    pub fn source_position(&self) -> Option<(u32, u32)> {
+        self.peek_raw()
+            .filter(|tok| tok.depth == 0)
+            .map(|tok| (tok.span.raw_start(), tok.span.len() as u32))
+    }
+
     /// Marks the body of the innermost environment as committed at the start
     /// of a rule that Pandoc does not read again when it fails: an accent, a
     /// definition and an inline listing. Their failure stops the document.
@@ -437,6 +445,11 @@ impl<'a, 'c> Parser<'a, 'c> {
             });
         }
         None
+    }
+
+    pub fn environment_marks(&self) -> &EnvironmentMarks {
+        self.environment_marks
+            .get_or_init(|| match_environments(&self.tokens, self.input, &self.pool))
     }
 
     /// The position of the next input token after the jumps of `skips`.
@@ -538,7 +551,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_conditionals = std::mem::take(&mut parser.conditionals);
             let saved_skips = std::mem::take(&mut parser.skips);
             let saved_branches = std::mem::take(&mut parser.branches);
-            let saved_begins = std::mem::take(&mut parser.closed_begins);
+            let saved_marks = std::mem::take(&mut parser.environment_marks);
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
             let saved_closes = std::mem::take(&mut parser.closes);
@@ -552,7 +565,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.conditionals = saved_conditionals;
             parser.skips = saved_skips;
             parser.branches = saved_branches;
-            parser.closed_begins = saved_begins;
+            parser.environment_marks = saved_marks;
             parser.group_ends = saved_groups;
             parser.group_depths = saved_depths;
             parser.closes = saved_closes;
@@ -688,10 +701,26 @@ pub fn match_groups(tokens: &[Tok]) -> HashMap<usize, usize> {
     ends
 }
 
-/// The positions of the `\begin{NAME}` tokens that have their `\end{NAME}`.
-pub fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> HashSet<usize> {
+/// The `\begin{NAME}` and the `\end{NAME}` tokens of the input, by token index.
+#[derive(Default)]
+pub struct EnvironmentMarks {
+    /// The `\end` of each `\begin` that has one.
+    pub closed_begins: HashMap<usize, usize>,
+    /// The `\end` tokens of each name, in the order of the input.
+    ends: HashMap<Text, Vec<usize>>,
+}
+
+impl EnvironmentMarks {
+    /// The first `\end{NAME}` from `index` on.
+    pub fn next_end(&self, name: &str, index: usize) -> Option<usize> {
+        let ends = self.ends.get(name)?;
+        ends.get(ends.partition_point(|&end| end < index)).copied()
+    }
+}
+
+fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> EnvironmentMarks {
     let mut open: HashMap<Text, Vec<usize>> = HashMap::new();
-    let mut closed = HashSet::new();
+    let mut marks = EnvironmentMarks::default();
     for (index, tok) in tokens.iter().enumerate() {
         if tok.tag() != KindTag::Word {
             continue;
@@ -703,14 +732,16 @@ pub fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> HashS
         let Some(name) = name_in(tokens.at(index + 1..).iter().take(64), input, pool) else {
             continue;
         };
-        let stack = open.entry(name).or_default();
         if begins {
-            stack.push(index);
-        } else if let Some(begin) = stack.pop() {
-            closed.insert(begin);
+            open.entry(name).or_default().push(index);
+            continue;
         }
+        if let Some(begin) = open.get_mut(&name).and_then(Vec::pop) {
+            marks.closed_begins.insert(begin, index);
+        }
+        marks.ends.entry(name).or_default().push(index);
     }
-    closed
+    marks
 }
 
 #[inline]

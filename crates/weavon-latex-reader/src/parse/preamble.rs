@@ -86,12 +86,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 && environment_class(&environment, false, self.native_features).kind
                     == EnvironmentKind::FileContents
             {
-                self.known_environment(
-                    &environment,
-                    EnvironmentKind::FileContents,
-                    &mut ignored,
-                    false,
-                )?;
+                self.known_environment(&environment, EnvironmentKind::FileContents, &mut ignored)?;
                 return Ok(Item::Read);
             }
             if self.block_command(&name, &mut ignored)? {

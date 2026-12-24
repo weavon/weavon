@@ -24,13 +24,13 @@ mod xparse;
 
 pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, Body, BodyFacts, Branch, ColdHooks, CondMark, ConditionalMarks,
-    Conditionals, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro,
+    Conditionals, Counted, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro,
     FOOTNOTE_MARK, Float, FloatKey, FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro,
-    MacroState, NBSP, Nesting, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark,
-    Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionCounter, SectionUnit, Sectioning, Signature,
-    Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    code_inlines_into, is_declaration, is_option_space, is_stream_noop, is_tex_conditional,
-    letter_symbol, match_environments, match_groups, name_in, parameter_count, plain_scans,
+    MacroState, NBSP, NO_LIST, Nesting, NumberMark, Origin, Parameter, ParameterKind, Parser,
+    Processor, R, RawEnd, RecordMark, Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit,
+    Sectioning, Signature, Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until,
+    after_document, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
+    is_tex_conditional, letter_symbol, match_groups, name_in, parameter_count, plain_scans,
     push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
 };
 #[cfg(test)]
@@ -266,14 +266,14 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     is_latex_block_only,
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),
     raw_block_command: |p, blocks| Cold(p).unknown_block_command(blocks),
-    begin_environment: |p, env, blocks, in_item| {
+    begin_environment: |p, env, blocks| {
         let mut c = Cold(p);
         let class = c.classify_environment(env);
         if class.kind == EnvironmentKind::Math {
             return Ok(true);
         }
         let prev_len = blocks.len();
-        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks, in_item)) {
+        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks)) {
             blocks.truncate(prev_len);
             return Err(err);
         }

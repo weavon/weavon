@@ -163,8 +163,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Err(self.stray_end(end));
         }
-        if word == "item" && matches!(end, End::Item(_)) {
-            return Ok(LoopStep::Break);
+        if word == "item" {
+            if matches!(end, End::Item(_)) {
+                return Ok(LoopStep::Break);
+            }
+            if self.in_list && !self.native_features {
+                return Err(self.unexpected());
+            }
         }
         if word == "begin" {
             let environment = self.environment_name_ahead_cow().unwrap_or_default();
@@ -187,11 +192,11 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let saved_pos = self.position;
                 let saved_bumps = self.bumps;
                 let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
+                let numbers = self.number_mark();
                 let prev_len = blocks.len();
                 let res = self.group(|parser| match parser.fast_list(&environment, blocks) {
                     Ok(handled) => Ok(handled),
-                    Err(Stop::Unexpected(_)) => {
+                    Err(Stop::Unexpected(message)) => {
                         blocks.truncate(prev_len);
                         parser.position = saved_pos;
                         parser.pending.clear();
@@ -201,9 +206,15 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.truncate_pending_tables(0);
                         parser.math_failed = false;
                         parser.quote_kinds.truncate(saved_quotes);
-                        parser.sections = saved_sections;
-                        parser.skip_raw_environment(&environment)?;
-                        Ok(true)
+                        parser.restore_numbers(numbers);
+                        if parser.native_features && message != NO_LIST {
+                            parser.skip_raw_environment(&environment, RawEnd::Own)?;
+                            return Ok(true);
+                        }
+                        let position = parser.source_position();
+                        parser.div_rule.failed.extend(position);
+                        parser.div_rule.failures += 1;
+                        Ok(false)
                     }
                     Err(err) => Err(err),
                 });
@@ -220,7 +231,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.expansion_call = None;
                         self.truncate_pending_tables(0);
                         self.quote_kinds.truncate(saved_quotes);
-                        self.sections = saved_sections;
+                        self.restore_numbers(numbers);
                     }
                     Err(err) => {
                         blocks.truncate(prev_len);
@@ -240,7 +251,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 let saved_pos = self.position;
                 let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
+                let numbers = self.number_mark();
                 let prev_len = blocks.len();
                 let res = self.group(|parser| {
                     let body_res: R<()> = (|| {
@@ -272,8 +283,13 @@ impl<'a, 'c> Parser<'a, 'c> {
                             parser.truncate_pending_tables(0);
                             parser.math_failed = false;
                             parser.quote_kinds.truncate(saved_quotes);
-                            parser.sections = saved_sections;
-                            parser.skip_raw_environment(&environment)
+                            parser.restore_numbers(numbers);
+                            let end = if parser.native_features {
+                                RawEnd::Own
+                            } else {
+                                RawEnd::First
+                            };
+                            parser.skip_raw_environment(&environment, end)
                         }
                         Err(err) => Err(err),
                     }
@@ -284,13 +300,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 return Ok(LoopStep::Continue);
             }
-            let is_math = (self.cold.begin_environment)(
-                self,
-                &environment,
-                blocks,
-                matches!(end, End::Item(_)),
-            )?;
-            if is_math {
+            if (self.cold.begin_environment)(self, &environment, blocks)? {
                 self.paragraph(blocks)?;
             }
             return Ok(LoopStep::Continue);

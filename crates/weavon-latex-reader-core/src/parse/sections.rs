@@ -1,7 +1,9 @@
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use super::Parser;
 use weavon_ast::Text;
-use weavon_core::shared::PushCold as _;
+use weavon_core::shared::{PushCold as _, text_from};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionUnit {
@@ -110,6 +112,115 @@ pub struct FloatKey {
     pub kind: FloatKind,
 }
 
+/// The identifiers in use, with the rules of
+/// [`weavon_core::shared::IdentifierSet`]. A failed attempt gives its
+/// identifiers back, which that set does not permit.
+#[derive(Default)]
+pub struct Identifiers {
+    used: HashSet<Text>,
+    next_suffix: HashMap<Text, usize>,
+    added: Vec<Added>,
+}
+
+struct Added {
+    id: Text,
+    /// The base of `id` and the next suffix of that base before the use.
+    suffix_before: Option<(Text, usize)>,
+}
+
+impl Identifiers {
+    pub fn register(&mut self, id: &str) {
+        let id = text_from(id);
+        if self.used.insert(id.clone()) {
+            self.added.push(Added {
+                id,
+                suffix_before: None,
+            });
+        }
+    }
+
+    pub fn unique(&mut self, base: &str) -> Text {
+        let mut id = text_from(if base.is_empty() { "section" } else { base });
+        let mut suffix_before = None;
+        if self.used.contains(&id) {
+            let base = id.clone();
+            let next = self.next_suffix.entry(base.clone()).or_insert(1);
+            suffix_before = Some((base.clone(), *next));
+            while self.used.contains(&id) {
+                id.clone_from(&base);
+                let _ = write!(id, "-{next}");
+                *next += 1;
+            }
+        }
+        self.used.insert(id.clone());
+        self.added.push(Added {
+            id: id.clone(),
+            suffix_before,
+        });
+        id
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.added.len() > len
+            && let Some(last) = self.added.pop()
+        {
+            self.used.remove(&last.id);
+            self.next_suffix.extend(last.suffix_before);
+        }
+    }
+}
+
+pub enum Counted {
+    Theorem((u64, Text)),
+    Floats(FloatKey, u64),
+}
+
+#[derive(Clone, Copy)]
+pub struct NumberMark {
+    sections: SectionCounter,
+    notes: u64,
+    counted: usize,
+    labels: usize,
+    identifiers: usize,
+}
+
+impl Parser<'_, '_> {
+    pub fn number_mark(&self) -> NumberMark {
+        NumberMark {
+            sections: self.sections,
+            notes: self.note_count,
+            counted: self.counted.len(),
+            labels: self.section_numbers.len(),
+            identifiers: self.identifiers.added.len(),
+        }
+    }
+
+    /// Takes back the numbers and the identifiers of a failed attempt, as in
+    /// Pandoc. Pandoc reads a cell two times and counts each time, and it also
+    /// counts in an environment whose source text `raw_tex` keeps. In place of
+    /// these reads, the attempt keeps all counts but the section numbers.
+    pub fn restore_numbers(&mut self, mark: NumberMark) {
+        self.sections = mark.sections;
+        if self.cell_copies > 0 || self.raw_tex() {
+            return;
+        }
+        self.note_count = mark.notes;
+        self.section_numbers.truncate(mark.labels);
+        self.identifiers.truncate(mark.identifiers);
+        while self.counted.len() > mark.counted
+            && let Some(counted) = self.counted.pop()
+        {
+            let (count, step) = match counted {
+                Counted::Theorem(key) => (self.theorems.counters.get_mut(&key), 1),
+                Counted::Floats(key, floats) => (self.float_counts.get_mut(&key), floats),
+            };
+            if let Some(count) = count {
+                *count -= step;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +239,24 @@ mod tests {
                 number.as_deref().unwrap_or_default().to_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn identifiers_have_the_rules_of_the_shared_set_and_can_be_taken_back() {
+        let mut shared = weavon_core::shared::IdentifierSet::new();
+        let mut identifiers = Identifiers::default();
+        identifiers.register("a-2");
+        shared.register("a-2");
+        for (attempt, base) in ["a", "a", "a-1", "", "a", "é", "é", ""].iter().enumerate() {
+            let before = identifiers.added.len();
+            let first = [identifiers.unique(base), identifiers.unique("a")];
+            identifiers.register("b");
+            identifiers.truncate(before);
+            assert_eq!([identifiers.unique(base), identifiers.unique("a")], first);
+            identifiers.truncate(before);
+            assert_eq!(identifiers.unique(base), shared.unique(base), "{attempt}");
+        }
+        assert_eq!(identifiers.unique("b"), "b");
     }
 
     #[test]
