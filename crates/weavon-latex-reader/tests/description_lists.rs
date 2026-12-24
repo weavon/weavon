@@ -207,13 +207,19 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_list_in_a_table_cell_of_a_list_keeps_its_text_in_the_default_mode() {
+    fn a_failed_list_in_a_table_of_a_list_keeps_its_text_in_the_default_mode() {
         assert_trees_in(
             CompatMode::Native,
-            &[(
-                "\\begin{itemize}\n\\item a\n\\begin{tabular}{l}\n\\begin{description}\n\\item\n\\begin{description}\n\\end{description}\nw\n\\end{description}\n\\end{tabular}\n\\end{itemize}\n",
-                "[ BulletList\n    [ [ Para [ Str \"a\" ]\n      , Table\n          ( \"\" , [] , [] )\n          (Caption Nothing [])\n          [ ( AlignLeft , ColWidthDefault ) ]\n          (TableHead ( \"\" , [] , [] ) [])\n          [ TableBody\n              ( \"\" , [] , [] )\n              (RowHeadColumns 0)\n              []\n              [ Row\n                  ( \"\" , [] , [] )\n                  [ Cell\n                      ( \"\" , [] , [] )\n                      AlignDefault\n                      (RowSpan 1)\n                      (ColSpan 1)\n                      [ Div\n                          ( \"\" , [ \"description\" ] , [] )\n                          [ Div ( \"\" , [ \"description\" ] , [] ) []\n                          , Para [ Str \"w\" ]\n                          ]\n                      ]\n                  ]\n              ]\n          ]\n          (TableFoot ( \"\" , [] , [] ) [])\n      ]\n    ]\n]\n",
-            )],
+            &[
+                (
+                    "\\begin{itemize}\n\\item a\n\\begin{tabular}{l}\n\\begin{description}\n\\item\n\\begin{description}\n\\end{description}\nw\n\\end{description}\n\\end{tabular}\n\\end{itemize}\n",
+                    "[ BulletList\n    [ [ Para [ Str \"a\" ]\n      , Table\n          ( \"\" , [] , [] )\n          (Caption Nothing [])\n          [ ( AlignLeft , ColWidthDefault ) ]\n          (TableHead ( \"\" , [] , [] ) [])\n          [ TableBody\n              ( \"\" , [] , [] )\n              (RowHeadColumns 0)\n              []\n              [ Row\n                  ( \"\" , [] , [] )\n                  [ Cell\n                      ( \"\" , [] , [] )\n                      AlignDefault\n                      (RowSpan 1)\n                      (ColSpan 1)\n                      [ Div\n                          ( \"\" , [ \"description\" ] , [] )\n                          [ Div ( \"\" , [ \"description\" ] , [] ) []\n                          , Para [ Str \"w\" ]\n                          ]\n                      ]\n                  ]\n              ]\n          ]\n          (TableFoot ( \"\" , [] , [] ) [])\n      ]\n    ]\n]\n",
+                ),
+                (
+                    "\\begin{itemize}\n\\item a\n\\begin{tabular}{l}\n\\begin{description}\n\\item\n\\begin{description}\n\\end{description}\n\\end{description}\n& w &\n\\end{tabular}\n\\end{itemize}\n",
+                    "[ BulletList\n    [ [ Para [ Str \"a\" ]\n      , Div\n          ( \"\" , [ \"tabular\" ] , [] )\n          [ Para [ Span ( \"\" , [] , [] ) [ Str \"l\" ] ]\n          , Div\n              ( \"\" , [ \"description\" ] , [] )\n              [ Div ( \"\" , [ \"description\" ] , [] ) [] ]\n          , Para [ Str \"&\" , Space , Str \"w\" , Space , Str \"&\" ]\n          ]\n      ]\n    ]\n]\n",
+                ),
+            ],
         );
     }
 
