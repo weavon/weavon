@@ -6,7 +6,7 @@
 //! inline. The second pass rewrites each raw HTML block. The media files take
 //! their numbers in that order.
 
-use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
+use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_mut};
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Pandoc, Target, Text};
 use weavon_core::shared::IntoText;
 use weavon_core::{Context, FormatId, HtmlMathMethod};
@@ -25,12 +25,23 @@ pub(super) fn embed_media(
     resources: &mut Resources,
     context: &mut Context,
 ) -> Result<()> {
-    let mut status = Ok(());
-    walk_inlines_mut(doc, |inline| {
-        if status.is_ok() {
-            status = embed_inline(inline, math, version, resources, context);
-        }
-    });
+    let mut inlines = InlineMedia {
+        math,
+        version,
+        resources,
+        context,
+        status: Ok(()),
+        has_block_media: false,
+    };
+    walk_mut(doc, &mut inlines);
+    let InlineMedia {
+        mut status,
+        has_block_media,
+        ..
+    } = inlines;
+    if !has_block_media {
+        return status;
+    }
     walk_blocks_mut(doc, |block| {
         if status.is_ok()
             && let Block::RawBlock(raw) = block
@@ -43,6 +54,34 @@ pub(super) fn embed_media(
         }
     });
     status
+}
+
+/// The first pass, which also looks for blocks that need the second pass.
+struct InlineMedia<'a> {
+    math: &'a HtmlMathMethod,
+    version: EpubVersion,
+    resources: &'a mut Resources,
+    context: &'a mut Context,
+    status: Result<()>,
+    has_block_media: bool,
+}
+
+impl VisitorMut for InlineMedia<'_> {
+    fn inline(&mut self, inline: &mut Inline) {
+        if self.status.is_ok() {
+            self.status = embed_inline(
+                inline,
+                self.math,
+                self.version,
+                self.resources,
+                self.context,
+            );
+        }
+    }
+
+    fn block(&mut self, block: &mut Block) {
+        self.has_block_media |= matches!(block, Block::RawBlock(..) | Block::Figure(..));
+    }
 }
 
 fn embed_inline(
