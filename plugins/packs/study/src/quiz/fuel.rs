@@ -42,6 +42,10 @@ const USUAL_TEXT_BYTES: usize = 2_048;
 const UNITS_PER_ADDED: u64 = 420;
 /// The start of the full name of a tag such as `!!str`.
 const CORE_TAGS: &str = "tag:yaml.org,2002:";
+/// The measured fuel to compare a tag with a `%TAG` line, and to copy one byte of the
+/// line into the name of the tag.
+const UNITS_PER_TAG_LINE: u64 = 150;
+const UNITS_PER_TAG_LINE_BYTE: u64 = 55;
 /// The measured fuel to compare the text after a `*` with the names of anchors.
 const UNITS_PER_STAR: u64 = 900;
 /// The measured fuel of one value of a quiz with aliases, and of one byte of its
@@ -169,6 +173,25 @@ pub(super) fn has_alias(text: &str, work: &Work) -> Result<bool, Failure> {
     Ok(names('*').any(|name| anchors.contains(name)))
 }
 
+/// The `%TAG` lines of `text`. The parser removes a byte order mark from the start.
+fn tag_lines(text: &str) -> impl Iterator<Item = &str> {
+    let lines = text.split(['\n', '\r']);
+    lines.filter(|line| line.trim_start_matches('\u{FEFF}').starts_with("%TAG"))
+}
+
+fn count_tags(text: &str) -> usize {
+    let tags = text.split('!').skip(1);
+    let is_tag = |rest: &&str| rest.starts_with(|c: char| !c.is_whitespace() && c != '"');
+    tags.filter(is_tag).count()
+}
+
+/// The measured fuel to read the `%TAG` lines of `text`, and to compare each tag with
+/// them and write its full name.
+pub(super) fn units_of_tag_lines(text: &str) -> u64 {
+    let units = |line: &str| UNITS_PER_TAG_LINE + line.len() as u64 * UNITS_PER_TAG_LINE_BYTE;
+    count_tags(text) as u64 * tag_lines(text).map(units).sum::<u64>()
+}
+
 /// The number of values and characters that the aliases of each YAML document of
 /// `text` can add. The parser also permits as many as the document has, so a longer
 /// `text` gives [`Failure::Limit`].
@@ -176,15 +199,13 @@ pub(super) fn alias_budget(text: &str, work: &Work) -> Result<usize, Failure> {
     let lines = text.split(['\n', '\r']).skip(1);
     let next_documents = lines.filter(|line| line.starts_with("---") || line.starts_with("..."));
     let budget = work.left() / UNITS_PER_ADDED / (1 + next_documents.count() as u64);
-    let tags = text.split('!').skip(1);
-    let tags = tags.filter(|rest| rest.starts_with(|c: char| !c.is_whitespace() && c != '"'));
     // A `%TAG` line lets a short tag have a name that is as long as the text.
-    let name = if text.contains("%TAG") {
+    let name = if tag_lines(text).next().is_some() {
         text.len()
     } else {
         CORE_TAGS.len()
     };
-    let names = name.saturating_mul(tags.count());
+    let names = name.saturating_mul(count_tags(text));
     // A colon and a question mark can each add a value with no text.
     let marks = text.bytes().filter(|byte| matches!(byte, b':' | b'?'));
     let size = (text.len() + marks.count()).saturating_add(names);

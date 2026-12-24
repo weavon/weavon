@@ -183,8 +183,9 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     // Text that is not UTF-8 becomes longer.
     work.spend(text.len().saturating_sub(len), fuel::UNITS_PER_READ_BYTE)?;
     let marks = fuel::Marks::count(&text);
-    work.spend(1, marks.price)?;
-    let mut units = marks.units;
+    let tag_lines = fuel::units_of_tag_lines(&text);
+    work.spend(1, marks.price + tag_lines)?;
+    let mut units = marks.units + tag_lines;
     let tree = if fuel::has_alias(&text, &work)? {
         let tree = parse::tree(&text, fuel::alias_budget(&text, &work)?)?;
         units += fuel::units_of_tree(&tree);
