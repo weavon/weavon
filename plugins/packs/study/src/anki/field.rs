@@ -486,10 +486,11 @@ fn read_attributes<'t>(text: &'t str, tag: &mut XmlElement) -> Option<&'t str> {
         };
         let attribute = attribute.to_ascii_lowercase();
         if matches!(attribute.as_str(), "href" | "src" | "alt") {
+            let value = plain(value);
             if attribute == "alt" && tag.name.local == "img" {
-                tag.children.push(XmlNode::Text(plain(value).into()));
+                tag.children.push(XmlNode::Text(value.as_str().into()));
             }
-            tag.attrs.push((name(&attribute), plain(value).into()));
+            tag.attrs.push((name(&attribute), value.into()));
         }
     }
 }
