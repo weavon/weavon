@@ -41,7 +41,7 @@ const START_TIME: Duration = Duration::from_millis(2);
 /// The threads share the inline phase only when the bytes left for expansions
 /// are at least this many times the size of the text.
 const LEAST_EXPANSION: u64 = 4;
-/// A thread leaves text with more levels of nesting to the caller. It is the
+/// A thread leaves text at this depth or deeper to the caller. This is the
 /// default of `Limits::max_nesting_depth`.
 pub(super) const THREAD_DEPTH: usize = 128;
 const STACK: usize = 8 << 20;
@@ -261,6 +261,8 @@ pub(super) struct Section {
     span: Span,
     blocks: Vec<Block>,
     part: Part,
+    /// The limit that the text of the section exceeds.
+    error: Option<Error>,
 }
 
 /// Why the lines of a section give no [`Section`].
@@ -269,7 +271,8 @@ enum Unread {
     Unsure,
     /// A block goes on after the section, or it nests too deep for a thread.
     Open,
-    /// The deadline, a cancel or an error of the text stopped the parser.
+    /// The deadline or a cancel stopped the parser, or an error that can
+    /// depend on other text.
     Failed,
 }
 
@@ -353,6 +356,7 @@ impl<'r> Threads<'r> {
             .parser()
             .read_section(text, lead, LEAD_SIZE / PART_AFTER)
         {
+            Ok(section) if section.error.is_some() => return self.join(text, vec![section]),
             Ok(section) => vec![section],
             Err(Unread::Unsure) => Vec::new(),
             Err(Unread::Open | Unread::Failed) => return None,
@@ -380,7 +384,10 @@ impl<'r> Threads<'r> {
                 drop(spans);
                 let Some(span) = span else { break };
                 match self.parser().read_section(text, span, after) {
-                    Ok(section) => lock(&done).push(section),
+                    Ok(section) => {
+                        stop.fetch_or(section.error.is_some(), Relaxed);
+                        lock(&done).push(section);
+                    }
                     Err(Unread::Unsure | Unread::Open) => {
                         let missed = missed.fetch_add(1, Relaxed);
                         if missed >= lock(&done).len() + self.count / 2 {
@@ -391,15 +398,18 @@ impl<'r> Threads<'r> {
                 }
             }
         });
+        let ready = done.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let result = self.join(text, ready)?;
+        count(Count::Read, 1);
+        Some(result)
+    }
+
+    fn join(&self, text: &str, ready: Vec<Section>) -> Option<(Parser, Result<Pandoc>)> {
         let mut parser = self.parser();
-        parser.ready = done.into_inner().unwrap_or_else(PoisonError::into_inner);
+        parser.ready = ready;
         let doc = parser.join_sections(text, self);
         let stopped = matches!(doc, Err(Error::Cancelled | Error::Timeout));
-        if parser.doubtful && !stopped {
-            return None;
-        }
-        count(Count::Read, 1);
-        Some((parser, doc))
+        (stopped || !parser.doubtful).then_some((parser, doc))
     }
 
     /// Does the work of `Parser::resolve_document` for the blocks `top` of
@@ -663,17 +673,26 @@ impl Parser {
         let Ok(blocks) = blocks else {
             return Err(Unread::Failed);
         };
-        if self.read_error.is_some() {
+        if matches!(self.read_error, Some(Error::Cancelled | Error::Timeout)) {
             return Err(Unread::Failed);
         }
-        if !last && self.stopped_at != span.next_line {
+        let error = self.read_error.take();
+        if error.is_none() && !last && self.stopped_at != span.next_line {
             return Err(Unread::Open);
         }
         let part = self.take_part(budgets);
         if part.doubtful {
-            return Err(Unread::Unsure);
+            return Err(match error {
+                Some(_) => Unread::Failed,
+                None => Unread::Unsure,
+            });
         }
-        Ok(Section { span, blocks, part })
+        Ok(Section {
+            span,
+            blocks,
+            part,
+            error,
+        })
     }
 
     /// Reads `text` with the sections of `ready`, which are in any order.
@@ -688,7 +707,9 @@ impl Parser {
             .resize_with(sections + 1, Pending::default);
         let mut blocks = Vec::with_capacity(self.ready.iter().map(|s| s.blocks.len()).sum());
         let (mut at, mut line) = (0, 1);
-        while let Some(span) = self.take_section(line, &mut blocks) {
+        while self.read_error.is_none()
+            && let Some(span) = self.take_section(line, &mut blocks)
+        {
             (at, line) = (span.end, span.next_line);
         }
         if at < text.len() {
@@ -717,6 +738,7 @@ impl Parser {
                 self.defs.has_sections = true;
                 self.absorb(section.part, out.len());
                 out.append(&mut section.blocks);
+                self.read_error = section.error;
                 taken = Some(section.span);
                 count(Count::Sections, 1);
             }
@@ -742,7 +764,7 @@ impl Parser {
 mod tests {
     use super::*;
 
-    /// The tests of this module are the only users of [`ACTIVE`].
+    /// Only one test at a time can compare [`ACTIVE`] with a number.
     static ONE_TEST: Mutex<()> = Mutex::new(());
 
     fn threads(most: usize) -> Threads<'static> {

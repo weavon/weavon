@@ -370,14 +370,13 @@ fn an_error_ends_the_read_of_the_threads() {
     }
 }
 
-/// A table that is larger than the limit of [`FEW_CELLS`].
 const TABLE: &str = "\n+---+---+\n| a | b |\n+---+---+\n| c | d |\n+---+---+\n\n";
 const FEW_CELLS: Case = Case {
     configure: |context, _| context.limits.max_table_cells = 3,
     ..PLAIN
 };
 
-/// Paragraphs that the reader does not divide into sections.
+/// No line starts with `#` or a letter, so the reader does not divide the text.
 fn one_section(n: usize) -> String {
     "<p>*text*</p>\n\n".repeat(n)
 }
@@ -400,7 +399,7 @@ fn an_error_in_the_first_section_is_the_result() {
 
 #[test]
 fn an_error_in_a_later_section_is_the_result() {
-    let text = "# A\n\n".to_owned() + &one_section(1000) + TABLE + &chapters(100);
+    let text = "# A\n\n".to_owned() + &one_section(1000) + TABLE + &one_section(9) + &chapters(100);
     let text = chapters(3) + "\n" + &text;
     let before = counts();
     assert_same_with(&text, &FEW_CELLS, &[(8, 100)]);

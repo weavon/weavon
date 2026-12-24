@@ -516,6 +516,7 @@ impl Parser {
             self.expansion_left = left;
             return true;
         }
+        self.doubt();
         self.read_error = Some(Error::App(
             "Markdown references exceed the expansion limit.".into_text(),
         ));
