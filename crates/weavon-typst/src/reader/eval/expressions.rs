@@ -371,10 +371,8 @@ impl<'a> Evaluator<'a, '_> {
         if value.depth() > self.max_depth {
             return Err(limit_error(pos, self.source).into());
         }
-        if let Some(scope) = self.scopes.iter_mut().rev().find(|s| s.get(name).is_some()) {
-            scope
-                .insert(name, value, &mut self.budget.fuel)
-                .ok_or_else(|| limit_error(pos, self.source))?;
+        if let Some(index) = self.scopes.iter().rposition(|s| s.get(name).is_some()) {
+            self.write(index, name, value, pos)?;
         }
         Ok(result)
     }
@@ -392,12 +390,12 @@ impl<'a> Evaluator<'a, '_> {
         if let Some((step, path)) = path.split_first() {
             let slot = match &mut value {
                 Value::Array(items) => {
-                    self.work(items.len() / 16, pos)?;
+                    self.copy(items.len() / 16, pos)?;
                     let index = index(step, items.len());
                     Rc::make_mut(items).data.get_mut(index)
                 }
                 Value::Dict(items) => {
-                    self.work(items.len() / 8, pos)?;
+                    self.copy(items.len() / 8, pos)?;
                     let name = self.text(step, pos)?;
                     let items = &mut Rc::make_mut(items).data;
                     if key.is_empty() && path.is_empty() && !items.contains_key(name.as_str()) {
@@ -423,7 +421,7 @@ impl<'a> Evaluator<'a, '_> {
             }
             match &mut value {
                 Value::Array(items) => {
-                    self.work(items.len() / 16, pos)?;
+                    self.copy(items.len() / 16, pos)?;
                     let items = &mut Rc::make_mut(items).data;
                     let index = if key == "pop" {
                         items.len().wrapping_sub(1)
@@ -441,7 +439,7 @@ impl<'a> Evaluator<'a, '_> {
                     }
                 }
                 Value::Dict(items) => {
-                    self.work(items.len() / 8, pos)?;
+                    self.copy(items.len() / 8, pos)?;
                     let name = self.text(&first, pos)?;
                     let items = &mut Rc::make_mut(items).data;
                     if key == "insert" {

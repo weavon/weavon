@@ -246,6 +246,18 @@ fn reader_rejects_unbounded_evaluation_in_a_long_document() {
 }
 
 #[test]
+fn a_long_source_permits_no_more_copies_of_arrays() {
+    let comment = "x".repeat(1_000_000);
+    let copies = "#let a = range(16000)\n#for i in range(1200) { a.push(i) }\n#a.len()";
+    for input in [copies.to_owned(), format!("/* {comment} */\n{copies}")] {
+        assert!(matches!(
+            read(&input, &options(), &mut Context::pure()),
+            Err(Error::Parse(message)) if message.contains("evaluation limit")
+        ));
+    }
+}
+
+#[test]
 fn reader_stops_a_loop_at_the_deadline() {
     let mut context = Context::pure();
     context.set_deadline(Some(std::time::Instant::now()));

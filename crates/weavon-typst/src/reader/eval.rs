@@ -220,27 +220,31 @@ impl<'a> Bindings<'a> {
         self.levels.iter().flatten().find_map(|map| map.get(name))
     }
 
-    fn insert(&mut self, name: &str, value: Value<'a>, fuel: &mut usize) -> Option<()> {
-        let merge_cost = self
-            .levels
-            .iter()
-            .map_while(Option::as_ref)
-            .map(|map| map.len())
-            .sum();
-        *fuel = fuel.checked_sub(merge_cost)?;
+    /// The entries that the next write moves, and those that it copies.
+    fn merge_cost(&self) -> (usize, usize) {
+        let full = self.levels.iter().map_while(Option::as_ref);
+        full.fold((0, 0), |(moved, copied), map| {
+            let shared = Rc::strong_count(map) > 1;
+            (
+                moved + map.len(),
+                copied + if shared { map.len() } else { 0 },
+            )
+        })
+    }
+
+    fn insert(&mut self, name: &str, value: Value<'a>) {
         let mut pending = Scope::new();
         pending.insert(Rc::from(name), value);
         for level in &mut self.levels {
             let Some(older) = level.take() else {
                 *level = Some(Rc::new(pending));
-                return Some(());
+                return;
             };
             let mut older = Rc::unwrap_or_clone(older);
             older.extend(pending);
             pending = older;
         }
         self.levels.push(Some(Rc::new(pending)));
-        Some(())
     }
 }
 
@@ -370,6 +374,10 @@ struct Budget {
     fuel: usize,
     /// The bytes that the evaluation can still copy or make.
     expansion: usize,
+    /// The steps that can still go to copies of shared arrays, dictionaries
+    /// and scopes. A copy takes much more memory than another step, so this
+    /// part of the budget does not depend on the source.
+    copies: usize,
 }
 
 impl Budget {
@@ -377,9 +385,9 @@ impl Budget {
     /// also when some templates copy it, and an endless loop does not.
     fn add_source(&mut self, source: &str) {
         let per_byte = |count| source.len().saturating_mul(count);
-        let copies = per_byte(64).min(per_byte(16).max(1 << 30));
-        self.fuel = self.fuel.saturating_add(per_byte(4));
-        self.expansion = self.expansion.saturating_add(copies);
+        let bytes = per_byte(64).min(per_byte(16).max(1 << 29));
+        self.fuel = self.fuel.saturating_add(source.len());
+        self.expansion = self.expansion.saturating_add(bytes);
     }
 }
 
@@ -427,6 +435,7 @@ pub(super) fn evaluate<'a>(
         active: vec![path.to_owned()],
         fuel: 1_000_000,
         expansion: 16 * 1024 * 1024,
+        copies: 1_000_000,
     };
     budget.add_source(source);
     let mut eval = Evaluator {
@@ -591,6 +600,13 @@ impl<'a> Evaluator<'a, '_> {
         Ok(())
     }
 
+    /// Takes the steps for a copy of a shared value.
+    fn copy(&mut self, cost: usize, pos: usize) -> Result<()> {
+        self.budget.copies =
+            (self.budget.copies.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.work(cost, pos)
+    }
+
     fn rule(
         &mut self,
         pos: usize,
@@ -646,10 +662,15 @@ impl<'a> Evaluator<'a, '_> {
 
     fn define(&mut self, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
         self.work(name.len().div_ceil(64), pos)?;
-        if let Some(scope) = self.scopes.last_mut() {
-            scope
-                .insert(name, value, &mut self.budget.fuel)
-                .ok_or_else(|| limit_error(pos, self.source))?;
+        self.write(self.scopes.len().wrapping_sub(1), name, value, pos)
+    }
+
+    /// Writes a variable in the scope at `index`.
+    fn write(&mut self, index: usize, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
+        if let Some((moved, copied)) = self.scopes.get(index).map(Bindings::merge_cost) {
+            self.copy(copied, pos)?;
+            self.work(moved - copied, pos)?;
+            self.scopes.at_mut(index).insert(name, value);
         }
         Ok(())
     }
