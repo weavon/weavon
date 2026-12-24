@@ -35,7 +35,6 @@ fn delimiters(text: &str) -> Matches {
     }
 }
 
-/// The start, the span and the width of each formatting code.
 type Matches = Vec<(usize, Option<Span>, usize)>;
 
 fn scan_delimiters(text: &str, first: Option<&Matches>) -> Matches {
