@@ -47,7 +47,7 @@
 //! has the version of the page and a text that is different for each server. So
 //! a client that connects again knows if its page is old. In an HTML preview,
 //! the page at `/content?v=N` starts with the element
-//! `<meta name="weavon-version">` when `N` is a whole number. The element holds
+//! `<meta name="weavon-version">` when `N` has only digits. The element holds
 //! the version of the page.
 //!
 //! Bidirectional scroll sync endpoints:

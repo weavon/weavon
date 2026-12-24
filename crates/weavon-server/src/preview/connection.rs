@@ -112,8 +112,9 @@ impl State {
                 // document has no script. It uses `performance`, or this
                 // element in a browser without the `Server-Timing` entries.
                 if self.config.format == PreviewFormat::Html
-                    && last_query_value(query, "v")
-                        .is_some_and(|value| value.parse::<u64>().is_ok())
+                    && last_query_value(query, "v").is_some_and(|value| {
+                        !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+                    })
                 {
                     let meta = weavon_ast::join_text!(
                         "<meta name=\"weavon-version\" content=\"",

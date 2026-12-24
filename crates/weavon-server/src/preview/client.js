@@ -125,7 +125,7 @@
     const start = at(change.from), end = change.until ? at(change.until) : null;
     if (!start || (change.until && !end)) return false;
     const parsed = new DOMParser().parseFromString(change.html, 'text/html');
-    if (parsed.head.childNodes.length || /<style/i.test(change.html)) return false;
+    if (parsed.head.childNodes.length || /<(link|style)/i.test(change.html)) return false;
     const old = [];
     for (let node = start; node !== end; node = node.nextSibling) {
       if (!node) return false;
@@ -220,7 +220,12 @@
     const events = new EventSource('/events?patch');
     for (const name of ['connected', 'reload', 'patch', 'scroll']) events.addEventListener(name, receive);
     // The browser connects again, but not after the server refuses the stream.
-    events.onerror = () => { if (events.readyState === 2) setTimeout(connect, 500); };
+    let refused = false;
+    events.onerror = () => {
+      if (refused || events.readyState !== 2) return;
+      refused = true;
+      setTimeout(connect, 500);
+    };
   };
   let retries = 0;
   const connect = () => {
