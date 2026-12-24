@@ -19,9 +19,7 @@
 
 mod edge;
 mod layout;
-pub(crate) use edge::{
-    EdgeLabel, End, draw_edge_label, label_room, node_boxes, place_edge_labels, route,
-};
+pub(crate) use edge::{EdgeLabel, End, draw_edge_labels, label_room, node_boxes, route};
 pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
@@ -354,7 +352,7 @@ pub(crate) fn render(
 ) -> crate::StrResult<String> {
     let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
     let styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
-    let svg = render_with(graph, &sizes, (ids, theme), budget, |svg, node| {
+    let svg = render_with(graph, &sizes, (ids, theme), budget, &mut |svg, node| {
         draw_node(svg, &graph.nodes[node.index], &styles[node.index], node);
     })?;
     match &graph.accessible_name {
@@ -381,7 +379,7 @@ pub(crate) fn render_with(
     sizes: &[(f64, f64)],
     (ids, theme): (&str, &Theme),
     budget: &Budget,
-    mut draw: impl FnMut(&mut Svg, NodeBox),
+    draw: &mut dyn FnMut(&mut Svg, NodeBox),
 ) -> crate::StrResult<Svg> {
     for label in graph
         .nodes
@@ -396,13 +394,17 @@ pub(crate) fn render_with(
     }
     let edge_pairs: Vec<(Endpoint, Endpoint)> =
         graph.edges.iter().map(|e| (e.from, e.to)).collect();
-    let label_room = label_room(graph.edges.iter().filter_map(|edge| edge.label.as_deref()));
+    let edge_labels: Vec<Option<&str>> = graph
+        .edges
+        .iter()
+        .map(|edge| edge.label.as_deref())
+        .collect();
     let layout = compute_layout(
         graph.direction,
         sizes,
         &edge_pairs,
         &graph.groups,
-        label_room,
+        label_room(&edge_labels),
         graph.limits,
         budget,
     )?;
@@ -435,8 +437,8 @@ pub(crate) fn render_with(
         graph.direction,
         &edge_pairs,
         &layout.edge_middle,
-        end,
-        |index| graph.edges.get(index)?.label.as_deref(),
+        &end,
+        &edge_labels,
         &boxes,
         budget,
     )?;
@@ -497,12 +499,7 @@ pub(crate) fn render_with(
             },
         );
     }
-    // Edge labels go last, so a line does not cross them.
-    let placed = place_edge_labels(labels, &obstacles, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &obstacles, budget)?;
     Ok(svg)
 }
 

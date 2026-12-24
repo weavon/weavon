@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_label, label_room,
-    node_boxes, place_edge_labels, route,
+    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_labels, label_room,
+    node_boxes, route,
 };
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
@@ -490,14 +490,18 @@ fn layout_and_draw(
         .iter()
         .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
         .collect();
-    let label_room = label_room(diagram.relations.iter().filter_map(|r| r.label.as_deref()));
+    let edge_labels: Vec<Option<&str>> = diagram
+        .relations
+        .iter()
+        .map(|relation| relation.label.as_deref())
+        .collect();
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
         &edge_pairs,
         &[],
-        label_room,
+        label_room(&edge_labels),
         diagram.limits,
         budget,
     )?;
@@ -511,8 +515,8 @@ fn layout_and_draw(
         diagram.direction,
         &edge_pairs,
         &layout.edge_middle,
-        |end| layout.node_end(end.node()?, &sizes, Shape::Box),
-        |index| diagram.relations.get(index)?.label.as_deref(),
+        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        &edge_labels,
         &boxes,
         budget,
     )?;
@@ -657,11 +661,7 @@ fn layout_and_draw(
     }
 
     // Draw relationship labels on top.
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

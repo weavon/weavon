@@ -137,7 +137,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
         &sizes,
         (chart.ids, &chart.theme),
         chart.budget,
-        |svg, node| {
+        &mut |svg, node| {
             if let Some(element) = elements.get(node.index) {
                 draw_element(svg, element, node);
             }

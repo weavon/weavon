@@ -13,7 +13,7 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::graph::{
     Direction, Endpoint, Group, Limits, MAX_GROUPS, Shape, check_label, compute_layout,
-    draw_edge_label, label_room, node_boxes, one_line, place_edge_labels, route,
+    draw_edge_labels, label_room, node_boxes, one_line, route,
 };
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
@@ -748,11 +748,17 @@ fn layout_and_draw(
         .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
         .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
         .collect();
-    let edge_labels = diagram
+    let edge_labels: Vec<Option<&str>> = diagram
         .edges
         .iter()
-        .flat_map(|e| [&e.label, &e.start_label, &e.end_label]);
-    let label_room = label_room(edge_labels.filter_map(Option::as_deref));
+        .map(|edge| edge.label.as_deref())
+        .collect();
+    let end_labels: Vec<Option<&str>> = diagram
+        .edges
+        .iter()
+        .flat_map(|edge| [edge.start_label.as_deref(), edge.end_label.as_deref()])
+        .collect();
+    let label_room = label_room(&edge_labels).max(label_room(&end_labels));
 
     let layout = compute_layout(
         diagram.direction,
@@ -801,8 +807,8 @@ fn layout_and_draw(
         diagram.direction,
         &layout_pairs,
         &layout.edge_middle,
-        |end| layout.node_end(end.node()?, &sizes, Shape::Box),
-        |index| diagram.edges.get(index)?.label.as_deref(),
+        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        &edge_labels,
         &boxes,
         budget,
     )?;
@@ -847,11 +853,7 @@ fn layout_and_draw(
         budget,
     )?;
 
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish("Class diagram")
 }
