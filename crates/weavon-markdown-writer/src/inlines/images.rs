@@ -12,59 +12,41 @@ pub(crate) fn alt_inlines(text: Text, content: &[Inline]) -> Vec<Inline> {
 }
 
 impl W<'_> {
-    /// Renders an image in Markdown syntax with rendered alternative text.
-    pub(crate) fn image_doc(
+    /// Writes an image in Markdown syntax with recorded alternative text.
+    pub(crate) fn write_image(
         &mut self,
         attr: &Attr,
-        inner: Doc,
+        inner: &Tape,
         has_nested: bool,
         target: &Target,
-    ) -> Doc {
-        let original = attr;
+    ) {
         let shown = self.prefixed(attr);
-        let attr = &*shown;
         let has_attrs = !attr.is_empty() && self.link_attributes();
-        if self.plain() {
-            if self.opts.reference_links {
-                let ref_attr = if has_attrs {
-                    attr.clone()
-                } else {
-                    Attr::default()
-                };
-                self.add_reference(&inner.render(None), has_nested, target, original, ref_attr);
-            }
-            return literal("[") + inner + literal("]");
-        }
-        if self.opts.reference_links {
-            let label_text = inner.render(None);
+        let label = self.opts.reference_links.then(|| {
+            let text = inner.render(None);
             let ref_attr = if has_attrs {
-                attr.clone()
+                shown.clone().into_owned()
             } else {
                 Attr::default()
             };
-            let label = self.add_reference(&label_text, has_nested, target, original, ref_attr);
-            return if reference_key(&label) != reference_key(&label_text) {
-                literal("![") + inner + literal(weavon_ast::join_text!("][", label, "]"))
-            } else if self.shortcut_references() {
-                literal("![") + inner + literal("]")
-            } else {
-                literal("![") + inner + literal("][]")
-            };
-        }
-        let attrs = if has_attrs {
-            self.attr_doc(attr)
+            let label = self.add_reference(&text, has_nested, target, attr, ref_attr);
+            (text, label)
+        });
+        if self.plain() {
+            self.out.text("[");
+            self.out.append(inner);
+            self.out.text("]");
+        } else if let Some((text, label)) = label {
+            let collapsed = !self.shortcut_references();
+            self.write_reference("![", inner, &text, &label, collapsed);
         } else {
-            empty()
-        };
-        literal("![") + inner + literal("](") + destination(target) + literal(")") + attrs
+            self.out.text("![");
+            self.out.append(inner);
+            self.write_destination(target, has_attrs.then_some(&*shown));
+        }
     }
 
-    pub(super) fn image(
-        &mut self,
-        attr: &Attr,
-        content: &[Inline],
-        target: &Target,
-    ) -> Result<Doc> {
+    pub(super) fn image(&mut self, attr: &Attr, content: &[Inline], target: &Target) -> Result<()> {
         let same_as_url = match content {
             [Inline::Str(text)] => {
                 if self.upper {
@@ -79,109 +61,71 @@ impl W<'_> {
             return self.markua_image(attr, content, target, same_as_url);
         }
         if !attr.is_empty() && !self.link_attributes() && self.has(Extension::RawHtml) {
-            return self.html_image(attr, content, target);
+            // The HTML writer uses only the text of the description.
+            let alt = alt_inlines(self.shown_text(content), content);
+            let image = Inline::image(attr.clone(), alt, target.clone());
+            return self.write_html(&[weavon_ast::Block::Plain(vec![image])]);
         }
         self.images += 1;
         let images = self.images;
         let links = self.links;
         let inner = if same_as_url {
-            empty()
+            Tape::default()
         } else {
-            self.image_label(|w| w.inline_list(content, false))?
+            self.repeated(true, |w| w.write_inlines(content, false))?.0
         };
         let has_nested = self.images != images || self.links != links;
         if self.is_wikilink_image(attr) {
-            return Ok(self.render_wikilink_image(attr, content, &inner, target, same_as_url));
+            let text = if same_as_url {
+                Text::default()
+            } else {
+                self.shown_text(content)
+            };
+            self.wikilink_image(attr, &inner, &text, target);
+        } else {
+            self.write_image(attr, &inner, has_nested, target);
         }
-        Ok(self.image_doc(attr, inner, has_nested, target))
+        Ok(())
     }
 
-    #[inline(never)]
-    fn html_image(&mut self, attr: &Attr, content: &[Inline], target: &Target) -> Result<Doc> {
-        // The HTML writer uses only the text of the description.
-        let alt_text = if self.upper {
-            Text::from(stringify(content).to_uppercase())
+    pub(crate) fn shown_text(&self, content: &[Inline]) -> Text {
+        let text = stringify(content);
+        if self.upper {
+            text.to_uppercase()
         } else {
-            stringify(content)
-        };
-        let alt = alt_inlines(alt_text, content);
-        let image = Inline::image(attr.clone(), alt, target.clone());
-        self.html_blocks(&[weavon_ast::Block::Plain(vec![image])])
+            text
+        }
     }
 
-    #[inline(never)]
-    fn render_wikilink_image(
-        &mut self,
-        attr: &Attr,
-        content: &[Inline],
-        inner: &Doc,
-        target: &Target,
-        same_as_url: bool,
-    ) -> Doc {
-        let text = if same_as_url {
-            Text::default()
-        } else if self.upper {
-            Text::from(stringify(content).to_uppercase())
-        } else {
-            stringify(content)
-        };
-        self.wikilink_image(attr, inner, &text, target)
-    }
-
-    #[inline(never)]
     fn markua_image(
         &mut self,
         attr: &Attr,
         content: &[Inline],
         target: &Target,
         same_as_url: bool,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         self.images += 1;
-        let before = self.note_count;
-        let before_messages = self.messages.len();
-        self.image_label_depth += 1;
-        let alt_doc = match self.inline_list(content, false) {
-            Ok(first) => {
-                if self.opts.reference_links {
-                    let ref_label = if same_as_url {
-                        String::new()
-                    } else {
-                        first.render(None)
-                    };
-                    self.add_reference(&ref_label, false, target, attr, Attr::default());
-                }
-                let added_math_warn = self.messages[before_messages..]
-                    .iter()
-                    .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
-                if (self.note_count != before || added_math_warn)
-                    && self.image_label_depth <= 3
-                    && self.image_label_repeats < 64
-                {
-                    self.image_label_repeats += 1;
-                    let messages = self.messages.len();
-                    let repeated = self.inline_list(content, false);
-                    let repeated_messages = self.messages.split_from(messages);
-                    self.messages
-                        .extend(repeated_messages.into_iter().filter(|message| {
-                            !matches!(
-                                message,
-                                LogMessage::BlockNotRendered(_) | LogMessage::InlineNotRendered(_)
-                            )
-                        }));
-                    repeated
-                } else {
-                    Ok(first)
-                }
-            }
-            Err(error) => Err(error),
-        };
-        self.image_label_depth -= 1;
-        let alt_doc = alt_doc?;
-        let alt = alt_doc.render(Some(crate::run_length(self.opts.columns)));
-        let attributes = self
-            .markua_attrs(attr, &alt, &target.title)
-            .map_or_else(empty, |attrs| literal(attrs) + cr());
-        Ok(cr() + attributes + literal(weavon_ast::join_text!("![](", target.url, ")")) + cr())
+        let (first, second) = self.repeated(true, |w| w.write_inlines(content, false))?;
+        if self.opts.reference_links {
+            let label = if same_as_url {
+                String::new()
+            } else {
+                first.render(None)
+            };
+            self.add_reference(&label, false, target, attr, Attr::default());
+        }
+        let alt = second
+            .unwrap_or(first)
+            .render(Some(crate::run_length(self.opts.columns)));
+        self.out.cr();
+        if let Some(attrs) = self.markua_attrs(attr, &alt, &target.title) {
+            self.out.text(&attrs);
+            self.out.cr();
+        }
+        self.out
+            .text(&weavon_ast::join_text!("![](", target.url, ")"));
+        self.out.cr();
+        Ok(())
     }
 
     pub(crate) fn is_wikilink_image(&self, attr: &Attr) -> bool {
@@ -191,14 +135,14 @@ impl W<'_> {
             && attr.classes.iter().any(|c| c == "wikilink")
     }
 
-    /// Renders a wikilink image (`![[url|text]]` or `![[text|url]]`).
+    /// Writes a wikilink image (`![[url|text]]` or `![[text|url]]`).
     pub(crate) fn wikilink_image(
         &mut self,
         attr: &Attr,
-        inner: &Doc,
+        inner: &Tape,
         text: &str,
         target: &Target,
-    ) -> Doc {
+    ) {
         let after_pipe = self.has(Extension::WikilinksTitleAfterPipe);
         let url = &target.url;
         if self.opts.reference_links {
@@ -209,58 +153,56 @@ impl W<'_> {
             };
             self.add_reference(&inner.render(None), false, target, attr, ref_attr);
         }
-        literal(if text == *url {
+        self.out.text(&if text == *url {
             weavon_ast::join_text!("![[", url, "]]")
         } else if after_pipe {
             weavon_ast::join_text!("![[", url, "|", text, "]]")
         } else {
             weavon_ast::join_text!("![[", text, "|", url, "]]")
-        })
+        });
     }
 
-    pub(crate) fn image_label(
+    /// Pandoc writes an image label and an underline two times when they hold
+    /// a note or a formula that it cannot convert. Images and figures show the
+    /// first output. Markua images and underlines show the second output.
+    /// `label` is `true` for an image label, whose first output counts as
+    /// nested too.
+    pub(crate) fn repeated(
         &mut self,
-        mut render: impl FnMut(&mut Self) -> Result<Doc>,
-    ) -> Result<Doc> {
+        label: bool,
+        render: impl Fn(&mut Self) -> Result<()>,
+    ) -> Result<(Tape, Option<Tape>)> {
         // Each repeat can double the number of notes in a nested image label.
         const MAX_REPEAT_DEPTH: usize = 3;
         const MAX_LABEL_REPEATS: usize = 64;
-        let before = self.note_count;
-        let before_messages = self.messages.len();
-        self.image_label_depth += 1;
-        let result = (|| {
-            let label = render(self)?;
-            let added_math_warn = self
+        let notes = self.note_count;
+        let messages = self.messages.len();
+        let depth = self.image_label_depth;
+        self.image_label_depth += usize::from(label);
+        let first = self.tape(&render)?;
+        let mut second = None;
+        if (self.note_count != notes
+            || self
                 .messages
-                .at(before_messages..)
+                .at(messages..)
                 .iter()
-                .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
-            if (self.note_count != before || added_math_warn)
-                && self.image_label_depth <= MAX_REPEAT_DEPTH
-                && self.image_label_repeats < MAX_LABEL_REPEATS
-            {
-                self.image_label_repeats += 1;
-                // Keep the markers from the first render (except Markua, which
-                // uses the second render's markers). The second render reserves
-                // note numbers for the repeated definitions and repeats math warnings.
-                let messages = self.messages.len();
-                let repeated = render(self);
-                let repeated_messages = self.messages.split_from(messages);
-                self.messages
-                    .extend(repeated_messages.into_iter().filter(|message| {
-                        !matches!(
-                            message,
-                            LogMessage::BlockNotRendered(_) | LogMessage::InlineNotRendered(_)
-                        )
-                    }));
-                let second = repeated?;
-                if self.variant == Variant::Markua {
-                    return Ok(second);
-                }
-            }
-            Ok(label)
-        })();
-        self.image_label_depth -= 1;
-        result
+                .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..))))
+            && depth < MAX_REPEAT_DEPTH
+            && self.image_label_repeats < MAX_LABEL_REPEATS
+        {
+            self.image_label_depth = depth + 1;
+            self.image_label_repeats += 1;
+            let messages = self.messages.len();
+            second = Some(self.tape(&render)?);
+            let repeated = self.messages.split_from(messages);
+            self.messages.extend(repeated.into_iter().filter(|message| {
+                !matches!(
+                    message,
+                    LogMessage::BlockNotRendered(_) | LogMessage::InlineNotRendered(_)
+                )
+            }));
+        }
+        self.image_label_depth = depth;
+        Ok((first, second))
     }
 }

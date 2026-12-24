@@ -12,19 +12,16 @@ use code::CodeForm;
 use lists::list_kind;
 
 use crate::Result;
+use std::borrow::Cow;
 use weavon_ast::callout::{CALLOUT_CLASS, Callout};
 use weavon_ast::{
-    Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Text,
+    Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Text,
 };
 use weavon_core::{Extension, FormatId, LogMessage};
-use weavon_layout::{
-    Doc, Parts, blankline, blanklines, chomp, cr, empty, hang, literal, nest, nowrap, prefixed,
-    space, vcat,
-};
+use weavon_layout::{Tape, tape_to_doc};
 
 use crate::inlines::{alt_inlines, is_haskell_space, longest_run};
 use crate::{Variant, W};
-use weavon_core::shared::stringify;
 
 /// Returns `true` for two ordered lists with different number styles or
 /// delimiters in the output. The reader starts a new list at such a change,
@@ -57,14 +54,14 @@ enum BlockSpacing {
     TightRaw,
 }
 
-/// The text of a raw block, by the way that the writer joins it to the next block.
-enum RawBody {
-    /// The text with its own newlines.
-    Verbatim(Doc),
+enum RawForm {
+    /// The text with its own newlines. `own` is `true` for text in the
+    /// output format, whose last newlines do not join the next break.
+    Verbatim { own: bool },
     /// The text without its final newlines.
-    Trimmed(Doc),
+    Trimmed,
     /// A fenced block with the `raw_attribute` form.
-    Fence(Doc),
+    Fence,
 }
 
 /// Reads the callout parts of a div other than its content, or `None` for
@@ -115,6 +112,15 @@ fn alert_kind(class: &str) -> Option<&'static str> {
     })
 }
 
+/// The HTML writer puts a `sourceCode` div around highlighted code.
+fn highlighted_code<'b>(attr: &Attr, blocks: &'b [Block]) -> Option<(&'b Attr, &'b Text)> {
+    let source = |attr: &Attr| attr.classes.first().is_some_and(|c| c == "sourceCode");
+    match blocks {
+        [Block::CodeBlock(b)] if source(attr) && source(&b.0) => Some((&b.0, &b.1)),
+        _ => None,
+    }
+}
+
 /// Ends each blank line of HTML text with `&#10;` in place of its line
 /// break, because a blank line would end the HTML block in CommonMark.
 pub(crate) fn mark_blank_lines(text: &str) -> Text {
@@ -139,22 +145,21 @@ pub(crate) fn mark_blank_lines(text: &str) -> Text {
 }
 
 impl W<'_> {
-    /// Renders a list of blocks.
-    pub(crate) fn block_list(&mut self, blocks: &[Block]) -> Result<Doc> {
-        let mut out = empty();
-        self.block_list_into(blocks, &mut out)?;
-        Ok(out)
+    pub(crate) fn write_blocks(&mut self, blocks: &[Block]) -> Result<()> {
+        self.write_blocks_before(blocks, None)
     }
 
-    pub(crate) fn block_list_into(&mut self, blocks: &[Block], out: &mut impl Parts) -> Result<()> {
+    /// Writes a list of blocks. The spacing after the last block is the
+    /// spacing before `after`.
+    fn write_blocks_before(&mut self, blocks: &[Block], after: Option<&Block>) -> Result<()> {
         self.enter()?;
         for (index, block) in blocks.iter().enumerate() {
             if index.is_multiple_of(128) {
                 self.check_deadline()?;
             }
             let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-            let next = blocks.get(index + 1);
-            out.push(self.block_with_spacing(previous, block, next)?);
+            let next = blocks.get(index + 1).or(after);
+            self.block_with_spacing(previous, block, next)?;
         }
         self.leave();
         Ok(())
@@ -165,29 +170,31 @@ impl W<'_> {
         previous: Option<&Block>,
         block: &Block,
         next: Option<&Block>,
-    ) -> Result<Doc> {
-        Ok(match (block, self.block_spacing(previous, block, next)) {
+    ) -> Result<()> {
+        match (block, self.block_spacing(previous, block, next)) {
             (_, BlockSpacing::ListSeparator) => {
-                let sep = if self.has(Extension::XMdxSafe) {
+                self.out.text(if self.has(Extension::XMdxSafe) {
                     "{/* */}"
                 } else if self.has(Extension::RawHtml) {
                     "<!-- -->"
                 } else {
                     "&nbsp;"
-                };
-                let gap = if self.variant == Variant::Commonmark {
-                    blankline()
+                });
+                if self.variant == Variant::Commonmark {
+                    self.out.blankline();
                 } else {
-                    literal("\n\n")
-                };
-                literal(sep) + gap + self.block(block)?
+                    self.out.text("\n\n");
+                }
+                self.write_block(block)
             }
             (Block::Plain(inlines), BlockSpacing::BlankAfterPlain) => {
-                self.inlines(inlines)? + blankline()
+                self.write_inlines(inlines, true)?;
+                self.out.blankline();
+                Ok(())
             }
             (Block::RawBlock(b), BlockSpacing::TightRaw) => {
-                let (format, text) = &**b;
-                self.raw_block(block, &format.as_str().to_lowercase(), text, true)
+                self.raw_block(block, &b.0, &b.1, true);
+                Ok(())
             }
             (Block::RawBlock(b), _)
                 if !b.1.is_empty()
@@ -196,15 +203,15 @@ impl W<'_> {
                         !matches!(next, Block::RawBlock(..) | Block::Plain(_))
                     }) =>
             {
-                let (format, text) = &**b;
                 // Pandoc adds a line end to a raw block before another
                 // block, and the message about a dropped block shows it.
-                let with_nl = weavon_ast::join_text!(text, "\n");
-                let shown = Block::raw_block(format.clone(), with_nl.clone().into_text());
-                self.raw_block(&shown, &format.as_str().to_lowercase(), &with_nl, false)
+                let with_nl = weavon_ast::join_text!(b.1, "\n");
+                let shown = Block::raw_block(b.0.clone(), with_nl.clone().into_text());
+                self.raw_block(&shown, &b.0, &with_nl, false);
+                Ok(())
             }
-            _ => self.block(block)?,
-        })
+            _ => self.write_block(block),
+        }
     }
 
     fn block_spacing(
@@ -215,7 +222,7 @@ impl W<'_> {
     ) -> BlockSpacing {
         match block {
             Block::Plain(_)
-                if (self.list_level == 0 && !matches!(next, Some(Block::RawBlock(..))))
+                if (self.out.list_level == 0 && !matches!(next, Some(Block::RawBlock(..))))
                     || next.is_some_and(|next| {
                         !matches!(next, Block::RawBlock(..))
                             && (self.round_trip && matches!(next, Block::Plain(_))
@@ -249,333 +256,370 @@ impl W<'_> {
             }
         }
     }
-    fn block(&mut self, block: &Block) -> Result<Doc> {
-        if matches!(block, Block::Div(..)) {
-            return self.block_node(block);
-        }
-        let outer = std::mem::take(&mut self.div_count);
-        let out = self.block_node(block);
-        self.div_count = outer;
-        out
-    }
 
-    fn block_node(&mut self, block: &Block) -> Result<Doc> {
-        Ok(match block {
-            Block::Plain(inlines) => self.inlines(inlines)? + cr(),
-            Block::Para(inlines) => self.inlines(inlines)? + blankline(),
+    pub(crate) fn write_block(&mut self, block: &Block) -> Result<()> {
+        match block {
+            Block::Plain(inlines) => {
+                self.write_inlines(inlines, true)?;
+                self.out.cr();
+            }
+            Block::Para(inlines) => {
+                self.write_inlines(inlines, true)?;
+                self.out.blankline();
+            }
             Block::LineBlock(lines) => self.line_block(lines)?,
-            Block::CodeBlock(b) => {
-                let (attr, text) = &**b;
-                self.code_block(attr, text)
-            }
-            Block::RawBlock(b) => {
-                let (format, text) = &**b;
-                self.raw_block(block, &format.as_str().to_lowercase(), text, false)
-            }
-            Block::BlockQuote(blocks) => {
-                let inner = self.block_list(blocks)?;
-                self.wrap_block_quote(inner)
-            }
-            Block::OrderedList(b) => {
-                let (attrs, items) = &**b;
-                self.ordered_list(attrs, items)?
-            }
+            Block::CodeBlock(b) => self.code_block(&b.0, &b.1),
+            Block::RawBlock(b) => self.raw_block(block, &b.0, &b.1, false),
+            Block::BlockQuote(blocks) => self.block_quote(blocks)?,
+            Block::OrderedList(b) => self.ordered_list(&b.0, &b.1)?,
             Block::BulletList(items) => self.bullet_list(items)?,
             Block::DefinitionList(items) => self.definition_list(items)?,
             Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
-                self.header(*level, attr, inlines)?
+                self.header(*level, attr, inlines)?;
             }
             Block::HorizontalRule => self.horizontal_rule(),
             Block::Table(table) => self.table(block, table)?,
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
-                self.figure(block, attr, caption, blocks)?
+                self.figure(block, attr, caption, blocks)?;
             }
-            Block::Div(b) => {
-                let (attr, blocks) = &**b;
-                self.div(attr, blocks, None)?
-            }
-        })
-    }
-
-    #[inline(never)]
-    fn wrap_block_quote(&self, inner: Doc) -> Doc {
-        if self.has(Extension::LiterateHaskell) {
-            literal(" > ") + prefixed(" > ", inner) + blankline()
-        } else if self.plain() {
-            literal("  ") + nest(2, inner) + blankline()
-        } else {
-            literal("> ") + prefixed("> ", inner) + blankline()
+            Block::Div(b) => self.div(&b.0, &b.1, None)?,
         }
+        Ok(())
     }
 
-    #[inline(never)]
-    fn horizontal_rule(&self) -> Doc {
+    fn prefixed_blocks(&mut self, prefix: &str, blocks: &[Block]) -> Result<()> {
+        self.out.open_prefix(prefix);
+        self.write_blocks(blocks)?;
+        self.out.close();
+        self.out.blankline();
+        Ok(())
+    }
+
+    fn block_quote(&mut self, blocks: &[Block]) -> Result<()> {
+        let prefix = if self.has(Extension::LiterateHaskell) {
+            " > "
+        } else if self.plain() {
+            "  "
+        } else {
+            "> "
+        };
+        self.out.text(prefix);
+        self.prefixed_blocks(prefix, blocks)
+    }
+
+    fn horizontal_rule(&mut self) {
+        self.out.blankline();
         if self.variant == Variant::Markua {
-            blankline() + literal("* * *") + blankline()
+            self.out.text("* * *");
         } else {
             let width = crate::run_length(self.opts.columns);
-            blankline() + literal("-".repeat(width)) + blankline()
+            self.out.text(&"-".repeat(width));
         }
+        self.out.blankline();
     }
 
-    fn line_block(&mut self, lines: &[Vec<Inline>]) -> Result<Doc> {
-        if self.plain() {
-            let mut out = empty();
-            for (index, line) in lines.iter().enumerate() {
-                if index > 0 {
-                    out += cr();
-                }
-                let rendered = self.inlines(line)?;
-                if rendered.is_empty() {
-                    out += blankline();
+    fn line_block(&mut self, lines: &[Vec<Inline>]) -> Result<()> {
+        let bars = !self.plain() && self.has(Extension::LineBlocks);
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                if self.plain() || bars {
+                    self.out.cr();
                 } else {
-                    out += rendered;
+                    self.write_line_break();
                 }
             }
-            return Ok(out + blankline());
-        }
-        if self.has(Extension::LineBlocks) {
-            let mut docs = Vec::new();
-            for line in lines {
-                let content = self.inline_list(line, false)?;
-                docs.push(hang(2, literal("| "), content));
+            if bars {
+                self.out.text("| ");
+                self.out.open_nest(2);
             }
-            return Ok(vcat(docs) + blankline());
+            let start = self.out.mark();
+            self.write_inlines(line, !bars)?;
+            if bars {
+                self.out.close();
+            } else if self.plain() && !self.out.wrote_since(start) {
+                self.out.blankline();
+            }
         }
-        let parts: Vec<&[Inline]> = lines.iter().map(Vec::as_slice).collect();
-        Ok(self.inline_lines(&parts)? + blankline())
+        self.out.blankline();
+        Ok(())
     }
 
-    fn raw_block(&mut self, block: &Block, format: &str, text: &str, tight: bool) -> Doc {
-        match self.raw_body(format, text) {
-            Some(RawBody::Fence(body)) => body + cr(),
-            Some(RawBody::Verbatim(_) | RawBody::Trimmed(_))
-                if text.is_empty() && self.variant != Variant::Commonmark =>
-            {
-                literal("\n")
-            }
-            Some(RawBody::Trimmed(body)) if tight => body + cr(),
-            Some(RawBody::Verbatim(body)) if tight || text.ends_with('\n') => body + literal("\n"),
-            Some(RawBody::Verbatim(body)) => body + cr(),
-            Some(RawBody::Trimmed(body)) => body + blankline(),
-            None => {
-                self.messages
-                    .push(LogMessage::BlockNotRendered(weavon_native::show_block(
-                        block,
-                        self.max_depth,
-                    )));
-                empty()
-            }
-        }
-    }
-
-    /// The text of a raw block without the separator after it, or `None`
-    /// when the format drops the block.
-    fn raw_body(&self, format: &str, text: &str) -> Option<RawBody> {
-        let sanitized;
-        let text = if self.has(Extension::XMdxSafe)
-            && matches!(
-                FormatId::from_name(format),
-                Some(FormatId::Html | FormatId::Html4 | FormatId::Html5)
-            ) {
-            sanitized = crate::mdx::sanitize_html(text);
-            sanitized.as_str()
-        } else {
-            text
-        };
-        let marked;
-        let text = if self.has(Extension::MarkdownAttribute)
-            && matches!(
-                FormatId::from_name(format),
-                Some(FormatId::Html | FormatId::Html4 | FormatId::Html5)
-            )
-            && let Some(changed) = crate::html::mark_last_open_tag(text)
-        {
-            marked = changed;
-            marked.as_str()
-        } else {
-            text
-        };
-        if self.plain() && format == FormatId::Plain {
-            return Some(RawBody::Verbatim(prefixed("", literal(text))));
-        }
-        let own = !self.plain()
-            && (self.variant != Variant::Markua && format == FormatId::Markdown
-                || self.variant == Variant::Markdown && format.starts_with("markdown")
-                || self.variant == Variant::Commonmark
-                    && matches!(
-                        FormatId::from_name(format),
-                        Some(FormatId::Commonmark | FormatId::Gfm | FormatId::CommonmarkX)
-                    ));
+    /// Writes a raw block. The message about a dropped block shows `block`.
+    fn raw_block(&mut self, block: &Block, format: &Format, text: &str, tight: bool) {
+        let format = format.as_str().to_lowercase();
         let html = matches!(
-            FormatId::from_name(format),
+            FormatId::from_name(&format),
             Some(FormatId::Html | FormatId::Html4 | FormatId::Html5)
         );
-        let tex = format == FormatId::Latex || format == "tex";
-        if self.variant == Variant::Commonmark {
-            if html && self.dialect != crate::Dialect::Llm {
-                let text = mark_blank_lines(text);
-                return Some(RawBody::Trimmed(literal(text.trim_end_matches('\n'))));
-            }
-            if own {
-                return Some(RawBody::Trimmed(literal(text.trim_end_matches('\n'))));
-            }
-        } else if own {
-            return Some(RawBody::Verbatim(prefixed("", literal(text))));
-        } else if html && (self.has(Extension::RawHtml) || self.has(Extension::MarkdownAttribute))
-            || tex && self.has(Extension::RawTex)
+        let Some(form) = self.raw_form(&format, html) else {
+            self.messages
+                .push(LogMessage::BlockNotRendered(weavon_native::show_block(
+                    block,
+                    self.max_depth,
+                )));
+            return;
+        };
+        let empty = text.is_empty();
+        let own_end = text.ends_with('\n');
+        let mut text = Cow::Borrowed(text);
+        if html && self.has(Extension::XMdxSafe) {
+            text = Cow::Owned(crate::mdx::sanitize_html(&text).into());
+        }
+        if html
+            && self.has(Extension::MarkdownAttribute)
+            && let Some(marked) = crate::html::mark_last_open_tag(&text)
         {
-            return Some(RawBody::Verbatim(literal(text)));
+            text = Cow::Owned(marked.into());
         }
-        if self.has(Extension::RawAttribute) {
-            let ticks = "`".repeat((longest_run(text, '`') + 1).max(3));
-            return Some(RawBody::Fence(
-                literal(format!("{ticks}{{={format}}}"))
-                    + cr()
-                    + literal(text)
-                    + cr()
-                    + literal(ticks),
-            ));
+        match form {
+            RawForm::Fence => {
+                let ticks = "`".repeat((longest_run(&text, '`') + 1).max(3));
+                self.write_fenced(&format!("{ticks}{{={format}}}"), &text, &ticks);
+                self.out.cr();
+            }
+            _ if empty && self.variant != Variant::Commonmark => self.out.newline(),
+            RawForm::Trimmed => {
+                let marked;
+                let text = if html {
+                    marked = mark_blank_lines(&text);
+                    marked.as_str()
+                } else {
+                    &text
+                };
+                self.out.text(text.trim_end_matches('\n'));
+                self.out.blankline();
+            }
+            RawForm::Verbatim { own } => {
+                if own {
+                    self.out.open_prefix("");
+                }
+                self.out.text(&text);
+                if own {
+                    self.out.close();
+                }
+                if tight || own_end {
+                    self.out.newline();
+                } else {
+                    self.out.cr();
+                }
+            }
         }
-        None
     }
 
-    fn header(&mut self, level: i64, attr: &Attr, inlines: &[Inline]) -> Result<Doc> {
+    fn raw_form(&self, format: &str, html: bool) -> Option<RawForm> {
+        let own = match self.variant {
+            Variant::Plain => format == FormatId::Plain,
+            Variant::Markdown => format.starts_with("markdown"),
+            Variant::Markua => false,
+            Variant::Commonmark => {
+                html && self.dialect != crate::Dialect::Llm
+                    || matches!(
+                        FormatId::from_name(format),
+                        Some(
+                            FormatId::Markdown
+                                | FormatId::Commonmark
+                                | FormatId::Gfm
+                                | FormatId::CommonmarkX
+                        )
+                    )
+            }
+        };
+        let tex = format == FormatId::Latex || format == "tex";
+        if own && self.variant == Variant::Commonmark {
+            return Some(RawForm::Trimmed);
+        }
+        if own
+            || self.variant != Variant::Commonmark
+                && (html
+                    && (self.has(Extension::RawHtml) || self.has(Extension::MarkdownAttribute))
+                    || tex && self.has(Extension::RawTex))
+        {
+            return Some(RawForm::Verbatim { own });
+        }
+        self.has(Extension::RawAttribute).then_some(RawForm::Fence)
+    }
+
+    fn heading_text(&mut self, inlines: &[Inline]) -> Result<()> {
+        self.in_heading = true;
+        self.write_inlines(inlines, true)?;
+        self.in_heading = false;
+        Ok(())
+    }
+
+    fn header(&mut self, level: i64, attr: &Attr, inlines: &[Inline]) -> Result<()> {
         let has_lb = !self.breaks_as_spaces
             && self.variant == Variant::Commonmark
             && has_line_break(inlines);
-        let cm_setext = self.variant == Variant::Commonmark
-            && self.opts.setext_headers
-            && (1..=2).contains(&level);
+        let setext = self.opts.setext_headers && (1..=2).contains(&level);
         let gutenberg = self.plain() && self.has(Extension::Gutenberg);
-        self.in_heading = true;
-        self.heading_has_breaks = has_lb || cm_setext;
+        self.heading_has_breaks = has_lb || setext && self.variant == Variant::Commonmark;
         let upper = self.upper;
         self.upper = upper || gutenberg && level == 1;
-        let raw_contents = self.inline_list(inlines, true);
+        let underlined = !self.plain() && (setext || has_lb && (1..=2).contains(&level));
+        let literate = self.has(Extension::LiterateHaskell);
+        let markua = self.variant == Variant::Markua;
+        let recorded = if underlined || literate {
+            Some(self.tape(|w| w.heading_text(inlines))?)
+        } else {
+            None
+        };
+        // Literate Haskell does not allow `#` in column 1.
+        if literate && !markua && !(self.plain() && setext) && !underlined {
+            let text = recorded.as_ref().map(|tape| tape.render(None));
+            self.messages.push(LogMessage::AtxHeadingInLhs(
+                level,
+                text.unwrap_or_default().into_text(),
+            ));
+        }
+        let (above, below) = match (gutenberg, level) {
+            (true, 1) => (3, 2),
+            (true, 2) => (2, 1),
+            _ => (0, 1),
+        };
+        if above > 0 {
+            self.out.blanklines(above);
+        }
+        if markua && !underlined {
+            if let Some(attrs) = self.markua_attrs(attr, "", "") {
+                self.out.text(&attrs);
+            }
+            self.out.cr();
+        }
+        let bare = self.plain() || underlined || literate && !markua;
+        if !bare {
+            let marks = "#".repeat(crate::run_length(level));
+            self.out.parts(&[&marks, " "]);
+        }
+        self.out.nowrap = true;
+        match &recorded {
+            Some(tape) => self.out.append(tape),
+            None => self.heading_text(inlines)?,
+        }
+        self.out.nowrap = false;
         self.upper = upper;
         self.heading_has_breaks = false;
-        self.in_heading = false;
-        let raw_contents = raw_contents?;
-        let contents = nowrap(raw_contents.clone());
-        if self.plain() {
-            if self.has(Extension::LiterateHaskell)
-                && !(self.opts.setext_headers && (1..=2).contains(&level))
-            {
-                self.messages.push(LogMessage::AtxHeadingInLhs(
-                    level,
-                    weavon_core::shared::text_owned(raw_contents.render(None)),
-                ));
+        if markua {
+            if underlined && let Some(attrs) = self.markua_attrs(attr, "", "") {
+                self.out.text(&attrs);
             }
-            if gutenberg && level == 1 {
-                return Ok(blanklines(3) + contents + blanklines(2));
+        } else if !self.plain() {
+            let suffix = self.header_suffix(attr, inlines);
+            if !bare || underlined {
+                self.out.text(&suffix);
             }
-            if gutenberg && level == 2 {
-                return Ok(blanklines(2) + contents + blankline());
-            }
-            return Ok(contents + blankline());
         }
-        if self.variant == Variant::Markua {
-            if (self.opts.setext_headers || has_lb) && (1..=2).contains(&level) {
-                let suffix = self.markua_attrs(attr, "", "").unwrap_or_default();
-                let mark = if level == 1 { "=" } else { "-" };
-                let width = contents.offset();
-                return Ok(contents
-                    + literal(suffix)
-                    + cr()
-                    + literal(mark.repeat(width))
-                    + blankline());
-            }
-            let attributes = self.markua_attrs(attr, "", "").map_or_else(empty, literal) + cr();
-            let hashes = "#".repeat(crate::run_length(level));
-            return Ok(attributes
-                + literal(weavon_ast::join_text!(hashes, " "))
-                + contents
-                + blankline());
+        if underlined && let Some(tape) = &recorded {
+            let mark = if level == 1 { "=" } else { "-" };
+            self.out.cr();
+            self.out.text(&mark.repeat(tape_to_doc(tape).offset()));
         }
-        let gfm_ids = self.has(Extension::GfmAutoIdentifiers);
-        let auto = (self.has(Extension::AutoIdentifiers) || gfm_ids).then(|| {
+        self.out.blanklines(below);
+        Ok(())
+    }
+
+    fn header_suffix(&mut self, attr: &Attr, inlines: &[Inline]) -> String {
+        let auto = (self.has(Extension::AutoIdentifiers)
+            || self.has(Extension::GfmAutoIdentifiers))
+        .then(|| {
             let base = weavon_core::shared::auto_identifier(inlines, self.ext);
             self.heading_ids.unique(&base)
         });
         let bare = attr.classes.is_empty() && attr.attributes.is_empty();
         let show_id = !attr.id.is_empty() && (!bare || auto.as_deref() != Some(attr.id.as_str()));
+        if bare && !show_id {
+            return String::new();
+        }
+        if self.has(Extension::MmdHeaderIdentifiers) {
+            return weavon_ast::join_text!(" [", attr.id, "]");
+        }
+        if !self.has(Extension::HeaderAttributes) && !self.has(Extension::Attributes) {
+            return String::new();
+        }
         let mut shown = attr.clone();
         if show_id {
             shown.id = weavon_ast::join_text!(self.opts.identifier_prefix, attr.id).into_text();
-        } else {
-            shown.id.clear();
         }
-        let attr_ext = self.has(Extension::HeaderAttributes) || self.has(Extension::Attributes);
-        let suffix = if self.has(Extension::MmdHeaderIdentifiers) && !shown.is_empty() {
-            weavon_ast::join_text!(" [", attr.id, "]")
-        } else if attr_ext && !shown.is_empty() {
-            weavon_ast::join_text!(" ", self.attr_text(&shown))
-        } else {
-            String::new()
+        weavon_ast::join_text!(" ", self.attr_text(&shown))
+    }
+
+    fn write_div_tag(&mut self, attr: &Attr, markdown_attr: bool) {
+        let mut parts = self.html_attr_parts(attr);
+        if markdown_attr {
+            let names = usize::from(!attr.id.is_empty()) + usize::from(!attr.classes.is_empty());
+            parts.insert_at(names.min(parts.len()), "markdown=\"1\"".to_owned());
+        }
+        self.write_html_tag("div", &parts);
+    }
+
+    /// Writes a GitHub alert for a div with a title, or returns `false` for
+    /// another div.
+    fn alert_div(&mut self, attr: &Attr, blocks: &[Block]) -> Result<bool> {
+        let Some((kind, rest)) = self.alert_parts(attr, blocks) else {
+            return Ok(false);
         };
-        if (self.opts.setext_headers || has_lb) && (1..=2).contains(&level) {
-            let mark = if level == 1 { "=" } else { "-" };
-            let width = contents.offset();
-            return Ok(contents
-                + literal(suffix)
-                + cr()
-                + literal(mark.repeat(width))
-                + blankline());
-        }
-        if self.has(Extension::LiterateHaskell) {
-            // Literate Haskell does not allow `#` in column 1.
-            self.messages.push(LogMessage::AtxHeadingInLhs(
-                level,
-                weavon_core::shared::text_owned(raw_contents.render(None)),
-            ));
-            return Ok(contents + blankline());
-        }
-        let hashes = "#".repeat(crate::run_length(level));
-        Ok(literal(weavon_ast::join_text!(hashes, " ")) + contents + literal(suffix) + blankline())
+        self.out.text(&weavon_ast::join_text!("> [!", kind, "]"));
+        let gap = self.out.begin_gap(false);
+        self.out.open_prefix("> ");
+        self.write_blocks(rest)?;
+        self.out.close();
+        self.out.end_gap(gap);
+        self.out.blankline();
+        Ok(true)
     }
 
-    #[inline(never)]
-    fn html_div_open(&self, attr: &Attr, markdown_attr: bool) -> Doc {
-        let parts = if markdown_attr {
-            let names = Attr::new(attr.id.clone(), attr.classes.clone(), Vec::new());
-            let others = Attr::new(Text::default(), Vec::new(), attr.attributes.clone());
-            let mut parts = self.html_attr_parts(&names);
-            parts.push("markdown=\"1\"".to_owned());
-            parts.extend(self.html_attr_parts(&others));
-            parts
-        } else {
-            self.html_attr_parts(attr)
-        };
-        crate::html::html_open_tag("div", &parts)
-    }
-
-    #[inline(never)]
-    fn markua_div_wrap(attr: &Attr, inner: Doc) -> Doc {
-        if attr.has_class("blurb") {
-            prefixed("B> ", inner) + blankline()
-        } else if attr.has_class("aside") {
-            prefixed("A> ", inner) + blankline()
-        } else {
-            inner + blankline()
+    fn alert_parts<'b>(
+        &self,
+        attr: &Attr,
+        blocks: &'b [Block],
+    ) -> Option<(&'static str, &'b [Block])> {
+        if !self.has(Extension::Alerts) {
+            return None;
+        }
+        let kind = alert_kind(attr.classes.first()?)?;
+        match blocks {
+            [Block::Div(b), rest @ ..]
+                if b.0.id.is_empty() && b.0.attributes.is_empty() && b.0.classes == ["title"] =>
+            {
+                Some((kind, rest))
+            }
+            _ => None,
         }
     }
 
-    #[inline(never)]
-    fn wrap_alert_div(kind: &str, rest_doc: Doc) -> Doc {
-        let body = if rest_doc.is_empty() {
-            literal(weavon_ast::join_text!("> [!", kind, "]"))
-        } else {
-            literal(weavon_ast::join_text!("> [!", kind, "]")) + cr() + prefixed("> ", rest_doc)
-        };
-        body + blankline()
+    /// A div in a list or in a quote does not count.
+    fn nested_divs(&self, blocks: &[Block]) -> usize {
+        let mut count = 0;
+        let mut stack = vec![blocks];
+        while let Some(list) = stack.pop() {
+            for block in list {
+                if let Block::Div(b) = block {
+                    count += 1;
+                    if highlighted_code(&b.0, &b.1).is_some() {
+                        continue;
+                    }
+                    if let Some((_, rest)) = self.alert_parts(&b.0, &b.1) {
+                        count += 1;
+                        stack.push(rest);
+                    } else {
+                        stack.push(&b.1);
+                    }
+                }
+            }
+        }
+        count
     }
 
-    #[inline(never)]
-    fn wrap_fenced_div(&self, attr: &Attr, count: usize, inner: Doc) -> Doc {
-        let fence = ":".repeat(3 + count);
+    fn fenced_div(
+        &mut self,
+        attr: &Attr,
+        blocks: &[Block],
+        caption: Option<&[Block]>,
+    ) -> Result<()> {
+        let nested =
+            self.nested_divs(blocks) + caption.map_or(0, |caption| 1 + self.nested_divs(caption));
+        let fence = ":".repeat(3 + nested);
         let info = if self.variant != Variant::Commonmark
             && attr.id.is_empty()
             && attr.attributes.is_empty()
@@ -585,105 +629,83 @@ impl W<'_> {
         } else {
             self.attr_text(&self.prefixed(attr))
         };
-        let open = if info.is_empty() {
-            literal(fence.clone())
+        if info.is_empty() {
+            self.out.text(&fence);
         } else {
-            literal(weavon_ast::join_text!(fence, " ", info))
-        };
-        open + cr() + chomp(inner) + cr() + literal(fence) + blankline()
+            self.out.text(&weavon_ast::join_text!(fence, " ", info));
+        }
+        self.out.cr();
+        let start = self.out.mark();
+        self.div_contents(blocks, caption)?;
+        self.out.chomp(start);
+        self.out.cr();
+        self.out.text(&fence);
+        self.out.blankline();
+        Ok(())
     }
 
-    #[inline(never)]
-    fn wrap_html_div(&self, attr: &Attr, markdown_attr: bool, inner: Doc) -> Doc {
-        self.html_div_open(attr, markdown_attr)
-            + blankline()
-            + inner
-            + blankline()
-            + literal("</div>")
-            + blankline()
-    }
-
-    fn div(&mut self, attr: &Attr, blocks: &[Block], caption: Option<&[Block]>) -> Result<Doc> {
+    fn div(&mut self, attr: &Attr, blocks: &[Block], caption: Option<&[Block]>) -> Result<()> {
         if self.variant == Variant::Markua {
-            let inner = self.div_contents(blocks, caption)?;
-            return Ok(Self::markua_div_wrap(attr, inner));
+            let prefix = if attr.has_class("blurb") {
+                "B> "
+            } else if attr.has_class("aside") {
+                "A> "
+            } else {
+                self.div_contents(blocks, caption)?;
+                self.out.blankline();
+                return Ok(());
+            };
+            self.out.open_prefix(prefix);
+            self.div_contents(blocks, caption)?;
+            self.out.close();
+            self.out.blankline();
+            return Ok(());
         }
         if self.dialect != crate::Dialect::Standard
             && let Some(callout) = callout_view(attr)
         {
             return self.callout(&callout, blocks);
         }
-        // The HTML writer wraps a highlighted code block in this div.
-        if attr.classes.first().is_some_and(|c| c == "sourceCode")
-            && let [Block::CodeBlock(b)] = blocks
-            && b.0.classes.first().is_some_and(|c| c == "sourceCode")
-        {
-            self.div_count += 1;
-            let (code, text) = &**b;
-            return Ok(self.code_block(code, text));
+        if let Some((code, text)) = highlighted_code(attr, blocks) {
+            self.code_block(code, text);
+            return Ok(());
         }
-        if self.variant != Variant::Markua
-            && self.has(Extension::Alerts)
-            && let Some(kind) = attr.classes.first().and_then(|c| alert_kind(c))
-            && let [Block::Div(b), rest @ ..] = blocks
-            && b.0.id.is_empty()
-            && b.0.attributes.is_empty()
-            && b.0.classes == ["title"]
-        {
-            let outer = std::mem::take(&mut self.div_count);
-            let rest_doc = self.block_list(rest)?;
-            self.div_count += outer + 2;
-            return Ok(Self::wrap_alert_div(kind, rest_doc));
+        if self.alert_div(attr, blocks)? {
+            return Ok(());
         }
         if self.has(Extension::FencedDivs) {
-            let outer = std::mem::take(&mut self.div_count);
-            let inner = self.div_contents(blocks, caption);
-            let count = self.div_count;
-            self.div_count = outer + count + 1;
-            return Ok(self.wrap_fenced_div(attr, count, inner?));
+            return self.fenced_div(attr, blocks, caption);
         }
-        if !self.has(Extension::NativeDivs)
-            && !self.has(Extension::MarkdownInHtmlBlocks)
-            && self.has(Extension::MarkdownAttribute)
-            && self.has(Extension::RawHtml)
-        {
-            let inner = self.div_contents(blocks, caption)?;
-            return Ok(self.wrap_html_div(attr, true, inner));
+        let raw_html = self.has(Extension::RawHtml);
+        let native = self.has(Extension::NativeDivs);
+        let in_html = self.has(Extension::MarkdownInHtmlBlocks);
+        let markdown_attr =
+            raw_html && !native && !in_html && self.has(Extension::MarkdownAttribute);
+        if markdown_attr || native || raw_html && (in_html || self.variant == Variant::Commonmark) {
+            self.write_div_tag(attr, markdown_attr);
+            self.out.blankline();
+            self.div_contents(blocks, caption)?;
+            self.out.blankline();
+            self.out.text("</div>");
+        } else {
+            self.div_contents(blocks, caption)?;
         }
-        let html_divs =
-            self.variant == Variant::Commonmark || self.has(Extension::MarkdownInHtmlBlocks);
-        if self.has(Extension::NativeDivs) || html_divs && self.has(Extension::RawHtml) {
-            let inner = self.div_contents(blocks, caption)?;
-            return Ok(self.wrap_html_div(attr, false, inner));
-        }
-        Ok(self.div_contents(blocks, caption)? + blankline())
+        self.out.blankline();
+        Ok(())
     }
 
-    fn div_contents(&mut self, blocks: &[Block], caption: Option<&[Block]>) -> Result<Doc> {
+    fn div_contents(&mut self, blocks: &[Block], caption: Option<&[Block]>) -> Result<()> {
         let Some(caption) = caption else {
-            return self.block_list(blocks);
+            return self.write_blocks(blocks);
         };
-        let cap_attr = Attr::new("", vec!["caption".into_text()], Vec::new());
-        // Pass a placeholder Div as the trailing block so block_with_spacing
-        // matches Pandoc's spacing between `blocks` and the caption Div
-        // without cloning `blocks`.
-        let cap_marker = Block::div(cap_attr.clone(), Vec::new());
+        let attr = Attr::new("", vec!["caption".into_text()], Vec::new());
+        // The spacing before the caption is the spacing before a div.
+        let marker = Block::div(attr.clone(), Vec::new());
+        self.write_blocks_before(blocks, Some(&marker))?;
         self.enter()?;
-        let mut out = empty();
-        for (index, block) in blocks.iter().enumerate() {
-            let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-            let next = blocks.get(index + 1).or(Some(&cap_marker));
-            out += match self.block_with_spacing(previous, block, next) {
-                Ok(doc) => doc,
-                Err(err) => {
-                    self.leave();
-                    return Err(err);
-                }
-            };
-        }
-        let cap_doc = self.div(&cap_attr, caption, None);
+        self.div(&attr, caption, None)?;
         self.leave();
-        Ok(out + cap_doc?)
+        Ok(())
     }
 
     fn figure(
@@ -692,47 +714,47 @@ impl W<'_> {
         attr: &Attr,
         caption: &Caption,
         blocks: &[Block],
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         if self.has(Extension::ImplicitFigures)
             && attr.classes.is_empty()
             && attr.attributes.is_empty()
             && let [Block::Plain(inlines)] = blocks
             && let [Inline::Image(b)] = inlines.as_slice()
             && b.0.id.is_empty()
-            && let Some(doc) = self.try_implicit_figure(attr, caption, &b.0, &b.1, &b.2)?
+            && self.implicit_figure(attr, caption, &b.0, &b.1, &b.2)?
         {
-            return Ok(doc);
+            self.out.blankline();
+            return Ok(());
         }
         if self.has(Extension::RawHtml) {
-            return Ok(self.html_blocks(std::slice::from_ref(figure))? + blankline());
+            self.write_html(std::slice::from_ref(figure))?;
+            self.out.blankline();
+            return Ok(());
         }
         if self.has(Extension::FencedDivs)
             || self.has(Extension::NativeDivs)
             || !self.has(Extension::ImplicitFigures)
         {
-            return self.figure_div(attr, caption, blocks);
+            let mut attr = attr.clone();
+            attr.classes.retain(|c| c != "figure");
+            attr.classes.insert(0, "figure".into_text());
+            let caption = (!caption.long.is_empty()).then_some(caption.long.as_slice());
+            return self.div(&attr, blocks, caption);
         }
-        self.block_list(blocks)
+        self.write_blocks(blocks)
     }
 
+    /// Writes a figure as an image alone in its paragraph, or returns
+    /// `false` when this form cannot show the figure.
     #[inline(never)]
-    fn figure_div(&mut self, attr: &Attr, caption: &Caption, blocks: &[Block]) -> Result<Doc> {
-        let mut attr = attr.clone();
-        attr.classes.retain(|c| c != "figure");
-        attr.classes.insert(0, "figure".into_text());
-        let caption = (!caption.long.is_empty()).then_some(caption.long.as_slice());
-        self.div(&attr, blocks, caption)
-    }
-
-    #[inline(never)]
-    fn try_implicit_figure(
+    fn implicit_figure(
         &mut self,
         attr: &Attr,
         caption: &Caption,
         image_attr: &Attr,
         alt: &[Inline],
         target: &weavon_ast::Target,
-    ) -> Result<Option<Doc>> {
+    ) -> Result<bool> {
         let mut new_attr = image_attr.clone();
         new_attr
             .attributes
@@ -740,7 +762,7 @@ impl W<'_> {
         // Without `link_attributes`, the figure identifier and image
         // attributes cannot use implicit-figure Markdown syntax in Pandoc.
         if !self.has(Extension::LinkAttributes) && (!attr.id.is_empty() || !new_attr.is_empty()) {
-            return Ok(None);
+            return Ok(false);
         }
         let mut target = target.clone();
         if let Some(title) = target.title.strip_prefix("fig:") {
@@ -748,11 +770,7 @@ impl W<'_> {
         }
         let target = &target;
         new_attr.id = attr.id.clone();
-        let alt_text = if self.upper {
-            Text::from(stringify(alt).to_uppercase())
-        } else {
-            stringify(alt)
-        };
+        let alt_text = self.shown_text(alt);
         let has_alt = new_attr.attributes.iter().any(|(k, _)| k == "alt");
         if !has_alt && !alt.is_empty() && alt_text != self.caption_text(&caption.long)? {
             new_attr
@@ -769,9 +787,8 @@ impl W<'_> {
                 .attributes
                 .retain(|(k, v)| !(k == "alt" && v.is_empty()));
             let image = Inline::image(html_attr, alt_inlines(alt_text, alt), target.clone());
-            return Ok(Some(
-                self.html_blocks(&[Block::Plain(vec![image])])? + blankline(),
-            ));
+            self.write_html(&[Block::Plain(vec![image])])?;
+            return Ok(true);
         }
         let same_as_url = match caption.long.as_slice() {
             [Block::Plain(inlines) | Block::Para(inlines)] => match inlines.as_slice() {
@@ -788,10 +805,13 @@ impl W<'_> {
         };
         let images = self.images;
         let links = self.links;
-        let caption_doc = if same_as_url {
-            empty()
+        let inner = if same_as_url {
+            Tape::default()
         } else {
-            self.image_label(|w| Ok(w.caption_lines(&caption.long, (false, true))?.doc))?
+            self.repeated(true, |w| {
+                w.caption_lines(&caption.long, (false, true)).map(|_| ())
+            })?
+            .0
         };
         let has_nested = self.images != images || self.links != links;
         if self.is_wikilink_image(&new_attr) {
@@ -800,12 +820,10 @@ impl W<'_> {
             } else {
                 self.caption_text(&caption.long)?
             };
-            return Ok(Some(
-                self.wikilink_image(&new_attr, &caption_doc, &text, target) + blankline(),
-            ));
+            self.wikilink_image(&new_attr, &inner, &text, target);
+        } else {
+            self.write_image(&new_attr, &inner, has_nested, target);
         }
-        Ok(Some(
-            self.image_doc(&new_attr, caption_doc, has_nested, target) + blankline(),
-        ))
+        Ok(true)
     }
 }

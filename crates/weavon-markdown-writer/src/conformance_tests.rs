@@ -151,6 +151,7 @@ fn autolinks() -> Vec<Block> {
     ]
 }
 
+mod layout_tests;
 mod pandoc_314_round4_tests;
 mod pandoc_314_tests;
 mod rules_tests;

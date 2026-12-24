@@ -15,10 +15,12 @@ use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
 use weavon_core::{Context, Extension, ReferenceLocation};
 use weavon_layout::{
-    Doc, blankline, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, vcat,
+    Doc, Sink, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, tape_to_doc,
+    vcat,
 };
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
+use crate::out::Out;
 use crate::{Variant, W, depth_error};
 
 impl W<'_> {
@@ -82,22 +84,11 @@ impl W<'_> {
                 .or_insert(Val::Simple(value));
         }
         let width = crate::line_width_for(self.opts, self.variant);
-        let body = match conversion.template_body(template, &mut context, width) {
-            Some(mut out) => {
-                self.document(blocks, &mut out)?;
-                if let Some(text) = conversion.finish_template_body(out)? {
-                    return Ok(text.into_text());
-                }
-                Doc::default()
-            }
-            None => self.document_doc(blocks)?,
-        };
-        context
-            .0
-            .entry("body".to_owned())
-            .or_insert(Val::Simple(body));
+        let outer = std::mem::replace(&mut self.out, Out::new(Sink::recorder()));
+        self.document(blocks)?;
+        let body = std::mem::replace(&mut self.out, outer).into_tape();
         conversion
-            .render_template_owned(template, context, width)
+            .render_template_body(template, context, body, width)
             .map(Text::from)
     }
 
@@ -385,14 +376,22 @@ impl W<'_> {
         };
         self.toc_scan(blocks, &mut scan)?;
         let mut index = 0;
-        let mut out = self.toc_items(&scan.entries, &mut index, 0)?;
-        if self.opts.reference_location == ReferenceLocation::EndOfBlock {
-            let pending = self.pending_notes_and_refs()?;
-            if !pending.is_empty() {
-                out = out.above_blank(chomp(pending)) + blankline();
+        let toc = self.tape(|w| {
+            let start = w.out.mark();
+            w.toc_items(&scan.entries, &mut index, 0)?;
+            if w.opts.reference_location == ReferenceLocation::EndOfBlock
+                && w.below(start, true, |w| {
+                    let start = w.out.mark();
+                    w.write_pending(&[])?;
+                    w.out.chomp(start);
+                    Ok(())
+                })?
+            {
+                w.out.blankline();
             }
-        }
-        Ok(out)
+            Ok(())
+        })?;
+        Ok(tape_to_doc(&toc))
     }
 
     /// Finds the entries of the table of contents in the blocks of a
@@ -492,67 +491,52 @@ impl W<'_> {
         Ok(())
     }
 
-    /// Renders the entries at one depth of the list, from `index`, with
-    /// the entries below each one.
+    /// Writes the entries at one depth of the list, from `index`, with the
+    /// entries below each one.
     fn toc_items(
         &mut self,
         entries: &[TocEntry<'_>],
         index: &mut usize,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         self.enter()?;
-        self.list_level += 1;
-        let result = self.toc_items_at(entries, index, depth);
-        self.list_level -= 1;
-        self.leave();
-        result
-    }
-
-    fn toc_items_at(
-        &mut self,
-        entries: &[TocEntry<'_>],
-        index: &mut usize,
-        depth: usize,
-    ) -> Result<Doc> {
-        let mut items = Vec::new();
+        self.out.list_level += 1;
+        let bullet = self.bullet();
         while let Some(entry) = entries.get(*index) {
             if entry.depth < depth {
                 break;
             }
             *index += 1;
-            let mut body = self.toc_entry(entry)? + cr();
+            self.out.text(&bullet);
+            self.out.open_nest(bullet.len());
+            self.toc_entry(entry)?;
+            self.out.cr();
             if entries.get(*index).is_some_and(|next| next.depth > depth) {
-                body += self.toc_items(entries, index, depth + 1)?;
+                self.toc_items(entries, index, depth + 1)?;
             }
-            let width = if self.variant != Variant::Markua && self.has(Extension::FourSpaceRule) {
-                crate::run_length(self.opts.tab_stop).max(2)
-            } else {
-                2
-            };
-            let mark = if self.variant == Variant::Markua {
-                '*'
-            } else {
-                '-'
-            };
-            let bullet = format!("{mark}{}", " ".repeat(width - 1));
-            items.push(hang(width, literal(bullet), body));
+            self.out.close();
+            self.out.cr();
         }
         // A table of contents without entries is a blank line, as an
         // empty list in Pandoc.
-        Ok(vcat(items) + blankline())
+        self.out.blankline();
+        self.out.list_level -= 1;
+        self.leave();
+        Ok(())
     }
 
-    /// Renders the text of one entry: the section number and the content of
+    /// Writes the text of one entry: the section number and the content of
     /// the heading without its notes and links, as a link to the heading.
-    fn toc_entry(&mut self, entry: &TocEntry<'_>) -> Result<Doc> {
+    fn toc_entry(&mut self, entry: &TocEntry<'_>) -> Result<()> {
         let outer = std::mem::replace(&mut self.in_toc, true);
         let images = self.images;
-        let result = self.toc_entry_text(entry);
+        let inner = self.tape(|w| w.toc_entry_text(entry));
         self.in_toc = outer;
-        let inner = result?;
+        let inner = inner?;
         let has_image = self.images != images;
         if entry.id.is_empty() {
-            return Ok(inner);
+            self.out.append(&inner);
+            return Ok(());
         }
         // A format without link attributes drops the identifier of the entry.
         let id = if self.link_attributes() {
@@ -564,20 +548,18 @@ impl W<'_> {
         let target = weavon_ast::Target::new(weavon_ast::join_text!("#", entry.id), "");
         // The link takes the identifier prefix of the options.
         let collapsed = !self.shortcut_references();
-        Ok(self.link_with_inner(&attr, inner, has_image, &target, collapsed))
+        self.link_with_inner(&attr, &inner, has_image, &target, collapsed);
+        Ok(())
     }
 
-    fn toc_entry_text(&mut self, entry: &TocEntry<'_>) -> Result<Doc> {
-        let content =
-            self.inline_list(entry.inlines, entry.id.is_empty() && entry.number.is_none())?;
-        Ok(match &entry.number {
-            Some(number) => {
-                let attr = Attr::new("", vec![text_from("toc-section-number")], Vec::new());
-                let number = self.span(&attr, &[Inline::Str(number.clone())])?;
-                number + space() + content
-            }
-            None => content,
-        })
+    fn toc_entry_text(&mut self, entry: &TocEntry<'_>) -> Result<()> {
+        if let Some(number) = &entry.number {
+            let attr = Attr::new("", vec![text_from("toc-section-number")], Vec::new());
+            self.span(&attr, &[Inline::Str(number.clone())])?;
+            self.out.space();
+        }
+        let line_start = entry.id.is_empty() && entry.number.is_none();
+        self.write_inlines(entry.inlines, line_start)
     }
 }
 

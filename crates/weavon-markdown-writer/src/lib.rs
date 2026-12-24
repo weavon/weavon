@@ -24,6 +24,7 @@ mod llm;
 mod mdx;
 #[cfg(test)]
 mod native_tests;
+mod out;
 mod ssg;
 mod standalone;
 mod tables;
@@ -38,12 +39,15 @@ pub use uri::{autolink_label, escape_uri};
 use std::sync::Arc;
 use std::time::Instant;
 
-use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Pandoc, SortCold as _, Target, Text};
 use weavon_core::{
     CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
     WrapOption, Writer, WriterOptions,
 };
-use weavon_layout::{Doc, Parts, Stream, blankline, cr, empty, hang, literal, nest, space};
+use weavon_layout::{Sink, Tape, tape_to_doc};
+
+use crate::escape::Escapes;
+use crate::out::{Mark, Out};
 
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
@@ -114,9 +118,8 @@ pub fn write_round_trip_markdown(
 ) -> weavon_core::Result<Text> {
     let mut w = W::for_context(options, Variant::Markdown, context);
     w.round_trip = true;
-    let mut out = Stream::new(line_width_for(options, Variant::Markdown));
-    w.document(&doc.blocks, &mut out)?;
-    let body = out.finish().into_text();
+    w.document(&doc.blocks)?;
+    let body = w.finish().into_text();
     for message in std::mem::take(&mut w.messages) {
         context.report(message);
     }
@@ -162,12 +165,12 @@ pub(crate) fn write_dialect(
             if options.table_of_contents {
                 let _ = w.toc(blocks)?;
             }
-            let mut out = Stream::new(line_width_for(options, variant));
             if let Some(front_matter) = front_matter {
-                out.push(front_matter + blankline());
+                w.out.doc(&front_matter);
+                w.out.blankline();
             }
-            w.document(blocks, &mut out)?;
-            out.finish().into_text()
+            w.document(blocks)?;
+            w.finish().into_text()
         }
     };
     for message in std::mem::take(&mut w.messages) {
@@ -314,6 +317,8 @@ pub(crate) struct W<'a> {
     /// callout forms that need a longer fence around a nested callout.
     pub callout_fence: usize,
     pub ext: Extensions,
+    pub escapes: Escapes,
+    pub out: Out,
     /// The notes that wait for output. They are rendered with the other
     /// notes of their section, so that a note inside a note takes the
     /// number after the last waiting note, as in Pandoc.
@@ -321,7 +326,7 @@ pub(crate) struct W<'a> {
     /// The number of note numbers given so far.
     pub note_count: usize,
     /// The [`note_key`] of each note directly inside the notes that are
-    /// being written.
+    /// being written, in order.
     pub note_keys: Vec<usize>,
     /// The link references that wait for output.
     pub refs: Vec<LinkRef>,
@@ -356,9 +361,6 @@ pub(crate) struct W<'a> {
     /// `true` inside an entry of the table of contents, which drops notes
     /// and writes links as their content.
     pub in_toc: bool,
-    /// The number of fenced divs in the content written last, counted
-    /// through divs only: a list or a quote between two divs stops the count.
-    pub div_count: usize,
     /// `true` inside small caps that use upper-case text.
     pub upper: bool,
     /// `true` inside a superscript or subscript, where spaces need a backslash.
@@ -385,8 +387,6 @@ pub(crate) struct W<'a> {
     /// Exact integer text labels already claimed by earlier references (for
     /// example `"1"`, but not `"1 "` with trailing whitespace).
     pub used_ref_numbers: std::collections::BTreeSet<u64>,
-    /// The number of enclosing list items.
-    pub list_level: usize,
     /// The automatic identifiers of the headings written so far.
     pub heading_ids: weavon_core::shared::IdentifierSet,
     /// True while rendering the body of a CriticMarkup `{==…==}` comment
@@ -408,6 +408,8 @@ impl<'a> W<'a> {
             dialect: Dialect::Standard,
             callout_fence: 0,
             ext: opts.extensions,
+            escapes: Escapes::new(variant, opts.extensions, opts.prefer_ascii),
+            out: Out::new(Sink::new(line_width_for(opts, variant), usize::MAX)),
             notes: Vec::new(),
             note_count: 0,
             note_keys: Vec::new(),
@@ -429,8 +431,6 @@ impl<'a> W<'a> {
             in_section_flush: false,
             image_label_depth: 0,
             image_label_repeats: 0,
-            list_level: 0,
-            div_count: 0,
             upper: false,
             in_script: false,
             breaks_as_spaces: false,
@@ -511,6 +511,37 @@ impl<'a> W<'a> {
         self.depth = self.depth.saturating_sub(1);
     }
 
+    fn finish(&mut self) -> String {
+        std::mem::replace(&mut self.out, Out::new(Sink::recorder())).finish()
+    }
+
+    pub(crate) fn tape(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
+        let outer = self.out.begin();
+        let result = write(self);
+        let tape = self.out.end(outer);
+        result.map(|()| tape)
+    }
+
+    /// Puts a blank line or a line break before the output of `write` when
+    /// content came after `start`. Returns `true` when `write` wrote content.
+    pub(crate) fn below(
+        &mut self,
+        start: Mark,
+        blank: bool,
+        write: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<bool> {
+        let before = self.out.mark();
+        let gap = self
+            .out
+            .wrote_since(start)
+            .then(|| self.out.begin_gap(blank));
+        write(self)?;
+        if let Some(gap) = gap {
+            self.out.end_gap(gap);
+        }
+        Ok(self.out.wrote_since(before))
+    }
+
     /// Converts the metadata with this writer, without the variables.
     fn meta_context(
         &mut self,
@@ -524,11 +555,11 @@ impl<'a> W<'a> {
             max_depth,
             &mut |blocks| {
                 let mut w = writer.write_ref();
-                match w.opts.reference_location {
-                    ReferenceLocation::EndOfBlock => w.meta_blocks_end_of_block(blocks),
-                    ReferenceLocation::EndOfSection => w.meta_blocks_end_of_section(blocks),
-                    ReferenceLocation::EndOfDocument => w.block_list(blocks),
-                }
+                w.tape(|w| match w.opts.reference_location {
+                    ReferenceLocation::EndOfDocument => w.write_blocks(blocks),
+                    _ => w.write_with_notes(blocks, &[], true),
+                })
+                .map(|tape| tape_to_doc(&tape))
                 .map_err(Into::into)
             },
             &mut |inlines| {
@@ -540,169 +571,104 @@ impl<'a> W<'a> {
         )
     }
 
-    /// Renders `MetaBlocks` under `--reference-location=block`, flushing
-    /// waiting notes after each block in `blocks` without draining notes from
-    /// earlier metadata entries when `blocks` is empty.
-    fn meta_blocks_end_of_block(&mut self, blocks: &[Block]) -> Result<Doc> {
-        self.enter()?;
-        let mut out = empty();
-        let mut result = Ok(());
-        for (index, block) in blocks.iter().enumerate() {
-            let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-            let next = blocks.get(index + 1);
-            match self.block_with_spacing(previous, block, next) {
-                Ok(rendered) => out += rendered,
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
-            }
-            match self.pending_notes_and_refs() {
-                Ok(pending) if !pending.is_empty() => {
-                    out = out.above_blank(pending) + blankline();
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
-            }
-        }
-        self.leave();
-        result.map(|()| out)
-    }
-
-    /// Renders `MetaBlocks` under `--reference-location=section`, flushing
-    /// waiting notes and references before any top-level heading in `blocks`.
-    fn meta_blocks_end_of_section(&mut self, blocks: &[Block]) -> Result<Doc> {
-        self.enter()?;
-        let mut out = empty();
-        let mut result = Ok(());
-        for (index, block) in blocks.iter().enumerate() {
-            if !self.in_section_flush && matches!(block, Block::Header(..)) {
-                let saved = std::mem::replace(&mut self.in_section_flush, true);
-                let flushed = self.pending_notes_and_refs();
-                self.in_section_flush = saved;
-                match flushed {
-                    Ok(pending) if !pending.is_empty() => {
-                        let pending = if out.is_empty() {
-                            blankline() + pending
-                        } else {
-                            pending
-                        };
-                        out = out.above_blank(pending) + blankline();
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        result = Err(error);
-                        break;
-                    }
-                }
-            }
-            let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-            let next = blocks.get(index + 1);
-            match self.block_with_spacing(previous, block, next) {
-                Ok(rendered) => out += rendered,
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
-            }
-        }
-        self.leave();
-        result.map(|()| out)
-    }
-
-    fn document(&mut self, blocks: &[Block], out: &mut impl Parts) -> Result<()> {
+    /// `lead` puts a blank line before notes that come first.
+    fn write_with_notes(
+        &mut self,
+        blocks: &[Block],
+        outer: &[(usize, &[Block])],
+        lead: bool,
+    ) -> Result<()> {
         let location = self.opts.reference_location;
-        if location == ReferenceLocation::EndOfDocument {
-            self.block_list_into(blocks, out)?;
-        } else {
-            self.enter()?;
-            for (index, block) in blocks.iter().enumerate() {
-                if index.is_multiple_of(128) {
-                    self.check_deadline()?;
-                }
-                if location == ReferenceLocation::EndOfSection
-                    && !self.in_section_flush
-                    && matches!(block, Block::Header(..))
-                {
-                    let saved = std::mem::replace(&mut self.in_section_flush, true);
-                    let pending = self.pending_notes_and_refs();
-                    self.in_section_flush = saved;
-                    let pending = pending?;
-                    if !pending.is_empty() {
-                        // With a table of contents, Pandoc starts the body with
-                        // a blank line before the notes of the first section.
-                        let lead = out.is_empty()
-                            && self.opts.table_of_contents
-                            && self.opts.template.is_some();
-                        out.push_below_blank(if lead { blankline() + pending } else { pending });
-                        out.push(blankline());
-                    }
-                }
-                let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-                let next = blocks.get(index + 1);
-                out.push(self.block_with_spacing(previous, block, next)?);
-                if location == ReferenceLocation::EndOfBlock {
-                    let pending = self.pending_notes_and_refs()?;
-                    if !pending.is_empty() {
-                        out.push_below_blank(pending);
-                        out.push(blankline());
-                    }
+        self.enter()?;
+        let start = self.out.mark();
+        for (index, block) in blocks.iter().enumerate() {
+            if index.is_multiple_of(128) {
+                self.check_deadline()?;
+            }
+            if location == ReferenceLocation::EndOfSection
+                && !self.in_section_flush
+                && matches!(block, Block::Header(..))
+            {
+                self.in_section_flush = true;
+                let gap = (lead || self.out.wrote_since(start)).then(|| self.out.begin_gap(true));
+                let notes = self.out.mark();
+                self.write_pending(outer)?;
+                self.in_section_flush = false;
+                if self.out.wrote_since(notes) {
+                    self.out.blankline();
+                } else if let Some(gap) = gap {
+                    self.out.end_gap(gap);
                 }
             }
-            self.leave();
+            let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
+            self.block_with_spacing(previous, block, blocks.get(index + 1))?;
+            if location == ReferenceLocation::EndOfBlock
+                && self.below(start, true, |w| w.write_pending(outer))?
+            {
+                self.out.blankline();
+            }
         }
-        out.push_below_blank(self.pending_notes_and_refs()?);
+        self.leave();
         Ok(())
     }
 
-    fn document_doc(&mut self, blocks: &[Block]) -> Result<Doc> {
-        let mut out = empty();
-        self.document(blocks, &mut out)?;
-        Ok(out)
+    fn document(&mut self, blocks: &[Block]) -> Result<()> {
+        let start = self.out.mark();
+        if self.opts.reference_location == ReferenceLocation::EndOfDocument {
+            self.write_blocks(blocks)?;
+        } else {
+            // With a table of contents, Pandoc starts the body with a blank
+            // line before the notes of the first section.
+            let lead = self.opts.table_of_contents && self.opts.template.is_some();
+            self.write_with_notes(blocks, &[], lead)?;
+        }
+        self.below(start, true, |w| w.write_pending(&[]))?;
+        Ok(())
     }
 
-    /// Renders the notes and references that wait for output.
-    fn pending_notes_and_refs(&mut self) -> Result<Doc> {
-        self.pending_notes_and_refs_with_outer(&[])
+    #[cfg(test)]
+    fn document_doc(&mut self, blocks: &[Block]) -> Result<weavon_layout::Doc> {
+        self.tape(|w| w.document(blocks))
+            .map(|tape| tape_to_doc(&tape))
     }
 
-    /// Renders waiting notes (resolving inner notes against `outer`) and
-    /// waiting link references.
-    fn pending_notes_and_refs_with_outer(&mut self, outer: &[(usize, &[Block])]) -> Result<Doc> {
-        let mut notes_doc = empty();
-        let first: Vec<PendingNote> = std::mem::take(&mut self.notes);
-        self.note_generation(outer, first, &mut notes_doc)?;
+    /// Writes the notes and the link references that wait for output. An
+    /// inner note takes its content from `outer`.
+    fn write_pending(&mut self, outer: &[(usize, &[Block])]) -> Result<()> {
+        let start = self.out.mark();
+        let notes = std::mem::take(&mut self.notes);
+        self.note_generation(start, outer, notes)?;
         let refs = std::mem::take(&mut self.refs);
         self.pending_targets.clear();
         self.pending_target_index.clear();
-        let mut refs_doc = empty();
-        for reference in refs {
-            refs_doc = refs_doc.above(self.reference_line(&reference));
+        if refs.is_empty() {
+            return Ok(());
         }
-        if !refs_doc.is_empty() {
-            refs_doc = nest(2, refs_doc);
-            if self.opts.template.is_some() {
-                refs_doc += blankline();
+        self.below(start, true, |w| {
+            w.out.open_nest(2);
+            for (index, reference) in refs.iter().enumerate() {
+                if index > 0 {
+                    w.out.cr();
+                }
+                w.reference_line(reference);
             }
-        }
-        Ok(notes_doc.above_blank(refs_doc))
+            w.out.close();
+            if w.opts.template.is_some() {
+                w.out.blankline();
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
-    /// Renders one generation of waiting notes, then the notes that they
-    /// add. A note adds its inner notes to the end of the queue, so each
-    /// generation follows the previous one, and the numbers stay in the
-    /// order of Pandoc. An inner note takes its content from `outer`, the
-    /// notes of the previous generation, without a copy, so the work is
-    /// linear in the size of the notes. There is one recursion for each
-    /// generation, and each generation is at least one level deeper.
+    /// Writes one generation of waiting notes, then the notes that they add.
+    /// Pandoc numbers the inner notes after all notes of this generation. An
+    /// inner note takes its content from `outer` without a copy.
     fn note_generation(
         &mut self,
+        start: Mark,
         outer: &[(usize, &[Block])],
         notes: Vec<PendingNote>,
-        out: &mut Doc,
     ) -> Result<()> {
         if notes.is_empty() {
             return Ok(());
@@ -723,155 +689,100 @@ impl<'a> W<'a> {
         for (key, state) in sources {
             let blocks = match key {
                 None => copy.next().map(Vec::as_slice),
-                Some(key) => outer.iter().rev().find(|(k, _)| *k == key).map(|(_, b)| *b),
+                Some(key) => outer
+                    .binary_search_by_key(&key, |(key, _)| *key)
+                    .ok()
+                    .and_then(|index| outer.get(index))
+                    .map(|(_, blocks)| *blocks),
             };
             let blocks = blocks.ok_or_else(|| Error::App(text_from("A waiting note is lost")))?;
             items.push((blocks, state));
         }
-        let mut inner: Vec<(usize, &[Block])> = Vec::new();
-        let mut next_keys = Vec::new();
+        let mut inner = Vec::new();
         for (blocks, _) in &items {
-            for (k, b) in outer_notes(blocks) {
-                if !next_keys.contains(&k) {
-                    next_keys.push(k);
-                }
-                inner.push((k, b));
-            }
+            outer_notes(blocks, &mut inner);
         }
+        inner.sort_cold_by_key(|(key, _)| *key);
+        let next_keys = inner.iter().map(|(key, _)| *key).collect();
         let saved_keys = std::mem::replace(&mut self.note_keys, next_keys);
-        let mut result = Ok(());
         for (blocks, state) in &items {
-            match self.note_item(&inner, blocks, state) {
-                Ok(item) => *out = std::mem::take(out).above_blank(item),
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
-            }
+            self.below(start, true, |w| w.note_item(&inner, blocks, state))?;
         }
         self.note_keys = saved_keys;
-        result?;
         let next = std::mem::take(&mut self.notes);
-        self.note_generation(&inner, next, out)
+        self.note_generation(start, &inner, next)
     }
 
-    /// Renders one note at the nesting depth and in the state of its position.
     fn note_item(
         &mut self,
         inner: &[(usize, &[Block])],
         blocks: &[Block],
         note: &NoteState,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let depth = std::mem::replace(&mut self.depth, note.depth);
         let upper = std::mem::replace(&mut self.upper, note.upper);
         let breaks = std::mem::replace(&mut self.breaks_as_spaces, note.breaks_as_spaces);
-        let rendered = if self.opts.reference_location == ReferenceLocation::EndOfSection
-            && !self.in_section_flush
-        {
-            self.note_blocks_end_of_section(inner, blocks)
+        let starts_inline = matches!(blocks.first(), Some(Block::Para(_) | Block::Plain(_)));
+        let footnote = self.has(Extension::Footnotes) || self.variant == Variant::Markua;
+        let tab = run_length(self.opts.tab_stop);
+        let prefix = &self.opts.identifier_prefix;
+        let number = note.number;
+        let (marker, room) = if footnote {
+            (format!("[^{prefix}{number}]:"), tab)
         } else {
-            self.block_list(blocks)
+            (format!("[{prefix}{number}]"), tab.saturating_sub(2))
         };
+        self.out.text(&marker);
+        if starts_inline {
+            let pad = room.saturating_sub(marker.chars().count()).max(1);
+            self.out.text(&" ".repeat(pad));
+        } else {
+            self.out.cr();
+        }
+        if footnote {
+            self.out.open_nest(tab);
+        }
+        if self.opts.reference_location == ReferenceLocation::EndOfSection && !self.in_section_flush
+        {
+            self.write_with_notes(blocks, inner, true)?;
+        } else {
+            self.write_blocks(blocks)?;
+        }
+        if footnote {
+            self.out.close();
+        }
         self.depth = depth;
         self.upper = upper;
         self.breaks_as_spaces = breaks;
-        let rendered = rendered?;
-        Ok(self.wrap_note_item(blocks, note.number, rendered))
+        Ok(())
     }
 
-    #[inline(never)]
-    fn note_blocks_end_of_section(
-        &mut self,
-        inner: &[(usize, &[Block])],
-        blocks: &[Block],
-    ) -> Result<Doc> {
-        self.enter()?;
-        let mut out = empty();
-        let mut res = Ok(());
-        for (index, block) in blocks.iter().enumerate() {
-            if !self.in_section_flush && matches!(block, Block::Header(..)) {
-                let saved = std::mem::replace(&mut self.in_section_flush, true);
-                let flushed = self.pending_notes_and_refs_with_outer(inner);
-                self.in_section_flush = saved;
-                match flushed {
-                    Ok(pending) if !pending.is_empty() => {
-                        let flushed = if out.is_empty() {
-                            blankline() + pending
-                        } else {
-                            pending
-                        };
-                        out = out.above_blank(flushed) + blankline();
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        res = Err(e);
-                        break;
-                    }
-                }
-            }
-            let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
-            let next = blocks.get(index + 1);
-            match self.block_with_spacing(previous, block, next) {
-                Ok(doc) => out += doc,
-                Err(e) => {
-                    res = Err(e);
-                    break;
-                }
-            }
-        }
-        self.leave();
-        res.map(|()| out)
-    }
-
-    #[inline(never)]
-    fn wrap_note_item(&self, blocks: &[Block], number: usize, rendered: Doc) -> Doc {
-        let starts_inline = matches!(blocks.first(), Some(Block::Para(_) | Block::Plain(_)));
-        if self.has(Extension::Footnotes) || self.variant == Variant::Markua {
-            let marker = format!("[^{}{number}]:", self.opts.identifier_prefix);
-            let tab = crate::run_length(self.opts.tab_stop);
-            if rendered.is_empty() {
-                literal(marker) + cr()
-            } else if starts_inline {
-                let pad = tab.saturating_sub(marker.chars().count()).max(1);
-                hang(tab, literal(marker) + literal(" ".repeat(pad)), rendered)
-            } else {
-                literal(marker) + cr() + nest(tab, rendered)
-            }
-        } else {
-            let marker = format!("[{}{number}]", self.opts.identifier_prefix);
-            let tab = crate::run_length(self.opts.tab_stop);
-            let pad = tab.saturating_sub(marker.chars().count() + 2).max(1);
-            if starts_inline {
-                literal(marker) + literal(" ".repeat(pad)) + rendered
-            } else {
-                literal(marker) + cr() + rendered
-            }
-        }
-    }
-
-    fn reference_line(&self, reference: &LinkRef) -> Doc {
+    fn reference_line(&mut self, reference: &LinkRef) {
         let label = weavon_ast::join_text!("[", reference.label, "]:");
         // The destination goes to the next line only when the last line of the
         // label fills the line (the references have an indent of 2).
         let last_line = label.rsplit('\n').next().unwrap_or("");
         let full = line_width_for(self.opts, self.variant)
             .is_some_and(|width| 2 + weavon_layout::real_length(last_line) >= width);
-        let url_str = url_text(&reference.target.url);
-        let mut body = literal(url_str.clone());
-        if !reference.target.title.is_empty() {
-            body += space() + literal(weavon_ast::join_text!("\"", reference.target.title, "\""));
+        let url = url_text(&reference.target.url);
+        let title = &reference.target.title;
+        self.out.text(&label);
+        if full {
+            self.out.cr();
+        } else if !url.is_empty() || !title.is_empty() {
+            self.out.text(" ");
         }
-        let mut line = if full {
-            literal(label) + cr() + nest(2, body)
-        } else if url_str.is_empty() && reference.target.title.is_empty() {
-            literal(label)
-        } else {
-            literal(label) + literal(" ") + nest(2, body)
-        };
+        self.out.open_nest(2);
+        self.out.text(&url);
+        if !title.is_empty() {
+            self.out.space();
+            self.out.text(&weavon_ast::join_text!("\"", title, "\""));
+        }
+        self.out.close();
         if !reference.attr.is_empty() {
-            line += space() + self.attr_doc(&reference.attr);
+            self.out.space();
+            self.write_attr(&reference.attr);
         }
-        line
     }
 }
 
@@ -1043,19 +954,17 @@ pub(crate) fn deeper_than(blocks: &[Block], limit: usize) -> bool {
     false
 }
 
-/// Returns the notes in the blocks that no other note holds, by the
+/// Adds the notes in the blocks that no other note holds, by the
 /// address of the note element, with their content. The walk uses no
 /// recursion and does not go into the notes.
-fn outer_notes(blocks: &[Block]) -> impl Iterator<Item = (usize, &[Block])> {
+fn outer_notes<'b>(blocks: &'b [Block], notes: &mut Vec<(usize, &'b [Block])>) {
     let mut stack = vec![Level::Blocks(blocks)];
-    let mut notes = Vec::new();
     while let Some(level) = stack.pop() {
         for_each_child(level, |child| match child {
             Child::Level(list) => stack.push(list),
             Child::Note(note, inner) => notes.push((note_key(note), inner)),
         });
     }
-    notes.into_iter()
 }
 
 /// The key of a note element in [`W::note_keys`]: its address.
@@ -1078,10 +987,10 @@ pub(crate) fn table_size_error() -> Error {
 }
 
 /// Writes a URL for a link destination.
-pub(crate) fn url_text(url: &str) -> Text {
+pub(crate) fn url_text(url: &str) -> std::borrow::Cow<'_, str> {
     if url.contains(crate::inlines::is_haskell_space) {
-        weavon_ast::join_text!("<", url, ">").into_text()
+        weavon_ast::join_text!("<", url, ">").into()
     } else {
-        text_from(url)
+        url.into()
     }
 }

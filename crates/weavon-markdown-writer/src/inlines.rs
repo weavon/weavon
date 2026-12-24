@@ -6,9 +6,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
-use weavon_layout::{Doc, blankline, cr, empty, literal, space};
+use weavon_layout::{Doc, Tape, tape_to_doc};
 
-use crate::escape::is_interrupting_marker;
 use weavon_core::shared::{is_haskell_alphanum, stringify};
 
 use crate::{LinkRef, Variant, W};
@@ -18,21 +17,8 @@ mod images;
 mod links;
 mod scripts;
 
-use critic::{critic_kind, critic_marks};
+use critic::{critic_comment, critic_kind, critic_marks, critic_substitution};
 pub(crate) use images::alt_inlines;
-use links::destination;
-pub(crate) use links::reference_key;
-
-enum SpanStyle {
-    Underline,
-    SmallCaps,
-}
-
-enum SpanForm {
-    Span(&'static str),
-    Delimited(&'static str, &'static str),
-    Upper,
-}
 
 fn bare_citation_key(key: &str) -> bool {
     let is_key_char = |c| c == '_' || is_haskell_alphanum(c);
@@ -124,16 +110,15 @@ impl W<'_> {
         format!("{{{}}}", self.attr_parts(attr).join(" ")).into_text()
     }
 
-    /// The brace form of attributes, with a line break permitted between parts.
-    pub(crate) fn attr_doc(&self, attr: &Attr) -> Doc {
-        let mut out = literal("{");
+    pub(crate) fn write_attr(&mut self, attr: &Attr) {
+        self.out.text("{");
         for (index, part) in self.attr_parts(attr).into_iter().enumerate() {
             if index > 0 {
-                out += space();
+                self.out.space();
             }
-            out += literal(part);
+            self.out.text(&part);
         }
-        out + literal("}")
+        self.out.text("}");
     }
 }
 
@@ -152,16 +137,10 @@ pub(crate) fn longest_run(text: &str, c: char) -> usize {
     longest
 }
 
-/// A text whose line breaks are breaks of the layout.
-fn lines(text: &str) -> Doc {
-    let mut out = empty();
-    for (index, line) in text.split('\n').enumerate() {
-        if index > 0 {
-            out += cr();
-        }
-        out += literal(line);
-    }
-    out
+/// Returns `true` when the exclamation mark at the end of `text` would make
+/// an image of the bracket that `next` starts with.
+pub(crate) fn would_make_image(text: &str, next: Option<&Inline>) -> bool {
+    text.ends_with('!') && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
 }
 
 /// Returns `true` when the element ends a line or a word for the purpose of
@@ -174,107 +153,114 @@ fn is_separator(inline: Option<&Inline>) -> bool {
 }
 
 impl W<'_> {
-    /// Renders a list of inlines that starts at the start of a line.
-    pub(crate) fn inlines(&mut self, inlines: &[Inline]) -> Result<Doc> {
-        self.inline_list(inlines, true)
-    }
-
     /// Renders a list of inlines. `line_start` is `true` when the first
     /// element is at the start of a line.
     pub(crate) fn inline_list(&mut self, inlines: &[Inline], line_start: bool) -> Result<Doc> {
-        self.inline_list_with_breaks(inlines, line_start, line_start)
+        self.tape(|w| w.write_inlines(inlines, line_start))
+            .map(|tape| tape_to_doc(&tape))
     }
 
-    /// Renders a list of inlines where `line_start` applies to the first
+    /// Writes a list of inlines. `line_start` is `true` when the first
+    /// element is at the start of a line.
+    pub(crate) fn write_inlines(&mut self, inlines: &[Inline], line_start: bool) -> Result<()> {
+        self.write_inlines_with_breaks(inlines, line_start, line_start)
+    }
+
+    /// Writes a list of inlines where `line_start` applies to the first
     /// element and `breaks_start_line` applies after any `LineBreak`.
-    pub(crate) fn inline_list_with_breaks(
+    pub(crate) fn write_inlines_with_breaks(
         &mut self,
         inlines: &[Inline],
         line_start: bool,
         breaks_start_line: bool,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         self.enter()?;
-        let result = self.inline_list_inner(inlines, line_start, breaks_start_line);
+        self.out.open_inlines();
+        self.write_inline_list(inlines, line_start, breaks_start_line)?;
+        self.out.close_inlines();
         self.leave();
-        let out = result?;
-        let in_list = self.list_level > 0;
-        Ok(weavon_layout::freeze_space_before(out, |word| {
-            is_interrupting_marker(word, in_list)
-        }))
+        Ok(())
     }
 
-    fn inline_list_inner(
+    fn write_inline_list(
         &mut self,
         inlines: &[Inline],
         line_start: bool,
         breaks_start_line: bool,
-    ) -> Result<Doc> {
-        let mut out = empty();
+    ) -> Result<()> {
         let mut at_start = line_start;
-        // The index of the next inline to render; a CriticMarkup form can
-        // use more than one inline.
-        let mut skip = 0;
-        for (index, inline) in inlines.iter().enumerate() {
-            if index < skip {
-                continue;
-            }
-            let inline = match inline {
-                Inline::LineBreak | Inline::SoftBreak if self.breaks_as_spaces => &Inline::Space,
-                _ => inline,
-            };
-            let next = inlines.get(index + 1);
-            if let Some((old, new)) = self.critic_substitution(inline, next) {
-                skip = index + 2;
-                at_start = false;
-                out += self.critic_pair(old, new)?;
-                continue;
-            }
-            if let Some((range, note, end)) = self.critic_comment(inlines, index) {
-                skip = end + 1;
-                at_start = false;
-                out += self.critic_note(range, note)?;
-                // The end mark can hold other marks, such as the end of
-                // another comment or a bookmark anchor. They stay.
-                if let Some(Inline::Span(mark)) = inlines.get(end)
-                    && !mark.1.is_empty()
-                {
-                    out += self.inline_list(&mark.1, false)?;
+        let critic = !self.plain() && self.has(Extension::XCriticmarkup);
+        let soft_break_is_space = self.breaks_as_spaces
+            || self.opts.wrap_text != WrapOption::WrapPreserve
+            || self.in_heading && !self.heading_has_breaks
+            || !self.plain() && self.has(Extension::HardLineBreaks);
+        let plain_words = !self.upper && !self.in_script;
+        let mut index = 0;
+        while let Some(inline) = inlines.get(index) {
+            if plain_words && !at_start {
+                let words = self
+                    .out
+                    .words(inlines.at(index..), &self.escapes, soft_break_is_space);
+                if words > 0 {
+                    index += words;
+                    continue;
                 }
-                continue;
             }
-            let doc = match inline {
-                Inline::Str(text) => self.render_str(text, at_start, next),
-                Inline::SoftBreak
-                    if self.opts.wrap_text == WrapOption::WrapPreserve
-                        && (!self.in_heading || self.heading_has_breaks)
-                        && !(!self.plain() && self.has(Extension::HardLineBreaks)) =>
-                {
-                    cr()
+            index += 1;
+            let next = inlines.get(index);
+            if critic {
+                if let Some((old, new)) = critic_substitution(inline, next) {
+                    index += 1;
+                    at_start = false;
+                    self.critic_pair(old, new)?;
+                    continue;
                 }
-                Inline::Space | Inline::SoftBreak if self.in_script => literal("\\ "),
-                Inline::Space | Inline::SoftBreak => space(),
-                Inline::LineBreak => self.line_break(),
-                other => self.inline(other, inlines.at(index + 1..))?,
-            };
+                if let Some((range, note, end)) = critic_comment(inlines, index - 1) {
+                    index = end + 1;
+                    at_start = false;
+                    self.critic_note(range, note)?;
+                    // The end mark can hold other marks, such as the end of
+                    // another comment or a bookmark anchor. They stay.
+                    if let Some(Inline::Span(mark)) = inlines.get(end)
+                        && !mark.1.is_empty()
+                    {
+                        self.write_inlines(&mark.1, false)?;
+                    }
+                    continue;
+                }
+            }
+            match inline {
+                Inline::Str(text) => self.write_str(text, at_start, next),
+                Inline::LineBreak if !self.breaks_as_spaces => self.write_line_break(),
+                Inline::SoftBreak if !soft_break_is_space => self.out.cr(),
+                Inline::Space | Inline::SoftBreak | Inline::LineBreak => {
+                    if self.in_script {
+                        self.out.text("\\ ");
+                    } else {
+                        self.out.space();
+                    }
+                }
+                other => self.write_inline(other, inlines.at(index..))?,
+            }
             // Pandoc separates math from a following digit or empty text
             // with an HTML comment in each form of the math, also when it
             // converts the math.
-            let digit_after = matches!(inline, Inline::Math(..))
+            if matches!(inline, Inline::Math(..))
                 && matches!(next, Some(Inline::Str(s))
-                    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()));
-            let doc = if !digit_after || self.variant == Variant::Markua {
-                doc
-            } else {
-                self.append_math_separator(doc)
-            };
-            at_start = matches!(inline, Inline::LineBreak) && breaks_start_line && !self.in_heading;
-            out += doc;
+                    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()))
+                && self.variant != Variant::Markua
+            {
+                self.write_math_separator();
+            }
+            at_start = matches!(inline, Inline::LineBreak)
+                && !self.breaks_as_spaces
+                && breaks_start_line
+                && !self.in_heading;
         }
-        Ok(out)
+        Ok(())
     }
 
-    #[inline(never)]
-    fn render_str(&self, text: &str, at_start: bool, next: Option<&Inline>) -> Doc {
+    fn write_str(&mut self, text: &str, at_start: bool, next: Option<&Inline>) {
         let upper;
         let text = if self.upper {
             upper = text.to_uppercase();
@@ -282,182 +268,166 @@ impl W<'_> {
         } else {
             text
         };
-        let escaped = self.escape_text(text);
-        let mut escaped = if at_start {
-            self.escape_line_start(text, escaped, is_separator(next))
-        } else {
-            escaped
-        };
-        if text.ends_with('!')
-            && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
-            && escaped.ends_with('!')
-        {
-            let prefix = escaped.at(..escaped.len() - 1);
-            escaped = weavon_ast::join_text!(prefix, "\\!").into_text();
+        let mut escaped = self.escape_text(text);
+        if at_start {
+            escaped = self.escape_line_start(text, escaped, is_separator(next));
         }
-        literal(escaped)
+        if would_make_image(text, next)
+            && let Some(prefix) = escaped.strip_suffix('!')
+        {
+            escaped = weavon_ast::join_text!(prefix, "\\!").into();
+        }
+        self.out.text(&escaped);
     }
 
-    #[inline(never)]
-    fn append_math_separator(&mut self, doc: Doc) -> Doc {
+    fn write_math_separator(&mut self) {
         if self.has(Extension::RawAttribute) {
-            doc + literal("`<!-- -->`{=html}")
+            self.out.text("`<!-- -->`{=html}");
         } else if self.has(Extension::RawHtml) {
-            doc + literal(self.separator_comment())
+            self.out.text(self.separator_comment());
         } else {
             self.messages
                 .push(LogMessage::InlineNotRendered(weavon_native::show_inline(
                     &Inline::raw_inline(Format::new("html"), "<!-- -->".into_text()),
                     self.max_depth,
                 )));
-            doc
         }
     }
 
-    pub(crate) fn line_break(&self) -> Doc {
-        if self.in_heading && self.variant == Variant::Commonmark && !self.plain() {
-            return if self.has(Extension::HardLineBreaks) {
-                cr()
+    pub(crate) fn write_line_break(&mut self) {
+        let commonmark = self.variant == Variant::Commonmark;
+        if self.in_heading && !commonmark {
+            if self.in_script {
+                self.out.text("\\ ");
             } else {
-                literal("\\") + cr()
-            };
+                self.out.space();
+            }
+            return;
         }
-        if self.in_heading {
-            return if self.in_script {
-                literal("\\ ")
-            } else {
-                space()
-            };
+        if !self.plain() && self.variant != Variant::Markua && !self.has(Extension::HardLineBreaks)
+        {
+            let escaped = commonmark || self.has(Extension::EscapedLineBreaks);
+            self.out.text(if escaped { "\\" } else { "  " });
         }
-        if self.plain() || self.variant == Variant::Markua || self.has(Extension::HardLineBreaks) {
-            return cr();
-        }
-        if self.variant == Variant::Commonmark || self.has(Extension::EscapedLineBreaks) {
-            literal("\\") + cr()
-        } else {
-            literal("  ") + cr()
-        }
+        self.out.cr();
     }
 
-    fn inline(&mut self, inline: &Inline, rest: &[Inline]) -> Result<Doc> {
+    fn write_inline(&mut self, inline: &Inline, rest: &[Inline]) -> Result<()> {
         let plain = self.plain();
         if self.in_toc {
             // An entry of the table of contents has no notes and no links.
             match inline {
-                Inline::Note(_) => return Ok(empty()),
-                Inline::Link(b) => {
-                    let (_, content, _) = &**b;
-                    return self.inline_list(content, false);
-                }
+                Inline::Note(_) => return Ok(()),
+                Inline::Link(b) => return self.write_inlines(&b.1, false),
                 _ => {}
             }
         }
-        Ok(match inline {
-            Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak => empty(),
-            Inline::Emph(content) if matches!(content.as_slice(), [Inline::Emph(_)]) => {
-                // Pandoc writes directly nested emphasis as no emphasis.
-                match content.as_slice() {
-                    [Inline::Emph(inner)] => self.inline_list(inner, false)?,
-                    _ => empty(),
-                }
-            }
+        match inline {
+            Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak => {}
             Inline::Emph(content) => {
+                // Pandoc writes directly nested emphasis as no emphasis.
+                if let [Inline::Emph(inner)] = content.as_slice() {
+                    return self.write_inlines(inner, false);
+                }
                 let mark = match (plain, self.has(Extension::Gutenberg) && !self.in_math) {
                     (false, _) => "*",
                     (true, true) => "_",
                     (true, false) => "",
                 };
-                self.delimited(content, mark, mark)?
-            }
-            Inline::Strong(content) if plain && self.has(Extension::Gutenberg) => {
-                let outer = std::mem::replace(&mut self.upper, true);
-                let inner = self.delimited(content, "", "");
-                self.upper = outer;
-                inner?
+                self.delimited(content, mark, mark)?;
             }
             Inline::Strong(content) => {
+                let outer = self.upper;
+                self.upper |= plain && self.has(Extension::Gutenberg);
                 let mark = if plain { "" } else { "**" };
-                self.delimited(content, mark, mark)?
+                self.delimited(content, mark, mark)?;
+                self.upper = outer;
             }
             Inline::Strikeout(content) => {
-                if self.variant == Variant::Markua || self.has(Extension::Strikeout) {
-                    self.delimited(content, "~~", "~~")?
-                } else if self.has(Extension::RawHtml) {
-                    self.delimited(content, "<s>", "</s>")?
-                } else {
-                    self.delimited(content, "", "")?
-                }
+                let (open, close) =
+                    if self.variant == Variant::Markua || self.has(Extension::Strikeout) {
+                        ("~~", "~~")
+                    } else if self.has(Extension::RawHtml) {
+                        ("<s>", "</s>")
+                    } else {
+                        ("", "")
+                    };
+                self.delimited(content, open, close)?;
             }
             Inline::Superscript(content) => self.script(content, true)?,
             Inline::Subscript(content) => self.script(content, false)?,
-            Inline::SmallCaps(content) => self.styled_span(SpanStyle::SmallCaps, content)?,
-            Inline::Underline(content) if content.is_empty() => empty(),
-            Inline::Underline(content) => self.styled_span(SpanStyle::Underline, content)?,
+            Inline::SmallCaps(content) => self.small_caps(content)?,
+            Inline::Underline(content) => self.underline(content)?,
             Inline::Quoted(kind, content) => {
-                let inner = self.inline_list(content, false)?;
-                self.wrap_quoted(*kind, inner)
+                let (open, close) = self.quote_marks(*kind);
+                self.enclosed(content, open, close)?;
             }
             Inline::Cite(b) => {
                 let (citations, fallback) = &**b;
-                self.cite(citations, fallback)?
+                self.cite(citations, fallback)?;
             }
             Inline::Code(b) => {
                 let (attr, text) = &**b;
-                self.code(attr, text)
+                self.code(attr, text);
             }
             Inline::Math(kind, text) => self.math(*kind, text)?,
             Inline::RawInline(b) => {
                 let (format, text) = &**b;
-                self.inline_raw(inline, format, text)
+                self.inline_raw(inline, format, text);
             }
             Inline::Link(b) => {
                 let (attr, content, target) = &**b;
                 let collapsed = !self.shortcut_references() || continues_reference(rest);
-                self.link(attr, content, target, collapsed)?
+                self.link(attr, content, target, collapsed)?;
             }
             Inline::Image(b) => {
                 let (attr, content, target) = &**b;
-                self.image(attr, content, target)?
+                self.image(attr, content, target)?;
             }
             Inline::Note(blocks) => self.inline_note(inline, blocks)?,
             Inline::Span(b) => {
                 let (attr, content) = &**b;
-                self.span(attr, content)?
+                self.span(attr, content)?;
             }
-        })
+        }
+        Ok(())
     }
 
-    #[inline(never)]
-    fn wrap_quoted(&self, kind: QuoteType, inner: Doc) -> Doc {
+    fn quote_marks(&self, kind: QuoteType) -> (&'static str, &'static str) {
         let ascii = self.has(Extension::Smart) || self.variant == Variant::Markua;
-        let (open, close) = match (kind, ascii, self.opts.prefer_ascii) {
+        match (kind, ascii, self.opts.prefer_ascii) {
             (QuoteType::SingleQuote, true, _) => ("'", "'"),
             (QuoteType::DoubleQuote, true, _) => ("\"", "\""),
             (QuoteType::SingleQuote, false, true) => ("&lsquo;", "&rsquo;"),
             (QuoteType::DoubleQuote, false, true) => ("&ldquo;", "&rdquo;"),
             (QuoteType::SingleQuote, false, false) => ("\u{2018}", "\u{2019}"),
             (QuoteType::DoubleQuote, false, false) => ("\u{201C}", "\u{201D}"),
-        };
-        literal(open) + inner + literal(close)
+        }
+    }
+
+    fn enclosed(&mut self, content: &[Inline], open: &str, close: &str) -> Result<()> {
+        self.out.text(open);
+        self.write_inlines(content, false)?;
+        self.out.text(close);
+        Ok(())
     }
 
     #[inline(never)]
-    fn inline_raw(&mut self, inline: &Inline, format: &Format, text: &str) -> Doc {
+    fn inline_raw(&mut self, inline: &Inline, format: &Format, text: &str) {
         let name = format.as_str().to_lowercase();
-        self.raw_inline(&name, text).unwrap_or_else(|| {
+        if !self.raw_inline(&name, text) {
             self.messages
                 .push(LogMessage::InlineNotRendered(weavon_native::show_inline(
                     inline,
                     self.max_depth,
                 )));
-            empty()
-        })
+        }
     }
 
     #[inline(never)]
-    fn inline_note(&mut self, inline: &Inline, blocks: &[weavon_ast::Block]) -> Result<Doc> {
+    fn inline_note(&mut self, inline: &Inline, blocks: &[weavon_ast::Block]) -> Result<()> {
         let key = crate::note_key(inline);
-        let body = if self.note_keys.contains(&key) {
+        let body = if self.note_keys.binary_search(&key).is_ok() {
             crate::NoteBody::Inner(key)
         } else {
             // The copy of a deeper tree could overflow the stack.
@@ -483,27 +453,55 @@ impl W<'_> {
                     || self.breaks_as_spaces,
             },
         });
-        Ok(
-            if self.has(Extension::Footnotes) || self.variant == Variant::Markua {
-                literal(format!("[^{}{number}]", self.opts.identifier_prefix))
-            } else {
-                literal(format!("[{}{number}]", self.opts.identifier_prefix))
-            },
-        )
+        let caret = if self.has(Extension::Footnotes) || self.variant == Variant::Markua {
+            "^"
+        } else {
+            ""
+        };
+        let prefix = &self.opts.identifier_prefix;
+        self.out.text(&format!("[{caret}{prefix}{number}]"));
+        Ok(())
     }
 
-    /// Renders content between delimiters. Outer breakable spaces and line
-    /// breaks go outside non-HTML delimiters, and empty content gives nothing.
-    fn delimited(&mut self, content: &[Inline], open: &str, close: &str) -> Result<Doc> {
+    /// Returns `true` when the output of `content` has a text, not a break, at
+    /// its start and at its end.
+    fn has_text_edges(&self, content: &[Inline]) -> bool {
+        self.has_text_edge(content, <[Inline]>::first)
+            && self.has_text_edge(content, <[Inline]>::last)
+    }
+
+    fn has_text_edge(
+        &self,
+        mut content: &[Inline],
+        edge: impl Fn(&[Inline]) -> Option<&Inline>,
+    ) -> bool {
+        loop {
+            match edge(content) {
+                Some(Inline::Emph(inner) | Inline::Strong(inner)) => content = inner,
+                Some(Inline::Str(text)) => {
+                    return !text.is_empty() && !text.starts_with('\n') && !text.ends_with('\n');
+                }
+                Some(Inline::Quoted(..)) => return true,
+                Some(Inline::Code(..) | Inline::Link(..)) => return !self.plain() && !self.in_toc,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Outer breakable spaces and line breaks go outside non-HTML delimiters.
+    fn delimited(&mut self, content: &[Inline], open: &str, close: &str) -> Result<()> {
         if content.is_empty() {
-            return Ok(empty());
+            return Ok(());
         }
-        let inner = self.inline_list(content, false)?;
-        if open.starts_with('<') {
-            return Ok(literal(open) + inner + literal(close));
+        if open.is_empty() {
+            return self.write_inlines(content, false);
         }
-        let (lead, mid, trail) = weavon_layout::split_edges(inner);
-        Ok(lead + (literal(open) + mid + literal(close)) + trail)
+        if open.starts_with('<') || self.has_text_edges(content) {
+            return self.enclosed(content, open, close);
+        }
+        let inner = self.tape(|w| w.write_inlines(content, false))?;
+        self.out.append_enclosed(&inner, open, close);
+        Ok(())
     }
 
     /// Returns the attributes with the identifier prefix of the options
@@ -522,53 +520,40 @@ impl W<'_> {
         self.has(Extension::LinkAttributes) || self.has(Extension::Attributes)
     }
 
-    /// Renders lines of inlines joined with hard line breaks.
-    pub(crate) fn inline_lines(&mut self, parts: &[&[Inline]]) -> Result<Doc> {
-        let mut out = empty();
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                out += self.line_break();
-            }
-            out += self.inline_list(part, true)?;
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn code(&self, attr: &Attr, text: &str) -> Doc {
+    pub(crate) fn code(&mut self, attr: &Attr, text: &str) {
         if self.plain() {
-            return literal(text);
+            return self.out.text(text);
         }
-        let ticks = "`".repeat(longest_run(text, '`') + 1);
-        let pad = if text.contains('`') { " " } else { "" };
-        let out = literal(format!("{ticks}{pad}{text}{pad}{ticks}"));
+        if text.contains('`') {
+            let ticks = "`".repeat(longest_run(text, '`') + 1);
+            self.out.parts(&[&ticks, " ", text, " ", &ticks]);
+        } else {
+            self.out.parts(&["`", text, "`"]);
+        }
         if self.variant == Variant::Markua {
-            return out + self.markua_attrs(attr, "", "").map_or_else(empty, literal);
-        }
-        if !attr.is_empty()
+            if let Some(attrs) = self.markua_attrs(attr, "", "") {
+                self.out.text(&attrs);
+            }
+        } else if !attr.is_empty()
             && (self.has(Extension::InlineCodeAttributes) || self.has(Extension::Attributes))
         {
-            return out + self.attr_doc(&self.prefixed(attr));
+            self.write_attr(&self.prefixed(attr));
         }
-        out
     }
 
-    fn math(&mut self, kind: MathType, text: &str) -> Result<Doc> {
+    fn math(&mut self, kind: MathType, text: &str) -> Result<()> {
         let display = kind == MathType::DisplayMath;
         if self.variant == Variant::Markua {
-            return Ok(if display {
-                let text = text.strip_suffix('\n').unwrap_or(text);
-                blankline()
-                    + literal("{format: latex}")
-                    + cr()
-                    + literal("```")
-                    + cr()
-                    + literal(text)
-                    + cr()
-                    + literal("```")
-                    + blankline()
+            if display {
+                self.out.blankline();
+                self.out.text("{format: latex}");
+                self.out.cr();
+                self.write_fenced("```", text.strip_suffix('\n').unwrap_or(text), "```");
+                self.out.blankline();
             } else {
-                literal(weavon_ast::join_text!("`", text, "`$"))
-            });
+                self.out.text(&weavon_ast::join_text!("`", text, "`$"));
+            }
+            return Ok(());
         }
         let text = if display { text } else { text.trim() };
         let syntax = [
@@ -579,35 +564,38 @@ impl W<'_> {
         ]
         .into_iter()
         .find(|extension| self.has(*extension));
-        Ok(match (syntax, display) {
+        let (open, close) = match (syntax, display) {
             (None, _) => return self.math_fallback(kind, text),
             (Some(Extension::TexMathGfm), true) => {
-                let text = text.trim_matches('\n');
-                cr() + literal("``` math") + cr() + literal(text) + cr() + literal("```") + cr()
+                self.out.cr();
+                self.write_fenced("``` math", text.trim_matches('\n'), "```");
+                self.out.cr();
+                return Ok(());
             }
-            (Some(Extension::TexMathGfm), false) => {
-                literal(weavon_ast::join_text!("$`", text, "`$"))
-            }
-            (Some(Extension::TexMathDollars), true) => {
-                literal(weavon_ast::join_text!("$$", text, "$$"))
-            }
-            (Some(Extension::TexMathDollars), false) => {
-                literal(weavon_ast::join_text!("$", text, "$"))
-            }
-            (Some(Extension::TexMathSingleBackslash), true) => {
-                literal(weavon_ast::join_text!("\\[", text, "\\]"))
-            }
-            (Some(Extension::TexMathSingleBackslash), false) => {
-                literal(weavon_ast::join_text!("\\(", text, "\\)"))
-            }
-            (Some(_), true) => literal(weavon_ast::join_text!("\\\\[", text, "\\\\]")),
-            (Some(_), false) => literal(weavon_ast::join_text!("\\\\(", text, "\\\\)")),
-        })
+            (Some(Extension::TexMathGfm), false) => ("$`", "`$"),
+            (Some(Extension::TexMathDollars), true) => ("$$", "$$"),
+            (Some(Extension::TexMathDollars), false) => ("$", "$"),
+            (Some(Extension::TexMathSingleBackslash), true) => ("\\[", "\\]"),
+            (Some(Extension::TexMathSingleBackslash), false) => ("\\(", "\\)"),
+            (Some(_), true) => ("\\\\[", "\\\\]"),
+            (Some(_), false) => ("\\\\(", "\\\\)"),
+        };
+        self.out.parts(&[open, text, close]);
+        Ok(())
+    }
+
+    /// Writes text on its own lines between two fences.
+    pub(crate) fn write_fenced(&mut self, open: &str, text: &str, close: &str) {
+        self.out.text(open);
+        self.out.cr();
+        self.out.text(text);
+        self.out.cr();
+        self.out.text(close);
     }
 
     /// Writes math when the format has no math syntax: the conversion of
     /// `weavon-math` as inlines, or the TeX in dollars with a warning.
-    fn math_fallback(&mut self, kind: MathType, tex: &str) -> Result<Doc> {
+    fn math_fallback(&mut self, kind: MathType, tex: &str) -> Result<()> {
         let display = kind == MathType::DisplayMath;
         let remaining = self.max_depth.saturating_sub(self.depth);
         let inlines = match weavon_math::to_inlines(kind, tex, remaining) {
@@ -625,18 +613,23 @@ impl W<'_> {
         };
         let outer_math = std::mem::replace(&mut self.in_math, !display);
         let outer_upper = std::mem::replace(&mut self.upper, false);
-        let body = self.inline_list(&inlines, false);
+        if display {
+            self.out.cr();
+        }
+        self.write_inlines(&inlines, false)?;
+        if display {
+            self.out.cr();
+        }
         self.in_math = outer_math;
         self.upper = outer_upper;
-        let body = body?;
-        Ok(if display { cr() + body + cr() } else { body })
+        Ok(())
     }
 
-    pub(crate) fn raw_inline(&self, format: &str, text: &str) -> Option<Doc> {
-        if self.plain() && format == FormatId::Plain {
-            return Some(literal(text));
-        }
+    /// Writes raw text of `format`, or returns `false` when the output
+    /// format drops it.
+    pub(crate) fn raw_inline(&mut self, format: &str, text: &str) -> bool {
         let own = match self.variant {
+            Variant::Plain => format == FormatId::Plain,
             Variant::Commonmark => {
                 matches!(
                     FormatId::from_name(format),
@@ -649,208 +642,143 @@ impl W<'_> {
                 )
             }
             Variant::Markdown => format.starts_with("markdown"),
-            _ => false,
+            Variant::Markua => false,
         };
         if own {
-            return Some(literal(text));
+            self.out.text(text);
+            return true;
         }
         if self.has(Extension::RawAttribute) {
             let ticks = "`".repeat(longest_run(text, '`') + 1);
-            return Some(literal(format!("{ticks}{text}{ticks}{{={format}}}")));
+            self.out.text(&format!("{ticks}{text}{ticks}{{={format}}}"));
+            return true;
         }
-        let html = matches!(
-            FormatId::from_name(format),
-            Some(FormatId::Html | FormatId::Html4 | FormatId::Html5)
-        );
+        let html = self.has(Extension::RawHtml)
+            && matches!(
+                FormatId::from_name(format),
+                Some(FormatId::Html | FormatId::Html4 | FormatId::Html5)
+            );
+        if html && self.has(Extension::XMdxSafe) {
+            self.out.text(&crate::mdx::sanitize_html(text));
+            return true;
+        }
         let tex = format == FormatId::Latex || format == "tex";
-        if html && self.has(Extension::RawHtml) && self.has(Extension::XMdxSafe) {
-            return Some(literal(crate::mdx::sanitize_html(text)));
+        let shown = html || tex && self.has(Extension::RawTex);
+        if shown {
+            self.out.text(text);
         }
-        (html && self.has(Extension::RawHtml) || tex && self.has(Extension::RawTex))
-            .then(|| literal(text))
+        shown
     }
 
-    fn cite(&mut self, citations: &[Citation], fallback: &[Inline]) -> Result<Doc> {
-        if !self.has(Extension::Citations) || citations.is_empty() {
-            return self.inline_list(fallback, false);
+    fn cite(&mut self, citations: &[Citation], fallback: &[Inline]) -> Result<()> {
+        if !self.has(Extension::Citations) {
+            return self.write_inlines(fallback, false);
         }
-        let first_in_text = citations
-            .first()
-            .is_some_and(|c| c.mode == CitationMode::AuthorInText);
-        let mut parts = Vec::new();
-        let mut in_text_suffix = empty();
-        for (index, citation) in citations.iter().enumerate() {
-            let in_text = index == 0 && first_in_text;
-            let mut part = empty();
-            if !citation.prefix.is_empty() && !in_text {
-                part += self.inline_list(&citation.prefix, false)? + space();
+        let Some((first, rest)) = citations.split_first() else {
+            return self.write_inlines(fallback, false);
+        };
+        let mut group = citations;
+        if first.mode == CitationMode::AuthorInText {
+            // The suffix of an author-in-text citation opens the bracket
+            // group of the other citations.
+            self.citation_key(first);
+            let suffix = self.tape(|w| w.write_inlines(&first.suffix, false))?;
+            if suffix.is_empty() && rest.is_empty() {
+                return Ok(());
             }
-            let dash = if citation.mode == CitationMode::SuppressAuthor {
-                "-"
-            } else {
-                ""
+            self.out.space();
+            self.out.text("[");
+            if !suffix.is_empty() {
+                self.out.append(&suffix);
+                if !rest.is_empty() {
+                    self.out.text(";");
+                    self.out.space();
+                }
+            }
+            group = rest;
+        } else {
+            self.out.text("[");
+        }
+        for (index, citation) in group.iter().enumerate() {
+            if index > 0 {
+                self.out.text("; ");
+            }
+            if !citation.prefix.is_empty() {
+                self.write_inlines(&citation.prefix, false)?;
+                self.out.space();
+            }
+            self.citation_key(citation);
+            let separated = match citation.suffix.first() {
+                None => continue,
+                Some(Inline::Space | Inline::SoftBreak) => true,
+                Some(Inline::Str(s)) => s.starts_with([',', ';', ':', '.']),
+                _ => false,
             };
-            part += if bare_citation_key(&citation.id) {
-                literal(format!("{dash}@{}", citation.id))
-            } else {
-                literal(format!("{dash}@{{{}}}", citation.id))
-            };
-            let suffix = citation.suffix.as_slice();
-            if in_text {
-                // The suffix of an author-in-text citation opens the bracket
-                // group of the other citations.
-                in_text_suffix = self.inline_list(suffix, false)?;
-            } else if !suffix.is_empty() {
-                let separated = match suffix.first() {
-                    Some(Inline::Space | Inline::SoftBreak) => true,
-                    Some(Inline::Str(s)) => s.starts_with([',', ';', ':', '.']),
-                    _ => false,
-                };
-                if !separated {
-                    part += space();
-                }
-                part += self.inline_list(suffix, false)?;
+            if !separated {
+                self.out.space();
             }
-            parts.push(part);
+            self.write_inlines(&citation.suffix, false)?;
         }
-        let join = |parts: Vec<Doc>| {
-            let mut out = empty();
-            for (index, part) in parts.into_iter().enumerate() {
-                if index > 0 {
-                    out += literal("; ");
-                }
-                out += part;
-            }
-            out
+        self.out.text("]");
+        Ok(())
+    }
+
+    fn citation_key(&mut self, citation: &Citation) {
+        let dash = if citation.mode == CitationMode::SuppressAuthor {
+            "-"
+        } else {
+            ""
         };
-        if !first_in_text {
-            return Ok(literal("[") + join(parts) + literal("]"));
-        }
-        let mut rest = parts.into_iter();
-        let key = rest.next().unwrap_or_else(empty);
-        let rest = join(rest.collect());
-        let group = match (in_text_suffix.is_empty(), rest.is_empty()) {
-            (true, true) => return Ok(key),
-            (false, false) => in_text_suffix + literal(";") + space() + rest,
-            (false, true) => in_text_suffix,
-            (true, false) => rest,
-        };
-        Ok(key + space() + literal("[") + group + literal("]"))
+        let id = &citation.id;
+        self.out.text(&if bare_citation_key(id) {
+            format!("{dash}@{id}")
+        } else {
+            format!("{dash}@{{{id}}}")
+        });
     }
 
-    fn styled_span(&mut self, style: SpanStyle, content: &[Inline]) -> Result<Doc> {
-        let native = self.has(Extension::NativeSpans);
-        let raw = self.has(Extension::RawHtml);
-        let bracketed = self.has(Extension::BracketedSpans);
-        let form = match style {
-            SpanStyle::Underline if self.plain() => SpanForm::Delimited("", ""),
-            SpanStyle::Underline if bracketed => SpanForm::Delimited("[", "]{.underline}"),
-            SpanStyle::Underline if native => SpanForm::Span("underline"),
-            SpanStyle::Underline if raw => SpanForm::Delimited("<u>", "</u>"),
-            SpanStyle::Underline => SpanForm::Delimited("*", "*"),
-            SpanStyle::SmallCaps if !self.plain() && (native || raw) => SpanForm::Span("smallcaps"),
-            SpanStyle::SmallCaps => SpanForm::Upper,
-        };
-        match form {
-            SpanForm::Span(class) => {
-                let attr = Attr::new("", vec![class.into_text()], Vec::new());
-                self.span(&attr, content)
-            }
-            SpanForm::Delimited(open, close) => {
-                if matches!(style, SpanStyle::Underline) && open == "*" {
-                    return self.underline_emph_fallback(content);
-                }
-                self.delimited(content, open, close)
-            }
-            SpanForm::Upper => {
-                let outer = std::mem::replace(&mut self.upper, true);
-                let inner = self.inline_list(content, false);
-                self.upper = outer;
-                inner
-            }
+    fn small_caps(&mut self, content: &[Inline]) -> Result<()> {
+        if !self.plain() && (self.has(Extension::NativeSpans) || self.has(Extension::RawHtml)) {
+            return self.class_span("smallcaps", content);
+        }
+        let outer = std::mem::replace(&mut self.upper, true);
+        self.write_inlines(content, false)?;
+        self.upper = outer;
+        Ok(())
+    }
+
+    fn class_span(&mut self, class: &str, content: &[Inline]) -> Result<()> {
+        self.span(&Attr::new("", vec![class.into_text()], Vec::new()), content)
+    }
+
+    fn underline(&mut self, content: &[Inline]) -> Result<()> {
+        if content.is_empty() {
+            Ok(())
+        } else if self.plain() {
+            self.write_inlines(content, false)
+        } else if self.has(Extension::BracketedSpans) {
+            self.delimited(content, "[", "]{.underline}")
+        } else if self.has(Extension::NativeSpans) {
+            self.class_span("underline", content)
+        } else if self.has(Extension::RawHtml) {
+            self.delimited(content, "<u>", "</u>")
+        } else if let [Inline::Emph(inner)] = content {
+            self.write_inlines(inner, false)
+        } else {
+            let (first, second) = self.repeated(false, |w| w.delimited(content, "*", "*"))?;
+            self.out.append(&second.unwrap_or(first));
+            Ok(())
         }
     }
 
-    #[inline(never)]
-    fn underline_emph_fallback(&mut self, content: &[Inline]) -> Result<Doc> {
-        if let [Inline::Emph(inner)] = content {
-            return self.inline_list(inner, false);
-        }
-        let before_notes = self.note_count;
-        let before_messages = self.messages.len();
-        let first = self.delimited(content, "*", "*")?;
-        let added_math_warn = self
-            .messages
-            .at(before_messages..)
-            .iter()
-            .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
-        if (self.note_count != before_notes || added_math_warn)
-            && self.image_label_depth < 3
-            && self.image_label_repeats < 64
-        {
-            self.image_label_depth += 1;
-            self.image_label_repeats += 1;
-            let messages = self.messages.len();
-            let second = self.delimited(content, "*", "*");
-            let repeated_messages = self.messages.split_from(messages);
-            self.messages
-                .extend(repeated_messages.into_iter().filter(|message| {
-                    !matches!(
-                        message,
-                        LogMessage::BlockNotRendered(_) | LogMessage::InlineNotRendered(_)
-                    )
-                }));
-            self.image_label_depth -= 1;
-            return second;
-        }
-        Ok(first)
-    }
-
-    #[inline(never)]
-    fn wrap_markua_span(&self, attr: &Attr, inner: Doc) -> Doc {
-        let attrs = self.markua_attrs(attr, "", "").map_or_else(empty, literal);
-        literal("`") + inner + literal("`") + attrs
-    }
-
-    #[inline(never)]
-    fn html_span_open(&self, attr: &Attr) -> Doc {
-        crate::html::html_open_tag("span", &self.html_attr_parts(attr))
-    }
-
-    #[inline(never)]
-    fn wrap_span(&self, attr: &Attr, inner: Doc) -> Doc {
-        let before = match attr.classes.first().map(Text::as_str) {
-            Some("csl-block" | "csl-left-margin" | "csl-indent") if attr.classes.len() == 1 => cr(),
-            _ => empty(),
-        };
-        if self.plain() {
-            return before + inner;
-        }
-        if self.variant == Variant::Markua {
-            return before + self.wrap_markua_span(attr, inner);
-        }
-        if self.has(Extension::BracketedSpans) {
-            return before
-                + literal("[")
-                + inner
-                + literal("]")
-                + self.attr_doc(&self.prefixed(attr));
-        }
-        if self.has(Extension::NativeSpans) || self.has(Extension::RawHtml) {
-            return before + self.html_span_open(attr) + inner + literal("</span>");
-        }
-        before + inner
-    }
-
-    pub(crate) fn span(&mut self, attr: &Attr, content: &[Inline]) -> Result<Doc> {
+    pub(crate) fn span(&mut self, attr: &Attr, content: &[Inline]) -> Result<()> {
         if !self.plain()
             && self.has(Extension::XCriticmarkup)
             && let Some(kind) = critic_kind(attr)
             && !(kind == "mark" && self.in_critic_highlight)
         {
             let (open, close) = critic_marks(kind);
-            let inner = self.inline_list(content, false)?;
-            return Ok(literal(open) + inner + literal(close));
+            return self.enclosed(content, open, close);
         }
         if attr.id.is_empty()
             && attr.classes.as_slice() == ["emoji"]
@@ -859,23 +787,51 @@ impl W<'_> {
             if self.has(Extension::Emoji)
                 && let Some(name) = attr.get("data-emoji")
             {
-                return Ok(literal(weavon_ast::join_text!(":", name, ":")));
+                self.out.text(&weavon_ast::join_text!(":", name, ":"));
+                return Ok(());
             }
-            return self.inline_list(content, false);
+            return self.write_inlines(content, false);
         }
         if self.has(Extension::Mark)
             && attr.id.is_empty()
             && attr.attributes.is_empty()
             && attr.classes.as_slice() == ["mark"]
         {
-            let inner = self.inline_list(content, false)?;
-            return Ok(literal("==") + inner + literal("=="));
+            return self.enclosed(content, "==", "==");
         }
         if attr.is_empty() && self.variant != Variant::Markua {
-            return self.inline_list(content, false);
+            return self.write_inlines(content, false);
         }
-        let inner = self.inline_list(content, false)?;
-        Ok(self.wrap_span(attr, inner))
+        if let [class] = attr.classes.as_slice()
+            && weavon_ast::is_name!(
+                class.as_str(),
+                "csl-block" | "csl-left-margin" | "csl-indent"
+            )
+        {
+            self.out.cr();
+        }
+        if self.plain() {
+            return self.write_inlines(content, false);
+        }
+        if self.variant == Variant::Markua {
+            self.enclosed(content, "`", "`")?;
+            if let Some(attrs) = self.markua_attrs(attr, "", "") {
+                self.out.text(&attrs);
+            }
+            return Ok(());
+        }
+        if self.has(Extension::BracketedSpans) {
+            self.enclosed(content, "[", "]")?;
+            self.write_attr(&self.prefixed(attr));
+            return Ok(());
+        }
+        if self.has(Extension::NativeSpans) || self.has(Extension::RawHtml) {
+            self.write_html_tag("span", &self.html_attr_parts(attr));
+            self.write_inlines(content, false)?;
+            self.out.text("</span>");
+            return Ok(());
+        }
+        self.write_inlines(content, false)
     }
 }
 

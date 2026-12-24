@@ -82,28 +82,28 @@ impl W<'_> {
         }
     }
 
-    pub(crate) fn code_block(&self, attr: &Attr, text: &str) -> Doc {
+    pub(crate) fn code_block(&mut self, attr: &Attr, text: &str) {
         let fence_char = match self.code_form(attr) {
             CodeForm::Indented => {
-                if text.is_empty() {
-                    return blankline();
-                }
                 let pad = " ".repeat(crate::run_length(self.opts.tab_stop));
-                let lines: Vec<String> = text
-                    .split('\n')
-                    .map(|line| {
-                        if line.is_empty() {
-                            String::new()
-                        } else {
-                            weavon_ast::join_text!(pad, line)
-                        }
-                    })
-                    .collect();
-                return literal(lines.join("\n")) + blankline();
+                let mut indented = String::with_capacity(text.len());
+                for (index, line) in text.split('\n').enumerate() {
+                    if index > 0 {
+                        indented.push('\n');
+                    }
+                    if !line.is_empty() {
+                        indented.push_str(&pad);
+                        indented.push_str(line);
+                    }
+                }
+                self.out.text(&indented);
+                return self.out.blankline();
             }
             CodeForm::BirdTrack => {
-                let text = text.strip_suffix('\n').unwrap_or(text);
-                return weavon_layout::prefixed("> ", literal(text)) + blankline();
+                self.out.open_prefix("> ");
+                self.out.text(text.strip_suffix('\n').unwrap_or(text));
+                self.out.close();
+                return self.out.blankline();
             }
             CodeForm::Fence(delimiter) => delimiter,
         };
@@ -116,7 +116,7 @@ impl W<'_> {
             .max()
             .unwrap_or(0);
         let length = (run + 1).max(3);
-        let fence: Text = std::iter::repeat_n(fence_char, length).collect();
+        let fence = String::from(fence_char).repeat(length);
         let attr_ext = self.has(Extension::FencedCodeAttributes) || self.has(Extension::Attributes);
         let info = if self.variant == Variant::Markua {
             String::new()
@@ -138,21 +138,15 @@ impl W<'_> {
                     .unwrap_or_default(),
             }
         };
-        let attributes = if self.variant == Variant::Markua {
-            blankline()
-                + self
-                    .markua_attrs(attr, "", "")
-                    .map_or_else(empty, |attrs| literal(attrs) + cr())
-        } else {
-            empty()
-        };
-        attributes
-            + literal(weavon_ast::join_text!(fence, info))
-            + cr()
-            + literal(text)
-            + cr()
-            + literal(fence)
-            + blankline()
+        if self.variant == Variant::Markua {
+            self.out.blankline();
+            if let Some(attrs) = self.markua_attrs(attr, "", "") {
+                self.out.text(&attrs);
+                self.out.cr();
+            }
+        }
+        self.write_fenced(&weavon_ast::join_text!(fence, info), text, &fence);
+        self.out.blankline();
     }
 }
 

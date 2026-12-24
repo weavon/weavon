@@ -8,16 +8,15 @@ use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::shared::named_entity;
 use weavon_core::shared::text_from;
 use weavon_core::{Context, Extension, WrapOption};
-use weavon_layout::{Doc, literal, space};
 
 use crate::W;
 use weavon_core::shared::{Quotes, escape_html, is_html5_attribute};
 
 impl W<'_> {
-    /// Renders blocks with the HTML writer, for example a table that no
-    /// Markdown table form can show.
-    pub(crate) fn html_blocks(&mut self, blocks: &[Block]) -> Result<Doc> {
-        self.html_text(blocks).map(literal)
+    pub(crate) fn write_html(&mut self, blocks: &[Block]) -> Result<()> {
+        let html = self.html_text(blocks)?;
+        self.out.text(&html);
+        Ok(())
     }
 
     /// Renders blocks with the HTML writer and returns the text.
@@ -56,6 +55,22 @@ impl W<'_> {
     /// Returns each HTML/JSX attribute as `name="value"`.
     pub(crate) fn html_attr_parts(&self, attr: &Attr) -> Vec<String> {
         html_attr_parts_with_class(attr, self.has(Extension::XMdxSafe))
+    }
+
+    /// Writes an opening HTML tag `<tag a="1" b="2">` where `<tag` stays
+    /// joined to the first attribute and line breaks are allowed before later
+    /// attributes.
+    pub(crate) fn write_html_tag(&mut self, tag: &str, parts: &[String]) {
+        self.out.text(&weavon_ast::join_text!("<", tag));
+        for (index, part) in parts.iter().enumerate() {
+            if index == 0 {
+                self.out.text(" ");
+            } else {
+                self.out.space();
+            }
+            self.out.text(part);
+        }
+        self.out.text(">");
     }
 }
 
@@ -168,21 +183,6 @@ fn replace_breaks_in_inlines(inlines: &mut [Inline], remaining: usize) {
             _ => {}
         }
     }
-}
-
-/// Builds an opening HTML tag `<tag a="1" b="2">` where `<tag` stays joined
-/// to the first attribute and line breaks are allowed before later attributes.
-pub(crate) fn html_open_tag(tag: &str, parts: &[String]) -> Doc {
-    let mut open = literal(weavon_ast::join_text!("<", tag));
-    for (index, part) in parts.iter().enumerate() {
-        if index == 0 {
-            open += literal(" ");
-        } else {
-            open += space();
-        }
-        open += literal(part.as_str());
-    }
-    open + literal(">")
 }
 
 /// Returns each HTML attribute as `name="value"`, using `className` in JSX (`x_mdx_safe`).
