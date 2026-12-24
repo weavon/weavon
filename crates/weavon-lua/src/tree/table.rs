@@ -9,7 +9,6 @@ pub(crate) struct SCaptionData {
     pub(crate) long: Vec<SBlock>,
 }
 
-/// Reference-counted copy-on-write caption.
 pub(crate) type SCaption = Shared<SCaptionData>;
 
 impl Measure for SCaptionData {
@@ -65,7 +64,6 @@ pub(crate) struct SCellData {
     pub(crate) content: Vec<SBlock>,
 }
 
-/// Reference-counted copy-on-write table cell.
 pub(crate) type SCell = Shared<SCellData>;
 
 impl Measure for SCellData {
@@ -116,7 +114,6 @@ pub(crate) struct SRowData {
     pub(crate) cells: Vec<SCell>,
 }
 
-/// Reference-counted copy-on-write table row.
 pub(crate) type SRow = Shared<SRowData>;
 
 impl Measure for SRowData {
@@ -218,7 +215,6 @@ impl Measure for STableSectionData {
     }
 }
 
-/// Reference-counted copy-on-write table head or table foot.
 pub(crate) type STableSection = Shared<STableSectionData>;
 
 impl STableSection {
@@ -256,7 +252,6 @@ pub(crate) struct STableBodyData {
     pub(crate) body: Vec<SRow>,
 }
 
-/// Reference-counted copy-on-write table body.
 pub(crate) type STableBody = Shared<STableBodyData>;
 
 impl Measure for STableBodyData {

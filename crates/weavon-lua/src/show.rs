@@ -206,8 +206,6 @@ pub(crate) fn show_version(parts: &[i64]) -> String {
     parts.join(".")
 }
 
-/// A copy of an element without a shared node, so that a thread with a larger
-/// stack can make its text.
 pub(crate) trait Element: Sync {
     fn show(&self, max_depth: usize) -> String;
     fn json(&self) -> String;
@@ -241,8 +239,6 @@ elements! {
     Caption: show_caption, value_to_json;
 }
 
-/// Returns the element of an object, or `None` for an object that is no
-/// element of a document.
 pub(crate) fn element(node: &Node) -> Option<Box<dyn Element>> {
     Some(match node {
         Node::Inline(inline) => Box::new(inline.to_ast()),

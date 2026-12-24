@@ -189,14 +189,12 @@ pub(crate) fn call(
     }
 }
 
-/// Reads the first argument as a path without a NUL character.
 fn posix_path(call: &Call, parameter: &str, op: Option<&str>) -> Peek<Text> {
     let path = call.text(0, parameter)?;
     check_nul_posix(&path, op)?;
     Ok(path)
 }
 
-/// Gives no value, or the error of `operation` on `path`.
 fn done(
     result: io::Result<()>,
     path: &str,

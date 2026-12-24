@@ -39,7 +39,8 @@ enum PeekErrorKind {
     /// A plain Lua string error that is final (no caller tries a different form or adds a context),
     /// such as unknown or read-only property errors in `__newindex`.
     StringError(String),
-    /// An allocation above the memory limit, which is a string for Lua, as in each Lua state.
+    /// Lua gives a memory error as a string (`luaD_seterrorobj` in `ldo.c`).
+    /// So this error is not a `PandocError`.
     Memory(String),
     /// A fatal OS/process error that stops the program with exit code 1 even inside `pcall`.
     Fatal(String),
@@ -67,7 +68,6 @@ impl PeekError {
         PeekError(Box::new(PeekErrorKind::StringError(message)))
     }
 
-    /// Makes the error of an allocation above the memory limit.
     #[cold]
     #[inline(never)]
     pub(crate) fn memory(message: String) -> Self {
@@ -447,7 +447,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Reads the bytes of a string or of a number, as `lua_tolstring` gives them.
     pub(crate) fn bytes(&self, value: &Value) -> Peek<mlua::LuaString> {
         self.lua
             .coerce_string(value.clone())?

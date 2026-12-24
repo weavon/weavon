@@ -2,7 +2,7 @@
  * - true C closures (`weavon_c_wrap`, `weavon_c_slot_wrap`) that preserve Lua
  *   caller frames across tail calls and throw arbitrary Lua error values
  *   (strings or `PandocError` userdata) directly via `lua_error`
- * - `weavon_make_pcall_traced` with exact Pandoc/HsLua traceback filtering
+ * - `weavon_make_msgh` with exact Pandoc/HsLua traceback filtering
  * - `weavon_make_getmetatable` preserving Lua argument-error locations on tail calls
  * - `weavon_make_getenv` preserving Lua `os.getenv` error names inside `with_environment`
  *
@@ -109,7 +109,7 @@ static int weavon_raise(lua_State *L) {
 
 /* A value of the `pandoc` module is a userdata with this header, then the Rust
  * value of `src/typed.rs`. Only `weavon_new_value` writes the address of
- * `weavon_types_key` into a block, and a script cannot write bytes into a
+ * `weavon_types_key` into a block. A script cannot write the first word of a
  * userdata, so a block with this address always holds a Rust value. */
 typedef struct {
   const void *key;
@@ -136,9 +136,8 @@ static weavon_value_header *weavon_header(lua_State *L, int idx) {
   return NULL;
 }
 
-/* Returns the Rust value of the userdata at `idx`, or NULL for each other
- * userdata. A script that gives the userdata a different metatable with
- * `debug.setmetatable` takes its type away. Needs one free stack slot. */
+/* Gives NULL when a script gave the userdata a different metatable with
+ * `debug.setmetatable`. Needs one free stack slot. */
 void *weavon_value(lua_State *L, int idx) {
   weavon_value_header *header = weavon_header(L, idx);
   const void *metatable = NULL;
@@ -149,8 +148,8 @@ void *weavon_value(lua_State *L, int idx) {
   return metatable != NULL && metatable == header->metatable ? header + 1 : NULL;
 }
 
-/* A script can get this function with `debug.getmetatable`. Its call then does
- * nothing, because the value can still be in use. */
+/* A script can get this function with `debug.getmetatable`. The value can
+ * still be in use when a script calls it, so that call does nothing. */
 static int weavon_value_gc(lua_State *L) {
   if (weavon_called_by_gc(L)) {
     weavon_value_header *header = weavon_header(L, 1);
@@ -162,8 +161,7 @@ static int weavon_value_gc(lua_State *L) {
   return 1;
 }
 
-/* Completes the metatables of the table at index 1, which has the type names
- * as keys, and keeps the table for `weavon_new_value`. */
+/* The table at index 1 has the type names as keys and the metatables as values. */
 int weavon_seal_types(lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
@@ -203,7 +201,6 @@ int weavon_new_value(lua_State *L) {
   return 1;
 }
 
-/* The user value of a userdata of this crate is its caching table. */
 static int weavon_push_cache(lua_State *L, int object) {
   if (weavon_value(L, object) == NULL) {
     return 0;

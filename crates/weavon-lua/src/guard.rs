@@ -163,7 +163,6 @@ fn failed(lua: &Lua, message: &str) -> mlua::Result<Vec<Value>> {
     Ok(vec![Value::Boolean(false), push::text(lua, message)?])
 }
 
-/// The arguments of `load` for the checked bytes of the file `path`.
 fn chunk_arguments(lua: &Lua, bytes: Vec<u8>, path: &LuaString) -> mlua::Result<Vec<Value>> {
     let name = [b"@", &path.as_bytes()[..]].concat();
     Ok(vec![push::bytes(lua, &bytes)?, push::bytes(lua, &name)?])

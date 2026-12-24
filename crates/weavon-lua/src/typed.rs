@@ -1,9 +1,7 @@
 //! The userdata values of this crate.
 //!
 //! Each value has the metatable of its type name, so Lua shows that name in
-//! its messages, as in Pandoc. All of them share one Rust type and one
-//! finalizer. `src/bridge.c` makes the userdata and tells it from each other
-//! userdata.
+//! its messages, as in Pandoc.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -23,16 +21,14 @@ enum Payload {
     Host(&'static str, Rc<dyn Any>),
 }
 
-/// The Rust value in one userdata. It is `None` after the collector finalized
-/// the userdata: a finalizer of a script can still reach the userdata then.
+/// The value is `None` after the collector finalizes the userdata. A finalizer
+/// of a script can still reach the userdata then.
 type Slot = RefCell<Option<Payload>>;
 
 // `LUAI_MAXALIGN` of `luaconf.h` gives a userdata at least this alignment.
 const _: () = assert!(align_of::<Slot>() <= align_of::<f64>());
 
-/// A Rust type that Lua gets as a userdata value.
 pub(crate) trait HostType: Any {
-    /// The type name in the metatable and in the messages.
     const NAME: &'static str;
 }
 
@@ -55,7 +51,6 @@ mod ffi {
     }
 }
 
-/// Drops the Rust value of a userdata that the collector finalizes.
 #[allow(
     unsafe_code,
     reason = "exports an unmangled C symbol that `src/bridge.c` calls with a raw pointer"
@@ -89,10 +84,12 @@ fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
     };
     let created = lua.exec_raw_lua(|raw| {
         let state = raw.state();
-        // SAFETY: the stack has room for the two values that this block
-        // pushes, and the block leaves the stack as it was. `lua_pcall`
-        // catches each error of `weavon_new_value`, which reads `source`
-        // only during the call.
+        // SAFETY: the stack has room for the values that this block pushes,
+        // and the block leaves the stack as it was. `Source` has the layout of
+        // `weavon_value_source`, and `weavon_new_value` reads it only during
+        // the call. `lua_pcall` catches each error of that function. Lua owns
+        // the moved value only when the status is `LUA_OK`, and `slot` is not
+        // dropped here then.
         unsafe {
             if mlua::ffi::lua_checkstack(state, 2) == 0 {
                 return Err((false, "stack overflow".to_owned()));
@@ -115,7 +112,6 @@ fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
     match created {
         Ok(value) => Ok(value?),
         Err((no_memory, message)) => {
-            // The userdata did not get the value.
             drop(ManuallyDrop::into_inner(slot));
             Err(if no_memory {
                 PeekError::memory(message)
@@ -126,7 +122,6 @@ fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
     }
 }
 
-/// Returns the slot of a userdata of this crate.
 #[allow(
     unsafe_code,
     reason = "reads the address of a userdata block with `weavon_value`"
@@ -163,17 +158,14 @@ fn with_payload(lua: &Lua, value: &Value, read: &mut dyn FnMut(&Payload)) {
     }
 }
 
-/// Makes a userdata value for `node`.
 pub(crate) fn new_object(lua: &Lua, node: Node) -> Peek<Value> {
     create(lua, node.type_name(), Payload::Node(node))
 }
 
-/// Makes a userdata value for a Rust value that is no document element.
 pub(crate) fn new_host<T: HostType>(lua: &Lua, value: T) -> Peek<Value> {
     create(lua, T::NAME, Payload::Host(T::NAME, Rc::new(value)))
 }
 
-/// Returns the Rust value of a userdata that [`new_host`] made for a `T`.
 pub(crate) fn host<T: HostType>(lua: &Lua, value: &Value) -> Option<Rc<T>> {
     any_host(lua, value)?.downcast().ok()
 }
@@ -188,7 +180,6 @@ fn any_host(lua: &Lua, value: &Value) -> Option<Rc<dyn Any>> {
     host
 }
 
-/// Returns the type name of a userdata value of this crate.
 pub(crate) fn type_name(lua: &Lua, value: &Value) -> Option<&'static str> {
     let mut name = None;
     with_payload(lua, value, &mut |payload| {
@@ -200,19 +191,15 @@ pub(crate) fn type_name(lua: &Lua, value: &Value) -> Option<&'static str> {
     name
 }
 
-/// Returns the metatable of the userdata values with the type name `name`.
 pub(crate) fn metatable(lua: &Lua, name: &str) -> Peek<Table> {
     let native: Table = lua.named_registry_value(crate::module::NATIVE)?;
     push::get_table(&push::get_table(&native, "typed")?, name)
 }
 
-/// Returns the type name of an object of the document model.
 pub(crate) fn node_type_name(lua: &Lua, value: &Value) -> Option<&'static str> {
     with_node(lua, value, Node::type_name)
 }
 
-/// Calls `read` with the base of an object. Returns `None` when `value` is not
-/// an object of the document model.
 pub(crate) fn with_node<R>(lua: &Lua, value: &Value, read: impl FnOnce(&Node) -> R) -> Option<R> {
     let mut read = Some(read);
     let mut result = None;
@@ -226,7 +213,6 @@ pub(crate) fn with_node<R>(lua: &Lua, value: &Value, read: impl FnOnce(&Node) ->
     result
 }
 
-/// Replaces the base of an object that has the type of `node`.
 pub(crate) fn replace_node(lua: &Lua, value: &Value, node: Node) -> bool {
     let Some(mut payload) = slot(lua, value).and_then(|slot| slot.try_borrow_mut().ok()) else {
         return false;
@@ -240,7 +226,6 @@ pub(crate) fn replace_node(lua: &Lua, value: &Value, node: Node) -> bool {
     }
 }
 
-/// Returns the caching table of a value of this crate when it exists.
 #[allow(
     unsafe_code,
     reason = "reads the user value of a userdata with the Lua C API"
@@ -271,8 +256,6 @@ pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
     })
 }
 
-/// Returns the caching table of a value of this crate. Makes the table when
-/// the value has none.
 #[allow(
     unsafe_code,
     reason = "sets the user value of a userdata with the Lua C API"

@@ -84,8 +84,6 @@ local function words(text, pattern)
   return list
 end
 
--- The name of each type, its properties, its read-only properties, its aliases
--- and its methods.
 local TYPES = {}
 for _, line in ipairs(words([[
 Inline|attr caption citations content format mathtype quotetype src target title text|tag|t=tag c=content identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone walk
@@ -1176,8 +1174,6 @@ end
 local globals = _G
 globals.pandoc = pandoc
 -- Pandoc protects the metatable of each object with `__metatable = true`.
--- `mlua` does not permit that field, so a C wrapper gives the same result
--- and preserves argument-error locations on tail calls (I-LUA-02).
 globals.getmetatable = native.make_getmetatable(protected_names)
 globals.PANDOC_READER_OPTIONS = missing_module('PANDOC_READER_OPTIONS')
 globals.PANDOC_WRITER_OPTIONS = missing_module('PANDOC_WRITER_OPTIONS')

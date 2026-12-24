@@ -151,7 +151,6 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     set_version_globals(lua)
 }
 
-/// Runs a chunk of the prelude with `native` as its argument.
 fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
     let chunk = lua
         .load(source)
@@ -245,7 +244,6 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     }
 }
 
-/// Runs the function `call.name` of the group `group`.
 fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
     weavon_ast::match_name! { group,
         "path" => return path::call(call, call.name),

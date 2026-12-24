@@ -22,7 +22,7 @@ use crate::runtime::VmControl;
 
 #[allow(
     unsafe_code,
-    reason = "declares the C functions of `src/bridge.c` and `src/list.c`"
+    reason = "declares the C functions of `bridge.c`, `list.c` and `weavon_finalizer.c`"
 )]
 mod ffi {
     use mlua_sys::lua_State;
@@ -385,19 +385,18 @@ pub(crate) fn user_home_dir() -> Option<String> {
     reason = "makes a Lua function from a C function with `create_c_function`"
 )]
 fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> Peek<Function> {
-    // SAFETY: `func` is one of the functions of `src/bridge.c` or `src/list.c`,
-    // compiled by `build.rs` against the exact Lua 5.4.8 headers linked into
-    // this crate. Each function uses only public Lua C API calls, checks stack
-    // space and argument types, and raises errors only with `lua_error` /
-    // `luaL_error` inside Lua's protected call boundary without unwinding
-    // across any Rust frame.
+    // SAFETY: `func` is one of the functions that `mod ffi` declares. They are
+    // in `src/bridge.c`, `src/list.c` and `src/weavon_finalizer.c`, and
+    // `build.rs` compiles them against the headers of the Lua 5.4.8 of this
+    // crate. A function that a script can call checks its arguments. Only this
+    // module calls the other functions, and it gives them the correct
+    // arguments. Each function raises an error only with `lua_error` or
+    // `luaL_error` inside a protected call, so no error crosses a Rust frame.
     Ok(unsafe { lua.create_c_function(func) }?)
 }
 
 type NativeFunction = dyn Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>>;
 
-/// Makes a Lua function from `function` with the single `create_function`
-/// monomorphization of the cold functions.
 pub(crate) fn native_function(
     lua: &Lua,
     function: impl Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>> + 'static,

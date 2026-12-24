@@ -707,7 +707,6 @@ fn in_scope_dyn(
 pub(crate) const BUSY: &str =
     "pandoc.read and pandoc.write cannot run inside a reader or writer of the same script";
 
-/// Borrows a value that the operations of one scope share.
 pub(crate) fn borrow<'a, T>(shared: &'a RefCell<T>, busy: &str) -> Peek<RefMut<'a, T>> {
     shared
         .try_borrow_mut()

@@ -103,7 +103,6 @@ pub(crate) fn expect_function(value: Value) -> Peek<Function> {
     }
 }
 
-/// Gets a string key from `table` as a `Table`, reusing `get_value`.
 #[inline(never)]
 pub(crate) fn get_table(table: &Table, key: &str) -> Peek<Table> {
     expect_table(get_value(table, key)?)
@@ -151,26 +150,22 @@ pub(crate) fn get_function(table: &Table, key: &str) -> Peek<Function> {
     expect_function(get_value(table, key)?)
 }
 
-/// Calls `function` using the single `Function::call` monomorphization of the crate.
 #[inline(never)]
 pub(crate) fn call_all(function: &Function, args: Vec<Value>) -> mlua::Result<MultiValue> {
     function.call(MultiValue::from_vec(args))
 }
 
-/// Calls `function` and returns its first result, or `nil` when it has none.
 #[inline(never)]
 pub(crate) fn call(function: &Function, args: Vec<Value>) -> Peek<Value> {
     let mut results = call_all(function, args)?;
     Ok(results.pop_front().unwrap_or(Value::Nil))
 }
 
-/// Returns the value at `index`, or `nil` when there is none.
 #[inline(never)]
 pub(crate) fn nth(values: &[Value], index: usize) -> Value {
     values.get(index).cloned().unwrap_or(Value::Nil)
 }
 
-/// Calls the Lua function stored at `table[key]` and drops its results.
 #[inline(never)]
 pub(crate) fn call_void(table: &Table, key: &str, args: Vec<Value>) -> Peek<()> {
     call(&get_function(table, key)?, args)?;
@@ -204,13 +199,11 @@ pub(crate) fn text(lua: &Lua, text: &str) -> Peek<Value> {
     bytes(lua, text.as_bytes())
 }
 
-/// Makes a Lua string from bytes that can be not valid UTF-8.
 #[inline(never)]
 pub(crate) fn bytes(lua: &Lua, bytes: &[u8]) -> Peek<Value> {
     Ok(Value::String(lua.create_string(bytes)?))
 }
 
-/// The results of a function that gives one value.
 #[inline(never)]
 pub(crate) fn one(value: Value) -> Peek<Vec<Value>> {
     Ok(vec![value])

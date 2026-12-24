@@ -301,7 +301,6 @@ fn concat(call: &Call) -> Peek<Doc> {
     )))
 }
 
-/// Returns the function `name` that changes a document and has no option.
 fn simple(name: &str) -> Peek<fn(Doc) -> Doc> {
     Ok(weavon_ast::match_name! { name,
         "before_non_blank" => layout::before_non_blank,
@@ -322,7 +321,6 @@ fn simple(name: &str) -> Peek<fn(Doc) -> Doc> {
     })
 }
 
-/// Reads the first argument as text that becomes a document.
 fn document_text(call: &Call, parameter: &str) -> Peek<weavon_ast::Text> {
     let text = call.text(0, parameter)?;
     let bytes = text.len().saturating_mul(2).saturating_add(64);

@@ -24,8 +24,6 @@ mod ffi {
 }
 
 /// Returns `luaopen_lpeg` as a Lua function.
-///
-/// This function holds the second `unsafe` call of the crate (ADR 19).
 #[allow(
     unsafe_code,
     reason = "makes a Lua function from `luaopen_lpeg` with `create_c_function`"
@@ -38,10 +36,11 @@ fn lpeg_opener(lua: &Lua) -> Peek<Function> {
     //    `sources.rs`) with the changes of `build.rs`, compiled against the
     //    headers of the same Lua 5.4.8 that this state runs, so the
     //    `lua_State` layout and the `lua_CFunction` convention agree.
-    // 2. LPeg uses only the Lua C API. Each pattern, compiled code block
-    //    and stack of LPeg is a userdata that the garbage collector owns, so
-    //    the memory limit of `mlua` applies and no C code frees memory that
-    //    a match still reads. LPeg reports each error with `lua_error`. Lua
+    // 2. LPeg uses only the Lua C API. Each pattern and stack of LPeg is a
+    //    userdata. LPeg gets the compiled code of a pattern from the
+    //    allocator of the state and frees it with the pattern. So the memory
+    //    limit of `mlua` applies, and no C code frees memory that a match
+    //    still reads. LPeg reports each error with `lua_error`. Lua
     //    calls each C function inside a protected call of `mlua`, so a
     //    `longjmp` of LPeg never crosses a Rust frame.
     // 3. A pattern can call a Lua or Rust function (a function capture).

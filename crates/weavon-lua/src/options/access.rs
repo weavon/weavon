@@ -115,8 +115,7 @@ fn assign(
     Ok(name)
 }
 
-/// Records a field of the options `object` for the next use. Returns
-/// `None` when the options are read-only.
+/// Returns `None` when the options are read-only.
 fn record(cx: &Cx, object: &Value, key: &str, value: &Value) -> Peek<Option<&'static str>> {
     if let Some(reader) = host::<LuaReaderOptions>(cx.lua, object) {
         let LuaReaderOptions(options, _, assigned) = &*reader;

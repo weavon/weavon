@@ -273,7 +273,6 @@ pub(crate) struct SCitationData {
     pub(crate) hash: i64,
 }
 
-/// Reference-counted copy-on-write citation.
 pub(crate) type SCitation = Shared<SCitationData>;
 
 impl Measure for SCitationData {

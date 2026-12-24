@@ -265,8 +265,6 @@ impl VmControl {
     }
 }
 
-/// Removes what restricted mode must not have and that `Lua::new_with`
-/// always loads with the base library.
 /// The message of the error when a script of restricted or sandboxed mode
 /// gives a table a metatable with a `__gc` field.
 pub const FINALIZER_MESSAGE: &str =
@@ -510,9 +508,6 @@ pub(crate) fn load_code<'a>(lua: &'a Lua, mode: Mode, source: &'a [u8]) -> mlua:
 }
 
 /// Makes the state of full mode.
-///
-/// This function holds the first `unsafe` call of the crate (ADR 11); the
-/// second is in `lpeg.rs` (ADR 19).
 #[allow(
     unsafe_code,
     reason = "calls `Lua::unsafe_new_with` to load the libraries `debug` and `package`"

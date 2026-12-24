@@ -315,7 +315,6 @@ pub(crate) fn blocks_stats(items: &[SBlock]) -> ListStats {
     }
 }
 
-/// The payload of a [`Shared`] node.
 pub(crate) trait Measure {
     /// Returns the statistics of the subtree, and the heap bytes of this node
     /// without its children.
@@ -329,7 +328,6 @@ struct SharedInner<T> {
     _alloc: Option<AstAlloc>,
 }
 
-/// One reference-counted copy-on-write node.
 #[derive(Debug)]
 pub(crate) struct Shared<T>(Rc<SharedInner<T>>);
 

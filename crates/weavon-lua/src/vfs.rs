@@ -78,16 +78,11 @@ pub(crate) fn charge_bytes(lua: &Lua, bytes: usize) -> Peek<()> {
     charge(lua, bytes / BYTES_PER_STEP)
 }
 
-/// Why an operation of sandboxed mode gave no values.
 enum Failure {
-    /// The script gets the error of the file with this path, as `io.open`
-    /// gives it.
     File(String, io::Error),
-    /// The operation raises an error.
     Raised(PeekError),
 }
 
-/// An argument that is no path fails before the operation knows a path.
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         Failure::File(String::new(), error)

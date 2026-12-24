@@ -1,4 +1,4 @@
-//! The userdata values of the `pandoc` module.
+//! The Rust values behind the objects of the `pandoc` module.
 //!
 //! This is a port of the object model of `hslua-objectorientation` 2.5.0 and
 //! of the types of `pandoc-lua-marshal` 0.3.2.1 (both MIT). A userdata value
