@@ -1756,3 +1756,37 @@ fn empty_word_between_spaces() {
         "\\begin{frame}\na b\n\\end{frame}"
     );
 }
+
+#[test]
+fn a_template_places_a_body_that_wraps_or_starts_with_a_break() {
+    let raw = r###"{"t": "RawBlock", "c": ["latex", "\n\\x"]}"###;
+    let para = r###"{"t": "Para", "c": [{"t": "Str", "c": "one"}, {"t": "Space"}, {"t": "Str", "c": "two"}, {"t": "Space"}, {"t": "Str", "c": "three"}, {"t": "Space"}, {"t": "Str", "c": "four"}, {"t": "Space"}, {"t": "Str", "c": "five"}, {"t": "Space"}, {"t": "Str", "c": "six"}]}"###;
+    for (blocks, template, expected) in [
+        (
+            vec![raw, para],
+            "T\n\n$body$ z",
+            "T\n\n\n\\x\n\none two three four\nfive six z",
+        ),
+        (
+            vec![para, raw],
+            "T\n$body$\nz",
+            "T\none two three four\nfive six\n\n\\x\nz",
+        ),
+        (
+            vec![para],
+            "Title $body$ z",
+            "Title one two three\nfour five six z",
+        ),
+        (vec![para], "$body$\nz", "one two three four\nfive six\nz"),
+    ] {
+        let input = format!(
+            r#"{{"pandoc-api-version": [1, 23, 1], "meta": {{}}, "blocks": [{}]}}"#,
+            blocks.join(", ")
+        );
+        let output = render(&input, "latex", |options| {
+            options.columns = 20;
+            options.template = Template::compile("t", template, 8, &mut |_| Err(())).ok();
+        });
+        assert_eq!(output, expected, "{template:?}");
+    }
+}
