@@ -10,7 +10,7 @@ mod writer;
 
 use std::sync::Arc;
 
-use weavon_ast::walk::{query_inlines, walk_inlines_mut};
+use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Inline, Text};
 use weavon_core::shared::stringify;
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
@@ -40,18 +40,6 @@ pub fn writer(format: &str) -> Option<Writer> {
 }
 
 fn heading_text(nodes: &[Inline]) -> Text {
-    let mut plain = true;
-    for node in nodes {
-        query_inlines(node, |node| {
-            plain &= !matches!(
-                node,
-                Inline::Math(..) | Inline::RawInline(_) | Inline::Span(_)
-            );
-        });
-    }
-    if plain {
-        return stringify(nodes);
-    }
     let mut nodes = nodes.to_vec();
     walk_inlines_mut(&mut nodes, |node| {
         let text = match node {
@@ -84,6 +72,30 @@ fn identifier(text: &str) -> String {
         id.push_str(part);
     }
     if id.is_empty() { "sec".into() } else { id }
+}
+
+const STARTS_MARKUP: u8 = 1;
+const NEEDS_ESCAPE: u8 = 2;
+
+static BYTE_CLASSES: [u8; 256] = {
+    let classes = with_class([0; 256], b" \t\n\\`$[]!{}_*~^+=-<:'\".", STARTS_MARKUP);
+    with_class(classes, b" \n\\`*_^~[]{}<>|'\"!$-.:\xe2", NEEDS_ESCAPE)
+};
+
+const fn with_class(mut classes: [u8; 256], mut bytes: &[u8], class: u8) -> [u8; 256] {
+    while let [byte, rest @ ..] = bytes {
+        classes[*byte as usize] |= class;
+        bytes = rest;
+    }
+    classes
+}
+
+fn can_start_markup(byte: u8) -> bool {
+    BYTE_CLASSES[usize::from(byte)] & STARTS_MARKUP != 0
+}
+
+fn can_need_escape(byte: u8) -> bool {
+    BYTE_CLASSES[usize::from(byte)] & NEEDS_ESCAPE != 0
 }
 
 fn depth_error() -> BoxError {

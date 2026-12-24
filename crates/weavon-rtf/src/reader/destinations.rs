@@ -241,8 +241,9 @@ impl Parser<'_> {
 
     fn fonts(&mut self, tokens: &[Token<'_>], start: usize, end: usize) {
         let native = self.context.compat_mode().is_native();
-        let whole = (Word::Other, start, end);
-        for (name, start, end) in groups(tokens, start, end).chain([whole]) {
+        let mut parts = groups(tokens, start, end);
+        parts.push((Word::Other, start, end));
+        for (name, start, end) in parts {
             let mut id = match (name, tokens.get(start.wrapping_sub(1))) {
                 (Word::F, Some(Token::Word(Word::F, id))) => *id,
                 _ => None,
@@ -499,23 +500,18 @@ fn picture_pair(first: char, second: Option<char>) -> u8 {
     }
 }
 
-fn groups(
-    tokens: &[Token<'_>],
-    mut start: usize,
-    end: usize,
-) -> impl Iterator<Item = (Word, usize, usize)> {
-    std::iter::from_fn(move || {
-        while start < end {
-            let token = tokens.copy_at(start);
-            start += 1;
-            if let Token::Open(close) = token {
-                let (name, first, _) = destination(tokens, start, close);
-                start = close + 1;
-                return Some((name, first, close));
-            }
+fn groups(tokens: &[Token<'_>], mut start: usize, end: usize) -> Vec<(Word, usize, usize)> {
+    let mut groups = Vec::new();
+    while start < end {
+        let token = tokens.copy_at(start);
+        start += 1;
+        if let Token::Open(close) = token {
+            let (name, first, _) = destination(tokens, start, close);
+            groups.push((name, first, close));
+            start = close + 1;
         }
-        None
-    })
+    }
+    groups
 }
 
 fn named(
@@ -524,9 +520,8 @@ fn named(
     end: usize,
     wanted: Word,
 ) -> impl Iterator<Item = (usize, usize)> {
-    groups(tokens, start, end)
-        .filter(move |(name, _, _)| *name == wanted)
-        .map(|(_, start, end)| (start, end))
+    let groups = groups(tokens, start, end).into_iter();
+    groups.filter_map(move |(name, start, end)| (name == wanted).then_some((start, end)))
 }
 
 fn direct<'a>(

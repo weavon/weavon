@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+use weavon_ast::source::NodeRef;
 
 struct Expansion {
     key: Option<String>,
@@ -16,7 +17,9 @@ impl Expansion {
             items: Vec::new(),
             links: false,
         };
-        references.blocks(&blocks, depth)?;
+        for block in &blocks {
+            references.node(NodeRef::Block(block), depth)?;
+        }
         Ok(Self {
             key,
             blocks,
@@ -37,70 +40,39 @@ struct References {
     links: bool,
 }
 
+const fn is_leaf(node: &Inline) -> bool {
+    matches!(
+        node,
+        Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak | Inline::Code(_)
+    )
+}
+
 impl References {
-    fn check(&self, depth: usize) -> Result<()> {
-        if depth > self.limit {
+    fn node(&mut self, node: NodeRef<'_>, depth: usize) -> Result<()> {
+        if matches!(node, NodeRef::Block(_) | NodeRef::Inline(_)) && depth > self.limit {
             return Err(depth_error());
         }
-        Ok(())
-    }
-
-    fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
-        let next = depth + 1;
-        for block in blocks {
-            self.check(depth)?;
-            match block {
-                Block::Plain(nodes) | Block::Para(nodes) => self.inlines(nodes, depth)?,
-                Block::Header(b) => self.inlines(&b.2, depth)?,
-                Block::BlockQuote(blocks) => self.blocks(blocks, next)?,
-                Block::Div(b) => self.blocks(&b.1, next)?,
-                Block::BulletList(items) => self.items(items, next)?,
-                Block::OrderedList(b) => self.items(&b.1, next)?,
-                Block::DefinitionList(items) => {
-                    for (term, bodies) in items {
-                        self.inlines(term, next)?;
-                        self.items(bodies, next)?;
-                    }
-                }
-                Block::Table(table) => {
-                    self.blocks(&table.caption.long, next)?;
-                    let bodies = table.bodies.iter();
-                    let rows = bodies.flat_map(|body| body.head.iter().chain(&body.body));
-                    for row in table.head.rows.iter().chain(rows).chain(&table.foot.rows) {
-                        for cell in &row.cells {
-                            self.blocks(&cell.content, next)?;
-                        }
-                    }
-                }
-                _ => {}
+        let mut next = depth + 1;
+        match node {
+            NodeRef::Inline(node @ Inline::RawInline(b)) if is_note(node) => {
+                self.items.push((b.1.to_string(), next));
             }
+            NodeRef::Inline(Inline::Link(b) | Inline::Image(b)) => {
+                self.links |= b.0.get(inlines::REFERENCE).is_some();
+            }
+            NodeRef::Block(Block::Plain(nodes) | Block::Para(nodes)) => {
+                if nodes.iter().all(is_leaf) {
+                    return Ok(());
+                }
+                next = depth;
+            }
+            NodeRef::Block(Block::Header(_)) => next = depth,
+            NodeRef::Block(_) | NodeRef::Inline(_) => {}
+            _ => next = depth,
         }
-        Ok(())
-    }
-
-    fn items(&mut self, items: &[Vec<Block>], depth: usize) -> Result<()> {
-        items.iter().try_for_each(|item| self.blocks(item, depth))
-    }
-
-    fn inlines(&mut self, nodes: &[Inline], depth: usize) -> Result<()> {
-        let next = depth + 1;
-        for node in nodes {
-            self.check(depth)?;
-            match node {
-                Inline::RawInline(b) if is_note(node) => {
-                    self.items.push((b.1.to_string(), next));
-                }
-                Inline::Emph(nodes)
-                | Inline::Strong(nodes)
-                | Inline::Subscript(nodes)
-                | Inline::Superscript(nodes) => self.inlines(nodes, next)?,
-                Inline::Quoted(_, nodes) => self.inlines(nodes, next)?,
-                Inline::Span(b) => self.inlines(&b.1, next)?,
-                Inline::Link(b) | Inline::Image(b) => {
-                    self.links |= b.0.get(inlines::REFERENCE).is_some();
-                    self.inlines(&b.1, next)?;
-                }
-                _ => {}
+        for child in node.children() {
+            if !matches!(child, NodeRef::Inline(node) if is_leaf(node) && next <= self.limit) {
+                self.node(child, next)?;
             }
         }
         Ok(())

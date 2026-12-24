@@ -71,7 +71,6 @@ pub(crate) fn read(
         return Err(budget_error());
     }
     let native = context.compat_mode().is_native();
-    let explain = |fault: Fault| fault.explain("The notebook", native);
     let mut source = sources.concat();
     source.push('\n');
     let tape = parse_value(&source, context.limits.max_nesting_depth).map_err(|error| {
@@ -118,6 +117,7 @@ pub(crate) fn read(
             invalid()
         });
     }
+    let explain = |fault: Fault| fault.explain("The notebook", native);
     let minor = optional(root, "nbformat_minor", integer)
         .map_err(explain)?
         .unwrap_or_default();
@@ -177,14 +177,10 @@ pub(crate) fn read(
             metadata(value, &mut notebook.budget, notebook.context)?,
         );
     }
-    meta.insert(
-        "nbformat".into_text(),
-        MetaValue::MetaString(version.to_string().into_text()),
-    );
-    meta.insert(
-        "nbformat_minor".into_text(),
-        MetaValue::MetaString(minor.to_string().into_text()),
-    );
+    for (key, number) in [("nbformat", version), ("nbformat_minor", minor)] {
+        let number = MetaValue::MetaString(number.to_string().into_text());
+        meta.insert(key.into_text(), number);
+    }
     let mut places = places.into_iter();
     let mut blocks = Vec::with_capacity(cells.len());
     for (number, cell) in (1_usize..).zip(cells) {
@@ -257,15 +253,11 @@ impl Notebook<'_> {
             required(cell, "metadata", object)?
         };
         let mut attr = attr(id, &["cell", kind]);
+        let raw_markdown = self.options.extensions.contains(Extension::RawMarkdown);
         let blocks = match kind {
-            "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
-                self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
-                vec![Block::raw_block(
-                    Format("markdown".into_text()),
-                    required(cell, "source", text)?.into_text(),
-                )]
-            }
-            "markdown" | "heading" if kind == "markdown" || legacy => {
+            "markdown" | "heading"
+                if kind == "heading" && legacy || kind == "markdown" && !raw_markdown =>
+            {
                 let mut source = required(cell, "source", text)?;
                 let mut prefix = 0;
                 if kind == "heading" {
@@ -366,14 +358,18 @@ impl Notebook<'_> {
                 }
                 blocks
             }
-            "raw" => {
-                let mime = ["raw_mimetype", "format"]
-                    .into_iter()
-                    .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
-                    .unwrap_or("ipynb");
+            "raw" | "markdown" => {
+                let mut format = kind;
+                if kind == "raw" {
+                    let mime = ["raw_mimetype", "format"]
+                        .into_iter()
+                        .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
+                        .unwrap_or("ipynb");
+                    format = raw_format(mime).unwrap_or(mime);
+                }
                 self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
                 vec![Block::raw_block(
-                    Format(raw_format(mime).unwrap_or(mime).into_text()),
+                    Format(format.into_text()),
                     required(cell, "source", text)?.into_text(),
                 )]
             }
@@ -508,8 +504,17 @@ impl Notebook<'_> {
                     let place = field(&places, key);
                     let at = [cell, index, blocks.len()];
                     let mut source = place.pieces(0).all();
+                    if is_json(mime) {
+                        source = place.span();
+                        let code = encode(raw, NumberFormat::Compact, &mut self.budget)?;
+                        let block = Block::code_block(self::attr("", &["json"]), code.into_text());
+                        self.mark(&at, NodeKind::of_block(&block), source);
+                        blocks.push(block);
+                        continue;
+                    }
+                    let text = text(raw).ok_or_else(wrong_data)?;
                     let block = if mime == "application/pdf" || mime.starts_with("image/") {
-                        let path = self.media(mime, text(raw).ok_or_else(wrong_data)?, None)?;
+                        let path = self.media(mime, text, None)?;
                         let image_attr = (metadata.get(mime).copied())
                             .filter(|value| value.kind() != JsonKind::Null)
                             .map(|value| object(value).ok_or(Fault::Field("metadata")))
@@ -524,15 +529,9 @@ impl Notebook<'_> {
                             Target::new(path, ""),
                         )])
                     } else if let Some(format) = raw_format(mime) {
-                        Block::raw_block(Format(format.into_text()), text(raw).ok_or_else(wrong_data)?.into_text())
-                    } else if is_json(mime) {
-                        source = place.span();
-                        Block::code_block(
-                            self::attr("", &["json"]),
-                            encode(raw, NumberFormat::Compact, &mut self.budget)?.into_text(),
-                        )
+                        Block::raw_block(Format(format.into_text()), text.into_text())
                     } else if mime == "text/plain" {
-                        Block::code_block(Attr::default(), text(raw).ok_or_else(wrong_data)?.into_text())
+                        Block::code_block(Attr::default(), text.into_text())
                     } else {
                         continue;
                     };

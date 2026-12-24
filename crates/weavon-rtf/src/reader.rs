@@ -228,18 +228,26 @@ fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
     }
 }
 
-fn words(text: &str) -> Vec<Inline> {
+fn words(mut text: &str) -> Vec<Inline> {
     let spaces = text.bytes().filter(|byte| matches!(byte, b' ' | b'\t'));
     let mut inlines = Vec::with_capacity(2 * spaces.count() + 1);
-    for (index, word) in text.split([' ', '\t']).enumerate() {
-        if index > 0 && !matches!(inlines.last(), Some(Inline::Space)) {
-            inlines.push(Inline::Space);
-        }
-        if !word.is_empty() {
+    loop {
+        let bytes = text.bytes();
+        let end = bytes
+            .take_while(|byte| !matches!(byte, b' ' | b'\t'))
+            .count();
+        if end > 0 {
+            let word = weavon_core::shared::str_to(text, end);
             inlines.push(Inline::Str(weavon_core::shared::text_from(word)));
         }
+        if end == text.len() {
+            return inlines;
+        }
+        if !matches!(inlines.last(), Some(Inline::Space)) {
+            inlines.push(Inline::Space);
+        }
+        text = weavon_core::shared::str_from(text, end + 1);
     }
-    inlines
 }
 
 fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {

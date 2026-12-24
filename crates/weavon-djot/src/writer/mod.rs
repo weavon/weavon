@@ -811,14 +811,15 @@ fn atoms(nodes: &[Inline], reverse: bool) -> impl Iterator<Item = &Inline> {
 /// starts with a space or tab, or ends with a space, tab or break.
 fn needs_braces(nodes: &[Inline]) -> bool {
     let edge = |reverse: bool| {
-        let mut atoms = atoms(nodes, reverse).enumerate().peekable();
-        while let Some((i, node)) = atoms.next() {
+        let mut atoms = atoms(nodes, reverse);
+        let mut first = true;
+        while let Some(node) = atoms.next() {
             match node {
                 // The writer drops a space before a hard break.
                 Inline::Space => {
-                    return reverse || !matches!(atoms.peek(), Some((_, Inline::LineBreak)));
+                    return reverse || !matches!(atoms.next(), Some(Inline::LineBreak));
                 }
-                Inline::SoftBreak | Inline::LineBreak => return reverse && i == 0,
+                Inline::SoftBreak | Inline::LineBreak => return reverse && first,
                 Inline::Str(text) => {
                     let c = if reverse {
                         text.chars().next_back()
@@ -831,10 +832,11 @@ fn needs_braces(nodes: &[Inline]) -> bool {
                 }
                 _ => return false,
             }
+            first = false;
         }
-        false
+        first
     };
-    atoms(nodes, false).next().is_none() || edge(false) || edge(true)
+    edge(false) || edge(true)
 }
 
 fn is_raw_djot(format: &weavon_ast::Format) -> bool {
@@ -884,7 +886,7 @@ fn number_marker(attr: ListAttributes, number: i64) -> String {
         {
             let mut number = number;
             let mut roman = String::new();
-            for (value, symbol) in [
+            for &(value, symbol) in &[
                 (1000, "M"),
                 (900, "CM"),
                 (500, "D"),

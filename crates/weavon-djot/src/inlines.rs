@@ -148,11 +148,11 @@ impl Scan<'_> {
         while let Some(&byte) = bytes.get(pos) {
             self.finish(pos);
             self.cursor = pos;
-            if !ENDS_PLAIN_RUN[usize::from(byte)] {
+            if !crate::can_start_markup(byte) {
                 let rest = bytes.get(pos..).unwrap_or_default();
                 let width = rest
                     .iter()
-                    .position(|&byte| ENDS_PLAIN_RUN[usize::from(byte)])
+                    .position(|&byte| crate::can_start_markup(byte))
                     .unwrap_or(rest.len());
                 self.literal(self.source.get(pos..pos + width).unwrap_or_default());
                 pos += width;
@@ -673,16 +673,6 @@ impl Scan<'_> {
     }
 }
 
-static ENDS_PLAIN_RUN: [bool; 256] = {
-    let mut table = [false; 256];
-    let mut bytes: &[u8] = b" \t\n\\`$[]!{}_*~^+=-<:'\".";
-    while let [byte, rest @ ..] = bytes {
-        table[*byte as usize] = true;
-        bytes = rest;
-    }
-    table
-};
-
 fn marker_slot(marker: char) -> Option<usize> {
     Some(match marker {
         '_' => 0,
@@ -733,25 +723,19 @@ fn bounded_suffix(text: &str, close: char, invalid: impl Fn(char) -> bool) -> Op
 fn backtick_run_closings(source: &str) -> Vec<(usize, usize)> {
     let mut last: Vec<(usize, usize)> = Vec::new();
     let mut ticks: Vec<(usize, usize)> = Vec::new();
-    let mut run_end = None;
-    for (index, c) in source.char_indices().rev() {
-        if c == '`' {
-            run_end.get_or_insert(index + 1);
-        } else if let Some(end) = run_end.take() {
-            let start = index + c.len_utf8();
-            let len = end - start;
+    let mut len = 0;
+    for start in (0..=source.len()).rev() {
+        if source.as_bytes().get(start.wrapping_sub(1)) == Some(&b'`') {
+            len += 1;
+        } else if len > 0 {
             if let Some((_, prev)) = last.iter_mut().find(|(k, _)| *k == len) {
                 ticks.push((start, *prev));
                 *prev = start;
             } else {
                 last.push((len, start));
             }
+            len = 0;
         }
-    }
-    if let Some(end) = run_end
-        && let Some((_, prev)) = last.iter_mut().find(|(k, _)| *k == end)
-    {
-        ticks.push((0, *prev));
     }
     ticks.reverse();
     ticks

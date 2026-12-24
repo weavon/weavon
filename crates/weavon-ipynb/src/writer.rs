@@ -11,23 +11,19 @@ use weavon_ast::{
 };
 use weavon_core::{
     Context, Error, FormatId, WriterOptions,
-    shared::{is_haskell_space, str_to, stringify_meta},
+    shared::{is_haskell_space, stringify_meta},
 };
 
 use crate::base64;
 use crate::schema::{NumberFormat, budget_error, charge, encode};
 use crate::{BoxError, CrateResult as Result};
 
-const INDENT: &str = "                                ";
-
 type Map<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
 
 fn finish_map(mut fields: Map<'_>) -> Map<'_> {
-    if !fields.is_sorted_by(|a, b| a.0 < b.0) {
-        fields.reverse();
-        fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
-        fields.dedup_by(|a, b| a.0 == b.0);
-    }
+    fields.reverse();
+    fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    fields.dedup_by(|a, b| a.0 == b.0);
     fields
 }
 
@@ -57,12 +53,9 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     .unwrap_or(usize::MAX);
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     check_depth(doc, context.limits.max_nesting_depth)?;
-    let mut markdown_options = options.clone();
-    markdown_options.template = None;
     let mut writer = NotebookWriter {
         context,
         options,
-        markdown_options,
         budget: work_limit,
         limit,
         out: String::new(),
@@ -157,7 +150,6 @@ fn cell_kind(block: &Block) -> Option<&'static str> {
 struct NotebookWriter<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
-    markdown_options: WriterOptions,
     budget: usize,
     limit: usize,
     out: String,
@@ -190,12 +182,7 @@ impl NotebookWriter<'_> {
         if depth > self.room() {
             return Err(budget_error());
         }
-        let mut left = depth;
-        while left > 0 {
-            let width = left.min(INDENT.len());
-            self.out.push_str(str_to(INDENT, width));
-            left -= width;
-        }
+        self.out.extend(std::iter::repeat_n(' ', depth));
         Ok(())
     }
 
@@ -475,7 +462,9 @@ impl NotebookWriter<'_> {
         status?;
         attachments.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let writer = weavon_markdown_writer::writer("markdown").ok_or_else(budget_error)?;
-        let output = writer.write(&doc, &self.markdown_options, self.context)?;
+        let mut options = self.options.clone();
+        options.template = None;
+        let output = writer.write(&doc, &options, self.context)?;
         let bytes = output.into_bytes();
         charge(&mut self.budget, bytes.len())?;
         let source = String::from_utf8(bytes).map_err(|_| budget_error())?;
@@ -619,30 +608,19 @@ impl NotebookWriter<'_> {
                 }
             };
             let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
-            let mut contents = None;
-            if path.starts_with('/')
-                || Path::new(path).is_absolute()
-                || self.context.state.resource_path.is_empty()
-            {
-                if let Ok(bytes) = self.context.read_file_limited(path, max_bytes) {
-                    contents = Some(bytes);
-                }
-            } else {
-                for folder in self.context.state.resource_path.clone() {
-                    let candidate = if folder == "." || folder.is_empty() {
-                        path.to_owned()
-                    } else {
-                        Path::new(folder.as_str())
-                            .join(path)
-                            .to_string_lossy()
-                            .into_owned()
-                    };
-                    if let Ok(bytes) = self.context.read_file_limited(&candidate, max_bytes) {
-                        contents = Some(bytes);
-                        break;
-                    }
-                }
+            let mut folders = self.context.state.resource_path.clone();
+            if path.starts_with('/') || Path::new(path).is_absolute() || folders.is_empty() {
+                folders = vec![Default::default()];
             }
+            let contents = folders.iter().find_map(|folder| {
+                let file = if folder == "." || folder.is_empty() {
+                    path.into()
+                } else {
+                    Path::new(folder.as_str()).join(path)
+                };
+                let file = file.to_string_lossy();
+                self.context.read_file_limited(&file, max_bytes).ok()
+            });
             let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
             (
                 guess_mime(resource.mime_source(url, mode)).into(),

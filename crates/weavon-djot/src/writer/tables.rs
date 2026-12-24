@@ -57,14 +57,7 @@ impl<'a> Render<'a> {
         head: usize,
         depth: usize,
     ) -> Result<()> {
-        let aligns = (0..columns)
-            .map(|index| {
-                table
-                    .col_specs
-                    .get(index)
-                    .map_or(Alignment::AlignDefault, |spec| spec.align)
-            })
-            .collect::<Vec<_>>();
+        let specs = &table.col_specs;
         let mut widths = vec![0; columns];
         let mut rendered = Vec::new();
         for row in rows {
@@ -81,9 +74,9 @@ impl<'a> Render<'a> {
         // header, only the alignment of the first column decides.
         let head = head.min(1);
         let separator = head > 0
-            || aligns
+            || specs
                 .first()
-                .is_some_and(|align| *align != Alignment::AlignDefault);
+                .is_some_and(|spec| spec.align != Alignment::AlignDefault);
         let min_row = widths.iter().fold(2usize, |total, &width| {
             total.saturating_add(width.saturating_add(3))
         });
@@ -105,9 +98,10 @@ impl<'a> Render<'a> {
             if separator && index == head {
                 below(self);
                 line.push('|');
-                for (width, align) in widths.iter().zip(&aligns) {
-                    let left = matches!(align, Alignment::AlignLeft | Alignment::AlignCenter);
-                    let right = matches!(align, Alignment::AlignRight | Alignment::AlignCenter);
+                for (width, spec) in widths.iter().zip(specs) {
+                    let left = matches!(spec.align, Alignment::AlignLeft | Alignment::AlignCenter);
+                    let right =
+                        matches!(spec.align, Alignment::AlignRight | Alignment::AlignCenter);
                     let colons = usize::from(left) + usize::from(right);
                     let dashes = if colons > 0 {
                         width + 2 - colons
@@ -129,10 +123,10 @@ impl<'a> Render<'a> {
             for _ in 0..height.unwrap_or(1) {
                 below(self);
                 line.push_str(if columns == 0 { "|  |" } else { "|" });
-                for ((cell, width), alignment) in cells.iter_mut().zip(&widths).zip(&aligns) {
+                for ((cell, width), spec) in cells.iter_mut().zip(&widths).zip(specs) {
                     let value = cell.next().unwrap_or_default();
                     let pad = width.saturating_sub(layout::literal(value).offset());
-                    let left = match alignment {
+                    let left = match spec.align {
                         Alignment::AlignRight => pad,
                         Alignment::AlignCenter => pad / 2,
                         _ => 0,

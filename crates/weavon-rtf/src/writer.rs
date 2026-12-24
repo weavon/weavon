@@ -10,11 +10,11 @@ use weavon_ast::slicing::SliceExt as _;
 use crate::CrateResult as Result;
 use weavon_archive::media::{decode_data_uri, image_size_and_mime};
 use weavon_ast::{
-    Alignment, Attr, Block, ColWidth, Inline, ListAttributes, MathType, MetaValue, Pandoc,
+    Alignment, Attr, Block, ColWidth, Format, Inline, ListAttributes, MathType, MetaValue, Pandoc,
     QuoteType, Row, Table, Target,
 };
 use weavon_core::shared::meta_context::meta_to_context;
-use weavon_core::{Context, Error, FormatId, LogMessage, WriterOptions};
+use weavon_core::{Context, LogMessage, WriterOptions};
 use weavon_layout::Doc;
 use weavon_templates::Val;
 
@@ -317,9 +317,7 @@ impl Renderer<'_> {
                 add_spacing(out, start);
             }
             Block::Table(table) => self.table(out, table, nested)?,
-            Block::RawBlock(b) if b.0.as_str().eq_ignore_ascii_case(FormatId::Rtf.as_str()) => {
-                out.push_str(&b.1)
-            }
+            Block::RawBlock(b) if is_rtf(&b.0) => out.push_str(&b.1),
             Block::RawBlock(..) => {}
         }
         Ok(())
@@ -551,11 +549,7 @@ impl Renderer<'_> {
                         }
                     }
                 }
-                Inline::RawInline(b)
-                    if b.0.as_str().eq_ignore_ascii_case(FormatId::Rtf.as_str()) =>
-                {
-                    out.push_str(&b.1)
-                }
+                Inline::RawInline(b) if is_rtf(&b.0) => out.push_str(&b.1),
                 Inline::Span(b) => {
                     let (_, items) = &**b;
                     self.inlines(out, items, depth + 1)?
@@ -634,35 +628,26 @@ impl Renderer<'_> {
         Ok(out)
     }
 
-    fn read_image_file(&mut self, url: &str, limit: usize) -> Result<Vec<u8>> {
-        if url.starts_with('/')
-            || Path::new(url).is_absolute()
-            || self.context.state.resource_path.is_empty()
-        {
-            return self
-                .context
-                .read_file_limited(url, limit)
-                .map_err(Into::into);
+    fn read_image_file(&mut self, url: &str, limit: usize) -> Option<Vec<u8>> {
+        let mut folders = self.context.state.resource_path.clone();
+        if url.starts_with('/') || Path::new(url).is_absolute() || folders.is_empty() {
+            folders = vec![Default::default()];
         }
-        let mut last = None;
-        for directory in self.context.state.resource_path.clone() {
-            let candidate = if directory == "." || directory.is_empty() {
-                url.to_owned()
+        folders.iter().find_map(|folder| {
+            let file = if folder == "." || folder.is_empty() {
+                url.into()
             } else {
-                let Some(joined) = Path::new(&directory).join(url).to_str().map(str::to_owned)
-                else {
-                    continue;
-                };
-                joined
+                Path::new(folder.as_str()).join(url)
             };
-            match self.context.read_file_limited(&candidate, limit) {
-                Ok(bytes) => return Ok(bytes),
-                Err(err) => last = Some(err),
-            }
-        }
-        Err(last
-            .map(Into::into)
-            .unwrap_or_else(|| Error::ResourceNotFound(url.into_text()).into()))
+            self.context.read_file_limited(file.to_str()?, limit).ok()
+        })
+    }
+
+    fn lost_image(&mut self, out: &mut String, url: &str, message: LogMessage) {
+        self.context.report(message);
+        out.push_str("{\\cf1 [image: ");
+        escape(out, url);
+        out.push_str("]\\cf0}");
     }
 
     fn image(&mut self, out: &mut String, attr: &Attr, target: &Target) -> Result<()> {
@@ -677,9 +662,7 @@ impl Renderer<'_> {
         } else {
             let mut missing_name = None;
             let result = if url.starts_with("data:") {
-                decode_data_uri(url, max)
-                    .map(|(_, bytes)| bytes)
-                    .ok_or_else(|| Error::ResourceNotFound(url.clone()).into())
+                decode_data_uri(url, max).map(|(_, bytes)| bytes)
             } else {
                 let resource = weavon_core::local_resource(url, mode);
                 match &resource {
@@ -688,37 +671,23 @@ impl Renderer<'_> {
                         compat_file_uri = mode.is_compat()
                             && matches!(resource, weavon_core::LocalResource::FileUri { .. });
                         mime_src = Some(resource.mime_source(url, mode).to_owned());
-                        let loaded =
-                            self.read_image_file(name, usize::try_from(max).unwrap_or(usize::MAX));
-                        if loaded.is_err() {
-                            missing_name = Some(name.clone());
-                        }
-                        loaded
+                        missing_name = Some(name.clone());
+                        self.read_image_file(name, usize::try_from(max).unwrap_or(usize::MAX))
                     }
-                    weavon_core::LocalResource::InvalidFileUri => {
-                        Err(Error::ResourceNotFound(url.clone()).into())
-                    }
+                    weavon_core::LocalResource::InvalidFileUri => None,
                     weavon_core::LocalResource::InvalidScheme => {
-                        self.context.report(LogMessage::http_error(
-                            url,
-                            url,
-                            &weavon_core::invalid_scheme_message(url),
-                        ));
-                        image_placeholder(out, url);
+                        let reason = weavon_core::invalid_scheme_message(url);
+                        self.lost_image(out, url, LogMessage::http_error(url, url, &reason));
                         return Ok(());
                     }
                 }
             };
-            owned = match result {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    let reported = missing_name.as_deref().unwrap_or(url);
-                    self.context
-                        .report(LogMessage::resource_not_found(url, reported));
-                    image_placeholder(out, url);
-                    return Ok(());
-                }
+            let Some(bytes) = result else {
+                let reported = missing_name.as_deref().unwrap_or(url);
+                self.lost_image(out, url, LogMessage::resource_not_found(url, reported));
+                return Ok(());
             };
+            owned = bytes;
             &owned
         };
         if bytes.len() as u64 > max {
@@ -726,21 +695,20 @@ impl Renderer<'_> {
         }
         let effective_path = mime_src.as_deref().unwrap_or(url);
         if compat_file_uri && weavon_archive::mime::by_path(effective_path).is_none() {
-            self.context
-                .report(LogMessage::CouldNotDetermineMimeType(url.clone()));
-            image_placeholder(out, url);
+            self.lost_image(out, url, LogMessage::CouldNotDetermineMimeType(url.clone()));
             return Ok(());
         }
         let (size, mime) = image_size_and_mime(bytes, Some(effective_path));
         let blip = match mime {
-            Some("image/png") => "pngblip",
-            Some("image/jpeg") => "jpegblip",
+            Some("image/png") => "{\\pict\\pngblip\\picw",
+            Some("image/jpeg") => "{\\pict\\jpegblip\\picw",
             _ => {
-                self.context.report(LogMessage::CouldNotFetchResource(
-                    url.clone(),
-                    weavon_core::shared::text_from("image is not a jpeg or png"),
-                ));
-                image_placeholder(out, url);
+                let reason = weavon_core::shared::text_from("image is not a jpeg or png");
+                self.lost_image(
+                    out,
+                    url,
+                    LogMessage::CouldNotFetchResource(url.clone(), reason),
+                );
                 return Ok(());
             }
         };
@@ -762,20 +730,11 @@ impl Renderer<'_> {
             .ok_or_else(|| crate::app_err("The RTF picture size limit was exceeded."))?;
         out.try_reserve(hex_size)
             .map_err(|_| crate::app_err("Cannot allocate the RTF picture."))?;
-        {
-            (out).push_str("{\\pict\\");
-            (out).push_str(blip);
-            weavon_data::push_wrap_u64(out, "\\picw", u64::from(w), "\\pich");
-            weavon_data::push_u64(out, u64::from(h));
-            weavon_data::push_wrap_i64(
-                out,
-                "\\picwgoal",
-                goal_w.round_ties_even() as i64,
-                "\\pichgoal",
-            );
-            weavon_data::push_i64(out, goal_h.round_ties_even() as i64);
-            (out).push(' ');
-        }
+        let (goal_w, goal_h) = (goal_w.round_ties_even(), goal_h.round_ties_even());
+        weavon_data::push_wrap_u64(out, blip, u64::from(w), "\\pich");
+        weavon_data::push_u64(out, u64::from(h));
+        weavon_data::push_wrap_i64(out, "\\picwgoal", goal_w as i64, "\\pichgoal");
+        weavon_data::push_wrap_i64(out, "", goal_h as i64, " ");
         for chunk in bytes.chunks(512) {
             const HEX: &[u8; 16] = b"0123456789abcdef";
             let mut digits = [[0; 2]; 512];
@@ -790,11 +749,18 @@ impl Renderer<'_> {
     }
 }
 
+fn is_rtf(format: &Format) -> bool {
+    matches!(
+        format.as_str().as_bytes(),
+        [b'r' | b'R', b't' | b'T', b'f' | b'F']
+    )
+}
+
 static ESCAPED: [bool; 256] = {
     let mut table = [false; 256];
     let mut byte = 0;
     while byte < table.len() {
-        table[byte] = byte >= 128 || matches!(byte as u8, b'\t' | b'\n' | b'\\' | b'{' | b'}');
+        table[byte] = matches!(byte as u8, b'\t' | b'\n' | b'\\' | b'{' | b'}' | 128..);
         byte += 1;
     }
     table
@@ -810,20 +776,19 @@ pub(crate) fn escape(out: &mut String, mut text: &str) {
             return;
         };
         text = rest.as_str();
+        let control = match character {
+            '\t' => "\\tab ",
+            '\n' => "\\line\n",
+            '\\' => "\\\\",
+            '{' => "\\{",
+            '}' => "\\}",
+            _ => "",
+        };
+        if !control.is_empty() {
+            out.push_str(control);
+            continue;
+        }
         let fallback = match character {
-            '\t' => {
-                out.push_str("\\tab ");
-                continue;
-            }
-            '\n' => {
-                out.push_str("\\line\n");
-                continue;
-            }
-            '\\' | '{' | '}' => {
-                out.push('\\');
-                out.push(character);
-                continue;
-            }
             '‘' | '’' => "'",
             '“' | '”' => "\"",
             '–' | '—' => "-",
@@ -833,12 +798,6 @@ pub(crate) fn escape(out: &mut String, mut text: &str) {
             weavon_data::push_wrap_u64(out, "\\u", u64::from(*unit), fallback);
         }
     }
-}
-
-fn image_placeholder(out: &mut String, url: &str) {
-    out.push_str("{\\cf1 [image: ");
-    escape(out, url);
-    out.push_str("]\\cf0}");
 }
 
 fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {

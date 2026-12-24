@@ -120,10 +120,8 @@ pub(crate) fn object(value: JsonValue<'_>) -> Option<Object<'_>> {
 
 fn fields(value: JsonValue<'_>) -> Object<'_> {
     let mut fields: Vec<_> = value.entries().collect();
-    if !fields.is_sorted_by(|a, b| a.0 < b.0) {
-        fields.sort_cold_by_key(|&(key, _)| key);
-        fields.dedup_by_key(|pair| pair.0);
-    }
+    fields.sort_cold_by_key(|&(key, _)| key);
+    fields.dedup_by_key(|pair| pair.0);
     Object(fields)
 }
 

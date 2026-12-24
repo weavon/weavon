@@ -49,7 +49,7 @@ impl<'a> Line<'a> {
     }
 
     fn trim(self) -> Self {
-        if self.text.starts_with(|c: char| c.is_ascii_graphic()) {
+        if matches!(self.text.as_bytes().first(), Some(b'!'..=b'~')) {
             return self;
         }
         self.tail(self.text.len() - self.text.trim_start().len())
@@ -320,7 +320,7 @@ impl<'s> State<'_, 's> {
                 let (level, _, title) = &**b;
                 let level = *level;
                 let text = heading_text(title);
-                self.close_sections(&mut frame.sections, &mut frame.blocks, level)?;
+                self.close_sections(frame, level)?;
                 self.check_depth(frame.depth + frame.sections.len() + 1)?;
                 frame.sections.push(Section {
                     level,
@@ -341,7 +341,7 @@ impl<'s> State<'_, 's> {
         let Some(mut root) = frames.pop() else {
             return Ok(Vec::new());
         };
-        self.close_sections(&mut root.sections, &mut root.blocks, 0)?;
+        self.close_sections(&mut root, 0)?;
         self.div_fence = outer_div;
         Ok(root.blocks)
     }
@@ -351,26 +351,15 @@ impl<'s> State<'_, 's> {
             && let Some((_, mut attr, first)) = frame.div.take()
             && let Some(parent) = frames.last_mut()
         {
-            self.close_sections(&mut frame.sections, &mut frame.blocks, 0)?;
+            self.close_sections(&mut frame, 0)?;
             self.set_pos(&mut attr, first, last);
             parent.append(Block::div(attr, frame.blocks), last);
         }
         Ok(())
     }
 
-    fn close_sections(
-        &mut self,
-        sections: &mut Vec<Section>,
-        base: &mut Vec<Block>,
-        level: i64,
-    ) -> Result<()> {
-        while sections
-            .last()
-            .is_some_and(|section| section.level >= level)
-        {
-            let Some(mut section) = sections.pop() else {
-                break;
-            };
+    fn close_sections(&mut self, frame: &mut Frame, level: i64) -> Result<()> {
+        while let Some(mut section) = frame.sections.pop_if(|section| section.level >= level) {
             if section.attr.id.is_empty() {
                 let id = identifier(&section.title);
                 section.attr.id = if self.ids.insert(id.clone()) {
@@ -401,13 +390,7 @@ impl<'s> State<'_, 's> {
             self.headings
                 .insert(section.title, section.attr.id.to_string());
             self.set_pos(&mut section.attr, section.first, section.last);
-            let block = Block::div(section.attr, section.blocks);
-            if let Some(parent) = sections.last_mut() {
-                parent.last = section.last;
-                parent.blocks.push(block);
-            } else {
-                base.push(block);
-            }
+            frame.append(Block::div(section.attr, section.blocks), section.last);
         }
         Ok(())
     }
@@ -613,33 +596,18 @@ impl<'s> State<'_, 's> {
         self.inline_content(lines, depth, false)
     }
 
-    fn inline_content<'l>(
-        &self,
-        lines: &[Line<'l>],
-        depth: usize,
-        table: bool,
-    ) -> Result<Vec<Inline>> {
-        let text = |line: &Line<'l>| {
-            if table && self.sourcepos {
-                line.text
+    fn inline_content(&self, lines: &[Line<'_>], depth: usize, table: bool) -> Result<Vec<Inline>> {
+        let mut source = String::new();
+        for (left, line) in (0..lines.len()).rev().zip(lines) {
+            if left > 0 {
+                source.push_str(line.text);
+                source.push('\n');
+            } else if table && self.sourcepos {
+                source.push_str(line.text);
             } else {
-                line.text.trim_end()
+                source.push_str(line.text.trim_end());
             }
-        };
-        let source = match lines {
-            [line] => Cow::Borrowed(text(line)),
-            [first @ .., last] => {
-                let size = lines.iter().map(|line| line.text.len() + 1).sum();
-                let mut source = String::with_capacity(size);
-                for line in first {
-                    source.push_str(line.text);
-                    source.push('\n');
-                }
-                source.push_str(text(last));
-                Cow::Owned(source)
-            }
-            [] => Cow::Borrowed(""),
-        };
+        }
         let positions = self.sourcepos.then(|| {
             inlines::Positions::new(
                 &source,

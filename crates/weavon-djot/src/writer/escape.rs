@@ -22,7 +22,7 @@ impl Render<'_> {
         let mut pending_start = 0;
         let mut at = 0;
         while let Some(&byte) = bytes.get(at) {
-            if is_plain(byte) {
+            if !crate::can_need_escape(byte) {
                 (after_space, after_bracket, at_line_start) = (false, false, false);
                 at += 1;
                 continue;
@@ -83,18 +83,4 @@ impl Render<'_> {
             self.escaped_word.clear();
         }
     }
-}
-
-const fn is_plain(byte: u8) -> bool {
-    const SPECIAL: &[u8] = b" \n\\`*_^~[]{}<>|'\"!$-.:\xe2";
-    const PLAIN: [bool; 256] = {
-        let mut plain = [true; 256];
-        let mut index = 0;
-        while index < SPECIAL.len() {
-            plain[SPECIAL[index] as usize] = false;
-            index += 1;
-        }
-        plain
-    };
-    PLAIN[byte as usize]
 }

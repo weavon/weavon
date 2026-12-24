@@ -73,7 +73,7 @@ impl Out {
         }
         let line = text.trim_end_matches('\n');
         if !line.is_empty() {
-            self.release(self.held.len());
+            self.release();
             self.sink.text(line);
         }
         for _ in line.len()..text.len() {
@@ -82,7 +82,7 @@ impl Out {
     }
 
     pub(super) fn after_break(&mut self, text: &str) {
-        self.release(self.held.len());
+        self.release();
         self.sink.after_break(text);
     }
 
@@ -107,13 +107,12 @@ impl Out {
         }
     }
 
-    fn release(&mut self, count: usize) {
-        for index in 0..count {
-            if let Some(&item) = self.held.get(index) {
-                self.send(item);
-            }
+    fn release(&mut self) {
+        let mut held = std::mem::take(&mut self.held);
+        for item in held.drain(..) {
+            self.send(item);
         }
-        self.held.drain(..count);
+        self.held = held;
     }
 
     pub(super) fn open(&mut self, leads: &[Held]) -> Scope {
@@ -166,7 +165,7 @@ impl Out {
         let end = self.chomped(scope);
         self.held.truncate(end.kept);
         if matches!(end.stop, ChompStop::Container) {
-            self.release(end.kept);
+            self.release();
         }
         self.held.extend((0..end.closes).map(|_| Held::Close));
     }
@@ -177,7 +176,7 @@ impl Out {
         }
         self.scopes -= 1;
         if self.scopes == 0 {
-            self.release(self.held.len());
+            self.release();
         }
     }
 
@@ -190,14 +189,14 @@ impl Out {
     }
 
     pub(super) fn end_tape(&mut self, recording: Recording) -> Tape {
-        self.release(self.held.len());
+        self.release();
         Recording(self.held, self.scopes) = recording;
         self.sink.end()
     }
 
     pub(super) fn append(&mut self, tape: Tape) {
         if !tape.is_empty() {
-            self.release(self.held.len());
+            self.release();
             self.sink.append(&tape);
         }
         self.sink.recycle(tape);
