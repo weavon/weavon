@@ -74,6 +74,11 @@ fn usual_notes_and(heavy: &[String], cards_of_first: u32) -> Vec<u8> {
     deck(&fields, cards_of_first)
 }
 
+pub(crate) fn notes_with_images() -> Vec<u8> {
+    let image = format!("<img href=y src=x alt={}>", "a".repeat(9_025));
+    of_fields(&vec![image; 31])
+}
+
 pub(super) fn cases() -> Vec<Case> {
     const DEPTH: usize = 28;
     let tower = format!("{}1{}", "{\"\":".repeat(DEPTH), "}".repeat(DEPTH));

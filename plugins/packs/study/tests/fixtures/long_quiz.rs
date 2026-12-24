@@ -1,6 +1,6 @@
 //! Quizzes with a small number of parts that need much fuel.
 
-use super::damage::{Case, LIMIT, SUCCESS};
+use super::damage::{Case, LIMIT, MALFORMED, SUCCESS};
 
 const MARKS: &str = "*a_b~c^d$e$";
 
@@ -11,6 +11,71 @@ fn with_instructions(style: &str, text: &str) -> Vec<u8> {
 
 fn lines(line: &str, count: usize) -> String {
     format!("{line}\n").repeat(count)
+}
+
+const LETTERS: &str =
+    "choices: [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]";
+
+fn aliases() -> Vec<Case> {
+    let with_text = |len: usize, questions: usize, last: &str| {
+        let first = format!("  - question: &text {}\n", "a".repeat(len));
+        let others = "  - question: *text\n".repeat(questions);
+        format!("choices: 4\nquestions:\n{first}{others}{last}").into_bytes()
+    };
+    let survey = |questions: usize| {
+        let first = "  - question: Did you like it?\n    choices: &scale [Yes, A little, No]\n";
+        let others = "  - question: Did you *really* like it?\n    choices: *scale\n";
+        format!("questions:\n{first}{}", others.repeat(questions)).into_bytes()
+    };
+    let lists = |uses: usize| {
+        let list = "[[]], ".repeat(40);
+        format!("x: [&list [{list}], {}]\n", "*list, ".repeat(uses))
+    };
+    let long = |quiz: String| format!("{quiz}y: {}\nquestions: []\n", "a".repeat(45_000));
+    let tag = format!("%TAG !e! tag:{}\n---\n", "a".repeat(2_000));
+    let tags = format!("t: [{}]\n", "!e!x a, ".repeat(100));
+    vec![
+        (
+            "150 questions with the choices of an alias",
+            survey(150),
+            SUCCESS,
+        ),
+        (
+            "a quiz with an alias of no anchor",
+            b"choices: 4\nquestions: [{question: *text}]".to_vec(),
+            MALFORMED,
+        ),
+        (
+            "1,000 questions with a text of an alias and a wrong question",
+            with_text(99, 1_000, "  - 5\n"),
+            LIMIT,
+        ),
+        (
+            "1,100 questions with a short text of an alias and a wrong question",
+            with_text(50, 1_100, "  - 5\n"),
+            LIMIT,
+        ),
+        (
+            "aliases of too many small values",
+            lists(1_200).into_bytes(),
+            LIMIT,
+        ),
+        (
+            "aliases of small values in a long quiz",
+            long(lists(380)).into_bytes(),
+            LIMIT,
+        ),
+        (
+            "aliases of small values in four documents",
+            format!("---\n{}", lists(480)).repeat(4).into_bytes(),
+            LIMIT,
+        ),
+        (
+            "aliases of small values and long names of tags",
+            format!("{tag}{tags}{}", lists(1_900)).into_bytes(),
+            LIMIT,
+        ),
+    ]
 }
 
 pub(super) fn cases() -> Vec<Case> {
@@ -34,7 +99,7 @@ pub(super) fn cases() -> Vec<Case> {
         let question = format!("  - question: a {}\n", "*a* ".repeat(45));
         format!("choices: 4\nquestions:\n{}", question.repeat(questions)).into_bytes()
     };
-    vec![
+    let mut cases = vec![
         (
             "60 questions with 45 short words in italics",
             short_words(60),
@@ -68,6 +133,15 @@ pub(super) fn cases() -> Vec<Case> {
         ),
         ("an answer sheet with the most choices", sheet(100), SUCCESS),
         (
+            "a question with more answers than a question can have choices",
+            format!(
+                "questions: [{{choices: 4, answer: [{}]}}]",
+                "A, ".repeat(27)
+            )
+            .into_bytes(),
+            LIMIT,
+        ),
+        (
             "a sheet of 500 questions with the most choices",
             sheet(500),
             LIMIT,
@@ -75,6 +149,11 @@ pub(super) fn cases() -> Vec<Case> {
         (
             "a sheet of 1,000 questions with the most choices",
             sheet(1_000),
+            LIMIT,
+        ),
+        (
+            "a sheet of 1,990 questions with a letter for each choice and a wrong question",
+            format!("{LETTERS}\nquestions: [{}5]", "{}, ".repeat(1_990)).into_bytes(),
             LIMIT,
         ),
         (
@@ -106,5 +185,7 @@ pub(super) fn cases() -> Vec<Case> {
         ("a table with too many missing cells", table(1_000), LIMIT),
         ("a long address in some links", links(20), SUCCESS),
         ("a long address in too many links", links(5_000), LIMIT),
-    ]
+    ];
+    cases.extend(aliases());
+    cases
 }

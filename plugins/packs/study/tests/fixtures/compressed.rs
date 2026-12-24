@@ -77,6 +77,14 @@ fn frame_cases() -> Vec<Case> {
     let kilobyte = ZstdBlock::Raw(vec![b'x'; 1 << 10]);
     let far = [kilobyte.clone(), kilobyte, ZstdBlock::Compressed(far_match)];
     let one_byte = |count: usize| [ZstdBlock::Repeated(b'x', count)];
+    // The literals have a header of two bytes, and the last byte tells that the
+    // block has no sequence.
+    let compressed = |len: usize| {
+        let literals = len - 3;
+        let head = (1 << 2 | literals << 4) as u16;
+        let block = [&head.to_le_bytes()[..], &vec![b'x'; literals], &[0]].concat();
+        [ZstdBlock::Compressed(block)]
+    };
     vec![
         ("the longest block", and_literals(most), SUCCESS),
         (
@@ -119,6 +127,21 @@ fn frame_cases() -> Vec<Case> {
         (
             "a block that is longer than its window",
             in_window(0, &one_byte((1 << 10) + 1)),
+            MALFORMED,
+        ),
+        (
+            "a compressed block as long as its window",
+            in_window(0, &compressed(1 << 10)),
+            SUCCESS,
+        ),
+        (
+            "a compressed block that is longer than its window",
+            in_window(0, &compressed((1 << 10) + 1)),
+            MALFORMED,
+        ),
+        (
+            "a frame with no content and a compressed block",
+            then(zstd_frame(Some(0), &[ZstdBlock::Compressed(vec![0, 0])])),
             MALFORMED,
         ),
     ]

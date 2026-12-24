@@ -148,7 +148,7 @@ pub(crate) fn huffman_frame(weights: [u8; 5], code: &[u8]) -> Vec<u8> {
     let literals = (body.len() as u32) << 14 | 1 << 4 | 2;
     let no_sequence = 0;
     let block = [&literals.to_le_bytes()[..3], &body, &[no_sequence]].concat();
-    zstd_frame(Some(1), &[ZstdBlock::Compressed(block)])
+    zstd_frame(None, &[ZstdBlock::Compressed(block)])
 }
 
 pub(crate) fn quiz_of(questions: usize) -> String {

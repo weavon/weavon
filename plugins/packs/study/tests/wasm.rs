@@ -94,6 +94,17 @@ fn package_of_five_hundred_notes_fits_the_restricted_limits() {
 }
 
 #[test]
+fn notes_with_long_image_descriptions_fit_the_default_limits() {
+    let images = fixtures::heavy::notes_with_images();
+    let result = status(&images, &PluginLimits::default());
+    assert!(
+        matches!(result, Ok((0, _))),
+        "{:?}",
+        result.map(|(status, _)| status)
+    );
+}
+
+#[test]
 fn quiz_of_one_hundred_and_fifty_questions_fits_the_restricted_limits() {
     const QUESTIONS: usize = 150;
     let outline = convert(study(), fixtures::quiz_of(QUESTIONS).as_bytes());
