@@ -475,6 +475,10 @@ fn group_cases() -> Vec<Case> {
             (name, preamble, format!("{{\n\n{text}\n\n{RENEW}")),
         ]);
     }
+    for open in ["\\bgroup", "Some { \\begingroup a }"] {
+        let text = format!("{open}\n\n\\section{{A}}\n\n{RENEW}");
+        groups.push(("group that a command starts", "", text));
+    }
     let case = |(name, preamble, text): (&'static str, &str, String)| {
         let mut case = latex(name, &text, "\\emph{word} here");
         case.document = case.document.replace("Intro.\n", "Intro.\n\n}\n").replace(
@@ -1233,13 +1237,15 @@ fn an_edit_that_closes_an_earlier_tag_or_comment_gives_the_page_of_a_full_render
             format!("Text \\foo{{{start}}} words"),
             format!("Text `{start}` ![{start}](a.png) words"),
             format!("Text `\\`\\\\{start} words"),
+            format!("Text ${start}$ words"),
+            format!("Text ``{start}` words"),
         ] {
             let document = format!("{text}\n\nMiddle.\n\nNow here.\n\nLast words.\n");
             Client::open("md", &document)
                 .update(&document.replace("Now here.", &format!("Now {end} here.")));
         }
     }
-    let code = "Here `<b title='a` and $a<b$ and `\\\\<b` hold.\n\n```c\nif (a <b) {}\n```\n\nNow here.\n\nLast words.\n";
+    let code = "Here `<b title='a` and $a<b$ and `\\\\<b` hold.\n\n```c\nif (a <b) {} // <!-- <?pi\n```\n\nNow here.\n\nLast words.\n";
     check("md", code, &[("Now here.", "Now '> here.", true)]);
     let document = "Here a < b and Vec\\<T> hold.\n\nNow here.\n\nLast words.\n";
     check("md", document, &[("Now here.", "Now a > b here.", true)]);
