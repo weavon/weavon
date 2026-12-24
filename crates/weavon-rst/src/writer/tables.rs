@@ -138,20 +138,21 @@ impl Writer<'_> {
             .unwrap_or_else(|| usize::try_from(self.options.columns).unwrap_or(72))
             .clamp(1, 100_000);
         let declared = table.col_specs.len();
-        let rows = sections(table).flatten();
+        let mut can_be_simple =
+            declared > 1 && !table.col_specs.iter().any(|column| fraction(column) > 0.0);
+        let mut end = 0;
+        for row in sections(table).into_iter().flatten() {
+            let mut row_end = 0_usize;
+            for cell in &row.cells {
+                can_be_simple &= cell.row_span <= 1;
+                row_end = row_end.saturating_add(cell.col_span.max(1) as usize);
+            }
+            end = end.max(row_end);
+        }
         let mut layout = None;
-        if declared > 1
-            && !table.col_specs.iter().any(|column| fraction(column) > 0.0)
-            && !rows
-                .clone()
-                .any(|row| row.cells.iter().any(|cell| cell.row_span > 1))
-        {
-            let end = rows.map(|row| {
-                let spans = row.cells.iter().map(|cell| cell.col_span.max(1) as usize);
-                spans.fold(0, usize::saturating_add)
-            });
+        if can_be_simple {
             // A simple table shows the cells after the last column too.
-            let shown = end.max().unwrap_or(0).min(columns + 2).max(declared);
+            let shown = end.min(columns + 2).max(declared);
             let before = (self.notes.len(), self.image_number);
             let mut simple = self.layout(table, depth, shown)?;
             if let Some(body) = simple.simple(columns, self.full_output_budget())? {
@@ -181,7 +182,8 @@ impl Writer<'_> {
     }
 
     fn layout(&mut self, table: &Table, depth: usize, columns: usize) -> Result<Layout> {
-        let count = sections(table).map(<[Row]>::len).sum::<usize>();
+        let sections = sections(table);
+        let count = sections.iter().map(|rows| rows.len()).sum::<usize>();
         if columns.max(1).saturating_mul(count.max(1)) > self.context.limits.max_table_cells {
             return Err(crate::BoxError::from(Error::Parse(
                 weavon_core::shared::text_from(
@@ -194,7 +196,7 @@ impl Writer<'_> {
         let depth = depth + EXTRA_TABLE_LEVELS;
         let mut cells_page = Page::recorder();
         let mut rows = Vec::with_capacity(count);
-        for section in sections(table) {
+        for section in sections {
             let mut above = vec![Above::default(); columns];
             for (index, source) in section.iter().enumerate() {
                 self.context.check_deadline()?;
@@ -250,12 +252,15 @@ impl Writer<'_> {
     }
 }
 
-fn sections(table: &Table) -> impl Iterator<Item = &[Row]> + Clone {
-    let bodies = table.bodies.iter();
-    let bodies = bodies.flat_map(|body| [body.head.as_slice(), body.body.as_slice()]);
-    let head = std::iter::once(table.head.rows.as_slice());
-    let sections = head.chain(bodies).chain([table.foot.rows.as_slice()]);
-    sections.filter(|rows| !rows.is_empty())
+fn sections(table: &Table) -> Vec<&[Row]> {
+    let mut sections = vec![table.head.rows.as_slice()];
+    for body in &table.bodies {
+        sections.push(&body.head);
+        sections.push(&body.body);
+    }
+    sections.push(&table.foot.rows);
+    sections.retain(|rows| !rows.is_empty());
+    sections
 }
 
 fn is_empty_row(row: &Row, columns: usize) -> bool {

@@ -229,10 +229,15 @@ fn address_size(outer: &Inline) -> usize {
         return 0;
     };
     let (attr, _, target) = &**b;
-    let texts = [&attr.id, &target.url, &target.title].into_iter();
-    let texts = texts.chain(&attr.classes);
-    let texts = texts.chain(attr.attributes.iter().flat_map(|(k, v)| [k, v]));
-    texts.map(|text| text.len() + size_of::<Text>()).sum()
+    let size = |text: &Text| text.len() + size_of::<Text>();
+    let mut sum = size(&attr.id) + size(&target.url) + size(&target.title);
+    for class in &attr.classes {
+        sum += size(class);
+    }
+    for (name, value) in &attr.attributes {
+        sum += size(name) + size(value);
+    }
+    sum
 }
 
 pub(super) fn nests_within(blocks: &[Block], depth: usize) -> bool {
