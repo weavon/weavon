@@ -180,15 +180,40 @@ fn scan_plain_group_inlines(
         vec.push(Inline::Str(text_from(run.at(w_start..))));
         return Some((start_pos + 1, words * 2 - 2, Inlines(vec)));
     }
+    let mut inner = Inlines(Vec::with_capacity(4));
+    let (pos, extra_bumps) = scan_plain_inlines(tokens, input, start_pos, code_text, &mut inner);
+    tokens
+        .get(pos)
+        .is_some_and(|tok| tok.tag() == KindTag::Close && tok.span.len() == 1)
+        .then_some((pos, extra_bumps, inner))
+}
+
+/// Reads the inlines of a table cell into the empty list `out`. Returns the
+/// number of `bump` steps for `tokens`, or `None` for a cell that holds more
+/// than plain source text.
+pub fn plain_cell_inlines(
+    tokens: &[Tok],
+    input: &str,
+    code_text: bool,
+    out: &mut Inlines,
+) -> Option<usize> {
+    let (end, extra_bumps) = scan_plain_inlines(tokens, input, 0, code_text, out);
+    (end == tokens.len()).then_some(end + extra_bumps)
+}
+
+#[inline]
+fn scan_plain_inlines(
+    tokens: &[Tok],
+    input: &str,
+    start_pos: usize,
+    code_text: bool,
+    inner: &mut Inlines,
+) -> (usize, usize) {
     let mut pos = start_pos;
     let mut extra_bumps = 0usize;
-    let mut inner = Inlines(Vec::with_capacity(4));
     let mut last_inline = LastInline::Empty;
     while let Some(&tok) = tokens.get(pos) {
         match tok.tag() {
-            KindTag::Close if tok.span.len() == 1 => {
-                return Some((pos, extra_bumps, inner));
-            }
             KindTag::Space => {
                 pos += 1;
                 if last_inline != LastInline::Space && last_inline != LastInline::SoftBreak {
@@ -298,10 +323,10 @@ fn scan_plain_group_inlines(
                     last_inline = LastInline::NonEmptyStr;
                 }
             }
-            _ => return None,
+            _ => break,
         }
     }
-    None
+    (pos, extra_bumps)
 }
 
 #[inline]

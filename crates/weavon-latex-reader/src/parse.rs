@@ -31,8 +31,8 @@ pub(crate) use weavon_latex_reader_core::parse::{
     SectionUnit, Sectioning, Signature, Stop, TheoremDefinition, TheoremStyle, TokenPattern,
     URL_ESCAPES, Until, after_document, code_inlines_into, is_declaration, is_option_space,
     is_stream_noop, is_tex_conditional, letter_symbol, match_groups, name_in, parameter_count,
-    plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape,
-    without_comments,
+    plain_cell_inlines, plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in,
+    unescape, without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};

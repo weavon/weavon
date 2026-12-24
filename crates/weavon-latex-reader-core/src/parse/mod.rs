@@ -16,7 +16,8 @@ pub use arguments::{
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use inline_content::{
-    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
+    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
+    push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};

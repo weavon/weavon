@@ -352,6 +352,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// table instead. In the native mode, a list in a cell is not in the list
     /// around the table, so that a list that fails keeps its text as a `Div`.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {
+        if let Some(cell) = self.plain_cell(&tokens)? {
+            return Ok(cell);
+        }
         self.scope(|parser| {
             parser.with_tokens(tokens, |parser| {
                 let saved = (parser.cell_copies, parser.top_depth, parser.in_list);
@@ -362,6 +365,30 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 cell
             })
         })
+    }
+
+    fn plain_cell(&mut self, tokens: &[Tok]) -> R<Option<Cell>> {
+        if plain_scans()
+            || self.spans.is_some()
+            || self.depth >= self.max_depth
+            || !self.may_copy(tokens.len())
+        {
+            return Ok(None);
+        }
+        let mut inlines = self.take_inlines();
+        let code_text = self.code_text > 0;
+        let Some(bumps) = plain_cell_inlines(tokens, self.input, code_text, &mut inlines) else {
+            self.recycle_inlines(inlines);
+            return Ok(None);
+        };
+        self.bumps += bumps;
+        let inlines = self.finish_inlines_trimmed(inlines);
+        let mut cell = Cell::default();
+        if !inlines.is_empty() {
+            self.round(&mut Rounds::default())?;
+            cell.content = vec![Block::Para(inlines)];
+        }
+        Ok(Some(cell))
     }
 
     fn cell_content(&mut self) -> R<Cell> {
@@ -535,8 +562,11 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
                     *slot = (*slot).max(row_span - 1);
                 }
             }
-            if simple && let [Block::Para(inlines)] = cell.content.as_mut_slice() {
-                cell.content = vec![Block::Plain(std::mem::take(inlines))];
+            if simple
+                && let [block] = cell.content.as_mut_slice()
+                && let Block::Para(inlines) = block
+            {
+                *block = Block::Plain(std::mem::take(inlines));
             }
             fitted.push(cell);
             emitted_cols += span;

@@ -522,6 +522,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         result
     }
 
+    pub fn may_copy(&self, size: usize) -> bool {
+        self.copied + size <= COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
+    }
+
     /// Runs a rule on a token list instead of the input.
     pub fn with_tokens<T>(
         &mut self,
@@ -529,8 +533,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         run: impl FnOnce(&mut Self) -> R<T>,
     ) -> R<T> {
         let size = tokens.len();
-        if self.copied + size > COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
-        {
+        if !self.may_copy(size) {
             return Err(Stop::TooDeep);
         }
         self.copied += size;
