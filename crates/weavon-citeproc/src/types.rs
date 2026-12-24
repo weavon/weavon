@@ -428,8 +428,8 @@ pub enum NameAsSortOrder {
 /// The options of a `name` element, and the inheritable name options of
 /// `style`, `citation`, `bibliography` and a sort `key`.
 ///
-/// `None` means that the element does not set the option. [`NameFormat::combine`]
-/// takes the value of the nearest level that sets it. Where two attribute
+/// `None` means that the element does not set the option. The nearest level
+/// that sets an option gives its value. Where two attribute
 /// names are given, the first is the attribute of `name` and the second is the
 /// inheritable attribute of the other elements.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -469,7 +469,6 @@ pub struct NameFormat {
     pub sort_separator: Option<String>,
 }
 
-/// The options of a [`NameFormat`], borrowed from the style.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct NameOptions<'a> {
     pub given_formatting: Option<&'a Formatting>,

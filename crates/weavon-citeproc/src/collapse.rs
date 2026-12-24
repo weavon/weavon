@@ -21,8 +21,7 @@ struct Item {
     output: Output,
     has_prefix: bool,
     has_suffix: bool,
-    /// The text before the date of an item that has no names.
-    lead: String,
+    text_before_date: String,
     keys: [Option<u64>; 2],
 }
 
@@ -35,7 +34,7 @@ fn hash_of(value: &impl std::hash::Hash) -> u64 {
 
 /// The keys of an item: for names, the names (when there are some) and the
 /// rendered names; for a date, the text before it.
-fn keys_of(tagged: Option<&Output>, lead: &str) -> [Option<u64>; 2] {
+fn keys_of(tagged: Option<&Output>, text_before_date: &str) -> [Option<u64>; 2] {
     match tagged {
         Some(Output::Tagged(
             Tag::Names {
@@ -46,7 +45,7 @@ fn keys_of(tagged: Option<&Output>, lead: &str) -> [Option<u64>; 2] {
             (!names.is_empty()).then(|| hash_of(&(variable, names))),
             Some(hash_of(&(variable, output::output_to_text(ws)))),
         ],
-        Some(Output::Tagged(Tag::Date(_), _)) => [None, Some(hash_of(&("date", lead)))],
+        Some(Output::Tagged(Tag::Date(_), _)) => [None, Some(hash_of(&("date", text_before_date)))],
         _ => [None, None],
     }
 }
@@ -471,12 +470,12 @@ fn annotate(x: Output) -> Item {
     if matches!(tagged, Some(Output::Tagged(Tag::Date(_), _))) {
         leading(&x, &mut words);
     }
-    let lead = words.join(" ");
-    let keys = keys_of(tagged, &lead);
+    let text_before_date = words.join(" ");
+    let keys = keys_of(tagged, &text_before_date);
     Item {
         has_prefix,
         has_suffix,
-        lead,
+        text_before_date,
         keys,
         output: x,
     }
@@ -549,7 +548,7 @@ fn same_names(x: &Item, y: &Item) -> bool {
                 }
         }
         (Some(Output::Tagged(Tag::Date(_), _)), Some(Output::Tagged(Tag::Date(_), _))) => {
-            x.lead == y.lead
+            x.text_before_date == y.text_before_date
         }
         _ => false,
     }

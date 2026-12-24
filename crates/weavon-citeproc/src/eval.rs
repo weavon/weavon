@@ -78,7 +78,7 @@ impl EvalBudget {
         Ok(())
     }
 
-    /// Uses the steps of an evaluation that is not done again.
+    /// Counts the steps of a cached evaluation, as if it ran again.
     pub(crate) fn charge(&mut self, steps: usize) -> Result<(), EvalError> {
         let used = MAX_EVALUATION_STEPS - self.remaining;
         if used / 256 != (used + steps) / 256 {
@@ -284,7 +284,6 @@ pub(crate) struct Used {
     pub first_note: Cell<bool>,
 }
 
-/// The variable with the note of the first cite of a reference.
 pub(crate) const FIRST_NOTE: &str = "first-reference-note-number";
 
 /// `eElements` for one item: the outputs, with the language of the item on
@@ -470,8 +469,7 @@ impl<'a> Eval<'a, '_> {
         output::formatted(formatting, vec![output])
     }
 
-    /// `askVariable`: the value of the variable with a folded name, counted
-    /// for the group rule.
+    /// `askVariable`: the value of a variable, counted for the group rule.
     fn ask_variable(&mut self, folded: &str) -> Option<Cow<'a, Val<Vec<Inline>>>> {
         if folded == "page-first" {
             let first = |text: &str| text.chars().take_while(|c| !is_sep_punct(*c)).collect();
@@ -671,7 +669,6 @@ fn lookup_term_entries<'l>(
         })
 }
 
-/// The name of a variable as the style writes it, and its case folding.
 #[derive(Clone, Copy)]
 struct VariableName<'n> {
     original: &'n str,
@@ -687,7 +684,6 @@ impl<'n> From<&'n Variable> for VariableName<'n> {
     }
 }
 
-/// A [`Term`] to look up.
 #[derive(Clone, Copy)]
 struct TermKey<'n> {
     name: &'n str,

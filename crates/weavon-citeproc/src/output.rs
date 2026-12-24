@@ -250,7 +250,6 @@ impl Drop for Output {
     }
 }
 
-/// The drop of a leaf reaches no other part.
 fn is_leaf(output: &Output) -> bool {
     matches!(output, Output::Null | Output::Literal(_))
 }
@@ -314,7 +313,6 @@ pub fn concat(parts: Vec<Vec<Inline>>) -> Vec<Inline> {
     out.0
 }
 
-/// The parts as one list, with the punctuation of [`fix_punct`].
 fn join(mut parts: Vec<Vec<Inline>>) -> Vec<Inline> {
     match parts.len() {
         0 | 1 => parts.pop().unwrap_or_default(),

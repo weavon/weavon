@@ -321,8 +321,7 @@ impl<'a> Eval<'a, '_> {
 }
 
 /// `lookupVariable`: `id` and `type` come from the reference fields, and
-/// `page-first` from the digits at the start of `page`. The name of the
-/// variable is case-folded.
+/// `page-first` from the digits at the start of `pages`.
 pub(crate) fn lookup_variable<'r>(
     reference: &'r Reference<Vec<Inline>>,
     folded: &str,

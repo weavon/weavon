@@ -207,7 +207,6 @@ impl<'a> Eval<'a, '_> {
             Output::Tagged(
                 Tag::Names {
                     variable: variable.original.to_owned(),
-                    // No step after a sort key reads the format.
                     format: Box::new(if self.in_sort_key {
                         NamesFormat::default()
                     } else {

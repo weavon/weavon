@@ -687,7 +687,8 @@ impl Engine<'_> {
         self.notes.clear();
     }
 
-    /// The value of [`eval::FIRST_NOTE`] in a note style, which sets it.
+    /// The value of [`eval::FIRST_NOTE`]. Only a note style changes it, so a
+    /// different style gives `None`.
     pub(crate) fn first_note(&self, reference: usize) -> Option<&Val<Vec<Inline>>> {
         let reference = self.refs.get(reference)?;
         let is_note = self.style.options.is_note_style;
@@ -721,7 +722,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// The name options of a layout and of the style.
     pub(crate) fn name_options<'s>(&self, layout: &'s Layout) -> NameOptions<'s>
     where
         Self: 's,
@@ -845,14 +845,13 @@ impl Engine<'_> {
     }
 }
 
-/// Sets a variable with a lower-case name.
-fn set_variable(reference: &mut Reference<Vec<Inline>>, name: &str, value: Val<Vec<Inline>>) {
-    match reference.variables.get_mut(name) {
+fn set_variable(reference: &mut Reference<Vec<Inline>>, folded: &str, value: Val<Vec<Inline>>) {
+    match reference.variables.get_mut(folded) {
         Some(slot) => *slot = value,
         None => {
             reference
                 .variables
-                .insert(reference::Variable::new(name), value);
+                .insert(reference::Variable::new(folded), value);
         }
     }
 }

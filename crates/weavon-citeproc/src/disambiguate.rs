@@ -27,7 +27,6 @@ struct Rendered {
     items: Vec<(ItemType, Rc<Analysis>)>,
 }
 
-/// Items with the same rendered text.
 type Group = Vec<Rc<DisambData>>;
 
 type States = Vec<DisambiguationData>;
@@ -132,7 +131,6 @@ fn analyze_all(
             citation,
             &citation.items,
             |engine, item, positions| {
-                // An item reads the history before its own cite changes it.
                 let analysis = analyze_item(engine, cache, citation, item, &positions, seen.len())?;
                 seen.push((item.kind, positions, analysis));
                 Ok(())
@@ -153,7 +151,6 @@ fn analyze_all(
     Ok(out)
 }
 
-/// The analysis of the item at `place` in a citation.
 fn analyze_item(
     engine: &mut Engine,
     cache: &mut ItemCache,
@@ -346,8 +343,8 @@ impl Disambiguation<'_, '_, '_> {
         Ok(group_ambiguities(&self.rendered))
     }
 
-    /// The references with changed disambiguation data. The cache forgets
-    /// their evaluations.
+    /// For each reference, whether its disambiguation data changed since the
+    /// last call.
     fn forget_changed(&mut self) -> Vec<bool> {
         let mut changed = Vec::with_capacity(self.states.len());
         for (n, (new, old)) in self.engine.disamb.iter().zip(&self.states).enumerate() {

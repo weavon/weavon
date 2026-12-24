@@ -180,8 +180,7 @@ pub(crate) fn parse_with_marks(
     parser.build(0, parser.chars.len(), max_depth)
 }
 
-/// No character of the text starts a tag, a quote or a superscript, so the
-/// parser gives only [`Markup::Text`] parts.
+/// `true` when the parser gives only [`Markup::Text`] parts.
 pub(crate) fn is_plain<'a>(text: &str, marks: impl FnOnce() -> Marks<'a>) -> bool {
     if text.contains(['<', '>', '\'', '"']) {
         return false;
@@ -199,8 +198,7 @@ pub(crate) fn is_plain<'a>(text: &str, marks: impl FnOnce() -> Marks<'a>) -> boo
         }))
 }
 
-/// The runs of letters and digits and the runs of other characters of a
-/// plain text.
+/// The parts that the parser gives for a plain text.
 fn plain_runs(text: &str) -> Vec<Markup> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -527,7 +525,8 @@ impl Parser {
     }
 }
 
-/// A space next to `!`, `?`, `;` or a guillemet becomes a narrow no-break space.
+/// A space before `!`, `?`, `;` or `»`, or after `«`, becomes a narrow
+/// no-break space.
 pub(crate) fn narrow_spaces(text: &str) -> Cow<'_, str> {
     let before_mark = |pair: &[u8]| matches!(pair, [b' ', b'!' | b'?' | b';']);
     if !text.as_bytes().windows(2).any(before_mark) && !text.contains(['\u{AB}', '\u{BB}']) {

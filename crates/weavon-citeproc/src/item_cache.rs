@@ -1,9 +1,9 @@
 //! The evaluations of cited items that the passes of a document share.
 //!
 //! Disambiguation evaluates each citation several times. The evaluation of an
-//! item with no locator depends only on its reference, on the disambiguation
-//! data of the reference and on the state that the evaluation read. So the
-//! passes keep it, and a later pass evaluates only what changed.
+//! item with no locator and no label depends only on its reference, the
+//! disambiguation data of the reference and the cite state that it read. So a
+//! later pass evaluates only what changed.
 
 use std::rc::Rc;
 
@@ -100,7 +100,8 @@ struct Entry {
     analysis: Option<Rc<Analysis>>,
 }
 
-/// The evaluations of the items that have no locator, by reference.
+/// The evaluations of the items that have no locator and no label, by
+/// reference.
 pub(crate) struct ItemCache {
     entries: Vec<Vec<Entry>>,
     /// The number of cites that the last pass still has to evaluate.
@@ -171,9 +172,9 @@ impl ItemCache {
         Ok(entries.last_mut())
     }
 
-    /// What disambiguation reads from an item with no locator and no affixes,
-    /// or `None` when the item gives nothing. The last item of a citation
-    /// takes the `suffix` of the layout.
+    /// What disambiguation reads from an item with no locator, no label and no
+    /// affixes, or `None` when the item gives no output. The `suffix` of the
+    /// layout goes only through its depth check.
     pub(crate) fn analyze(
         &mut self,
         engine: &mut Engine,
@@ -206,7 +207,6 @@ impl ItemCache {
         Ok(Some(Rc::new(Analysis::new(&item.id, &x))))
     }
 
-    /// The output parts of an item in the last pass.
     pub(crate) fn take(
         &mut self,
         engine: &mut Engine,
@@ -220,11 +220,10 @@ impl ItemCache {
         {
             *cites_left = cites_left.saturating_sub(1);
             let is_last = *cites_left == 0;
-            // The prefix of a note item can change its first part.
-            let has_prefix = engine.style.options.is_note_style && item.prefix.is_some();
+            let needs_raw_parts = engine.style.options.is_note_style && item.prefix.is_some();
             if item.locator.is_none()
                 && item.label.is_none()
-                && !has_prefix
+                && !needs_raw_parts
                 && let Some(entry) = self.entry(engine, reference, name_options, positions, item)?
             {
                 return Ok(vec![if is_last {

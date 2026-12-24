@@ -268,8 +268,7 @@ fn root_table() -> &'static Table {
     TABLE.get_or_init(|| tables().and_then(Tables::root).unwrap_or_default())
 }
 
-/// The entries of the root table that have only common code points. A text of
-/// such code points gets the same weights from it, and it needs no
+/// Gives a text of common code points the weights of the root table, with no
 /// decompression.
 fn common_table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
