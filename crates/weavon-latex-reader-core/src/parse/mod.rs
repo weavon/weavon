@@ -2,12 +2,14 @@
 
 pub mod arguments;
 mod conditional_marks;
+mod groups;
 pub mod inline_content;
 pub mod known_words;
 mod macros;
 pub mod options;
 pub mod places;
 pub mod raw_fast;
+mod recorders;
 pub mod sections;
 pub mod stream;
 
@@ -15,6 +17,7 @@ pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
+pub use groups::{GroupDepths, GroupEnds, match_groups};
 pub use inline_content::{
     RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
     push_extracting_spaces_from, unescape,
@@ -26,10 +29,11 @@ pub use places::{
     Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
 };
 pub use raw_fast::{code_inlines_into, is_option_space};
+pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
 };
-pub use stream::{EnvironmentMarks, GroupDepths, GroupEnds, Rounds, after_document, match_groups};
+pub use stream::{EnvironmentMarks, Rounds, after_document};
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -156,110 +160,6 @@ pub enum Until {
     Quote(QuoteType),
     /// At the character that closes an optional argument.
     Delimiter(char),
-}
-
-/// The text of the tokens read since each open recording started. The
-/// recordings share one log, so a token is copied once however many are open.
-#[derive(Debug, Default)]
-pub struct Recorders {
-    log: Text,
-    /// The start in `log` and the prefix of each open recording.
-    open: Vec<(usize, Text)>,
-}
-
-/// True when `text` ends with a control word such as `\alpha`. As Pandoc
-/// joins tokens, a space comes between such a word and a letter after it.
-fn ends_with_control_word(text: &str) -> bool {
-    if !text.ends_with(char::is_alphabetic) {
-        return false;
-    }
-    let before = text.trim_end_matches(|ch: char| ch.is_alphabetic() || ch == '@');
-    (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
-}
-
-/// The state of [`Recorders`] that [`Recorders::truncate`] goes back to.
-#[derive(Clone, Copy, Debug)]
-pub struct RecordMark {
-    open: usize,
-    len: usize,
-}
-
-impl Recorders {
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.open.is_empty()
-    }
-
-    /// Adds `text` to every open recording.
-    #[inline]
-    pub fn push_str(&mut self, text: &str) {
-        if !self.open.is_empty() {
-            self.log.push_str(text);
-        }
-    }
-
-    /// Adds the text of one token to every open recording. As Pandoc joins
-    /// tokens, a space comes between a control word and a letter after it.
-    /// A recording that holds no token yet ends with its prefix, so it gets
-    /// the space from its prefix and not from the log.
-    pub fn push_token(&mut self, text: &str) {
-        if self.open.is_empty() {
-            return;
-        }
-        if text.starts_with(char::is_alphabetic) {
-            let len = self.log.len();
-            let spaced = ends_with_control_word(&self.log);
-            if spaced {
-                self.log.push(' ');
-            }
-            let empty = self.open.iter_mut().rev();
-            for (start, prefix) in empty.take_while(|(start, _)| *start == len) {
-                match (spaced, ends_with_control_word(prefix)) {
-                    (true, false) => *start += 1,
-                    (false, true) => prefix.push(' '),
-                    _ => {}
-                }
-            }
-        }
-        self.log.push_str(text);
-    }
-
-    pub fn mark(&self) -> RecordMark {
-        RecordMark {
-            open: self.open.len(),
-            len: self.log.len(),
-        }
-    }
-
-    /// Drops the recordings and the text added since `mark`.
-    pub fn truncate(&mut self, mark: RecordMark) {
-        self.open.truncate(mark.open);
-        self.log.truncate(mark.len);
-    }
-
-    /// Drops the newest open recording without building its text.
-    pub fn discard(&mut self) {
-        self.open.pop();
-        if self.open.is_empty() {
-            self.log.clear();
-        }
-    }
-
-    fn start(&mut self, prefix: &str) {
-        self.open
-            .push((self.log.len(), weavon_core::shared::text_from(prefix)));
-    }
-
-    fn stop(&mut self) -> Text {
-        let Some((start, mut text)) = self.open.pop() else {
-            return Text::default();
-        };
-        text.push_str(self.log.get(start..).unwrap_or_default());
-        if self.open.is_empty() {
-            self.log.clear();
-        }
-        text
-    }
 }
 
 /// The body of an environment, from the token after `\begin{NAME}`.
