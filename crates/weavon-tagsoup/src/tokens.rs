@@ -163,9 +163,26 @@ pub fn line_column_at(input: &str, byte_offset: usize) -> (u32, u32) {
     (line, column)
 }
 
-#[inline]
 fn advance_line_column(bytes: &[u8], start: usize, end: usize, line: &mut u32, column: &mut u32) {
-    for &b in bytes.get(start..end).unwrap_or(&[]) {
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    const SPACES: u64 = u64::from_ne_bytes([b' '; 8]);
+    let (chunks, remainder) = bytes.get(start..end).unwrap_or(&[]).as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        let has_control = word.wrapping_sub(SPACES) & !word & HIGHS != 0;
+        if has_control {
+            advance_each_byte(chunk, line, column);
+        } else {
+            let continuations = (word & !(word << 1) & HIGHS).count_ones();
+            *column = column.saturating_add(8 - continuations);
+        }
+    }
+    advance_each_byte(remainder, line, column);
+}
+
+#[inline]
+fn advance_each_byte(bytes: &[u8], line: &mut u32, column: &mut u32) {
+    for &b in bytes {
         match b {
             b'\n' => {
                 *line = line.saturating_add(1);
@@ -249,46 +266,36 @@ pub fn tokenize_borrowed_with_canonical_hint(input: &str) -> (BorrowedTokens<'_>
 
 /// Splits `input` into tokens.
 pub fn tokenize(input: &str) -> Vec<Token> {
-    let borrowed = tokenize_borrowed(input);
-    let mut attrs = borrowed.attrs.into_iter();
-    let mut out = Vec::with_capacity(borrowed.tokens.len());
-    let cow_to_text = |c: Cow<'_, str>| match c {
-        Cow::Borrowed(s) => weavon_core::shared::text_from(s),
-        Cow::Owned(s) => weavon_core::shared::text_from(&s),
-    };
+    let (compact, _) = tokenize_compact(input);
+    let text = |span: TextSpan| weavon_core::shared::text_from(compact.resolve(input, span));
     let bytes = input.as_bytes();
     let mut cursor = 0usize;
     let mut line = 1u32;
     let mut column = 1u32;
-    for token in borrowed.tokens {
-        let range = token.byte_range();
-        let start = range.start.min(bytes.len());
+    let mut out = Vec::with_capacity(compact.tokens.len());
+    for token in &compact.tokens {
+        let start = token.start_byte().min(bytes.len());
         if start > cursor {
             advance_line_column(bytes, cursor, start, &mut line, &mut column);
-            cursor = start;
         } else if start < cursor {
             (line, column) = line_column_at(input, start);
-            cursor = start;
         }
-        let kind = match token.kind {
-            BorrowedTokenKind::Open(name, attr_range) => {
-                let mut tag_attrs = Vec::with_capacity(attr_range.len());
-                for _ in 0..attr_range.len() {
-                    if let Some((key, value)) = attrs.next() {
-                        tag_attrs.push((cow_to_text(key), cow_to_text(value)));
-                    }
-                }
-                TokenKind::Open(cow_to_text(name), tag_attrs)
+        cursor = start;
+        let kind = match token.kind() {
+            CompactKind::Open => {
+                let attrs = compact.raw_attrs(token.attr_range()).iter();
+                let attrs = attrs.map(|attr| (text(attr.key), text(attr.value)));
+                TokenKind::Open(text(token.text), attrs.collect())
             }
-            BorrowedTokenKind::Close(name) => TokenKind::Close(cow_to_text(name)),
-            BorrowedTokenKind::Text(text) => TokenKind::Text(cow_to_text(text)),
-            BorrowedTokenKind::Comment(text) => TokenKind::Comment(cow_to_text(text)),
+            CompactKind::Close => TokenKind::Close(text(token.text)),
+            CompactKind::Text => TokenKind::Text(text(token.text)),
+            CompactKind::Comment => TokenKind::Comment(text(token.text)),
         };
         out.push(Token {
             kind,
             line,
             column,
-            bytes: range,
+            bytes: token.start_byte()..token.end_byte(),
         });
     }
     out
@@ -620,6 +627,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_other_attribute_forms_after_quoted_attributes() {
+        assert_eq!(
+            kinds("<a b=\"1\" c='2&amp;3' d=\"4\" E=5 f/>x"),
+            vec![
+                open(
+                    "a",
+                    &[("b", "1"), ("c", "2&3"), ("d", "4"), ("E", "5"), ("f", "")]
+                ),
+                close("a"),
+                text("x"),
+            ]
+        );
+        assert_eq!(
+            kinds("<a b=\"1\"c=\"2\" d=\"3"),
+            vec![open("a", &[("b", "1"), ("c", "2"), ("d", "3")])]
+        );
+        assert_eq!(kinds("</a b=\"1\" c>"), vec![close("a")]);
+    }
+
+    #[test]
+    fn repeated_references_give_the_same_text() {
+        assert_eq!(
+            kinds("&rsquo;&T&rsquo;&T&uuml;&uuml;&nosuch;&nosuch;"),
+            vec![text("\u{2019}&T\u{2019}&T\u{fc}\u{fc}&nosuch;&nosuch;")]
+        );
+    }
+
+    #[test]
     fn reads_declarations_and_processing_instructions() {
         assert_eq!(
             kinds("<!DOCTYPE html PUBLIC \"a b\">"),
@@ -698,6 +733,17 @@ mod tests {
                 text("if (a<b) { \"</p>\" }"),
                 close("SCRIPT"),
                 text("z"),
+            ]
+        );
+        assert_eq!(
+            kinds("<script? x>a<b></script><scripts>c<b>"),
+            vec![
+                open("script?", &[("x", "")]),
+                text("a<b>"),
+                close("script"),
+                open("scripts", &[]),
+                text("c"),
+                open("b", &[]),
             ]
         );
         assert_eq!(
@@ -807,5 +853,16 @@ mod tests {
         assert_eq!(line_column_at("a\tb\nc", 2), (1, 9));
         assert_eq!(line_column_at("a\tb\nc", 4), (2, 1));
         assert_eq!(line_column_at("a\tb\nc", 999), (2, 2));
+        for (text, position) in [
+            ("12345678\tb", (1, 18)),
+            ("1234567\t9", (1, 10)),
+            ("12345678\n12345678ab", (2, 11)),
+            ("1234567\u{e9}12345678", (1, 17)),
+            ("\u{4e16}\u{754c}ab\u{1f980}\u{e9}x", (1, 8)),
+            ("123\u{1}5678", (1, 9)),
+            ("123\u{7f}5678", (1, 9)),
+        ] {
+            assert_eq!(line_column_at(text, text.len()), position, "{text:?}");
+        }
     }
 }
