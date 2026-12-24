@@ -4,6 +4,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use weavon_archive::media::decode_percent_bytes;
+
 use crate::http::{Deadline, RequestReader};
 use crate::sse;
 use crate::ws;
@@ -14,10 +16,17 @@ use super::{
     shell,
 };
 
-fn applies_patches(query: &str) -> bool {
-    query.split('&').any(|field| {
+/// Returns the last value of a field of the query. A field without a `=` has
+/// the value `true`.
+fn query_value(query: &str, name: &str) -> Option<String> {
+    let decode = |text: &str| {
+        let bytes = decode_percent_bytes(text, text.len())?;
+        String::from_utf8(bytes).ok()
+    };
+    query.rsplit('&').find_map(|field| {
         let (key, value) = field.split_once('=').unwrap_or((field, "true"));
-        key.eq_ignore_ascii_case("patch") && (value == "1" || value.eq_ignore_ascii_case("true"))
+        let is_named = decode(key)?.eq_ignore_ascii_case(name);
+        is_named.then(|| decode(value).unwrap_or_default())
     })
 }
 
@@ -39,7 +48,8 @@ impl State {
             .target
             .split_once('?')
             .unwrap_or((&request.target, ""));
-        let applies_patches = applies_patches(query);
+        let applies_patches = query_value(query, "patch")
+            .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
         let _ = match (request.method.as_str(), path) {
             ("GET", "/ws") => {
                 let single = |name: &str| {
@@ -93,7 +103,7 @@ impl State {
                 // document has no script. It uses `performance`, or this
                 // element in a browser without the `Server-Timing` entries.
                 if self.config.format == PreviewFormat::Html
-                    && query.split('&').any(|key| key.starts_with("v="))
+                    && query_value(query, "v").is_some_and(|value| value.parse::<u64>().is_ok())
                 {
                     let meta = weavon_ast::join_text!(
                         "<meta name=\"weavon-version\" content=\"",
@@ -173,7 +183,7 @@ impl State {
 
     fn connected_message(&self) -> String {
         format!(
-            "{{\"type\":\"connected\",\"version\":{},\"server\":{}}}",
+            "{{\"type\":\"connected\",\"version\":{},\"server\":\"{}\"}}",
             self.version.load(Ordering::Acquire),
             self.server_id
         )

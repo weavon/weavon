@@ -14,7 +14,8 @@
 //! document renders only the blocks near the edit. The page stays equal to the
 //! page of a full render. A client that opens `/ws?patch` or `/events?patch`
 //! can then get a `patch` event with the new elements in place of the `reload`
-//! event. The values `patch=1` and `patch=true` select the same events.
+//! event. The values `patch=1` and `patch=true` select the same events. The last
+//! value applies when a query has more than one.
 //!
 //! An edit renders the full document when the edit can change other parts of
 //! the page, or when other parts can change the new text. The clients then get
@@ -33,10 +34,10 @@
 //! edit, but it always gives a `reload` event.
 //!
 //! The first event of each event stream and of `/ws?patch` is `connected`. It
-//! has the version of the page and a number that is different after a new start
-//! of the server. So a client that connects again knows if its page is old. The
-//! page at `/content?v=N` starts with the element `<meta name="weavon-version">`,
-//! which holds the same version.
+//! has the version of the page and a text that is different for each server. So
+//! a client that connects again knows if its page is old. When `N` is a number,
+//! the page at `/content?v=N` starts with the element
+//! `<meta name="weavon-version">`, which holds the version of the page.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -55,6 +56,8 @@
 //! preview shell can inspect `[data-source-line]` elements and drive scroll
 //! synchronization. Only slides get scripts (for reveal.js), in an opaque origin.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{self, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -234,7 +237,7 @@ struct State {
     config: PreviewConfig,
     page: Mutex<Arc<Page>>,
     show_order: Mutex<()>,
-    server_id: u128,
+    server_id: String,
     clients: Mutex<Vec<(u64, Arc<Client>)>>,
     sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
     cursor: Mutex<CursorState>,
@@ -256,6 +259,15 @@ impl std::fmt::Debug for PreviewHandle {
     }
 }
 
+/// Returns a different name for each server. The count separates the servers of
+/// one process, and a random number of 64 bits separates the processes.
+fn new_server_id() -> String {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let count = STARTED.fetch_add(1, Ordering::Relaxed);
+    let random = RandomState::new().build_hasher().finish();
+    format!("{random:x}-{count:x}")
+}
+
 /// Starts a preview server and renders the input one time.
 ///
 /// # Errors
@@ -268,9 +280,7 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         config,
         page: Mutex::default(),
         show_order: Mutex::default(),
-        server_id: SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |time| time.as_millis()),
+        server_id: new_server_id(),
         clients: Mutex::new(Vec::new()),
         sse_clients: Mutex::new(Vec::new()),
         cursor: Mutex::new(CursorState::default()),
