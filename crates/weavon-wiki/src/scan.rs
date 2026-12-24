@@ -840,7 +840,7 @@ fn last_mark(text: &str, mark: &str) -> Option<usize> {
     loop {
         let head = weavon_core::shared::str_to(text, end);
         end = head.rfind(last)?;
-        let start = weavon_core::shared::str_to(text, end + 1).strip_suffix(mark);
+        let start = weavon_core::shared::str_to(text, end + last.len_utf8()).strip_suffix(mark);
         if let Some(before) = start {
             return Some(before.len());
         }
