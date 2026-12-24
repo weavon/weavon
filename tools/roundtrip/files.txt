@@ -1,4 +1,8 @@
 # Written by tools/roundtrip/corpus.py. Run it to write this file again.
+docx conformance/fixtures/pandoc-changes/first-row-has-fewer-columns.docx
+docx conformance/fixtures/pandoc-changes/skippedcontent-warning.docx
+docx conformance/fixtures/pandoc-changes/w-dir-and-w-bdo.docx
+docx conformance/fixtures/pandoc-changes/w-ruby.docx
 docx conformance/fixtures/reader-baseline/docx-custom-styles.docx
 docx conformance/fixtures/reader-baseline/docx-footnote.docx
 docx conformance/fixtures/reader-baseline/docx-heading.docx
@@ -95,10 +99,7 @@ docx generated:64
 docx generated:65
 docx generated:66
 docx generated:67
-docx generated:68
-docx generated:69
-docx generated:70
-docx generated:71
+odt conformance/fixtures/pandoc-changes/spaces-in-inline-code-and-code-blocks.odt
 odt conformance/fixtures/reader-baseline/odt-footnote.odt
 odt conformance/fixtures/reader-baseline/odt-headings.odt
 odt conformance/fixtures/reader-baseline/odt-hyperlink.odt
@@ -198,7 +199,6 @@ odt generated:86
 odt generated:87
 odt generated:88
 odt generated:89
-odt generated:90
 epub conformance/fixtures/reader-baseline/epub-footnote.epub
 epub conformance/fixtures/reader-baseline/epub-headings.epub
 epub conformance/fixtures/reader-baseline/epub-inline-formatting.epub
