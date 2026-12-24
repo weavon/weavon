@@ -37,7 +37,7 @@ fn element_tree(
     mut on_node: impl FnMut(NodeCost) -> Parse<()>,
 ) -> Parse<Option<XmlElement>> {
     let mut open: Vec<XmlElement> = Vec::new();
-    let mut open_names: HashMap<&str, usize> = HashMap::new();
+    let mut open_names: Option<HashMap<Text, usize>> = None;
     for index in range {
         let text = match tokens.view(input, index) {
             Some(CompactTokenView::Open(name, attributes)) => {
@@ -66,14 +66,29 @@ fn element_tree(
                     ns_decls: Vec::new(),
                     children: Vec::new(),
                 });
-                *open_names.entry(name).or_default() += 1;
+                if let Some(names) = &mut open_names {
+                    *names.entry(text_from(name)).or_default() += 1;
+                }
                 continue;
             }
             Some(CompactTokenView::Close(name)) => {
-                if open_names.get(name).is_some_and(|count| *count > 0) {
+                let is_innermost = open.last().is_some_and(|last| last.name.local == name);
+                let names_open_element = is_innermost || {
+                    let names = open_names.get_or_insert_with(|| {
+                        let mut names = HashMap::new();
+                        for element in &open {
+                            *names.entry(element.name.local.clone()).or_default() += 1;
+                        }
+                        names
+                    });
+                    names.get(name).is_some_and(|count| *count > 0)
+                };
+                if names_open_element {
                     while let Some(ended) = open.pop() {
                         let found = ended.name.local == name;
-                        if let Some(count) = open_names.get_mut(ended.name.local.as_str()) {
+                        if let Some(names) = &mut open_names
+                            && let Some(count) = names.get_mut(ended.name.local.as_str())
+                        {
                             *count -= 1;
                         }
                         let Some(parent) = open.last_mut() else {

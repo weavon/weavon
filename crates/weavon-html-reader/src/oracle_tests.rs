@@ -782,3 +782,39 @@ fn a_table_with_rows_of_one_length_keeps_its_bodies_header_columns_and_foot() {
         ),
     ]);
 }
+
+#[test]
+fn a_mathml_close_tag_out_of_order_ends_the_open_elements() {
+    assert_cases(&[
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mi><mo>+</mn></mrow></mi></mo><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a\\operatorname{+</mn>}}b"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mrow><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow></mi><mi>a</mi></mrow><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><msup><mi>a<mn>2</mn></mi><mn>3</mn></msup></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"a^{3}"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mn></mi></mrow><mi>c</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a</mn>}c"]}]}]"#,
+            &[],
+        ),
+    ]);
+}
