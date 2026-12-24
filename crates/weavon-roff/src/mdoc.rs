@@ -271,23 +271,18 @@ impl<'a> Parser<'a> {
                 }
                 "Sh" | "Ss" => {
                     flush(&mut out, &mut para);
+                    let title = args(text)
+                        .iter()
+                        .map(|arg| arg.text)
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     if mac == "Sh" {
-                        self.section = args(text)
-                            .iter()
-                            .map(|arg| arg.text)
-                            .collect::<Vec<_>>()
-                            .join(" ");
+                        self.section.clone_from(&title);
                     }
                     out.push(Block::header(
                         if mac == "Sh" { 1 } else { 2 },
                         Attr::default(),
-                        printed(
-                            &args(text)
-                                .iter()
-                                .map(|arg| arg.text)
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                        ),
+                        printed(&title),
                     ));
                     if mac == "Sh" && self.section == "SYNOPSIS" {
                         self.synopsis(&mut out, level)?;
