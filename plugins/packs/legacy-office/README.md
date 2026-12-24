@@ -95,9 +95,9 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel of the plugin grows in proportion to the size of the output.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel of the plugin grows in proportion to the size of the output.
 
-| Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
+| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | One word of a Word document with simple paragraphs | approximately 1,700 | 14,000 words | 29,000 words |
 | One cell of a sheet with whole numbers | approximately 3,900 | 6,000 cells | 12,000 cells |

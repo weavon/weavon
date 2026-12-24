@@ -32,9 +32,36 @@ fn aliases() -> Vec<Case> {
         format!("x: [&list [{list}], {}]\n", "*list, ".repeat(uses))
     };
     let long = |quiz: String| format!("{quiz}y: {}\nquestions: []\n", "a".repeat(45_000));
-    let tag = format!("%TAG !e! tag:{}\n---\n", "a".repeat(2_000));
-    let tags = format!("t: [{}]\n", "!e!x a, ".repeat(100));
+    let tag = |handle: &str| format!("%TAG {handle} tag:{}\n---\n", "a".repeat(2_000));
+    let long_tags = |handle: &str| {
+        let tags = format!("t: [{}]\n", format!("{handle}x a, ").repeat(40));
+        format!("{}{tags}{}", tag(handle), lists(400))
+    };
+    let after = |start: &str| format!("{start}{}", long_tags("!e!")).into_bytes();
+    let survey_after = |start: &str| [start.as_bytes(), &survey(150)].concat();
+    let quiz = "choices: 4\nquestions: [{question: a}]\n";
+    let many_lines: String = (0..1_000).map(|at| format!("%TAG !{at}! a:\n")).collect();
     vec![
+        (
+            "a quiz with a short name for the start of a tag",
+            format!("%TAG !e! tag:yaml.org,2002:\n---\n{quiz}title: !e!str A test\n").into_bytes(),
+            SUCCESS,
+        ),
+        (
+            "long names of tags with no alias",
+            format!(
+                "%TAG !e! tag:{}\n---\n{quiz}student: [{}]\n",
+                "a".repeat(8_000),
+                "!e!x a, ".repeat(60)
+            )
+            .into_bytes(),
+            LIMIT,
+        ),
+        (
+            "too many lines that name the start of a tag",
+            format!("{many_lines}---\n{quiz}").into_bytes(),
+            LIMIT,
+        ),
         (
             "150 questions with the choices of an alias",
             survey(150),
@@ -42,11 +69,17 @@ fn aliases() -> Vec<Case> {
         ),
         (
             "150 questions with the choices of an alias and exclamation marks in the title",
-            [
-                b"title: Survey !x !x !x !x !x !x !x !x !x !x\n",
-                survey(150).as_slice(),
-            ]
-            .concat(),
+            survey_after("title: Survey !x !x !x !x !x !x !x !x !x !x\n"),
+            SUCCESS,
+        ),
+        (
+            "150 questions with the choices of an alias and the name of a directive in the title",
+            survey_after("title: The %TAG line !x !x !x !x !x !x !x !x !x !x\n"),
+            SUCCESS,
+        ),
+        (
+            "150 questions with the choices of an alias and the name of a directive in a comment",
+            survey_after("# %TAG !x !x !x !x !x !x !x !x !x !x\n"),
             SUCCESS,
         ),
         (
@@ -81,7 +114,44 @@ fn aliases() -> Vec<Case> {
         ),
         (
             "aliases of small values and long names of tags",
-            format!("{tag}{tags}{}", lists(1_900)).into_bytes(),
+            after(""),
+            LIMIT,
+        ),
+        (
+            "long names of tags with the handle of a local tag",
+            long_tags("!").into_bytes(),
+            LIMIT,
+        ),
+        (
+            "long names of tags with the handle of a core tag",
+            long_tags("!!").into_bytes(),
+            LIMIT,
+        ),
+        (
+            "long names of tags after a comment and a version",
+            after("# a\n%YAML 1.2\n"),
+            LIMIT,
+        ),
+        (
+            "long names of tags in a second document",
+            after("a: 1\n...\n"),
+            LIMIT,
+        ),
+        (
+            "long names of tags after two byte order marks",
+            after("\u{FEFF}\u{FEFF}"),
+            LIMIT,
+        ),
+        (
+            "long names of tags with the line ends of Windows",
+            long_tags("!e!").replace('\n', "\r\n").into_bytes(),
+            LIMIT,
+        ),
+        (
+            "long names of tags in a second document with the line ends of an old Mac",
+            format!("a: 1\n...\n{}", long_tags("!e!"))
+                .replace('\n', "\r")
+                .into_bytes(),
             LIMIT,
         ),
     ]

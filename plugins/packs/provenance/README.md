@@ -87,7 +87,7 @@ A program that writes the archive to a disk must get the same files that the plu
 
 The two headers of an entry of a ZIP archive must have the same method, the same flags for encryption and for a data descriptor, and the same digest and sizes. When the entry has a data descriptor, the local header can have zeros for the digest and the sizes. A pax record can give only the size that the tar header has, or a size that is too large for the header. An archive that breaks one of these rules ends with the failure `Malformed` or gives an error.
 
-A tar program shortens a long path in the header when a record has the full path, and it can write the same short path for two entries. This is correct when the full path is too long for the header, or has letters that are not ASCII. But a file cannot have the header path of a folder that a different header uses. For example, the headers `data/a` and `data/a/b` are an error, also when the full paths are `data/aé` and `data/aè/b`. Only a path that is too long can have its own folder as its header path. When the path of the header is not a short form of the full path, the plugin gives a warning.
+A tar program shortens a long path in the header when a record has the full path, and it can write the same short path for two entries. This is correct when the full path is too long for the header, or has letters that are not ASCII. But a file cannot have the header path of a folder that a different header uses. For example, the headers `data/a` and `data/a/b` are an error, also when the full paths are `data/aé` and `data/aè/b`. Only a path that is too long can have its own folder as its header path. The header path of a file can end with a slash only when the next letter of the full path does not fit in the name field of the header. When the path of the header is not a short form of the full path, the plugin gives a warning.
 
 A name in code page 437 that has a Unicode Path field with the same name in UTF-8 gives a warning, because a program that reads only UTF-8 gets a different name. A name with no bit for UTF-8 gives the same warning when its bytes are correct UTF-8. The plugin does not know other code pages, so an entry with a stored name in a different code page and a Unicode Path field is an error.
 
@@ -187,9 +187,9 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel sets the largest file before the other caps.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel sets the largest file before the other caps.
 
-| Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
+| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | Concordance document with 8 fields | approximately 42,000 | 550 | 1,100 |
 | Concordance document with 20 fields | approximately 140,000 | 170 | 340 |
@@ -208,7 +208,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
 
-The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
+The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the full limit of the host.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

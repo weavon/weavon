@@ -125,10 +125,15 @@ pub(crate) fn certificate() -> Vec<u8> {
 /// The part of a name (RFC 5280, section 4.1.2.4) with the common name `text`,
 /// which has the type `tag`.
 pub(crate) fn common_name(tag: u8, text: &[u8]) -> Vec<u8> {
-    element(
-        0x31,
-        &sequence(&[b"\x06\x03\x55\x04\x03", &element(tag, text)]),
-    )
+    part_of_name(b"\x55\x04\x03", tag, text)
+}
+
+pub(crate) fn organization(tag: u8, text: &[u8]) -> Vec<u8> {
+    part_of_name(b"\x55\x04\x0A", tag, text)
+}
+
+fn part_of_name(id: &[u8], tag: u8, text: &[u8]) -> Vec<u8> {
+    element(0x31, &sequence(&[&object_id(id), &element(tag, text)]))
 }
 
 /// The content of a time stamp (RFC 3161, section 2.4.2).

@@ -317,6 +317,30 @@ fn tar_header_can_have_a_short_form_of_a_long_path() {
     assert_no_finding("a folder with no slash in its header", &without_slash);
 }
 
+/// A program can write only full letters, or remove the slash or the dot at the end
+/// of the name.
+#[test]
+fn tar_header_can_have_a_long_path_without_its_last_bytes() {
+    let cases = [
+        (99, "/", ["\u{E9}.txt", "\u{E8}.txt"]),
+        (98, "/", ["\u{4E2D}.txt", "\u{4E3D}.txt"]),
+        (97, "/", ["\u{1F600}.txt", "\u{1F601}.txt"]),
+        (99, "", ["a.txt", "b.txt"]),
+        (98, "", [".a", ".b"]),
+    ];
+    for (len, end, names) in cases {
+        let folder = format!("data/{}", "n".repeat(len - "bag/data/".len() - end.len()));
+        let header = format!("bag/{folder}{end}");
+        assert_eq!(header.len(), len);
+        let paths = names.map(|name| format!("{folder}/{name}"));
+        let bag = bag_of(&paths.each_ref().map(String::as_str), |path| {
+            let path = format!("path=bag/{path}");
+            vec![pax(PAX, &path), tar_entry(FILE, &header, 4, b"note")]
+        });
+        assert_no_finding(&format!("{len} bytes before {}", names[0]), &bag);
+    }
+}
+
 #[test]
 fn tar_header_with_the_path_of_no_other_entry_is_a_warning() {
     let bag = bag_of(&["data/a.txt"], |path| {

@@ -82,9 +82,9 @@ An input that passes a cap ends with the failure `Limit`, except where the table
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel grows in proportion to the size of the input, because each definition becomes a table row. `--sandbox` sets the restricted limit.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel grows in proportion to the size of the input, because each definition becomes a table row.
 
-| Input | Fuel for each input byte | Restricted limit, 25 million | Default limit, 50 million |
+| Input | Fuel for each input byte | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | OpenAPI in YAML | approximately 350 to 510 | 80 operations with 80 schemas | 160 operations with 160 schemas |
 | GraphQL | approximately 650 | 200 types of three fields | 400 types of three fields |
