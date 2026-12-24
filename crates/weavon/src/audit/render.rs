@@ -7,7 +7,9 @@ use std::fmt::Write as _;
 use weavon_core::diagnostics::SARIF_SCHEMA;
 use weavon_core::{Paint, TerminalText};
 
-use super::{LossEvent, LossLocation, LossReport, LossSeverity};
+use crate::util::{push_json_str, push_u64};
+
+use super::{LossEvent, LossReport, LossSeverity};
 
 /// The version of the JSON form. A change that removes or renames a key
 /// adds 1.
@@ -47,7 +49,6 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
         out.paint(severity_paint(event.severity), event.severity.as_str());
         let _ = writeln!(out, "[{}]: {}", event.code, event.message);
     }
-    let summary = report.summary();
     if !report.events.is_empty() {
         out.push("\n");
     }
@@ -57,14 +58,14 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
         " {} -> {}: {} event(s): {} dropped, {} degraded, {} flattened",
         report.source_format,
         report.target_format,
-        summary.events,
-        summary.dropped,
-        summary.degraded,
-        summary.flattened
+        report.events.len(),
+        report.count(LossSeverity::Dropped),
+        report.count(LossSeverity::Degraded),
+        report.count(LossSeverity::Flattened)
     );
-    if !summary.categories.is_empty() {
-        let categories: Vec<String> = summary
-            .categories
+    let categories = report.categories();
+    if !categories.is_empty() {
+        let categories: Vec<String> = categories
             .iter()
             .map(|(category, count)| weavon_ast::join_text!(category.as_str(), " ", count))
             .collect();
@@ -73,7 +74,8 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
     let _ = writeln!(
         out,
         "Fidelity: {}/100 ({})",
-        summary.fidelity_score, summary.status
+        report.fidelity_score(),
+        report.status()
     );
     out
 }
@@ -81,140 +83,106 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
 // ---------------------------------------------------------------------------
 // JSON value
 
-/// A JSON value. Object keys keep their order, so the output is
-/// deterministic.
-enum Json {
-    Null,
-    Bool(bool),
-    Number(u64),
-    String(String),
-    Array(Vec<Json>),
-    Object(Vec<(&'static str, Json)>),
-    /// An object with keys that are not static, for example category names.
-    Map(Vec<(String, Json)>),
-}
+/// Writes JSON objects on one line. The keys keep their order, so the output
+/// is deterministic.
+#[derive(Default)]
+struct Json(String);
 
 impl Json {
-    fn string(text: &str) -> Json {
-        Json::String(text.to_owned())
-    }
-
-    fn optional(text: Option<&str>) -> Json {
-        text.map_or(Json::Null, Json::string)
-    }
-
-    fn write(&self, out: &mut String) {
-        match self {
-            Json::Null => out.push_str("null"),
-            Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-            Json::Number(number) => crate::util::push_u64(out, *number),
-            Json::String(text) => crate::util::push_json_str(out, text),
-            Json::Array(items) => {
-                out.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    item.write(out);
-                }
-                out.push(']');
-            }
-            Json::Object(fields) => {
-                write_object(out, fields.iter().map(|(key, value)| (*key, value)));
-            }
-            Json::Map(fields) => {
-                write_object(out, fields.iter().map(|(key, value)| (key.as_str(), value)));
-            }
+    /// Starts an item of an array.
+    fn item(&mut self) {
+        if !self.0.is_empty() && !self.0.ends_with(['{', '[', ':']) {
+            self.0.push(',');
         }
     }
 
-    fn render(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out);
-        out.push('\n');
-        out
+    fn key(&mut self, key: &str) {
+        self.item();
+        push_json_str(&mut self.0, key);
+        self.0.push(':');
     }
-}
 
-fn write_object<'a>(out: &mut String, fields: impl Iterator<Item = (&'a str, &'a Json)>) {
-    out.push('{');
-    for (index, (key, value)) in fields.enumerate() {
-        if index > 0 {
-            out.push(',');
+    fn string(&mut self, key: &str, value: &str) {
+        self.key(key);
+        push_json_str(&mut self.0, value);
+    }
+
+    fn optional(&mut self, key: &str, value: Option<&str>) {
+        match value {
+            Some(value) => self.string(key, value),
+            None => self.raw(key, "null"),
         }
-        crate::util::push_json_str(out, key);
-        out.push(':');
-        value.write(out);
     }
-    out.push('}');
+
+    fn number(&mut self, key: &str, value: u64) {
+        self.key(key);
+        push_u64(&mut self.0, value);
+    }
+
+    /// Writes `key` and then `json`, for example the start of an object.
+    fn raw(&mut self, key: &str, json: &str) {
+        self.key(key);
+        self.0.push_str(json);
+    }
+
+    fn end(&mut self, json: &str) {
+        self.0.push_str(json);
+    }
+
+    fn object(&mut self) {
+        self.item();
+        self.0.push('{');
+    }
 }
 
-fn summary_json(report: &LossReport) -> Json {
-    let summary = report.summary();
-    let categories = summary
-        .categories
-        .iter()
-        .map(|(category, count)| (category.as_str().to_owned(), Json::Number(*count as u64)))
-        .collect();
-    Json::Object(vec![
-        ("events", Json::Number(summary.events as u64)),
-        ("dropped", Json::Number(summary.dropped as u64)),
-        ("degraded", Json::Number(summary.degraded as u64)),
-        ("flattened", Json::Number(summary.flattened as u64)),
-        ("categories", Json::Map(categories)),
-        (
-            "fidelity_score",
-            Json::Number(u64::from(summary.fidelity_score)),
-        ),
-        ("status", Json::string(summary.status)),
-    ])
+fn write_summary(json: &mut Json, report: &LossReport) {
+    json.raw("summary", "{");
+    json.number("events", report.events.len() as u64);
+    json.number("dropped", report.count(LossSeverity::Dropped) as u64);
+    json.number("degraded", report.count(LossSeverity::Degraded) as u64);
+    json.number("flattened", report.count(LossSeverity::Flattened) as u64);
+    json.raw("categories", "{");
+    for (category, count) in report.categories() {
+        json.number(category.as_str(), count as u64);
+    }
+    json.end("}");
+    json.number("fidelity_score", u64::from(report.fidelity_score()));
+    json.string("status", report.status());
+    json.end("}");
 }
 
-fn location_json(location: &LossLocation) -> Json {
-    Json::Object(vec![
-        ("file", Json::string(&location.file)),
-        ("start_line", Json::Number(location.start_line.into())),
-        ("start_col", Json::Number(location.start_col.into())),
-        ("end_line", Json::Number(location.end_line.into())),
-        ("end_col", Json::Number(location.end_col.into())),
-        (
-            "precision",
-            Json::string(if location.exact {
+fn write_event(json: &mut Json, event: &LossEvent) {
+    json.object();
+    json.string("code", &event.code);
+    json.string("severity", event.severity.as_str());
+    json.string("category", event.category.as_str());
+    json.string("origin", event.origin.as_str());
+    json.string("message", &event.message);
+    json.optional("subject", event.subject.as_deref());
+    let path = event.node_path.as_ref().map(ToString::to_string);
+    json.optional("node_path", path.as_deref());
+    let kind = event.node_kind.map(|kind| format!("{kind:?}"));
+    json.optional("node_kind", kind.as_deref());
+    match &event.location {
+        Some(location) => {
+            json.raw("location", "{");
+            json.string("file", &location.file);
+            json.number("start_line", location.start_line.into());
+            json.number("start_col", location.start_col.into());
+            json.number("end_line", location.end_line.into());
+            json.number("end_col", location.end_col.into());
+            let precision = if location.exact {
                 "exact"
             } else {
                 "approximate"
-            }),
-        ),
-    ])
-}
-
-fn event_json(event: &LossEvent) -> Json {
-    Json::Object(vec![
-        ("code", Json::string(&event.code)),
-        ("severity", Json::string(event.severity.as_str())),
-        ("category", Json::string(event.category.as_str())),
-        ("origin", Json::string(event.origin.as_str())),
-        ("message", Json::string(&event.message)),
-        ("subject", Json::optional(event.subject.as_deref())),
-        (
-            "node_path",
-            event
-                .node_path
-                .as_ref()
-                .map_or(Json::Null, |path| Json::String(path.to_string())),
-        ),
-        (
-            "node_kind",
-            event
-                .node_kind
-                .map_or(Json::Null, |kind| Json::String(format!("{kind:?}"))),
-        ),
-        (
-            "location",
-            event.location.as_ref().map_or(Json::Null, location_json),
-        ),
-        ("count", Json::Number(event.count.into())),
-    ])
+            };
+            json.string("precision", precision);
+            json.end("}");
+        }
+        None => json.raw("location", "null"),
+    }
+    json.number("count", event.count.into());
+    json.end("}");
 }
 
 /// Writes the report as one JSON object on one line with a final newline.
@@ -228,17 +196,18 @@ fn event_json(event: &LossEvent) -> Json {
 /// `start_col`, `end_line`, `end_col` and `precision` (`exact` or
 /// `approximate`). A missing value is `null`.
 pub(super) fn json(report: &LossReport) -> String {
-    Json::Object(vec![
-        ("version", Json::Number(JSON_VERSION)),
-        ("source_format", Json::string(&report.source_format)),
-        ("target_format", Json::string(&report.target_format)),
-        ("summary", summary_json(report)),
-        (
-            "events",
-            Json::Array(report.events.iter().map(event_json).collect()),
-        ),
-    ])
-    .render()
+    let mut json = Json::default();
+    json.object();
+    json.number("version", JSON_VERSION);
+    json.string("source_format", &report.source_format);
+    json.string("target_format", &report.target_format);
+    write_summary(&mut json, report);
+    json.raw("events", "[");
+    for event in &report.events {
+        write_event(&mut json, event);
+    }
+    json.end("]}\n");
+    json.0
 }
 
 // ---------------------------------------------------------------------------
@@ -252,25 +221,45 @@ pub(super) fn file_uri(name: &str) -> String {
     crate::util::file_uri_ref(name)
 }
 
-fn sarif_location(location: &LossLocation) -> Json {
-    Json::Object(vec![(
-        "physicalLocation",
-        Json::Object(vec![
-            (
-                "artifactLocation",
-                Json::Object(vec![("uri", Json::String(file_uri(&location.file)))]),
-            ),
-            (
-                "region",
-                Json::Object(vec![
-                    ("startLine", Json::Number(location.start_line.into())),
-                    ("startColumn", Json::Number(location.start_col.into())),
-                    ("endLine", Json::Number(location.end_line.into())),
-                    ("endColumn", Json::Number(location.end_col.into())),
-                ]),
-            ),
-        ]),
-    )])
+fn write_sarif_event(json: &mut Json, event: &LossEvent, rule: usize) {
+    json.object();
+    json.string("ruleId", &event.code);
+    json.number("ruleIndex", rule as u64);
+    json.string("level", event.severity.sarif_level());
+    json.raw("message", "{");
+    json.string("text", &event.message);
+    json.end("}");
+    json.raw("locations", "[");
+    if let Some(location) = &event.location {
+        json.object();
+        json.raw("physicalLocation", "{");
+        json.raw("artifactLocation", "{");
+        json.string("uri", &file_uri(&location.file));
+        json.end("}");
+        json.raw("region", "{");
+        json.number("startLine", location.start_line.into());
+        json.number("startColumn", location.start_col.into());
+        json.number("endLine", location.end_line.into());
+        json.number("endColumn", location.end_col.into());
+        json.end("}}}");
+    }
+    json.end("]");
+    json.raw("properties", "{");
+    json.string("lossSeverity", event.severity.as_str());
+    json.string("category", event.category.as_str());
+    json.string("origin", event.origin.as_str());
+    json.number("count", event.count.into());
+    if let Some(subject) = &event.subject {
+        json.string("subject", subject);
+    }
+    if let Some(path) = &event.node_path {
+        json.string("nodePath", &path.to_string());
+    }
+    if let Some(location) = &event.location {
+        let exact = if location.exact { "true" } else { "false" };
+        json.raw("exactLocation", exact);
+    }
+    json.end("}}");
 }
 
 /// Writes the report as a SARIF 2.1.0 log with one run, in the form of
@@ -290,77 +279,33 @@ pub(super) fn sarif(report: &LossReport, tool_version: &str) -> String {
         .collect();
     codes.sort_cold();
     codes.dedup();
-    let rules = codes
-        .iter()
-        .map(|code| Json::Object(vec![("id", Json::string(code))]))
-        .collect();
-    let results = report
-        .events
-        .iter()
-        .map(|event| {
-            let rule_index = codes
-                .binary_search(&event.code.as_str())
-                .unwrap_or_default();
-            let mut properties = vec![
-                ("lossSeverity", Json::string(event.severity.as_str())),
-                ("category", Json::string(event.category.as_str())),
-                ("origin", Json::string(event.origin.as_str())),
-                ("count", Json::Number(event.count.into())),
-            ];
-            if let Some(subject) = &event.subject {
-                properties.push(("subject", Json::string(subject)));
-            }
-            if let Some(path) = &event.node_path {
-                properties.push(("nodePath", Json::String(path.to_string())));
-            }
-            if let Some(location) = &event.location {
-                properties.push(("exactLocation", Json::Bool(location.exact)));
-            }
-            Json::Object(vec![
-                ("ruleId", Json::string(&event.code)),
-                ("ruleIndex", Json::Number(rule_index as u64)),
-                ("level", Json::string(event.severity.sarif_level())),
-                (
-                    "message",
-                    Json::Object(vec![("text", Json::string(&event.message))]),
-                ),
-                (
-                    "locations",
-                    Json::Array(event.location.iter().map(sarif_location).collect()),
-                ),
-                ("properties", Json::Object(properties)),
-            ])
-        })
-        .collect();
-    Json::Object(vec![
-        ("$schema", Json::string(SARIF_SCHEMA)),
-        ("version", Json::string("2.1.0")),
-        (
-            "runs",
-            Json::Array(vec![Json::Object(vec![
-                (
-                    "tool",
-                    Json::Object(vec![(
-                        "driver",
-                        Json::Object(vec![
-                            ("name", Json::string("weavon")),
-                            ("version", Json::string(tool_version)),
-                            ("rules", Json::Array(rules)),
-                        ]),
-                    )]),
-                ),
-                ("columnKind", Json::string("unicodeCodePoints")),
-                ("results", Json::Array(results)),
-                (
-                    "properties",
-                    Json::Object(vec![
-                        ("sourceFormat", Json::string(&report.source_format)),
-                        ("targetFormat", Json::string(&report.target_format)),
-                        ("summary", summary_json(report)),
-                    ]),
-                ),
-            ])]),
-        ),
-    ])
-    .render()
+    let mut json = Json::default();
+    json.object();
+    json.string("$schema", SARIF_SCHEMA);
+    json.string("version", "2.1.0");
+    json.raw("runs", "[{");
+    json.raw("tool", "{");
+    json.raw("driver", "{");
+    json.string("name", "weavon");
+    json.string("version", tool_version);
+    json.raw("rules", "[");
+    for code in &codes {
+        json.object();
+        json.string("id", code);
+        json.end("}");
+    }
+    json.end("]}}");
+    json.string("columnKind", "unicodeCodePoints");
+    json.raw("results", "[");
+    for event in &report.events {
+        let rule = codes.binary_search(&event.code.as_str());
+        write_sarif_event(&mut json, event, rule.unwrap_or_default());
+    }
+    json.end("]");
+    json.raw("properties", "{");
+    json.string("sourceFormat", &report.source_format);
+    json.string("targetFormat", &report.target_format);
+    write_summary(&mut json, report);
+    json.end("}}]}\n");
+    json.0
 }

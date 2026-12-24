@@ -7,7 +7,7 @@ use weavon_ast::{Attr, Block, Inline, Pandoc, Table};
 use weavon_core::{ByteSpan, Context, FileId, PathKind, SourceMap, SpanTable};
 
 use super::{
-    AuditOptions, LossCategory, LossEvent, LossLocation, LossOrigin, LossSeverity,
+    AuditOptions, LossCategory, LossEvent, LossLocation, LossOrigin, LossSeverity, Rule,
     ancestor_location, loss_location,
 };
 use crate::shared::{auto_identifier, commonmark_auto_identifier};
@@ -61,6 +61,97 @@ pub fn analyze_document(
     }
     events
 }
+
+static LINK: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Element,
+    "link-destination-dropped\0the \0 writer drops the link destination \0 and keeps only its text",
+);
+static RAW_BLOCK_PARTIAL: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::RawContent,
+    "raw-block-degraded\0the \0 writer shows only a part of a raw \0 block: \0",
+);
+static RAW_INLINE_PARTIAL: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::RawContent,
+    "raw-inline-degraded\0the \0 writer shows only a part of raw \0 text: \0",
+);
+static RAW_BLOCK: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::RawContent,
+    "raw-block-dropped\0the \0 writer drops a raw \0 block: \0",
+);
+static RAW_INLINE: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::RawContent,
+    "raw-inline-dropped\0the \0 writer drops raw \0 text: \0",
+);
+static METADATA: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Element,
+    "metadata-dropped\0the \0 writer drops the metadata field '\0'",
+);
+static CODE_BLOCK: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Formatting,
+    "formatting-flattened\0the \0 writer flattens a code block to plain text",
+);
+static DEFINITION_LIST: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::Element,
+    "definition-list-degraded\0the \0 writer has no definition lists: terms and definitions degrade to plain blocks",
+);
+static FIGURE: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Figure,
+    "figure-flattened\0the \0 writer has no figures: the caption becomes plain text and the figure attributes go",
+);
+static MATH: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::Math,
+    "math-degraded\0the \0 writer writes the TeX math \0 as text",
+);
+static NOTE: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Note,
+    "note-flattened\0the \0 writer has no footnotes: the note becomes text",
+);
+static CITATION: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Citation,
+    "citation-flattened\0 as its source text in \0 (use --citeproc to format it)",
+);
+static IMAGE: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Image,
+    "image-dropped\0the \0 writer drops the image \0 and keeps only its alternative text",
+);
+static STYLE: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Formatting,
+    "formatting-flattened\0the \0 writer has no \0 style: the text stays plain",
+);
+static ATTRIBUTES: Rule = Rule::new(
+    LossSeverity::Flattened,
+    LossCategory::Attributes,
+    "attributes-flattened\0the \0 writer drops the attributes {\0} of a \0; its content stays",
+);
+static TABLE: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::Table,
+    "table-degraded\0the \0 writer has only simple tables, so the table structure degrades: \0",
+);
+static MEDIA_DROPPED: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Media,
+    "media-missing\0the image file \0 is missing, so the output cannot show the image",
+);
+static MEDIA_NOT_FOUND: Rule = Rule::new(
+    LossSeverity::Degraded,
+    LossCategory::Media,
+    "media-missing\0the local image file \0 was not found, though the \0 output keeps the image reference",
+);
 
 /// What the embedded PDF engine shows of one raw HTML node.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,25 +263,21 @@ impl Walker<'_> {
         loss_location(self.sources, span, false)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "each field of the loss event is a separate argument"
-    )]
+    /// Adds the event of `rule` for the node at `path`. The first value of
+    /// the message is the target, and `values` has the others.
     fn emit(
         &mut self,
         path: &NodePath,
         kind: NodeKind,
-        code: &str,
-        severity: LossSeverity,
-        category: LossCategory,
-        message: String,
-        subject: Option<String>,
+        rule: &Rule,
+        values: [&str; 2],
+        subject: Option<&str>,
         needle: Option<&str>,
     ) {
-        let location = self.locate(path, kind, needle);
-        let mut event = LossEvent::new(code, severity, category, LossOrigin::Target, message)
-            .with_location(location);
-        event.subject = subject;
+        let [first, second] = values;
+        let mut event = rule.event(LossOrigin::Target, &[self.target, first, second]);
+        event.location = self.locate(path, kind, needle);
+        event.subject = subject.map(str::to_owned);
         event.node_path = Some(path.clone());
         event.node_kind = Some(kind);
         self.events.push(event);
@@ -221,60 +308,20 @@ impl Walker<'_> {
                 continue;
             }
             for url in urls {
-                self.emit(
-                    path,
-                    kind,
-                    "link-destination-dropped",
-                    LossSeverity::Dropped,
-                    LossCategory::Element,
-                    weavon_ast::join_text!(
-                        "the ",
-                        target,
-                        " writer drops the link destination ",
-                        url,
-                        " and keeps only its text"
-                    ),
-                    Some(url.clone()),
-                    Some(&url),
-                );
+                let url = Some(url.as_str());
+                self.emit(path, kind, &LINK, [url.unwrap_or_default(), ""], url, url);
             }
         }
         let preview = preview(text);
-        let (code, severity, message) = match (shown, block) {
+        let rule = match (shown, block) {
             (HtmlShown::Complete, _) => return,
-            (HtmlShown::Partial, true) => (
-                "raw-block-degraded",
-                LossSeverity::Degraded,
-                format!("the {target} writer shows only a part of a raw {format} block: {preview}"),
-            ),
-            (HtmlShown::Partial, false) => (
-                "raw-inline-degraded",
-                LossSeverity::Degraded,
-                format!("the {target} writer shows only a part of raw {format} text: {preview}"),
-            ),
-            (_, true) => (
-                "raw-block-dropped",
-                LossSeverity::Dropped,
-                format!("the {target} writer drops a raw {format} block: {preview}"),
-            ),
-            (_, false) => (
-                "raw-inline-dropped",
-                LossSeverity::Dropped,
-                format!("the {target} writer drops raw {format} text: {preview}"),
-            ),
+            (HtmlShown::Partial, true) => &RAW_BLOCK_PARTIAL,
+            (HtmlShown::Partial, false) => &RAW_INLINE_PARTIAL,
+            (_, true) => &RAW_BLOCK,
+            (_, false) => &RAW_INLINE,
         };
-        let category = LossCategory::RawContent;
-        let subject = Some(format.to_owned());
-        self.emit(
-            path,
-            kind,
-            code,
-            severity,
-            category,
-            message,
-            subject,
-            Some(text),
-        );
+        let values = [format, preview.as_str()];
+        self.emit(path, kind, rule, values, Some(format), Some(text));
     }
 
     fn metadata(
@@ -293,27 +340,14 @@ impl Walker<'_> {
                 continue;
             }
             let location = self.search(&weavon_ast::join_text!(key, ":"));
-            let event = LossEvent::new(
-                "metadata-dropped",
-                LossSeverity::Dropped,
-                LossCategory::Element,
-                LossOrigin::Target,
-                weavon_ast::join_text!(
-                    "the ",
-                    target,
-                    " writer drops the metadata field '",
-                    key,
-                    "'"
-                ),
-            )
-            .with_subject(key.to_string())
-            .with_location(location);
+            let mut event = METADATA.event(LossOrigin::Target, &[target, key]);
+            event.subject = Some(key.to_string());
+            event.location = location;
             self.events.push(event);
         }
     }
 
     fn visit(&mut self, path: &NodePath, node: NodeRef<'_>) -> bool {
-        let target = self.target;
         let kind = node.kind();
         match node {
             NodeRef::Block(block) => match block {
@@ -337,33 +371,12 @@ impl Walker<'_> {
                 Block::CodeBlock(code) => {
                     self.attributes(path, kind, &code.0, "CodeBlock");
                     if self.profile.flattens_code_blocks {
-                        self.emit(
-                            path,
-                            kind,
-                            "formatting-flattened",
-                            LossSeverity::Flattened,
-                            LossCategory::Formatting,
-                            weavon_ast::join_text!(
-                                "the ",
-                                target,
-                                " writer flattens a code block to plain text"
-                            ),
-                            Some("code block".to_owned()),
-                            None,
-                        );
+                        let subject = Some("code block");
+                        self.emit(path, kind, &CODE_BLOCK, ["", ""], subject, None);
                     }
                 }
                 Block::DefinitionList(_) if self.profile.flattens_definition_lists => {
-                    self.emit(
-                        path,
-                        kind,
-                        "definition-list-degraded",
-                        LossSeverity::Degraded,
-                        LossCategory::Element,
-                        weavon_ast::join_text!("the ", target, " writer has no definition lists: terms and definitions degrade to plain blocks"),
-                        None,
-                        None,
-                    );
+                    self.emit(path, kind, &DEFINITION_LIST, ["", ""], None, None);
                 }
                 Block::Div(div) => self.attributes(path, kind, &div.0, "Div"),
                 Block::Table(table) => {
@@ -373,134 +386,58 @@ impl Walker<'_> {
                 Block::Figure(figure) if self.profile.flattens_figures => {
                     let attr = &figure.0;
                     if !figure.1.long.is_empty() || !attr_is_empty(attr) {
-                        self.emit(
-                            path,
-                            kind,
-                            "figure-flattened",
-                            LossSeverity::Flattened,
-                            LossCategory::Figure,
-                            weavon_ast::join_text!("the ", target, " writer has no figures: the caption becomes plain text and the figure attributes go"),
-                            None,
-                            None,
-                        );
+                        self.emit(path, kind, &FIGURE, ["", ""], None, None);
                     }
                 }
                 _ => {}
             },
-            NodeRef::Inline(inline) => self.inline(path, kind, inline, target),
+            NodeRef::Inline(inline) => self.inline(path, kind, inline),
             _ => {}
         }
         true
     }
 
-    fn inline(&mut self, path: &NodePath, kind: NodeKind, inline: &Inline, target: &str) {
+    fn inline(&mut self, path: &NodePath, kind: NodeKind, inline: &Inline) {
         match inline {
             Inline::RawInline(raw) => self.raw(path, kind, raw.0.as_str(), &raw.1, false),
             Inline::Span(span) => self.attributes(path, kind, &span.0, "Span"),
             Inline::Link(link) => {
                 self.attributes(path, kind, &link.0, "Link");
                 if self.profile.drops_links && !link.2.url.is_empty() {
-                    self.emit(
-                        path,
-                        kind,
-                        "link-destination-dropped",
-                        LossSeverity::Dropped,
-                        LossCategory::Element,
-                        format!(
-                            "the {target} writer drops the link destination {} and keeps only its text",
-                            link.2.url
-                        ),
-                        Some(link.2.url.to_string()),
-                        Some(&link.2.url),
-                    );
+                    let url = link.2.url.as_str();
+                    self.emit(path, kind, &LINK, [url, ""], Some(url), Some(url));
                 }
             }
             Inline::Code(code) => {
                 self.attributes(path, kind, &code.0, "Code");
-                if self.profile.plain_styles.contains(&kind) {
-                    self.emit(
-                        path,
-                        kind,
-                        "formatting-flattened",
-                        LossSeverity::Flattened,
-                        LossCategory::Formatting,
-                        format!(
-                            "the {target} writer has no {} style: the text stays plain",
-                            style_name(kind)
-                        ),
-                        Some(style_name(kind).to_owned()),
-                        None,
-                    );
-                }
+                self.style(path, kind);
             }
             Inline::Math(_, tex) if self.profile.math_as_text => {
-                self.emit(
-                    path,
-                    kind,
-                    "math-degraded",
-                    LossSeverity::Degraded,
-                    LossCategory::Math,
-                    format!(
-                        "the {target} writer writes the TeX math {} as text",
-                        preview(tex)
-                    ),
-                    Some(tex.to_string()),
-                    None,
-                );
+                let tex = tex.as_str();
+                self.emit(path, kind, &MATH, [&preview(tex), ""], Some(tex), None);
             }
-            Inline::Note(_) if self.profile.flattens_notes => self.emit(
-                path,
-                kind,
-                "note-flattened",
-                LossSeverity::Flattened,
-                LossCategory::Note,
-                weavon_ast::join_text!(
-                    "the ",
-                    target,
-                    " writer has no footnotes: the note becomes text"
-                ),
-                None,
-                None,
-            ),
+            Inline::Note(_) if self.profile.flattens_notes => {
+                self.emit(path, kind, &NOTE, ["", ""], None, None);
+            }
             Inline::Cite(cite) if !self.citations_processed && !self.profile.keeps_citations => {
                 let keys: Vec<String> = cite
                     .0
                     .iter()
                     .map(|c| weavon_ast::join_text!("@", c.id))
                     .collect();
-                self.emit(
-                    path,
-                    kind,
-                    "citation-flattened",
-                    LossSeverity::Flattened,
-                    LossCategory::Citation,
-                    format!(
-                        "the citation {} stays as its source text in {target} (use --citeproc to format it)",
-                        keys.join("; ")
-                    ),
-                    Some(keys.join(";")),
-                    None,
-                );
+                let subject = keys.join(";");
+                self.emit(path, kind, &CITATION, ["", ""], Some(&subject), None);
+                // The message of a citation starts with the keys, not with
+                // the target.
+                if let Some(event) = self.events.last_mut() {
+                    let cited = weavon_ast::join_text!("the citation ", keys.join("; "), " stays");
+                    event.message = cited + &event.message;
+                }
             }
             Inline::Image(image) => {
                 let url = image.2.url.to_string();
                 if self.profile.drops_images {
-                    self.emit(
-                        path,
-                        kind,
-                        "image-dropped",
-                        LossSeverity::Dropped,
-                        LossCategory::Image,
-                        weavon_ast::join_text!(
-                            "the ",
-                            target,
-                            " writer drops the image ",
-                            url,
-                            " and keeps only its alternative text"
-                        ),
-                        Some(url.clone()),
-                        None,
-                    );
+                    self.emit(path, kind, &IMAGE, [&url, ""], Some(&url), None);
                 } else {
                     self.attributes(path, kind, &image.0, "Image");
                 }
@@ -517,24 +454,15 @@ impl Walker<'_> {
             | Inline::Underline(_)
             | Inline::Superscript(_)
             | Inline::Subscript(_)
-            | Inline::SmallCaps(_)
-                if self.profile.plain_styles.contains(&kind) =>
-            {
-                self.emit(
-                    path,
-                    kind,
-                    "formatting-flattened",
-                    LossSeverity::Flattened,
-                    LossCategory::Formatting,
-                    format!(
-                        "the {target} writer has no {} style: the text stays plain",
-                        style_name(kind)
-                    ),
-                    Some(style_name(kind).to_owned()),
-                    None,
-                );
-            }
+            | Inline::SmallCaps(_) => self.style(path, kind),
             _ => {}
+        }
+    }
+
+    fn style(&mut self, path: &NodePath, kind: NodeKind) {
+        if self.profile.plain_styles.contains(&kind) {
+            let name = style_name(kind);
+            self.emit(path, kind, &STYLE, [name, ""], Some(name), None);
         }
     }
 
@@ -562,20 +490,8 @@ impl Walker<'_> {
                 .map(|class| weavon_ast::join_text!(".", class)),
         );
         parts.extend(lost_keys.iter().map(|key| weavon_ast::join_text!(key, "=")));
-        let target = self.target;
-        self.emit(
-            path,
-            kind,
-            "attributes-flattened",
-            LossSeverity::Flattened,
-            LossCategory::Attributes,
-            format!(
-                "the {target} writer drops the attributes {{{}}} of a {name}; its content stays",
-                parts.join(" ")
-            ),
-            Some(parts.join(" ")),
-            None,
-        );
+        let parts = parts.join(" ");
+        self.emit(path, kind, &ATTRIBUTES, [&parts, name], Some(&parts), None);
     }
 
     fn table(&mut self, path: &NodePath, kind: NodeKind, table: &Table) {
@@ -608,7 +524,6 @@ impl Walker<'_> {
                 block_cells += 1;
             }
         }
-        let target = self.target;
         let mut problems = Vec::new();
         if merged > 0 {
             problems.push(weavon_ast::join_text!(merged, " merged cell(s)"));
@@ -628,19 +543,7 @@ impl Walker<'_> {
         if problems.is_empty() {
             return;
         }
-        self.emit(
-            path,
-            kind,
-            "table-degraded",
-            LossSeverity::Degraded,
-            LossCategory::Table,
-            format!(
-                "the {target} writer has only simple tables, so the table structure degrades: {}",
-                problems.join(", ")
-            ),
-            None,
-            None,
-        );
+        self.emit(path, kind, &TABLE, [&problems.join(", "), ""], None, None);
     }
 }
 
@@ -686,36 +589,14 @@ fn missing_media(
             }
         }
         if missing {
-            let (severity, message) = if embeds_local_media {
-                (
-                    LossSeverity::Dropped,
-                    weavon_ast::join_text!(
-                        "the image file ",
-                        path,
-                        " is missing, so the output cannot show the image"
-                    ),
-                )
+            let rule = if embeds_local_media {
+                &MEDIA_DROPPED
             } else {
-                (
-                    LossSeverity::Degraded,
-                    weavon_ast::join_text!(
-                        "the local image file ",
-                        path,
-                        " was not found, though the ",
-                        target,
-                        " output keeps the image reference"
-                    ),
-                )
+                &MEDIA_NOT_FOUND
             };
-            let mut event = LossEvent::new(
-                "media-missing",
-                severity,
-                LossCategory::Media,
-                LossOrigin::Reader,
-                message,
-            )
-            .with_subject(url.to_owned())
-            .with_location(image.location.clone());
+            let mut event = rule.event(LossOrigin::Reader, &[path, target]);
+            event.subject = Some(url.to_owned());
+            event.location.clone_from(&image.location);
             event.node_path = Some(image.path.clone());
             event.node_kind = Some(NodeKind::Image);
             events.push(event);

@@ -32,7 +32,7 @@ mod target;
 mod tests;
 
 use std::collections::BTreeMap;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 
 use weavon_ast::source::{NodeKind, NodePath, NodeRef, resolve};
 use weavon_ast::{Inline, Pandoc};
@@ -274,6 +274,38 @@ impl LossEvent {
     }
 }
 
+/// A loss that this module reports. `text` has the code and the message. A
+/// NUL ends the code and stands for each value of the message.
+struct Rule {
+    severity: LossSeverity,
+    category: LossCategory,
+    text: &'static str,
+}
+
+impl Rule {
+    const fn new(severity: LossSeverity, category: LossCategory, text: &'static str) -> Rule {
+        Rule {
+            severity,
+            category,
+            text,
+        }
+    }
+
+    #[inline(never)]
+    fn event(&self, origin: LossOrigin, values: &[&str]) -> LossEvent {
+        let (code, message) = self.text.split_once('\0').unwrap_or((self.text, ""));
+        let mut out = String::new();
+        let mut values = values.iter();
+        for (index, part) in message.split('\0').enumerate() {
+            if index > 0 {
+                out.push_str(values.next().unwrap_or(&""));
+            }
+            out.push_str(part);
+        }
+        LossEvent::new(code, self.severity, self.category, origin, out)
+    }
+}
+
 /// The totals of a [`LossReport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LossSummary {
@@ -320,41 +352,31 @@ impl LossReport {
         target_format: impl Into<String>,
         events: Vec<LossEvent>,
     ) -> Self {
-        let writer_dropped_media: Vec<String> = events
+        let media = |event: &LossEvent| event.category == LossCategory::Media;
+        let writer = |event: &LossEvent| event.origin == LossOrigin::Writer;
+        let mut dropped_by_writer = Vec::new();
+        let mut missing = Vec::new();
+        for event in events.iter().filter(|event| media(event)) {
+            let Some(subject) = event.subject.clone() else {
+                continue;
+            };
+            if !writer(event) {
+                missing.push(subject);
+            } else if event.severity == LossSeverity::Dropped {
+                dropped_by_writer.push(subject);
+            }
+        }
+        let has_subject = |event: &LossEvent, subjects: &[String]| {
+            let subject = event.subject.as_ref();
+            media(event) && subject.is_some_and(|subject| subjects.contains(subject))
+        };
+        let repeated: Vec<bool> = events
             .iter()
-            .filter(|event| {
-                event.origin == LossOrigin::Writer
-                    && event.category == LossCategory::Media
-                    && event.severity == LossSeverity::Dropped
-            })
-            .filter_map(|event| event.subject.clone())
+            .map(|event| writer(event) && has_subject(event, &missing))
             .collect();
-        let missing: Vec<String> = events
-            .iter()
-            .filter(|event| {
-                event.category == LossCategory::Media && event.origin != LossOrigin::Writer
-            })
-            .filter_map(|event| event.subject.clone())
-            .collect();
-        let mut events: Vec<LossEvent> = events
-            .into_iter()
-            .filter(|event| {
-                event.origin != LossOrigin::Writer
-                    || event.category != LossCategory::Media
-                    || event
-                        .subject
-                        .as_ref()
-                        .is_none_or(|subject| !missing.contains(subject))
-            })
-            .collect();
+        let mut events = without(events, repeated);
         for event in &mut events {
-            if event.origin != LossOrigin::Writer
-                && event.category == LossCategory::Media
-                && event
-                    .subject
-                    .as_ref()
-                    .is_some_and(|subject| writer_dropped_media.contains(subject))
-            {
+            if !writer(event) && has_subject(event, &dropped_by_writer) {
                 event.severity = LossSeverity::Dropped;
             }
         }
@@ -374,30 +396,41 @@ impl LossReport {
 
     /// Returns the totals.
     pub fn summary(&self) -> LossSummary {
-        let count = |severity| {
-            self.events
-                .iter()
-                .filter(|event| event.severity == severity)
-                .count()
-        };
-        let mut categories = BTreeMap::new();
-        for event in &self.events {
-            *categories.entry(event.category).or_insert(0) += 1;
-        }
-        let penalty: u32 = self
-            .events
-            .iter()
-            .map(|event| event.severity.penalty())
-            .fold(0, u32::saturating_add);
         LossSummary {
             events: self.events.len(),
-            dropped: count(LossSeverity::Dropped),
-            degraded: count(LossSeverity::Degraded),
-            flattened: count(LossSeverity::Flattened),
-            categories,
-            fidelity_score: 100u32.saturating_sub(penalty),
-            status: self.worst().map_or("lossless", LossSeverity::as_str),
+            dropped: self.count(LossSeverity::Dropped),
+            degraded: self.count(LossSeverity::Degraded),
+            flattened: self.count(LossSeverity::Flattened),
+            categories: self.categories().into_iter().collect(),
+            fidelity_score: self.fidelity_score(),
+            status: self.status(),
         }
+    }
+
+    fn count(&self, severity: LossSeverity) -> usize {
+        let events = self.events.iter();
+        events.filter(|event| event.severity == severity).count()
+    }
+
+    /// The number of events of each category, in category order.
+    fn categories(&self) -> Vec<(LossCategory, usize)> {
+        let mut counts: Vec<(LossCategory, usize)> = Vec::new();
+        for event in &self.events {
+            match counts.binary_search_by_key(&event.category, |&(category, _)| category) {
+                Ok(at) => counts.at_mut(at).1 += 1,
+                Err(at) => counts.insert_at(at, (event.category, 1)),
+            }
+        }
+        counts
+    }
+
+    fn fidelity_score(&self) -> u32 {
+        let penalties = self.events.iter().map(|event| event.severity.penalty());
+        100u32.saturating_sub(penalties.fold(0, u32::saturating_add))
+    }
+
+    fn status(&self) -> &'static str {
+        self.worst().map_or("lossless", LossSeverity::as_str)
     }
 
     /// Writes the report in one of the three forms. `color` adds terminal
@@ -597,57 +630,65 @@ fn loss_location(sources: &SourceMap, span: ByteSpan, exact: bool) -> Option<Los
 }
 
 fn fold_log_message(message: &LogMessage) -> Option<LossEvent> {
-    use LossCategory as C;
     use LossOrigin::{Reader, Writer};
-    use LossSeverity::{Degraded, Dropped};
-    let text = message.text().to_string();
-    let event = match message {
-        LogMessage::SkippedContent(skipped, pos) => {
-            LossEvent::new("skipped-content", Dropped, C::RawContent, Reader, text)
-                .with_subject(skipped.to_string())
-                .with_location(Some(LossLocation {
-                    file: pos.source.to_string(),
-                    start_line: pos.line,
-                    start_col: pos.column,
-                    end_line: pos.line,
-                    end_col: pos.column,
-                    exact: false,
-                }))
-        }
-        LogMessage::IgnoredElement(name) => {
-            LossEvent::new("ignored-element", Dropped, C::Element, Reader, text)
-                .with_subject(name.to_string())
-        }
-        LogMessage::UnexpectedXmlElement(name, _) => {
-            LossEvent::new("unexpected-element", Dropped, C::Element, Reader, text)
-                .with_subject(name.to_string())
-        }
-        LogMessage::DocxParserWarning(_) => LossEvent::new(
-            "docx-parser-warning",
-            Degraded,
-            C::OfficeElement,
+    let dropped = |category, text| Rule::new(LossSeverity::Dropped, category, text);
+    let degraded = |category, text| Rule::new(LossSeverity::Degraded, category, text);
+    let (rule, origin, subject) = match message {
+        LogMessage::SkippedContent(skipped, _) => (
+            dropped(LossCategory::RawContent, "skipped-content\0\0"),
             Reader,
-            text,
+            Some(skipped.as_str()),
         ),
-        LogMessage::CouldNotFetchResource(url, _) => {
-            LossEvent::new("resource-not-fetched", Dropped, C::Media, Writer, text)
-                .with_subject(url.to_string())
-        }
+        LogMessage::IgnoredElement(name) => (
+            dropped(LossCategory::Element, "ignored-element\0\0"),
+            Reader,
+            Some(name.as_str()),
+        ),
+        LogMessage::UnexpectedXmlElement(name, _) => (
+            dropped(LossCategory::Element, "unexpected-element\0\0"),
+            Reader,
+            Some(name.as_str()),
+        ),
+        LogMessage::DocxParserWarning(_) => (
+            degraded(LossCategory::OfficeElement, "docx-parser-warning\0\0"),
+            Reader,
+            None,
+        ),
+        LogMessage::CouldNotFetchResource(url, _) => (
+            dropped(LossCategory::Media, "resource-not-fetched\0\0"),
+            Writer,
+            Some(url.as_str()),
+        ),
         LogMessage::CouldNotDetermineImageSize(url, _)
-        | LogMessage::CouldNotConvertImage(url, _) => {
-            LossEvent::new("image-not-converted", Degraded, C::Media, Writer, text)
-                .with_subject(url.to_string())
-        }
-        LogMessage::CouldNotConvertTexMath(tex, _) => {
-            LossEvent::new("tex-math-not-converted", Degraded, C::Math, Writer, text)
-                .with_subject(tex.to_string())
-        }
-        LogMessage::MissingCharacter(character) => {
-            LossEvent::new("missing-character", Degraded, C::Font, Writer, text)
-                .with_subject(character.to_string())
-        }
+        | LogMessage::CouldNotConvertImage(url, _) => (
+            degraded(LossCategory::Media, "image-not-converted\0\0"),
+            Writer,
+            Some(url.as_str()),
+        ),
+        LogMessage::CouldNotConvertTexMath(tex, _) => (
+            degraded(LossCategory::Math, "tex-math-not-converted\0\0"),
+            Writer,
+            Some(tex.as_str()),
+        ),
+        LogMessage::MissingCharacter(character) => (
+            degraded(LossCategory::Font, "missing-character\0\0"),
+            Writer,
+            Some(character.as_str()),
+        ),
         _ => return None,
     };
+    let mut event = rule.event(origin, &[&message.text()]);
+    event.subject = subject.map(str::to_owned);
+    if let LogMessage::SkippedContent(_, pos) = message {
+        event.location = Some(LossLocation {
+            file: pos.source.to_string(),
+            start_line: pos.line,
+            start_col: pos.column,
+            end_line: pos.line,
+            end_col: pos.column,
+            exact: false,
+        });
+    }
     Some(event)
 }
 
@@ -657,76 +698,75 @@ fn fold_log_message(message: &LogMessage) -> Option<LossEvent> {
 /// `W_PDF_RAW_HTML_IGNORED`). A tree event of another format than HTML
 /// else pairs with a writer event that does not name HTML.
 fn drop_paired_raw_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
-    let is_raw = |event: &LossEvent| event.category == LossCategory::RawContent;
-    let mut drop = vec![false; events.len()];
-    let tree: Vec<&LossEvent> = events
-        .iter()
-        .filter(|event| {
-            is_raw(event)
+    drop_pairs(
+        events,
+        |event| {
+            event.category == LossCategory::RawContent
                 && event.origin == LossOrigin::Target
-                && matches!(
-                    event.severity,
-                    LossSeverity::Dropped | LossSeverity::Degraded
-                )
-        })
-        .collect();
-    for target in tree {
-        let format = target
-            .subject
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        let candidates = || {
-            events.iter().enumerate().filter(|(index, event)| {
-                !drop.copy_at(*index)
-                    && is_raw(event)
-                    && event.severity == LossSeverity::Dropped
-                    && event.origin == LossOrigin::Writer
-            })
-        };
-        let names = |event: &LossEvent, format: &str| {
-            !format.is_empty() && event.code.to_ascii_uppercase().contains(format)
-        };
-        let pair = candidates()
-            .find(|(_, event)| names(event, &format))
-            .or_else(|| candidates().find(|(_, event)| format != "HTML" && !names(event, "HTML")))
-            .map(|(index, _)| index);
-        if let Some(index) = pair {
-            *drop.at_mut(index) = true;
-        }
-    }
-    events
-        .into_iter()
-        .zip(drop)
-        .filter_map(|(event, drop)| (!drop).then_some(event))
-        .collect()
+                && event.severity != LossSeverity::Flattened
+        },
+        |event| {
+            event.category == LossCategory::RawContent
+                && event.origin == LossOrigin::Writer
+                && event.severity == LossSeverity::Dropped
+        },
+        |target, writers| {
+            let format = target.subject.as_deref().unwrap_or_default();
+            let format = format.to_ascii_uppercase();
+            let names = |event: &LossEvent, format: &str| {
+                !format.is_empty() && event.code.to_ascii_uppercase().contains(format)
+            };
+            let named = writers.iter().find(|(_, event)| names(event, &format));
+            let other = || {
+                let mut others = writers.iter();
+                others.find(|(_, event)| format != "HTML" && !names(event, "HTML"))
+            };
+            named.or_else(other).map(|&(index, _)| index)
+        },
+    )
 }
 
 /// Removes each writer math-conversion event (`tex-math-not-converted`) that
 /// pairs with a tree event (`math-degraded`), preventing double counting of the
 /// same math expression in targets like `plain`.
 fn drop_paired_math_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
+    drop_pairs(
+        events,
+        |event| event.category == LossCategory::Math && event.origin == LossOrigin::Target,
+        |event| event.category == LossCategory::Math && event.origin == LossOrigin::Writer,
+        |target, writers| {
+            let same = |event: &LossEvent| event.subject == target.subject;
+            let mut equal = writers.iter();
+            let equal = equal.find(|(_, event)| target.subject.is_some() && same(event));
+            equal.or_else(|| writers.first()).map(|&(index, _)| index)
+        },
+    )
+}
+
+/// Removes the writer event that `pick` chooses for each event of `is_tree`.
+/// `pick` gets the events of `is_writer` that have no pair.
+fn drop_pairs(
+    events: Vec<LossEvent>,
+    is_tree: fn(&LossEvent) -> bool,
+    is_writer: fn(&LossEvent) -> bool,
+    pick: fn(&LossEvent, &[(usize, &LossEvent)]) -> Option<usize>,
+) -> Vec<LossEvent> {
     let mut drop = vec![false; events.len()];
-    let tree: Vec<&LossEvent> = events
+    let mut writers: Vec<(usize, &LossEvent)> = events
         .iter()
-        .filter(|event| event.category == LossCategory::Math && event.origin == LossOrigin::Target)
+        .enumerate()
+        .filter(|(_, event)| is_writer(event))
         .collect();
-    for target in tree {
-        let candidates = || {
-            events.iter().enumerate().filter(|(index, event)| {
-                !drop.copy_at(*index)
-                    && event.category == LossCategory::Math
-                    && event.origin == LossOrigin::Writer
-            })
-        };
-        let pair = candidates()
-            .find(|(_, event)| target.subject.is_some() && event.subject == target.subject)
-            .or_else(|| candidates().next())
-            .map(|(index, _)| index);
-        if let Some(index) = pair {
+    for target in events.iter().filter(|event| is_tree(event)) {
+        if let Some(index) = pick(target, &writers) {
             *drop.at_mut(index) = true;
+            writers.retain(|&(at, _)| at != index);
         }
     }
+    without(events, drop)
+}
+
+fn without(events: Vec<LossEvent>, drop: Vec<bool>) -> Vec<LossEvent> {
     events
         .into_iter()
         .zip(drop)
