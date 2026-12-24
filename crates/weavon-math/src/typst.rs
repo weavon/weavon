@@ -379,5 +379,6 @@ fn symbol(text: &str) -> String {
 
 fn builtin_function(name: &str) -> bool {
     name == "mod"
+        || crate::symbols::symbol(name) == Some((Class::Func, name))
         || crate::symbols::symbols().any(|(_, class, text, _)| class == Class::Func && text == name)
 }

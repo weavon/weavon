@@ -21,14 +21,28 @@ pub(crate) fn symbols() -> impl Iterator<Item = (&'static str, Class, &'static s
 /// Returns the class and MathML text of a symbol command.
 pub(crate) fn symbol(name: &str) -> Option<(Class, &'static str)> {
     let table = table();
-    let index = table
-        .symbols
-        .binary_search_by(|&(key, ..)| table.text(key).cmp(name))
-        .ok()?;
-    table
-        .symbols
-        .get(index)
-        .map(|&(_, class, mathml, _)| (class, table.text(mathml)))
+    let key = name_key(name);
+    let first = table.symbol_keys.partition_point(|&other| other < key);
+    let keys = table.symbol_keys.get(first..)?;
+    let symbols = table.symbols.get(first..)?;
+    for (&other, &(text, class, mathml, _)) in keys.iter().zip(symbols) {
+        if other != key {
+            break;
+        }
+        if table.text(text) == name {
+            return Some((class, table.text(mathml)));
+        }
+    }
+    None
+}
+
+/// The first bytes of `name` as a number that sorts as the bytes do.
+fn name_key(name: &str) -> u64 {
+    let mut key = [0; 8];
+    for (slot, &byte) in key.iter_mut().zip(name.as_bytes()) {
+        *slot = byte;
+    }
+    u64::from_be_bytes(key)
 }
 
 /// Returns the class of a character in the symbol table.
@@ -113,12 +127,19 @@ pub(crate) fn starmath_name(text: &str) -> Option<&'static str> {
 
 type Span = (u16, u16);
 
+struct ExtraRow {
+    key: u64,
+    name: Span,
+    text: Span,
+}
+
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.zlib"));
 
 #[derive(Default)]
 struct Table {
     text: String,
     symbols: Vec<(Span, Class, Span, Span)>,
+    symbol_keys: Vec<u64>,
     chars: Vec<(char, Class)>,
     variant_chars: Vec<(char, char)>,
     variants: Vec<(Span, Span)>,
@@ -128,9 +149,9 @@ struct Table {
     sized: Vec<Span>,
     unprintable: Vec<(u32, u32)>,
     extra_text: String,
-    typst: Vec<(Span, Span)>,
-    eqn: Vec<(Span, Span)>,
-    starmath: Vec<(Span, Span)>,
+    typst: Vec<ExtraRow>,
+    eqn: Vec<ExtraRow>,
+    starmath: Vec<ExtraRow>,
 }
 
 fn table() -> &'static Table {
@@ -233,6 +254,12 @@ impl Table {
             return None;
         }
         Some(Box::new(Self {
+            symbol_keys: symbols
+                .iter()
+                .map(|&((start, end), ..)| {
+                    name_key(text.get(start.into()..end.into()).unwrap_or_default())
+                })
+                .collect(),
             text,
             symbols,
             chars,
@@ -269,11 +296,18 @@ impl Table {
         rows.get(index).map(|&(_, value)| value)
     }
 
-    fn find_extra(&self, rows: &[(Span, Span)], name: &str) -> Option<&str> {
-        let index = rows
-            .binary_search_by(|&(key, _)| self.extra(key).cmp(name))
-            .ok()?;
-        rows.get(index).map(|&(_, value)| self.extra(value))
+    fn find_extra(&self, rows: &[ExtraRow], name: &str) -> Option<&str> {
+        let key = name_key(name);
+        let first = rows.partition_point(|row| row.key < key);
+        for row in rows.get(first..)? {
+            if row.key != key {
+                break;
+            }
+            if self.extra(row.name) == name {
+                return Some(self.extra(row.text));
+            }
+        }
+        None
     }
 
     fn contains(&self, rows: &[Span], name: &str) -> bool {
@@ -340,7 +374,7 @@ fn read_nul_str<'a>(input: &mut &'a [u8]) -> Option<&'a str> {
     std::str::from_utf8(head).ok()
 }
 
-fn read_nul_pairs(input: &mut &[u8], pool: &mut String) -> Option<Vec<(Span, Span)>> {
+fn read_nul_pairs(input: &mut &[u8], pool: &mut String) -> Option<Vec<ExtraRow>> {
     let count = read_usize(input)?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
@@ -352,7 +386,11 @@ fn read_nul_pairs(input: &mut &[u8], pool: &mut String) -> Option<Vec<(Span, Spa
         let vs = u16::try_from(pool.len()).ok()?;
         pool.push_str(v);
         let ve = u16::try_from(pool.len()).ok()?;
-        out.push(((ks, ke), (vs, ve)));
+        out.push(ExtraRow {
+            key: name_key(k),
+            name: (ks, ke),
+            text: (vs, ve),
+        });
     }
     Some(out)
 }
