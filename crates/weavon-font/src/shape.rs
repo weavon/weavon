@@ -81,50 +81,34 @@ pub struct ShapedGlyph {
 /// parentheses, guillemets, and directional math relations in RTL runs
 /// (UAX #9 rule L4).
 pub fn mirror_bidi_char(c: char) -> Option<char> {
-    Some(match c {
-        '(' => ')',
-        ')' => '(',
-        '[' => ']',
-        ']' => '[',
-        '{' => '}',
-        '}' => '{',
-        '<' => '>',
-        '>' => '<',
-        '\u{00AB}' => '\u{00BB}', // « »
-        '\u{00BB}' => '\u{00AB}',
-        '\u{2039}' => '\u{203A}', // ‹ ›
-        '\u{203A}' => '\u{2039}',
-        '\u{2208}' => '\u{220B}', // ∈ ∋
-        '\u{220B}' => '\u{2208}',
-        '\u{2209}' => '\u{220C}', // ∉ ∌
-        '\u{220C}' => '\u{2209}',
-        '\u{2264}' => '\u{2265}', // ≤ ≥
-        '\u{2265}' => '\u{2264}',
-        '\u{226A}' => '\u{226B}', // ≪ ≫
-        '\u{226B}' => '\u{226A}',
-        '\u{2282}' => '\u{2283}', // ⊂ ⊃
-        '\u{2283}' => '\u{2282}',
-        '\u{2286}' => '\u{2287}', // ⊆ ⊇
-        '\u{2287}' => '\u{2286}',
-        '\u{2308}' => '\u{2309}', // ⌈ ⌉
-        '\u{2309}' => '\u{2308}',
-        '\u{230A}' => '\u{230B}', // ⌊ ⌋
-        '\u{230B}' => '\u{230A}',
-        '\u{27E8}' => '\u{27E9}', // ⟨ ⟩
-        '\u{27E9}' => '\u{27E8}',
-        '\u{27EA}' => '\u{27EB}', // ⟪ ⟫
-        '\u{27EB}' => '\u{27EA}',
-        '\u{FF08}' => '\u{FF09}', // （ ）
-        '\u{FF09}' => '\u{FF08}',
-        '\u{FF1C}' => '\u{FF1E}', // ＜ ＞
-        '\u{FF1E}' => '\u{FF1C}',
-        '\u{FF3B}' => '\u{FF3D}', // ［ ］
-        '\u{FF3D}' => '\u{FF3B}',
-        '\u{FF5B}' => '\u{FF5D}', // ｛ ｝
-        '\u{FF5D}' => '\u{FF5B}',
-        _ => return None,
-    })
+    let c = u16::try_from(u32::from(c)).ok()?;
+    let &[a, b] = MIRRORED.iter().find(|pair| pair.contains(&c))?;
+    char::from_u32(u32::from(if a == c { b } else { a }))
 }
+
+/// The characters that [`mirror_bidi_char`] exchanges.
+const MIRRORED: [[u16; 2]; 20] = [
+    [0x0028, 0x0029], // ( )
+    [0x003C, 0x003E], // < >
+    [0x005B, 0x005D], // [ ]
+    [0x007B, 0x007D], // { }
+    [0x00AB, 0x00BB], // « »
+    [0x2039, 0x203A], // ‹ ›
+    [0x2208, 0x220B], // ∈ ∋
+    [0x2209, 0x220C], // ∉ ∌
+    [0x2264, 0x2265], // ≤ ≥
+    [0x226A, 0x226B], // ≪ ≫
+    [0x2282, 0x2283], // ⊂ ⊃
+    [0x2286, 0x2287], // ⊆ ⊇
+    [0x2308, 0x2309], // ⌈ ⌉
+    [0x230A, 0x230B], // ⌊ ⌋
+    [0x27E8, 0x27E9], // ⟨ ⟩
+    [0x27EA, 0x27EB], // ⟪ ⟫
+    [0xFF08, 0xFF09], // （ ）
+    [0xFF1C, 0xFF1E], // ＜ ＞
+    [0xFF3B, 0xFF3D], // ［ ］
+    [0xFF5B, 0xFF5D], // ｛ ｝
+];
 
 /// The result of [`shape`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,83 +263,60 @@ fn presentation_form(c: char, form: Form) -> Option<char> {
 /// Returns `true` when a non-GSUB face has at least one joined presentation
 /// form (or lam-alef ligature) for `c`.
 fn has_presentation_joining(face: &Face<'_>, c: char) -> bool {
-    if [Form::Fina, Form::Init, Form::Medi].into_iter().any(|f| {
-        presentation_form(c, f)
-            .and_then(|pf| face.glyph(pf))
-            .is_some()
-    }) {
-        return true;
-    }
-    if c == '\u{0644}' {
-        return ['\u{0622}', '\u{0623}', '\u{0625}', '\u{0627}']
-            .into_iter()
-            .any(|alef| {
-                lam_alef(alef, false).and_then(|g| face.glyph(g)).is_some()
-                    || lam_alef(alef, true).and_then(|g| face.glyph(g)).is_some()
-            });
-    }
-    if matches!(c, '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0627}') {
-        return lam_alef(c, false).and_then(|g| face.glyph(g)).is_some()
-            || lam_alef(c, true).and_then(|g| face.glyph(g)).is_some();
-    }
-    false
+    let has_glyph = |form: Option<char>| form.and_then(|form| face.glyph(form)).is_some();
+    let mut forms = [Form::Fina, Form::Init, Form::Medi].into_iter();
+    let mut alefs = ALEFS
+        .into_iter()
+        .filter(|&(alef, _)| c == LAM || c == alef)
+        .flat_map(|(alef, _)| [lam_alef(alef, false), lam_alef(alef, true)]);
+    forms.any(|form| has_glyph(presentation_form(c, form))) || alefs.any(has_glyph)
 }
+
+const LAM: char = '\u{0644}';
+
+/// Each alef, and its ligature with a lam that does not join the letter
+/// before.
+const ALEFS: [(char, u32); 4] = [
+    ('\u{0622}', 0xFEF5),
+    ('\u{0623}', 0xFEF7),
+    ('\u{0625}', 0xFEF9),
+    ('\u{0627}', 0xFEFB),
+];
 
 /// Returns the lam-alef ligature of the presentation forms for `alef`.
 /// `joined` is true when the lam joins the previous letter.
 fn lam_alef(alef: char, joined: bool) -> Option<char> {
-    let base = match alef {
-        '\u{0622}' => 0xFEF5,
-        '\u{0623}' => 0xFEF7,
-        '\u{0625}' => 0xFEF9,
-        '\u{0627}' => 0xFEFB,
-        _ => return None,
-    };
-    char::from_u32(base + u32::from(joined))
+    let (_, ligature) = ALEFS.into_iter().find(|&(known, _)| known == alef)?;
+    char::from_u32(ligature + u32::from(joined))
 }
 
 /// Computes the positional form of each character from its effective joining
 /// type (logical order).
 fn arabic_forms_from_types(types: &[Joining]) -> Vec<Option<Form>> {
-    let n = types.len();
-    let mut prev = vec![None; n];
-    let mut last = None;
-    for (i, &t) in types.iter().enumerate() {
-        if let Some(slot) = prev.get_mut(i) {
-            *slot = last;
+    // Whether each character joins the character before and the next one.
+    let mut joins = vec![(false, false); types.len()];
+    let mut last: Option<(usize, Joining)> = None;
+    for (i, &joining) in types.iter().enumerate() {
+        if joining == Joining::T {
+            continue;
         }
-        if t != Joining::T {
-            last = Some(t);
+        if let Some((last, Joining::D | Joining::C)) = last
+            && matches!(joining, Joining::R | Joining::D | Joining::C)
+        {
+            joins.at_mut(last).1 = true;
+            joins.at_mut(i).0 = true;
         }
+        last = Some((i, joining));
     }
-    let mut next = vec![None; n];
-    last = None;
-    for (i, &t) in types.iter().enumerate().rev() {
-        if let Some(slot) = next.get_mut(i) {
-            *slot = last;
-        }
-        if t != Joining::T {
-            last = Some(t);
-        }
-    }
-    types
-        .iter()
-        .zip(prev.iter().zip(&next))
-        .map(|(&t, (&p, &nx))| {
-            if !matches!(t, Joining::R | Joining::D) {
-                return None;
-            }
-            let join_prev = matches!(p, Some(Joining::D | Joining::C));
-            let join_next =
-                t == Joining::D && matches!(nx, Some(Joining::R | Joining::D | Joining::C));
-            Some(match (join_prev, join_next) {
-                (true, true) => Form::Medi,
-                (true, false) => Form::Fina,
-                (false, true) => Form::Init,
-                (false, false) => Form::Isol,
-            })
-        })
-        .collect()
+    let letter = |&joining: &Joining| matches!(joining, Joining::R | Joining::D);
+    let forms = joins.into_iter().map(|joins| match joins {
+        (true, true) => Form::Medi,
+        (true, false) => Form::Fina,
+        (false, true) => Form::Init,
+        (false, false) => Form::Isol,
+    });
+    let forms = types.iter().zip(forms);
+    forms.map(|(t, form)| letter(t).then_some(form)).collect()
 }
 
 /// A glyph during shaping, in logical order.
@@ -383,12 +344,10 @@ fn kern_with(face: &Face<'_>, lookups: &[u16], a: GlyphId, b: GlyphId) -> i16 {
 
 /// The Arabic `GSUB` lookups of one face.
 struct ArabicLookups {
-    isol: Vec<u16>,
-    fina: Vec<u16>,
-    init: Vec<u16>,
-    medi: Vec<u16>,
-    rlig: Vec<u16>,
-    liga: Vec<u16>,
+    /// The lookups of each [`Form`].
+    forms: [Vec<u16>; 4],
+    /// The lookups of `rlig` and `liga`.
+    ligatures: [Vec<u16>; 2],
 }
 
 impl ArabicLookups {
@@ -396,26 +355,18 @@ impl ArabicLookups {
         let gsub = face.opt_table(face.idx.gsub);
         let lookups = |feature: &[u8; 4]| otl::feature_lookups(gsub, *feature);
         ArabicLookups {
-            isol: lookups(b"isol"),
-            fina: lookups(b"fina"),
-            init: lookups(b"init"),
-            medi: lookups(b"medi"),
-            rlig: lookups(b"rlig"),
-            liga: lookups(b"liga"),
+            forms: [b"isol", b"fina", b"init", b"medi"].map(lookups),
+            ligatures: [b"rlig", b"liga"].map(lookups),
         }
     }
 
     fn uses_gsub(&self) -> bool {
-        !(self.init.is_empty() && self.medi.is_empty() && self.fina.is_empty())
+        let [_, joined @ ..] = &self.forms;
+        joined.iter().any(|lookups| !lookups.is_empty())
     }
 
     fn form(&self, form: Form) -> &[u16] {
-        match form {
-            Form::Isol => &self.isol,
-            Form::Fina => &self.fina,
-            Form::Init => &self.init,
-            Form::Medi => &self.medi,
-        }
+        self.forms.at(form as usize)
     }
 }
 
@@ -439,13 +390,14 @@ fn ligature_at(
                 .map(|x| x.glyph.0)
                 .collect();
             let table = face.opt_table(face.idx.gsub);
-            otl::ligature_subst(table, &lookups.rlig, &seq)
-                .or_else(|| otl::ligature_subst(table, &lookups.liga, &seq))
+            let mut ligatures = lookups.ligatures.iter();
+            ligatures
+                .find_map(|lookups| otl::ligature_subst(table, lookups, &seq))
                 .map(|(g, n)| (GlyphId(g), n))
         }
         None => {
             let next = window.get(1).filter(|next| next.face == first.face)?;
-            if first.ch != '\u{0644}' {
+            if first.ch != LAM {
                 return None;
             }
             let joined = matches!(form, Form::Fina | Form::Medi);
@@ -626,11 +578,8 @@ fn itemize(
                 None
             };
             let (face, glyph, mirrored) = if let Some(f) = atomic_face {
-                if let Some(g) = faces.get(f).and_then(|face| face.glyph(c)) {
-                    (f, g, false)
-                } else {
-                    (f, GlyphId(0), false)
-                }
+                let glyph = faces.get(f).and_then(|face| face.glyph(c));
+                (f, glyph.unwrap_or_default(), false)
             } else {
                 match mirrored_char.and_then(|m| stack.resolve_char(m)) {
                     Some((f, g)) => (f, g, true),
