@@ -76,7 +76,7 @@ impl<'a> Record<'a> {
 
     fn parsed_field(&self, text: &str) -> Result<Option<Vec<Inline>>> {
         let text = names::normalized(text);
-        if text.split(' ').all(crate::plain_word) {
+        if text.split(' ').all(crate::is_plain_latex_word) {
             return Ok(Some(words(&text)));
         }
         let text = field_tex(text);

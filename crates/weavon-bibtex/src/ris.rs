@@ -101,47 +101,26 @@ fn tag_value<'a>(
     Ok((tag, value.trim()))
 }
 
-/// The names of the fields that take the first value of their tags, in the
-/// order of [`field_place`]. The other places are the constants after them.
-const FIELDS: [&str; 12] = [
-    "title",
-    "container-title",
-    "volume",
-    "issue",
-    "publisher",
-    "publisher-place",
-    "DOI",
-    "ISSN",
-    "url",
-    "abstract",
-    "edition",
-    "language",
-];
-const DATE: usize = 12;
-const ID: usize = 13;
-const TYPE: usize = 14;
-const START_PAGE: usize = 15;
-const END_PAGE: usize = 16;
-
-fn field_place(tag: &str) -> Option<usize> {
+/// Returns the name of the field that takes the first value of `tag`.
+fn field_name(tag: &str) -> Option<&'static str> {
     Some(match tag {
-        "TI" | "T1" => 0,
-        "BT" | "T2" | "JO" | "JF" => 1,
-        "VL" => 2,
-        "IS" => 3,
-        "PB" => 4,
-        "PP" => 5,
-        "DO" => 6,
-        "SN" => 7,
-        "UR" => 8,
-        "AB" => 9,
-        "ET" => 10,
-        "LA" => 11,
-        "PY" | "Y1" => DATE,
-        "ID" => ID,
-        "TY" => TYPE,
-        "SP" => START_PAGE,
-        "EP" => END_PAGE,
+        "TY" => "type",
+        "ID" => "id",
+        "PY" | "Y1" => "issued",
+        "SP" => "start page",
+        "EP" => "end page",
+        "TI" | "T1" => "title",
+        "BT" | "T2" | "JO" | "JF" => "container-title",
+        "VL" => "volume",
+        "IS" => "issue",
+        "PB" => "publisher",
+        "PP" => "publisher-place",
+        "DO" => "DOI",
+        "SN" => "ISSN",
+        "UR" => "url",
+        "AB" => "abstract",
+        "ET" => "edition",
+        "LA" => "language",
         _ => return None,
     })
 }
@@ -151,7 +130,7 @@ fn reference(
     used: &mut HashSet<String>,
     counters: &mut HashMap<String, usize>,
 ) -> MetaValue {
-    let mut first = [None; END_PAGE + 1];
+    let mut first: Vec<(&str, &str)> = Vec::new();
     let mut authors = Vec::new();
     let mut editors = Vec::new();
     for &(tag, value) in fields {
@@ -159,13 +138,20 @@ fn reference(
             authors.push(value);
         } else if matches!(tag, "A2" | "ED") {
             editors.push(names::ris(value));
-        } else if let Some(place) = field_place(tag).and_then(|place| first.get_mut(place)) {
-            place.get_or_insert(value);
+        } else if let Some(name) = field_name(tag)
+            && !first.iter().any(|field| field.0 == name)
+        {
+            first.push((name, value));
         }
     }
+    let mut take = |name| {
+        let place = first.iter().position(|field| field.0 == name)?;
+        Some(first.swap_remove(place).1)
+    };
+    let (kind_tag, given_id, date) = (take("type"), take("id"), take("issued"));
+    let (start, end) = (take("start page"), take("end page"));
     let mut map = Fields::new();
-    let date = first[DATE];
-    let base = first[ID].map(str::to_owned).unwrap_or_else(|| {
+    let base = given_id.map(str::to_owned).unwrap_or_else(|| {
         let mut id = String::new();
         for author in &authors {
             if let Some(part) = author.split([',', ' ']).next() {
@@ -193,7 +179,7 @@ fn reference(
         }
     }
     string(&mut map, "id", &id);
-    string(&mut map, "type", first[TYPE].map_or("", kind));
+    string(&mut map, "type", kind_tag.map_or("", kind));
     if let Some(date) = date {
         string(&mut map, "issued", date);
     }
@@ -209,16 +195,12 @@ fn reference(
             );
         }
     }
-    for (key, value) in FIELDS.iter().zip(first) {
-        if let Some(value) = value {
-            map.insert(
-                weavon_core::shared::text_from(key),
-                MetaValue::MetaInlines(words(value)),
-            );
-        }
+    for (name, value) in first {
+        map.insert(
+            weavon_core::shared::text_from(name),
+            MetaValue::MetaInlines(words(value)),
+        );
     }
-    let start = first[START_PAGE];
-    let end = first[END_PAGE];
     if start.is_some() || end.is_some() {
         let start = start.unwrap_or("");
         let pages = end.map_or_else(

@@ -169,7 +169,6 @@ fn depth_error() -> BoxError {
     crate::app_err("the bibliography is nested too deeply").into()
 }
 
-/// Makes the inlines of the words between ASCII white space.
 fn words(text: &str) -> Vec<Inline> {
     let spaces = text.bytes().filter(|&byte| byte == b' ').count();
     let mut out = Vec::with_capacity(2 * spaces + 1);
@@ -182,8 +181,7 @@ fn words(text: &str) -> Vec<Inline> {
     out
 }
 
-/// Returns `true` for a word that LaTeX reads and writes as it is.
-fn plain_word(word: &str) -> bool {
+fn is_plain_latex_word(word: &str) -> bool {
     let mut previous = 0;
     let mut plain = |byte: u8| {
         let hyphen = byte == b'-' && previous != b'-';
@@ -803,6 +801,28 @@ mod tests {
     }
 
     #[test]
+    fn a_template_can_change_the_text_of_each_field() {
+        let doc = read_doc("bibtex", "@book{k,title={{T} x},note={a note}}");
+        for (template, expected) in [
+            (
+                "P $body/uppercase$ Q\n",
+                "P @BOOK{K,\n  TITLE = {P {{T}} X Q},\n  NOTE = {P A NOTE Q}\n} Q\n",
+            ),
+            (
+                "a$body$b\n",
+                "a@book{k,\n  title = {a{{T}} xb},\n  note = {aa noteb}\n}b\n",
+            ),
+            (
+                "weavonfieldmark $body$\n",
+                "weavonfieldmark @book{k,\n  title = {weavonfieldmark {{T}} x},\n  note = {weavonfieldmark a note}\n}\n",
+            ),
+        ] {
+            let options = standalone("t", template);
+            assert_eq!(write_doc("bibtex", &doc, &options), expected);
+        }
+    }
+
+    #[test]
     fn standalone_fields_share_one_template_budget() {
         let input = (0..8)
             .map(|i| format!("@book{{k{i},title={{T}},note={{N}}}}"))
@@ -837,7 +857,7 @@ mod tests {
                 .flat_map(|text| LETTERS.chars().map(move |letter| format!("{text}{letter}")))
                 .collect();
             for text in &texts {
-                if !text.split(' ').all(plain_word) {
+                if !text.split(' ').all(is_plain_latex_word) {
                     continue;
                 }
                 plain += 1;
@@ -853,6 +873,23 @@ mod tests {
             }
         }
         assert!(plain > 10_000, "{plain}");
+    }
+
+    #[test]
+    fn the_last_entry_with_an_identifier_is_the_parent() {
+        let input = "@book{p, publisher = {Old}}\n@book{p, publisher = {New}}\n\
+            @inbook{c, crossref = {p}, author = {A \\{ and B and {C and D}}}";
+        let items = bib(input, BibFormat::BibLaTeX).unwrap();
+        let child = map(&items[2]);
+        assert_eq!(child["publisher"], MetaValue::MetaInlines(words("New")));
+        let MetaValue::MetaList(authors) = &child["author"] else {
+            panic!("the author is a list");
+        };
+        assert_eq!(authors.len(), 3);
+        assert_eq!(
+            map(&authors[2])["literal"],
+            MetaValue::MetaString("C and D".into())
+        );
     }
 
     #[test]

@@ -6,7 +6,6 @@ use weavon_latex_reader::FieldOptions;
 
 use crate::{Fields, parse_field, string};
 
-/// Splits a list at separators outside protected groups.
 pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     let (text_bytes, separator) = (text.as_bytes(), separator.as_bytes());
     let mut parts = Vec::new();
@@ -24,7 +23,7 @@ pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
             continue;
         }
         match byte {
-            // The next character is not a separator and not a brace.
+            // An escaped character does not separate or group.
             b'\\' => index += 1,
             b'{' => depth += 1,
             b'}' => depth = depth.saturating_sub(1),
@@ -52,7 +51,7 @@ pub(crate) fn normalized(text: &str) -> String {
 }
 
 fn plain(text: &str, limits: &Limits) -> Result<Option<Text>> {
-    if text.split(' ').all(crate::plain_word) {
+    if text.split(' ').all(crate::is_plain_latex_word) {
         return Ok(Some(weavon_core::shared::text_from(text)));
     }
     Ok(parse_field(text, FieldOptions::default(), limits)?.map(|parts| stringify(&parts)))

@@ -8,13 +8,11 @@ use weavon_core::{Context, Error, Limits};
 
 use crate::{EndOfInput, Locations, charge, depth_error, diagnostic};
 
-/// The number of keys that a linear search can read without an index.
 const SEARCH_LIMIT: usize = 32;
 
 #[derive(Clone, Default)]
 pub(crate) struct Values {
     items: Vec<(String, Arc<str>)>,
-    /// The place of each key, when there are more than [`SEARCH_LIMIT`] keys.
     places: HashMap<String, usize>,
 }
 
@@ -354,30 +352,28 @@ struct Frame {
     fields: Values,
 }
 
-/// An entry that has the fields of its parents.
-struct Complete {
+struct ResolvedEntry {
     height: usize,
-    /// The fields of an entry that names a parent.
-    fields: Option<Values>,
+    inherited_fields: Option<Values>,
 }
 
 const PARENT_KEYS: [&str; 2] = ["crossref", "xdata"];
 
 fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u64) -> Result<()> {
-    let mut completed: Vec<Option<Complete>> = entries
+    let mut completed: Vec<Option<ResolvedEntry>> = entries
         .iter()
         .map(|entry| {
             let alone = (PARENT_KEYS.iter()).all(|key| entry.fields.get(key).is_none());
-            alone.then_some(Complete {
+            alone.then_some(ResolvedEntry {
                 height: 1,
-                fields: None,
+                inherited_fields: None,
             })
         })
         .collect();
     if completed.iter().all(Option::is_some) {
         return Ok(());
     }
-    // The last of the entries with the same identifier is the parent.
+    // Pandoc inherits from the last entry with an identifier.
     let ids = entries.iter().map(|entry| entry.id.as_str());
     let mut by_id: Vec<(&str, usize)> = ids.zip(0..).collect();
     by_id.sort_cold_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
@@ -414,7 +410,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
             if let Some(&(parent, crossref)) = current.parents.as_slice().first() {
                 if let Some(complete) = completed.at(parent) {
                     let own = &entries.at(parent).fields;
-                    let fields = complete.fields.as_ref().unwrap_or(own);
+                    let fields = complete.inherited_fields.as_ref().unwrap_or(own);
                     current.height = current.height.max(complete.height + 1);
                     if current.height > max_depth {
                         return Err(depth_error());
@@ -475,15 +471,15 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     finished.fields.insert(key.clone(), Arc::clone(value));
                 }
                 *active.at_mut(finished.index) = false;
-                *completed.at_mut(finished.index) = Some(Complete {
+                *completed.at_mut(finished.index) = Some(ResolvedEntry {
                     height: finished.height,
-                    fields: Some(finished.fields),
+                    inherited_fields: Some(finished.fields),
                 });
             }
         }
     }
     for (entry, complete) in entries.iter_mut().zip(completed) {
-        if let Some(fields) = complete.and_then(|complete| complete.fields) {
+        if let Some(fields) = complete.and_then(|complete| complete.inherited_fields) {
             entry.fields = fields;
         }
     }

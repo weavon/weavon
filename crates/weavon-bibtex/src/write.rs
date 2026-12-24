@@ -107,15 +107,12 @@ fn entries(
     Ok(output)
 }
 
-/// The word that stands for a field in [`Frame::Around`].
 const FIELD_MARK: &str = "weavonfieldmark";
 
-/// The text of the template around each field that has a [`plain_len`].
 enum Frame {
     Unknown,
-    /// The template can write such a field in different ways.
-    Changes,
-    Around(Rc<str>, Rc<str>),
+    NotReusable,
+    Around { before: Rc<str>, after: Rc<str> },
 }
 
 struct EntryWriter<'a> {
@@ -291,7 +288,7 @@ impl EntryWriter<'_> {
         if inlines.is_empty() {
             return Ok(());
         }
-        let plain = plain_len(inlines).filter(|_| !self.options.prefer_ascii);
+        let plain = plain_latex_len(inlines).filter(|_| !self.options.prefer_ascii);
         if self.options.template.is_some() {
             return self.render_standalone(key, inlines, plain);
         }
@@ -319,7 +316,7 @@ impl EntryWriter<'_> {
         inlines: &[Inline],
         plain: Option<usize>,
     ) -> Result<()> {
-        if let (Some(len), Frame::Around(before, after)) = (plain, &*self.frame) {
+        if let (Some(len), Frame::Around { before, after }) = (plain, &*self.frame) {
             let (before, after) = (Rc::clone(before), Rc::clone(after));
             self.charge(before.len() + len + after.len())?;
             self.push_field(key, |out| {
@@ -340,13 +337,12 @@ impl EntryWriter<'_> {
         let before = messages(self.context);
         let text = self.latex_document(inlines.to_vec())?;
         self.charge(text.len())?;
-        // Each field repeats the messages of the template.
-        let silent = messages(self.context) == before;
+        let template_reports_nothing = messages(self.context) == before;
         if plain.is_some() && matches!(self.frame, Frame::Unknown) {
-            *self.frame = if silent {
+            *self.frame = if template_reports_nothing {
                 self.frame()?
             } else {
-                Frame::Changes
+                Frame::NotReusable
             };
         }
         if !text.trim().is_empty() {
@@ -356,10 +352,10 @@ impl EntryWriter<'_> {
     }
 
     fn frame(&mut self) -> Result<Frame> {
-        // A pipe or a partial can change the text of the field.
+        // A pipe or a partial can change the text of the field, and `^` can indent its lines.
         let source = self.options.template.as_ref().map_or("", Template::source);
         if source.contains(['/', '^']) || source.contains("()") {
-            return Ok(Frame::Changes);
+            return Ok(Frame::NotReusable);
         }
         let mark = weavon_core::shared::text_from(FIELD_MARK);
         let text = self.latex_document(vec![Inline::Str(mark)])?;
@@ -369,9 +365,12 @@ impl EntryWriter<'_> {
                     && before.chars().next_back().is_none_or(char::is_whitespace)
                     && after.chars().next().is_none_or(char::is_whitespace) =>
             {
-                Frame::Around(before.into(), after.into())
+                Frame::Around {
+                    before: before.into(),
+                    after: after.into(),
+                }
             }
-            _ => Frame::Changes,
+            _ => Frame::NotReusable,
         })
     }
 
@@ -469,21 +468,19 @@ impl EntryWriter<'_> {
     }
 }
 
-/// Returns the length of the LaTeX text of inlines that have only words with
-/// single spaces between them, and spans that LaTeX puts in braces.
-fn plain_len(inlines: &[Inline]) -> Option<usize> {
+fn plain_latex_len(inlines: &[Inline]) -> Option<usize> {
     let mut after_space = true;
     let mut len = 0;
     for inline in inlines {
         len += match inline {
-            Inline::Str(text) if crate::plain_word(text) => text.len(),
+            Inline::Str(text) if crate::is_plain_latex_word(text) => text.len(),
             Inline::Space if !after_space => 1,
             Inline::Span(b) if b.0.id.is_empty() && b.0.attributes.is_empty() => {
                 let marks = |class: &Text| matches!(class.as_str(), "nocase" | "bibtex-protected");
                 if !b.0.classes.iter().all(marks) {
                     return None;
                 }
-                plain_len(&b.1)? + 2
+                plain_latex_len(&b.1)? + 2
             }
             _ => return None,
         };
@@ -492,7 +489,6 @@ fn plain_len(inlines: &[Inline]) -> Option<usize> {
     (!after_space || inlines.is_empty()).then_some(len)
 }
 
-/// Writes inlines that have a [`plain_len`].
 fn write_plain(out: &mut Sink, inlines: &[Inline]) {
     for inline in inlines {
         match inline {
