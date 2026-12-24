@@ -68,3 +68,28 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
 }
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[cfg(test)]
+const INVISIBLE_TEXTS: [&str; 21] = [
+    "\u{200b}",
+    "\u{200c}\u{200d}",
+    "\u{feff}",
+    "\u{ad}",
+    "\u{200e}\u{200f}\u{202a}\u{202e}\u{2060}\u{2064}",
+    "\u{2066}\u{2067}\u{2068}\u{2069}",
+    "\u{206a} \u{206f}",
+    "\u{61c}",
+    "\u{180e}",
+    "\u{34f}",
+    "\u{fe0f}",
+    "\u{e0061}\u{e007f}",
+    "\u{e0100}",
+    "\u{fff9}\u{fffb}",
+    "\u{13430}",
+    "\u{1bca0}",
+    "\u{1d173}",
+    "\u{3164}",
+    "\u{7f}",
+    "\u{85}\u{9f}",
+    "\u{a0}\u{2003}\u{3000}",
+];

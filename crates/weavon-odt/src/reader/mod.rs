@@ -587,6 +587,27 @@ mod tests {
     }
 
     #[test]
+    fn native_describes_an_image_with_its_title_when_its_description_is_invisible() -> Result<()> {
+        use weavon_core::{CompatMode, shared::stringify};
+
+        for text in crate::INVISIBLE_TEXTS {
+            let body = format!(
+                r#"<text:p><draw:frame xmlns:svg="{}"><draw:image xlink:href="chart.png"/><svg:title>Sales chart</svg:title><svg:desc>{text}</svg:desc></draw:frame></text:p>"#,
+                crate::ns::SVG,
+            );
+            let mut context = Context::pure().with_compat(CompatMode::Native);
+            let doc = flat("", &body, &mut context)?;
+            assert!(
+                matches!(doc.blocks.as_slice(), [Block::Para(inlines)]
+                    if matches!(inlines.as_slice(), [Inline::Image(image)]
+                        if stringify(&image.1) == "Sales chart")),
+                "{text:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn native_keeps_linked_drawing_images() -> Result<()> {
         use weavon_core::{CompatMode, shared::stringify};
         let frame = r#"<draw:frame><draw:image draw:mime-type="image/gif"><office:binary-data>R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7</office:binary-data></draw:image></draw:frame>"#;

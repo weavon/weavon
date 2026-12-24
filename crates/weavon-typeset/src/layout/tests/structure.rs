@@ -218,3 +218,90 @@ fn a_caption_with_nested_text_gives_the_start_of_its_plain_text() {
         [Some(format!("{start}{rest}"))]
     );
 }
+
+const INVISIBLE_TEXTS: [&str; 21] = [
+    "\u{200b}",
+    "\u{200c}\u{200d}",
+    "\u{feff}",
+    "\u{ad}",
+    "\u{200e}\u{200f}\u{202a}\u{202e}\u{2060}\u{2064}",
+    "\u{2066}\u{2067}\u{2068}\u{2069}",
+    "\u{206a} \u{206f}",
+    "\u{61c}",
+    "\u{180e}",
+    "\u{34f}",
+    "\u{fe0f}",
+    "\u{e0061}\u{e007f}",
+    "\u{e0100}",
+    "\u{fff9}\u{fffb}",
+    "\u{13430}",
+    "\u{1bca0}",
+    "\u{1d173}",
+    "\u{3164}",
+    "\u{7f}",
+    "\u{85}\u{9f}",
+    "\u{a0}\u{2003}\u{3000}",
+];
+
+#[test]
+fn an_image_with_invisible_text_takes_the_next_text_that_describes_it() {
+    let invisible = INVISIBLE_TEXTS.into_iter().chain(["\u{7}"]);
+    for text in invisible {
+        let bare = || Block::Para(vec![image(&[("alt", text)], text, "")]);
+        let blocks = vec![
+            Block::Para(vec![image(&[("alt", text)], text, "Title")]),
+            figure(vec![Block::Plain(words("Caption"))], vec![bare()]),
+            figure(vec![Block::Plain(words(text))], vec![bare()]),
+        ];
+        let expected = [Some("Title".to_owned()), Some("Caption".to_owned()), None];
+        assert_eq!(figure_texts(blocks), expected, "{text:?}");
+    }
+}
+
+fn caption_text(caption: &str) -> Option<String> {
+    let bare = Block::Para(vec![image(&[], "", "")]);
+    let blocks = vec![figure(vec![Block::Plain(words(caption))], vec![bare])];
+    figure_texts(blocks).pop().flatten()
+}
+
+#[test]
+fn invisible_characters_do_not_use_the_length_of_a_caption() {
+    let invisible = |count| "\u{200b}".repeat(count);
+    let emoji = "\u{1f468}\u{200d}\u{1f467} \u{2764}\u{fe0f}".to_owned();
+    for (caption, text) in [
+        (invisible(999) + "Real caption", "Real caption"),
+        (invisible(1000) + "Real caption", "Real caption"),
+        (
+            invisible(5000) + " \u{feff} \u{ad}Real caption",
+            "Real caption",
+        ),
+        (format!("a {}b", "\u{200b} ".repeat(3000)), "a b"),
+        (emoji.clone(), &emoji),
+    ] {
+        let found = caption_text(&caption).unwrap_or_default();
+        let shown: String = found.chars().filter(|&c| c != '\u{200b}').collect();
+        assert_eq!(shown, text);
+        assert!(found.chars().count() < text.chars().count() + 20);
+    }
+    assert_eq!(
+        caption_text(&(invisible(1000) + "Real caption")).as_deref(),
+        Some("Real caption")
+    );
+}
+
+#[test]
+fn the_text_of_a_long_caption_ends_with_a_whole_character() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let heart = "\u{2764}\u{fe0f}";
+    let flag = "\u{1f1ee}\u{1f1f3}";
+    let word = |count| "\u{56fe}".repeat(count);
+    for (caption, text) in [
+        (word(999) + family, word(999)),
+        (word(997) + family + "x", word(997) + family),
+        (word(999) + heart + "x", word(999) + heart),
+        (word(999) + flag, word(999)),
+        (family.repeat(700), family.repeat(333)),
+    ] {
+        assert_eq!(caption_text(&caption), Some(text));
+    }
+}

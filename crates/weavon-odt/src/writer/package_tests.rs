@@ -311,6 +311,29 @@ fn native_images_keep_their_alternate_text() -> Result<()> {
 }
 
 #[test]
+fn native_images_with_invisible_alternate_text_get_no_description() -> Result<()> {
+    let image = |alt: &str| {
+        Block::Para(vec![Inline::image(
+            Attr::default(),
+            vec![Inline::Str(alt.into())],
+            Target::new("data:image/gif;base64,R0lGODlhAQABAA==", ""),
+        )])
+    };
+    let mut blocks: Vec<Block> = crate::INVISIBLE_TEXTS.into_iter().map(image).collect();
+    blocks.push(image("\u{7}"));
+    blocks.push(image("a\u{200b}"));
+    let doc = Pandoc {
+        blocks,
+        ..Pandoc::default()
+    };
+    let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let fodt = write_fodt(&doc, &WriterOptions::default(), &mut context)?;
+    assert_eq!(fodt.matches("<svg:desc").count(), 1);
+    assert!(fodt.contains("<svg:desc>a\u{200b}</svg:desc>"));
+    Ok(())
+}
+
+#[test]
 fn pdf_data_uri_has_a_pdf_entry() -> Result<()> {
     let doc = Pandoc {
         blocks: vec![Block::Para(vec![Inline::image(
