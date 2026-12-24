@@ -410,7 +410,16 @@ fn header_paths() -> Vec<Tampered> {
 
 fn roots() -> Vec<Tampered> {
     let files = [(SECRET, GOOD)];
+    let home = bag_files().into_iter();
+    let home: Vec<_> = home
+        .map(|(path, bytes)| (format!("~{path}"), bytes))
+        .collect();
     vec![
+        Tampered {
+            name: "a bag in the home folder of a user",
+            file: tar(&borrowed(&home), &[]),
+            finding: "Error | data/a.txt | The path goes out of the bag.",
+        },
         Tampered {
             name: "a folder with the path of the root folder",
             file: bag(

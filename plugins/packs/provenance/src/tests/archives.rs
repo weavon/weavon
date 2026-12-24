@@ -6,6 +6,7 @@ use super::fixtures::archive::{
     FILE, FOLDER, GNU_LONG_NAME, PAX, gzip, pax, tar, tar_entry, with_header, with_unix_mode, zip,
     zip64,
 };
+use super::fixtures::headers::{self, DATA_DESCRIPTOR, with_local};
 use super::fixtures::names::UTF8_NAME;
 use super::fixtures::tampered::{bag_files, borrowed};
 use super::fixtures::{BAG, BAG_TAR};
@@ -201,6 +202,37 @@ fn names_in_code_page_437_that_differ_in_one_letter_can_have_unicode_paths() {
     assert_no_finding("two names", &bag);
 }
 
+#[test]
+fn zip_entry_can_have_its_sizes_in_a_data_descriptor_or_a_zip64_field() {
+    let zip = |local_flags: u16| {
+        headers::bag_zip(|file| {
+            file.flags = local_flags;
+            file.local_flags = Some(local_flags);
+        })
+    };
+    let bags = [
+        ("no change", zip(0)),
+        ("a data descriptor", zip(DATA_DESCRIPTOR)),
+        (
+            "a data descriptor and zeros",
+            with_local(zip(DATA_DESCRIPTOR), headers::CRC, &[0; 12]),
+        ),
+        ("a ZIP64 field", headers::with_wide_sizes([4, 4])),
+    ];
+    for (name, bag) in bags {
+        assert_no_finding(name, &bag);
+    }
+}
+
+#[test]
+fn tar_entry_can_have_its_size_in_a_pax_record() {
+    let bag = bag_of(&["data/a.txt"], |path| {
+        let path = format!("bag/{path}");
+        vec![pax(PAX, "size=4"), tar_entry(FILE, &path, 4, b"note")]
+    });
+    assert_no_finding("one size", &bag);
+}
+
 /// An archive program that writes a long path, or a path that is not ASCII,
 /// puts a short form of the path in the header.
 #[test]
@@ -241,6 +273,22 @@ fn tar_header_can_have_a_short_form_of_a_long_path() {
         vec![pax(PAX, &format!("path={}", full(path))), entry]
     });
     assert_no_finding("no end of the name", &middle);
+    let in_long_folder = bag_of(&in_folder.each_ref().map(String::as_str), |path| {
+        let path = full(path);
+        vec![pax(PAX, &format!("path={path}")), entry(path.as_bytes())]
+    });
+    assert_no_finding("two files in a long folder", &in_long_folder);
+    let folder = format!("data/{}", "w".repeat(91));
+    let without_slash = bag_of(&[&format!("{folder}/a.txt")], |path| {
+        let (folder, path) = (full(&folder) + "/", full(path));
+        vec![
+            pax(PAX, &format!("path={folder}")),
+            tar_entry(FOLDER, &folder[..100], 0, b""),
+            pax(PAX, &format!("path={path}")),
+            entry(path.as_bytes()),
+        ]
+    });
+    assert_no_finding("a folder with no slash in its header", &without_slash);
 }
 
 #[test]
@@ -255,6 +303,20 @@ fn tar_header_with_the_path_of_no_other_entry_is_a_warning() {
         findings(&outline),
         "Warning | data/a.txt | A different program can read the path PaxHeader for this entry."
     );
+}
+
+/// 7-Zip writes a digest of the folder and the start of the name.
+#[test]
+fn tar_headers_of_two_long_names_can_have_one_path_of_7_zip() {
+    let header = format!("@PathCut/_pc_crc32/00FA94B6/{}", "n".repeat(72));
+    let long = ["", "-2"].map(|end| format!("data/{}{end}.txt", "n".repeat(120)));
+    let bag = bag_of(&long.each_ref().map(String::as_str), |path| {
+        let path = format!("path=bag/{path}");
+        vec![pax(PAX, &path), tar_entry(FILE, &header, 4, b"note")]
+    });
+    let outline = convert(&bag);
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    assert_eq!(findings(&outline).matches("Warning | ").count(), 2);
 }
 
 #[test]
@@ -373,19 +435,19 @@ fn archive_can_have_folders_and_files_that_are_not_in_the_bag() {
     let bag = builder(vec![note()]).files().expect("the bag builds");
     let files: Vec<(String, Vec<u8>)> = bag
         .into_iter()
-        .map(|(path, bytes)| (format!("~bag/{path}"), bytes))
+        .map(|(path, bytes)| (format!("my~bag/{path}"), bytes))
         .collect();
     let files: Vec<(&str, &[u8])> = files
         .iter()
         .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
         .collect();
-    let folder = tar_entry(b'5', "~bag/data/", 0, b"");
+    let folder = tar_entry(b'5', "my~bag/data/", 0, b"");
     let other = tar_entry(b'0', "other/a.txt", 4, b"more");
     let outline = convert(&tar(&files, &[folder.clone(), folder, other]));
     assert!(outline.contains("The bag is valid."), "{outline}");
     assert_eq!(
         findings(&outline),
-        "Warning | ~bag/ | The archive has 1 file that is not in the folder of the bag."
+        "Warning | my~bag/ | The archive has 1 file that is not in the folder of the bag."
     );
 }
 

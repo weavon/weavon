@@ -3,7 +3,7 @@ use provenance::digest::Algorithm;
 use weavon_plugin_kit::testing::{EmptyBlock, RawFile, raw_zip, zip_with_blocks};
 use weavon_plugin_sdk::Failure;
 
-use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
+use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, with_header, zip};
 use super::compressed;
 use super::credential::{change_box, range, sized, superbox};
 use super::der::certificate;
@@ -374,6 +374,25 @@ fn bag_cases() -> Vec<Case> {
                 tar_entry(b'L', "", 9, b"bag/b.txt"),
                 long_file[1].clone(),
             ]),
+            MALFORMED,
+        ),
+        (
+            "a tar archive with two sizes for one file",
+            bag_tar(&[
+                pax(PAX, "size=4"),
+                pax(PAX, "size=4"),
+                tar_entry(FILE, "bag/data/b.txt", 4, b"note"),
+            ]),
+            MALFORMED,
+        ),
+        (
+            "a tar archive with a sign before a size in a header",
+            bag_tar(&[with_header(long_file[1].clone(), 124, b"+")]),
+            MALFORMED,
+        ),
+        (
+            "a tar archive with a sign in the pax record of all files",
+            bag_tar(&[tar_entry(GLOBAL_PAX, "pax", 11, b"+11 a=bcde\n")]),
             MALFORMED,
         ),
         (

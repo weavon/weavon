@@ -5,13 +5,14 @@ mod fixtures;
 
 use provenance::bagit::{BagBuilder, Payload};
 use provenance::digest::Algorithm;
-use weavon_core::byte_source::SliceSource;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 use weavon_core::{Context, PureHost};
 use weavon_plugin_kit::testing::{Module, canonical_outline, check_pack, convert, module, run};
 use weavon_plugin_sdk::run_on_bytes;
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
-use fixtures::tampered::{self, FORGED, Tampered};
+use fixtures::archive::{FILE, PAX, pax, tar_entry};
+use fixtures::tampered::{self, FORGED, Tampered, bag_tar};
 use fixtures::{complete_files, damage, trail};
 
 fn provenance() -> &'static Module {
@@ -105,6 +106,61 @@ fn tampered_files_have_a_finding_and_no_good_result_in_each_limit() {
                 assert!(!outline.contains(text), "{name}: {outline}");
             }
         }
+    }
+}
+
+struct LargeTar {
+    start: Vec<u8>,
+    len: u64,
+}
+
+impl ByteSource for LargeTar {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let len = usize::try_from(self.len.saturating_sub(offset))
+            .map_or(buf.len(), |left| left.min(buf.len()));
+        for (at, byte) in (offset..).zip(&mut buf[..len]) {
+            let at = usize::try_from(at).ok();
+            *byte = at.and_then(|at| self.start.get(at)).copied().unwrap_or(0);
+        }
+        Ok(len)
+    }
+}
+
+#[test]
+fn file_too_large_for_a_tar_header_has_its_size_in_a_pax_record() {
+    const LARGE: usize = 1 << 33;
+    const FINDING: &str = "Error | data/b.txt | The entry has two different sizes.";
+    let outline = |size: usize, in_header: usize| {
+        let record = pax(PAX, &format!("size={size}"));
+        let entry = tar_entry(FILE, "bag/data/b.txt", in_header, b"");
+        let mut start = bag_tar(&[record, entry]);
+        start.truncate(start.len() - 1_024);
+        let len = start.len() + size.next_multiple_of(512) + 1_024;
+        let source = LargeTar {
+            start,
+            len: len as u64,
+        };
+        let context = Context::new(Box::new(PureHost::sandboxed()));
+        let mut output = Vec::new();
+        let limits = PluginLimits::restricted();
+        let bytes = &provenance().bytes;
+        let result =
+            run_plugin_to_writer_with_context(bytes, &source, &mut output, &limits, &context);
+        assert!(result.is_ok(), "{size}: {result:?}");
+        canonical_outline(&output)
+    };
+    for in_header in [0, LARGE - 1] {
+        let outline = outline(LARGE, in_header);
+        assert!(outline.contains("| 8589934592 |"), "{outline}");
+        assert!(!outline.contains(FINDING), "{outline}");
+    }
+    for (size, in_header) in [(LARGE, 4), (LARGE - 1, 0)] {
+        let outline = outline(size, in_header);
+        assert!(outline.contains(FINDING), "{outline}");
     }
 }
 

@@ -16,7 +16,7 @@ use super::{
     LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, sidecar, signer,
     tiff, with_store,
 };
-use super::{names, signed};
+use super::{headers, names, signed};
 
 pub(crate) const FORGED: &str = "c2pa.forgery";
 const ACTIONS: &str = "c2pa.actions.v2";
@@ -33,6 +33,7 @@ pub(crate) fn cases() -> Vec<Tampered> {
     cases.extend(bag_paths());
     cases.extend(bag_archives());
     cases.extend(names::cases());
+    cases.extend(headers::cases());
     cases.extend(bag_manifests());
     cases.extend(credentials());
     cases.extend(containers());
