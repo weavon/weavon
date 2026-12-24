@@ -13,11 +13,11 @@ impl<'a> Eval<'a, '_> {
     ) -> Result<Output, EvalError> {
         let mut formatting = element_formatting.clone();
         if formatting.delimiter.is_none() {
-            formatting.delimiter.clone_from(&self.name_format.delimiter);
+            formatting.delimiter = self.name_format.delimiter.map(str::to_owned);
         }
         let names_format = match &self.substitute_names_form {
-            None => own_format.clone(),
-            Some(outer) => NamesFormat {
+            None => Cow::Borrowed(own_format),
+            Some(outer) => Cow::Owned(NamesFormat {
                 // `sort_DropNameLabelInSort.txt`.
                 label: if self.in_sort_key {
                     None
@@ -31,10 +31,11 @@ impl<'a> Eval<'a, '_> {
                 } else {
                     outer.label_before_name
                 },
-            },
+            }),
         };
-        let mut names: Vec<&str> = variables.iter().map(Variable::as_str).collect();
-        if names.contains(&"editor") && names.contains(&"translator") {
+        let mut names: Vec<VariableName> = variables.iter().map(VariableName::from).collect();
+        let has = |name: &str| variables.iter().any(|v| v.as_str() == name);
+        if has("editor") && has("translator") {
             let editor = self.ask_variable("editor");
             let translator = self.ask_variable("translator");
             let form = match &names_format.label {
@@ -42,33 +43,39 @@ impl<'a> Eval<'a, '_> {
                 None => TermForm::Long,
             };
             let term = self.term(
-                &Term {
+                TermKey {
                     form,
                     ..term_named("editortranslator")
                 },
                 depth,
             )?;
             if editor == translator && !term.is_null() {
-                names.retain(|name| *name != "editor" && *name != "translator");
-                names.insert(0, "editortranslator");
+                names.retain(|name| !matches!(name.original, "editor" | "translator"));
+                let both = "editortranslator";
+                names.insert_at(
+                    0,
+                    VariableName {
+                        original: both,
+                        folded: both,
+                    },
+                );
             }
         }
-        let (name_format, name_formatting) = match &names_format.name {
-            None => (self.name_format.clone(), Formatting::default()),
-            Some((own, f)) => (own.combine(&self.name_format), f.clone()),
-        };
-        let name_formatting = name_formatting.combine(&Formatting {
+        let outer_formatting = Formatting {
             prefix: None,
             suffix: None,
             delimiter: None,
             ..formatting.clone()
-        });
+        };
+        let (name_format, name_formatting) = match &names_format.name {
+            None => (self.name_format, outer_formatting),
+            Some((own, f)) => (self.name_format.with(own), f.combine(&outer_formatting)),
+        };
         let mut contributions = Vec::with_capacity(names.len());
         for name in names {
-            let asked = if same(name, "editortranslator") {
-                "editor"
-            } else {
-                name
+            let asked = match name.folded {
+                "editortranslator" => "editor",
+                folded => folded,
             };
             contributions.push((name, self.ask_variable(asked)));
         }
@@ -76,6 +83,7 @@ impl<'a> Eval<'a, '_> {
             if substitute.is_empty() || self.substitute_names_form.is_some() {
                 return Ok(Output::Null);
             }
+            let names_format = names_format.into_owned();
             self.substitute_names_form = Some(names_format.clone());
             let found = self.substitute(substitute, depth);
             self.substitute_names_form = None;
@@ -104,8 +112,8 @@ impl<'a> Eval<'a, '_> {
                 &names_format,
                 &name_format,
                 &name_formatting,
-                name,
-                value.as_ref(),
+                *name,
+                value.as_deref(),
                 depth,
             )?;
             xs.push(x);
@@ -113,7 +121,7 @@ impl<'a> Eval<'a, '_> {
         }
         for (name, value) in &contributions {
             if value.is_some() {
-                self.delete_substituted(name);
+                self.delete_substituted(name.folded);
             }
         }
         Ok(if name_format.form == Some(NameForm::Count) {
@@ -138,10 +146,9 @@ impl<'a> Eval<'a, '_> {
         depth: usize,
     ) -> Result<Option<Output>, EvalError> {
         for element in elements {
-            let found = self
-                .element(element, depth)?
-                .into_iter()
-                .find(|x| !x.is_null());
+            let mut outputs = Vec::new();
+            self.element(element, depth, &mut outputs)?;
+            let found = outputs.into_iter().find(|x| !x.is_null());
             if found.is_some() {
                 return Ok(found);
             }
@@ -154,9 +161,9 @@ impl<'a> Eval<'a, '_> {
     fn format_names(
         &mut self,
         names_format: &NamesFormat,
-        name_format: &NameFormat,
+        name_format: &NameOptions,
         formatting: &Formatting,
-        variable: &str,
+        variable: VariableName,
         value: Option<&Val<Vec<Inline>>>,
         depth: usize,
     ) -> Result<(Output, usize), EvalError> {
@@ -166,7 +173,7 @@ impl<'a> Eval<'a, '_> {
             Some(_) => {
                 self.warnings.push(weavon_data::concat2(
                     "ignoring non-name value for variable ",
-                    variable,
+                    variable.original,
                 ));
                 return Ok((Output::Null, 0));
             }
@@ -199,7 +206,7 @@ impl<'a> Eval<'a, '_> {
         Ok((
             Output::Tagged(
                 Tag::Names {
-                    variable: variable.to_owned(),
+                    variable: variable.original.to_owned(),
                     format: Box::new(names_format.clone()),
                     names: names.clone(),
                 },
@@ -209,7 +216,7 @@ impl<'a> Eval<'a, '_> {
         ))
     }
 
-    fn et_al_cut(&self, name_format: &NameFormat, names: &[Name]) -> EtAlCut {
+    fn et_al_cut(&self, name_format: &NameOptions, names: &[Name]) -> EtAlCut {
         let subsequent = !self.in_bibliography && self.positions.contains(&Position::Subsequent);
         let (et_al_min, et_al_use_first) = if subsequent {
             (
@@ -244,7 +251,7 @@ impl<'a> Eval<'a, '_> {
 
     fn last_name_delimiter(
         &self,
-        name_format: &NameFormat,
+        name_format: &NameOptions,
         formatting: &Formatting,
         delimiter: &str,
         names: &[Name],
@@ -252,14 +259,13 @@ impl<'a> Eval<'a, '_> {
     ) -> String {
         let and_term = match name_format.and_style {
             Some(TermForm::Symbol) => Some(
-                self.lookup_term(&Term {
+                self.lookup_term(TermKey {
                     form: TermForm::Symbol,
                     ..term_named("and")
                 })
-                .unwrap_or("&")
-                .to_owned(),
+                .unwrap_or("&"),
             ),
-            Some(_) => self.lookup_term(&term_named("and")).map(str::to_owned),
+            Some(_) => self.lookup_term(term_named("and")),
             None => None,
         };
         let before_last = match and_term {
@@ -291,7 +297,7 @@ impl<'a> Eval<'a, '_> {
             " "
         };
         let and_delimiter = and_term
-            .map(|term| weavon_data::concat3(and_pre_space, &term, and_post_space))
+            .map(|term| weavon_data::concat3(and_pre_space, term, and_post_space))
             .unwrap_or_default();
         weavon_data::concat2(before_last, &and_delimiter)
     }
@@ -314,7 +320,7 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(remove_double_spaces(prefix)),
                     ..f.clone()
                 };
-                let term = self.term(&term_named(term), depth)?;
+                let term = self.term(term_named(term), depth)?;
                 self.with_formatting(&f, term)
             }
             None if show_last => Output::Formatted(
@@ -329,11 +335,11 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(before_et_al),
                     ..Formatting::default()
                 }),
-                vec![self.term(&term_named("et-al"), depth)?],
+                vec![self.term(term_named("et-al"), depth)?],
             ),
         };
         Ok(Output::Tagged(
-            Tag::Term(Box::new(term_named(et_al_term))),
+            Tag::Term(Box::new(Term::named(et_al_term))),
             Box::new(et_al),
         ))
     }
@@ -395,7 +401,7 @@ impl<'a> Eval<'a, '_> {
     /// `formatName`: a literal name, or the parts of a personal name.
     fn format_name(
         &self,
-        name_format: &NameFormat,
+        name_format: &NameOptions,
         formatting: &Formatting,
         order: i64,
         name: &Name,
@@ -412,7 +418,7 @@ impl<'a> Eval<'a, '_> {
                     NameHint::AddGivenName => (true, true),
                     NameHint::AddGivenNameIfPrimary => (primary, primary),
                 };
-                hinted = NameFormat {
+                hinted = NameOptions {
                     form: if form {
                         Some(NameForm::Long)
                     } else {
@@ -423,7 +429,7 @@ impl<'a> Eval<'a, '_> {
                     } else {
                         name_format.initialize
                     },
-                    ..name_format.clone()
+                    ..*name_format
                 };
                 &hinted
             }
@@ -433,7 +439,7 @@ impl<'a> Eval<'a, '_> {
                 let literal = Output::Literal(output::from_text(text));
                 output::formatted(
                     formatting.clone(),
-                    vec![match &name_format.family_formatting {
+                    vec![match name_format.family_formatting {
                         Some(f) => Output::Formatted(Box::new(f.clone()), vec![literal]),
                         None => literal,
                     }],
@@ -448,7 +454,7 @@ impl<'a> Eval<'a, '_> {
     /// name options.
     fn display_name(
         &self,
-        name_format: &NameFormat,
+        name_format: &NameOptions,
         formatting: &Formatting,
         order: i64,
         name: &Name,
@@ -457,56 +463,51 @@ impl<'a> Eval<'a, '_> {
         step();
         let byzantine = name.family.as_deref().is_some_and(output::is_byzantine);
         let lang = self.locale.language.as_ref();
-        let separator = name_format.sort_separator.as_deref().unwrap_or(", ");
+        let separator = name_format.sort_separator.unwrap_or(", ");
         let join = |x: Output, y: Output| join_space(byzantine, x, y);
         let sort_join = |x: Output, y: Output| join_separator(separator, x, y);
-        let affixes = |f: &Option<Formatting>, parts: Vec<Output>| {
-            let f = f.as_ref().map_or_else(Formatting::default, |f| Formatting {
+        let affixes = |f: Option<&Formatting>, parts: Vec<Output>| {
+            let f = f.map_or_else(Formatting::default, |f| Formatting {
                 prefix: f.prefix.clone(),
                 suffix: f.suffix.clone(),
                 ..Formatting::default()
             });
             output::formatted(f, parts)
         };
-        let part_formatting = |f: &Option<Formatting>, text: &Option<String>, initialize: bool| {
+        let part_formatting = |f: Option<&Formatting>, text: &Option<String>, initialize: bool| {
             let Some(text) = text else {
                 return Output::Null;
             };
-            let text = match (&name.family, &name_format.initialize_with, initialize) {
-                (Some(_), Some(with), true) => initialize_name(
+            let text = match (&name.family, name_format.initialize_with, initialize) {
+                (Some(_), Some(with), true) => Cow::Owned(initialize_name(
                     lang,
                     name_format.initialize.unwrap_or(true),
                     options.initialize_with_hyphen,
                     with,
                     text,
-                ),
-                _ => text.clone(),
+                )),
+                _ => Cow::Borrowed(text.as_str()),
             };
-            let f = f.as_ref().map_or_else(Formatting::default, |f| Formatting {
+            let f = f.map_or_else(Formatting::default, |f| Formatting {
                 prefix: None,
                 suffix: None,
                 ..f.clone()
             });
             output::formatted(f, vec![Output::Literal(output::from_text(&text))])
         };
-        let family_affixes = |parts| affixes(&name_format.family_formatting, parts);
-        let given_affixes = |parts| affixes(&name_format.given_formatting, parts);
+        let family_affixes = |parts| affixes(name_format.family_formatting, parts);
+        let given_affixes = |parts| affixes(name_format.given_formatting, parts);
         let non_dropping = || {
             part_formatting(
-                &name_format.family_formatting,
+                name_format.family_formatting,
                 &name.non_dropping_particle,
                 false,
             )
         };
-        let dropping = || {
-            part_formatting(
-                &name_format.given_formatting,
-                &name.dropping_particle,
-                false,
-            )
-        };
-        let given = || part_formatting(&name_format.given_formatting, &name.given, true);
-        let family = || part_formatting(&name_format.family_formatting, &name.family, false);
+        let dropping =
+            || part_formatting(name_format.given_formatting, &name.dropping_particle, false);
+        let given = || part_formatting(name_format.given_formatting, &name.given, true);
+        let family = || part_formatting(name_format.family_formatting, &name.family, false);
         let suffix = || match &name.suffix {
             Some(text) => Output::Literal(output::from_text(text)),
             None => Output::Null,
@@ -758,11 +759,11 @@ struct EtAlCut {
     show_last: bool,
 }
 
-fn name_delimiter(name_format: &NameFormat, formatting: &Formatting) -> String {
+fn name_delimiter(name_format: &NameOptions, formatting: &Formatting) -> String {
     let delimiter = formatting
         .delimiter
         .as_deref()
-        .or(name_format.delimiter.as_deref())
+        .or(name_format.delimiter)
         .unwrap_or(", ");
     let suffix_space = formatting.suffix.as_deref().is_some_and(begins_with_space);
     let prefix_space = formatting.prefix.as_deref().is_some_and(ends_with_space);
@@ -776,7 +777,7 @@ fn name_delimiter(name_format: &NameFormat, formatting: &Formatting) -> String {
 }
 
 fn before_et_al(
-    name_format: &NameFormat,
+    name_format: &NameOptions,
     formatting: &Formatting,
     delimiter: &str,
     names: &[Name],
@@ -809,7 +810,7 @@ fn before_et_al(
     .to_owned()
 }
 
-fn inverted(name_format: &NameFormat, names: &[Name], position: i64) -> bool {
+fn inverted(name_format: &NameOptions, names: &[Name], position: i64) -> bool {
     usize::try_from(position - 1)
         .ok()
         .and_then(|index| names.get(index))

@@ -20,7 +20,7 @@ use crate::output::{self, Output, RenderOptions, Tag};
 use crate::reference::{self, Reference, Val};
 use crate::sort::{self, SortKeyValue};
 use crate::types::{
-    Formatting, ItemType, Layout, Locale, NameFormat, Position, SortDirection, SortKey, Style,
+    Formatting, ItemType, Layout, Locale, NameOptions, Position, SortDirection, SortKey, Style,
 };
 
 /// One cited item (`CitationItem`).
@@ -473,19 +473,12 @@ impl Engine<'_> {
             let Some(reference) = self.refs.get_mut(n) else {
                 continue;
             };
-            let label = reference::Variable::new("citation-label");
-            if !reference.variables.contains_key(&label) {
+            if !reference.variables.contains_key("citation-label") {
                 let trigraph = eval::citation_label(reference);
-                reference.variables.insert(label, Val::Text(trigraph));
+                set_variable(reference, "citation-label", Val::Text(trigraph));
             }
-            reference.variables.insert(
-                reference::Variable::new("citation-number"),
-                Val::Num(number),
-            );
-            reference.variables.insert(
-                reference::Variable::new("citation-key"),
-                Val::Text(id.clone()),
-            );
+            set_variable(reference, "citation-number", Val::Num(number));
+            set_variable(reference, "citation-key", Val::Text(id.clone()));
         }
     }
 
@@ -529,7 +522,9 @@ impl Engine<'_> {
                     reference,
                     disamb: self.disamb.get(n),
                     abbreviations: self.abbreviations,
-                    name_format: name_format.combine(&layout.options.name_format),
+                    name_format: NameOptions::default()
+                        .with(&layout.options.name_format)
+                        .with(name_format),
                     locator: None,
                     label: None,
                     positions: Vec::new(),
@@ -555,12 +550,12 @@ impl Engine<'_> {
             SortKey::Variable(direction, variable) => {
                 let value = self
                     .reference(id)
-                    .and_then(|r| eval::lookup_variable(r, variable.as_str()));
-                let words = match value {
+                    .and_then(|r| eval::lookup_variable(r, variable.folded_name()));
+                let words = match value.as_deref() {
                     None => None,
-                    Some(Val::Text(t)) => Some(sort::normalize_sort_key(&t)),
-                    Some(Val::Num(n)) => Some(vec![weavon_data::prefix_i64_padded("", n, 9)]),
-                    Some(Val::Fancy(x)) => Some(sort::normalize_sort_key(&output::stringify(&x))),
+                    Some(Val::Text(t)) => Some(sort::normalize_sort_key(t)),
+                    Some(Val::Num(n)) => Some(vec![weavon_data::prefix_i64_padded("", *n, 9)]),
+                    Some(Val::Fancy(x)) => Some(sort::normalize_sort_key(&output::stringify(x))),
                     Some(Val::Names(names)) => {
                         let demote = self.style.options.demote_non_dropping_particle;
                         let joined: Vec<String> = names
@@ -569,7 +564,7 @@ impl Engine<'_> {
                             .collect();
                         Some(sort::normalize_sort_key(&joined.join(",")))
                     }
-                    Some(Val::Date(date)) => Some(vec![sort::date_to_text(&date).to_lowercase()]),
+                    Some(Val::Date(date)) => Some(vec![sort::date_to_text(date).to_lowercase()]),
                 };
                 Ok(SortKeyValue::new(&collator, *direction, words))
             }
@@ -666,10 +661,8 @@ impl Engine<'_> {
             && let Some(&n) = self.index.get(&item.id)
             && let Some(reference) = self.refs.get_mut(n)
         {
-            reference.variables.insert(
-                reference::Variable::new("first-reference-note-number"),
-                Val::Num(citation.note_number.unwrap_or(group)),
-            );
+            let note = Val::Num(citation.note_number.unwrap_or(group));
+            set_variable(reference, FIRST_NOTE, note);
         }
         if item.kind == ItemType::AuthorOnly {
             return;
@@ -715,10 +708,9 @@ impl Engine<'_> {
         positions: Positions,
     ) -> Result<(Output, Vec<Vec<Position>>), EvalError> {
         let style = self.style;
-        let name_format = layout
-            .options
-            .name_format
-            .combine(&style.options.name_format);
+        let name_format = NameOptions::default()
+            .with(&style.options.name_format)
+            .with(&layout.options.name_format);
         let first_position = match citation.items.first() {
             Some(item) if item.kind == ItemType::AuthorOnly => 0,
             _ => 1,
@@ -742,7 +734,7 @@ impl Engine<'_> {
             };
             let xs = self.eval_item(
                 layout,
-                &name_format,
+                name_format,
                 item_positions.clone(),
                 item,
                 in_bibliography,
@@ -776,7 +768,7 @@ impl Engine<'_> {
     fn eval_item(
         &mut self,
         layout: &Layout,
-        name_format: &NameFormat,
+        name_format: NameOptions,
         positions: Vec<Position>,
         item: &CitationItem,
         in_bibliography: bool,
@@ -798,7 +790,7 @@ impl Engine<'_> {
             reference,
             disamb: self.disamb.get(n),
             abbreviations: self.abbreviations,
-            name_format: name_format.clone(),
+            name_format,
             locator: item.locator.as_deref(),
             label: item.label.as_deref(),
             positions,
@@ -813,12 +805,11 @@ impl Engine<'_> {
             &mut self.budget,
         )?;
         if !used.identifier && in_bibliography {
-            let url = ["DOI", "PMCID", "PMID", "URL"]
+            let url = ["doi", "pmcid", "pmid", "url"]
                 .into_iter()
                 .find_map(|name| {
                     let value = eval::lookup_variable(reference, name)?;
-                    let text = eval::val_to_text(&value)?;
-                    Some(eval::identifier_url(&name.to_ascii_lowercase(), &text))
+                    Some(eval::identifier_url(name, &eval::val_to_text(&value)?))
                 });
             if let Some(url) = url {
                 if used.title {
@@ -834,6 +825,20 @@ impl Engine<'_> {
             eval::add_language(&mut xs, &lang);
         }
         Ok(xs)
+    }
+}
+
+const FIRST_NOTE: &str = "first-reference-note-number";
+
+/// Sets a variable with a lower-case name.
+fn set_variable(reference: &mut Reference<Vec<Inline>>, name: &str, value: Val<Vec<Inline>>) {
+    match reference.variables.get_mut(name) {
+        Some(slot) => *slot = value,
+        None => {
+            reference
+                .variables
+                .insert(reference::Variable::new(name), value);
+        }
     }
 }
 

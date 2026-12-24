@@ -469,6 +469,55 @@ pub struct NameFormat {
     pub sort_separator: Option<String>,
 }
 
+/// The options of a [`NameFormat`], borrowed from the style.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct NameOptions<'a> {
+    pub given_formatting: Option<&'a Formatting>,
+    pub family_formatting: Option<&'a Formatting>,
+    pub and_style: Option<TermForm>,
+    pub delimiter: Option<&'a str>,
+    pub delimiter_precedes_et_al: Option<DelimiterPrecedes>,
+    pub delimiter_precedes_last: Option<DelimiterPrecedes>,
+    pub et_al_min: Option<i64>,
+    pub et_al_use_first: Option<i64>,
+    pub et_al_subsequent_use_first: Option<i64>,
+    pub et_al_subsequent_min: Option<i64>,
+    pub et_al_use_last: Option<bool>,
+    pub form: Option<NameForm>,
+    pub initialize: Option<bool>,
+    pub initialize_with: Option<&'a str>,
+    pub as_sort_order: Option<NameAsSortOrder>,
+    pub sort_separator: Option<&'a str>,
+}
+
+impl<'a> NameOptions<'a> {
+    /// The options of `own`, and for each missing option the one of `self`.
+    pub(crate) fn with(&self, own: &'a NameFormat) -> NameOptions<'a> {
+        NameOptions {
+            given_formatting: own.given_formatting.as_ref().or(self.given_formatting),
+            family_formatting: own.family_formatting.as_ref().or(self.family_formatting),
+            and_style: own.and_style.or(self.and_style),
+            delimiter: own.delimiter.as_deref().or(self.delimiter),
+            delimiter_precedes_et_al: own
+                .delimiter_precedes_et_al
+                .or(self.delimiter_precedes_et_al),
+            delimiter_precedes_last: own.delimiter_precedes_last.or(self.delimiter_precedes_last),
+            et_al_min: own.et_al_min.or(self.et_al_min),
+            et_al_use_first: own.et_al_use_first.or(self.et_al_use_first),
+            et_al_subsequent_use_first: own
+                .et_al_subsequent_use_first
+                .or(self.et_al_subsequent_use_first),
+            et_al_subsequent_min: own.et_al_subsequent_min.or(self.et_al_subsequent_min),
+            et_al_use_last: own.et_al_use_last.or(self.et_al_use_last),
+            form: own.form.or(self.form),
+            initialize: own.initialize.or(self.initialize),
+            initialize_with: own.initialize_with.as_deref().or(self.initialize_with),
+            as_sort_order: own.as_sort_order.or(self.as_sort_order),
+            sort_separator: own.sort_separator.as_deref().or(self.sort_separator),
+        }
+    }
+}
+
 impl NameFormat {
     /// Combines two name formats: a field of `self` wins over the field of `other`.
     pub fn combine(&self, other: &NameFormat) -> NameFormat {

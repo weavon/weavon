@@ -6,21 +6,21 @@ impl<'a> Eval<'a, '_> {
     /// element change their forms.
     pub(super) fn date(
         &mut self,
-        name: &str,
+        variable: &Variable,
         date_type: DateType,
         show: Option<ShowDateParts>,
         parts: &[DatePart],
         formatting: &Formatting,
         depth: usize,
     ) -> Result<Output, EvalError> {
-        if name.is_empty() {
+        if variable.as_str().is_empty() {
             self.warnings
                 .push("skipping date element with no variable attribute set".into());
             return Ok(Output::Null);
         }
-        let value = self.ask_variable(name);
+        let value = self.ask_variable(variable.folded_name());
         if value.is_some() {
-            self.delete_substituted(name);
+            self.delete_substituted(variable.folded_name());
         }
         let shown = |part: &DatePart| match show {
             Some(ShowDateParts::Year) => part.name == DatePartName::Year,
@@ -58,13 +58,13 @@ impl<'a> Eval<'a, '_> {
                 formatting.clone(),
             ),
         };
-        let date = match value {
+        let date = match value.as_deref() {
             None => return Ok(Output::Null),
             Some(Val::Date(date)) => date,
             Some(_) => {
                 self.warnings.push(weavon_data::concat2(
                     "date element for variable with non-date value ",
-                    name,
+                    variable.as_str(),
                 ));
                 return Ok(Output::Null);
             }
@@ -104,7 +104,7 @@ impl<'a> Eval<'a, '_> {
         }
         xs.extend(self.year_suffix());
         Ok(Output::Tagged(
-            Tag::Date(Box::new(date)),
+            Tag::Date(Box::new(date.clone())),
             Box::new(output::formatted(formatting, xs)),
         ))
     }
@@ -224,7 +224,7 @@ impl<'a> Eval<'a, '_> {
             _ => None,
         };
         let suffix = match era {
-            Some(era) => self.term(&term_named(era), depth)?,
+            Some(era) => self.term(term_named(era), depth)?,
             None => Output::Null,
         };
         let n = if is_year { n.wrapping_abs() } else { n };
@@ -240,18 +240,19 @@ impl<'a> Eval<'a, '_> {
                 }
             }
             form @ (DatePartForm::Long | DatePartForm::Short) => {
-                let term = |name: String| Term {
+                let term = |name| TermKey {
                     form: if form == DatePartForm::Short {
                         TermForm::Short
                     } else {
                         TermForm::Long
                     },
-                    ..term_named(&name)
+                    ..term_named(name)
                 };
                 match spec.name {
                     DatePartName::Month if n <= 0 => Ok(Output::Null),
                     DatePartName::Month if n <= 12 => {
-                        self.term(&term(weavon_data::prefix_i64_padded("month-", n, 2)), depth)
+                        let name = weavon_data::prefix_i64_padded("month-", n, 2);
+                        self.term(term(&name), depth)
                     }
                     DatePartName::Month => {
                         let season = match n {
@@ -259,10 +260,8 @@ impl<'a> Eval<'a, '_> {
                             17..=20 => n - 16,
                             _ => n - 20,
                         };
-                        self.term(
-                            &term(weavon_data::prefix_i64_padded("season-", season, 2)),
-                            depth,
-                        )
+                        let name = weavon_data::prefix_i64_padded("season-", season, 2);
+                        self.term(term(&name), depth)
                     }
                     _ => text(weavon_data::i64_str(n)),
                 }

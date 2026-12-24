@@ -35,10 +35,6 @@ impl Variable {
         &self.original
     }
 
-    pub(crate) fn folded_name(&self) -> &str {
-        &self.folded
-    }
-
     /// The type of the variable, which decides how its value is read.
     pub fn kind(&self) -> VariableType {
         variable_type(&self.folded)
@@ -52,6 +48,13 @@ impl PartialEq for Variable {
 }
 
 impl Eq for Variable {}
+
+/// The order and the equality of a variable are those of its folded name.
+impl std::borrow::Borrow<str> for Variable {
+    fn borrow(&self) -> &str {
+        &self.folded
+    }
+}
 
 impl PartialOrd for Variable {
     fn partial_cmp(&self, other: &Variable) -> Option<Ordering> {
