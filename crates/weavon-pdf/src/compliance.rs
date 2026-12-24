@@ -1326,9 +1326,7 @@ mod tests {
         );
     }
 
-    /// Changes the type of a heading in the file, because the engine writes
-    /// only heading levels with no gap.
-    fn with_heading_type(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
+    fn with_invalid_heading_tag(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
         let at = pdf.windows(6).position(|window| window == from).unwrap();
         pdf[at..at + 6].copy_from_slice(to);
         pdf
@@ -1360,7 +1358,7 @@ mod tests {
         let mut ctx = Context::pure();
         let skipped_pdf =
             write_embedded_pdf(&skipped_doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
-        let skipped_pdf = with_heading_type(skipped_pdf, b"/S /H2", b"/S /H3");
+        let skipped_pdf = with_invalid_heading_tag(skipped_pdf, b"/S /H2", b"/S /H3");
         let ua_rep = check_pdf_compliance(&skipped_pdf, ComplianceStandard::PdfUa1);
         assert!(!ua_rep.passed, "{}", ua_rep.format_human());
         assert!(
@@ -1555,7 +1553,7 @@ mod tests {
         let mut h2_ctx = Context::pure();
         let h2_pdf =
             write_embedded_pdf(&h2_first_doc, &EmbeddedPdfOptions::default(), &mut h2_ctx).unwrap();
-        let h2_pdf = with_heading_type(h2_pdf, b"/S /H1", b"/S /H2");
+        let h2_pdf = with_invalid_heading_tag(h2_pdf, b"/S /H1", b"/S /H2");
         let h2_rep = check_pdf_compliance(&h2_pdf, ComplianceStandard::PdfUa1);
         assert!(
             h2_rep

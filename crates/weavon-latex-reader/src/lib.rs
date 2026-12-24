@@ -1154,11 +1154,10 @@ mod tests {
         ] {
             let start = input.get(..20).unwrap_or(&input);
             let options = options("latex");
-            // The tokenizer also stops, so the stop comes after it here.
             let steps = |stop: &dyn Fn(&mut Context)| {
                 let mut context = Context::pure();
                 let mut parser = new_parser(&input, options.extensions, &mut context)
-                    .expect("the input has no limit error");
+                    .expect("the tokenizer runs before the stop");
                 stop(parser.context);
                 let _ = Cold(&mut parser).document();
                 Cold(&mut parser).steps()

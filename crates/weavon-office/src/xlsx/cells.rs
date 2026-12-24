@@ -68,15 +68,13 @@ impl StringItem<'_> {
     }
 }
 
-/// Reads the cells of a sheet, and the sheet without its rows. With `keep_tree`
-/// the sheet has its rows too.
 pub(super) fn read_sheet<'a>(
     package: &Package<'_>,
     bytes: &'a [u8],
     ns: &str,
-    keep_tree: bool,
+    keep_rows: bool,
 ) -> Result<(PartXml, Option<Vec<SheetCell<'a>>>)> {
-    if !keep_tree
+    if !keep_rows
         && let Some((part, cells)) =
             plain_part(&package.xml_budget, bytes, "sheetData", 1, plain_rows)
     {

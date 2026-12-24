@@ -468,8 +468,6 @@ mod tests {
         }
     }
 
-    /// The least time from the deadline to the end of `read`. The first time
-    /// below `margin` ends the tries.
     fn least_delay(
         limit: Duration,
         margin: Duration,
@@ -493,13 +491,10 @@ mod tests {
         least
     }
 
-    /// Checks that the reader stops at the deadline in each text of `size`
-    /// bytes. The timing profile also checks that it stops in `margin` after
-    /// each deadline in milliseconds.
     fn check_stops(
         size: usize,
         margin: Duration,
-        deadlines: &[u64],
+        deadlines_ms: &[u64],
         shapes: &[(&str, &str, &str)],
     ) {
         for &(start, part, end) in shapes {
@@ -507,7 +502,7 @@ mod tests {
             let shape = (start, part.get(..20).unwrap_or(part), end);
             assert_eq!(read_until(&text, 0), Err(Error::Timeout), "{shape:?}");
             if std::env::var_os("WEAVON_TIMING").is_some() {
-                for &millis in deadlines {
+                for &millis in deadlines_ms {
                     let delay = least_delay(Duration::from_millis(millis), margin, |_| {
                         read_until(&text, millis)
                     });

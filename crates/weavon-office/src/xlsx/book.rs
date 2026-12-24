@@ -125,7 +125,6 @@ impl<'a> Book<'a> {
         self.load_parts(styles, form, false).map(drop)
     }
 
-    /// Loads the strings and the styles, and gives the same parts to the page model.
     pub(super) fn load_scene(
         &mut self,
         form: TextForm,
