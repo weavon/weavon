@@ -41,7 +41,7 @@ pub(super) struct RoleMap {
     targets: HashMap<String, Rc<str>>,
     roles: HashMap<String, Option<&'static str>>,
     mapped_standard_types: Vec<String>,
-    standard_types_with_other_target: HashSet<&'static str>,
+    other_targets_of_standard_types: HashMap<&'static str, Rc<str>>,
 }
 
 impl RoleMap {
@@ -49,7 +49,7 @@ impl RoleMap {
         let entries = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
         let mut targets = HashMap::new();
         let mut mapped_standard_types = Vec::new();
-        let mut standard_types_with_other_target = HashSet::new();
+        let mut other_targets_of_standard_types = HashMap::new();
         for (tag, target) in entries.iter() {
             let target = doc.resolve(target);
             if matches!(target, Ok(Object::Null)) {
@@ -57,8 +57,10 @@ impl RoleMap {
             }
             if let Some(tag) = standard_type(tag) {
                 mapped_standard_types.push(tag.to_owned());
-                if matches!(&target, Ok(Object::Name(target)) if standard_type(target).is_none()) {
-                    standard_types_with_other_target.insert(tag);
+                if let Ok(Object::Name(target)) = target
+                    && standard_type(&target).is_none()
+                {
+                    other_targets_of_standard_types.insert(tag, target);
                 }
             } else if let Ok(Object::Name(target)) = target {
                 targets.insert(tag.clone(), target);
@@ -68,13 +70,18 @@ impl RoleMap {
             targets,
             roles: HashMap::new(),
             mapped_standard_types,
-            standard_types_with_other_target,
+            other_targets_of_standard_types,
         }
     }
 
     fn leads_to_standard_type(&mut self, tag: &str) -> bool {
-        self.role(tag)
-            .is_some_and(|role| !self.standard_types_with_other_target.contains(role))
+        let Some(role) = self.role(tag) else {
+            return false;
+        };
+        let Some(target) = self.other_targets_of_standard_types.get(role).cloned() else {
+            return true;
+        };
+        self.role(&target).is_some_and(|other| other != role)
     }
 
     pub(super) fn role(&mut self, tag: &str) -> Option<&'static str> {
