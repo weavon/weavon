@@ -3,22 +3,22 @@
 use std::collections::HashMap;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
-use weavon_ast::{Cell, Row};
+use weavon_ast::{Block, Cell, Row};
 use weavon_core::Context;
 
 use crate::WeavonResult as Result;
-use crate::include::fail;
+use crate::include::{Directive, Key, bad_directive};
 
 use super::{
-    JsonOutcome, TableSpec, build_table, check_cell_limit, parse_bool_attr, parse_usize_attr,
-    select_column_indices, text_cell,
+    JsonOutcome, Refusal, build_table, check_cell_limit, has_header, refuse, row_limit,
+    select_columns, text_cell,
 };
 
 /// Parses JSON bytes via [`JsonTape::parse_with_max_values`] into a bounded
 /// Pandoc `Block::Table`, or signals fallback to the Pandoc AST JSON reader.
 pub(in crate::include) fn parse_json(
     bytes: &[u8],
-    spec: &TableSpec<'_>,
+    spec: &Directive,
     path: &str,
     context: &mut Context,
 ) -> Result<JsonOutcome> {
@@ -34,12 +34,9 @@ pub(in crate::include) fn parse_json(
         } else {
             "E_INCLUDE_DIRECTIVE"
         };
-        fail(
-            context,
-            code,
-            format!("{path}: invalid JSON: {err}"),
-            "check that the JSON file is well-formed and within size limits",
-        )
+        let problem = weavon_ast::join_text!("invalid JSON: ", err);
+        let help = "check that the JSON file is well-formed and within size limits";
+        refuse(context, path, (code, problem, help))
     })?;
     let root = tape.root();
     if !spec.has_table_attrs()
@@ -49,294 +46,204 @@ pub(in crate::include) fn parse_json(
     {
         return Ok(JsonOutcome::PandocAst);
     }
-    let target = match spec.pointer {
-        Some(ptr) => resolve_json_pointer(root, ptr, path, context)?,
-        None => root,
-    };
+    let pointer = spec.get(Key::Pointer).unwrap_or_default();
+    let target = resolve_json_pointer(root, pointer)
+        .map_err(|(problem, help)| bad_directive(context, path, &problem, help))?;
     let Some(mut items) = target.as_array() else {
-        return Err(fail(
+        return Err(bad_directive(
             context,
-            "E_INCLUDE_DIRECTIVE",
-            format!(
-                "{path}: expected a JSON array for table data, found {}",
+            path,
+            &weavon_ast::join_text!(
+                "expected a JSON array for table data, found ",
                 target.type_name()
             ),
             "point `pointer` to a JSON array of objects or array of arrays",
         ));
     };
-    let has_header = parse_bool_attr(spec.header, true, path, "header", context)?;
-    let limit = parse_usize_attr(spec.limit, path, "limit", context)?;
-
+    let has_header = has_header(spec, path, context)?;
+    let limit = row_limit(spec, path, context)?;
     let Some(first) = items.next() else {
         return Ok(JsonOutcome::Blocks(Vec::new()));
     };
-
-    match first.kind() {
-        JsonKind::Object => {
-            if limit == Some(0) {
-                return Ok(JsonOutcome::Blocks(Vec::new()));
-            }
-            let cap = limit.unwrap_or(usize::MAX);
-            let mut slice = Vec::new();
-            slice.push(first);
-            for item in items.take(cap.saturating_sub(1)) {
-                slice.push(item);
-            }
-            json_object_table(&slice, has_header, spec, path, context)
-        }
-        JsonKind::Array => {
-            let max_rows = match limit {
-                Some(n) if has_header => n.saturating_add(1),
-                Some(n) => n,
-                None => usize::MAX,
-            };
-            if max_rows == 0 {
-                return Ok(JsonOutcome::Blocks(Vec::new()));
-            }
-            let mut slice = Vec::new();
-            slice.push(first);
-            for item in items.take(max_rows.saturating_sub(1)) {
-                slice.push(item);
-            }
-            json_array_table(&slice, has_header, spec, path, context)
-        }
-        _ => Err(fail(
+    if !first.is_object() && !first.is_array() {
+        return Err(bad_directive(
             context,
-            "E_INCLUDE_DIRECTIVE",
-            format!(
-                "{path}: JSON array elements must be objects or arrays, found {}",
+            path,
+            &weavon_ast::join_text!(
+                "JSON array elements must be objects or arrays, found ",
                 first.type_name()
             ),
             "use an array of objects or an array of arrays",
-        )),
+        ));
     }
-}
-
-fn json_object_table(
-    slice: &[JsonValue<'_>],
-    has_header: bool,
-    spec: &TableSpec<'_>,
-    path: &str,
-    context: &mut Context,
-) -> Result<JsonOutcome> {
-    let max_cells = context.limits.max_table_cells;
-    let mut keys: Vec<String> = Vec::new();
-    let mut key_index: HashMap<&str, usize> = HashMap::new();
-    for item in slice {
-        if !item.is_object() {
-            return Err(fail(
-                context,
-                "E_INCLUDE_DIRECTIVE",
-                format!(
-                    "{path}: JSON table array mixes Object and {}",
-                    item.type_name()
-                ),
-                "ensure all elements in the JSON array are objects",
-            ));
-        }
-        for (k, _) in item.entries() {
-            if !key_index.contains_key(k) {
-                key_index.insert(k, keys.len());
-                keys.push(k.to_owned());
-            }
-        }
-    }
-    if keys.is_empty() {
+    let header_rows = usize::from(has_header && first.is_array());
+    let cap = limit.map_or(usize::MAX, |rows| rows.saturating_add(header_rows));
+    if cap == 0 {
         return Ok(JsonOutcome::Blocks(Vec::new()));
     }
-    let selected = select_column_indices(&keys, true, spec.columns, path, context)?;
-    let total_rows = slice.len() + usize::from(has_header);
-    check_cell_limit(total_rows, selected.len(), max_cells, path, context)?;
-
-    // Map only selected key names to their projected slot positions.
-    let mut selected_slots: Vec<(&str, Vec<usize>)> = Vec::with_capacity(selected.len());
-    for (slot, &key_idx) in selected.iter().enumerate() {
-        let Some(key) = keys.get(key_idx).map(String::as_str) else {
-            continue;
-        };
-        match selected_slots.binary_search_by(|(k, _)| (*k).cmp(key)) {
-            Ok(i) => {
-                if let Some((_, slots)) = selected_slots.get_mut(i) {
-                    slots.push(slot);
-                }
-            }
-            Err(i) => selected_slots.insert(i, (key, vec![slot])),
-        }
-    }
-
-    let mut rows = Vec::with_capacity(total_rows);
-    if has_header {
-        let cells = selected
-            .iter()
-            .map(|&idx| text_cell(keys.get(idx).map_or("", String::as_str)))
-            .collect();
-        rows.push(Row {
-            cells,
-            ..Row::default()
-        });
-    }
-    for item in slice {
-        let mut cells = vec![Cell::default(); selected.len()];
-        for (k, v) in item.entries() {
-            if let Ok(i) = selected_slots.binary_search_by(|(key, _)| (*key).cmp(k))
-                && let Some((_, slots)) = selected_slots.get(i)
-            {
-                let rendered = text_cell(&format_json_cell(v));
-                for &slot in slots {
-                    if let Some(cell) = cells.get_mut(slot) {
-                        *cell = rendered.clone();
-                    }
-                }
-            }
-        }
-        rows.push(Row {
-            cells,
-            ..Row::default()
-        });
-    }
-    let table = build_table(rows, selected.len(), has_header, spec);
-    Ok(JsonOutcome::Blocks(vec![table]))
+    let mut items_read = vec![first];
+    items_read.extend(items.take(cap - 1));
+    json_table(
+        &items_read,
+        has_header,
+        spec,
+        context.limits.max_table_cells,
+    )
+    .map(JsonOutcome::Blocks)
+    .map_err(|reason| refuse(context, path, reason))
 }
 
-fn json_array_table(
-    slice: &[JsonValue<'_>],
+/// Makes the table of an array of objects or of an array of arrays, by the
+/// kind of its first item. The keys of the objects are the columns, in the
+/// order of their first use.
+fn json_table(
+    items: &[JsonValue<'_>],
     has_header: bool,
-    spec: &TableSpec<'_>,
-    path: &str,
-    context: &mut Context,
-) -> Result<JsonOutcome> {
-    let max_cells = context.limits.max_table_cells;
-    let mut width = 0usize;
-    for item in slice {
-        if !item.is_array() {
-            return Err(fail(
-                context,
-                "E_INCLUDE_DIRECTIVE",
-                format!(
-                    "{path}: JSON table array mixes Array and {}",
-                    item.type_name()
-                ),
-                "ensure all elements in the JSON array are arrays",
-            ));
+    spec: &Directive,
+    max_cells: usize,
+) -> std::result::Result<Vec<Block>, Refusal> {
+    let objects = items.first().is_some_and(JsonValue::is_object);
+    let mut names: Vec<String> = Vec::new();
+    let mut columns_by_key: HashMap<&str, usize> = HashMap::new();
+    let mut width = 0;
+    for item in items {
+        if objects != item.is_object() || !(objects || item.is_array()) {
+            let (kind, help) = if objects {
+                (
+                    "Object and ",
+                    "ensure all elements in the JSON array are objects",
+                )
+            } else {
+                (
+                    "Array and ",
+                    "ensure all elements in the JSON array are arrays",
+                )
+            };
+            let problem =
+                weavon_ast::join_text!("JSON table array mixes ", kind, "", item.type_name());
+            return Err(("E_INCLUDE_DIRECTIVE", problem, help));
         }
         width = width.max(item.len());
+        for (key, _) in item.entries() {
+            columns_by_key.entry(key).or_insert_with(|| {
+                names.push(key.to_owned());
+                names.len() - 1
+            });
+        }
+    }
+    if objects {
+        width = names.len();
+    } else if has_header && let Some(first) = items.first() {
+        // The columns are known before the first row gets its cells.
+        names = first
+            .items()
+            .map(|value| format_json_cell(value).trim().to_owned())
+            .collect();
     }
     if width == 0 {
-        return Ok(JsonOutcome::Blocks(Vec::new()));
+        return Ok(Vec::new());
     }
-    // Resolve selected columns BEFORE allocating any row slots.
-    let mut header_names = if has_header && let Some(first_row) = slice.first() {
-        first_row
-            .items()
-            .map(|val| format_json_cell(val).trim().to_owned())
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    header_names.resize(width, String::new());
-    let selected = select_column_indices(&header_names, has_header, spec.columns, path, context)?;
-    check_cell_limit(slice.len(), selected.len(), max_cells, path, context)?;
+    names.resize(width, String::new());
+    let selected = select_columns(&names, objects || has_header, spec)?;
+    let key_rows = usize::from(objects && has_header);
+    check_cell_limit(items.len() + key_rows, selected.len(), max_cells)?;
 
-    let mut col_slots: Vec<Vec<usize>> = vec![Vec::new(); width];
-    for (slot, &col_idx) in selected.iter().enumerate() {
-        if let Some(slots) = col_slots.get_mut(col_idx) {
-            slots.push(slot);
-        }
-    }
-
-    let mut rows = Vec::with_capacity(slice.len());
-    for item in slice {
-        let mut cells = vec![Cell::default(); selected.len()];
-        for (col_idx, val) in item.items().enumerate() {
-            if let Some(slots) = col_slots.get(col_idx)
-                && !slots.is_empty()
-            {
-                let rendered = text_cell(&format_json_cell(val));
-                for &slot in slots {
-                    if let Some(cell) = cells.get_mut(slot) {
-                        *cell = rendered.clone();
-                    }
-                }
-            }
-        }
+    let mut rows = Vec::with_capacity(items.len() + key_rows);
+    let mut push_row = |text: &dyn Fn(usize) -> Option<String>| {
+        let cell = |&column| text(column).map_or_else(Cell::default, |text| text_cell(&text));
         rows.push(Row {
-            cells,
+            cells: selected.iter().map(cell).collect(),
             ..Row::default()
         });
+    };
+    if key_rows > 0 {
+        push_row(&|column| names.get(column).cloned());
     }
-    let table = build_table(rows, selected.len(), has_header, spec);
-    Ok(JsonOutcome::Blocks(vec![table]))
+    let mut values: Vec<Option<JsonValue<'_>>> = Vec::new();
+    for item in items {
+        values.clear();
+        if objects {
+            values.resize(width, None);
+            for (key, value) in item.entries() {
+                if let Some(slot) = columns_by_key
+                    .get(key)
+                    .and_then(|&column| values.get_mut(column))
+                {
+                    *slot = Some(value);
+                }
+            }
+        } else {
+            values.extend(item.items().map(Some));
+        }
+        push_row(&|column| values.get(column).copied().flatten().map(format_json_cell));
+    }
+    Ok(vec![build_table(rows, selected.len(), has_header, spec)])
 }
 
 /// Resolves an RFC 6901 JSON Pointer (`""` or `"/a/0/b~1c~0d"`) on `root`.
+/// The error has the problem and the help text.
 fn resolve_json_pointer<'t>(
     root: JsonValue<'t>,
     pointer: &str,
-    path: &str,
-    context: &mut Context,
-) -> Result<JsonValue<'t>> {
+) -> std::result::Result<JsonValue<'t>, (String, &'static str)> {
     if pointer.is_empty() {
         return Ok(root);
     }
     let Some(rest) = pointer.strip_prefix('/') else {
-        return Err(fail(
-            context,
-            "E_INCLUDE_DIRECTIVE",
-            format!("{path}: invalid JSON Pointer `{pointer}`: must be empty or start with `/`"),
+        return Err((
+            weavon_ast::join_text!(
+                "invalid JSON Pointer `",
+                pointer,
+                "`: must be empty or start with `/`"
+            ),
             "use RFC 6901 syntax such as `/rows` or `/data/0`",
         ));
     };
     let mut current = root;
     for raw_token in rest.split('/') {
-        let token = unescape_pointer_token(raw_token).ok_or_else(|| {
-            fail(
-                context,
-                "E_INCLUDE_DIRECTIVE",
-                format!("{path}: invalid escape in JSON Pointer `{pointer}`"),
+        let Some(token) = unescape_pointer_token(raw_token) else {
+            return Err((
+                weavon_ast::join_text!("invalid escape in JSON Pointer `", pointer, "`"),
                 "use `~1` for `/` and `~0` for `~`",
-            )
-        })?;
-        match current.kind() {
-            JsonKind::Object => {
-                current = current.lookup(&token).ok_or_else(|| {
-                    fail(
-                        context,
-                        "E_INCLUDE_DIRECTIVE",
-                        format!("{path}: JSON Pointer `{pointer}`: key `{token}` not found"),
-                        "check the object keys in the JSON file",
-                    )
-                })?;
-            }
-            JsonKind::Array => {
-                let idx = parse_rfc6901_index(&token).ok_or_else(|| {
-                    fail(
-                        context,
-                        "E_INCLUDE_DIRECTIVE",
-                        format!("{path}: JSON Pointer `{pointer}`: invalid array index `{token}`"),
-                        "use a non-negative integer without leading zeros",
-                    )
-                })?;
-                current = current.items().nth(idx).ok_or_else(|| {
-                    fail(
-                        context,
-                        "E_INCLUDE_DIRECTIVE",
-                        format!("{path}: JSON Pointer `{pointer}`: index {idx} out of bounds"),
+            ));
+        };
+        let next = match current.kind() {
+            JsonKind::Object => current.lookup(&token).ok_or_else(|| {
+                (
+                    weavon_ast::join_text!("key `", token, "` not found"),
+                    "check the object keys in the JSON file",
+                )
+            }),
+            JsonKind::Array => match parse_rfc6901_index(&token) {
+                Some(index) => current.items().nth(index).ok_or_else(|| {
+                    (
+                        weavon_ast::join_text!("index ", index, " out of bounds"),
                         "check the array length in the JSON file",
                     )
-                })?;
-            }
+                }),
+                None => Err((
+                    weavon_ast::join_text!("invalid array index `", token, "`"),
+                    "use a non-negative integer without leading zeros",
+                )),
+            },
             _ => {
-                return Err(fail(
-                    context,
-                    "E_INCLUDE_DIRECTIVE",
-                    format!(
-                        "{path}: JSON Pointer `{pointer}` cannot traverse into {}",
+                return Err((
+                    weavon_ast::join_text!(
+                        "JSON Pointer `",
+                        pointer,
+                        "` cannot traverse into ",
                         current.type_name()
                     ),
                     "check the JSON Pointer path",
                 ));
             }
-        }
+        };
+        current = next.map_err(|(problem, help)| {
+            (
+                weavon_ast::join_text!("JSON Pointer `", pointer, "`: ", problem),
+                help,
+            )
+        })?;
     }
     Ok(current)
 }

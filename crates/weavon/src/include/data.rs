@@ -9,9 +9,12 @@ use weavon_ast::{
 };
 use weavon_core::{Context, Error};
 
-use crate::WeavonResult as Result;
+use crate::{BoxError, WeavonResult as Result};
 
-use super::fail;
+use super::{Directive, Key, bad_directive, fail};
+
+#[cfg(feature = "format-office")]
+use std::{borrow::Cow, ops::ControlFlow};
 
 #[cfg(feature = "format-office")]
 use weavon_core::shared::{IntoText, parse_a1_range};
@@ -21,7 +24,7 @@ use crate::util::stringify_blocks;
 
 /// Data formats supported directly as live tables in `x_include`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DataFormat {
+pub(crate) enum DataFormat {
     Csv,
     Tsv,
     Xlsx,
@@ -47,34 +50,6 @@ impl DataFormat {
             _ => None,
         }
     }
-
-    pub(super) fn is_binary(self) -> bool {
-        matches!(self, Self::Xlsx)
-    }
-}
-
-/// Attributes of an include directive that control table extraction.
-pub(super) struct TableSpec<'a> {
-    pub(super) id: &'a str,
-    pub(super) header: Option<&'a str>,
-    pub(super) limit: Option<&'a str>,
-    pub(super) columns: Option<&'a str>,
-    pub(super) caption: Option<&'a str>,
-    pub(super) sheet: Option<&'a str>,
-    pub(super) range: Option<&'a str>,
-    pub(super) pointer: Option<&'a str>,
-}
-
-impl TableSpec<'_> {
-    pub(super) fn has_table_attrs(&self) -> bool {
-        self.header.is_some()
-            || self.limit.is_some()
-            || self.columns.is_some()
-            || self.caption.is_some()
-            || self.sheet.is_some()
-            || self.range.is_some()
-            || self.pointer.is_some()
-    }
 }
 
 /// Outcome of loading a `.json` include.
@@ -86,21 +61,16 @@ pub(super) enum JsonOutcome {
     PandocAst,
 }
 
-pub(super) fn decode_delimited(
-    bytes: Vec<u8>,
-    path: &str,
-    context: &mut Context,
-) -> Result<String> {
-    let text = super::decode_file(bytes, path, context)?;
+pub(super) fn check_delimited(text: &str, path: &str, context: &mut Context) -> Result<()> {
     if text.contains('\0') {
-        return Err(fail(
+        return Err(bad_directive(
             context,
-            "E_INCLUDE_DIRECTIVE",
-            weavon_ast::join_text!(path, ": the CSV/TSV text contains a NUL character"),
+            path,
+            "the CSV/TSV text contains a NUL character",
             "save the file as UTF-8 text",
         ));
     }
-    Ok(text)
+    Ok(())
 }
 
 /// Streams CSV or TSV text into a bounded Pandoc `Block::Table`.
@@ -112,155 +82,75 @@ pub(super) fn decode_delimited(
 pub(super) fn parse_delimited(
     text: &str,
     format: DataFormat,
-    spec: &TableSpec<'_>,
+    spec: &Directive,
     path: &str,
     context: &mut Context,
 ) -> Result<Vec<Block>> {
     #[cfg(feature = "format-office")]
     {
-        use std::ops::ControlFlow;
-
-        let (delimiter, quote) = match format {
-            DataFormat::Csv => (b',', Some(b'"')),
-            DataFormat::Tsv => (b'\t', None),
-            _ => return Err(Error::UnknownReader("tabular".into_text()).into()),
-        };
-        let has_header = parse_bool_attr(spec.header, true, path, "header", context)?;
-        let limit = parse_usize_attr(spec.limit, path, "limit", context)?;
+        let has_header = has_header(spec, path, context)?;
+        let limit = row_limit(spec, path, context)?;
         let max_rows = limit.map(|n| if has_header { n.saturating_add(1) } else { n });
         if max_rows == Some(0) {
             return Ok(Vec::new());
         }
         let max_cells = context.limits.max_table_cells;
-        let max_fields_per_row = if spec.columns.is_some() {
+        let max_fields_per_row = if spec.get(Key::Columns).is_some() {
             max_cells.max(16_384)
         } else {
             max_cells.max(1)
         };
-        let options = weavon_tabular::CsvOptions {
-            delimiter,
-            quote,
-            keep_space: false,
-        };
-
         let mut rows: Vec<Row> = Vec::new();
         let mut selected: Option<Vec<usize>> = None;
         let mut max_width = 0usize;
-        let mut diag_err: Option<(&'static str, String, &'static str)> = None;
+        let mut refusal: Option<Refusal> = None;
 
-        let scan_res = weavon_tabular::scan_records(text, options, max_fields_per_row, |fields| {
-            let next_rows = rows.len() + 1;
-            if rows.is_empty() {
-                if spec.columns.is_some() {
-                    let header_names: Vec<String> = if has_header {
-                        fields.iter().map(|f| f.trim().to_owned()).collect()
-                    } else {
-                        vec![String::new(); fields.len()]
-                    };
-                    let sel = match select_column_indices_raw(
-                        &header_names,
-                        has_header,
-                        spec.columns,
-                        path,
-                    ) {
-                        Ok(sel) => sel,
-                        Err((msg, help)) => {
-                            diag_err = Some(("E_INCLUDE_DIRECTIVE", msg, help));
-                            return Err(Error::App(String::new().into_text()));
-                        }
-                    };
-                    if let Err(msg) = check_cell_limit_raw(next_rows, sel.len(), max_cells, path) {
-                        diag_err = Some((
-                            "E_INCLUDE_BUDGET",
-                            msg,
-                            "use `limit`, `columns`, or `range` to include a smaller slice",
-                        ));
-                        return Err(Error::App(String::new().into_text()));
-                    }
-                    let cells = sel
-                        .iter()
-                        .map(|&idx| {
-                            fields
-                                .get(idx)
-                                .map_or_else(Cell::default, |f| weavon_tabular::parse_cell(f))
-                        })
-                        .collect();
-                    max_width = sel.len();
-                    selected = Some(sel);
-                    rows.push(Row {
-                        cells,
-                        ..Row::default()
-                    });
+        let mut read_row = |fields: &[Cow<'_, str>]| {
+            let mut stop = |reason| {
+                refusal = Some(reason);
+                Err(Error::App(String::new().into_text()))
+            };
+            if rows.is_empty() && spec.get(Key::Columns).is_some() {
+                let names = if has_header {
+                    fields.iter().map(|f| f.trim().to_owned()).collect()
                 } else {
-                    max_width = fields.len();
-                    if let Err(msg) = check_cell_limit_raw(next_rows, max_width, max_cells, path) {
-                        diag_err = Some((
-                            "E_INCLUDE_BUDGET",
-                            msg,
-                            "use `limit`, `columns`, or `range` to include a smaller slice",
-                        ));
-                        return Err(Error::App(String::new().into_text()));
-                    }
-                    let cells = fields
-                        .iter()
-                        .map(|f| weavon_tabular::parse_cell(f))
-                        .collect();
-                    rows.push(Row {
-                        cells,
-                        ..Row::default()
-                    });
+                    vec![String::new(); fields.len()]
+                };
+                match select_columns(&names, has_header, spec) {
+                    Ok(columns) => selected = Some(columns),
+                    Err(reason) => return stop(reason),
                 }
-            } else if let Some(ref sel) = selected {
-                if let Err(msg) = check_cell_limit_raw(next_rows, sel.len(), max_cells, path) {
-                    diag_err = Some((
-                        "E_INCLUDE_BUDGET",
-                        msg,
-                        "use `limit`, `columns`, or `range` to include a smaller slice",
-                    ));
-                    return Err(Error::App(String::new().into_text()));
-                }
-                let cells = sel
-                    .iter()
-                    .map(|&idx| {
-                        fields
-                            .get(idx)
-                            .map_or_else(Cell::default, |f| weavon_tabular::parse_cell(f))
-                    })
-                    .collect();
-                rows.push(Row {
-                    cells,
-                    ..Row::default()
-                });
-            } else {
-                // Widen ragged rows instead of silently dropping extra columns.
-                max_width = max_width.max(fields.len());
-                if let Err(msg) = check_cell_limit_raw(next_rows, max_width, max_cells, path) {
-                    diag_err = Some((
-                        "E_INCLUDE_BUDGET",
-                        msg,
-                        "use `limit`, `columns`, or `range` to include a smaller slice",
-                    ));
-                    return Err(Error::App(String::new().into_text()));
-                }
-                let cells = fields
-                    .iter()
-                    .map(|f| weavon_tabular::parse_cell(f))
-                    .collect();
-                rows.push(Row {
-                    cells,
-                    ..Row::default()
-                });
             }
-
+            max_width = match &selected {
+                Some(columns) => columns.len(),
+                // Widen ragged rows instead of silently dropping extra columns.
+                None => max_width.max(fields.len()),
+            };
+            if let Err(reason) = check_cell_limit(rows.len() + 1, max_width, max_cells) {
+                return stop(reason);
+            }
+            let cell = |field: &Cow<'_, str>| weavon_tabular::parse_cell(field);
+            let cells = match &selected {
+                Some(columns) => columns
+                    .iter()
+                    .map(|&index| fields.get(index).map_or_else(Cell::default, cell))
+                    .collect(),
+                None => fields.iter().map(cell).collect(),
+            };
+            rows.push(Row {
+                cells,
+                ..Row::default()
+            });
             if max_rows.is_some_and(|cap| rows.len() >= cap) {
                 Ok(ControlFlow::Break(()))
             } else {
                 Ok(ControlFlow::Continue(()))
             }
-        });
+        };
+        let scan_res = scan_rows(text, format, max_fields_per_row, &mut read_row);
 
-        if let Some((code, msg, help)) = diag_err {
-            return Err(fail(context, code, msg, help));
+        if let Some(reason) = refusal {
+            return Err(refuse(context, path, reason));
         }
         if let Err(err) = scan_res {
             let code = if err.to_string().contains("limit") {
@@ -268,12 +158,8 @@ pub(super) fn parse_delimited(
             } else {
                 "E_INCLUDE_DIRECTIVE"
             };
-            return Err(fail(
-                context,
-                code,
-                weavon_ast::join_text!(path, ": ", err),
-                "check the CSV/TSV syntax or reduce the table size",
-            ));
+            let help = "check the CSV/TSV syntax or reduce the table size";
+            return Err(refuse(context, path, (code, err.to_string(), help)));
         }
 
         if rows.is_empty() || max_width == 0 {
@@ -304,54 +190,48 @@ pub(super) fn parse_delimited(
 /// 1-based worksheet coordinates.
 pub(super) fn parse_xlsx(
     bytes: &[u8],
-    spec: &TableSpec<'_>,
+    spec: &Directive,
     path: &str,
     context: &mut Context,
 ) -> Result<Vec<Block>> {
     #[cfg(feature = "format-office")]
     {
-        let has_header = parse_bool_attr(spec.header, true, path, "header", context)?;
-        let limit = parse_usize_attr(spec.limit, path, "limit", context)?;
+        let has_header = has_header(spec, path, context)?;
+        let limit = row_limit(spec, path, context)?;
         let max_rows = limit.map(|n| if has_header { n.saturating_add(1) } else { n });
-        let range = match spec.range {
+        let range = match spec.get(Key::Range) {
             Some(range_str) => Some(parse_a1_range(range_str).ok_or_else(|| {
-                fail(
+                bad_directive(
                     context,
-                    "E_INCLUDE_DIRECTIVE",
-                    weavon_ast::join_text!(path, ": invalid Excel range `", range_str, "`"),
+                    path,
+                    &weavon_ast::join_text!("invalid Excel range `", range_str, "`"),
                     "use A1 notation such as `A1:D20` or `B2`",
                 )
             })?),
             None => None,
         };
 
-        let mut col_err: Option<(String, &'static str)> = None;
-        let result = weavon_office::extract_sheet_rows(
+        let mut refusal: Option<Refusal> = None;
+        let result = sheet_rows(
             bytes,
-            spec.sheet,
+            spec.get(Key::Sheet),
             range,
             max_rows,
             context,
-            |first_row| {
-                let header_names: Vec<String> = if has_header {
-                    first_row
-                        .iter()
-                        .map(|c| stringify_blocks(&c.content).trim().to_owned())
-                        .collect()
+            &mut |first_row| {
+                let header_names = if has_header {
+                    cell_texts(first_row)
                 } else {
                     vec![String::new(); first_row.len()]
                 };
-                match select_column_indices_raw(&header_names, has_header, spec.columns, path) {
-                    Ok(selected) => Ok(selected),
-                    Err((msg, help)) => {
-                        col_err = Some((msg, help));
-                        Err(Error::App(String::new().into_text()))
-                    }
-                }
+                select_columns(&header_names, has_header, spec).map_err(|reason| {
+                    refusal = Some(reason);
+                    Error::App(String::new().into_text())
+                })
             },
         );
-        if let Some((msg, help)) = col_err {
-            return Err(fail(context, "E_INCLUDE_DIRECTIVE", msg, help));
+        if let Some(reason) = refusal {
+            return Err(refuse(context, path, reason));
         }
         let rows = result.map_err(|err| {
             let msg = err.to_string();
@@ -365,7 +245,7 @@ pub(super) fn parse_xlsx(
             } else {
                 "check that the file is a valid .xlsx workbook within table limits"
             };
-            fail(context, code, weavon_ast::join_text!(path, ": ", msg), help)
+            refuse(context, path, (code, msg, help))
         })?;
         let Some(first) = rows.first() else {
             return Ok(Vec::new());
@@ -383,14 +263,68 @@ pub(super) fn parse_xlsx(
     }
 }
 
-fn select_column_indices_raw(
+/// Reads the records of CSV or TSV text.
+#[cfg(feature = "format-office")]
+pub(crate) fn scan_rows<'a>(
+    text: &'a str,
+    format: DataFormat,
+    max_fields_per_row: usize,
+    on_record: &mut dyn FnMut(&[Cow<'a, str>]) -> weavon_core::Result<ControlFlow<()>>,
+) -> weavon_core::Result<()> {
+    let (delimiter, quote) = match format {
+        DataFormat::Tsv => (b'\t', None),
+        _ => (b',', Some(b'"')),
+    };
+    let options = weavon_tabular::CsvOptions {
+        delimiter,
+        quote,
+        keep_space: false,
+    };
+    weavon_tabular::scan_records(text, options, max_fields_per_row, on_record)
+}
+
+/// Reads the rows of one worksheet. `select` gives the columns to keep from
+/// the first row.
+#[cfg(feature = "format-office")]
+pub(crate) fn sheet_rows(
+    bytes: &[u8],
+    sheet: Option<&str>,
+    range: Option<(usize, usize, usize, usize)>,
+    max_rows: Option<usize>,
+    context: &mut Context,
+    select: &mut dyn FnMut(&[Cell]) -> weavon_core::Result<Vec<usize>>,
+) -> weavon_core::Result<Vec<Row>> {
+    weavon_office::extract_sheet_rows(bytes, sheet, range, max_rows, context, select)
+}
+
+#[cfg(feature = "format-office")]
+pub(crate) fn cell_texts(cells: &[Cell]) -> Vec<String> {
+    cells
+        .iter()
+        .map(|cell| stringify_blocks(&cell.content).trim().to_owned())
+        .collect()
+}
+
+/// The code, the problem and the help text of a table that the include
+/// refuses.
+type Refusal = (&'static str, String, &'static str);
+
+fn refuse(context: &mut Context, path: &str, (code, problem, help): Refusal) -> BoxError {
+    fail(
+        context,
+        code,
+        weavon_ast::join_text!(path, ": ", problem),
+        help,
+    )
+}
+
+fn select_columns(
     headers: &[String],
     allow_names: bool,
-    columns: Option<&str>,
-    path: &str,
-) -> std::result::Result<Vec<usize>, (String, &'static str)> {
+    spec: &Directive,
+) -> std::result::Result<Vec<usize>, Refusal> {
     let width = headers.len();
-    let Some(raw) = columns else {
+    let Some(raw) = spec.get(Key::Columns) else {
         return Ok((0..width).collect());
     };
     let mut selected = Vec::new();
@@ -398,83 +332,44 @@ fn select_column_indices_raw(
         let token = part.trim();
         if token.is_empty() {
             return Err((
-                weavon_ast::join_text!(path, ": empty entry in `columns` attribute `", raw, "`"),
+                "E_INCLUDE_DIRECTIVE",
+                weavon_ast::join_text!("empty entry in `columns` attribute `", raw, "`"),
                 "list comma-separated column names or 1-based column numbers",
             ));
         }
-        let found = if allow_names && let Some(idx) = headers.iter().position(|h| h == token) {
-            Some(idx)
-        } else if let Ok(one_based) = token.parse::<usize>()
-            && one_based >= 1
-            && one_based <= width
-        {
-            Some(one_based - 1)
-        } else {
-            None
+        let name = headers.iter().position(|header| header == token);
+        let found = name.filter(|_| allow_names).or_else(|| {
+            let index = token.parse::<usize>().ok()?.checked_sub(1)?;
+            (index < width).then_some(index)
+        });
+        let Some(index) = found else {
+            return Err((
+                "E_INCLUDE_DIRECTIVE",
+                weavon_ast::join_text!("unknown column `", token, "` in `columns`"),
+                "use a column header name or a 1-based column index",
+            ));
         };
-        match found {
-            Some(idx) => selected.push(idx),
-            None => {
-                return Err((
-                    weavon_ast::join_text!(path, ": unknown column `", token, "` in `columns`"),
-                    "use a column header name or a 1-based column index",
-                ));
-            }
-        }
-    }
-    if selected.is_empty() {
-        return Err((
-            weavon_ast::join_text!(path, ": `columns` must select at least one column"),
-            "specify one or more column names or 1-based indices",
-        ));
+        selected.push(index);
     }
     Ok(selected)
-}
-
-fn select_column_indices(
-    headers: &[String],
-    allow_names: bool,
-    columns: Option<&str>,
-    path: &str,
-    context: &mut Context,
-) -> Result<Vec<usize>> {
-    select_column_indices_raw(headers, allow_names, columns, path)
-        .map_err(|(msg, help)| fail(context, "E_INCLUDE_DIRECTIVE", msg, help))
-}
-
-fn check_cell_limit_raw(
-    rows: usize,
-    cols: usize,
-    max_cells: usize,
-    path: &str,
-) -> std::result::Result<(), String> {
-    let total = rows.checked_mul(cols);
-    if total.is_none_or(|n| n > max_cells) {
-        return Err(format!(
-            "{path}: table ({rows}x{cols}) exceeds max_table_cells limit of {max_cells}"
-        ));
-    }
-    Ok(())
 }
 
 fn check_cell_limit(
     rows: usize,
     cols: usize,
     max_cells: usize,
-    path: &str,
-    context: &mut Context,
-) -> Result<()> {
-    check_cell_limit_raw(rows, cols, max_cells, path).map_err(|msg| {
-        fail(
-            context,
-            "E_INCLUDE_BUDGET",
-            msg,
-            "use `limit`, `columns`, or `range` to include a smaller slice",
-        )
-    })
+) -> std::result::Result<(), Refusal> {
+    if rows.checked_mul(cols).is_some_and(|n| n <= max_cells) {
+        return Ok(());
+    }
+    Err((
+        "E_INCLUDE_BUDGET",
+        format!("table ({rows}x{cols}) exceeds max_table_cells limit of {max_cells}"),
+        "use `limit`, `columns`, or `range` to include a smaller slice",
+    ))
 }
 
-fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &TableSpec<'_>) -> Block {
+fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &Directive) -> Block {
     let mut rows_iter = rows.into_iter();
     let head_rows = if has_header {
         rows_iter.next().into_iter().collect()
@@ -482,7 +377,11 @@ fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &TableSpec<
         Vec::new()
     };
     let rows: Vec<Row> = rows_iter.collect();
-    let caption = match spec.caption.map(str::trim).filter(|c| !c.is_empty()) {
+    let caption = match spec
+        .get(Key::Caption)
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
         Some(text) => Caption {
             short: None,
             long: vec![Block::Plain(text_inlines(text))],
@@ -490,7 +389,7 @@ fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &TableSpec<
         None => Caption::default(),
     };
     Block::Table(Box::new(Table {
-        attr: Attr::new(spec.id, Vec::new(), Vec::new()),
+        attr: Attr::new(spec.id.as_str(), Vec::new(), Vec::new()),
         caption,
         col_specs: vec![ColSpec::default(); width],
         head: TableHead {
@@ -505,42 +404,34 @@ fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &TableSpec<
     }))
 }
 
-fn parse_bool_attr(
-    value: Option<&str>,
-    default: bool,
-    path: &str,
-    name: &str,
-    context: &mut Context,
-) -> Result<bool> {
-    let Some(raw) = value else {
-        return Ok(default);
-    };
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => Err(fail(
+/// Reads the attribute `header`, which is `true` by default.
+fn has_header(spec: &Directive, path: &str, context: &mut Context) -> Result<bool> {
+    let raw = spec.get(Key::Header).unwrap_or("true");
+    let value = raw.trim();
+    if value.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(bad_directive(
             context,
-            "E_INCLUDE_DIRECTIVE",
-            format!("{path}: `{name}` must be `true` or `false`, not `{raw}`"),
+            path,
+            &weavon_ast::join_text!("`header` must be `true` or `false`, not `", raw, "`"),
             "use `true` or `false`",
-        )),
+        ))
     }
 }
 
-fn parse_usize_attr(
-    value: Option<&str>,
-    path: &str,
-    name: &str,
-    context: &mut Context,
-) -> Result<Option<usize>> {
-    let Some(raw) = value else {
+/// Reads the attribute `limit`, the largest number of rows without the header.
+fn row_limit(spec: &Directive, path: &str, context: &mut Context) -> Result<Option<usize>> {
+    let Some(raw) = spec.get(Key::Limit) else {
         return Ok(None);
     };
     raw.trim().parse::<usize>().map(Some).map_err(|_| {
-        fail(
+        bad_directive(
             context,
-            "E_INCLUDE_DIRECTIVE",
-            format!("{path}: `{name}` must be a non-negative integer, not `{raw}`"),
+            path,
+            &weavon_ast::join_text!("`limit` must be a non-negative integer, not `", raw, "`"),
             "use a whole number such as `limit=20`",
         )
     })
