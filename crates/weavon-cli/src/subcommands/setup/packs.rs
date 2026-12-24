@@ -1,5 +1,5 @@
 use crate::BoxError;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io::{self, Read};
 
 use super::fonts::{download, is_list, open_download};
@@ -278,7 +278,7 @@ fn install(
             let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
                 if *packs == Packs::Ocr {
                     ocr::check_pack(pack)?;
-                    folders.extend(ocr::unpack(packs_dir, pack, source)?);
+                    folders.push_all(ocr::unpack(packs_dir, pack, source)?);
                     Ok(())
                 } else {
                     pack_loader::plugin_descriptor(pack, source).map(drop)
@@ -394,7 +394,7 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
                         .filter(|name| !ocr::is_reserved_name(name))
                         .ok_or_else(|| usage_error(&say!("{} is not a plugin name", name)))
                 })
-                .collect::<Result<_>>()?
+                .try_collect_vec()?
         }
     };
     let mut out = heading(packs, packs_dir);

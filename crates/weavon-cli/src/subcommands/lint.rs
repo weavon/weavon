@@ -1,7 +1,7 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
@@ -293,7 +293,7 @@ pub(super) fn findings(
                 };
                 let diagnostics =
                     lint_document(&loaded.doc, loaded.text.as_deref(), &options, context);
-                findings.extend(diagnostics.into_iter().map(|mut diagnostic| {
+                findings.push_all(diagnostics.into_iter().map(|mut diagnostic| {
                     move_spans(&mut diagnostic, file);
                     if rules.iter().any(|(code, level)| {
                         *level == RuleLevel::Error && *code == diagnostic.code.as_str()
@@ -318,7 +318,7 @@ pub(super) fn findings(
             }
         }
     }
-    findings.extend(book.note);
+    findings.push_all(book.note);
     // Sort findings deterministically by (file, start byte / line+col, end byte, code).
     findings.sort_cold_by(|a, b| {
         let loc_a = a

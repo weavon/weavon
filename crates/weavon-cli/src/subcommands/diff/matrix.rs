@@ -2,7 +2,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Pandoc};
 use weavon::shared::words_to_inlines;
@@ -54,8 +54,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         if !bytes.starts_with(b"%PDF-") {
             continue;
         }
-        let pages =
-            weavon_pdf::extract_pdf_pages(&bytes, &context)?.collect::<weavon::Result<Vec<_>>>()?;
+        let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.try_collect_vec()?;
         match &first_pdf {
             None => first_pdf = Some((input, pages)),
             Some((old, old_pages)) => changes.push(PageChanges {
@@ -77,7 +76,9 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     } else {
         let mut document = Pandoc::default();
         document.blocks.push(matrix.to_table());
-        document.blocks.extend(changes.iter().flat_map(page_blocks));
+        document
+            .blocks
+            .push_all(changes.iter().flat_map(page_blocks));
         render(
             &document,
             request.format,

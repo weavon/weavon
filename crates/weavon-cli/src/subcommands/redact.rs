@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
+use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 mod docx;
 mod markup;
@@ -90,7 +91,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     let bytes = read_bytes(Some(path), &mut context)?;
                     let terms = std::str::from_utf8(&bytes)
                         .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
-                    rule.terms.extend(
+                    rule.terms.push_all(
                         terms
                             .trim_start_matches('\u{feff}')
                             .lines()

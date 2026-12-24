@@ -128,7 +128,7 @@ pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
                 }
             })
         })
-        .collect()
+        .try_collect_vec()
 }
 
 fn op(format: Format, f: &Fields<'_>) -> Found<Op> {
@@ -541,7 +541,7 @@ fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
         JsonKind::Number(text) | JsonKind::String(text) => TemplateValue::Text(text.to_owned()),
         JsonKind::Array => {
             let item = |(index, item)| template_map(item, &format!("{at}[{index}]"));
-            TemplateValue::List(value.items().enumerate().map(item).collect::<Found<_>>()?)
+            TemplateValue::List(value.items().enumerate().map(item).try_collect_vec()?)
         }
         JsonKind::Object => TemplateValue::Map(template_map(value, at)?),
     })

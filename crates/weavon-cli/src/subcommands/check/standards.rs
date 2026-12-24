@@ -1,7 +1,7 @@
 //! `weavon check --pdfx` and `weavon check --facturx`.
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::fmt::Display;
 
 use weavon::ast::json::JsonWriter;
@@ -89,7 +89,7 @@ pub(super) fn pdfx(
     let name = profile.unwrap_or("PDF/X");
     let rows = rows(&report.findings);
     let fields = [("profile", profile)];
-    diagnostics.extend(rows.iter().map(|row| diagnostic(name, row)));
+    diagnostics.push_all(rows.iter().map(|row| diagnostic(name, row)));
     Ok(detail("pdfx", &fields, name, &rows))
 }
 
@@ -107,7 +107,7 @@ pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<
     }
     let rows = rows(&report.findings);
     let fields = [("file_name", file_name), ("level", level)];
-    diagnostics.extend(rows.iter().map(|row| diagnostic("Factur-X", row)));
+    diagnostics.push_all(rows.iter().map(|row| diagnostic("Factur-X", row)));
     Ok(detail("facturx", &fields, &title, &rows))
 }
 

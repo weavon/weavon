@@ -559,7 +559,9 @@ fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
                             if let Inline::Image(img) = removed {
                                 let alt = img.1;
                                 let count = alt.len();
-                                inlines.splice(i..i, alt);
+                                let mut rest = inlines.split_off(i);
+                                inlines.extend(alt);
+                                inlines.append(&mut rest);
                                 i += count;
                             }
                             continue;

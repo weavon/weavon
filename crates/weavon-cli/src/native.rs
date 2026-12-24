@@ -12,7 +12,7 @@ pub mod hints;
 pub mod trust;
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat};
@@ -695,7 +695,7 @@ impl PdfCheckTarget {
                         pdf_bytes,
                         weavon_pdf::ComplianceStandard::PdfUa1,
                     );
-                    checks.extend(ua_report.checks);
+                    checks.push_all(ua_report.checks);
                 }
                 let passed = checks.iter().all(|c| c.passed);
                 CliComplianceReport {

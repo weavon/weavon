@@ -1,7 +1,6 @@
 //! Reads one font file from the `.tar.gz` or `.zip` archive of a font
 //! release, for `weavon setup --fonts`.
 
-use std::io::Read as _;
 use weavon::ast::slicing::SliceExt as _;
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
@@ -14,9 +13,8 @@ const BLOCK: usize = 512;
 pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result<Vec<u8>, String> {
     if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
         let mut tar = Vec::new();
-        flate2::read::GzDecoder::new(bytes)
-            .take(max.saturating_add(1))
-            .read_to_end(&mut tar)
+        let mut decoder = flate2::read::GzDecoder::new(bytes);
+        crate::read_at_most(&mut decoder, max.saturating_add(1), &mut tar)
             .map_err(|error| say!("the archive does not decompress: {}"; error))?;
         if tar.len() as u64 > max {
             return Err(say!("the archive is larger than {} bytes"; max));

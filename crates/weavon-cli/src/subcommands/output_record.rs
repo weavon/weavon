@@ -17,7 +17,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -699,7 +699,7 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
         return target.to_string_lossy().replace('\\', "/");
     }
     let mut parts: Vec<String> = vec!["..".to_owned(); root_parts.len() - common];
-    parts.extend(
+    parts.push_all(
         target_parts
             .at(common..)
             .iter()

@@ -1,6 +1,7 @@
 use crate::Result;
-use std::collections::BTreeSet;
+use crate::lists::CollectVec as _;
 use std::path::Path;
+use weavon::ast::sort::SortCold as _;
 
 use weavon::FormatId;
 use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFile, VaultOptions};
@@ -115,8 +116,8 @@ fn is_vault(folder: &Path) -> bool {
 }
 
 fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
-    let mut kept = BTreeSet::new();
-    kept.extend(files.iter().map(|file| file.path.as_str()));
+    let mut kept = files.iter().map(|file| file.path.as_str()).collect_vec();
+    kept.sort_cold();
     for owned in OWNED_FOLDERS {
         let Ok(entries) = std::fs::read_dir(folder.join(owned)) else {
             continue;
@@ -126,7 +127,9 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
                 continue;
             };
             let path = entry.path();
-            if !kept.contains(weavon::ast::join_text!(owned, "/", name).as_str())
+            if kept
+                .binary_search(&weavon::ast::join_text!(owned, "/", name).as_str())
+                .is_err()
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
             {
                 std::fs::remove_file(&path).map_err(|error| {

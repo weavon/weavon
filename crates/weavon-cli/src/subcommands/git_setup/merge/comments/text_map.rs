@@ -1,6 +1,6 @@
 //! The places of a text in a changed copy of the text.
 
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::ops::{Range, RangeInclusive};
 
 use weavon::ast::align::{Edit, SpacelessTokens};
@@ -13,7 +13,7 @@ pub(super) fn tokens(text: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     for run in text.split_inclusive(is_other) {
         let word = run.trim_end_matches(is_other);
-        tokens.extend(SpacelessTokens::new(word));
+        tokens.push_all(SpacelessTokens::new(word));
         tokens.extend(run.strip_prefix(word).filter(|other| !other.is_empty()));
     }
     tokens
@@ -77,7 +77,7 @@ impl TextMap {
                 (old_part, &mut old_len, &mut old_non_words),
                 (new_part, &mut new_len, &mut new_non_words),
             ] {
-                non_words.extend(part.filter(|part| !part.is_word).map(|_| *len));
+                non_words.push_all(part.filter(|part| !part.is_word).map(|_| *len));
                 *len += part.map_or(0, |part| part.len);
             }
         }

@@ -2,6 +2,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -272,7 +273,7 @@ fn about(format: &str) -> DocumentText {
 }
 
 fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
-    let block = |text: PartText| {
+    let block = |text: PartText| -> Result<_> {
         Ok(TextBlock {
             kind: if text.heading {
                 BlockKind::Heading
@@ -285,7 +286,7 @@ fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
         })
     };
     Ok(DocumentText {
-        blocks: texts.into_iter().map(block).collect::<Result<_>>()?,
+        blocks: texts.into_iter().map(block).try_collect_vec()?,
         ..about
     })
 }

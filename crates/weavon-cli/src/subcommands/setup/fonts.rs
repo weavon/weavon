@@ -1,7 +1,7 @@
 //! The font packs of `weavon setup --fonts`.
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io::Read;
 
 use super::*;
@@ -18,8 +18,8 @@ pub(super) fn default_fonts_dir() -> PathBuf {
 /// The names that `--fonts` accepts, for the usage errors.
 fn font_pack_choices() -> String {
     let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect_vec();
-    names.extend(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
-    names.extend([OFFICE_GROUP, "all"]);
+    names.push_all(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
+    names.push_all([OFFICE_GROUP, "all"]);
     weavon_data::concat2(&(names.join(", ")), ", or list")
 }
 
@@ -35,7 +35,7 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
             continue;
         }
         if id == "all" {
-            wanted.extend(FONT_PACKS.iter().map(|pack| pack.id));
+            wanted.push_all(FONT_PACKS.iter().map(|pack| pack.id));
             office = true;
         } else if id == OFFICE_GROUP {
             office = true;
@@ -56,7 +56,7 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
         .filter(|pack| wanted.contains(&pack.id))
         .collect_vec();
     if office {
-        selected.extend(OFFICE_FONTS.iter().flat_map(|font| font.files()));
+        selected.push_all(OFFICE_FONTS.iter().flat_map(|font| font.files()));
     }
     if selected.is_empty() {
         return Err(usage_error(&say!(
@@ -256,15 +256,13 @@ pub(super) fn download(
         url: url.into_text(),
         message: message.into_text(),
     };
-    let body = open_download(url, what, max_bytes, host)?;
+    let mut body = open_download(url, what, max_bytes, host)?;
     let mut bytes = Vec::new();
-    body.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            error
-                .downcast::<Error>()
-                .unwrap_or_else(|error| http_error(error.to_string()))
-        })?;
+    crate::read_at_most(&mut body, max_bytes.saturating_add(1), &mut bytes).map_err(|error| {
+        error
+            .downcast::<Error>()
+            .unwrap_or_else(|error| http_error(error.to_string()))
+    })?;
     if bytes.len() as u64 > max_bytes {
         return Err(http_error(say!("the response exceeds {} bytes"; max_bytes)).into());
     }

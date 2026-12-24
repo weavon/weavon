@@ -3,7 +3,7 @@
 //! ink, folds its corners, wakes and looks at two commands to try. Later
 //! runs show the page at rest at once, so they take no time.
 
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -306,7 +306,7 @@ fn page(at: f32, pose: Pose, layout: &Layout) -> Vec<String> {
         .collect_vec();
     if !layout.below.is_empty() {
         rows.push(String::new());
-        rows.extend(
+        rows.push_all(
             layout
                 .below
                 .iter()

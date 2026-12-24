@@ -351,19 +351,10 @@ fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
     Ok(cli)
 }
 
-fn read_bounded(mut reader: impl std::io::Read, limit: usize, label: &str) -> Result<Vec<u8>> {
-    read_bounded_dyn(&mut reader, limit, label)
-}
-
-#[inline(never)]
-fn read_bounded_dyn(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Result<Vec<u8>> {
-    use std::io::Read as _;
-
+fn read_bounded(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Result<Vec<u8>> {
     let cap = (limit as u64).saturating_add(1);
     let mut bytes = Vec::new();
-    reader
-        .take(cap)
-        .read_to_end(&mut bytes)
+    crate::read_at_most(reader, cap, &mut bytes)
         .map_err(|err| crate::io_err_fmt(format_args!("{label}: {err}")))?;
     if bytes.len() > limit {
         return Err(app_err!(
@@ -377,7 +368,7 @@ fn read_bounded_dyn(reader: &mut dyn std::io::Read, limit: usize, label: &str) -
 
 fn read_local_file(path: &str, limit: usize, context: &mut Context) -> Result<Vec<u8>> {
     if path == "-" {
-        read_bounded(std::io::stdin().lock(), limit, "standard input")
+        read_bounded(&mut std::io::stdin(), limit, "standard input")
     } else {
         context
             .host()
@@ -498,10 +489,10 @@ mod tests {
 
     #[test]
     fn read_bounded_stops_at_limit_on_infinite_stream() {
-        let ok = read_bounded(std::io::Cursor::new(b"hello"), 5, "test");
+        let ok = read_bounded(&mut std::io::Cursor::new(b"hello"), 5, "test");
         assert_eq!(ok.ok().as_deref(), Some(b"hello".as_slice()));
 
-        let err = read_bounded(std::io::repeat(b'a'), 1024, "standard input");
+        let err = read_bounded(&mut std::io::repeat(b'a'), 1024, "standard input");
         assert!(err.is_err());
         if let Err(e) = err {
             assert!(e.to_string().contains("1024 bytes"), "{e}");

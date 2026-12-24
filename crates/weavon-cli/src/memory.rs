@@ -75,10 +75,8 @@ impl Watcher {
             limit: limit_bytes,
         });
         let watched = Arc::clone(&state);
-        let handle = thread::Builder::new()
-            .name("weavon-memory".into())
-            .stack_size(64 << 10)
-            .spawn(move || watch(&watched, &on_stop))?;
+        let work = move || watch(&watched, &on_stop);
+        let handle = crate::start_thread("weavon-memory", 64 << 10, Box::new(work))?;
         Ok(Self {
             state,
             thread: handle.thread().clone(),

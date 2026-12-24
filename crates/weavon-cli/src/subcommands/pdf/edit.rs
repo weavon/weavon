@@ -253,6 +253,7 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
     Ok(stamp)
 }
 
+#[inline(never)]
 pub(super) fn limits(repair: bool) -> CosLimits {
     CosLimits {
         max_repair_len: if repair { MAX_BYTES as u64 } else { 0 },
@@ -284,7 +285,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .map(|(file, s)| {
             CosDoc::open(s, limits(matches!(job.op, Edit::Repair))).map_err(|e| unopened(file, e))
         })
-        .collect::<Result<Vec<_>>>()?;
+        .try_collect_vec()?;
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;

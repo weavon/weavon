@@ -1,6 +1,6 @@
 use crate::BoxError;
 use crate::Result;
-use std::io::Read as _;
+use crate::lists::PushAll as _;
 use std::path::Path;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
@@ -41,7 +41,7 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let (mut output, mut expected, mut ops, mut replace) = (None, None, None, false);
     while let Some(arg) = args.next() {
         if arg == "--" {
-            positional.extend(args.by_ref());
+            positional.push_all(args.by_ref());
             break;
         }
         let (key, inline) = arg
@@ -121,10 +121,8 @@ fn fields_json(op: &str, fields: &[(&str, Field<'_>)]) -> String {
 fn read_spec(source: &str) -> Result<String> {
     let bytes = if source == "-" {
         let mut bytes = Vec::new();
-        std::io::stdin()
-            .lock()
-            .take(MAX_SPEC_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
+        let mut input = std::io::stdin().lock();
+        crate::read_at_most(&mut input, MAX_SPEC_BYTES as u64 + 1, &mut bytes)
             .map_err(|error| crate::io_error("-", "readFile", &error))?;
         if bytes.len() > MAX_SPEC_BYTES {
             return Err(opt_err!("The SPEC is larger than 16 MiB."));

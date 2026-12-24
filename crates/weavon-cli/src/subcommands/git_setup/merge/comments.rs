@@ -1,4 +1,4 @@
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -141,7 +141,9 @@ pub(super) fn put(doc: &mut Pandoc, comments: &Comments) {
             && let Some(comment) = comments.get(&id)
             && let Inline::Span(span) = inline
         {
-            span.0.attributes.extend(comment.attributes.iter().cloned());
+            span.0
+                .attributes
+                .push_all(comment.attributes.iter().cloned());
             span.1.clone_from(&comment.text);
         }
     });
@@ -286,7 +288,7 @@ fn same_units(old: &Marked<'_>, new: &Marked<'_>, unique: &[(usize, usize)]) -> 
     let mut found = Vec::new();
     let mut start = (0, 0);
     for (x, y) in sure.chain([(old.units.len(), new.units.len())]) {
-        found.extend(best_pairs([start.0..x, start.1..y], same, kept_comments));
+        found.push_all(best_pairs([start.0..x, start.1..y], same, kept_comments));
         found.push((x, y));
         start = (x + 1, y + 1);
     }
@@ -461,7 +463,7 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -
         let mut near: Vec<_> = near.collect_vec();
         near.sort_cold();
         near.truncate(MAX_CANDIDATES_PER_UNIT);
-        similar.extend(near);
+        similar.push_all(near);
     }
     similar.sort_cold();
     let [mut used_old, mut used_new] = [&olds, &news].map(|units| vec![false; units.len()]);
@@ -761,7 +763,7 @@ pub(super) fn settle(
     let mut settled = Vec::new();
     for (at, markers) in markers.into_iter().enumerate() {
         settled.extend(markers);
-        settled.extend(text.get(at).cloned());
+        settled.push_all(text.get(at).cloned());
     }
     join_texts(&mut settled);
     Settled::Text(settled)
@@ -822,7 +824,7 @@ fn take_markers(inlines: &mut Vec<Inline>) -> Vec<(usize, Inline)> {
     impl VisitorMut for Nested {
         fn inlines(&mut self, inlines: &mut Vec<Inline>) {
             let markers = inlines.extract_if(.., |inline| marker(inline).is_some());
-            self.0.extend(markers);
+            self.0.push_all(markers);
             join_texts(inlines);
         }
     }

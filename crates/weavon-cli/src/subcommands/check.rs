@@ -21,7 +21,7 @@ pub(super) mod x509;
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::borrow::Cow;
 
 use self::citations::CitationCheck;
@@ -556,7 +556,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let bytes = read()?;
         pdf_checks.run(&bytes, sandbox, &mut details, &mut diagnostics)?;
         let from = from_format.as_deref();
-        details.extend(citations.run(&bytes, input, from, sandbox, &mut diagnostics)?);
+        details.push_all(citations.run(&bytes, input, from, sandbox, &mut diagnostics)?);
     }
     let has_findings = checks & !AUDIT != 0 || !own_checks.is_empty();
     let report = Report {

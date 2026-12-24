@@ -806,10 +806,8 @@ pub(super) fn read_include(
 /// both with and without `--sandbox`. Only explicit CLI paths are ever passed
 /// here — document YAML frontmatter can never supply paths.
 pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> Result<Vec<u8>> {
-    use std::io::Read as _;
-
     #[cfg(unix)]
-    let file = {
+    let mut file = {
         use nix::fcntl::OFlag;
         use std::os::unix::fs::OpenOptionsExt as _;
         std::fs::OpenOptions::new()
@@ -880,8 +878,7 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     let mut bytes = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut bytes)
+    crate::read_at_most(&mut file, limit, &mut bytes)
         .map_err(|err| pdf_err!("{}: cannot read PDF file for {}: {}"; path, flag_label, err))?;
     if bytes.len() > max_bytes {
         return Err(pdf_err!(

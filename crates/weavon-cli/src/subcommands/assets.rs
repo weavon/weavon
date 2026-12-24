@@ -23,7 +23,6 @@ mod image;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 

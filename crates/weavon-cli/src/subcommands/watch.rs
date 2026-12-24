@@ -14,7 +14,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -364,7 +364,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
             .filter(|path| !skip.contains(path))
             .collect_vec();
         if failed {
-            paths.extend(previous.iter().map(|(path, _)| path.clone()));
+            paths.push_all(previous.iter().map(|(path, _)| path.clone()));
         }
         paths.sort_cold();
         paths.dedup();

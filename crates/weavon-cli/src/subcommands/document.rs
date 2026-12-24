@@ -6,7 +6,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::path::{Component, Path, PathBuf};
 
 use weavon::ast::Pandoc;
@@ -231,8 +231,8 @@ fn outside_current_folder(path: &str) -> BoxError {
     .into()
 }
 
-fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::{Error, ErrorKind, Read as _};
+fn read_regular(mut file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind};
 
     let data = file.metadata()?;
     if data.is_dir() {
@@ -242,7 +242,7 @@ fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
         return Err(Error::other(cold!("it is not a regular file")));
     }
     let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    crate::read_at_most(&mut file, limit.saturating_add(1), &mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(ErrorKind::FileTooLarge.into());
     }
@@ -454,7 +454,7 @@ impl StagedOutputs {
                 })
                 .map(std::path::Path::to_path_buf)
                 .collect_vec();
-            self.folders.extend(missing.into_iter().rev());
+            self.folders.push_all(missing.into_iter().rev());
             std::fs::create_dir_all(parent).map_err(|error| {
                 crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
             })?;

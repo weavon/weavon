@@ -2,6 +2,7 @@
 //! cached read and the record of the files that the reader reads.
 
 use super::*;
+use crate::lists::PushAll as _;
 
 /// Paths and byte digests read from the host during a tracked reader invocation.
 pub(crate) struct RecordedReads {
@@ -27,7 +28,7 @@ pub(crate) fn finalize_recorded_deps(
     let mut dep_paths: Vec<String> =
         Vec::with_capacity(recorded.paths.len() + included_files.len());
     dep_paths.extend(recorded.paths.iter().cloned());
-    dep_paths.extend(included_files.iter().map(|file| {
+    dep_paths.push_all(included_files.iter().map(|file| {
         if recorded.read_digests.contains_key(file) {
             return file.clone();
         }

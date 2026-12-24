@@ -9,8 +9,8 @@
 //!
 //! Each record is one file in the trust folder of the user.
 
-use crate::lists::CollectVec as _;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::lists::{CollectVec as _, PushAll as _};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use weavon::shared::IntoText;
 
@@ -195,7 +195,7 @@ fn read_started_programs(
         names.push(plan.program());
     }
     if trusted.pdf_fallback_fragment {
-        names.extend(weavon_pdf::FRAGMENT_ENGINES);
+        names.push_all(weavon_pdf::FRAGMENT_ENGINES);
     }
     let mut out = Vec::new();
     for name in names {
@@ -225,10 +225,10 @@ fn read_started_programs(
 /// loaders. The converter runs the bytes that the check hashed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedScripts {
-    lua: BTreeMap<String, LuaScript>,
+    lua: Vec<(String, LuaScript)>,
     named: BTreeSet<String>,
     project: String,
-    programs: BTreeMap<String, Sha256>,
+    programs: Vec<Entry>,
     guard: LuaGuard,
 }
 
@@ -244,7 +244,10 @@ pub struct LuaScript {
 impl TrustedScripts {
     /// Returns the checked script for the path that a setting gives.
     pub fn lua_script(&self, setting: &str) -> Option<&LuaScript> {
-        self.lua.get(setting)
+        let mut scripts = self.lua.iter().rev();
+        scripts
+            .find(|(name, _)| name == setting)
+            .map(|(_, script)| script)
     }
 
     /// Returns `true` when the project file names `setting` as a filter,
@@ -275,7 +278,7 @@ impl TrustedScripts {
                 _ => StartRefusal::Refused(say!("cannot check {}: {}"; file, error)),
             })?;
         let refused = StartRefusal::Refused;
-        match self.programs.get(canonical.as_str()) {
+        match recorded(&self.programs, canonical.as_str()) {
             Some(digest) => {
                 rule::check(file, host).map_err(|refusal| refused(refusal.to_string()))?;
                 let same = match contents {
@@ -349,7 +352,7 @@ pub enum GuardDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LuaGuard {
     roots: Vec<String>,
-    files: BTreeMap<String, Sha256>,
+    files: Vec<Entry>,
     identity: [u8; 32],
 }
 
@@ -409,7 +412,7 @@ impl LuaGuard {
         let recorded = host
             .canonical_path(&opened)
             .ok()
-            .and_then(|key| self.files.get(key.as_str()));
+            .and_then(|key| recorded(&self.files, key.as_str()));
         match recorded {
             Some(digest) if *digest == Sha256::of(&bytes) => GuardDecision::Load(bytes),
             Some(_) => GuardDecision::Refuse(say!(
@@ -422,6 +425,14 @@ impl LuaGuard {
             )),
         }
     }
+}
+
+/// The digest of `path` in a record. The last entry of a path counts.
+fn recorded<'a>(entries: &'a [Entry], path: &str) -> Option<&'a Sha256> {
+    let mut last_first = entries.iter().rev();
+    last_first
+        .find(|entry| entry.path == path)
+        .map(|entry| &entry.sha256)
 }
 
 fn opened_path(path: &str, host: &mut dyn Host) -> Option<String> {
@@ -501,7 +512,7 @@ pub fn check(
         named.insert(script.path.to_owned());
     }
     let scripts = read_scripts(config, folders, &project, host).map_err(Refusal::Changed)?;
-    let mut lua = BTreeMap::new();
+    let mut lua = Vec::new();
     let mut roots = vec![
         style.absolute(style.parent(&file.path).0, &cwd),
         style.parent(&canonical).0.to_owned(),
@@ -530,31 +541,24 @@ pub fn check(
         if script.kind.is_lua() {
             roots.push(style.absolute(style.parent(&script.file).0, &cwd));
             roots.push(style.parent(&script.canonical).0.to_owned());
-            lua.insert(
+            lua.push((
                 script.setting,
                 LuaScript {
                     file: script.file,
                     bytes: script.bytes.into(),
                 },
-            );
+            ));
         }
     }
     let identity = weavon::shared::sha256(record.to_text().as_bytes());
-    let digests = |entries: Vec<Entry>| {
-        let mut by_path = BTreeMap::new();
-        for entry in entries {
-            by_path.insert(entry.path, entry.sha256);
-        }
-        by_path
-    };
     Ok(Arc::new(TrustedScripts {
         lua,
         named,
         project,
-        programs: digests(record.scripts),
+        programs: record.scripts,
         guard: LuaGuard {
             roots,
-            files: digests(record.lua),
+            files: record.lua,
             identity,
         },
     }))
@@ -757,6 +761,8 @@ fn lua_files(roots: &[String], host: &mut dyn Host) -> LuaFiles {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     fn digest(byte: char) -> Sha256 {
@@ -947,13 +953,16 @@ mod tests {
             .canonical_path(&file)
             .expect("the path is canonical");
         let trusted = TrustedScripts {
-            lua: BTreeMap::new(),
+            lua: Vec::new(),
             named: BTreeSet::new(),
             project: folder.to_str().expect("the path is text").to_owned(),
-            programs: BTreeMap::from([(canonical.as_str().to_owned(), Sha256::of(b"x"))]),
+            programs: vec![Entry {
+                path: canonical.as_str().to_owned(),
+                sha256: Sha256::of(b"x"),
+            }],
             guard: LuaGuard {
                 roots: Vec::new(),
-                files: BTreeMap::new(),
+                files: Vec::new(),
                 identity: [0; 32],
             },
         };

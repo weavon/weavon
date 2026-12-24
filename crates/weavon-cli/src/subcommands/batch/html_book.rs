@@ -3,6 +3,7 @@
 use super::links::next_unique_heading_id;
 use super::*;
 use crate::Result;
+use crate::lists::PushAll as _;
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText;
 
@@ -250,7 +251,7 @@ pub(super) fn render_html_book(
             weavon::ast::join_text!("<section class=\"chapter\" id=\"chapter-", idx + 1, "\">")
                 .into_text(),
         ))));
-        book_blocks.extend(slice.iter().cloned());
+        book_blocks.push_all(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((
             weavon::ast::Format("html".into_text()),
             "</section>".into_text(),

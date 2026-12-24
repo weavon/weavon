@@ -6,7 +6,7 @@
 //! `--bash-completion` keeps its compat-mode script.
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::fmt::Write as _;
 use weavon::ast::SortCold as _;
 
@@ -170,7 +170,7 @@ fn model() -> Model {
         "convert",
         "Convert files or stdin (explicit alias for default action)",
     )];
-    commands.extend(
+    commands.push_all(
         Subcommand::ALL
             .iter()
             .filter(|command| !command.hidden())

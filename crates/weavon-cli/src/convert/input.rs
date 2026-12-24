@@ -1,7 +1,6 @@
 use crate::BoxError;
 use crate::Result;
 use crate::lists::CollectVec as _;
-use std::io::Read;
 use weavon::shared::IntoText;
 
 use weavon::ast::walk::{VisitorMut, walk_mut};
@@ -234,14 +233,12 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
 /// Reads up to `max_bytes` from `reader`, reading at most `max_bytes + 1` bytes
 /// before rejecting oversized inputs without buffering the entire stream.
 pub(crate) fn read_reader_limited(
-    reader: impl std::io::Read,
+    reader: &mut dyn std::io::Read,
     max_bytes: u64,
     label: &str,
 ) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
+    crate::read_at_most(reader, max_bytes.saturating_add(1), &mut bytes)
         .map_err(|error| crate::io_err_fmt(format_args!("{label}: {error}")))?;
     if bytes.len() as u64 > max_bytes {
         return Err(io_err!(
@@ -255,7 +252,7 @@ pub(crate) fn read_reader_limited(
 
 /// Reads standard input up to `max_bytes` bytes.
 pub(crate) fn read_stdin_limited(max_bytes: u64) -> Result<Vec<u8>> {
-    read_reader_limited(std::io::stdin(), max_bytes, "<stdin>")
+    read_reader_limited(&mut std::io::stdin(), max_bytes, "<stdin>")
 }
 
 /// One raw input read from a local file, standard input, or an HTTP(S) URL.
@@ -889,7 +886,7 @@ pub(super) fn append(combined: &mut Pandoc, part: Pandoc) {
 #[cfg(test)]
 mod limit_tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read as _};
 
     #[test]
     fn read_reader_limited_rejects_oversized_stream_without_buffering_all() {

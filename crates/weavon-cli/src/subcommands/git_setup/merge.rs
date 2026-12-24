@@ -2,7 +2,7 @@
 //! that both branches changed.
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
@@ -107,7 +107,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
             // A title paragraph becomes metadata, so it has no source.
             let fields = merged.document.meta.0.iter();
             let paragraphs = fields.filter(|(key, _)| key.as_str() != "references");
-            written_again.extend(paragraphs.map(|(_, value)| stringify_meta(value)));
+            written_again.push_all(paragraphs.map(|(_, value)| stringify_meta(value)));
             let blocks = merged.document.blocks.iter();
             let texts: Vec<_> = blocks
                 .map(|b| stringify_blocks(std::slice::from_ref(b)))
@@ -115,7 +115,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
             let doc = &mut merged.document;
             let (source, missing) =
                 source::of_merge(doc, &comments, &file, their_side, &by, &mut media)?;
-            written_again.extend(missing.iter().filter_map(|at| texts.get(*at).cloned()));
+            written_again.push_all(missing.iter().filter_map(|at| texts.get(*at).cloned()));
             let bytes = write_docx(&mut merged.document, source, &missing, media.bag)?;
             file = Side::read(bytes, &mut MediaNames::new(false))?;
             right_numbers = list_numbers(&file.doc) == list_numbers(&merged.document);

@@ -42,7 +42,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::thread;
 
     use weavon_server::preview::{PreviewConfig, start_preview};
 
@@ -140,13 +139,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             continue;
         };
         let state = Arc::clone(&state);
-        let _ = thread::Builder::new()
-            .name("weavon-preview-proxy".to_owned())
-            .stack_size(WRAPPER_THREAD_STACK_BYTES)
-            .spawn(move || {
-                let _slot = slot;
-                handle_connection(stream, &state);
-            });
+        let work = move || {
+            let _slot = slot;
+            handle_connection(stream, &state);
+        };
+        let _ = crate::start_thread(
+            "weavon-preview-proxy",
+            WRAPPER_THREAD_STACK_BYTES,
+            Box::new(work),
+        );
     }
     drop(backend);
     Ok(0)
@@ -433,7 +434,7 @@ fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
 
 #[cfg(feature = "server")]
 fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &ProxyState) {
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
     use std::time::Duration;
 
     let Ok(mut upstream) = std::net::TcpStream::connect(state.backend_addr) else {
@@ -454,9 +455,7 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
         return;
     }
     let mut raw = Vec::new();
-    let _ = upstream
-        .take(MAX_CONTENT_BYTES as u64)
-        .read_to_end(&mut raw);
+    let _ = crate::read_at_most(&mut upstream, MAX_CONTENT_BYTES as u64, &mut raw);
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         let _ = write_http_response(client, 502, &[], b"invalid preview backend response");
         return;
@@ -538,7 +537,7 @@ fn proxy_passthrough(
 ) {
     use std::io::{Read as _, Write as _};
     use std::net::Shutdown;
-    use std::thread;
+
     use std::time::{Duration, Instant};
 
     let backend_addr = state.backend_addr;
@@ -596,15 +595,16 @@ fn proxy_passthrough(
         let (Ok(mut c_read), Ok(mut u_write)) = (client.try_clone(), upstream.try_clone()) else {
             return;
         };
-        let Ok(pump) = thread::Builder::new()
-            .name("weavon-preview-ws".to_owned())
-            .stack_size(WRAPPER_THREAD_STACK_BYTES)
-            .spawn(move || {
-                let _slot = pump_slot;
-                let _ = std::io::copy(&mut c_read, &mut u_write);
-                let _ = u_write.shutdown(Shutdown::Write);
-            })
-        else {
+        let work = move || {
+            let _slot = pump_slot;
+            let _ = std::io::copy(&mut c_read, &mut u_write);
+            let _ = u_write.shutdown(Shutdown::Write);
+        };
+        let Ok(pump) = crate::start_thread(
+            "weavon-preview-ws",
+            WRAPPER_THREAD_STACK_BYTES,
+            Box::new(work),
+        ) else {
             return;
         };
         let _ = std::io::copy(&mut upstream, &mut client);
@@ -741,11 +741,9 @@ fn parse_confined_segments(raw_path: &str) -> std::result::Result<(String, Vec<S
 
 #[cfg(feature = "server")]
 fn read_verified_asset_file(
-    file: std::fs::File,
+    mut file: std::fs::File,
     last: &str,
 ) -> std::result::Result<(Vec<u8>, &'static str), u16> {
-    use std::io::Read as _;
-
     let meta = file.metadata().map_err(|_| 404u16)?;
     if meta.is_dir() {
         return Err(404);
@@ -758,8 +756,7 @@ fn read_verified_asset_file(
         return Err(403);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_ASSET_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
+    crate::read_at_most(&mut file, MAX_ASSET_BYTES.saturating_add(1), &mut bytes)
         .map_err(|_| 404u16)?;
     if bytes.len() as u64 > MAX_ASSET_BYTES {
         return Err(403);

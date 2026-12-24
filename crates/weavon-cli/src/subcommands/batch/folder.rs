@@ -4,6 +4,7 @@ use super::dep_hash::build_dep_hash_for_batch;
 use super::links::rewrite_folder_markdown_links;
 use super::*;
 use crate::Result;
+use crate::lists::PushAll as _;
 
 /// Converts each input of a batch with the settings of the command line.
 /// `settings.native.output_dir` is the output folder.
@@ -29,10 +30,9 @@ pub(super) fn run_conversion_batch_inner(
     let output_dir = settings.native.output_dir.clone().unwrap_or_default();
     let approved_output_root = resolve_real_path(Path::new(&output_dir))
         .map_err(|error| crate::io_error(&output_dir, "canonicalize", &error))?;
-    let mut inputs = inputs;
-    if let Some(files) = &settings.input_files {
-        inputs.splice(0..0, files.iter().cloned());
-    }
+    let mut all_inputs = settings.input_files.clone().unwrap_or_default();
+    all_inputs.extend(inputs);
+    let inputs = all_inputs;
     let to = settings.to.clone().unwrap_or_else(|| "html".to_owned());
     let format = crate::convert::native_format_spec(&to)
         .unwrap_or_else(|| FormatSpec::parse(&to))
@@ -164,7 +164,7 @@ pub(super) fn run_conversion_batch_inner(
         match slot.into_inner().ok().flatten() {
             Some(Ok(llms)) => {
                 converted += 1;
-                entries.extend(llms);
+                entries.push_all(llms);
             }
             Some(Err(error)) => {
                 failed += 1;
@@ -728,12 +728,11 @@ pub(super) fn prune_rule(clean_output: bool) -> Prune {
 }
 
 fn is_generated_weavon_html(path: &Path) -> bool {
-    use std::io::Read as _;
-    let Ok(file) = std::fs::File::open(path) else {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
     let mut head = Vec::with_capacity(2048);
-    if file.take(2048).read_to_end(&mut head).is_err() {
+    if crate::read_at_most(&mut file, 2048, &mut head).is_err() {
         return false;
     }
     let text = String::from_utf8_lossy(&head);

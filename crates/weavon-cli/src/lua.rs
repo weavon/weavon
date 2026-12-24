@@ -686,11 +686,8 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
         let limit = u64::try_from(max_bytes)
             .unwrap_or(u64::MAX)
             .saturating_add(1);
-        std::io::Read::read_to_end(
-            &mut std::io::Read::take(std::io::stdin(), limit),
-            &mut bytes,
-        )
-        .map_err(|error| crate::io_err_fmt(format_args!("<stdin>: {error}")))?;
+        crate::read_at_most(&mut std::io::stdin(), limit, &mut bytes)
+            .map_err(|error| crate::io_err_fmt(format_args!("<stdin>: {error}")))?;
         if bytes.len() > max_bytes {
             return Err(weavon::Error::Lua(
                 say!(

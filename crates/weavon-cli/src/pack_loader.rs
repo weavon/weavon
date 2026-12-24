@@ -3,7 +3,7 @@
 pub(crate) mod ocr;
 
 use crate::BoxError;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -225,7 +225,7 @@ fn installed_plugins(dir: &Path) -> (Vec<InstalledPlugin>, Vec<Refusal>) {
         Ok(Some(installed)) => {
             for name in &installed.names {
                 match installed.load_plugin(name) {
-                    Ok(plugin) => plugins.extend(plugin),
+                    Ok(plugin) => plugins.push_all(plugin),
                     Err(error) => refusals.push(Refusal {
                         error: installed.refused(name, &error).into(),
                         claims: vec![UnverifiedClaim::of(
@@ -357,7 +357,7 @@ impl Plugin {
         let Some((_, plugin, format)) = found else {
             return Ok((None, warnings));
         };
-        warnings.extend(chosen.map(|(_, other, _)| {
+        warnings.push_all(chosen.map(|(_, other, _)| {
             format!(
                 "The plugins {0} and {1} read the same input. Weavon uses {0}. To use {1}, remove {0} with weavon setup plugin {0} --undo.",
                 plugin.name, other.name

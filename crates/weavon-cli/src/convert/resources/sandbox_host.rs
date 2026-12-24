@@ -2,6 +2,7 @@
 //! that the caller names.
 
 use super::*;
+use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 
 /// The host of `--sandbox`: it reads only the local files and command-line
@@ -69,7 +70,7 @@ pub(crate) fn caller_font_files(settings: &Settings) -> HashSet<String> {
         if is_font_field(name) {
             match value {
                 MetaValue::MetaList(items) => {
-                    values.extend(items.iter().map(weavon_pdf::embedded_font_meta_text));
+                    values.push_all(items.iter().map(weavon_pdf::embedded_font_meta_text));
                 }
                 MetaValue::MetaBool(_) => {}
                 other => values.push(weavon_pdf::embedded_font_meta_text(other)),
@@ -498,7 +499,7 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
                 return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
             }
             let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            crate::read_at_most(&mut file, limit, &mut bytes)?;
             if bytes.len() > max {
                 let mut msg = say!("{}: file is larger than ", path);
                 weavon_data::push_usize(&mut msg, max);

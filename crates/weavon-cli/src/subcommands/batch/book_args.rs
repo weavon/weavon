@@ -319,12 +319,10 @@ pub(super) fn load_raw_book_config(
     cli: &BookCli,
     host: &mut dyn weavon::Host,
 ) -> Result<Option<crate::native::config::Loaded>> {
-    let native = crate::native::NativeSettings {
-        config: cli.config.clone(),
-        profile: cli.profile.clone(),
-        no_config: cli.no_config,
-        ..Default::default()
-    };
+    let mut native = crate::native::NativeSettings::default();
+    native.config.clone_from(&cli.config);
+    native.profile.clone_from(&cli.profile);
+    native.no_config = cli.no_config;
     crate::native::config::load(&native, cli.sandbox, &cli.positionals, None, host)
         .map_err(Into::into)
 }

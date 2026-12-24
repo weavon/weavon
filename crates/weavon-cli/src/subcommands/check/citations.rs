@@ -5,7 +5,7 @@
 //! of the document must have the text of their source.
 
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -220,7 +220,7 @@ impl<'a> CitationCheck<'a> {
         let checks = verify(&sources, &quotes, &options, &mut || true)
             .map_err(|error| opt_err!("weavon check: {}"; error))?;
         let pairs = quotes.iter().zip(&checks);
-        diagnostics.extend(pairs.filter_map(|(quote, check)| finding(quote, check)));
+        diagnostics.push_all(pairs.filter_map(|(quote, check)| finding(quote, check)));
         Ok((quotes, checks))
     }
 }

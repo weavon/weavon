@@ -11,6 +11,31 @@ pub(crate) trait CollectVec: Iterator + Sized {
         }
         items
     }
+
+    /// As `collect_vec`, and stops at the first error.
+    fn try_collect_vec<T, E>(self) -> Result<Vec<T>, E>
+    where
+        Self: Iterator<Item = Result<T, E>>,
+    {
+        let mut items = Vec::new();
+        for item in self {
+            items.push(item?);
+        }
+        Ok(items)
+    }
+}
+
+pub(crate) trait PushAll<T> {
+    /// As `extend`, with a smaller loop. Use it for lists that stay short.
+    fn push_all(&mut self, items: impl IntoIterator<Item = T>);
+}
+
+impl<T> PushAll<T> for Vec<T> {
+    fn push_all(&mut self, items: impl IntoIterator<Item = T>) {
+        for item in items {
+            self.push(item);
+        }
+    }
 }
 
 impl<I: Iterator> CollectVec for I {}

@@ -287,17 +287,15 @@ fn signal_exit_code(_: ExitStatus) -> i32 {
 #[cfg(unix)]
 fn end_with_parent() {
     let parent = std::os::unix::process::parent_id();
-    let _ = std::thread::Builder::new()
-        .name("weavon-parent".into())
-        .stack_size(32 << 10)
-        .spawn(move || {
-            loop {
-                std::thread::sleep(PARENT_POLL);
-                if std::os::unix::process::parent_id() != parent {
-                    std::process::exit(1);
-                }
+    let work = move || {
+        loop {
+            std::thread::sleep(PARENT_POLL);
+            if std::os::unix::process::parent_id() != parent {
+                std::process::exit(1);
             }
-        });
+        }
+    };
+    let _ = crate::start_thread("weavon-parent", 32 << 10, Box::new(work));
 }
 
 #[cfg(not(unix))]

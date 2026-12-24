@@ -27,6 +27,7 @@ pub(super) struct Args<'a> {
 impl<'a> Args<'a> {
     /// `known` is the packed text of the space-separated long option names of the subcommand, for the
     /// "did you mean?" hint.
+    #[inline(never)]
     pub(super) fn new(command: &'static str, known: u16, args: &'a [String]) -> Self {
         Args {
             rest: args.iter(),

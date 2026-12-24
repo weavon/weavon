@@ -3,7 +3,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::CollectVec as _;
+use crate::lists::{CollectVec as _, PushAll as _};
 use weavon::ast::Pandoc;
 use weavon::search_path::Platform;
 use weavon::shared::{IntoText, text_from};
@@ -91,7 +91,7 @@ pub(crate) fn candidates_with_extra(
 ) -> Vec<String> {
     let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
     if !path.contains(['/', '\\']) {
-        out.extend(
+        out.push_all(
             path_folders(path_variable, Platform::current())
                 .map(|dir| weavon::ast::join_text!(dir, "/", path)),
         );
@@ -479,7 +479,7 @@ fn is_wasm(path: &str) -> bool {
 mod wasm {
     use std::time::{Duration, Instant};
 
-    use crate::lists::CollectVec as _;
+    use crate::lists::{CollectVec as _, PushAll as _};
 
     use super::{Found, failure, on_path};
     use crate::Result;
@@ -597,7 +597,7 @@ mod wasm {
         }
         arguments.push("--".into());
         arguments.push(file.into());
-        arguments.extend(args.iter().cloned());
+        arguments.push_all(args.iter().cloned());
         arguments
     }
 
