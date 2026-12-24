@@ -19,14 +19,20 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the content of a block container whose open tag is the current token.
-    pub(crate) fn blocks_in(&mut self, tag: &str) -> Parse<Vec<Block>> {
+    pub(crate) fn blocks_in(&mut self) -> Parse<Vec<Block>> {
+        let element = self.element();
         self.nested(|parser| {
             parser.pos += 1;
-            let mut out = Vec::new();
-            while !parser.ends(tag) {
-                parser.block(&mut out)?;
+            if parser.ends(element) {
+                return Ok(Vec::new());
             }
-            Ok(out)
+            let mut out = Vec::with_capacity(4);
+            loop {
+                parser.block(&mut out)?;
+                if parser.ends(element) {
+                    return Ok(out);
+                }
+            }
         })
     }
 
@@ -50,23 +56,20 @@ impl<'a> Parser<'a> {
 
     fn block_untracked(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         self.step()?;
-        let Some(kind) = self.peek() else {
+        let Some(node) = self.peek() else {
             return Ok(());
         };
-        match kind {
-            CompactTokenView::Text(text)
+        match node {
+            Node::Text(text)
                 if is_blank(text)
                     && self.mode == TextMode::Normal
-                    && !matches!(
-                        self.view_at(self.pos + 1),
-                        Some(CompactTokenView::Open("style", _))
-                    ) =>
+                    && !matches!(self.node(self.pos + 1), Some(Node::Open(Tag::Style, _))) =>
             {
                 self.pos += 1;
                 Ok(())
             }
-            CompactTokenView::Open(name, attr_range) => self.block_element(name, attr_range, out),
-            CompactTokenView::Close("html" | "body" | "head") => {
+            Node::Open(tag, attr_range) => self.block_element(tag, attr_range, out),
+            Node::Close(Tag::Html | Tag::Body | Tag::Head) => {
                 self.pos += 1;
                 Ok(())
             }
@@ -76,13 +79,13 @@ impl<'a> Parser<'a> {
 
     fn block_element(
         &mut self,
-        name: &'a str,
+        tag: Tag,
         attr_range: AttrRange,
         out: &mut Vec<Block>,
     ) -> Parse<()> {
         if self.has(Extension::EpubHtmlExts)
             && self.has_epub_type_raw(attr_range)
-            && (is_block_name(name) || is_either_name(name))
+            && (tag.is_block() || tag.is_either())
         {
             let clean = self.clean_attrs(attr_range);
             let kinds = attribute(&clean, "epub:type").unwrap_or_default();
@@ -90,7 +93,7 @@ impl<'a> Parser<'a> {
                 "footnote" | "rearnote" => Some(Self::epub_note),
                 "footnotes" | "rearnotes" => Some(Self::endnotes),
                 "toc" => Some(Self::epub_contents),
-                _ if weavon_ast::is_name!(name, "section" | "aside" | "nav" | "article")
+                _ if matches!(tag, Tag::Section | Tag::Aside | Tag::Nav | Tag::Article)
                     && kinds.contains("chapter") =>
                 {
                     Some(Self::epub_chapter)
@@ -102,13 +105,13 @@ impl<'a> Parser<'a> {
             }
         }
         if self.raw_attr(attr_range, "role") == Some("doc-endnotes")
-            && (is_block_name(name) || is_either_name(name))
+            && (tag.is_block() || tag.is_either())
         {
             return self.attempt(out, Self::endnotes);
         }
         let divs = self.has(Extension::NativeDivs);
-        match name {
-            "html" | "body" => {
+        match tag {
+            Tag::Html | Tag::Body => {
                 self.set_lang(attr_range);
                 if self.depth == 0 {
                     self.pos += 1;
@@ -116,38 +119,38 @@ impl<'a> Parser<'a> {
                     // Inside another element, the blocks of the element run
                     // to its close tag or to the end of the input. A stray
                     // close tag between them is skipped.
-                    out.extend(self.blocks_in(name)?);
+                    out.extend(self.blocks_in()?);
                 }
                 Ok(())
             }
-            "!DOCTYPE" => {
+            Tag::Doctype => {
                 self.pos += 1;
                 Ok(())
             }
-            "head" => self.head(),
-            "p" => self.attempt(out, Self::para),
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.attempt(out, Self::header),
-            "blockquote" => {
-                let content = self.blocks_in("blockquote")?;
+            Tag::Head => self.head(),
+            Tag::P => self.attempt(out, Self::para),
+            _ if tag.is_heading() => self.attempt(out, Self::header),
+            Tag::Blockquote => {
+                let content = self.blocks_in()?;
                 out.push(Block::BlockQuote(fix_plains(content, false)));
                 Ok(())
             }
-            "pre" => self.attempt(out, Self::pre),
-            "ol" if self.in_endnotes && !self.in_note_list => self.attempt(out, Self::note_list),
-            "ul" | "ol" => self.attempt(out, Self::list),
-            "dl" => self.attempt(out, Self::definition_list),
-            "hr" => {
+            Tag::Pre => self.attempt(out, Self::pre),
+            Tag::Ol if self.in_endnotes && !self.in_note_list => self.attempt(out, Self::note_list),
+            Tag::Ul | Tag::Ol => self.attempt(out, Self::list),
+            Tag::Dl => self.attempt(out, Self::definition_list),
+            Tag::Hr => {
                 self.pos += 1;
-                self.skip_close("hr");
+                self.skip_close(Tag::Hr);
                 if !self.in_endnotes || self.in_note_list {
                     out.push(Block::HorizontalRule);
                 }
                 Ok(())
             }
-            "table" => self.attempt(out, crate::table::table),
+            Tag::Table => self.attempt(out, crate::table::table),
             // A `div` with the class `line-block` and other attributes is
             // unknown markup, also with `native_divs`.
-            "div"
+            Tag::Div
                 if self.has(Extension::LineBlocks)
                     && self.raw_attr(attr_range, "class") == Some("line-block") =>
             {
@@ -158,17 +161,15 @@ impl<'a> Parser<'a> {
                     Ok(())
                 }
             }
-            "div" | "section" | "header" | "aside" | "main" if divs => self.attempt(out, Self::div),
-            "figure" => self.attempt(out, Self::figure),
-            "script" if self.is_math_script() => self.plain_or_raw(out),
-            "iframe" => self.iframe(attr_range, out),
-            "script" | "style" | "textarea" => {
-                let end = match name {
-                    "script" => self.raw_element_end("script"),
-                    "style" => self.raw_element_end("style"),
-                    _ => self.raw_element_end("textarea"),
-                };
-                if let Some(raw) = self.skip_raw_escaped(end, name == "textarea") {
+            Tag::Div | Tag::Section | Tag::Header | Tag::Aside | Tag::Main if divs => {
+                self.attempt(out, Self::div)
+            }
+            Tag::Figure => self.attempt(out, Self::figure),
+            Tag::Script if self.is_math_script() => self.plain_or_raw(out),
+            Tag::Iframe => self.iframe(attr_range, out),
+            Tag::Script | Tag::Style | Tag::Textarea => {
+                let end = self.raw_element_end();
+                if let Some(raw) = self.skip_raw_escaped(end, tag == Tag::Textarea) {
                     out.push(Block::raw_block(Format::new("html"), raw));
                 }
                 Ok(())
@@ -186,17 +187,16 @@ impl<'a> Parser<'a> {
         }
         let start = self.pos;
         let mut end = start + 1;
-        while match self.view_at(end) {
-            Some(CompactTokenView::Comment(_)) => true,
-            Some(CompactTokenView::Text(text)) => is_blank(text),
+        while match self.node(end) {
+            Some(Node::Comment) => true,
+            Some(Node::Text(text)) => is_blank(text),
             _ => false,
         } {
             end += 1;
             self.step()?;
         }
-        match self.view_at(end) {
-            Some(CompactTokenView::Close("iframe")) => {}
-            None => {}
+        match self.node(end) {
+            Some(Node::Close(Tag::Iframe)) | None => {}
             _ => return self.plain_or_raw(out),
         }
         if src.is_empty() {
@@ -317,7 +317,10 @@ impl<'a> Parser<'a> {
     fn raw_block(&mut self, out: &mut Vec<Block>) {
         let silent = matches!(
             self.peek(),
-            Some(CompactTokenView::Open("!DOCTYPE" | "?xml", _) | CompactTokenView::Close("?xml"))
+            Some(
+                Node::Open(Tag::Doctype | Tag::XmlDeclaration, _)
+                    | Node::Close(Tag::XmlDeclaration)
+            )
         );
         if silent {
             self.pos += 1;
@@ -328,14 +331,14 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn skip_close(&mut self, name: &str) {
-        if matches!(self.peek(), Some(CompactTokenView::Close(close)) if close == name) {
+    pub(super) fn skip_close(&mut self, tag: Tag) {
+        if self.is_close(self.pos, tag) {
             self.pos += 1;
         }
     }
 
     fn para(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let exact = self.inlines_in_trimmed_exact("p")?;
+        let exact = self.inlines_in_trimmed_exact()?;
         if !exact.is_empty() || self.has(Extension::EmptyParagraphs) {
             out.push(Block::Para(exact));
         }
@@ -343,11 +346,16 @@ impl<'a> Parser<'a> {
     }
 
     fn header(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+        let Some(Node::Open(tag, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
-        let level = match name.as_bytes() {
-            [b'h', d @ b'1'..=b'6'] => i64::from(d - b'0'),
+        let level = match tag {
+            Tag::H1 => 1,
+            Tag::H2 => 2,
+            Tag::H3 => 3,
+            Tag::H4 => 4,
+            Tag::H5 => 5,
+            Tag::H6 => 6,
             _ => return Err(Stop::Fail),
         };
         let mut attr = match self.tokens.raw_attrs(attr_range) {
@@ -359,7 +367,7 @@ impl<'a> Parser<'a> {
             ),
             _ => to_heading_attr(&self.clean_attrs(attr_range)),
         };
-        let exact = self.inlines_in_trimmed_exact(name)?;
+        let exact = self.inlines_in_trimmed_exact()?;
         let id = std::mem::take(&mut attr.id);
         let id = if !id.is_empty() {
             HeadingId::Explicit(id)
@@ -382,14 +390,16 @@ impl<'a> Parser<'a> {
     }
 
     fn div(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+        let Some(Node::Open(tag, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
         let clean = self.clean_attrs(attr_range);
         let mut attr = to_attr(&clean);
-        match name {
-            "section" | "header" | "aside" => attr.classes.insert(0, text_from(name)),
-            "main" if attr.get("role").is_none() => {
+        match tag {
+            Tag::Section | Tag::Header | Tag::Aside => {
+                attr.classes.insert(0, text_from(self.token_text(self.pos)));
+            }
+            Tag::Main if attr.get("role").is_none() => {
                 attr.attributes
                     .insert_at(0, ("role".into_text(), "main".into_text()));
             }
@@ -398,7 +408,7 @@ impl<'a> Parser<'a> {
         if attr.get("role") == Some("main") {
             self.has_main_div = true;
         }
-        let content = self.blocks_in(name)?;
+        let content = self.blocks_in()?;
         if !attr.id.is_empty()
             && let Some(Block::Header(b)) = content.first()
             && let Ok(index) = b.1.id.parse::<usize>()
@@ -414,12 +424,12 @@ impl<'a> Parser<'a> {
     /// `rearnote`: its blocks are the note with its identifier, also without
     /// `native_divs`.
     fn epub_note(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+        let Some(Node::Open(_, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
         let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
         let refs_before = self.note_refs;
-        let content = self.blocks_in(name)?;
+        let content = self.blocks_in()?;
         let has_refs = self.note_refs > refs_before;
         self.notes.push(Note {
             id,
@@ -432,20 +442,14 @@ impl<'a> Parser<'a> {
     /// A block or either element whose `epub:type` is exactly `toc`: Pandoc
     /// drops it with its content.
     fn epub_contents(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, _)) = self.peek() else {
-            return Err(Stop::Fail);
-        };
-        self.blocks_in(name)?;
+        self.blocks_in()?;
         Ok(())
     }
 
     /// A `section`, `aside`, `nav` or `article` whose `epub:type` contains
     /// `chapter`: its blocks without a `Div`.
     fn epub_chapter(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, _)) = self.peek() else {
-            return Err(Stop::Fail);
-        };
-        out.append(&mut self.blocks_in(name)?);
+        out.append(&mut self.blocks_in()?);
         Ok(())
     }
 
@@ -454,12 +458,12 @@ impl<'a> Parser<'a> {
     /// an identifier is a note. The rest stays in a `Div` without the element
     /// name as a class, also without `native_divs`.
     fn endnotes(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+        let Some(Node::Open(_, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
         let attr = to_attr(&self.clean_attrs(attr_range));
         self.in_endnotes = true;
-        let content = self.blocks_in(name)?;
+        let content = self.blocks_in()?;
         self.in_endnotes = false;
         if !content.is_empty() {
             out.push(Block::div(attr, content));
@@ -475,24 +479,25 @@ impl<'a> Parser<'a> {
     /// the items only holds blocks, whatever its name is, and text fails the
     /// list. The list needs its close tag.
     fn note_list(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
+        let list = self.element();
         self.nested(|parser| {
             parser.pos += 1;
-            if matches!(parser.peek(), Some(CompactTokenView::Text(text)) if is_blank(text)) {
+            if matches!(parser.peek(), Some(Node::Text(text)) if is_blank(text)) {
                 parser.pos += 1;
             }
             let mut dropped = Vec::new();
-            while !parser.ends("ol") {
+            while !parser.ends(list) {
                 parser.step()?;
                 let after_item = parser.in_note_list;
                 match parser.peek() {
-                    Some(CompactTokenView::Open("li", attr_range)) => {
+                    Some(Node::Open(Tag::Li, attr_range)) => {
                         if !parser.in_endnotes {
                             return Err(Stop::Fail);
                         }
                         parser.in_note_list = true;
                         let id = parser.item_id(attr_range);
                         let refs_before = parser.note_refs;
-                        let content = parser.blocks_in("li")?;
+                        let content = parser.blocks_in()?;
                         if !id.is_empty() {
                             let has_refs = parser.note_refs > refs_before;
                             parser.notes.push(Note {
@@ -503,18 +508,18 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
-                    Some(CompactTokenView::Close(_)) => return Err(Stop::Fail),
-                    Some(CompactTokenView::Comment(_)) if after_item => parser.pos += 1,
-                    Some(CompactTokenView::Text(text)) if after_item => {
+                    Some(Node::Close(_)) => return Err(Stop::Fail),
+                    Some(Node::Comment) if after_item => parser.pos += 1,
+                    Some(Node::Text(text)) if after_item => {
                         if !is_blank(text) {
                             return Err(Stop::Fail);
                         }
                         parser.pos += 1;
                     }
-                    Some(CompactTokenView::Open(name, _)) if after_item => {
-                        dropped = parser.blocks_in(name)?;
+                    Some(Node::Open(..)) if after_item => {
+                        dropped = parser.blocks_in()?;
                     }
-                    Some(CompactTokenView::Text(_)) => parser.plain_or_raw(&mut dropped)?,
+                    Some(Node::Text(_)) => parser.plain_or_raw(&mut dropped)?,
                     _ => parser.block(&mut dropped)?,
                 }
                 dropped.clear();
@@ -562,16 +567,16 @@ impl<'a> Parser<'a> {
         while let Some(kind) = self.peek() {
             self.check_deadline_at_token(self.pos)?;
             match kind {
-                CompactTokenView::Close("head") => {
+                Node::Close(Tag::Head) => {
                     self.pos += 1;
                     return Ok(());
                 }
-                CompactTokenView::Open("body", _) => return Ok(()),
-                CompactTokenView::Close("td" | "th") => return Ok(()),
-                CompactTokenView::Open(name, attr_range) => {
+                Node::Open(Tag::Body, _) => return Ok(()),
+                Node::Close(Tag::Td | Tag::Th) => return Ok(()),
+                Node::Open(tag, attr_range) => {
                     self.pos += 1;
-                    match name {
-                        "title" => {
+                    match tag {
+                        Tag::Title => {
                             // The title ends at the first open tag or at the
                             // end of the input. A comment or a close tag
                             // before it is raw HTML.
@@ -581,25 +586,28 @@ impl<'a> Parser<'a> {
                             loop {
                                 self.check_deadline_at_token(self.pos)?;
                                 match self.peek() {
-                                    Some(CompactTokenView::Text(text)) => {
+                                    Some(Node::Text(text)) => {
                                         self.pos += 1;
                                         self.text(text, &mut inlines);
                                     }
-                                    Some(CompactTokenView::Comment(_)) => {
+                                    Some(Node::Comment) => {
                                         self.raw_inline(&mut inlines);
                                     }
                                     // The close tag of a block: the title has no value.
-                                    Some(CompactTokenView::Close(name))
-                                        if is_block_name(name)
-                                            && !weavon_ast::is_name!(
-                                                name,
-                                                "title" | "script" | "style" | "?xml"
+                                    Some(Node::Close(tag))
+                                        if tag.is_block()
+                                            && !matches!(
+                                                tag,
+                                                Tag::Title
+                                                    | Tag::Script
+                                                    | Tag::Style
+                                                    | Tag::XmlDeclaration
                                             ) =>
                                     {
                                         failed = true;
                                         break;
                                     }
-                                    Some(CompactTokenView::Close(name)) if name != "title" => {
+                                    Some(Node::Close(tag)) if tag != Tag::Title => {
                                         self.raw_inline(&mut inlines);
                                     }
                                     _ => break,
@@ -614,7 +622,7 @@ impl<'a> Parser<'a> {
                                 self.recycle_inlines(inlines);
                             }
                         }
-                        "meta" => {
+                        Tag::Meta => {
                             let clean = self.clean_attrs(attr_range);
                             let name = attribute(&clean, "name").unwrap_or_default();
                             if !name.is_empty() {
@@ -631,7 +639,7 @@ impl<'a> Parser<'a> {
                                 self.set_meta(name, value, false);
                             }
                         }
-                        "base" => {
+                        Tag::Base => {
                             let clean = self.clean_attrs(attr_range);
                             if let Some(href) = attribute(&clean, "href") {
                                 self.base = uri_parts(href).map(|parts| BaseUri::new(&parts));

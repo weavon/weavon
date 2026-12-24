@@ -166,6 +166,10 @@ pub(crate) fn quoted_text_inlines(
     }
 }
 
+pub(crate) fn is_plain_word(text: &str, extensions: Extensions) -> bool {
+    !text.is_empty() && plain_gaps(text, TextMode::Normal, extensions) == Some(0)
+}
+
 fn plain_gaps(text: &str, mode: TextMode, extensions: Extensions) -> Option<usize> {
     let bytes = text.as_bytes();
     let (chunks, tail) = bytes.as_chunks::<8>();

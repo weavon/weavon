@@ -21,6 +21,7 @@ mod readability;
 #[cfg(test)]
 mod span_tests;
 mod table;
+mod tag;
 mod text;
 
 use std::sync::Arc;
