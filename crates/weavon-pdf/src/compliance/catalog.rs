@@ -208,10 +208,16 @@ pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool
             return appearance_defect(doc, annot, subtype, appearance);
         }
         let rect = doc.lookup(annot, "Rect").unwrap_or(Object::Null);
-        let mut number = |value: &Object| doc.resolve(value).ok()?.as_f64();
-        let mut is_same = |a, b| number(a).is_some_and(|a| number(b) == Some(a));
-        let is_point = matches!(rect.as_array(), Some([x0, y0, x1, y1, ..])
-            if is_same(x0, x1) && is_same(y0, y1));
+        let is_point = match rect.as_array() {
+            Some([x0, y0, x1, y1, rest @ ..]) if doc.visit(rest.len()) => {
+                let mut number = |value: &Object| doc.resolve(value).ok()?.as_f64();
+                let mut is_same = |a, b| number(a).is_some_and(|a| number(b) == Some(a));
+                is_same(x0, x1)
+                    && is_same(y0, y1)
+                    && rest.iter().all(|value| number(value).is_some())
+            }
+            _ => false,
+        };
         if is_point || matches!(subtype, "Popup" | "Link") {
             ""
         } else {
