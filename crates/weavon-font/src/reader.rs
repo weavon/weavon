@@ -1,5 +1,7 @@
 //! Bounds-checked big-endian reads from untrusted bytes.
 
+use std::cmp::Ordering;
+
 /// Returns `len` bytes of `data` that start at `offset`.
 pub(crate) fn slice(data: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
     data.get(offset..offset.checked_add(len)?)
@@ -23,6 +25,11 @@ pub(crate) fn u16_at(data: &[u8], offset: usize) -> Option<u16> {
 /// Reads a big-endian `i16` at `offset`.
 pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
+}
+
+/// Reads a signed number with 14 fraction bits.
+pub(crate) fn f2dot14_at(data: &[u8], offset: usize) -> Option<f32> {
+    i16_at(data, offset).map(|v| f32::from(v) / 16384.0)
 }
 
 pub(crate) fn u24_at(data: &[u8], offset: usize) -> Option<usize> {
@@ -65,7 +72,7 @@ pub(crate) fn binary_search(
     start: usize,
     count: usize,
     size: usize,
-    mut cmp: impl FnMut(usize) -> Option<std::cmp::Ordering>,
+    mut cmp: impl FnMut(usize) -> Option<Ordering>,
 ) -> Option<usize> {
     let mut lo = 0usize;
     let mut hi = count;
@@ -74,29 +81,39 @@ pub(crate) fn binary_search(
         let offset = start.checked_add(mid.checked_mul(size)?)?;
         slice(data, offset, size)?;
         match cmp(offset)? {
-            std::cmp::Ordering::Less => lo = mid + 1,
-            std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => return Some(offset),
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Some(offset),
         }
     }
     None
 }
 
-pub(crate) fn find_range(
+/// The place of the first and the last value of a record. The record is for
+/// all values between these two values.
+pub(crate) type Ends = [usize; 2];
+
+/// A record starts with its only value.
+pub(crate) const KEY: Ends = [0, 0];
+/// A record starts with its first value and its last value.
+pub(crate) const RANGE: Ends = [0, 2];
+
+/// Finds the record of `value` in a sorted array of fixed-size records.
+pub(crate) fn find_record(
     data: &[u8],
     start: usize,
     count: usize,
     size: usize,
+    [first, last]: Ends,
     value: u16,
 ) -> Option<usize> {
     binary_search(data, start, count, size, |at| {
-        let (first, last) = (u16_at(data, at)?, u16_at(data, at + 2)?);
-        Some(if last < value {
-            std::cmp::Ordering::Less
-        } else if first > value {
-            std::cmp::Ordering::Greater
+        Some(if u16_at(data, at + last)? < value {
+            Ordering::Less
+        } else if u16_at(data, at + first)? > value {
+            Ordering::Greater
         } else {
-            std::cmp::Ordering::Equal
+            Ordering::Equal
         })
     })
 }
