@@ -1,6 +1,7 @@
 //! The parts of XML that a reader does not show, and the text without them.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use super::pattern::xml_units;
 
@@ -79,14 +80,18 @@ const INLINE_ELEMENTS: &str = "a abbr acronym b bdi bdo big br cite code data de
     input ins kbd mark nobr q rb rp rt rtc ruby s samp small span strike strong sub sup time tt u \
     var wbr";
 
+pub(crate) fn is_inline_element(local: &str) -> bool {
+    let mut names = INLINE_ELEMENTS.split_ascii_whitespace();
+    names.any(|known| known.eq_ignore_ascii_case(local))
+}
+
 fn inline_tag_len(text: &str) -> Option<usize> {
     let tag = text.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     let end = name.find(|c: char| matches!(c, '/' | '<' | '>') || c.is_whitespace())?;
     let name = cut(name, end).0;
     let local = name.split_once(':').map_or(name, |(_, local)| local);
-    let mut names = INLINE_ELEMENTS.split_ascii_whitespace();
-    if !names.any(|known| known.eq_ignore_ascii_case(local)) {
+    if !is_inline_element(local) {
         return None;
     }
     let mut quote = None;
@@ -200,6 +205,26 @@ fn shown_with(text: &str, divides_at_references: bool) -> Shown<'_> {
     }
 }
 
+fn push_after_markup(text: &mut String, new: &str, markup_divider: &str) {
+    if divides(text.chars().next_back(), new.chars().next()) {
+        text.push_str(markup_divider);
+    }
+    text.push_str(new);
+}
+
+/// The places must be in the order of the text and must not overlap.
+pub(super) fn without(text: &str, places: &[Range<usize>], markup_divider: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for place in places {
+        let before = text.get(at..place.start).unwrap_or_default();
+        push_after_markup(&mut out, before, markup_divider);
+        at = place.end;
+    }
+    push_after_markup(&mut out, text.get(at..).unwrap_or_default(), markup_divider);
+    out
+}
+
 pub(super) struct Bare<'t> {
     pub(super) text: String,
     pub(super) removed: Vec<&'t str>,
@@ -222,12 +247,7 @@ pub(super) fn bare<'t>(
     let last = pieces.iter().rposition(is_inside).unwrap_or_default();
     let mut text = String::with_capacity(packet.len());
     let mut removed = Vec::new();
-    let add = |text: &mut String, new: &str| {
-        if divides(text.chars().next_back(), new.chars().next()) {
-            text.push_str(markup_divider);
-        }
-        text.push_str(new);
-    };
+    let add = |text: &mut String, new: &str| push_after_markup(text, new, markup_divider);
     for (index, piece) in pieces.into_iter().enumerate() {
         match piece {
             Piece::Text(raw) => add(&mut text, raw),
