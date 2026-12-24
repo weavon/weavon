@@ -27,7 +27,8 @@ pub(super) fn has_word(words: &str, word: &str) -> bool {
     !word.is_empty() && words.split(' ').any(|other| other == word)
 }
 
-pub(super) fn rule(name: &str, parent: &str, modern: bool) -> Rule {
+/// Returns the rule of an element in its parent. `base` is its [`base_rule`].
+pub(super) fn rule(name: &str, parent: &str, base: Rule) -> Rule {
     let block = Rename("div", "");
     let (parents, misplaced) = weavon_ast::match_name! { name,
         "li" => ("ul ol menu dir", block),
@@ -41,10 +42,10 @@ pub(super) fn rule(name: &str, parent: &str, modern: bool) -> Rule {
         "summary" => ("details", block),
         "figcaption" => ("figure", block),
         "rt" | "rp" => ("ruby", Unwrap),
-        _ => return base_rule(name, modern),
+        _ => return base,
     };
     if has_word(parents, parent) {
-        base_rule(name, modern)
+        base
     } else {
         misplaced
     }
@@ -262,7 +263,7 @@ pub(super) fn implied_child(parent: &str, name: &str, modern: bool) -> Option<&'
 
 /// Returns the open elements that end at the start of an element, and the
 /// elements that hide more of them.
-pub(super) fn ends_and_limits(name: &str) -> (&'static str, &'static str) {
+pub(super) fn ends_and_limits(name: &str, block: bool) -> (&'static str, &'static str) {
     weavon_ast::match_name! { name,
         "li" => ("li", "ul ol menu dir"),
         "dt" | "dd" => ("dt dd", "dl"),
@@ -271,7 +272,7 @@ pub(super) fn ends_and_limits(name: &str) -> (&'static str, &'static str) {
         "thead" | "tbody" | "tfoot" => ("thead tbody tfoot caption colgroup", "table"),
         "option" | "optgroup" => ("option", "select datalist"),
         "rt" | "rp" => ("rt rp", "ruby"),
-        _ => if is_block(name) {
+        _ => if block {
             ("p", "td th caption button object")
         } else {
             ("", "")
