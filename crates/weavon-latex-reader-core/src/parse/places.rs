@@ -358,8 +358,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// Applies the changed words that the marks do not have yet. Each lookahead
-    /// calls this before it uses the marks.
+    /// Applies the changed words that the marks do not have yet.
     #[inline]
     pub fn read_changed_words(&self) {
         if let Some(marks) = self.conditionals.get()
@@ -506,22 +505,29 @@ impl<'a, 'c> Parser<'a, 'c> {
         let first_input = self.input_place(self.raw_position());
         let mut input = table.input.borrow_mut();
         let wanted = if place > inputs { first_input } else { place };
-        for at in input.len()..=wanted {
+        while input.len() <= wanted {
+            let at = input.len();
             self.scanned.set(self.scanned.get() + 1);
             let index = inputs - at;
-            let closes = match (self.skips.jumps.get(index), self.tokens.get(index)) {
-                (Some(skip), _) => input.copy_at(inputs - skip.to),
-                (None, Some(tok)) => match (conditionals == Conditionals::Evaluated)
-                    .then(|| self.after_conditional_word(index, tok))
-                    .flatten()
-                {
-                    Some(next) => Closes {
-                        live: input.copy_at(at - 1).live + 1,
-                        ..input.copy_at(inputs - next)
-                    },
-                    None => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+            let mut next = None;
+            if conditionals == Conditionals::Evaluated
+                && let Some(tok) = self.tokens.get(index)
+                && self.conditional_word(tok).is_some()
+                && self.skips.jumps.get(index).is_none()
+            {
+                // The evaluation can change the table.
+                drop(input);
+                next = (self.cold.after_conditional_word)(self, index);
+                input = table.input.borrow_mut();
+            }
+            let closes = match (self.skips.jumps.get(index), self.tokens.get(index), next) {
+                (Some(skip), ..) => input.copy_at(inputs - skip.to),
+                (None, Some(_), Some(next)) => Closes {
+                    live: input.copy_at(at - 1).live + 1,
+                    ..input.copy_at(inputs - next)
                 },
-                (None, None) => Closes::default(),
+                (None, Some(tok), None) => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+                (None, None, _) => Closes::default(),
             };
             input.push(closes);
         }
