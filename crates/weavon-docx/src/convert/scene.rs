@@ -70,11 +70,11 @@ pub(super) struct SceneFill {
     previous_headers: HeaderSet,
     previous_footers: HeaderSet,
     pending_story_parts: Vec<(String, StoryId)>,
-    part_stories: HashMap<String, StoryId>,
+    part_stories: Vec<(String, StoryId)>,
     /// The properties below the paragraph style. They are the document
     /// defaults, with the properties of the table style in a table cell.
     base: (ParaProps, RunProps),
-    images: HashMap<String, Text>,
+    images: Vec<(String, Text)>,
     in_body: bool,
     /// The file has the layout rules of Word 2010 or earlier, where the indent
     /// of a table is the place of its text and not of its edge.
@@ -127,9 +127,9 @@ impl SceneFill {
             previous_headers: HeaderSet::default(),
             previous_footers: HeaderSet::default(),
             pending_story_parts: Vec::new(),
-            part_stories: HashMap::new(),
+            part_stories: Vec::new(),
             base,
-            images: HashMap::new(),
+            images: Vec::new(),
             in_body: true,
             table_text_at_indent: compatibility_mode(settings.as_ref()) < 15,
             depth: 0,
@@ -147,7 +147,7 @@ impl SceneFill {
         ns: &DocxNs,
         child: ElemRef<'_>,
         added: &[BodyItem],
-        images: HashMap<String, Text>,
+        images: Vec<(String, Text)>,
         rels: &RelsIndex,
         rels_part: &str,
     ) {
@@ -323,8 +323,12 @@ impl SceneFill {
             else {
                 continue;
             };
-            let story = match self.part_stories.get(&path) {
-                Some(story) => *story,
+            let story = match self
+                .part_stories
+                .iter()
+                .find_map(|(k, v)| (*k == path).then_some(*v))
+            {
+                Some(story) => story,
                 None => {
                     let story = if header {
                         self.b.header()
@@ -335,7 +339,7 @@ impl SceneFill {
                         self.failed = true;
                         return set;
                     };
-                    self.part_stories.insert(path.clone(), story);
+                    self.part_stories.push((path.clone(), story));
                     self.pending_story_parts.push((path, story));
                     story
                 }
@@ -694,7 +698,14 @@ impl SceneFill {
         out: &mut ParaRuns,
     ) {
         let mut rids = picture_rids(ns, shape).into_iter().flatten();
-        if let Some(src) = rids.find_map(|rid| self.images.get(rid)).cloned() {
+        if let Some(src) = rids
+            .find_map(|rid| {
+                self.images
+                    .iter()
+                    .find_map(|(k, v)| (k == rid).then_some(v))
+            })
+            .cloned()
+        {
             self.drawing(frame.clone(), picture(ns, shape, src), format, out);
         }
         if self.in_body {

@@ -439,7 +439,7 @@ type CellSources = Vec<(PandocCell, u32)>;
 /// Only active levels need storage. A nested list can finish before its parent.
 #[derive(Default)]
 struct ListCounters {
-    levels: Vec<(i64, HashMap<Text, i64>)>,
+    levels: Vec<(i64, Vec<(Text, i64)>)>,
 }
 
 impl ListCounters {
@@ -451,18 +451,27 @@ impl ListCounters {
 
     fn previous(&self, level: i64, id: &str) -> Option<i64> {
         let index = self.levels.binary_search_by_key(&level, |&(n, _)| n).ok()?;
-        self.levels.at(index).1.get(id).copied()
+        self.levels
+            .at(index)
+            .1
+            .iter()
+            .find_map(|(k, v)| (k.as_str() == id).then_some(*v))
     }
 
     fn record(&mut self, level: i64, id: Text, value: i64) {
         let index = match self.levels.binary_search_by_key(&level, |&(n, _)| n) {
             Ok(index) => index,
             Err(index) => {
-                self.levels.insert_at(index, (level, HashMap::new()));
+                self.levels.insert_at(index, (level, Vec::new()));
                 index
             }
         };
-        self.levels.at_mut(index).1.insert(id, value);
+        let entries = &mut self.levels.at_mut(index).1;
+        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == id) {
+            *existing = value;
+        } else {
+            entries.push((id, value));
+        }
     }
 }
 
@@ -515,8 +524,9 @@ struct Converter<'a, 'b> {
     max_expanded_nodes: usize,
     expanded_text_bytes_used: u64,
     max_expanded_text_bytes: u64,
-    media_cache: HashMap<String, Option<Text>>,
-    body_images: HashMap<String, Text>,
+    media_index: HashMap<String, usize>,
+    media_cache: Vec<Option<Text>>,
+    body_images: Vec<(String, Text)>,
     raw_scratch: Vec<RawInline>,
     // Runs hold indices into these buffers. A nested paragraph uses only their tails.
     run_atoms: Vec<RunAtom>,
@@ -591,8 +601,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             max_expanded_nodes,
             expanded_text_bytes_used: 0,
             max_expanded_text_bytes,
-            media_cache: HashMap::new(),
-            body_images: HashMap::new(),
+            media_index: HashMap::new(),
+            media_cache: Vec::new(),
+            body_images: Vec::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::with_capacity(512),

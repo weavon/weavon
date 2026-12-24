@@ -382,12 +382,7 @@ fn property(value: &MetaValue) -> String {
 
 pub(super) fn iso_time(seconds: i64) -> String {
     let (year, month, day) = civil_date(seconds.div_euclid(86_400));
-    weavon_data::iso_datetime(
-        year,
-        month as u8,
-        day as u8,
-        seconds.rem_euclid(86_400) as u64,
-    )
+    weavon_data::iso_datetime(year, month, day, seconds.rem_euclid(86_400) as u64)
 }
 
 pub(super) const MIN_BODY_PART_BYTES: usize = 1 << 18;

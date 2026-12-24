@@ -294,10 +294,7 @@ pub(super) fn write_nodes(out: &mut Xml, nodes: &[XmlNode]) {
 
 /// Writes elements of a reference document on one line.
 #[inline(never)]
-pub(super) fn write_elements<'a>(
-    out: &mut Xml,
-    elements: &mut dyn Iterator<Item = &'a XmlElement>,
-) {
+pub(super) fn write_elements(out: &mut Xml, elements: &mut dyn Iterator<Item = &XmlElement>) {
     write_steps(out, elements.map(Step::Element).collect());
 }
 

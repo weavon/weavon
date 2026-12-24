@@ -156,7 +156,10 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         // Compat mode reports a failed fetch in `prepare_media`, before the render.
-        let cached = self.fetched.get(target.url.as_str());
+        let cached = self
+            .fetched_index
+            .get(target.url.as_str())
+            .map(|&idx| &self.fetched[idx]);
         if self.native || !matches!(cached, Some(Fetched::Failed(_))) {
             let message = match cached {
                 Some(Fetched::Failed(FetchFail::InvalidScheme)) => {
@@ -196,7 +199,7 @@ impl Renderer<'_> {
             .min(self.budget.remaining() as u64);
         let mut svgs: Vec<(String, Vec<u8>)> = Vec::new();
         for source in sources {
-            if !self.fetched.contains_key(source.as_str()) {
+            if !self.fetched_index.contains_key(source.as_str()) {
                 let fetched = match fetch(self.context, &source, limit) {
                     Ok((bytes, declared)) => {
                         if compat_type(&source, declared.as_deref()) == SVG {
@@ -206,9 +209,15 @@ impl Renderer<'_> {
                     }
                     Err(fail) => Fetched::Failed(fail),
                 };
-                self.fetched.insert(source.to_string(), fetched);
+                let idx = self.fetched.len();
+                self.fetched.push(fetched);
+                self.fetched_index.insert(source.to_string(), idx);
             }
-            if let Some(Fetched::Failed(fail)) = self.fetched.get(source.as_str()) {
+            if let Some(Fetched::Failed(fail)) = self
+                .fetched_index
+                .get(source.as_str())
+                .map(|&idx| &self.fetched[idx])
+            {
                 let message = if self.context.host().is_sandboxed() {
                     let name = if is_web_url(&source) {
                         source.to_string()
@@ -241,7 +250,11 @@ impl Renderer<'_> {
         svgs.sort_cold_by(|a, b| a.0.cmp(&b.0));
         for (source, svg) in svgs {
             let png = self.rsvg(&source, &svg);
-            self.svg_copies.insert(source, png);
+            if let Some((_, existing)) = self.svg_copies.iter_mut().find(|(k, _)| k == &source) {
+                *existing = png;
+            } else {
+                self.svg_copies.push((source, png));
+            }
         }
     }
 
@@ -351,17 +364,20 @@ impl Renderer<'_> {
             .limits
             .max_resource_size
             .min(self.budget.remaining() as u64);
-        let fetched = match self.fetched.get_mut(source) {
-            Some(Fetched::Failed(_) | Fetched::Used) => None,
-            Some(cached) => match std::mem::replace(cached, Fetched::Used) {
-                Fetched::Image(bytes, declared) => Some((bytes, declared)),
+        let fetched = match self.fetched_index.get(source).copied() {
+            Some(idx) => match &mut self.fetched[idx] {
                 Fetched::Failed(_) | Fetched::Used => None,
+                cached => match std::mem::replace(cached, Fetched::Used) {
+                    Fetched::Image(bytes, declared) => Some((bytes, declared)),
+                    Fetched::Failed(_) | Fetched::Used => None,
+                },
             },
             None => match fetch(self.context, source, limit) {
                 Ok(pair) => Some(pair),
                 Err(fail) => {
-                    self.fetched
-                        .insert(source.to_owned(), Fetched::Failed(fail));
+                    let idx = self.fetched.len();
+                    self.fetched.push(Fetched::Failed(fail));
+                    self.fetched_index.insert(source.to_owned(), idx);
                     None
                 }
             },
@@ -418,7 +434,12 @@ impl Renderer<'_> {
                 }
             }
         } else if mime == SVG {
-            copy = match self.svg_copies.remove(source).flatten() {
+            let png = self
+                .svg_copies
+                .iter()
+                .position(|(k, _)| k == source)
+                .and_then(|pos| self.svg_copies.swap_remove(pos).1);
+            copy = match png {
                 Some(png) => SvgCopy::Png(png),
                 None => SvgCopy::Missing,
             };

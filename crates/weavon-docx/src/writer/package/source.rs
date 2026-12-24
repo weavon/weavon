@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
@@ -199,7 +199,7 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
         settings: None,
         parts: Vec::new(),
         order: Vec::new(),
-        types: HashMap::new(),
+        types: Vec::new(),
         used: 0,
         source: None,
     };

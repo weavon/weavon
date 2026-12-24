@@ -318,9 +318,11 @@ struct StyleDef {
 pub(super) struct StyleTable {
     pub(super) para: ParaProps,
     pub(super) run: RunProps,
-    styles: HashMap<String, StyleDef>,
+    style_index: HashMap<String, usize>,
+    style_defs: Vec<StyleDef>,
     default_para: Option<String>,
-    resolved: HashMap<String, (ParaProps, RunProps)>,
+    resolved_index: HashMap<String, usize>,
+    resolved_vals: Vec<(ParaProps, RunProps)>,
     default_table: Option<String>,
 }
 
@@ -377,20 +379,28 @@ impl StyleTable {
                     .unwrap_or_default(),
                 table: (kind == "table").then(|| TableStyle::read(&ns, style)),
             };
-            table.styles.entry(id.to_owned()).or_insert(def);
+            if !table.style_index.contains_key(id) {
+                let idx = table.style_defs.len();
+                table.style_defs.push(def);
+                table.style_index.insert(id.to_owned(), idx);
+            }
         }
         table
     }
 
+    fn style(&self, id: &str) -> Option<&StyleDef> {
+        self.style_defs.get(*self.style_index.get(id)?)
+    }
+
     pub(super) fn para_style<'a>(&'a self, pstyle: Option<&'a str>) -> Option<&'a str> {
         pstyle
-            .filter(|id| self.styles.get(*id).is_some_and(|def| def.table.is_none()))
+            .filter(|id| self.style(id).is_some_and(|def| def.table.is_none()))
             .or(self.default_para.as_deref())
     }
 
     pub(super) fn resolve(&mut self, id: &str) -> (ParaProps, RunProps) {
-        if let Some(hit) = self.resolved.get(id) {
-            return hit.clone();
+        if let Some(&idx) = self.resolved_index.get(id) {
+            return self.resolved_vals[idx].clone();
         }
         let mut chain = Vec::new();
         let mut next = Some(id);
@@ -398,7 +408,7 @@ impl StyleTable {
             if chain.len() >= MAX_BASED_ON_CHAIN || chain.contains(&at) {
                 break;
             }
-            let Some(def) = self.styles.get(at).filter(|def| def.table.is_none()) else {
+            let Some(def) = self.style(at).filter(|def| def.table.is_none()) else {
                 break;
             };
             chain.push(at);
@@ -407,13 +417,15 @@ impl StyleTable {
         let mut para = ParaProps::default();
         let mut run = RunProps::default();
         for at in chain.iter().rev() {
-            if let Some(def) = self.styles.get(*at) {
+            if let Some(def) = self.style(at) {
                 para.over(&def.para);
                 run.over(&def.run);
             }
         }
         let out = (para, run);
-        self.resolved.insert(id.to_owned(), out.clone());
+        let idx = self.resolved_vals.len();
+        self.resolved_vals.push(out.clone());
+        self.resolved_index.insert(id.to_owned(), idx);
         out
     }
 
@@ -421,7 +433,7 @@ impl StyleTable {
     /// with the styles that it is based on.
     pub(super) fn table(&self, id: Option<&str>) -> TableStyle {
         let table = |at: &str| {
-            let def = self.styles.get(at)?;
+            let def = self.style(at)?;
             Some((def.based_on.as_deref(), def.table.as_ref()?))
         };
         let mut chain = Vec::new();

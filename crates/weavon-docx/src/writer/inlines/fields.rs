@@ -54,7 +54,14 @@ impl Renderer<'_> {
             .find(|(k, _)| k == id)
             .map(|(_, v)| v)?
         {
-            CrossRef::Caption => (self.bookmark_target(self.caption_bookmarks.get(id)?), false),
+            CrossRef::Caption => (
+                self.bookmark_target(
+                    self.caption_bookmarks
+                        .iter()
+                        .find_map(|(k, v)| (k == id).then_some(v.as_str()))?,
+                ),
+                false,
+            ),
             CrossRef::Bookmark => (self.bookmark_target(id), false),
             CrossRef::Heading {
                 text,

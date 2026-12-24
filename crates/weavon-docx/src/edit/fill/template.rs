@@ -320,14 +320,14 @@ struct Frame {
 }
 
 fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
-    let mut tag_paragraphs = BTreeSet::new();
-    tag_paragraphs.extend(
-        template
-            .sections
-            .iter()
-            .filter(|section| section.shape == Shape::Paragraphs)
-            .flat_map(|section| [section.open.unit, section.close.unit]),
-    );
+    let mut tag_paragraphs: Vec<usize> = template
+        .sections
+        .iter()
+        .filter(|section| section.shape == Shape::Paragraphs)
+        .flat_map(|section| [section.open.unit, section.close.unit])
+        .collect();
+    tag_paragraphs.sort_cold();
+    tag_paragraphs.dedup();
     let mut entries: Vec<Entry> = template
         .sections
         .iter()
@@ -342,7 +342,7 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
                 .units
                 .iter()
                 .enumerate()
-                .filter(|(at, _)| !tag_paragraphs.contains(at))
+                .filter(|(at, _)| tag_paragraphs.binary_search(at).is_err())
                 .map(|(at, unit)| Entry {
                     range: unit.range.clone(),
                     kind: EntryKind::Unit(at),

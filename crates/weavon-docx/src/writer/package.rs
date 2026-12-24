@@ -3,7 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use weavon_ast::SortCold as _;
 
 use crate::Result;
@@ -102,7 +102,7 @@ pub(super) struct Reference {
     /// parts of the reference in this order.
     order: Vec<String>,
     relations: Vec<Relationship>,
-    types: HashMap<String, String>,
+    types: Vec<(String, String)>,
     width: i64,
     /// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images, from the
     /// first `w:sectPr` of the document.
@@ -140,7 +140,7 @@ impl Reference {
             parts: Vec::new(),
             order: Vec::new(),
             relations: Vec::new(),
-            types: HashMap::new(),
+            types: Vec::new(),
             width: 7920,
             page_points: None,
             used: 0,
@@ -253,7 +253,7 @@ impl Reference {
                 self.numbering = xml;
             }
         }
-        let mut defaults = HashMap::new();
+        let mut defaults: Vec<(String, String)> = Vec::new();
         if let Some(types) = part(TYPES, context)? {
             for element in types.root.elements() {
                 if let Some(mime) = element.attr_unqualified("ContentType") {
@@ -261,9 +261,13 @@ impl Reference {
                         .attr_unqualified("PartName")
                         .and_then(|name| name.strip_prefix('/'))
                     {
-                        self.types.insert(name.to_owned(), mime.to_owned());
+                        set_pair(&mut self.types, name.to_owned(), mime.to_owned());
                     } else if let Some(extension) = element.attr_unqualified("Extension") {
-                        defaults.insert(extension.to_ascii_lowercase(), mime.to_owned());
+                        set_pair(
+                            &mut defaults,
+                            extension.to_ascii_lowercase(),
+                            mime.to_owned(),
+                        );
                     }
                 }
             }
@@ -333,11 +337,10 @@ impl Reference {
                 }
             }
             if let Some(extension) = path.rsplit('.').next()
-                && let Some(mime) = defaults.get(&extension.to_ascii_lowercase())
+                && let Some(mime) = get_pair(&defaults, &extension.to_ascii_lowercase())
+                && get_pair(&self.types, &path).is_none()
             {
-                self.types
-                    .entry(path.clone())
-                    .or_insert_with(|| mime.clone());
+                self.types.push((path.clone(), mime.to_owned()));
             }
             self.copy(path, bytes, context)?;
         }
@@ -690,20 +693,22 @@ impl Renderer<'_> {
             return Err(size_error());
         }
         let base_rel_count = STANDARD_RELS_COUNT + reference.relations.len();
-        let sources: HashMap<&str, &str> = self
+        let mut sources: Vec<(&str, &str)> = self
             .media
             .iter()
             .map(|(source, image)| (image.target.as_str(), source.as_str()))
             .collect();
+        sources.sort_cold_by(|a, b| a.0.cmp(b.0));
         self.relations
             .at_mut(base_rel_count..)
             .sort_cold_by(|a, b| {
                 let key = |rel: &Relationship| {
                     // Image relationships precede hyperlinks.
-                    (
-                        usize::from(rel.external),
-                        sources.get(rel.target.as_str()).copied(),
-                    )
+                    let source = sources
+                        .binary_search_by(|(target, _)| target.cmp(&rel.target.as_str()))
+                        .ok()
+                        .map(|idx| sources[idx].1);
+                    (usize::from(rel.external), source)
                 };
                 key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
             });
@@ -714,7 +719,7 @@ impl Renderer<'_> {
         let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());
         for (_, image) in images {
             let path = weavon_data::concat2("word/", &(image.target));
-            reference.types.insert(path.clone(), image.mime);
+            set_pair(&mut reference.types, path.clone(), image.mime);
             media.push((path, image.bytes));
         }
         let root_rels = [
@@ -904,10 +909,7 @@ fn content_types(
         if COPIED.contains(&name.as_str()) || name.ends_with(".rels") {
             continue;
         }
-        let mime = reference
-            .types
-            .get(name)
-            .map(String::as_str)
+        let mime = get_pair(&reference.types, name)
             .or_else(|| mime_from_extension(name))
             .unwrap_or_else(|| {
                 if name.starts_with("word/header") {
@@ -924,6 +926,20 @@ fn content_types(
     }
     out.raw("</Types>");
     out.into_string()
+}
+
+fn set_pair(pairs: &mut Vec<(String, String)>, key: String, value: String) {
+    if let Some((_, existing)) = pairs.iter_mut().find(|(k, _)| *k == key) {
+        *existing = value;
+    } else {
+        pairs.push((key, value));
+    }
+}
+
+fn get_pair<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .find_map(|(k, v)| (k == key).then_some(v.as_str()))
 }
 
 fn content_type(out: &mut Xml, name: &str, mime: &str) {

@@ -586,7 +586,11 @@ impl Renderer<'_> {
         if !anchors.is_empty() {
             return anchors.into_iter().map(str::to_owned).collect();
         }
-        if let Some(name) = self.caption_bookmarks.get(attr.id.as_str()) {
+        if let Some((_, name)) = self
+            .caption_bookmarks
+            .iter()
+            .find(|(k, _)| k == attr.id.as_str())
+        {
             return vec![name.clone()];
         }
         generated

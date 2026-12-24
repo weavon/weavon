@@ -3,6 +3,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 
 use weavon_ast::Inline;
+use weavon_ast::SortCold as _;
 
 const MAX_SCAN: usize = 8;
 
@@ -147,7 +148,7 @@ impl Layers {
                 places.extend(self.places_of(&layer.wrapper));
             }
         }
-        places.sort_unstable();
+        places.sort_cold();
         places
     }
 

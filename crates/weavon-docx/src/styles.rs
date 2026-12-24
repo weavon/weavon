@@ -123,7 +123,8 @@ impl StyleCache {
 /// Parsed style sheet from `word/styles.xml` with lazy, memoized, budgeted resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct StyleSheet {
-    styles: HashMap<Text, StyleDef>,
+    style_index: HashMap<Text, usize>,
+    style_defs: Vec<(Text, StyleDef)>,
     cache: RefCell<StyleCache>,
     default_para_style: Option<Text>,
     step_budget: usize,
@@ -133,7 +134,8 @@ pub(crate) struct StyleSheet {
 impl Default for StyleSheet {
     fn default() -> Self {
         Self {
-            styles: HashMap::new(),
+            style_index: HashMap::new(),
+            style_defs: Vec::new(),
             cache: RefCell::new(StyleCache::default()),
             default_para_style: None,
             step_budget: DEFAULT_STYLE_STEP_BUDGET,
@@ -269,17 +271,26 @@ impl StyleSheet {
             if is_default && kind == "paragraph" && sheet.default_para_style.is_none() {
                 sheet.default_para_style = Some(text_from(id));
             }
-            sheet.styles.insert(
-                text_from(id),
-                StyleDef {
-                    name: Arc::from(name),
-                    based_on,
-                    p_pr,
-                    r_pr,
-                },
-            );
+            let key = text_from(id);
+            let def = StyleDef {
+                name: Arc::from(name),
+                based_on,
+                p_pr,
+                r_pr,
+            };
+            if let Some(&idx) = sheet.style_index.get(id) {
+                sheet.style_defs[idx].1 = def;
+            } else {
+                let idx = sheet.style_defs.len();
+                sheet.style_defs.push((key.clone(), def));
+                sheet.style_index.insert(key, idx);
+            }
         }
         sheet
+    }
+
+    fn style_entry(&self, id: &str) -> Option<&(Text, StyleDef)> {
+        self.style_defs.get(*self.style_index.get(id)?)
     }
 
     /// Resolves `id` on demand, reusing cached reusable parents and enforcing
@@ -288,7 +299,7 @@ impl StyleSheet {
         if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
-        if !self.styles.contains_key(id) {
+        if !self.style_index.contains_key(id) {
             return f(None);
         }
         let uncached = self.resolve_uncached(id);
@@ -304,7 +315,7 @@ impl StyleSheet {
             return None;
         }
         if cache.steps_used >= self.step_budget || cache.index.len() >= self.entry_budget {
-            let def = self.styles.get(id)?;
+            let (_, def) = self.style_entry(id)?;
             return Some(build_resolved_from_chain(id, &[def]));
         }
 
@@ -327,7 +338,7 @@ impl StyleSheet {
                 fallback_direct = true;
                 break;
             }
-            let Some((stored_key, def)) = self.styles.get_key_value(cur_id) else {
+            let Some((stored_key, def)) = self.style_entry(cur_id) else {
                 break;
             };
             if walked.iter().any(|(_, seen)| std::ptr::eq(*seen, def)) {
@@ -373,7 +384,7 @@ impl StyleSheet {
             if chain.len() >= MAX_STYLE_CHAIN || cache.steps_used >= self.step_budget {
                 break;
             }
-            let Some(def) = self.styles.get(cur_id) else {
+            let Some((_, def)) = self.style_entry(cur_id) else {
                 break;
             };
             if chain.iter().any(|seen| std::ptr::eq(*seen, def)) {
@@ -384,7 +395,7 @@ impl StyleSheet {
             cur = def.based_on.as_deref();
         }
         if chain.is_empty() {
-            let def = self.styles.get(id)?;
+            let (_, def) = self.style_entry(id)?;
             return Some(build_resolved_from_chain(id, &[def]));
         }
         let resolved = build_resolved_from_chain(id, &chain);

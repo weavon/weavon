@@ -1,8 +1,6 @@
 //! The fonts that the text of a Word file names, and the page count that
 //! Word stored in the file.
 
-use std::collections::HashMap;
-
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::SortCold as _;
@@ -155,7 +153,7 @@ struct Style {
 
 #[derive(Default)]
 struct Styles {
-    by_id: HashMap<String, Style>,
+    by_id: Vec<(String, Style)>,
     default_paragraph: Option<String>,
     document_default: Option<String>,
 }
@@ -187,7 +185,12 @@ impl Styles {
                 .child_local("basedOn")
                 .and_then(|based_on| based_on.attr_local("val"))
                 .map(str::to_owned);
-            styles.by_id.insert(id.to_owned(), Style { based_on, font });
+            let entry = Style { based_on, font };
+            if let Some((_, existing)) = styles.by_id.iter_mut().find(|(k, _)| k == id) {
+                *existing = entry;
+            } else {
+                styles.by_id.push((id.to_owned(), entry));
+            }
         }
         styles
     }
@@ -198,7 +201,10 @@ impl Styles {
         let mut next = Some(id);
         let mut seen = 0;
         while let Some(id) = next {
-            let style = self.by_id.get(id)?;
+            let style = self
+                .by_id
+                .iter()
+                .find_map(|(k, v)| (k == id).then_some(v))?;
             if style.font.is_some() || seen > self.by_id.len() {
                 return style.font.clone();
             }
