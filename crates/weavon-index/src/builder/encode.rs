@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use weavon_ast::SortCold as _;
 use weavon_core::shared::FastHashMap;
 
@@ -14,7 +12,7 @@ use crate::segment::SegmenterId;
 const TERMS_PER_CHECK: usize = 4096;
 
 pub(super) fn encode(
-    docs: &BTreeMap<DocPath, AnalyzedDoc>,
+    docs: &[(DocPath, AnalyzedDoc)],
     segmenter: &SegmenterId,
     limits: &IndexLimits,
     interrupt: &Interrupt,
@@ -25,7 +23,9 @@ pub(super) fn encode(
         docs.len() as u64,
         u64::from(limits.max_documents),
     )?;
-    let block_count: usize = docs.values().map(|doc| doc.blocks.len()).sum();
+    let mut docs: Vec<&(DocPath, AnalyzedDoc)> = docs.iter().collect();
+    docs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let block_count: usize = docs.iter().map(|(_, doc)| doc.blocks.len()).sum();
     let mut doc_section = ByteWriter::default();
     let mut block_section = ByteWriter::default();
     let mut text = ByteWriter::default();
