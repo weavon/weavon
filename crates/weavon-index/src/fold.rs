@@ -1,13 +1,25 @@
 use std::borrow::Cow;
+use std::slice;
 use std::sync::LazyLock;
 
-use weavon_core::shared::{nfc, nfc_with_spans};
+use weavon_core::lzma_decompress_prefix;
+use weavon_core::shared::{canonical_decomposition, nfc, nfc_with_spans};
 
 use crate::fold_table;
 
-static MAPPING: LazyLock<RangeTable> = LazyLock::new(|| RangeTable::unpack(&fold_table::MAPPING));
-static COMPOSING: LazyLock<RangeTable> =
-    LazyLock::new(|| RangeTable::unpack(&fold_table::COMPOSING));
+static TABLES: LazyLock<Tables> = LazyLock::new(|| {
+    let packed = lzma_decompress_prefix(&fold_table::TABLES, usize::MAX).unwrap_or_default();
+    let bytes = &mut packed.iter();
+    Tables {
+        mapping: RangeTable::unpack(bytes),
+        composing: RangeTable::unpack(bytes),
+    }
+});
+
+struct Tables {
+    mapping: RangeTable,
+    composing: RangeTable,
+}
 
 /// Returns `toNFKC_Casefold(text)` of Unicode 18.0.0. The result is in NFKC,
 /// has full case folding, and has no default ignorable code points.
@@ -40,9 +52,18 @@ fn push_folded(c: char, out: &mut String) {
         out.push(c.to_ascii_lowercase());
         return;
     }
-    match mapping(c) {
-        Some(target) => out.push_str(target),
-        None => out.push(c),
+    let code = u32::from(c);
+    if is_unmapped(code) {
+        out.push(c);
+    } else if let Some(target) = TABLES.mapping.target(code) {
+        out.push_str(target);
+    } else if matches!(code, 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
+        && let Some(parts) = canonical_decomposition(c)
+    {
+        // The table has no CJK compatibility ideographs.
+        out.extend(parts);
+    } else {
+        out.push(c);
     }
 }
 
@@ -61,21 +82,16 @@ fn is_unmapped(code: u32) -> bool {
         .any(|&(first, last)| (first..=last).contains(&code))
 }
 
-fn mapping(c: char) -> Option<&'static str> {
-    let code = u32::from(c);
-    if is_unmapped(code) {
-        return None;
-    }
-    MAPPING.target(code)
-}
-
 /// Returns `true` for a character that NFC can reorder or join with the
 /// character before it. A text of mapped characters without one is in NFC,
 /// as `tools/nfkc_casefold.py` checks.
 fn composes(c: char) -> bool {
     let code = u32::from(c);
-    code >= 0x300 && !is_unmapped(code) && COMPOSING.range(code).is_some()
+    code >= 0x300 && !is_unmapped(code) && TABLES.composing.range(code).is_some()
 }
+
+/// The bit of a length that puts the characters of a target in plane 1.
+const SUPPLEMENTARY: u32 = 0x40;
 
 struct FoldRange {
     first: u32,
@@ -93,43 +109,44 @@ struct RangeTable {
 }
 
 impl RangeTable {
-    /// Unpacks the bytes that `pack` in `tools/nfkc_casefold.py` writes.
-    fn unpack(packed: &[u8]) -> Self {
+    /// Unpacks the columns that `pack` in `tools/nfkc_casefold.py` writes.
+    fn unpack(packed: &mut slice::Iter<'_, u8>) -> Self {
         let mut table = RangeTable {
             ranges: Vec::new(),
             blocks: Vec::new(),
             targets: String::new(),
         };
-        let bytes = &mut packed.iter().copied();
-        let mut deltas = Vec::new();
-        let (mut last, mut lead) = (0u32, 0u32);
-        while let Some(head) = bytes.next() {
-            let target_chars = number(head & 3, 3, bytes);
-            let extra_ranges = number(head >> 2 & 1, 1, bytes);
-            let span = number(head >> 3 & 1, 1, bytes);
-            let gap = number(head >> 4, 15, bytes);
-            deltas.clear();
-            deltas.extend((0..target_chars).map(|_| varint(bytes)));
-            for _ in 0..=extra_ranges {
-                let first = last + gap + 1;
-                last = first + span;
-                let target_start = table.targets.len();
-                let mut code = lead;
-                for (at, delta) in deltas.iter().enumerate() {
-                    code = code.wrapping_add_signed(unzigzag(*delta));
-                    if at == 0 {
-                        lead = code;
-                    }
-                    table.targets.extend(char::from_u32(code));
-                }
-                table.start_blocks(first >> 8);
-                table.ranges.push(FoldRange {
-                    first,
-                    last,
-                    target_start: target_start as u16,
-                    target_end: table.targets.len() as u16,
-                });
+        let (ranges, chars) = (varint(packed), varint(packed) as usize);
+        let mut column = || -> Vec<u32> { (0..ranges).map(|_| varint(packed)).collect() };
+        let (gaps, spans, lengths) = (column(), column(), column());
+        let (high, rest) = packed.as_slice().split_at(chars);
+        let (low, rest) = rest.split_at(chars);
+        *packed = rest.iter();
+        let mut codes = high.iter().zip(low);
+        let (mut last, mut lead) = (0, 0u8);
+        for ((gap, span), length) in gaps.into_iter().zip(spans).zip(lengths) {
+            let first = last + gap + 1;
+            last = first + span;
+            let target_start = table.targets.len() as u16;
+            let plane = (length / SUPPLEMENTARY) << 16;
+            let target = codes.by_ref().take((length % SUPPLEMENTARY) as usize);
+            for (at, (&high, &low)) in target.enumerate() {
+                let low = if at == 0 {
+                    lead = lead.wrapping_add(low);
+                    lead
+                } else {
+                    low
+                };
+                let code = plane | u32::from(u16::from_be_bytes([high, low]));
+                table.targets.extend(char::from_u32(code));
             }
+            table.start_blocks(first >> 8);
+            table.ranges.push(FoldRange {
+                first,
+                last,
+                target_start,
+                target_end: table.targets.len() as u16,
+            });
         }
         table.start_blocks((last >> 8) + 1);
         table
@@ -158,24 +175,15 @@ impl RangeTable {
     }
 }
 
-fn number(value: u8, most: u8, bytes: &mut impl Iterator<Item = u8>) -> u32 {
-    let rest = if value == most { varint(bytes) } else { 0 };
-    u32::from(value) + rest
-}
-
-fn varint(bytes: &mut impl Iterator<Item = u8>) -> u32 {
+fn varint(bytes: &mut slice::Iter<'_, u8>) -> u32 {
     let mut value = 0;
     for (byte, shift) in bytes.zip((0..u32::BITS).step_by(7)) {
         value |= u32::from(byte & 0x7F) << shift;
-        if byte < 0x80 {
+        if *byte < 0x80 {
             break;
         }
     }
     value
-}
-
-fn unzigzag(value: u32) -> i32 {
-    (value >> 1) as i32 ^ -((value & 1) as i32)
 }
 
 pub(crate) struct FoldedText {
@@ -222,14 +230,14 @@ impl FoldedText {
 mod tests {
     use weavon_core::shared::sha256_hex;
 
-    use super::{COMPOSING, FoldedText, MAPPING, UNMAPPED, composes, fold};
+    use super::{FoldedText, TABLES, UNMAPPED, composes, fold};
 
     #[test]
     fn the_unmapped_blocks_have_no_mapping_and_no_composing_character() {
         for (first, last) in UNMAPPED {
             for code in first..=last {
-                assert_eq!(MAPPING.target(code), None, "U+{code:04X}");
-                assert!(COMPOSING.range(code).is_none(), "U+{code:04X}");
+                assert_eq!(TABLES.mapping.target(code), None, "U+{code:04X}");
+                assert!(TABLES.composing.range(code).is_none(), "U+{code:04X}");
             }
         }
     }

@@ -13,17 +13,24 @@ of the NFC tables of weavon_core::shared:
 `fold.rs` maps each character of a text and then applies NFC, as the
 header of the data file requires for strings.
 
-COMPOSING holds each code point with a canonical combining class that is not
-zero or with NFC_QC=Maybe. Only such a character makes NFC change a string of
-mapped characters, because the script checks that each NFC_QC=No code point
-has a mapping and that no mapping holds one. So `fold.rs` skips NFC when the
-mapped text has none.
+The second table holds each code point with a canonical combining class that
+is not zero or with NFC_QC=Maybe. Only such a character makes NFC change a
+string of mapped characters, because the script checks that each NFC_QC=No
+code point has a mapping and that no mapping holds one. So `fold.rs` skips NFC
+when the mapped text has none.
 
-`pack` writes both tables, and `RangeTable::unpack` in `fold.rs` reads them.
+The mapping leaves out the CJK compatibility ideographs, because their mapping
+is their canonical decomposition, which weavon_core::shared holds. The script
+checks this against UnicodeData.txt.
+
+`pack` writes each table in columns, and `RangeTable::unpack` in `fold.rs`
+reads them. A column with small distances compresses better than rows. The
+stream is raw LZMA for weavon_core::lzma_decompress_prefix.
 """
 import hashlib
-import itertools
+import lzma
 import os
+import struct
 import sys
 
 INPUTS = {
@@ -33,6 +40,10 @@ INPUTS = {
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "fold_table.rs")
 PER_LINE = 32
 ASCII_FAST_PATH_END = 0x80
+COMPATIBILITY_IDEOGRAPHS = (range(0xF900, 0xFB00), range(0x2F800, 0x2FA20))
+SUPPLEMENTARY = 0x40
+# The literal and position settings are the ones of weavon_buildutil::lzma_compress.
+LZMA = {"id": lzma.FILTER_LZMA1, "lc": 2, "lp": 0, "pb": 0, "dict_size": 1 << 20, "mode": lzma.MODE_NORMAL}
 
 
 def read_properties(path):
@@ -69,6 +80,19 @@ def code_ranges(codes):
     return out
 
 
+def canonical_decompositions(path):
+    single = {}
+    for line in open(path, encoding="utf-8"):
+        fields = line.split(";")
+        if fields[5] and not fields[5].startswith("<"):
+            single[int(fields[0], 16)] = [int(part, 16) for part in fields[5].split()]
+
+    def full(code):
+        return "".join(map(full, single[code])) if code in single else chr(code)
+
+    return {code: full(code) for code in single}
+
+
 def ranges(mappings):
     out = []
     for code in sorted(mappings):
@@ -89,39 +113,38 @@ def varint(value):
     return out
 
 
-def zigzag(value):
-    return value << 1 if value >= 0 else -value * 2 - 1
+def pack(entries):
+    """The columns of the ranges, and then the high and the low bytes of the target characters.
 
-
-def distances(entries):
+    A length with the bit SUPPLEMENTARY has its characters in plane 1. The low
+    byte of the first character is a distance to the range before.
+    """
+    assert sum(len(target.encode("utf-8")) for _, _, target in entries) < 1 << 16
+    gaps, spans, lengths, highs, lows = (bytearray() for _ in range(5))
     end = lead = 0
     for first, last, target in entries:
-        deltas, code = [], lead
-        for char in target:
-            deltas.append(zigzag(ord(char) - code))
-            code = ord(char)
-        yield first - end - 1, last - first, tuple(deltas)
+        gaps += varint(first - end - 1)
+        spans += varint(last - first)
         end = last
-        lead = ord(target[0]) if target else lead
+        codes = [ord(char) for char in target]
+        planes = {code >> 16 for code in codes}
+        assert len(codes) < SUPPLEMENTARY and planes in (set(), {0}, {1})
+        lengths.append(len(codes) | (SUPPLEMENTARY if planes == {1} else 0))
+        for at, code in enumerate(codes):
+            highs.append(code >> 8 & 0xFF)
+            lows.append((code - (lead if at == 0 else 0)) & 0xFF)
+        lead = codes[0] if codes else lead
+    return varint(len(entries)) + varint(len(highs)) + gaps + spans + lengths + highs + lows
 
 
-def pack(entries):
-    assert sum(len(target.encode("utf-8")) for _, _, target in entries) < 1 << 16
-    out = bytearray()
-    for (gap, span, deltas), group in itertools.groupby(distances(entries)):
-        target_chars, extra_ranges = len(deltas), len(list(group)) - 1
-        head, tail, shift = 0, bytearray(), 0
-        for value, bits in ((target_chars, 2), (extra_ranges, 1), (span, 1), (gap, 4)):
-            most = (1 << bits) - 1
-            head |= min(value, most) << shift
-            shift += bits
-            if value >= most:
-                tail += varint(value - most)
-        out.append(head)
-        out += tail
-        for delta in deltas:
-            out += varint(delta)
-    return out
+def compress(data):
+    """The smallest stream of the match finders, with the length of the data and no first zero byte."""
+    streams = (
+        lzma.compress(bytes(data), format=lzma.FORMAT_RAW, filters=[{**LZMA, "nice_len": length, "mf": finder}])
+        for length in (16, 24, 32, 64, 273)
+        for finder in (lzma.MF_BT2, lzma.MF_BT3, lzma.MF_BT4)
+    )
+    return struct.pack("<I", len(data)) + min(streams, key=len)[1:]
 
 
 def rust_bytes(name, data):
@@ -135,9 +158,7 @@ def write(entries, composing):
     lines = [
         "// @generated by crates/weavon-index/tools/nfkc_casefold.py. Do not edit.",
         "",
-        *rust_bytes("MAPPING", pack(entries)),
-        "",
-        *rust_bytes("COMPOSING", pack([(first, last, "") for first, last in composing])),
+        *rust_bytes("TABLES", compress(pack(entries) + pack([(first, last, "") for first, last in composing]))),
         "",
     ]
     with open(OUT, "w", encoding="utf-8", newline="\n") as handle:
@@ -159,9 +180,13 @@ def main():
         sys.exit(f"NFC_QC=No without an NFKC_CF mapping: {unmapped[:5]}")
     if any(ord(char) in never for target in mappings.values() for char in target):
         sys.exit("an NFKC_CF mapping holds an NFC_QC=No character")
+    decompositions = canonical_decompositions(paths["UnicodeData.txt"])
+    for code in (code for block in COMPATIBILITY_IDEOGRAPHS for code in block):
+        if mappings.pop(code, chr(code)) != decompositions.get(code, chr(code)):
+            sys.exit(f"U+{code:04X} does not map to its canonical decomposition")
+    entries = ranges(mappings)
     maybe = {code for code, value in quick_check.items() if value == "M"}
     composing = code_ranges(combining_codes(paths["UnicodeData.txt"]) | maybe)
-    entries = ranges(mappings)
     write(entries, composing)
     print(f"wrote {len(entries)} ranges and {len(composing)} composing ranges to {os.path.normpath(OUT)}")
 
