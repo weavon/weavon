@@ -1,3 +1,5 @@
+use std::cell::Ref;
+
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::ucd::general_category_15_1;
@@ -162,8 +164,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         open_in_pending: usize,
     ) -> R<bool> {
         let parser = self.as_ref();
-        let marks = parser.conditional_marks();
-        let found = parser.branches_after(marks, self.raw_position(), open_in_pending + 1);
+        let at = self.raw_position();
+        let found = parser.branches_after(&parser.conditional_marks(), at, open_in_pending + 1);
         let Some((else_mark, fi_mark)) = found else {
             return Ok(false);
         };
@@ -252,8 +254,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn conditional_in_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let at = self.raw_position();
         let parser = self.as_ref();
-        let marks = parser.conditional_marks();
-        let Some((else_mark, fi_mark)) = parser.branches_of(marks, at) else {
+        let branches = parser.branches_of(&parser.conditional_marks(), at);
+        let Some((else_mark, fi_mark)) = branches else {
             return Ok(false);
         };
         self.check_branch_depth(name, depth)?;
@@ -393,8 +395,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn rest_of_pending(&mut self) -> Nesting {
-        let mut profile = std::mem::take(&mut self.fi_profile);
-        if plain_scans() {
+        let FiProfile {
+            sums: mut profile,
+            changes_read,
+        } = std::mem::take(&mut self.fi_profile);
+        let changes = self.changed_words.len();
+        if plain_scans() || changes_read != changes && self.may_do_flag_work(profile.len()) {
             profile.clear();
         }
         let below = |profile: &[Nesting]| profile.last().copied().unwrap_or(Nesting::EMPTY);
@@ -406,7 +412,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             profile.push(Nesting::of(role).then(below(&profile)));
         }
         let rest = below(&profile);
-        self.fi_profile = profile;
+        self.fi_profile = FiProfile {
+            sums: profile,
+            changes_read: changes,
+        };
         rest
     }
 
@@ -531,47 +540,47 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     scan.marks
 }
 
-impl Cold<'_, '_, '_> {
-    pub(super) fn read_changed_words(&mut self) {
-        let size = self.fi_profile.len();
-        if self.may_do_flag_work(size) {
-            self.fi_profile.clear();
-        }
-        let Some(mut marks) = self.conditionals.take() else {
+impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    pub(super) fn read_changed_words(&self) {
+        let Some(marks) = self.conditionals.get() else {
             return;
         };
-        let words = self.changed_words.split_off(marks.changes_read);
+        let mut marks = marks.borrow_mut();
+        let words = self.changed_words.at(marks.changes_read..);
         let size = self.tokens.len();
         let is_old = self.macros_open && !marks.has_all_words
             || marks.depends_on_open && words.iter().any(|word| marks.uses_word(word));
         if is_old && self.may_do_flag_work(size) {
-            self.changed_words.extend(words);
+            *marks = self.match_conditionals();
             self.forget_evaluated_closes(size);
             return;
         }
+        marks.changes_read = self.changed_words.len();
         let mut last = None;
-        for word in &words {
+        for word in words {
             let starts = self.starts_conditional(word);
             let changes = marks.count_changes(word, starts);
             if changes > 0 && self.may_do_flag_work(changes) {
                 last = last.max(marks.set_word(word, starts, self.position));
             }
         }
-        self.changed_words.extend(words);
-        marks.changes_read = self.changed_words.len();
-        self.conditionals = marks.into();
         if let Some(last) = last {
             self.forget_evaluated_closes(last);
         }
     }
-}
 
-impl<'a, 'c> ColdRef<'_, 'a, 'c> {
-    fn conditional_marks(&self) -> &ConditionalMarks {
-        self.0.conditionals.get_or_init(|| {
-            self.scanned.set(self.scanned.get() + self.tokens.len());
-            match_conditionals(self)
-        })
+    fn match_conditionals(&self) -> ConditionalMarks {
+        self.scanned.set(self.scanned.get() + self.tokens.len());
+        match_conditionals(self)
+    }
+
+    fn conditional_marks(&self) -> Ref<'_, ConditionalMarks> {
+        self.0.read_changed_words();
+        let marks = self
+            .0
+            .conditionals
+            .get_or_init(|| self.match_conditionals().into());
+        marks.borrow()
     }
 
     pub(super) fn evaluated_condition(&self, name: &str) -> Option<bool> {
@@ -585,7 +594,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if is_consumed {
             return None;
         }
-        let (else_mark, fi_mark) = self.branches_of(marks, start)?;
+        let (else_mark, fi_mark) = self.branches_of(&marks, start)?;
         if fi_mark.verb_tail.is_some() || else_mark.is_some_and(|mark| mark.verb_tail.is_some()) {
             return None;
         }

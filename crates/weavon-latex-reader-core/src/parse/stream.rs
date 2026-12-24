@@ -184,7 +184,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn truncate_pending_tables(&mut self, len: usize) {
-        self.fi_profile.truncate(len);
+        self.fi_profile.sums.truncate(len);
         self.closes.truncate_pending(len);
     }
 
@@ -496,7 +496,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         });
         self.flag_changes += usize::from(flags_end);
-        self.forget_conditionals_of(before);
+        self.forget_flags_since(before);
         self.toggles.end_groups(level);
     }
 
@@ -581,7 +581,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.expansion_call = saved_expansion_call;
             parser.fi_profile = saved_profile;
             parser.finished = saved_finished;
-            parser.forget_conditionals_of(saved_state);
+            parser.forget_flags_since(saved_state);
             result
         })
     }

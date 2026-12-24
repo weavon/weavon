@@ -166,6 +166,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if plain_scans() {
             return option_end(self.chosen(tokens, usize::MAX, conditionals));
         }
+        self.read_changed_words();
         let opens_in_macro = conditionals == Conditionals::Evaluated && self.macros_open;
         let read_tokens = self.closes.is_empty(conditionals) || !self.pending.is_empty();
         if read_tokens && !opens_in_macro {
@@ -199,6 +200,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         count: usize,
         conditionals: Conditionals,
     ) -> ChosenTokens<'p, 'a, 'c> {
+        self.read_changed_words();
         ChosenTokens {
             parser: self,
             tokens: tokens.clone(),
@@ -369,7 +371,7 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
             return false;
         };
         let marks = self.parser.conditionals.get();
-        let start = marks.and_then(|marks| marks.start_of(index));
+        let start = marks.and_then(|marks| marks.borrow().start_of(index));
         start.is_some_and(|start| start < branch.start)
     }
 
@@ -423,7 +425,7 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
                 let marks = self.parser.conditionals.get();
                 if marks.is_some_and(|marks| {
                     self.parser
-                        .branches_after(marks, from, nesting + 1)
+                        .branches_after(&marks.borrow(), from, nesting + 1)
                         .is_none()
                 }) {
                     break;

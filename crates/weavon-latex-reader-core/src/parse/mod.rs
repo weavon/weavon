@@ -14,7 +14,7 @@ pub mod stream;
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
-pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, Nesting, Role};
+pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use inline_content::{
     RawEnd, URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
@@ -492,7 +492,7 @@ pub struct ColdHooks {
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
-    pub read_changed_words: for<'a, 'c> fn(&mut Parser<'a, 'c>),
+    pub read_changed_words: for<'a, 'c> fn(&Parser<'a, 'c>),
     pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
@@ -549,7 +549,7 @@ pub struct Parser<'a, 'c> {
     /// as a group, the messages of the word itself. A message hold of the
     /// context collects the messages after it.
     pub group_trials: Vec<Vec<LogMessage>>,
-    pub fi_profile: Vec<Nesting>,
+    pub fi_profile: FiProfile,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
     pub group_level: u32,
@@ -630,10 +630,10 @@ pub struct Parser<'a, 'c> {
     pub macros_open: bool,
     pub flags: Scoped<bool>,
     pub changed_words: Vec<Text>,
-    pub flag_work: usize,
+    pub flag_work: std::cell::Cell<usize>,
     pub flag_changes: usize,
     pub toggles: Scoped<bool>,
-    pub conditionals: std::cell::OnceCell<ConditionalMarks>,
+    pub conditionals: std::cell::OnceCell<std::cell::RefCell<ConditionalMarks>>,
     pub skips: Skips,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
@@ -705,7 +705,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             overlay_end: usize::MAX,
             overlay_spaces: Text::default(),
             group_trials: Vec::new(),
-            fi_profile: Vec::new(),
+            fi_profile: FiProfile::default(),
             macros: Scoped::default(),
             environments: Scoped::default(),
             group_level: 0,
@@ -780,7 +780,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
             changed_words: Vec::new(),
-            flag_work: 0,
+            flag_work: std::cell::Cell::new(0),
             macros_open: false,
             flag_changes: 0,
             toggles: Scoped::default(),

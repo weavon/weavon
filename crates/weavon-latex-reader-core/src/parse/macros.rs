@@ -104,7 +104,6 @@ impl Parser<'_, '_> {
     }
 
     pub fn define_macro(&mut self, name: Text, definition: Macro, level: u32, global: bool) {
-        let before = self.conditional_state();
         let was_conditional = self.starts_conditional(&name);
         self.macros_open |= *definition.facts.has_conditional_word.get_or_init(|| {
             let mut body = definition.body.iter();
@@ -113,7 +112,6 @@ impl Parser<'_, '_> {
         self.macros.define(name.clone(), definition, level, global);
         if self.starts_conditional(&name) != was_conditional {
             self.changed_words.push(name);
-            self.forget_conditionals_of(before);
         }
     }
 }

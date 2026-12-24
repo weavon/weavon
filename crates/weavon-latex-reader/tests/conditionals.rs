@@ -12,6 +12,7 @@ mod tests {
     use weavon_core::{CancelToken, Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
 
     use crate::asserts::{assert_err, assert_ok};
+    use crate::support::eval;
 
     fn flag_name(mut number: usize) -> String {
         let mut name = String::from("flag");
@@ -132,6 +133,23 @@ mod tests {
                 &format!("{text}\n"),
                 &format!("Error at (line 1, column {column}):\nunexpected b\n{text}\n{mark}^\n"),
             );
+        }
+    }
+
+    #[test]
+    fn a_word_that_changes_in_each_group_opens_a_conditional_there() {
+        for group in [
+            "{\\let\\t\\iffalse \\iffalse \\t a\\fi x\\fi z}",
+            "{\\let\\t\\iffalse \\iffalse \\t a\\fi x\\fi z}\\t ",
+            "{\\def\\t{\\iffalse}\\iffalse \\t a\\fi x\\fi z}",
+        ] {
+            for count in [1, 2, 4_000, 6_000] {
+                let text = format!("{}\n", group.repeat(count));
+                let (code, tree, messages) = eval("latex", &text, false, false, &[]);
+                assert_eq!((code, messages.as_str()), (0, ""), "{group} {count}");
+                let letters = |letter: char| tree.matches(letter).count();
+                assert_eq!((letters('z'), letters('x')), (count, 0), "{group} {count}");
+            }
         }
     }
 
