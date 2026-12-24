@@ -335,7 +335,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     }
 
     fn resolve_media(&mut self, source: &str) -> Result<super::Media> {
-        let media = self.state.media(self.reference, source)?;
+        let at = self.state.media(self.reference, source)?;
+        let media = self.state.media.at(at).clone();
         if !self.state.context.compat_mode().is_native()
             || self.state.svg_without_png.contains(&media.path)
         {
@@ -413,12 +414,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             path: png_path,
             size: (width.max(1), height.max(1)),
         };
-        let hashes = self.state.media_hashes.values_mut();
-        for cached in hashes.chain(self.state.media_sources.values_mut()) {
-            if cached.path == media.path {
-                *cached = png_media.clone();
-            }
-        }
+        *self.state.media.at_mut(at) = png_media.clone();
         Ok(png_media)
     }
 

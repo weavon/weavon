@@ -178,7 +178,7 @@ fn slide_id_list(
         }
     }
     let mut max_slide_id = source_ids.values().copied().fold(255, u32::max);
-    let mut retained_ids = HashSet::new();
+    let mut retained_ids = Vec::new();
     let mut slide_xml =
         weavon_data::concat5("<p:sldIdLst xmlns:p=\"", P, "\" xmlns:r=\"", R, "\">");
     for (index, path) in slides.iter().enumerate() {
@@ -188,7 +188,7 @@ fn slide_id_list(
             ids.relationship("slide", relative_target(&reference.main_path, path))
         };
         let id = if let Some(&id) = source_ids.get(path.as_str()) {
-            retained_ids.insert(id);
+            retained_ids.push(id);
             id
         } else {
             max_slide_id = max_slide_id
@@ -213,6 +213,7 @@ fn slide_id_list(
     }
     slide_xml.push_str("</p:sldIdLst>");
     if !source_ids.is_empty() {
+        retained_ids.sort_cold();
         super::super::reference::prune_section_slides(&mut reference.main.root, &retained_ids);
     }
     Ok(slide_xml)

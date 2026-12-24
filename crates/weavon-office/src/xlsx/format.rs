@@ -128,15 +128,18 @@ fn built_in_format(id: usize) -> NumFmtKind {
 }
 
 pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
-    let custom_formats: HashMap<usize, NumFmtKind> = root
-        .child(ns, "numFmts")
-        .into_iter()
-        .flat_map(|formats| formats.children_ns(ns, "numFmt"))
-        .filter_map(|format| {
-            let code = format.attr_unqualified("formatCode")?;
-            Some((index(format, "numFmtId")?, classify_format_code(code)))
-        })
-        .collect();
+    let mut custom_formats: Vec<(usize, NumFmtKind)> = Vec::new();
+    if let Some(formats) = root.child(ns, "numFmts") {
+        for format in formats.children_ns(ns, "numFmt") {
+            if let (Some(id), Some(code)) = (
+                index(format, "numFmtId"),
+                format.attr_unqualified("formatCode"),
+            ) {
+                custom_formats.push((id, classify_format_code(code)));
+            }
+        }
+    }
+    custom_formats.sort_cold_by_key(|&(id, _)| id);
     let mut fonts: Vec<(bool, bool)> = Vec::new();
     if let Some(font_list) = root.child(ns, "fonts") {
         for font in font_list.children_ns(ns, "font") {
@@ -157,8 +160,11 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
                 .unwrap_or((false, false));
             let num_fmt = index(xf, "numFmtId")
                 .map(|id| {
-                    let custom = custom_formats.get(&id).copied();
-                    custom.unwrap_or_else(|| built_in_format(id))
+                    let end = custom_formats.partition_point(|&(other, _)| other <= id);
+                    match custom_formats.at(..end).last() {
+                        Some(&(last, kind)) if last == id => kind,
+                        _ => built_in_format(id),
+                    }
                 })
                 .unwrap_or_default();
             xfs.push(Font {

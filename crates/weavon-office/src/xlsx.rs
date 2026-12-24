@@ -305,7 +305,7 @@ fn parse_clipped_merges(
             }
         }
     }
-    sort_keep_last(&mut spans, |&(place, _)| place);
+    spans.sort_cold_by_key(|&(place, _)| place);
     rects.sort_cold();
     rects.dedup();
     ClippedMerges { spans, rects }
@@ -330,11 +330,11 @@ fn coordinate(value: &str) -> Option<(usize, usize)> {
     (row > 0).then_some((row, col))
 }
 
-fn sort_keep_last<T>(items: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
-    if !items.is_sorted_by(|a, b| place(a) < place(b)) {
-        items.reverse();
-        items.sort_cold_by_key(&place);
-        items.dedup_by_key(|item| place(item));
+fn sort_keep_last(cells: &mut Vec<SheetCell<'_>>) {
+    if !cells.is_sorted_by(|a, b| a.place < b.place) {
+        cells.reverse();
+        cells.sort_cold_by_key(|cell| cell.place);
+        cells.dedup_by_key(|cell| cell.place);
     }
 }
 
@@ -345,7 +345,7 @@ fn sheet_table(
     links: &HashMap<CellPos, CellLink<'_>>,
     remaining_cells: &mut usize,
 ) -> Result<Option<Block>> {
-    sort_keep_last(&mut occupied, |cell| cell.place);
+    sort_keep_last(&mut occupied);
     let (Some(first), Some(last)) = (occupied.first(), occupied.last()) else {
         return Ok(None);
     };
@@ -457,12 +457,12 @@ fn sheet_table(
                     None => break,
                 }
             }
-            let (row_span, col_span) = take_at(&mut spans, (row, col)).unwrap_or((1, 1));
+            let (row_span, col_span) = take_last_at(&mut spans, (row, col)).unwrap_or((1, 1));
             cells.push(Cell {
                 row_span: row_span as i64,
                 col_span: col_span as i64,
                 content: vec![Block::Plain(
-                    take_at(&mut contents, (row, col)).unwrap_or_default(),
+                    take_last_at(&mut contents, (row, col)).unwrap_or_default(),
                 )],
                 ..Cell::default()
             });
@@ -479,12 +479,17 @@ fn sheet_table(
     Ok(Some(table(width, rows)))
 }
 
-fn take_at<T>(
+fn take_last_at<T>(
     items: &mut std::iter::Peekable<impl Iterator<Item = (CellPos, T)>>,
     place: CellPos,
 ) -> Option<T> {
-    while items.next_if(|item| item.0 < place).is_some() {}
-    items.next_if(|item| item.0 == place).map(|item| item.1)
+    let mut last = None;
+    while let Some((at, item)) = items.next_if(|item| item.0 <= place) {
+        if at == place {
+            last = Some(item);
+        }
+    }
+    last
 }
 
 fn number_lexeme(mut value: &str) -> (bool, &str) {

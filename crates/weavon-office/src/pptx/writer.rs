@@ -135,6 +135,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             .map(|(id, _, _, number)| (*id, *number))
             .filter(|(id, _)| !id.is_empty())
             .collect(),
+        media: Vec::new(),
         media_sources: HashMap::new(),
         svg_without_png: Vec::new(),
         media_hashes: HashMap::new(),
@@ -544,9 +545,10 @@ struct DocumentState<'a, 'b> {
     options: &'a WriterOptions,
     slide_paths: Vec<String>,
     heading_slides: HashMap<&'b str, usize>,
-    media_sources: HashMap<String, Media>,
+    media: Vec<Media>,
+    media_sources: HashMap<String, usize>,
     svg_without_png: Vec<String>,
-    media_hashes: HashMap<String, Media>,
+    media_hashes: HashMap<String, usize>,
     endnotes: Vec<&'b [Block]>,
     table_cells: usize,
     highlight: Option<highlight::Highlight>,
@@ -564,9 +566,9 @@ impl DocumentState<'_, '_> {
         Ok(())
     }
 
-    fn media(&mut self, reference: &mut Reference, source: &str) -> Result<Media> {
-        if let Some(media) = self.media_sources.get(source) {
-            return Ok(media.clone());
+    fn media(&mut self, reference: &mut Reference, source: &str) -> Result<usize> {
+        if let Some(&at) = self.media_sources.get(source) {
+            return Ok(at);
         }
         let limit = self.context.limits.max_resource_size;
         let mut mime_name: Option<String> = None;
@@ -634,10 +636,9 @@ impl DocumentState<'_, '_> {
             )));
         }
         let hash = sha1_hex(&bytes);
-        if let Some(media) = self.media_hashes.get(&hash) {
-            let media = media.clone();
-            self.media_sources.insert(source.into(), media.clone());
-            return Ok(media);
+        if let Some(&at) = self.media_hashes.get(&hash) {
+            self.media_sources.insert(source.into(), at);
+            return Ok(at);
         }
         let (size, detected) =
             image_size_and_mime(&bytes, Some(mime_name.as_deref().unwrap_or(source)));
@@ -653,13 +654,14 @@ impl DocumentState<'_, '_> {
             reference.overrides.insert(path.clone(), mime.into());
         }
         reference.parts.insert(path.clone(), bytes);
-        let media = Media {
+        let at = self.media.len();
+        self.media.push(Media {
             path,
             size: size.unwrap_or((4, 3)),
-        };
-        self.media_hashes.insert(hash, media.clone());
-        self.media_sources.insert(source.into(), media.clone());
-        Ok(media)
+        });
+        self.media_hashes.insert(hash, at);
+        self.media_sources.insert(source.into(), at);
+        Ok(at)
     }
 }
 

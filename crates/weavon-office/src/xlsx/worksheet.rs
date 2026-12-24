@@ -105,7 +105,6 @@ fn sheet_window<'a>(
     max_rows: Option<usize>,
 ) -> SheetWindow<'a> {
     let mut cells = cells.unwrap_or_default();
-    let mut truncated = false;
     let last_row = |first: usize| match max_rows {
         Some(0) => 0,
         Some(rows) => first.saturating_add(rows - 1),
@@ -113,11 +112,13 @@ fn sheet_window<'a>(
     };
     if let Some((r1, c1, r2, c2)) = range {
         cells.retain(|cell| (r1..=r2).contains(&cell.place.0) && (c1..=c2).contains(&cell.place.1));
-        truncated = cap_rows(&mut cells, last_row(r1), strings);
-    } else if max_rows == Some(0) {
-        truncated = cap_rows(&mut cells, 0, strings);
     }
-    sort_keep_last(&mut cells, |cell| cell.place);
+    let mut truncated = cap_rows(
+        &mut cells,
+        last_row(range.map_or(usize::MAX, |range| range.0)),
+        strings,
+    );
+    sort_keep_last(&mut cells);
     let columns = cells.iter().map(|cell| cell.place.1);
     let (first_col, end_col) = (columns.clone().min(), columns.max().unwrap_or(0));
     let mut end_row = cells.last().map_or(0, |cell| cell.place.0);

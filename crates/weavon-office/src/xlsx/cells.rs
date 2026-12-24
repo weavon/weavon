@@ -79,13 +79,16 @@ pub(super) fn read_sheet<'a>(
         return Ok((part, has_data.then_some(cells)));
     }
     let part = package.parse(bytes)?;
-    let cells = part.root.child(ns, "sheetData").map(|data| {
-        data.children_ns(ns, "row")
-            .flat_map(|row| row.children_ns(ns, "c"))
-            .filter_map(|cell| tree_cell(cell, ns))
-            .collect()
-    });
-    Ok((part, cells))
+    let Some(data) = part.root.child(ns, "sheetData") else {
+        return Ok((part, None));
+    };
+    let mut cells = Vec::new();
+    for row in data.children_ns(ns, "row") {
+        for cell in row.children_ns(ns, "c") {
+            cells.extend(tree_cell(cell, ns));
+        }
+    }
+    Ok((part, Some(cells)))
 }
 
 pub(super) fn read_strings<T>(
@@ -113,11 +116,11 @@ pub(super) fn read_strings<T>(
         });
     }
     let part = package.parse(bytes)?;
-    Ok(part
-        .root
-        .children_ns(ns, "si")
-        .map(|item| each(tree_item(item, ns)))
-        .collect())
+    let mut items = Vec::new();
+    for item in part.root.children_ns(ns, "si") {
+        items.push(each(tree_item(item, ns)));
+    }
+    Ok(items)
 }
 
 fn plain_part<'a, T>(
@@ -231,18 +234,19 @@ fn tree_cell(cell: &XmlElement, ns: &str) -> Option<SheetCell<'static>> {
 }
 
 fn tree_item(item: &XmlElement, ns: &str) -> StringItem<'static> {
+    let mut runs = Vec::new();
+    for run in item.children_ns(ns, "r") {
+        runs.push(TextRun {
+            text: child_text(run, ns, "t").unwrap_or_default(),
+            struck: run
+                .child(ns, "rPr")
+                .and_then(|props| props.child(ns, "strike"))
+                .is_some_and(|strike| is_struck(strike.attr_unqualified("val"))),
+        });
+    }
     StringItem {
         plain: child_text(item, ns, "t"),
-        runs: item
-            .children_ns(ns, "r")
-            .map(|run| TextRun {
-                text: child_text(run, ns, "t").unwrap_or_default(),
-                struck: run
-                    .child(ns, "rPr")
-                    .and_then(|props| props.child(ns, "strike"))
-                    .is_some_and(|strike| is_struck(strike.attr_unqualified("val"))),
-            })
-            .collect(),
+        runs,
     }
 }
 

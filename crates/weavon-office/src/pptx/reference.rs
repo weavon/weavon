@@ -621,7 +621,7 @@ fn canonical_xml(document: &PartXml) -> Vec<u8> {
     xml.into_bytes()
 }
 
-pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &HashSet<u32>) {
+pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) {
     const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
     fn elem_match<'a>(node: &'a mut XmlNode, ns: &str, local: &str) -> Option<&'a mut XmlElement> {
         match node {
@@ -655,7 +655,7 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &HashSet
                             !matches!(node, XmlNode::Element(el)
                                 if el.name.ns.as_deref() == Some(P14) && el.name.local == "sldId"
                                     && el.attr_unqualified("id").and_then(|id| id.parse().ok())
-                                        .is_none_or(|id| !retained_ids.contains(&id)))
+                                        .is_none_or(|id| retained_ids.binary_search(&id).is_err()))
                         });
                     }
                 }
