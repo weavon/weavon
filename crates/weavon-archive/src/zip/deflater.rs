@@ -1,12 +1,9 @@
-//! The DEFLATE encoder that all entries of one archive share.
-
 use std::io;
 use std::panic::AssertUnwindSafe;
 
 use flate2::{Compress, Compression, FlushCompress};
 
-/// The most output bytes of one step of the encoder.
-const CHUNK: usize = 32 << 10;
+const OUTPUT_CHUNK: usize = 32 << 10;
 
 /// The most input bytes of an entry that [`Deflater::recent`] keeps.
 const SMALL: usize = 1 << 10;
@@ -28,13 +25,11 @@ impl Deflater {
     pub(super) fn new() -> Self {
         Self {
             encoder: AssertUnwindSafe(Compress::new(Compression::default(), false)),
-            chunk: Vec::with_capacity(CHUNK),
+            chunk: Vec::with_capacity(OUTPUT_CHUNK),
             recent: Vec::new(),
         }
     }
 
-    /// Appends the deflated `bytes` to `out`, and asks `stop` before each part
-    /// of the output.
     pub(super) fn append(
         &mut self,
         out: &mut Vec<u8>,
@@ -58,16 +53,14 @@ impl Deflater {
     }
 
     /// The encoder gets all of `bytes` before it gets the end of the stream,
-    /// because each other split of the input changes the deflated bytes.
+    /// because another split of the input can change the deflated bytes.
     fn encode(
         &mut self,
         out: &mut Vec<u8>,
         bytes: &[u8],
         stop: &mut dyn FnMut() -> bool,
     ) -> io::Result<()> {
-        if self.encoder.total_in() | self.encoder.total_out() != 0 {
-            self.encoder.reset();
-        }
+        self.encoder.reset();
         loop {
             let rest = usize::try_from(self.encoder.total_in())
                 .ok()

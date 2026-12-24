@@ -50,16 +50,14 @@ struct OpenElement {
     node: usize,
     /// 0-based pre-order element index assigned when this element opened.
     element_id: usize,
-    /// The range of the raw name in the input that opened the element.
+    /// The range of the raw name in the input of the `parse_stream` call that
+    /// opened the element.
     name: Range<usize>,
 }
 
-/// The declarations of one prefix that are in scope, the innermost last.
 struct Namespace {
     prefix: Option<Arc<str>>,
     uris: Vec<Arc<str>>,
-    /// The interned prefix, after the first name that uses it.
-    interned: Option<Arc<str>>,
 }
 
 impl Namespace {
@@ -67,7 +65,6 @@ impl Namespace {
         Self {
             prefix,
             uris: vec![uri],
-            interned: None,
         }
     }
 
@@ -91,7 +88,8 @@ struct Parser<'a, 'pi> {
     element_count: usize,
     on_pi: Option<PiCallback<'pi>>,
     namespaces: Vec<Namespace>,
-    /// The index in `namespaces` of the last prefix that a name used.
+    /// The index in `namespaces` to look at first. Most names of a document
+    /// use one prefix.
     last_namespace: usize,
     interned: Vec<Arc<str>>,
     entities: BTreeMap<Text, Text>,
@@ -350,9 +348,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
     }
 
-    /// Reads the text, the plain start tag or the end tag at `at`, and returns
-    /// the position after it. Returns `None` for each other event, which the
-    /// caller reads with the full scanner.
+    /// Returns the position after the event at `at`, or `None` when the caller
+    /// must read the event with the full scanner.
     fn read_plain(
         &mut self,
         input: &str,
@@ -365,22 +362,26 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         match bytes.get(at..).unwrap_or_default() {
             [] | [b'&', ..] => Ok(None),
             [b'<', b'/', rest @ ..] => {
-                let closes = self.stack.len() > base_depth
-                    && self.stack.last().is_some_and(|open| {
-                        rest.strip_prefix(bytes.at(open.name.clone()))
-                            .is_some_and(|rest| rest.first() == Some(&b'>'))
-                    });
-                if !closes {
+                let Some(open) = self.stack.get(base_depth..).and_then(<[_]>::last) else {
+                    return Ok(None);
+                };
+                let name = open.name.clone();
+                let next = at + "</>".len() + name.len();
+                if rest
+                    .get(..=name.len())
+                    .and_then(|rest| rest.strip_suffix(b">"))
+                    != Some(bytes.at(name))
+                {
                     return Ok(None);
                 }
-                let next = at + "</>".len() + self.pop_element();
+                self.pop_element();
                 Ok(Some(next))
             }
             [b'<', ..] => {
                 if self.plain.read(bytes, at).is_none() {
                     return Ok(None);
                 }
-                let next = self.plain.end;
+                let next = self.plain.after_tag;
                 self.on_start(input, at + 1, None, &place(next))?;
                 Ok(Some(next))
             }
@@ -435,7 +436,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         let mut attrs: Vec<(QName, Text)> = Vec::new();
         let mut index = 0;
         loop {
-            let (key, raw, marked, repeated) = if let Some((attributes, names)) = &mut scan {
+            let (key, raw, has_markup, repeated) = if let Some((attributes, names)) = &mut scan {
                 let attr = attributes.read().map_err(|error| {
                     self.syntax_span(
                         span.clone(),
@@ -459,7 +460,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     .map(|other| (attr.name.0 - start, other.name.0 - start));
                 index += 1;
                 let raw = input.at(attr.value.0..attr.value.1);
-                (key, raw, attr.marked, previous)
+                (key, raw, attr.has_markup, previous)
             };
             if let Some((at, previous)) = repeated {
                 return Err(self.syntax_span(
@@ -472,10 +473,10 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             if scan.is_some() && !self.fragment && !xml_scan::is_name(key) {
                 return Err(self.syntax_span(span.clone(), "invalid attribute name"));
             }
-            if marked && !self.fragment && raw.contains('<') {
+            if has_markup && !self.fragment && raw.contains('<') {
                 return Err(self.syntax_span(span.clone(), "unescaped '<' in attribute"));
             }
-            let value = if marked && raw.contains('&') {
+            let value = if has_markup && raw.contains('&') {
                 let mut out = String::with_capacity(raw.len());
                 self.expand_attr_into(raw, span, 0, &mut out)?;
                 out.into_text()
@@ -561,10 +562,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         ))
     }
 
-    /// Closes the innermost open element. Returns the length of its raw name.
-    fn pop_element(&mut self) -> usize {
+    fn pop_element(&mut self) {
         let Some(open) = self.stack.pop() else {
-            return 0;
+            return;
         };
         let children = if self.nodes.len() > open.node + 1 {
             self.nodes.split_off(open.node + 1)
@@ -579,10 +579,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 }
             }
         }
-        open.name.len()
     }
 
-    /// Adds valid XML characters to the innermost open element.
+    /// Adds text that the caller has checked for forbidden characters.
     fn push_text(&mut self, text: &str, span: &Range<usize>) -> Result<(), XmlError> {
         if text.is_empty() {
             return Ok(());
@@ -783,14 +782,12 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         Ok(())
     }
 
-    /// Interns `prefix` and returns it with its current namespace URI, if any.
     fn resolve_prefix(
         &mut self,
         prefix: &str,
         span: &Range<usize>,
     ) -> Result<(Arc<str>, Option<Arc<str>>), XmlError> {
         let declares = |known: &Namespace| known.prefix.as_deref() == Some(prefix);
-        // Most names of a document use one prefix.
         if !self
             .namespaces
             .get(self.last_namespace)
@@ -801,15 +798,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
         let known = self.namespaces.get(self.last_namespace);
         let ns = known.and_then(Namespace::uri);
-        let p = match known.and_then(|known| known.interned.clone()) {
+        let p = match known.and_then(|known| known.prefix.clone()) {
             Some(p) => p,
-            None => {
-                let p = self.intern(prefix)?;
-                if let Some(known) = self.namespaces.get_mut(self.last_namespace) {
-                    known.interned = Some(Arc::clone(&p));
-                }
-                p
-            }
+            None => self.intern(prefix)?,
         };
         if !self.fragment && ns.is_none() {
             return Err(self.syntax_span(

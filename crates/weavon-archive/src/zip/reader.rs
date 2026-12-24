@@ -419,8 +419,7 @@ impl<'a> Archive<'a> {
 /// [`start_inflate`] resets it.
 pub(super) type Inflater = AssertUnwindSafe<Decompress>;
 
-/// Starts a new raw DEFLATE stream. The reset forgets the window, so a stream
-/// cannot refer to an earlier entry.
+/// The reset forgets the window, so a stream cannot refer to an earlier entry.
 pub(super) fn start_inflate(inflater: &mut Option<Inflater>) -> &mut Decompress {
     if let Some(used) = inflater {
         used.reset(false);
