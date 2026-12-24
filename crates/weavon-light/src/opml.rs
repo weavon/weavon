@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use std::collections::HashSet;
 use weavon_archive::xml::{
     self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
 };
@@ -22,7 +23,9 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     let fragment = xml_budget
         .parse_fragment(input, XmlOptions::default())
         .map_err(xml_error)?;
-    check_tags(input)?;
+    if !has_plain_tags(input) {
+        check_tags(input)?;
+    }
     let mut meta = Meta::default();
     for field in ["title", "date"] {
         meta.insert(field, MetaValue::MetaInlines(Vec::new()));
@@ -66,13 +69,22 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
             remaining = remaining
                 .checked_sub(text.len().saturating_add(note.len()))
                 .ok_or_else(|| crate::app_err("The outline attributes are too large."))?;
-            let mut label_budget = xml_budget.clone();
-            label_budget.limits.max_depth = label_budget.limits.max_depth.saturating_sub(depth);
-            let mut xs = read_label(
-                text,
-                &label_budget,
-                options.extensions.contains(weavon_core::Extension::Smart),
-            )?;
+            let smart = options.extensions.contains(weavon_core::Extension::Smart);
+            let max_depth = xml_budget.limits.max_depth.saturating_sub(depth);
+            // XML refuses some characters that start with the byte 0xEF.
+            let mut xs = if text
+                .bytes()
+                .any(|byte| byte < b' ' || matches!(byte, b'<' | b'>' | b'&' | 0xef))
+            {
+                let mut label_budget = xml_budget.clone();
+                label_budget.limits.max_depth = max_depth;
+                read_label(text, &label_budget, smart)?
+            } else {
+                let text = XmlNode::Text(weavon_core::shared::text_from(text));
+                let mut xs = label_nodes(&[text], 0, max_depth, smart)?;
+                trim_label(&mut xs);
+                xs
+            };
             if element
                 .attr_unqualified("type")
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("link"))
@@ -106,6 +118,46 @@ fn xml_error(error: XmlParseError) -> Error {
         file: Default::default(),
         message: error.format_pandoc(),
     })
+}
+
+/// Whether each tag has only simple names and no `<` in a value, so that
+/// [`check_tags`] refuses no tag. Other markup gives `false`.
+fn has_plain_tags(input: &str) -> bool {
+    let name_end = |text: &str| {
+        text.bytes()
+            .position(|byte| !(byte.is_ascii_alphanumeric() || b"_-.".contains(&byte)))
+            .filter(|&end| end > 0)
+    };
+    let mut rest = input;
+    while let Some((_, tag)) = rest.split_once('<') {
+        rest = tag;
+        if tag.starts_with('/') {
+            continue;
+        }
+        if tag.starts_with('?') {
+            let Some((_, after)) = tag.split_once("?>") else {
+                return false;
+            };
+            rest = after;
+            continue;
+        }
+        let Some(attributes) = name_end(tag).and_then(|end| tag.get(end..)) else {
+            return false;
+        };
+        rest = attributes.trim_ascii_start();
+        while !rest.starts_with(['>', '/']) {
+            let Some(value) = name_end(rest)
+                .and_then(|end| rest.get(end..))
+                .and_then(|text| text.strip_prefix("=\""))
+                .and_then(|text| text.split_once('"'))
+                .filter(|(value, _)| !value.contains('<'))
+            else {
+                return false;
+            };
+            rest = value.1.trim_ascii_start();
+        }
+    }
+    true
 }
 
 /// Refuses the tags that [`XmlBudget::parse_fragment`] accepts and Pandoc does
@@ -209,14 +261,7 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
         }
         Err(error) => return Err(crate::BoxError::from(Error::App(error.format_pandoc()))),
     };
-    while matches!(xs.last(), Some(Inline::Space | Inline::LineBreak)) {
-        xs.pop();
-    }
-    let start = xs
-        .iter()
-        .take_while(|x| matches!(x, Inline::Space | Inline::LineBreak))
-        .count();
-    xs.drain(..start);
+    trim_label(&mut xs);
     for tag in ["meta", "link"] {
         let closing = weavon_data::concat3("</", tag, ">");
         let text = text.trim_end();
@@ -232,6 +277,15 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
         }
     }
     Ok(xs)
+}
+
+fn trim_label(xs: &mut Vec<Inline>) {
+    let space = |x: &Inline| matches!(x, Inline::Space | Inline::LineBreak);
+    while xs.last().is_some_and(space) {
+        xs.pop();
+    }
+    let start = xs.iter().take_while(|x| space(x)).count();
+    xs.drain(..start);
 }
 
 fn close_void_tags(text: &str) -> String {
@@ -591,7 +645,7 @@ pub(crate) fn write(
     let mut output = String::new();
     let mut stack = Vec::new();
     let mut blocks = doc.blocks.iter().collect::<Vec<_>>();
-    let mut heading_divs: Vec<*const Block> = Vec::new();
+    let mut heading_divs = HashSet::<*const Block>::new();
     let mut scan = vec![(None, &doc.blocks[..])];
     let mut parents = Vec::new();
     while let Some((parent, children)) = scan.pop() {
@@ -607,10 +661,9 @@ pub(crate) fn write(
                     let mut current = parent;
                     while let Some(index) = current {
                         let (parent, ptr) = parents.copy_at(index);
-                        if heading_divs.contains(&ptr) {
+                        if !heading_divs.insert(ptr) {
                             break;
                         }
-                        heading_divs.push(ptr);
                         current = parent;
                     }
                 }
@@ -619,6 +672,14 @@ pub(crate) fn write(
         }
     }
     blocks.reverse();
+    let mut label_options = options.clone();
+    label_options.template = None;
+    label_options.wrap_text = weavon_core::WrapOption::WrapNone;
+    let mut note_options = label_options.clone();
+    note_options.wrap_text = options.wrap_text;
+    note_options.extensions = weavon_core::default_extensions("markdown");
+    note_options.table_of_contents = false;
+    let options_of = [&label_options, &note_options];
     let mut heading = None;
     let mut note = Vec::new();
     while let Some(block) = blocks.pop() {
@@ -635,7 +696,7 @@ pub(crate) fn write(
                         stack.len() - 1,
                         label,
                         std::mem::take(&mut note),
-                        options,
+                        options_of,
                         context,
                     )?;
                 }
@@ -657,7 +718,14 @@ pub(crate) fn write(
         }
     }
     if let Some(label) = heading {
-        open_outline(&mut output, stack.len() - 1, label, note, options, context)?;
+        open_outline(
+            &mut output,
+            stack.len() - 1,
+            label,
+            note,
+            options_of,
+            context,
+        )?;
     }
     while stack.pop().is_some() {
         close_outline(&mut output, stack.len());
@@ -697,12 +765,9 @@ pub(crate) fn write(
         .and_then(|date| opml_date(&date))
         .unwrap_or_default();
     vars.insert("date", Val::text(date));
-    vars.insert("body", Val::text(output));
-    let output = context.render_template_limited(template, &vars, None, budget, budget)?;
-    (output
+    crate::write::render_template(context, template, &mut vars, output, budget)?
         .map(weavon_ast::Text::from)
-        .ok_or_else(|| crate::app_err("The outline output is too large.")))
-    .map_err(Into::into)
+        .ok_or_else(|| crate::app_err("The outline output is too large.").into())
 }
 
 fn open_outline(
@@ -710,18 +775,16 @@ fn open_outline(
     depth: usize,
     label: &[Inline],
     note: Vec<&Block>,
-    options: &WriterOptions,
+    [label_options, note_options]: [&WriterOptions; 2],
     context: &mut Context,
 ) -> Result<()> {
-    let mut fragment = options.clone();
-    fragment.template = None;
-    fragment.wrap_text = weavon_core::WrapOption::WrapNone;
-    let label = weavon_html::render_blocks(&[Block::Plain(label.to_vec())], &fragment, context)?;
     indent(output, depth);
     output.push_str("<outline text=\"");
-    let mut escaped = String::new();
-    xml::escape_xml_attr(label.trim(), &mut escaped);
-    output.push_str(&escaped.replace('\n', "&#10;"));
+    if !push_plain_label(output, label) {
+        let plain = Block::Plain(label.to_vec());
+        let label = weavon_html::render_blocks(&[plain], label_options, context)?;
+        push_attribute(output, label.trim());
+    }
     output.push('"');
     if !note.is_empty() {
         let Some(markdown) = weavon_markdown_writer::writer("markdown") else {
@@ -729,25 +792,64 @@ fn open_outline(
                 weavon_core::shared::text_from("markdown"),
             )));
         };
-        fragment.wrap_text = options.wrap_text;
-        fragment.extensions = weavon_core::default_extensions("markdown");
-        fragment.table_of_contents = false;
         let doc = Pandoc {
             meta: Meta::default(),
             blocks: note.into_iter().cloned().collect(),
         };
-        let note = String::from_utf8(markdown.write(&doc, &fragment, context)?.into_bytes())
+        let note = String::from_utf8(markdown.write(&doc, note_options, context)?.into_bytes())
             .map_err(|_| crate::app_err("The note is not valid UTF-8."))?;
         if !note.trim().is_empty() {
             output.push_str(" _note=\"");
-            let mut escaped = String::new();
-            xml::escape_xml_attr(note.trim_matches('\n'), &mut escaped);
-            output.push_str(&escaped.replace('\n', "&#10;"));
+            push_attribute(output, note.trim_matches('\n'));
             output.push('"');
         }
     }
     output.push_str(">\n");
     Ok(())
+}
+
+/// Writes a label of words that HTML writes as they are. Returns `false` and
+/// writes nothing for a label with other content.
+fn push_plain_label(output: &mut String, label: &[Inline]) -> bool {
+    let start = output.len();
+    let plain = label.iter().all(|x| match x {
+        Inline::Str(text) => {
+            output.push_str(text);
+            text.bytes()
+                .all(|byte| matches!(byte, b'!'..=b'~') && !b"&<>\"'".contains(&byte))
+        }
+        Inline::Space => {
+            if output.len() > start {
+                output.push(' ');
+            }
+            true
+        }
+        _ => false,
+    });
+    let end = if plain {
+        output.trim_ascii_end().len().max(start)
+    } else {
+        start
+    };
+    output.truncate_at(end);
+    plain
+}
+
+fn push_attribute(output: &mut String, value: &str) {
+    let mut rest = value;
+    while let Some(at) = rest
+        .bytes()
+        .position(|byte| !matches!(byte, b' '..=b'~') || b"&<>\"".contains(&byte))
+    {
+        output.push_str(rest.at(..at));
+        let end = at + rest.at(at..).chars().next().map_or(1, char::len_utf8);
+        match rest.at(at..end) {
+            "\n" => output.push_str("&#10;"),
+            text => xml::escape_xml_attr(text, output),
+        }
+        rest = rest.at(end..);
+    }
+    output.push_str(rest);
 }
 
 fn indent(output: &mut String, depth: usize) {
