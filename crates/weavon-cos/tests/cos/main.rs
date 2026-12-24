@@ -28,6 +28,7 @@ mod poppler;
 mod random_access;
 mod redact;
 mod redact_channels;
+mod redact_counts;
 mod redact_hidden;
 mod redact_images;
 mod redact_limits;

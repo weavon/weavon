@@ -798,7 +798,7 @@ fn the_numbers_of_a_drawing_and_the_words_of_the_syntax_are_no_text() {
     assert_eq!(shown, Vec::<&String>::new());
 }
 
-fn packet(body: &str) -> String {
+pub(crate) fn packet(body: &str) -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
