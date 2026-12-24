@@ -28,7 +28,7 @@ use weavon_ast::{Meta, Pandoc};
 use weavon_core::{Context, Extension, FormatId, Limits, Reader, ReaderOptions, Result, Sources};
 
 pub(crate) use weavon_core::shared::FastHashMap;
-use weavon_core::shared::has_byte;
+use weavon_core::shared::{has_byte, is_nfc_quick, nfc_with_spans};
 
 fn byte_classes(config: &Config) -> [Class; 256] {
     let mut classes = [Class::Plain; 256];
@@ -251,11 +251,12 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     if config.sourcepos && has_byte(&joined, b'\r') {
         joined = joined.replace("\r\n", "\n").replace('\r', "\n").into();
     }
-    let normal = if joined.is_ascii() {
-        Cow::Borrowed(joined.as_ref())
+    let normal = if joined.is_ascii() || is_nfc_quick(&joined) {
+        None
     } else {
-        weavon_core::shared::nfc(&joined)
+        nfc_with_spans(&joined)
     };
+    let normal = normal.map_or(Cow::Borrowed(joined.as_ref()), |(text, _)| Cow::Owned(text));
     let text = expand_tabs(&normal, options.tab_stop);
     let mut meta = Meta::default();
     let mut body: &str = &text;
