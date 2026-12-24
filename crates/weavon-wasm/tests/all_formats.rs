@@ -1,19 +1,23 @@
-//! The outputs of the build with each format.
+//! The outputs of each format that the build has.
 
-#![cfg(feature = "all-formats")]
 #![allow(
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"
 )]
 
 use std::collections::BTreeMap;
-use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "all-formats")]
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::{Value, json};
 use weavon_wasm::api::{Operation, WasmOutput, formats, run};
-use weavon_wasm::session::{FetchedBody, Session};
+#[cfg(feature = "all-formats")]
+use weavon_wasm::session::FetchedBody;
+use weavon_wasm::session::Session;
 
 fn convert(input: &[u8], from: &str, to: &str) -> WasmOutput {
     let mut session = Session::wasm();
@@ -27,7 +31,7 @@ fn text_of(output: &WasmOutput) -> String {
 }
 
 #[test]
-fn wasm_all_formats() {
+fn each_format_of_the_build_converts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let samples = std::fs::read(root.join("tests/formats/samples.json")).unwrap();
     let samples: Value = serde_json::from_slice(&samples).unwrap();
@@ -65,6 +69,7 @@ fn wasm_all_formats() {
     }
 }
 
+#[cfg(feature = "all-formats")]
 #[test]
 fn a_standalone_output_has_the_metadata_also_without_a_template() {
     let input = b"---\ntitle: Harbour\nabstract: Quay\n---\n\na\n";
@@ -76,6 +81,7 @@ fn a_standalone_output_has_the_metadata_also_without_a_template() {
     }
 }
 
+#[cfg(feature = "all-formats")]
 #[test]
 fn a_latex_output_keeps_an_abstract_without_a_title() {
     let input = b"---\nabstract: Quay\n---\n\na\n";
@@ -86,6 +92,7 @@ fn a_latex_output_keeps_an_abstract_without_a_title() {
     );
 }
 
+#[cfg(feature = "all-formats")]
 #[test]
 fn the_source_date_epoch_gives_the_latex_trailer_identifier() {
     let text = text_of(&convert(b"a", "markdown", "latex"));
@@ -95,6 +102,7 @@ fn the_source_date_epoch_gives_the_latex_trailer_identifier() {
     );
 }
 
+#[cfg(feature = "all-formats")]
 #[test]
 fn a_fetch_callback_does_not_give_the_files_to_an_include() {
     let includes = [
