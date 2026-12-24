@@ -223,27 +223,25 @@ pub(crate) fn pair_gap(
         }
         return out;
     }
-    // The tokens of all bags, and the bag of each token.
+    // The tokens of all bags, and the candidate of each token.
     let (mut tokens, mut owners) = (Vec::new(), Vec::new());
-    let mut spans = Vec::with_capacity(left_src.len());
+    let mut candidates: Vec<Candidate> = Vec::with_capacity(left_src.len());
     for (i, &s) in (0u32..).zip(&left_src) {
         let start = tokens.len();
         tokens.extend(bags(Side::Source, s, budget).0);
         owners.resize(tokens.len(), i);
-        spans.push(start..tokens.len());
+        candidates.push(Candidate {
+            unit: s,
+            tokens: start..tokens.len(),
+            total: rarity.total(tokens.at(start..)),
+            ..Candidate::default()
+        });
     }
-    let src_total: Vec<u64> = spans
-        .iter()
-        .map(|span| rarity.total(tokens.at(span.clone())))
-        .collect();
     let postings = Positions::new(&tokens);
-    for span in &spans {
-        budget.spend(span.len());
+    for candidate in &candidates {
+        budget.spend(candidate.tokens.len());
     }
     let mut list: Vec<u32> = Vec::new();
-    let mut inter = vec![0u64; left_src.len()];
-    let mut own = vec![0u64; left_src.len()];
-    let mut seen = vec![false; left_src.len()];
     let mut touched: Vec<u32> = Vec::new();
     let mut scored: Vec<Scored> = Vec::with_capacity(left_tree.len());
     for &t in &left_tree {
@@ -259,13 +257,13 @@ pub(crate) fn pair_gap(
             let weight = rarity.weight(token);
             for &at in &list {
                 let i = owners.copy_at(at as usize);
-                if !seen.copy_at(i as usize) {
-                    *seen.at_mut(i as usize) = true;
+                let candidate = candidates.at_mut(i as usize);
+                if !std::mem::replace(&mut candidate.seen, true) {
                     touched.push(i);
                 }
-                *inter.at_mut(i as usize) += weight;
+                candidate.common += weight;
                 if list.len() == 1 {
-                    *own.at_mut(i as usize) += weight;
+                    candidate.own += weight;
                 }
             }
         }
@@ -277,25 +275,26 @@ pub(crate) fn pair_gap(
             split: None,
             dice: None,
         };
-        let mut joined: Vec<u32> = Vec::new();
-        let mut inside: Vec<u32> = Vec::new();
+        let (mut joined, mut inside) = (0, 0);
         touched.sort_cold();
         budget.spend(touched.len());
-        for &i in &touched {
-            let ix = i as usize;
-            let s = left_src.copy_at(ix);
-            if src.roles.copy_at(s as usize) != role {
+        for i in touched.drain(..) {
+            let candidate = candidates.at_mut(i as usize);
+            let common = std::mem::take(&mut candidate.common);
+            let own = std::mem::take(&mut candidate.own);
+            candidate.seen = false;
+            if src.roles.copy_at(candidate.unit as usize) != role {
                 continue;
             }
-            if own.copy_at(ix) > 0
-                && own.copy_at(ix) * 100 >= JOIN_OWN_PERCENT * src_total.copy_at(ix)
-            {
-                joined.push(i);
+            if own > 0 && own * 100 >= JOIN_OWN_PERCENT * candidate.total {
+                joined += 1;
+                item.join = Some(i);
             }
-            if total > 0 && inter.copy_at(ix) * 100 >= SPLIT_IN_PERCENT * total {
-                inside.push(i);
+            if total > 0 && common * 100 >= SPLIT_IN_PERCENT * total {
+                inside += 1;
+                item.split = Some(i);
             }
-            let (num, den) = (2 * inter.copy_at(ix), total + src_total.copy_at(ix));
+            let (num, den) = (2 * common, total + candidate.total);
             if den > 0 && num * 100 >= THRESHOLD_PERCENT * den {
                 let better = item.dice.is_none_or(|(_, bn, bd)| {
                     u128::from(num) * u128::from(bd) >= u128::from(bn) * u128::from(den)
@@ -305,48 +304,53 @@ pub(crate) fn pair_gap(
                 }
             }
         }
-        if joined.len() >= 2 {
-            item.join = joined.last().copied();
-        } else if inside.len() == 1 {
-            item.split = Some(inside.copy_at(0));
-        }
-        for &i in &touched {
-            *inter.at_mut(i as usize) = 0;
-            *own.at_mut(i as usize) = 0;
-            *seen.at_mut(i as usize) = false;
-        }
-        touched.clear();
+        // A join has two or more sources, and a split has one source.
+        item.join = item.join.filter(|_| joined >= 2);
+        item.split = item.split.filter(|_| item.join.is_none() && inside == 1);
         scored.push(item);
     }
     let mut covered = vec![false; tokens.len()];
-    let mut cover = vec![0u64; left_src.len()];
     for item in &scored {
         let Some(i) = item.split else { continue };
-        let ix = i as usize;
-        let span = spans.at(ix);
+        let candidate = candidates.at_mut(i as usize);
         for &token in item.bag.tokens() {
-            let Ok(at) = tokens.at(span.clone()).binary_search(&token) else {
+            let own = tokens.at(candidate.tokens.clone());
+            let Ok(at) = own.binary_search(&token) else {
                 continue;
             };
-            if !std::mem::replace(covered.at_mut(span.start + at), true) {
-                *cover.at_mut(ix) += rarity.weight(token);
+            if !std::mem::replace(covered.at_mut(candidate.tokens.start + at), true) {
+                candidate.cover += rarity.weight(token);
             }
         }
         budget.spend(item.bag.tokens().len());
     }
     for item in &scored {
-        let pick = item.join.or_else(|| {
-            item.split.filter(|&i| {
-                cover.copy_at(i as usize) * 100
-                    >= SPLIT_COVER_PERCENT * src_total.copy_at(i as usize)
-            })
+        let split = item.split.filter(|&i| {
+            let candidate = candidates.at(i as usize);
+            candidate.cover * 100 >= SPLIT_COVER_PERCENT * candidate.total
         });
-        let pick = pick.or(item.dice.map(|(i, _, _)| i));
+        let pick = item.join.or(split).or(item.dice.map(|(i, _, _)| i));
         if let Some(i) = pick {
-            out.push((left_src.copy_at(i as usize), item.tree, How::Edited));
+            out.push((candidates.at(i as usize).unit, item.tree, How::Edited));
         }
     }
     out
+}
+
+/// A source unit that can be the origin of a tree unit.
+#[derive(Default)]
+struct Candidate {
+    unit: u32,
+    /// The part of the token list with the tokens of the unit.
+    tokens: std::ops::Range<usize>,
+    total: u64,
+    /// The weight that the unit shares with the present tree unit.
+    common: u64,
+    /// The part of `common` that no other source unit has.
+    own: u64,
+    seen: bool,
+    /// The weight of the tokens that the splits of the unit cover.
+    cover: u64,
 }
 
 struct Scored {
