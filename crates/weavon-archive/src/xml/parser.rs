@@ -22,7 +22,7 @@ use super::{
 mod doctype;
 mod plain;
 
-use plain::{AttrSpan, PlainTag, find_any};
+use plain::{PlainTag, find_any};
 
 pub(super) fn parse_nodes(
     input: &str,
@@ -74,14 +74,6 @@ impl Namespace {
     fn uri(&self) -> Option<Arc<str>> {
         self.uris.last().filter(|uri| !uri.is_empty()).cloned()
     }
-}
-
-/// The attributes of a start tag that the parser has read. An attribute keeps
-/// its raw name in `local` until all declarations of the tag are known.
-#[derive(Default)]
-struct TagContent {
-    attrs: Vec<(QName, Text)>,
-    ns_decls: Vec<(Option<Arc<str>>, Arc<str>)>,
 }
 
 struct Parser<'a, 'pi> {
@@ -164,11 +156,13 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             }
             let p: Arc<str> = Arc::from(prefix);
             let u: Arc<str> = Arc::from(uri);
-            parser.interned.push(Arc::clone(&u));
-            parser.interned.push(Arc::clone(&p));
+            for name in [&p, &u] {
+                if let Err(at) = parser.interned.binary_search(name) {
+                    parser.interned.insert_at(at, Arc::clone(name));
+                }
+            }
             parser.namespaces.push(Namespace::new(Some(p), u));
         }
-        parser.interned.sort_unstable();
         parser
     }
 
@@ -288,7 +282,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             let body = input.at(event.body);
             match event.kind {
                 Kind::Start | Kind::Empty => {
-                    self.on_start(input, body_start, body, &span, event.kind == Kind::Empty)?
+                    let empty = event.kind == Kind::Empty;
+                    self.on_start(input, body_start, Some((body, empty)), &span)?;
                 }
                 Kind::End => self.on_end(input, xml_scan::end_name(body), span, base_depth)?,
                 Kind::Text => {
@@ -386,7 +381,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     return Ok(None);
                 }
                 let next = self.plain.end;
-                self.on_plain_start(input, at + 1, &place(next))?;
+                self.on_start(input, at + 1, None, &place(next))?;
                 Ok(Some(next))
             }
             rest => {
@@ -402,163 +397,126 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
     }
 
-    /// Opens the element of the tag in `self.plain`, whose name is at `start`.
-    fn on_plain_start(
-        &mut self,
-        input: &str,
-        start: usize,
-        span: &Range<usize>,
-    ) -> Result<(), XmlError> {
-        self.check_start(span)?;
-        let name = |attr: &AttrSpan| input.as_bytes().at(attr.name.0..attr.name.1);
-        let mut content = TagContent::default();
-        for index in 0..self.plain.count {
-            let attr = self.plain.attrs[index];
-            let earlier = self.plain.attrs.at(..index).iter();
-            if let Some(previous) = earlier.clone().find(|other| name(other) == name(&attr)) {
-                return Err(self.duplicated_attribute(
-                    span,
-                    attr.name.0 - start,
-                    previous.name.0 - start,
-                ));
-            }
-            let raw = input.at(attr.value.0..attr.value.1);
-            let value = if attr.marked {
-                self.marked_value(raw, span)?
-            } else {
-                text_from(raw)
-            };
-            if content.attrs.capacity() == 0 {
-                content.attrs.reserve_exact(self.plain.count - index);
-            }
-            let key = input.at(attr.name.0..attr.name.1);
-            self.add_attribute(&mut content, key, value, span)?;
-        }
-        let name = start..self.plain.name_end;
-        self.open_element(input, name, content, span, self.plain.empty)
-    }
-
-    /// Opens the element of the tag body `tag`, which starts at `start`.
+    /// Opens the element of the tag whose name is at `start`. `scanned` is the
+    /// tag body and whether the element is empty, or `None` when `self.plain`
+    /// has the tag.
     fn on_start(
         &mut self,
         input: &str,
         start: usize,
-        tag: &str,
+        scanned: Option<(&str, bool)>,
         span: &Range<usize>,
-        empty: bool,
     ) -> Result<(), XmlError> {
-        self.check_start(span)?;
-        let (raw_name, _) = xml_scan::split_name(tag);
-        if raw_name.is_empty() {
-            return Err(self.syntax_span(span.clone(), "empty element name"));
-        }
-        if !self.fragment && !xml_scan::is_name(raw_name) {
-            return Err(self.syntax_span(span.clone(), "invalid element name"));
-        }
-        let mut content = TagContent::default();
-        let mut attributes = Attributes::new(tag, raw_name.len());
-        let mut names = AttributeNames::new(tag);
-        while let Some(attr) = attributes.read().map_err(|error| {
-            self.syntax_span(
-                span.clone(),
-                weavon_ast::join_text!("position ", error.at, ": malformed attribute"),
-            )
-        })? {
-            if let Some(previous) = names.insert(&attr) {
-                return Err(self.duplicated_attribute(span, attr.at, previous));
-            }
-            if !self.fragment && !xml_scan::is_name(attr.name) {
-                return Err(self.syntax_span(span.clone(), "invalid attribute name"));
-            }
-            let value = self.marked_value(attr.value, span)?;
-            self.add_attribute(&mut content, attr.name, value, span)?;
-        }
-        content.attrs.shrink_to_fit();
-        self.open_element(input, start..start + raw_name.len(), content, span, empty)
-    }
-
-    fn check_start(&self, span: &Range<usize>) -> Result<(), XmlError> {
         if !self.fragment && self.stack.is_empty() && !self.nodes.is_empty() {
             return Err(self.syntax_span(span.clone(), "multiple root elements"));
         }
         if self.stack.len() >= self.limits.max_depth {
             return Err(XmlError::Depth(self.limits.max_depth));
         }
-        Ok(())
-    }
-
-    #[cold]
-    fn duplicated_attribute(&self, span: &Range<usize>, at: usize, previous: usize) -> XmlError {
-        self.syntax_span(
-            span.clone(),
-            format!(
-                "position {at}: duplicated attribute, previous declaration at position {previous}"
-            ),
-        )
-    }
-
-    /// Returns the value of an attribute that can have a `<` or a reference.
-    fn marked_value(&mut self, raw: &str, span: &Range<usize>) -> Result<Text, XmlError> {
-        if !self.fragment && raw.contains('<') {
-            return Err(self.syntax_span(span.clone(), "unescaped '<' in attribute"));
-        }
-        if !raw.contains('&') {
-            return Ok(text_from(raw));
-        }
-        let mut out = String::with_capacity(raw.len());
-        self.expand_attr_into(raw, span, 0, &mut out)?;
-        Ok(out.into_text())
-    }
-
-    fn add_attribute(
-        &mut self,
-        content: &mut TagContent,
-        key: &str,
-        value: Text,
-        span: &Range<usize>,
-    ) -> Result<(), XmlError> {
-        if value.len() > self.limits.max_attr_bytes {
-            return Err(XmlError::EntityBudget);
-        }
-        let prefix = match key.strip_prefix("xmlns") {
-            Some("") => None,
-            Some(rest) if rest.starts_with(':') => Some(rest.at(1..)),
-            _ => {
-                self.dom
-                    .charge_nodes(1, ATTR_BYTES + key.len().saturating_add(value.len()))?;
-                let raw = QName {
-                    ns: None,
-                    prefix: None,
-                    local: text_from(key),
-                };
-                content.attrs.push((raw, value));
-                return Ok(());
+        let (name_end, empty, mut scan) = match scanned {
+            None => (self.plain.name_end, self.plain.empty, None),
+            Some((tag, empty)) => {
+                let (raw_name, _) = xml_scan::split_name(tag);
+                if raw_name.is_empty() {
+                    return Err(self.syntax_span(span.clone(), "empty element name"));
+                }
+                if !self.fragment && !xml_scan::is_name(raw_name) {
+                    return Err(self.syntax_span(span.clone(), "invalid element name"));
+                }
+                let attributes = Attributes::new(tag, raw_name.len());
+                let scan = (attributes, AttributeNames::new(tag));
+                (start + raw_name.len(), empty, Some(scan))
             }
         };
-        if let Err(msg) = check_xmlns_binding(prefix, &value) {
-            return Err(self.syntax_span(span.clone(), msg));
-        }
-        let prefix = prefix.map(|prefix| self.intern(prefix)).transpose()?;
-        let uri = self.intern(&value)?;
-        self.dom.charge_nodes(1, NS_DECL_BYTES)?;
-        self.push_ns(prefix.clone(), Arc::clone(&uri));
-        content.ns_decls.push((prefix, uri));
-        Ok(())
-    }
 
-    fn open_element(
-        &mut self,
-        input: &str,
-        name: Range<usize>,
-        content: TagContent,
-        span: &Range<usize>,
-        empty: bool,
-    ) -> Result<(), XmlError> {
-        let TagContent {
-            mut attrs,
-            ns_decls,
-        } = content;
-        let elem_name = self.resolve_qname(input.at(name.clone()), span)?;
+        let mut ns_decls: Vec<(Option<Arc<str>>, Arc<str>)> = Vec::new();
+        // The attributes keep the raw name in `local` until the namespace
+        // declarations of the whole tag are known.
+        let mut attrs: Vec<(QName, Text)> = Vec::new();
+        let mut index = 0;
+        loop {
+            let (key, raw, marked, repeated) = if let Some((attributes, names)) = &mut scan {
+                let attr = attributes.read().map_err(|error| {
+                    self.syntax_span(
+                        span.clone(),
+                        weavon_ast::join_text!("position ", error.at, ": malformed attribute"),
+                    )
+                })?;
+                let Some(attr) = attr else {
+                    break;
+                };
+                let previous = names.insert(&attr).map(|previous| (attr.at, previous));
+                (attr.name, attr.value, true, previous)
+            } else {
+                let (earlier, rest) = self.plain.attrs.split_at(index);
+                let Some(attr) = rest.first().filter(|_| index < self.plain.count) else {
+                    break;
+                };
+                let key = input.at(attr.name.0..attr.name.1);
+                let previous = earlier
+                    .iter()
+                    .find(|other| input.at(other.name.0..other.name.1) == key)
+                    .map(|other| (attr.name.0 - start, other.name.0 - start));
+                index += 1;
+                let raw = input.at(attr.value.0..attr.value.1);
+                (key, raw, attr.marked, previous)
+            };
+            if let Some((at, previous)) = repeated {
+                return Err(self.syntax_span(
+                    span.clone(),
+                    format!(
+                        "position {at}: duplicated attribute, previous declaration at position {previous}",
+                    ),
+                ));
+            }
+            if scan.is_some() && !self.fragment && !xml_scan::is_name(key) {
+                return Err(self.syntax_span(span.clone(), "invalid attribute name"));
+            }
+            if marked && !self.fragment && raw.contains('<') {
+                return Err(self.syntax_span(span.clone(), "unescaped '<' in attribute"));
+            }
+            let value = if marked && raw.contains('&') {
+                let mut out = String::with_capacity(raw.len());
+                self.expand_attr_into(raw, span, 0, &mut out)?;
+                out.into_text()
+            } else {
+                text_from(raw)
+            };
+            if value.len() > self.limits.max_attr_bytes {
+                return Err(XmlError::EntityBudget);
+            }
+            let prefix = match key.strip_prefix("xmlns") {
+                Some("") => None,
+                Some(rest) if rest.starts_with(':') => Some(rest.at(1..)),
+                _ => {
+                    self.dom
+                        .charge_nodes(1, ATTR_BYTES + key.len().saturating_add(value.len()))?;
+                    if scan.is_none() && attrs.capacity() == 0 {
+                        attrs.reserve_exact(self.plain.count + 1 - index);
+                    }
+                    let raw = QName {
+                        ns: None,
+                        prefix: None,
+                        local: text_from(key),
+                    };
+                    attrs.push((raw, value));
+                    continue;
+                }
+            };
+            if let Err(msg) = check_xmlns_binding(prefix, &value) {
+                return Err(self.syntax_span(span.clone(), msg));
+            }
+            let prefix = prefix.map(|prefix| self.intern(prefix)).transpose()?;
+            let uri = self.intern(&value)?;
+            self.dom.charge_nodes(1, NS_DECL_BYTES)?;
+            self.push_ns(prefix.clone(), Arc::clone(&uri));
+            ns_decls.push((prefix, uri));
+        }
+        if scan.is_some() {
+            attrs.shrink_to_fit();
+        }
+
+        let elem_name = self.resolve_qname(input.at(start..name_end), span)?;
         self.dom
             .charge_nodes(1, NODE_BYTES + elem_name.local.len())?;
         for (name, _) in &mut attrs {
@@ -568,7 +526,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         self.stack.push(OpenElement {
             node: self.nodes.len(),
             element_id: self.element_count,
-            name,
+            name: start..name_end,
         });
         self.element_count += 1;
         self.nodes.push(XmlNode::Element(XmlElement {
