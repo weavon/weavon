@@ -14,7 +14,7 @@
 //! document renders only the blocks near the edit. The page stays equal to the
 //! page of a full render. A client that opens `/ws?patch` or `/events?patch`
 //! can then get a `patch` event with the new elements in place of the `reload`
-//! event.
+//! event. The values `patch=1` and `patch=true` select the same events.
 //!
 //! An edit renders the full document when the edit can change other parts of
 //! the page, or when other parts can change the new text. The clients then get
@@ -27,6 +27,10 @@
 //!
 //! An edit of Markdown text with raw HTML renders only the blocks near the
 //! edit, but also gives a `reload` event.
+//!
+//! The first event of a client that applies patches is `connected`. It has the
+//! version of the page and a number that is different after a new start of the
+//! server. So a client that connects again knows if its page is old.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -224,6 +228,9 @@ struct State {
     page: Mutex<Arc<Page>>,
     /// Keeps the order of the texts from [`State::show`].
     updates: Mutex<()>,
+    /// The start time in milliseconds, which is different for each server that
+    /// uses one address.
+    started: u128,
     clients: Mutex<Vec<(u64, Arc<Client>)>>,
     sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
     cursor: Mutex<CursorState>,
@@ -257,6 +264,9 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         config,
         page: Mutex::default(),
         updates: Mutex::default(),
+        started: SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis()),
         clients: Mutex::new(Vec::new()),
         sse_clients: Mutex::new(Vec::new()),
         cursor: Mutex::new(CursorState::default()),

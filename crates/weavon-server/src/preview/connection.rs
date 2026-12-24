@@ -14,6 +14,13 @@ use super::{
     shell,
 };
 
+fn applies_patches(query: &str) -> bool {
+    query.split('&').any(|field| {
+        let (key, value) = field.split_once('=').unwrap_or((field, "true"));
+        key.eq_ignore_ascii_case("patch") && (value == "1" || value.eq_ignore_ascii_case("true"))
+    })
+}
+
 impl State {
     pub(super) fn connection(&self, stream: TcpStream) {
         let mut reader = RequestReader::new(&stream, Deadline::new(Duration::from_secs(10)));
@@ -28,12 +35,11 @@ impl State {
         let nosniff = ("X-Content-Type-Options", "nosniff");
         let html = ("Content-Type", "text/html; charset=utf-8");
         let json_ct = ("Content-Type", "application/json; charset=utf-8");
-        let page = || lock(&self.page);
         let (path, query) = request
             .target
             .split_once('?')
             .unwrap_or((&request.target, ""));
-        let applies_patches = query.split('&').any(|key| key == "patch");
+        let applies_patches = applies_patches(query);
         let _ = match (request.method.as_str(), path) {
             ("GET", "/ws") => {
                 let single = |name: &str| {
@@ -81,17 +87,26 @@ impl State {
                 sse::write_response(&mut out, 200, &headers, body.as_bytes())
             }
             ("GET", "/content") => {
-                let (body, version) = {
-                    let page = page();
-                    (page.body(), self.version.load(Ordering::Acquire))
-                };
+                let (page, version) = self.shown();
+                let mut body = page.body();
+                // The page script reads the version of the document, because the
+                // document has no script. It uses `performance`, or this
+                // element in a browser without the `Server-Timing` entries.
+                if self.config.format == PreviewFormat::Html
+                    && query.split('&').any(|key| key.starts_with("v="))
+                {
+                    let meta = weavon_ast::join_text!(
+                        "<meta name=\"weavon-version\" content=\"",
+                        version,
+                        "\">"
+                    );
+                    body.insert_str(0, &meta);
+                }
                 let csp = if self.config.format == PreviewFormat::Slides {
                     SLIDES_CSP
                 } else {
                     DOCUMENT_CSP
                 };
-                // The page script reads the version of the document with
-                // `performance`, because the document has no script.
                 let timing = format!("v;dur={version}");
                 let headers = [
                     html,
@@ -142,20 +157,26 @@ impl State {
                 }
             },
             ("GET", "/document.pdf") => {
-                let (pdf, error) = {
-                    let page = page();
-                    (page.pdf.clone(), page.body())
-                };
-                if pdf.is_empty() && !error.is_empty() {
+                let page = self.shown().0;
+                let error = page.body();
+                if page.pdf.is_empty() && !error.is_empty() {
                     let headers = [html, nosniff, ("Content-Security-Policy", DOCUMENT_CSP)];
                     sse::write_response(&mut out, 500, &headers, error.as_bytes())
                 } else {
                     let headers = [("Content-Type", "application/pdf"), nosniff];
-                    sse::write_response(&mut out, 200, &headers, &pdf)
+                    sse::write_response(&mut out, 200, &headers, &page.pdf)
                 }
             }
             _ => sse::write_response(&mut out, 404, &[], b"not found"),
         };
+    }
+
+    fn connected_message(&self) -> String {
+        format!(
+            "{{\"type\":\"connected\",\"version\":{},\"server\":{}}}",
+            self.version.load(Ordering::Acquire),
+            self.started
+        )
     }
 
     /// Serves one Server-Sent Events subscriber until the client closes or the
@@ -190,11 +211,7 @@ impl State {
                 clients.push((id, Arc::clone(&client)));
             }
             let mut out = &client.stream;
-            let ready = sse::event(
-                Some("connected"),
-                None,
-                &format!("{{\"version\":{}}}", self.version.load(Ordering::Acquire)),
-            );
+            let ready = sse::event(Some("connected"), None, &self.connected_message());
             if sse::write_stream_head(&mut out, &[("X-Content-Type-Options", "nosniff")]).is_err()
                 || out.write_all(ready.as_bytes()).is_err()
                 || out.flush().is_err()
@@ -263,9 +280,17 @@ impl State {
                 }
                 clients.push((id, Arc::clone(&client)));
             }
-            if io::Write::write_all(&mut &client.stream, ws::handshake_response(key).as_bytes())
-                .is_err()
-            {
+            let mut out = &client.stream;
+            let is_open = out
+                .write_all(ws::handshake_response(key).as_bytes())
+                .and_then(|()| {
+                    if applies_patches {
+                        ws::write_frame(&mut out, ws::TEXT, self.connected_message().as_bytes())
+                    } else {
+                        Ok(())
+                    }
+                });
+            if is_open.is_err() {
                 drop(_guard);
                 lock(&self.clients).retain(|(c, _)| *c != id);
                 return;

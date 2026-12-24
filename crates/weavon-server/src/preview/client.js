@@ -64,7 +64,7 @@
   const watch = (doc, win) => {
     const visible = new Set();
     const report = () => {
-      if (Date.now() < suppressUntil) return;
+      if (!view || Date.now() < suppressUntil) return;
       let first = Infinity, last = 0;
       for (const el of visible.size ? visible : doc.querySelectorAll('[data-source-line]')) {
         const rect = el.getBoundingClientRect();
@@ -94,7 +94,7 @@
       if (observer) observer.unobserve(el);
     });
     win.addEventListener('scroll', () => {
-      if (Date.now() < suppressUntil) return;
+      if (!view || Date.now() < suppressUntil) return;
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(report, 80);
     }, { passive: true });
@@ -107,7 +107,11 @@
       if (start >= 1) sendCursor(start, Math.max(start, end), true);
     });
     add(doc.body.children);
-    return { doc, each, add, drop };
+    const stop = () => {
+      clearTimeout(scrollTimer);
+      if (observer) observer.disconnect();
+    };
+    return { doc, each, add, drop, stop };
   };
 
   const patch = change => {
@@ -147,6 +151,7 @@
   const load = () => {
     loading = true;
     waiting = [];
+    if (view) view.stop();
     view = null;
     frame.src = url + '?v=' + newest;
   };
@@ -161,6 +166,9 @@
     try {
       const timing = frame.contentWindow.performance.getEntriesByType('navigation')[0].serverTiming;
       return timing.find(entry => entry.name === 'v').duration;
+    } catch (_) {}
+    try {
+      return parseInt(frame.contentDocument.querySelector('meta[name="weavon-version"]').content, 10);
     } catch (_) {
       return -1;
     }
@@ -176,9 +184,22 @@
   frame.addEventListener('load', loaded);
   if (loadedVersion() >= 0 && F === 'html' && frame.contentDocument.readyState === 'complete') loaded();
 
+  let server = null;
+  const connected = message => {
+    const restarted = message.version < newest || (server !== null && message.server !== server);
+    server = message.server;
+    if (restarted) {
+      newest = message.version;
+      load();
+    } else if (message.version > newest) {
+      newest = message.version;
+      show({ type: 'reload', version: newest });
+    }
+  };
   const receive = event => {
     try {
       const message = JSON.parse(event.data);
+      if (message.type === 'connected') return connected(message);
       if (message.type === 'scroll') return scrollToLine(message.line);
       if (message.type !== 'reload' && message.type !== 'patch') return;
       if (message.version <= newest) return;
@@ -186,23 +207,24 @@
       show(message);
     } catch (_) {}
   };
+  const listen = () => {
+    if (typeof EventSource === 'undefined') return void setTimeout(connect, 500);
+    const events = new EventSource('/events?patch');
+    for (const name of ['connected', 'reload', 'patch', 'scroll']) events.addEventListener(name, receive);
+    // The browser connects again, but not after the server refuses the stream.
+    events.onerror = () => { if (events.readyState === 2) setTimeout(connect, 500); };
+  };
   let opened = false;
   const connect = () => {
-    const socket = new WebSocket('ws://' + location.host + '/ws?patch');
-    socket.onopen = () => {
-      // A server that starts again counts its versions from 0.
-      if (opened) { newest = 0; load(); }
-      opened = true;
-    };
+    let socket;
+    try {
+      socket = new WebSocket('ws://' + location.host + '/ws?patch');
+    } catch (_) {
+      return listen();
+    }
+    socket.onopen = () => { opened = true; };
     socket.onmessage = receive;
-    socket.onclose = () => setTimeout(connect, 500);
+    socket.onclose = () => opened ? setTimeout(connect, 500) : listen();
   };
   connect();
-  if (typeof EventSource !== 'undefined') {
-    const events = new EventSource('/events?patch');
-    for (const name of ['reload', 'patch', 'scroll']) events.addEventListener(name, receive);
-    events.addEventListener('connected', event => {
-      receive({ data: JSON.stringify({ type: 'reload', version: JSON.parse(event.data).version }) });
-    });
-  }
 })();
