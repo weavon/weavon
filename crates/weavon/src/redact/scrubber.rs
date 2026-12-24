@@ -262,7 +262,7 @@ impl Scrubber<'_> {
             !matches.is_empty()
         };
         let mut renamed = HashMap::new();
-        visit_anchors(doc, |attr, label, _| {
+        visit_anchors(doc, &mut |attr, label, _| {
             let old = attr.id.clone();
             let changed = original
                 .get(&old)
