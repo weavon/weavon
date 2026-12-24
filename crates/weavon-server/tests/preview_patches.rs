@@ -687,7 +687,7 @@ fn an_edit_that_gets_its_meaning_from_a_different_part_gives_the_page_of_a_full_
 
 #[test]
 fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
-    let latex = "\\documentclass{article}\n\\begin{document}\n\n\\section{One}\n\nFirst text.\n\n\\section{Two}\n\n\\renewcommand{\\emph}[1]{HI #1}\n\nSecond text.\n\n\\section{Three}\n\nThird text.\n\n\\end{document}\n";
+    let latex = "\\documentclass{article}\n\\begin{document}\n\n\\section{One}\n\nFirst text.\n\n\\section{Two}\n\n\\renewcommand{\\emph}[1]{HI #1}\n\nSecond text.\n\n\\section{Three}\n\nThird text.\n\n\\section{Four}\n\nThe end.\n\n\\end{document}\n";
     check(
         "tex",
         latex,
@@ -901,7 +901,8 @@ fn check_random_edits(extension: &'static str, document: &str, pieces: &[&str], 
             text = changed;
         }
     }
-    assert!(patches > STEPS / 8, "{patches} patches");
+    // A definition in a random edit gives a full render to the later sections.
+    assert!(patches > STEPS / 10, "{patches} patches");
 }
 
 #[test]

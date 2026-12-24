@@ -59,7 +59,7 @@ mod connection;
 mod incremental;
 mod page;
 
-use incremental::{Change, Converted};
+use incremental::{Change, Converted, Edit};
 use page::{Page, Part, Rendered};
 
 /// The output of a preview.
@@ -452,9 +452,10 @@ impl State {
         if page.source_name != name {
             return false;
         }
-        let Some(change) = incremental::edit(&mut page, &text, convert) else {
+        let Some(edit) = Edit::find(&page, &text, convert) else {
             return false;
         };
+        let change = edit.apply(&mut page);
         let version = self.next_version(&page);
         drop(page);
         self.announce(version, &change);

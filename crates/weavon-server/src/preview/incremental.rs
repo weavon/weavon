@@ -1,11 +1,13 @@
 //! The render of only the parts of a document that an edit changes.
 //!
-//! Two checks keep the page equal to a full render:
+//! Three checks keep the page equal to a full render:
 //!
 //! - The old text of the changed parts, rendered alone, must give the HTML
 //!   that the page has. So nothing outside these parts has an effect on them.
 //! - The old text and the new text must have the same names, definitions and
 //!   delimiters. So the edit has no effect outside these parts.
+//! - After a definition in an earlier section, the new text must have no mark
+//!   to which that definition can give a different meaning.
 //!
 //! When a check fails, the caller renders the full document.
 
@@ -33,9 +35,13 @@ enum Syntax {
     Latex,
 }
 
+#[derive(Clone)]
 pub(super) struct Source {
     text: String,
     syntax: Syntax,
+    /// The byte after which a definition can change the text. The render of a
+    /// part alone does not have the definitions after the first part.
+    defined_from: Option<usize>,
 }
 
 pub(super) struct Converted {
@@ -87,95 +93,141 @@ impl Patch {
 }
 
 pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, Option<Source>) {
-    let parts = Syntax::parse(from)
-        .filter(|_| rendered.found.all_matched)
+    let found = Syntax::parse(from)
+        .filter(|_| rendered.found.all_matched && !has_line_attribute(&rendered.html))
         .and_then(|syntax| {
             let parts = split(&rendered, &text, |text, kind| syntax.can_start(text, kind))?;
             let lead = parts.first().filter(|part| !part.is_section);
-            let own_text = text.get(lead.map_or(0, |lead| lead.bytes)..)?;
+            let (lead_text, own_text) = text.split_at_checked(lead.map_or(0, |lead| lead.bytes))?;
             let is_plain = syntax != Syntax::Latex || !own_text.contains("\\begin{document}");
-            is_plain.then_some((parts, syntax))
+            let defined_from = syntax.defined_from(lead_text, own_text);
+            is_plain.then_some((parts, syntax, defined_from))
         });
-    match parts {
-        Some((parts, syntax)) => (parts, Some(Source { text, syntax })),
+    match found {
+        Some((parts, syntax, defined_from)) => {
+            let source = Source {
+                text,
+                syntax,
+                defined_from,
+            };
+            (parts, Some(source))
+        }
         None => (vec![Part::whole(rendered)], None),
     }
 }
 
-pub(super) fn edit(
-    page: &mut Page,
-    text: &str,
-    convert: impl Fn(&str) -> Option<Converted>,
-) -> Option<Change> {
-    let source = page.source.as_ref()?;
-    let Changed { parts, old, new } = Changed::find(&page.parts, source, text)?;
-    let (old_text, new_text) = (source.text.get(old.clone())?, text.get(new.clone())?);
-    let syntax = source.syntax;
-    if old_text.len().max(new_text.len()) > MAX_CHANGED
-        || syntax.fixed_words(old_text)? != syntax.fixed_words(new_text)?
-    {
-        return None;
-    }
-    let lead = page.parts.first().filter(|part| !part.is_section);
-    let is_last = old.end == source.text.len();
-    let alone = Alone {
-        lead,
-        lead_text: source.text.get(..lead.map_or(0, |lead| lead.bytes))?,
-        is_last,
-        syntax,
-    };
-    if alone.lead_text.len() > MAX_LEAD || (is_last && parts.end != page.parts.len()) {
-        return None;
-    }
-    let shown = page.parts.get(parts.clone())?;
-    let shown_html: String = shown.iter().map(|part| part.html.as_str()).collect();
-    let converted = convert(&alone.full_text(old_text))?;
-    let own_html = converted.html.strip_prefix(alone.html_before().as_str())?;
-    let shift = match (
-        code_numbers(&shown_html).next(),
-        code_numbers(own_html).next(),
-    ) {
-        (Some((_, shown)), Some((_, alone))) => shown.checked_sub(alone)?,
-        _ => 0,
-    };
-    if alone.parts(converted, old_text, shift)? != shown {
-        return None;
-    }
-    let converted = convert(&alone.full_text(new_text))?;
-    let changed = alone.parts(converted, new_text, shift)?;
-    let changed_html: String = changed.iter().map(|part| part.html.as_str()).collect();
-    if landmarks(&shown_html) != landmarks(&changed_html)
-        || bracketed(&shown_html) != bracketed(&changed_html)
-    {
-        return None;
+/// The client shifts the line attributes of the later parts, and cannot know
+/// which attributes the document has of its own.
+fn has_line_attribute(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    html.contains("data-source-line") || html.contains("data-wv-line")
+}
+
+/// The new parts of a page after an edit.
+pub(super) struct Edit {
+    parts: Range<usize>,
+    old: Range<usize>,
+    new_text: String,
+    changed: Vec<Part>,
+    until: Option<u32>,
+    delta: i64,
+    has_raw_html: bool,
+}
+
+impl Edit {
+    pub(super) fn find(
+        page: &Page,
+        text: &str,
+        convert: impl Fn(&str) -> Option<Converted>,
+    ) -> Option<Self> {
+        let source = page.source.as_ref()?;
+        let Changed { parts, old, new } = Changed::find(&page.parts, source, text)?;
+        let (old_text, new_text) = (source.text.get(old.clone())?, text.get(new)?);
+        let syntax = source.syntax;
+        let is_defined = source.defined_from.is_some_and(|at| at < old.start);
+        if old_text.len().max(new_text.len()) > MAX_CHANGED
+            || syntax.fixed_words(old_text, is_defined)?
+                != syntax.fixed_words(new_text, is_defined)?
+        {
+            return None;
+        }
+        let lead = page.parts.first().filter(|part| !part.is_section);
+        let is_last = old.end == source.text.len();
+        let alone = Alone {
+            lead,
+            lead_text: source.text.get(..lead.map_or(0, |lead| lead.bytes))?,
+            is_last,
+            syntax,
+        };
+        if alone.lead_text.len() > MAX_LEAD || (is_last && parts.end != page.parts.len()) {
+            return None;
+        }
+        let shown = page.parts.get(parts.clone())?;
+        let shown_html: String = shown.iter().map(|part| part.html.as_str()).collect();
+        let converted = convert(&alone.full_text(old_text))?;
+        let own_html = converted.html.strip_prefix(alone.html_before().as_str())?;
+        let shift = match (
+            code_numbers(&shown_html).next(),
+            code_numbers(own_html).next(),
+        ) {
+            (Some((_, shown)), Some((_, alone))) => shown.checked_sub(alone)?,
+            _ => 0,
+        };
+        if alone.parts(converted, old_text, shift)? != shown {
+            return None;
+        }
+        let converted = convert(&alone.full_text(new_text))?;
+        let changed = alone.parts(converted, new_text, shift)?;
+        let changed_html: String = changed.iter().map(|part| part.html.as_str()).collect();
+        if landmarks(&shown_html) != landmarks(&changed_html)
+            || bracketed(&shown_html) != bracketed(&changed_html)
+            || has_line_attribute(&changed_html)
+        {
+            return None;
+        }
+
+        // The LaTeX reader gives a block that is alone the lines of its
+        // environment.
+        let sections = page.parts.iter().filter(|part| part.is_section).count();
+        if syntax == Syntax::Latex && sections - shown.len() + changed.len() < 2 {
+            return None;
+        }
+
+        let lines = |parts: &[Part]| parts.iter().map(|part| i64::from(part.lines)).sum::<i64>();
+        Some(Self {
+            until: (!is_last).then(|| page.lines_before(parts.end) + 1),
+            delta: lines(&changed) - lines(shown),
+            // Raw HTML can leave an element open for the later parts.
+            has_raw_html: syntax == Syntax::Markdown
+                && (old_text.contains('<') || new_text.contains('<')),
+            new_text: new_text.to_owned(),
+            parts,
+            old,
+            changed,
+        })
     }
 
-    // The LaTeX reader gives a block that is alone the lines of its environment.
-    let sections = page.parts.iter().filter(|part| part.is_section).count();
-    if syntax == Syntax::Latex && sections - shown.len() + changed.len() < 2 {
-        return None;
+    pub(super) fn apply(self, page: &mut Page) -> Change {
+        let new_parts = self.parts.start..self.parts.start + self.changed.len();
+        page.parts.splice(self.parts, self.changed);
+        if let Some(source) = &mut page.source {
+            if let Some(at) = &mut source.defined_from
+                && *at >= self.old.end
+            {
+                *at = *at - self.old.len() + self.new_text.len();
+            }
+            source.text.replace_range(self.old, &self.new_text);
+        }
+        if self.has_raw_html {
+            return Change::Reload;
+        }
+        Change::Patch(Patch {
+            from: page.lines_before(new_parts.start) + 1,
+            until: self.until,
+            delta: self.delta,
+            html: page.html(new_parts),
+        })
     }
-
-    let lines = |parts: &[Part]| parts.iter().map(|part| i64::from(part.lines)).sum::<i64>();
-    let delta = lines(&changed) - lines(shown);
-    let until = (!is_last).then(|| page.lines_before(parts.end) + 1);
-    // Raw HTML can leave an element open for the later parts.
-    let has_raw_html =
-        syntax == Syntax::Markdown && (old_text.contains('<') || new_text.contains('<'));
-    let new_parts = parts.start..parts.start + changed.len();
-    page.parts.splice(parts, changed);
-    if let Some(source) = &mut page.source {
-        source.text.replace_range(old, new_text);
-    }
-    if has_raw_html {
-        return Some(Change::Reload);
-    }
-    Some(Change::Patch(Patch {
-        from: page.lines_before(new_parts.start) + 1,
-        until,
-        delta,
-        html: page.html(new_parts),
-    }))
 }
 
 /// The parts that an edit changes, with their bytes in the old text and in the
@@ -307,33 +359,84 @@ fn shift_code_numbers(html: &str, shift: u64) -> String {
     out
 }
 
+fn tags(html: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = from + html.get(from..)?.find('<')?;
+        let rest = html.get(at..)?;
+        let tag = rest.get(..=find_tag_end(rest)?)?;
+        from = at + tag.len();
+        Some((at, tag))
+    })
+}
+
+fn tag_name(tag: &str) -> &str {
+    let end = tag.find([' ', '>', '\n']).unwrap_or(tag.len());
+    tag.get(1..end).unwrap_or_default()
+}
+
 fn landmarks(html: &str) -> Vec<&str> {
     const TITLES: [&str; 8] = ["h1", "h2", "h3", "h4", "h5", "h6", "caption", "figcaption"];
     const OBJECTS: [&str; 8] = [
         "figure", "img", "pre", "script", "section", "style", "svg", "table",
     ];
-    html.match_indices('<')
-        .filter_map(|(at, _)| {
-            let rest = html.get(at..)?;
-            let tag = rest.get(..=find_tag_end(rest)?)?;
-            let name = tag.get(1..)?.split([' ', '>', '\n']).next()?;
+    tags(html)
+        .filter_map(|(at, tag)| {
+            let name = tag_name(tag);
             if TITLES.contains(&name) {
+                let rest = html.get(at..)?;
                 return rest.get(..rest.find(&weavon_ast::join_text!("</", name, ">"))?);
             }
-            let id = tag.split_once(" id=\"").map(|(_, id)| id);
-            let is_code_line = id.is_some_and(|id| id.starts_with("cb") && id.contains('-'));
-            (OBJECTS.contains(&name) || (id.is_some() && !is_code_line)).then_some(tag)
+            let has_name = [" id=\"", " href=\"#"].iter().any(|start| {
+                let value = tag
+                    .split_once(start)
+                    .and_then(|(_, rest)| rest.split('"').next());
+                value.is_some_and(|name| !(name.starts_with("cb") && name.contains('-')))
+            });
+            (OBJECTS.contains(&name) || has_name).then_some(tag)
         })
         .collect()
 }
 
-/// In Markdown, a link definition or a heading in another part can make a link
-/// of a text in square brackets.
+/// The text in square brackets that a reader of the page sees. In Markdown, a
+/// link definition or a heading in another part can make a link of this text.
+/// Brackets in a tag, in code and in math stay as they are.
 fn bracketed(html: &str) -> Vec<&str> {
-    html.split('[')
-        .skip(1)
-        .map(|text| text.split(']').next().unwrap_or(text))
-        .collect()
+    let mut found = Vec::new();
+    let (mut depth, mut start, mut from) = (0_usize, 0, 0);
+    let mut literal = "";
+    for (at, tag) in tags(html).chain([(html.len(), "")]) {
+        if literal.is_empty() {
+            for (offset, bracket) in html.at(from..at).match_indices(['[', ']']) {
+                if bracket == "[" {
+                    if depth == 0 {
+                        start = from + offset;
+                    }
+                    depth += 1;
+                } else if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        found.push(html.at(start..from + offset));
+                    }
+                }
+            }
+            literal = Some(tag_name(tag))
+                .filter(|name| ["code", "math", "pre"].contains(name))
+                .unwrap_or_default();
+        } else if tag.strip_prefix("</").and_then(|end| end.strip_suffix('>')) == Some(literal) {
+            literal = "";
+        }
+        from = at + tag.len();
+    }
+    if depth > 0 {
+        found.push(html.at(start..));
+    }
+    found
+}
+
+fn command_name(text: &str) -> &str {
+    let len = text.bytes().take_while(u8::is_ascii_alphabetic).count();
+    text.at(..len)
 }
 
 impl Syntax {
@@ -365,46 +468,112 @@ impl Syntax {
         }
     }
 
-    fn fixed_words(self, text: &str) -> Option<Vec<&str>> {
-        const DEFINITIONS: [&str; 26] = [
+    /// The definitions that change the meaning of the text after them.
+    fn definitions(self, text: &str) -> impl Iterator<Item = usize> {
+        const TYPST: [&str; 5] = ["import", "include", "let", "set", "show"];
+        const LATEX: [&str; 17] = [
+            "Declare",
+            "ExplSyntax",
+            "New",
+            "Provide",
+            "Renew",
+            "catcode",
+            "csname",
+            "def",
+            "edef",
+            "gdef",
+            "global",
+            "let",
+            "makeat",
+            "new",
+            "provide",
+            "renew",
+            "xdef",
+        ];
+        let mark = if self == Self::Typst { '#' } else { '\\' };
+        text.match_indices(mark).filter_map(move |(at, _)| {
+            let name = command_name(text.get(at + 1..)?);
+            let is_definition = match self {
+                Self::Typst => TYPST.contains(&name),
+                Self::Markdown | Self::Latex => {
+                    LATEX.iter().any(|start| name.starts_with(start))
+                        && !["newline", "newpage"].contains(&name)
+                }
+            };
+            is_definition.then_some(at)
+        })
+    }
+
+    fn defined_from(self, lead_text: &str, own_text: &str) -> Option<usize> {
+        if self == Self::Markdown {
+            return None;
+        }
+        if self == Self::Latex && self.has_defining_command(lead_text) {
+            return Some(0);
+        }
+        Some(lead_text.len() + self.definitions(own_text).next()?)
+    }
+
+    /// Returns whether a LaTeX command can define others where the document
+    /// uses it. Such a command has a definition in its body, or is a copy of a
+    /// definition command.
+    fn has_defining_command(self, text: &str) -> bool {
+        let is_copied = |at: usize| {
+            let before = text.at(..at).trim_end_matches([' ', '=']);
+            before.rsplit_once('\\').is_some_and(|(_, name)| {
+                !["global", "long", "outer", "protected"].contains(&name)
+                    && !name.is_empty()
+                    && command_name(name) == name
+            })
+        };
+        let mut from = 0;
+        let mut depth = 0_i64;
+        self.definitions(text).any(|at| {
+            for byte in text.at(from..at).bytes() {
+                depth += i64::from(byte == b'{') - i64::from(byte == b'}');
+            }
+            from = at;
+            depth > 0 || is_copied(at)
+        })
+    }
+
+    /// The words that an edit must keep. `is_defined` tells that a definition
+    /// in an earlier section can change the meaning of the text.
+    fn fixed_words(self, text: &str, is_defined: bool) -> Option<Vec<&str>> {
+        const NAMES: [&str; 12] = [
             "]:",
             "\"cb",
+            "'cb",
+            "=cb",
             "#cb",
-            "#import",
-            "#include",
-            "#let",
-            "#set",
-            "#show",
-            "\\DeclareMathOperator",
-            "\\DeclarePairedDelimiter",
             "\\addtocounter",
             "\\bibliography",
-            "\\catcode",
-            "\\def",
-            "\\edef",
-            "\\gdef",
             "\\graphicspath",
             "\\include",
             "\\input",
-            "\\let",
-            "\\new",
-            "\\provide",
             "\\refstepcounter",
-            "\\renew",
             "\\setcounter",
-            "\\xdef",
         ];
-        if DEFINITIONS.iter().any(|name| text.contains(name)) {
+        if NAMES.iter().any(|name| text.contains(name)) || self.definitions(text).next().is_some() {
             return None;
         }
         if self != Self::Markdown && !self.is_balanced(text) {
             return None;
         }
-        // A comment and raw HTML give a meaning to plain characters.
+        // Typst code can assign a value to a name of the document.
+        let is_code = || text.contains("#(") || (text.contains('#') && text.contains('{'));
+        if self == Self::Typst && (is_defined || is_code()) {
+            return None;
+        }
+        if self == Self::Latex && is_defined && text.contains('\\') {
+            return None;
+        }
+        // A comment, raw HTML and a definition give a meaning to plain
+        // characters.
         let is_strict = match self {
             Self::Markdown => text.contains('<'),
             Self::Typst => text.contains("//") || text.contains("/*") || text.contains("*/"),
-            Self::Latex => text.contains('%'),
+            Self::Latex => is_defined || text.contains('%'),
         };
         let is_prose = |c: char| c.is_alphanumeric() || ".,;:!?'\"()-".contains(c);
         let mut words = Vec::new();
@@ -445,22 +614,18 @@ impl Syntax {
             "underline",
             "url",
         ];
-        let command = |rest: &str| {
-            let len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
-            rest.at(..len).to_owned()
-        };
-        let commands = || word.split('\\').skip(1).map(command);
+        let mut commands = word.split('\\').skip(1).map(command_name);
         match self {
-            Self::Markdown => {
-                ["<", "@", "```", "~~~", ":::", "$$", "[^", "^[", "{{", "{="]
-                    .iter()
-                    .any(|mark| word.contains(mark))
-                    || commands().any(|name| !name.is_empty())
-            }
+            // An escape or an entity makes plain text of a mark.
+            Self::Markdown => [
+                "<", "@", "```", "~~~", ":::", "$$", "[^", "^[", "{{", "{=", "\\", "&",
+            ]
+            .iter()
+            .any(|mark| word.contains(mark)),
             Self::Typst => ["<", "@", "#", "```", "\\"]
                 .iter()
                 .any(|mark| word.contains(mark)),
-            Self::Latex => commands().any(|name| !LATEX_STYLES.contains(&name.as_str())),
+            Self::Latex => commands.any(|name| !LATEX_STYLES.contains(&name)),
         }
     }
 
