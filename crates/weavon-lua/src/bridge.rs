@@ -209,26 +209,24 @@ pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
     unsafe_code,
     reason = "takes back the `Rc` from a raw pointer when Lua does not take it"
 )]
-pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> mlua::Result<()> {
+pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
     let install = bridge_fn(lua, ffi::weavon_install_ctrl)?;
     let raw = Rc::into_raw(control) as *mut c_void;
-    if let Err(err) = install.call::<()>(Value::LightUserData(LightUserData(raw))) {
+    let argument = Value::LightUserData(LightUserData(raw));
+    if let Err(err) = push::call_all(&install, vec![argument]) {
         // SAFETY: `weavon_install_ctrl` only writes `raw` into the GC-managed
-        // userdata after all fallible Lua operations succeed, so an `Err` means
+        // userdata after all fallible Lua operations succeed, and it returns
+        // no value that `call_all` could fail to read, so an `Err` means
         // Lua never took ownership of `raw`.
         unsafe {
             drop(Rc::from_raw(raw as *const VmControl));
         }
-        return Err(err);
+        return Err(err.into());
     }
     Ok(())
 }
 
-pub(crate) fn refuse_finalizers(
-    lua: &Lua,
-    message: &str,
-    allowed: Option<Table>,
-) -> mlua::Result<()> {
+pub(crate) fn refuse_finalizers(lua: &Lua, message: &str, allowed: Option<Table>) -> Peek<()> {
     let refuse = bridge_fn(lua, ffi::weavon_refuse_finalizers)?;
     let mut arguments = vec![push::text(lua, message)?];
     arguments.extend(allowed.map(Value::Table));
@@ -236,15 +234,15 @@ pub(crate) fn refuse_finalizers(
     Ok(())
 }
 
-pub(crate) fn seal_types(lua: &Lua, types: Table) -> mlua::Result<()> {
+pub(crate) fn seal_types(lua: &Lua, types: Table) -> Peek<()> {
     let seal = bridge_fn(lua, ffi::weavon_seal_types)?;
     push::call(&seal, vec![Value::Table(types)])?;
     Ok(())
 }
 
-pub(crate) fn track_files(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn track_files(lua: &Lua) -> Peek<Table> {
     let track = bridge_fn(lua, ffi::weavon_track_files)?;
-    Ok(push::expect_table(push::call(&track, Vec::new())?)?)
+    push::expect_table(push::call(&track, Vec::new())?)
 }
 
 #[allow(
@@ -296,9 +294,18 @@ pub(crate) fn ensure_stack(levels: usize) -> Peek<()> {
 }
 
 pub(crate) fn on_enough_stack<R: Send>(levels: usize, work: impl FnOnce() -> R + Send) -> Peek<R> {
+    let mut work = Some(work);
+    let mut result = None;
+    run_on_enough_stack(levels, &mut || result = work.take().map(|work| work()))?;
+    result.ok_or_else(|| PeekError::throw("C stack overflow".into()))
+}
+
+#[inline(never)]
+fn run_on_enough_stack(levels: usize, work: &mut (dyn FnMut() + Send)) -> Peek<()> {
     let need = stack_for(levels, FORMAT_LEVEL_STACK);
     if stack_left() > need {
-        return Ok(work());
+        work();
+        return Ok(());
     }
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
@@ -377,14 +384,14 @@ pub(crate) fn user_home_dir() -> Option<String> {
     unsafe_code,
     reason = "makes a Lua function from a C function with `create_c_function`"
 )]
-fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> mlua::Result<Function> {
+fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> Peek<Function> {
     // SAFETY: `func` is one of the functions of `src/bridge.c` or `src/list.c`,
     // compiled by `build.rs` against the exact Lua 5.4.8 headers linked into
     // this crate. Each function uses only public Lua C API calls, checks stack
     // space and argument types, and raises errors only with `lua_error` /
     // `luaL_error` inside Lua's protected call boundary without unwinding
     // across any Rust frame.
-    unsafe { lua.create_c_function(func) }
+    Ok(unsafe { lua.create_c_function(func) }?)
 }
 
 type NativeFunction = dyn Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>>;
@@ -407,7 +414,7 @@ fn boxed_function(lua: &Lua, function: Box<NativeFunction>) -> Peek<Value> {
 }
 
 /// Installs the C bridge helpers onto `native`.
-pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
+pub(crate) fn install(lua: &Lua, native: &Table) -> Peek<()> {
     let functions: [(&str, mlua::ffi::lua_CFunction); 6] = [
         ("c_wrap", ffi::weavon_c_wrap),
         ("c_slot_wrap", ffi::weavon_c_slot_wrap),
@@ -455,7 +462,7 @@ fn missing(name: &str) -> mlua::Error {
     mlua::Error::runtime(weavon_ast::join_text!("internal error: no ", name))
 }
 
-pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> mlua::Result<()> {
+pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> Peek<()> {
     lua.app_data_mut::<Handles>()
         .ok_or_else(|| missing("handles"))?
         .metatables

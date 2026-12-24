@@ -103,18 +103,8 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     })?;
     push::set_value(&native, "pandoc_error", pandoc_error)?;
     let call = native_function(lua, |lua, arguments| {
-        let mut results = Vec::new();
-        match dispatch(&cx(lua), &arguments) {
-            Ok(values) => {
-                results.push(Value::Boolean(true));
-                results.extend(values);
-            }
-            Err(error) => {
-                results.push(Value::Boolean(false));
-                results.push(error.to_lua_value(lua)?);
-            }
-        }
-        Ok(results)
+        let result = dispatch(&cx(lua), &arguments);
+        Ok(crate::filter::system_result(lua, result)?)
     })?;
     push::set_value(&native, "call", call)?;
     push::set_value(
@@ -167,7 +157,7 @@ fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
         .load(source)
         .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
         .into_function()?;
-    Ok(push::call(&chunk, vec![Value::Table(native.clone())])?)
+    push::call(&chunk, vec![Value::Table(native.clone())])
 }
 
 #[inline(never)]

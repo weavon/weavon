@@ -5,6 +5,7 @@
 //! is shown inside an element that holds it, and the text of the element
 //! around it is removed.
 
+use weavon_ast::json::{to_json, value_to_json};
 use weavon_ast::{
     Attr, Block, Caption, Cell, Citation, Inline, Meta, MetaValue, Pandoc, Row, Table, TableBody,
     TableFoot, TableHead,
@@ -205,41 +206,73 @@ pub(crate) fn show_version(parts: &[i64]) -> String {
     parts.join(".")
 }
 
-fn shown<T: Sync>(
-    value: &T,
-    levels: u32,
-    max_depth: usize,
-    show: fn(&T, usize) -> String,
-) -> Peek<String> {
-    crate::bridge::on_enough_stack(levels as usize, || show(value, max_depth))
+/// A copy of an element without a shared node, so that a thread with a larger
+/// stack can make its text.
+pub(crate) trait Element: Sync {
+    fn show(&self, max_depth: usize) -> String;
+    fn json(&self) -> String;
+}
+
+macro_rules! elements {
+    ($($element:ident: $show:expr, $json:expr;)*) => {$(
+        impl Element for $element {
+            fn show(&self, max_depth: usize) -> String {
+                $show(self, max_depth)
+            }
+
+            fn json(&self) -> String {
+                $json(self)
+            }
+        }
+    )*};
+}
+
+elements! {
+    Inline: |inline, depth| show_inline(inline, depth).into_string(), value_to_json;
+    Block: |block, depth| show_block(block, depth).into_string(), value_to_json;
+    Pandoc: show_pandoc, to_json;
+    Attr: show_attr, value_to_json;
+    Citation: show_citation, value_to_json;
+    Cell: show_cell, value_to_json;
+    Row: show_row, value_to_json;
+    TableHead: show_head, value_to_json;
+    TableFoot: show_foot, value_to_json;
+    TableBody: show_body, value_to_json;
+    Caption: show_caption, value_to_json;
+}
+
+/// Returns the element of an object, or `None` for an object that is no
+/// element of a document.
+pub(crate) fn element(node: &Node) -> Option<Box<dyn Element>> {
+    Some(match node {
+        Node::Inline(inline) => Box::new(inline.to_ast()),
+        Node::Block(block) => Box::new(block.to_ast()),
+        Node::Pandoc(doc) => Box::new(doc.to_ast()),
+        Node::Attr(attr) => Box::new(attr.get().clone()),
+        Node::Citation(citation) => Box::new(citation.to_ast()),
+        Node::Cell(cell) => Box::new(cell.to_ast()),
+        Node::Row(row) => Box::new(row.to_ast()),
+        Node::TableHead(head) => Box::new(head.to_head()),
+        Node::TableFoot(foot) => Box::new(foot.to_foot()),
+        Node::TableBody(body) => Box::new(body.to_ast()),
+        Node::Caption(caption) => Box::new(caption.to_ast()),
+        Node::AttributeList(_) | Node::ListAttributes(_) | Node::Version(_) => return None,
+    })
 }
 
 /// Shows the value of an object. `ListAttributes` has no such text in
 /// Pandoc, so its result is `None`.
 pub(crate) fn show_node(node: &Node, max_depth: usize) -> Peek<Option<String>> {
-    let levels = node.stats().child_height;
-    let text = match node {
-        Node::Inline(inline) => shown(&inline.to_ast(), levels, max_depth, |inline, depth| {
-            show_inline(inline, depth).into_string()
-        })?,
-        Node::Block(block) => shown(&block.to_ast(), levels, max_depth, |block, depth| {
-            show_block(block, depth).into_string()
-        })?,
-        Node::Pandoc(doc) => shown(&doc.to_ast(), levels, max_depth, show_pandoc)?,
-        Node::Attr(attr) => show_attr(attr.get(), max_depth),
+    let levels = node.stats().child_height as usize;
+    if let Some(element) = element(node) {
+        return crate::bridge::on_enough_stack(levels, || element.show(max_depth)).map(Some);
+    }
+    Ok(match node {
         Node::AttributeList(pairs) => {
             let attr = Attr::new("", Vec::new(), pairs.get().to_vec());
-            between(&show_attr(&attr, max_depth), "(\"\",[],", ")")
+            Some(between(&show_attr(&attr, max_depth), "(\"\",[],", ")"))
         }
-        Node::Citation(citation) => shown(&citation.to_ast(), levels, max_depth, show_citation)?,
-        Node::ListAttributes(_) => return Ok(None),
-        Node::Cell(cell) => shown(&cell.to_ast(), levels, max_depth, show_cell)?,
-        Node::Row(row) => shown(&row.to_ast(), levels, max_depth, show_row)?,
-        Node::TableHead(head) => shown(&head.to_head(), levels, max_depth, show_head)?,
-        Node::TableFoot(foot) => shown(&foot.to_foot(), levels, max_depth, show_foot)?,
-        Node::TableBody(body) => shown(&body.to_ast(), levels, max_depth, show_body)?,
-        Node::Caption(caption) => shown(&caption.to_ast(), levels, max_depth, show_caption)?,
-        Node::Version(parts) => show_version(parts.get()),
-    };
-    Ok(Some(text))
+        Node::Version(parts) => Some(show_version(parts.get())),
+        _ => None,
+    })
 }

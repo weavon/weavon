@@ -672,7 +672,7 @@ impl Cx<'_> {
                         "failure in ",
                         name,
                         ": ",
-                        runtime::message(&error)
+                        error.text()
                     ))
                 })
             }

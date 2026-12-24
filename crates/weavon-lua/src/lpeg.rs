@@ -11,6 +11,7 @@
 
 use mlua::{Function, Lua, Table, Value};
 
+use crate::peek::Peek;
 use crate::push;
 use crate::runtime::Mode;
 
@@ -29,7 +30,7 @@ mod ffi {
     unsafe_code,
     reason = "makes a Lua function from `luaopen_lpeg` with `create_c_function`"
 )]
-fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
+fn lpeg_opener(lua: &Lua) -> Peek<Function> {
     // SAFETY: `create_c_function` is `unsafe` because Lua runs the C
     // function without a check. The argument for `luaopen_lpeg` has four
     // parts.
@@ -49,14 +50,14 @@ fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
     //    own boundary.
     // 4. LPeg reads no file, starts no process and loads no code, so the
     //    function adds no access to restricted mode.
-    unsafe { lua.create_c_function(ffi::luaopen_lpeg) }
+    Ok(unsafe { lua.create_c_function(ffi::luaopen_lpeg) }?)
 }
 
 /// Gives `lua` the modules `lpeg` and `re` as Pandoc has them.
 ///
 /// `re` reads the metatable of patterns when it loads (`re.lua` line 17).
 /// So restricted and sandboxed mode hide that metatable after `re` loads.
-pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
+pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
     let open_lpeg = lpeg_opener(lua)?;
     let lpeg = load_module(lua, &open_lpeg, "lpeg")?;
     let globals = lua.globals();
@@ -93,27 +94,27 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
             .set_name("=weavon lpeg")
             .exec()?;
     }
-    Ok(push::set_value(&globals, "re", Value::Table(re))?)
+    push::set_value(&globals, "re", Value::Table(re))
 }
 
 /// Calls the loader of a module with the name of the module, as `require` does.
-fn load_module(lua: &Lua, loader: &Function, name: &str) -> mlua::Result<Table> {
+fn load_module(lua: &Lua, loader: &Function, name: &str) -> Peek<Table> {
     let name = push::text(lua, name)?;
-    Ok(push::expect_table(push::call(loader, vec![name])?)?)
+    push::expect_table(push::call(loader, vec![name])?)
 }
 
 /// Loads `re.lua` as a function that returns the module.
 ///
 /// Pandoc loads `re.lua` as a string chunk, so its chunk name is the text
 /// itself, and an error of `re` starts with `[string "--..."]:LINE:`.
-fn re_loader(lua: &Lua) -> mlua::Result<Function> {
+fn re_loader(lua: &Lua) -> Peek<Function> {
     let source = crate::chunks::re();
-    lua.load(source).set_name(source).into_function()
+    Ok(lua.load(source).set_name(source).into_function()?)
 }
 
 /// Loads `re` without `require`, which restricted mode does not have: the
 /// chunk sees the globals and a `require` that gives `lpeg`.
-fn restricted_re(lua: &Lua, lpeg: Table) -> mlua::Result<Table> {
+fn restricted_re(lua: &Lua, lpeg: Table) -> Peek<Table> {
     let environment = lua.create_table()?;
     push::set_value(
         &environment,

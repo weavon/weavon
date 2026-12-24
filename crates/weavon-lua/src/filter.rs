@@ -416,8 +416,8 @@ fn run_scoped_op(
     environment: &FilterEnvironment,
     context: &RefCell<&mut Context>,
     os: &RefCell<Os>,
-    arguments: Variadic<Value>,
-) -> mlua::Result<MultiValue> {
+    arguments: &[Value],
+) -> Peek<Vec<Value>> {
     if let (ScopedOp::Print, Some(Value::String(text))) = (op, arguments.first()) {
         crate::vfs::charge_bytes(lua, text.as_bytes().len())?;
     }
@@ -446,7 +446,7 @@ fn run_scoped_op(
             }
             context.report(LogMessage::ScriptingWarning(message.text(), position));
         }
-        return Ok(MultiValue::new());
+        return Ok(Vec::new());
     }
     if matches!(op, ScopedOp::Print) {
         if let Some(Value::String(line)) = arguments.first()
@@ -456,14 +456,13 @@ fn run_scoped_op(
                 .host()
                 .write_standard_stream(StandardStream::Output, &line.as_bytes());
         }
-        return Ok(MultiValue::new());
+        return Ok(Vec::new());
     }
     if matches!(op, ScopedOp::Vfs) {
-        crate::runtime::charge_host_work(lua, 1_000)
-            .map_err(|error| mlua::Error::runtime(error.text()))?;
+        crate::runtime::charge_host_work(lua, 1_000)?;
         let mut context = context
             .try_borrow_mut()
-            .map_err(|_| mlua::Error::runtime(SANDBOX_BUSY))?;
+            .map_err(|_| PeekError::throw(SANDBOX_BUSY.into()))?;
         return crate::vfs::call(lua, &mut context, arguments);
     }
     if matches!(
@@ -474,10 +473,8 @@ fn run_scoped_op(
             | ScopedOp::CompileTemplate
             | ScopedOp::Host
     ) {
-        crate::runtime::charge_host_work(lua, 1_000)
-            .map_err(|error| mlua::Error::runtime(error.text()))?;
+        crate::runtime::charge_host_work(lua, 1_000)?;
     }
-    let arguments = arguments.as_slice();
     let cx = Cx { lua, max_depth };
     let result = match op {
         ScopedOp::Read | ScopedOp::Write => {
@@ -629,7 +626,9 @@ fn in_scope_dyn(
             let context = &context;
             let os = &os;
             scope.create_function(move |lua, arguments: Variadic<Value>| {
-                run_scoped_op(op, lua, max_depth, environment, context, os, arguments)
+                let result =
+                    run_scoped_op(op, lua, max_depth, environment, context, os, &arguments);
+                Ok(MultiValue::from_vec(result?))
             })
         };
         let report = make_op(ScopedOp::Warn)?;
@@ -813,17 +812,14 @@ pub(crate) fn open_error(path: &str, error: &std::io::Error) -> String {
 /// The result of a system function for the Lua wrapper of the prelude:
 /// `true` and the values, or `false` and the message.
 #[inline(never)]
-fn system_result(lua: &Lua, result: Peek<Vec<Value>>) -> mlua::Result<MultiValue> {
-    let values = match result {
-        Ok(rest) => {
-            let mut out = Vec::with_capacity(rest.len() + 1);
-            out.push(Value::Boolean(true));
-            out.extend(rest);
-            out
+pub(crate) fn system_result(lua: &Lua, result: Peek<Vec<Value>>) -> Peek<Vec<Value>> {
+    Ok(match result {
+        Ok(mut values) => {
+            values.insert(0, Value::Boolean(true));
+            values
         }
         Err(error) => vec![Value::Boolean(false), error.to_lua_value(lua)?],
-    };
-    Ok(MultiValue::from_vec(values))
+    })
 }
 
 fn opt_text_value(lua: &Lua, value: Option<&str>) -> Peek<Value> {
@@ -840,7 +836,7 @@ pub(crate) fn set_globals(
     kind: Globals,
     environment: &FilterEnvironment,
     max_depth: usize,
-) -> mlua::Result<()> {
+) -> Peek<()> {
     use push::{seq, set_value, text};
     let globals = lua.globals();
     set_value(&globals, "FORMAT", opt_text_value(lua, kind.format)?)?;
@@ -920,7 +916,7 @@ pub(crate) fn set_globals(
     set_value(&metatable, "__index", push::call(&make_index, arguments)?)?;
     let proxy = lua.create_table()?;
     proxy.set_metatable(Some(metatable))?;
-    Ok(set_value(&globals, "PANDOC_STATE", Value::Table(proxy))?)
+    set_value(&globals, "PANDOC_STATE", Value::Table(proxy))
 }
 
 /// Returns the display name of `path` exposed to sandboxed Lua scripts: the

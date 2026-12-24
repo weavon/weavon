@@ -157,15 +157,15 @@ fn json_depth(max_depth: usize) -> usize {
     max_depth.saturating_mul(9).saturating_add(2)
 }
 
-fn element_json<T: Sync>(
-    element: &T,
+fn element_json(
+    cx: &Cx,
     levels: usize,
-    max_depth: usize,
-    to_text: fn(&T) -> String,
+    to_text: &(dyn Fn() -> String + Sync),
 ) -> Peek<(usize, Json)> {
+    let limit = json_depth(cx.max_depth);
     let (bytes, json) = crate::bridge::on_enough_stack(levels, || {
-        let text = to_text(element);
-        let json = parse_value(&text, json_depth(max_depth)).map(|tape| {
+        let text = to_text();
+        let json = parse_value(&text, limit).map(|tape| {
             parsed_json(tape.root(), |number| {
                 Json::Number(number.parse().unwrap_or_default())
             })
@@ -209,39 +209,14 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
             };
             let node = cx.object(type_name, value).map_err(PeekError::thrown)?;
             let levels = node.stats().child_height as usize;
-            let max_depth = cx.max_depth;
-            let (bytes, json) = match node {
-                Node::Inline(inline) => {
-                    element_json(&inline.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Block(block) => {
-                    element_json(&block.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Pandoc(doc) => {
-                    element_json(&doc.to_ast(), levels, max_depth, weavon_ast::json::to_json)?
-                }
-                Node::Attr(attr) => element_json(attr.get(), levels, max_depth, value_to_json)?,
-                Node::Citation(citation) => {
-                    element_json(&citation.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Caption(caption) => {
-                    element_json(&caption.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Cell(cell) => element_json(&cell.to_ast(), levels, max_depth, value_to_json)?,
-                Node::Row(row) => element_json(&row.to_ast(), levels, max_depth, value_to_json)?,
-                Node::TableHead(head) => {
-                    element_json(&head.to_head(), levels, max_depth, value_to_json)?
-                }
-                Node::TableFoot(foot) => {
-                    element_json(&foot.to_foot(), levels, max_depth, value_to_json)?
-                }
-                Node::TableBody(body) => {
-                    element_json(&body.to_ast(), levels, max_depth, value_to_json)?
-                }
+            let (bytes, json) = match &node {
                 Node::ListAttributes(attributes) => {
-                    element_json(&attributes, levels, max_depth, value_to_json)?
+                    element_json(cx, levels, &|| value_to_json(attributes))?
                 }
-                Node::AttributeList(_) | Node::Version(_) => return Err(no_tojson()),
+                node => {
+                    let element = crate::show::element(node).ok_or_else(no_tojson)?;
+                    element_json(cx, levels, &|| element.json())?
+                }
             };
             tracker.account(cx, bytes)?;
             json
@@ -310,7 +285,7 @@ fn custom_json(
 ) -> Peek<Option<Json>> {
     let result = match tojson {
         Value::Function(function) => push::call(function, vec![value.clone()]),
-        Value::Table(table) if has_call(table)? => table.call::<Value>(value),
+        Value::Table(table) if has_call(table)? => table.call(value).map_err(PeekError::from),
         other => {
             return Err(PeekError::throw(weavon_ast::join_text!(
                 "attempt to call a ",
@@ -321,7 +296,7 @@ fn custom_json(
     }
     .map_err(|error| {
         // Pandoc gives the message of the error without a traceback.
-        let message = runtime::message(&error);
+        let message = error.text();
         let message = match message.split_once("\nstack traceback:") {
             Some((head, _)) => head.to_string(),
             None => message,
@@ -380,15 +355,13 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         match list_name.as_deref() {
             Some("Inlines") => {
                 let items: Vec<Inline> = cx.inlines_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) =
-                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
+                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&items))?;
                 tracker.account(cx, bytes)?;
                 return Ok(json);
             }
             Some("Blocks") => {
                 let items: Vec<Block> = cx.blocks_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) =
-                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
+                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&items))?;
                 tracker.account(cx, bytes)?;
                 return Ok(json);
             }

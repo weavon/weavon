@@ -159,7 +159,7 @@ pub(crate) fn call_all(function: &Function, args: Vec<Value>) -> mlua::Result<Mu
 
 /// Calls `function` and returns its first result, or `nil` when it has none.
 #[inline(never)]
-pub(crate) fn call(function: &Function, args: Vec<Value>) -> mlua::Result<Value> {
+pub(crate) fn call(function: &Function, args: Vec<Value>) -> Peek<Value> {
     let mut results = call_all(function, args)?;
     Ok(results.pop_front().unwrap_or(Value::Nil))
 }
