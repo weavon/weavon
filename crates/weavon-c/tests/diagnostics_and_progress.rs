@@ -102,7 +102,9 @@ fn drain(list: *mut WeavonDiagnostics) -> Vec<Found> {
         let count = weavon_diagnostics_count(list);
         let found = (0..count)
             .map(|index| {
-                let item: &WeavonDiagnostic = &*weavon_diagnostics_get(list, index);
+                let item = weavon_diagnostics_get(list, index)
+                    .as_ref()
+                    .expect("an item below the count");
                 assert_eq!(item.struct_size, std::mem::size_of::<WeavonDiagnostic>());
                 assert_eq!(item.secondary.is_null(), item.secondary_len == 0);
                 Found {

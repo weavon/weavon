@@ -38,6 +38,8 @@ fn get(addr: SocketAddr, path: &str) -> String {
     body.to_owned()
 }
 
+const MAX_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+
 struct Socket(TcpStream);
 
 impl Socket {
@@ -84,9 +86,10 @@ impl Socket {
         } else {
             u64::from_be_bytes(bytes)
         };
+        assert!(len <= MAX_FRAME_BYTES, "oversized preview frame: {len}");
         let mut payload = vec![0; usize::try_from(len).unwrap()];
         self.0.read_exact(&mut payload).unwrap();
-        serde_json::from_slice(&payload).unwrap()
+        serde_json::from_str(std::str::from_utf8(&payload).unwrap()).unwrap()
     }
 }
 
