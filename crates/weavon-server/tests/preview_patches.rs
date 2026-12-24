@@ -211,7 +211,9 @@ fn a_markdown_edit_gives_the_page_of_a_full_render() {
             ("a note.[^n]", "a note.", false),
             ("https://example.org", "https://example.com", false),
             ("see [First]", "see [Last]", false),
+            ("Some code follows.", "Code of [Last] follows.", false),
             ("Another paragraph", "[site]", false),
+            ("A table follows.", "A <b>table</b> follows.", false),
             ("Another paragraph", "```\nAnother paragraph", false),
             ("Another paragraph", "<!-- Another paragraph", false),
             ("Another paragraph", "<div>\n\nAnother paragraph", false),
@@ -220,6 +222,15 @@ fn a_markdown_edit_gives_the_page_of_a_full_render() {
             ("A table follows.", "# Last", false),
             ("A table follows.", "[A]: https://example.org", false),
         ],
+    );
+}
+
+#[test]
+fn an_edit_beside_raw_html_loads_the_page() {
+    check(
+        "md",
+        "# Title\n\nSome <b>bold text.\n\nMore text.\n\nThe end.\n",
+        &[("Some", "Much", false), ("The end", "An end", true)],
     );
 }
 
