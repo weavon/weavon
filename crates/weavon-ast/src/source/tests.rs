@@ -290,6 +290,71 @@ fn retain_valid_drops_entries_of_a_changed_tree() {
     assert!(map.is_empty());
 }
 
+#[test]
+fn retain_valid_keeps_the_entries_that_resolve() {
+    let old = vec![
+        Block::BulletList(vec![
+            vec![para(4), para(2)],
+            vec![Block::BlockQuote(vec![para(3)])],
+            vec![para(1)],
+        ]),
+        Block::figure(Attr::default(), crate::Caption::default(), vec![para(2)]),
+        para(5),
+    ];
+    let new = vec![
+        Block::BulletList(vec![
+            vec![para(2)],
+            vec![Block::BlockQuote(vec![para(1), para(3)]), para(1)],
+        ]),
+        Block::Div(Box::new((Attr::default(), vec![para(2)]))),
+        Block::Plain(vec![Inline::Space; 7]),
+    ];
+    let mut map = SourceMap::new();
+    for_each_node(&old, &mut |path, node| {
+        map.insert(path.clone(), node.kind(), span(0, 1));
+        true
+    });
+    // Paths with no parent in either tree.
+    map.insert(NodePath::root(), NodeKind::Para, span(0, 1));
+    map.insert(path(&[0, 7, 0]), NodeKind::Para, span(0, 1));
+    map.insert(path(&[9, 0, 0]), NodeKind::Str, span(0, 1));
+    let expected: Vec<NodePath> = map
+        .iter()
+        .filter(|(path, entry)| {
+            resolve(&new, path).is_some_and(|node| entry.kind.matches(node.kind()))
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    let removed = map.len() - expected.len();
+    assert_eq!(map.retain_valid(&new), removed);
+    let kept: Vec<NodePath> = map.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(kept, expected);
+    assert_eq!((kept.len(), removed), (10, 23));
+}
+
+#[test]
+fn retain_valid_takes_time_linear_in_the_number_of_entries() {
+    let run = |nodes: u32| {
+        let blocks = vec![para(nodes)];
+        let mut map = SourceMap::new();
+        for index in 0..nodes {
+            map.insert(path(&[0, index]), NodeKind::Str, span(index, index + 1));
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(map.retain_valid(&blocks), 0);
+        started.elapsed().as_secs_f64()
+    };
+    let (small, large) = (run(4_000), run(16_000));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(large < small * 9.0 + 0.15, "{small:.3}s then {large:.3}s");
+    }
+}
+
+/// A paragraph with `words` strings.
+fn para(words: u32) -> Block {
+    Block::Para((0..words).map(|_| str_("x")).collect())
+}
+
 /// Two paragraphs with the same emphasis, from the text `A *x*\n\nB *x*`.
 fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
     let para = |word: &str| {
