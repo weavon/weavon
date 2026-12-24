@@ -233,6 +233,13 @@ impl Parser<'_> {
 
     /// Runs `read` one level deeper.
     fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
+        self.enter()?;
+        let result = read(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn enter(&mut self) -> Parsed<()> {
         if self.depth >= MAX_VALUE_DEPTH {
             return self.fail(&weavon_ast::join_text!(
                 "more than ",
@@ -241,9 +248,7 @@ impl Parser<'_> {
             ));
         }
         self.depth += 1;
-        let result = read(self);
-        self.depth -= 1;
-        result
+        Ok(())
     }
 
     fn primary(&mut self) -> Parsed<Value> {
