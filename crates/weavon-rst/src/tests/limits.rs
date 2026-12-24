@@ -421,3 +421,16 @@ fn a_tall_cell_stops_at_a_cancel() {
     }
     cancel.join().expect("cancel thread");
 }
+
+#[test]
+fn a_body_for_a_template_stops_at_the_output_limit() {
+    let doc = doc(vec![para(&"w".repeat(2_000))]);
+    let mut context = Context::pure();
+    context.limits.max_output_size = 3_000;
+    assert!(render(&doc, &body_template(), &mut context).is_ok());
+    context.limits.max_output_size = 1_024;
+    assert!(matches!(
+        render(&doc, &body_template(), &mut context),
+        Err(Error::App(text)) if text.contains("document exceeds the output limit")
+    ));
+}

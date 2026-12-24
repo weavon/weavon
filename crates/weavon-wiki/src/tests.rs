@@ -582,6 +582,24 @@ fn mediawiki_thumbnail_duplication_respects_the_output_limit() {
 }
 
 #[test]
+fn each_writer_respects_the_output_limit() {
+    let doc = read("mediawiki", "''a'' b\n\nc", &mut Context::pure()).unwrap();
+    for format in ["mediawiki", "dokuwiki", "jira", "xwiki", "zimwiki"] {
+        let mut context = Context::pure();
+        let mut write = |limit| {
+            context.limits.max_output_size = limit;
+            let writer = super::writer(format).unwrap();
+            let output = writer.write(&doc, &WriterOptions::default(), &mut context);
+            output.map(weavon_core::Output::into_bytes)
+        };
+        let text = write(1_000).unwrap();
+        assert_eq!(write(text.len() as u64).unwrap(), text, "{format}");
+        let error = write(text.len() as u64 - 1).unwrap_err();
+        assert!(error.to_string().contains("output size limit"), "{format}");
+    }
+}
+
+#[test]
 fn dokuwiki_table_padding_respects_the_output_limit() {
     let doc = read(
         "dokuwiki",

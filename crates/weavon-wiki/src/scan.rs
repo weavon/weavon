@@ -857,3 +857,11 @@ pub(crate) fn line_end(text: &str, start: usize) -> usize {
             .find('\n')
             .unwrap_or(text.len() - start)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_last_mark_can_end_with_a_long_character() {
+        assert_eq!(super::last_mark("a -→ b -→ → c", "-→"), Some(9));
+    }
+}
