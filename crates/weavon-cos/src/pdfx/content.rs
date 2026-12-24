@@ -1,6 +1,5 @@
 //! A resource that no content stream uses does not break a rule.
 
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -11,6 +10,7 @@ use super::{Check, PdfXRuleId, Place, dict_of, follow, list_of, show, sweep, val
 use crate::content::{self, Item};
 use crate::error::{Result, skip_damage};
 use crate::limits::FormWork;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object};
 use crate::page_edit::join_content;
 
@@ -20,14 +20,14 @@ const INVISIBLE_TEXT: i64 = 3;
 /// rule.
 struct Numbered<K, V> {
     values: Vec<Rc<V>>,
-    numbers: HashMap<K, usize>,
+    numbers: CosMap<K, usize>,
 }
 
 impl<K: Eq + Hash, V: Default> Numbered<K, V> {
     fn new() -> Self {
         Numbered {
             values: vec![Rc::default()],
-            numbers: HashMap::new(),
+            numbers: CosMap::new(),
         }
     }
 
@@ -141,13 +141,13 @@ struct Scope {
     resources: Rc<Resources>,
     spaces: Dict,
     devices: [usize; 3],
-    named_spaces: HashMap<Name, usize>,
-    patterns: HashMap<(Name, usize), usize>,
-    fonts: HashMap<Name, usize>,
-    graphics_states: HashMap<Name, Option<usize>>,
-    drawn: HashSet<(Name, State)>,
-    painted: HashSet<usize>,
-    texts: HashSet<State>,
+    named_spaces: CosMap<Name, usize>,
+    patterns: CosMap<(Name, usize), usize>,
+    fonts: CosMap<Name, usize>,
+    graphics_states: CosMap<Name, Option<usize>>,
+    drawn: CosSet<(Name, State)>,
+    painted: CosSet<usize>,
+    texts: CosSet<State>,
 }
 
 impl Scope {
@@ -168,8 +168,8 @@ pub(super) struct Walker<'c, 'a, 's> {
     paints: Numbered<Rc<Paint>, Paint>,
     fonts: Numbered<FontKey, Font>,
     jobs: Vec<Job>,
-    seen: HashSet<ObjRef>,
-    done: HashSet<(ObjRef, State, usize, Owner)>,
+    seen: CosSet<ObjRef>,
+    done: CosSet<(ObjRef, State, usize, Owner)>,
     work: FormWork,
     targets: usize,
     page: usize,
@@ -184,8 +184,8 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             paints: Numbered::new(),
             fonts: Numbered::new(),
             jobs: Vec::new(),
-            seen: HashSet::new(),
-            done: HashSet::new(),
+            seen: CosSet::new(),
+            done: CosSet::new(),
             work: FormWork::default(),
             targets: 0,
             page: 0,
@@ -361,13 +361,13 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             ],
             resources,
             spaces,
-            named_spaces: HashMap::new(),
-            patterns: HashMap::new(),
-            fonts: HashMap::new(),
-            graphics_states: HashMap::new(),
-            drawn: HashSet::new(),
-            painted: HashSet::new(),
-            texts: HashSet::new(),
+            named_spaces: CosMap::new(),
+            patterns: CosMap::new(),
+            fonts: CosMap::new(),
+            graphics_states: CosMap::new(),
+            drawn: CosSet::new(),
+            painted: CosSet::new(),
+            texts: CosSet::new(),
         };
         let mut saved = Vec::new();
         for item in &items {

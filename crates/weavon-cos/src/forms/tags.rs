@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::error::{CosError, Result};
 use crate::forms::fill::update;
 use crate::forms::{FieldKind, TerminalField};
 use crate::limits::Limit;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::page_edit::PageEdit;
@@ -15,7 +14,7 @@ use crate::text::text_string;
 /// the tree through a marked-content ID (ISO 32000-1, 14.7.4).
 pub(crate) struct Tags {
     root: ObjRef,
-    parents: BTreeMap<i64, Object>,
+    parents: CosMap<i64, Object>,
     next_key: i64,
 }
 
@@ -28,13 +27,15 @@ impl Tags {
         let Some(tree) = overlay.dict(Some(&Object::Ref(root)))? else {
             return Ok(None);
         };
-        let mut parents = BTreeMap::new();
+        let mut parents = CosMap::new();
         if let Some(numbers) = tree.get(b"ParentTree") {
-            read_numbers(overlay, numbers, &mut parents, &mut BTreeSet::new(), 1)?;
+            read_numbers(overlay, numbers, &mut parents, &mut CosSet::new(), 1)?;
         }
         let after_last = parents
-            .last_key_value()
-            .map_or(0, |(key, _)| key.saturating_add(1));
+            .keys()
+            .copied()
+            .max()
+            .map_or(0, |key| key.saturating_add(1));
         Ok(Some(Tags {
             root,
             parents,
@@ -109,7 +110,7 @@ impl Tags {
 
     pub(crate) fn write(self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let mut pairs = Vec::with_capacity(2 * self.parents.len());
-        for (key, value) in self.parents {
+        for (key, value) in self.parents.into_sorted_vec() {
             if value != Object::Null {
                 pairs.push(Object::Int(key));
                 pairs.push(value);
@@ -155,8 +156,8 @@ impl Tags {
 fn read_numbers(
     overlay: &Overlay<'_, '_>,
     node: &Object,
-    numbers: &mut BTreeMap<i64, Object>,
-    seen: &mut BTreeSet<ObjRef>,
+    numbers: &mut CosMap<i64, Object>,
+    seen: &mut CosSet<ObjRef>,
     depth: usize,
 ) -> Result<()> {
     overlay.limits().check()?;

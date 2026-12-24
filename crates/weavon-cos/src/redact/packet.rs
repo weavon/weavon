@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::ops::Range;
 
 use super::markup::{self, Bare, MARKUP_DIVIDER};
@@ -6,6 +5,7 @@ use super::pattern::{self, Encoding, Pattern};
 use super::plain;
 use crate::error::{Result, skip_damage};
 use crate::limits::CosLimits;
+use crate::map::CosSet;
 use crate::pdfx::{Property, Xmp, replaced};
 use crate::sort::sorted_by;
 
@@ -95,7 +95,7 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
         return Ok(plain::with_markup(&packet));
     };
     let mut texts: Vec<String> = xmp.texts.into_iter().map(|text| text.value).collect();
-    let known: HashSet<&str> = texts.iter().map(String::as_str).collect();
+    let known: CosSet<&str> = texts.iter().map(String::as_str).collect();
     let mut divided = joined.divided;
     divided.retain(|text| !known.contains(text.as_str()));
     texts.extend(divided);

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::map::CosSet;
 use std::hash::Hash;
 
 use crate::object::ObjRef;
@@ -56,14 +56,14 @@ impl Place {
 
 pub(super) struct Findings<R> {
     list: Vec<CheckFinding<R>>,
-    seen: HashSet<CheckFinding<R>>,
+    seen: CosSet<CheckFinding<R>>,
 }
 
 impl<R> Default for Findings<R> {
     fn default() -> Self {
         Findings {
             list: Vec::new(),
-            seen: HashSet::new(),
+            seen: CosSet::new(),
         }
     }
 }

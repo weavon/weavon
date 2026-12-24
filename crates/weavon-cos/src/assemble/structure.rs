@@ -1,7 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
 use crate::pdfx::shared_packet;
 use crate::rewrite::{Copier, Source};
@@ -11,12 +10,12 @@ struct Tree {
     document: Option<ObjRef>,
     kids: Vec<Object>,
     parents: Vec<Object>,
-    ids: BTreeMap<Vec<u8>, ObjRef>,
-    roles: BTreeMap<Name, Object>,
-    reserved_roles: BTreeSet<Name>,
-    classes: BTreeMap<Name, Object>,
-    reserved_classes: BTreeSet<Name>,
-    namespaces: BTreeSet<ObjRef>,
+    ids: CosMap<Vec<u8>, ObjRef>,
+    roles: CosMap<Name, Object>,
+    reserved_roles: CosSet<Name>,
+    classes: CosMap<Name, Object>,
+    reserved_classes: CosSet<Name>,
+    namespaces: CosSet<ObjRef>,
     entries: usize,
 }
 
@@ -239,8 +238,8 @@ impl Tree {
             to,
             lang,
         } = part;
-        let mut seen = BTreeSet::new();
-        let mut ids = BTreeMap::new();
+        let mut seen = CosSet::new();
+        let mut ids = CosMap::new();
         let mut refs = vec![None; nodes.len()];
         if nodes[0].kids.len() > 1 && self.document.is_none() {
             self.document = Some(copier.reserve()?);
@@ -390,7 +389,7 @@ impl Tree {
         dict.insert("ParentTree", Object::Ref(parent_ref));
         if !self.ids.is_empty() {
             let mut names = Vec::new();
-            for (id, target) in self.ids {
+            for (id, target) in self.ids.into_sorted_vec() {
                 limits.check()?;
                 names.extend([Object::String(PdfString::literal(id)), Object::Ref(target)]);
             }
@@ -399,12 +398,20 @@ impl Tree {
             dict.insert("IDTree", Object::Dict(ids));
         }
         if !self.namespaces.is_empty() {
-            let namespaces = self.namespaces.into_iter().map(Object::Ref).collect();
+            let namespaces = self
+                .namespaces
+                .into_sorted_vec()
+                .into_iter()
+                .map(Object::Ref)
+                .collect();
             dict.insert("Namespaces", Object::Array(namespaces));
         }
         for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
             if !map.is_empty() {
-                dict.insert(key, Object::Dict(map.into_iter().collect()));
+                dict.insert(
+                    key,
+                    Object::Dict(map.into_sorted_vec().into_iter().collect()),
+                );
             }
         }
         copier.put(root, &Object::Dict(dict))?;
@@ -416,7 +423,7 @@ impl Tree {
         copier: &mut Copier<'a, 's>,
         source: Source<'a, 's>,
         ns: ObjRef,
-        seen: &mut BTreeSet<ObjRef>,
+        seen: &mut CosSet<ObjRef>,
         limits: &CosLimits,
     ) -> Result<()> {
         let mut stack = vec![ns];
@@ -509,7 +516,7 @@ impl Tree {
             kids: Vec::new(),
             keep: true,
         }];
-        let mut seen = BTreeSet::new();
+        let mut seen = CosSet::new();
         let mut at = 0;
         while at < nodes.len() {
             limits.check()?;
@@ -659,7 +666,7 @@ fn page_of(dict: &Dict, default: Option<ObjRef>) -> Result<Option<ObjRef>> {
     }
 }
 
-type IdChanges = BTreeMap<Vec<u8>, Option<PdfString>>;
+type IdChanges = CosMap<Vec<u8>, Option<PdfString>>;
 
 fn attributes(
     source: Source<'_, '_>,
@@ -715,7 +722,7 @@ fn reserve(
     source: Source<'_, '_>,
     value: &Object,
     map: &Dict,
-    reserved: &mut BTreeSet<Name>,
+    reserved: &mut CosSet<Name>,
     limits: &CosLimits,
 ) -> Result<()> {
     let value = resolve(source, value.clone())?;
@@ -738,15 +745,15 @@ fn merge_map<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
     dict: Dict,
-    map: &mut BTreeMap<Name, Object>,
-    reserved: &BTreeSet<Name>,
+    map: &mut CosMap<Name, Object>,
+    reserved: &CosSet<Name>,
     ids: Option<&IdChanges>,
     limits: &CosLimits,
-) -> Result<BTreeMap<Name, Name>> {
-    let mut changes = BTreeMap::new();
+) -> Result<CosMap<Name, Name>> {
+    let mut changes = CosMap::new();
     let mut entries = Vec::with_capacity(dict.len());
     let mut stale = Vec::new();
-    let mut shared: BTreeMap<Name, Vec<Name>> = BTreeMap::new();
+    let mut shared: CosMap<Name, Vec<Name>> = CosMap::new();
     for (key, value) in dict.iter() {
         limits.check()?;
         let value = if let Some(changes) = ids.filter(|changes| !changes.is_empty()) {
@@ -757,7 +764,7 @@ fn merge_map<'a, 's>(
         match map.get(key) {
             Some(old) if *old == value => {
                 if let Object::Name(target) = &value {
-                    shared.entry(target.clone()).or_default().push(key.clone());
+                    shared.get_or_default(target.clone()).push(key.clone());
                 }
             }
             None if !reserved.contains(key) => {}
@@ -807,7 +814,7 @@ fn rename(
     source: Source<'_, '_>,
     dict: &mut Dict,
     key: &str,
-    changes: &BTreeMap<Name, Name>,
+    changes: &CosMap<Name, Name>,
 ) -> Result<()> {
     if changes.is_empty() {
         return Ok(());

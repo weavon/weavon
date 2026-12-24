@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::sort::sorted_by;
 
@@ -40,10 +39,10 @@ pub(super) fn reorder(
     doc: &CosDoc<'_>,
     writer: &mut IncrementalWriter<'_, '_>,
     tree: &Object,
-    ranks: &BTreeMap<ObjRef, usize>,
+    ranks: &CosMap<ObjRef, usize>,
 ) -> Result<()> {
     let mut pending = vec![Step::Visit(tree.clone(), None, 0)];
-    let mut seen = BTreeSet::new();
+    let mut seen = CosSet::new();
     let mut kids = Vec::new();
     let mut remaining = doc.limits().max_entries;
     while let Some(step) = pending.pop() {

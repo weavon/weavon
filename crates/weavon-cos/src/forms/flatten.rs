@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::content;
 use crate::error::{CosError, Result};
 use crate::forms::appearance::Fallback;
@@ -7,10 +5,10 @@ use crate::forms::fill::refresh;
 use crate::forms::tags::Tags;
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::page_edit::PageEdit;
-use crate::sort::insert_all;
 
 /// Bits of the `/F` entry of an annotation (ISO 32000-1, Table 165).
 const HIDDEN: i64 = 1 << 1;
@@ -20,7 +18,7 @@ pub(crate) fn flatten(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     signatures: bool,
-    drawn: &BTreeSet<ObjRef>,
+    drawn: &CosSet<ObjRef>,
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
@@ -38,11 +36,11 @@ pub(crate) fn flatten(
             refresh(overlay, tree, field, fallback)?;
         }
     }
-    let widgets: BTreeMap<ObjRef, &TerminalField> = insert_all(
-        tree.fields
-            .iter()
-            .flat_map(|field| field.widgets.iter().map(move |&widget| (widget, field))),
-    );
+    let widgets: CosMap<ObjRef, &TerminalField> = tree
+        .fields
+        .iter()
+        .flat_map(|field| field.widgets.iter().map(move |&widget| (widget, field)))
+        .collect();
     let resources = tree.form.get(b"DR").cloned();
     let mut tags = Tags::read(overlay)?;
     for page in overlay.doc().pages()? {
@@ -212,7 +210,7 @@ pub(crate) fn prune_field_tree(
     nodes: &[ObjRef],
 ) -> Result<()> {
     let mut roots = overlay.array(tree.form.get(b"Fields"))?.unwrap_or_default();
-    let mut gone = BTreeSet::new();
+    let mut gone = CosSet::new();
     for &node in nodes {
         overlay.limits().check()?;
         let mut current = node;

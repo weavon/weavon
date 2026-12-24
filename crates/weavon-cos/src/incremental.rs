@@ -1,6 +1,5 @@
 //! The incremental update (ISO 32000-1, 7.5.6).
 
-use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -9,6 +8,7 @@ use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::serialize::{write_dict, write_object};
 use crate::xref::{self, XrefEntry, XrefKind};
@@ -77,7 +77,7 @@ pub struct IncrementalWriter<'d, 's> {
     style: XrefStyle,
     prev: u64,
     next_num: u64,
-    changes: BTreeMap<u32, Change>,
+    changes: CosMap<u32, Change>,
     info: Option<ObjRef>,
 }
 
@@ -110,7 +110,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             style,
             prev,
             next_num: highest.max(u64::from(doc.size())).max(1),
-            changes: BTreeMap::new(),
+            changes: CosMap::new(),
             info: None,
         })
     }
@@ -203,8 +203,8 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         if !matches!(last.last(), Some(b'\n' | b'\r')) {
             update.push(b'\n');
         }
-        let mut rows = BTreeMap::new();
-        for (&num, change) in &self.changes {
+        let mut rows = CosMap::new();
+        for (&num, change) in self.changes.sorted_refs() {
             self.doc.limits().check()?;
             let offset = base_len + update.len() as u64;
             rows.insert(num, write_change(num, change, offset, &mut update));
@@ -214,7 +214,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         self.check_offsets(&rows)?;
         let xref_offset = base_len + update.len() as u64;
         let old_id = self.doc.id();
-        let rows: Vec<(u32, Row)> = rows.into_iter().collect();
+        let rows: Vec<(u32, Row)> = rows.into_sorted_vec();
         let planned = self.section(&rows, size, new_id(old_id, None, &[], &[]), xref_offset);
         let total = xref_offset.saturating_add(planned.len() as u64);
         if total > self.doc.limits().max_output_len {
@@ -255,7 +255,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .map_err(|_| CosError::Overflow("an object number of the update is above 4294967294"))
     }
 
-    fn check_offsets(&self, rows: &BTreeMap<u32, Row>) -> Result<()> {
+    fn check_offsets(&self, rows: &CosMap<u32, Row>) -> Result<()> {
         let too_far = rows
             .values()
             .any(|row| matches!(*row, Row::InUse { offset, .. } if offset > MAX_TABLE_OFFSET));
@@ -268,9 +268,10 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     }
 
     /// Links the free rows into one list from object 0 (ISO 32000-1, 7.5.4).
-    fn link_free_list(&self, rows: &mut BTreeMap<u32, Row>) {
+    fn link_free_list(&self, rows: &mut CosMap<u32, Row>) {
         let freed: Vec<u32> = rows
-            .iter()
+            .sorted_refs()
+            .into_iter()
             .filter(|&(&num, row)| num != 0 && matches!(row, Row::Free { .. }))
             .map(|(&num, _)| num)
             .collect();
@@ -436,7 +437,8 @@ fn new_id(
 
 fn source_free_list(doc: &CosDoc<'_>) -> Vec<SourceFree> {
     let mut list = Vec::new();
-    let mut seen = HashSet::from([0]);
+    let mut seen = CosSet::new();
+    seen.insert(0);
     let mut num = 0;
     while let Some(XrefEntry::Free { next, .. }) = doc.xref_entry(num) {
         let Some(XrefEntry::Free {

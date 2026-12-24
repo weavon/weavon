@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::content::{self, Item};
 use crate::error::Result;
 use crate::limits::CosLimits;
@@ -24,7 +22,7 @@ enum Target {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CMap {
     codespaces: Vec<Codespace>,
-    chars: BTreeMap<u32, String>,
+    chars: Vec<(u32, String)>,
     ranges: Vec<(u32, u32, Target)>,
 }
 
@@ -52,7 +50,7 @@ impl CMap {
                 b"endbfchar" => {
                     for [from, to] in operands.as_chunks::<2>().0 {
                         if let (Some((_, from)), Some(text)) = (code(from), text(to)) {
-                            cmap.chars.insert(from, text);
+                            cmap.chars.push((from, text));
                         }
                     }
                 }
@@ -79,6 +77,19 @@ impl CMap {
                 _ => {}
             }
         }
+        cmap.chars = sorted_by(cmap.chars, |a, b| a.0.cmp(&b.0));
+        // Keep the last entry for duplicate codes (matching `BTreeMap::insert`).
+        let mut write = 0;
+        for read in 0..cmap.chars.len() {
+            let last = read + 1 == cmap.chars.len() || cmap.chars[read].0 != cmap.chars[read + 1].0;
+            if last {
+                if write != read {
+                    cmap.chars.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        cmap.chars.truncate(write);
         cmap.ranges = sorted_by(cmap.ranges, |a, b| a.0.cmp(&b.0));
         Ok(cmap)
     }
@@ -100,8 +111,8 @@ impl CMap {
     }
 
     pub(crate) fn text(&self, code: u32) -> Option<String> {
-        if let Some(text) = self.chars.get(&code) {
-            return Some(text.clone());
+        if let Ok(index) = self.chars.binary_search_by_key(&code, |&(c, _)| c) {
+            return Some(self.chars[index].1.clone());
         }
         let after = self.ranges.partition_point(|range| range.0 <= code);
         let (low, _, target) = self.ranges[..after]

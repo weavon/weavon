@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -80,7 +79,7 @@ fn header(num: u32) -> String {
 }
 
 pub(crate) fn write_file(
-    bodies: &BTreeMap<u32, Body<'_>>,
+    bodies: &[Body<'_>],
     version: Version,
     trailer: &Trailer,
     layout: Layout,
@@ -100,7 +99,7 @@ fn file_header(version: Version) -> Vec<u8> {
 }
 
 fn plain(
-    bodies: &BTreeMap<u32, Body<'_>>,
+    bodies: &[Body<'_>],
     version: Version,
     trailer: &Trailer,
     limits: &CosLimits,
@@ -109,7 +108,8 @@ fn plain(
     let header = file_header(version);
     let mut offsets = Vec::with_capacity(bodies.len());
     let mut end = header.len() as u64;
-    for (&num, body) in bodies {
+    for (index, body) in bodies.iter().enumerate() {
+        let num = (index + 1) as u32;
         offsets.push(end);
         end = end.saturating_add(body.len(num));
     }
@@ -133,8 +133,8 @@ fn plain(
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;
-    for (&num, body) in bodies {
-        sink.body(num, body)?;
+    for (index, body) in bodies.iter().enumerate() {
+        sink.body((index + 1) as u32, body)?;
     }
     sink.emit(&xref)?;
     let digest = sink.digest();
@@ -144,46 +144,52 @@ fn plain(
 }
 
 fn packed(
-    bodies: &BTreeMap<u32, Body<'_>>,
+    bodies: &[Body<'_>],
     version: Version,
     trailer: &Trailer,
     limits: &CosLimits,
     out: &mut dyn Write,
 ) -> Result<()> {
     let header = file_header(version.max(PACKED_VERSION));
-    let next = bodies.keys().last().map_or(1, |&num| num.saturating_add(1));
+    let next = (bodies.len() as u32).saturating_add(1);
     let objects: Vec<(u32, &[u8])> = bodies
         .iter()
-        .filter_map(|(&num, body)| match body {
-            Body::Object(bytes) => Some((num, bytes.as_slice())),
+        .enumerate()
+        .filter_map(|(index, body)| match body {
+            Body::Object(bytes) => Some(((index + 1) as u32, bytes.as_slice())),
             Body::Stream { .. } => None,
         })
         .collect();
-    let mut packs = BTreeMap::new();
-    let mut rows: BTreeMap<u32, [u64; 3]> = BTreeMap::new();
+    let pack_count = objects.len().div_ceil(PACK);
+    let xref_num = next.saturating_add(u32::try_from(pack_count).unwrap_or(u32::MAX));
+    if xref_num >= limits.max_objects {
+        return Err(CosError::Limit(Limit::Objects));
+    }
+    let size = xref_num + 1;
+    let mut packs = Vec::with_capacity(pack_count);
+    let mut rows = vec![[0u64; 3]; size as usize];
+    rows[0] = [0, 0, 65535];
     for (place, chunk) in objects.chunks(PACK).enumerate() {
         limits.check()?;
         let num = next.saturating_add(u32::try_from(place).unwrap_or(u32::MAX));
         for (index, &(inner, _)) in chunk.iter().enumerate() {
-            rows.insert(inner, [2, u64::from(num), index as u64]);
+            rows[inner as usize] = [2, u64::from(num), index as u64];
         }
-        packs.insert(num, object_stream(chunk)?);
-    }
-    let xref_num = next.saturating_add(u32::try_from(packs.len()).unwrap_or(u32::MAX));
-    if xref_num >= limits.max_objects {
-        return Err(CosError::Limit(Limit::Objects));
+        packs.push((num, object_stream(chunk)?));
     }
     let direct = bodies
         .iter()
-        .filter(|(_, body)| matches!(body, Body::Stream { .. }))
-        .chain(packs.iter());
+        .enumerate()
+        .filter_map(|(index, body)| {
+            matches!(body, Body::Stream { .. }).then_some(((index + 1) as u32, body))
+        })
+        .chain(packs.iter().map(|(num, body)| (*num, body)));
     let mut end = header.len() as u64;
-    for (&num, body) in direct.clone() {
-        rows.insert(num, [1, end, 0]);
+    for (num, body) in direct.clone() {
+        rows[num as usize] = [1, end, 0];
         end = end.saturating_add(body.len(num));
     }
-    rows.insert(xref_num, [1, end, 0]);
-    let size = xref_num + 1;
+    rows[xref_num as usize] = [1, end, 0];
     let placeholder = PdfString::hex(vec![0; ID_LEN]);
     let xref = xref_stream(&rows, size, trailer, &placeholder)?;
     let total = end
@@ -194,7 +200,7 @@ fn packed(
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;
-    for (&num, body) in direct {
+    for (num, body) in direct {
         sink.body(num, body)?;
     }
     let digest = sink.digest();
@@ -237,25 +243,21 @@ fn stream_body<'s>(mut dict: Dict, data: Vec<u8>) -> Body<'s> {
 }
 
 fn xref_stream<'s>(
-    rows: &BTreeMap<u32, [u64; 3]>,
+    rows: &[[u64; 3]],
     size: u32,
     trailer: &Trailer,
     id: &PdfString,
 ) -> Result<Body<'s>> {
     let width = |column: usize| {
-        rows.values()
+        rows.iter()
+            .skip(1)
             .map(|row| byte_width(row[column]))
             .max()
             .unwrap_or(1)
     };
     let widths = [1, width(1), width(2)];
-    let mut data = Vec::new();
-    for num in 0..size {
-        let row = match rows.get(&num) {
-            Some(row) => *row,
-            None if num == 0 => [0, 0, 65535],
-            None => [0, 0, 0],
-        };
+    let mut data = Vec::with_capacity(rows.len() * (widths[0] + widths[1] + widths[2]));
+    for row in rows {
         for (value, width) in row.iter().zip(widths) {
             data.extend_from_slice(&value.to_be_bytes()[8 - width..]);
         }

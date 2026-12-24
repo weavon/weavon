@@ -6,7 +6,6 @@
 //! rewrite writes only the objects that the catalog reaches
 //! (`WholeDocument`).
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -17,6 +16,7 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::incremental::IncrementalWriter;
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::output::{Layout, Trailer};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
@@ -60,13 +60,13 @@ impl Node {
 
 pub(crate) struct Rewrite {
     pub(crate) layout: Layout,
-    pub(crate) redirects: BTreeMap<ObjRef, ObjRef>,
+    pub(crate) redirects: Vec<(ObjRef, ObjRef)>,
     pub(crate) keep_id: bool,
 }
 
 pub(crate) struct Overlay<'d, 's> {
     doc: &'d CosDoc<'s>,
-    changes: BTreeMap<ObjRef, Node>,
+    changes: CosMap<ObjRef, Node>,
     info: Option<Object>,
     next_num: u32,
 }
@@ -75,7 +75,7 @@ impl<'d, 's> Overlay<'d, 's> {
     pub(crate) fn new(doc: &'d CosDoc<'s>) -> Self {
         Overlay {
             doc,
-            changes: BTreeMap::new(),
+            changes: CosMap::new(),
             info: doc.trailer().get(b"Info").cloned(),
             next_num: doc.size().max(1),
         }
@@ -257,15 +257,12 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    pub(crate) fn reachable(&self) -> Result<BTreeSet<ObjRef>> {
+    pub(crate) fn reachable(&self) -> Result<Vec<ObjRef>> {
         self.visit_reachable(&mut |_| {})
     }
 
-    pub(crate) fn visit_reachable(
-        &self,
-        visit: &mut dyn FnMut(&Object),
-    ) -> Result<BTreeSet<ObjRef>> {
-        let mut seen = BTreeSet::new();
+    pub(crate) fn visit_reachable(&self, visit: &mut dyn FnMut(&Object)) -> Result<Vec<ObjRef>> {
+        let mut seen = CosSet::new();
         let mut refs = vec![self.root()?];
         if let Some(info) = &self.info {
             collect_refs(info, &mut refs);
@@ -285,12 +282,12 @@ impl<'d, 's> Overlay<'d, 's> {
             visit(&object);
             collect_refs(&object, &mut refs);
         }
-        Ok(seen)
+        Ok(seen.into_sorted_vec())
     }
 
     pub(crate) fn write_update(&self, out: &mut dyn Write) -> Result<()> {
         let mut writer = IncrementalWriter::new(self.doc)?;
-        for (&r, node) in &self.changes {
+        for (&r, node) in self.changes.sorted_refs() {
             self.limits().check()?;
             match node {
                 Node::Object(object) => writer.set_object(r, object.clone()),
@@ -315,7 +312,7 @@ impl<'d, 's> Overlay<'d, 's> {
             overlay: Some(self),
         };
         let mut copier = Copier::new(limits, Unreadable::Error, Destinations::Keep);
-        for (&from, &to) in &rewrite.redirects {
+        for &(from, to) in &rewrite.redirects {
             let target = copier.enqueue(source, to)?;
             copier.redirect(source, from, Object::Ref(target));
         }

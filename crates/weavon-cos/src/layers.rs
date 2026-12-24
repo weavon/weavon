@@ -1,10 +1,9 @@
 //! The optional content of a new file (ISO 32000-1, 8.11.4).
 
-use std::collections::BTreeMap;
-
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 use crate::sort::insert_all;
@@ -70,7 +69,7 @@ pub(crate) fn optional_content<'a, 's>(
 
 struct Layers {
     order: Vec<(ObjRef, ObjRef)>,
-    new: BTreeMap<ObjRef, ObjRef>,
+    new: CosMap<ObjRef, ObjRef>,
 }
 
 impl Layers {

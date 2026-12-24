@@ -1,12 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::content::Item;
 use crate::error::Result;
 use crate::limits::CosLimits;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::redact::pattern::{self, Pattern};
-use crate::sort::insert_all;
 use crate::syntax::is_one_of;
 use crate::text;
 
@@ -97,14 +95,14 @@ pub(crate) fn is_shown_text(operator: &[u8], operand: &Object) -> bool {
 pub(crate) struct Names<'p> {
     pub(crate) patterns: &'p [Pattern],
     limits: &'p CosLimits,
-    renamed: BTreeMap<Name, Option<Name>>,
-    destinations: BTreeSet<Name>,
+    renamed: CosMap<Name, Option<Name>>,
+    destinations: CosSet<Name>,
     /// The glyph names and the names of the encodings. A font program or a
     /// reader gives them their meaning.
-    fixed: BTreeSet<Name>,
+    fixed: CosSet<Name>,
     /// Names of the file that can be equal to a new name.
-    taken: BTreeSet<Name>,
-    last_numbers: BTreeMap<String, u64>,
+    taken: CosSet<Name>,
+    last_numbers: CosMap<String, u64>,
     pub(crate) cleaned: u64,
 }
 
@@ -113,16 +111,16 @@ impl<'p> Names<'p> {
         Names {
             patterns,
             limits,
-            renamed: BTreeMap::new(),
-            destinations: BTreeSet::new(),
-            fixed: BTreeSet::new(),
-            taken: BTreeSet::new(),
-            last_numbers: BTreeMap::new(),
+            renamed: CosMap::new(),
+            destinations: CosSet::new(),
+            fixed: CosSet::new(),
+            taken: CosSet::new(),
+            last_numbers: CosMap::new(),
             cleaned: 0,
         }
     }
 
-    pub(crate) fn read(&mut self, overlay: &Overlay<'_, '_>) -> Result<BTreeSet<ObjRef>> {
+    pub(crate) fn read(&mut self, overlay: &Overlay<'_, '_>) -> Result<Vec<ObjRef>> {
         overlay.visit_reachable(&mut |object| self.take(object, false))
     }
 
@@ -148,8 +146,7 @@ impl<'p> Names<'p> {
     }
 
     pub(crate) fn rename_destinations(&mut self, dests: &Dict) -> Result<Dict> {
-        let names = dests.iter().map(|(name, _)| name.clone());
-        self.destinations = insert_all(names);
+        self.destinations = dests.iter().map(|(name, _)| name.clone()).collect();
         dests
             .iter()
             .map(|(name, dest)| {
@@ -204,7 +201,7 @@ impl<'p> Names<'p> {
     }
 
     fn fresh(&mut self, clean: String) -> Result<Name> {
-        let number = self.last_numbers.entry(clean.clone()).or_default();
+        let number = self.last_numbers.get_or_default(clean.clone());
         loop {
             self.limits.check()?;
             *number += 1;

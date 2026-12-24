@@ -1,21 +1,20 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::Result;
 use crate::limits::CosLimits;
+use crate::map::{CosMap, CosSet};
 use crate::object::{ObjRef, Object};
 
 pub(crate) struct NamedDests {
-    names: BTreeMap<Vec<u8>, Object>,
-    strings: BTreeMap<Vec<u8>, Object>,
+    names: CosMap<Vec<u8>, Object>,
+    strings: CosMap<Vec<u8>, Object>,
 }
 
 impl NamedDests {
     pub(crate) fn read(doc: &CosDoc<'_>, limits: &CosLimits) -> Result<Self> {
         let catalog = doc.catalog()?;
         let mut dests = NamedDests {
-            names: BTreeMap::new(),
-            strings: BTreeMap::new(),
+            names: CosMap::new(),
+            strings: CosMap::new(),
         };
         if let Some(Object::Dict(dict)) = resolve_readable(doc, catalog.get(b"Dests"))? {
             for (key, value) in dict.iter() {
@@ -34,7 +33,7 @@ impl NamedDests {
 
     fn read_tree(&mut self, doc: &CosDoc<'_>, root: Object, limits: &CosLimits) -> Result<()> {
         let mut stack = vec![root];
-        let mut seen = BTreeSet::new();
+        let mut seen = CosSet::new();
         while let Some(node) = stack.pop() {
             limits.check()?;
             if let Object::Ref(r) = node
@@ -49,8 +48,7 @@ impl NamedDests {
                 for [key, value] in pairs.as_chunks::<2>().0 {
                     if let Object::String(key) = key {
                         self.strings
-                            .entry(key.bytes.clone())
-                            .or_insert_with(|| value.clone());
+                            .get_or_insert_with(key.bytes.clone(), || value.clone());
                     }
                 }
             }

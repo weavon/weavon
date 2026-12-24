@@ -1,26 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::redact::pattern::{self, Pattern};
-use crate::sort::insert_all;
 use crate::syntax::is_one_of;
 use crate::text::{self, text_string};
 
 /// A marked-content sequence: the page or the stream that holds it, and its
 /// marked-content ID (ISO 32000-1, 14.7.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Span {
     pub(crate) owner: ObjRef,
     pub(crate) mcid: i64,
 }
 
 pub(crate) struct Removed<'r> {
-    pub(crate) annotations: &'r BTreeSet<ObjRef>,
-    pub(crate) lost_spans: &'r BTreeSet<Span>,
-    pub(crate) copies: &'r BTreeMap<ObjRef, ObjRef>,
+    pub(crate) annotations: &'r CosSet<ObjRef>,
+    pub(crate) lost_spans: &'r CosSet<Span>,
+    pub(crate) copies: &'r CosMap<ObjRef, ObjRef>,
     pub(crate) patterns: &'r [Pattern],
 }
 
@@ -53,10 +51,12 @@ pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed)
     let Some(mut dict) = overlay.dict(Some(&Object::Ref(tree)))? else {
         return Ok(0);
     };
+    let mut seen = CosSet::new();
+    seen.insert(tree);
     let mut pass = Pass {
         removed,
         roles: overlay.dict(dict.get(b"RoleMap"))?.unwrap_or_default(),
-        seen: insert_all([tree]),
+        seen,
         texts: 0,
     };
     if let Some(kids) = dict.get(b"K").cloned() {
@@ -75,7 +75,7 @@ pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed)
 struct Pass<'p, 'r> {
     removed: &'p Removed<'r>,
     roles: Dict,
-    seen: BTreeSet<ObjRef>,
+    seen: CosSet<ObjRef>,
     texts: u64,
 }
 

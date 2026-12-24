@@ -1,7 +1,7 @@
 //! The predefined schemas of PDF/A-2 and the types of their values (ISO
 //! 19005-2, 6.6.2.3, and the XMP specification of September 2005).
 
-use std::collections::BTreeMap;
+use crate::map::CosMap;
 
 use super::value::{Item, Value};
 use crate::pdfx::xml::QName;
@@ -169,12 +169,12 @@ pub(super) fn type_of(name: &QName) -> Option<&'static str> {
 pub(super) struct Structure {
     pub(super) namespace: String,
     /// Each field with its type. A structure with no field is text.
-    pub(super) fields: BTreeMap<String, String>,
+    pub(super) fields: CosMap<String, String>,
     /// The value types that an extension schema defines.
     pub(super) types: Structures,
 }
 
-pub(super) type Structures = BTreeMap<String, Structure>;
+pub(super) type Structures = CosMap<String, Structure>;
 
 /// Returns the type of `text`, such as `bag Text` or `closed Choice of
 /// Integer`. A type of `own` is `*` and its name.
@@ -336,10 +336,10 @@ mod tests {
     fn a_value_type_gives_a_type_of_the_table() {
         let structure = Structure {
             namespace: String::new(),
-            fields: BTreeMap::new(),
+            fields: CosMap::new(),
             types: Structures::new(),
         };
-        let own = Structures::from([("My".to_owned(), structure)]);
+        let own = Structures::from_iter([("My".to_owned(), structure)]);
         for (text, expected) in [
             ("Text", Some("t")),
             ("bag Integer", Some("Bi")),

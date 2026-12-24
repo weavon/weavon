@@ -2,13 +2,13 @@
 //! (ISO 32000-1, 7.5).
 
 pub(crate) use crate::header::{HEADER_SEARCH_LEN, Version};
-use std::collections::{HashMap, HashSet};
 
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
@@ -110,7 +110,7 @@ pub struct Revision {
 
 pub(crate) struct Chain {
     pub(crate) revisions: Vec<Revision>,
-    pub(crate) index: HashMap<u32, XrefEntry>,
+    pub(crate) index: CosMap<u32, XrefEntry>,
 }
 
 pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<Version> {
@@ -196,9 +196,9 @@ pub(crate) fn read_chain(
     let mut offset = footer.offset;
     let mut chain = Chain {
         revisions: Vec::new(),
-        index: HashMap::new(),
+        index: CosMap::new(),
     };
-    let mut seen = HashSet::new();
+    let mut seen = CosSet::new();
     loop {
         limits.check()?;
         if !seen.insert(offset) {
@@ -219,7 +219,7 @@ pub(crate) fn read_chain(
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
                 return Err(CosError::Limit(Limit::Objects));
             }
-            chain.index.entry(num).or_insert(entry);
+            chain.index.get_or_insert(num, entry);
         }
         let prev = revision.trailer.get(b"Prev").cloned();
         chain.revisions.push(revision);
@@ -300,7 +300,7 @@ impl Section {
     }
 
     pub(crate) fn conflicts(&self) -> Vec<Row> {
-        let used: HashMap<u32, XrefEntry> = self
+        let used: CosMap<u32, XrefEntry> = self
             .table
             .iter()
             .filter(|(_, entry)| !matches!(entry, XrefEntry::Free { .. }))

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::map::CosSet;
 use std::fmt;
 
 use super::claims::PDFA_ID;
@@ -230,7 +230,7 @@ impl Check<'_, '_> {
     /// Walks the name tree (ISO 32000-1, 7.9.6).
     fn embedded_files(&self, catalog: &Dict) -> Result<Vec<Object>> {
         let mut files = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = CosSet::new();
         let names = dict_of(self.doc, catalog, b"Names")?.unwrap_or_default();
         let mut next: Vec<Object> = names.get(b"EmbeddedFiles").cloned().into_iter().collect();
         while let Some(node) = next.pop() {

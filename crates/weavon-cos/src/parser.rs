@@ -1,6 +1,6 @@
 //! Objects from tokens (ISO 32000-1, 7.3).
 
-use std::collections::HashSet;
+use crate::map::CosSet;
 use std::ops::Range;
 
 use weavon_core::byte_source::SliceSource;
@@ -212,7 +212,7 @@ impl<'c, 'a> Parser<'c, 'a> {
 
     fn dict(&mut self, depth: usize) -> Result<Dict> {
         let mut entries: Vec<(Name, Object)> = Vec::new();
-        let mut keys = self.cur.is_recording().then(HashSet::new);
+        let mut keys = self.cur.is_recording().then(CosSet::new);
         self.entries(depth, |cur, entry| {
             if let Some(keys) = &mut keys
                 && !keys.insert(entry.key.clone())

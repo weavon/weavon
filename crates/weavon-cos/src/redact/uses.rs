@@ -1,6 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::error::Result;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Node, Overlay, collect_refs};
 use crate::redact::packet;
@@ -12,20 +11,20 @@ const GLYPH_DATA_KEYS: &str = "FontFile FontFile2 FontFile3 CIDToGIDMap";
 
 #[derive(Default)]
 pub(crate) struct Uses {
-    pub(crate) programs: BTreeSet<ObjRef>,
+    pub(crate) programs: CosSet<ObjRef>,
     /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
-    pub(crate) maps: BTreeSet<ObjRef>,
+    pub(crate) maps: CosSet<ObjRef>,
     /// The glyph descriptions of the Type 3 fonts, with the resources of
     /// the font (ISO 32000-1, 9.6.5).
-    pub(crate) glyphs: BTreeMap<ObjRef, Dict>,
+    pub(crate) glyphs: CosMap<ObjRef, Dict>,
     /// The metadata streams (ISO 32000-1, 14.3.2).
-    metadata: BTreeSet<ObjRef>,
+    metadata: CosSet<ObjRef>,
     /// The attached files (ISO 32000-1, 7.11.4).
-    pub(crate) files: BTreeSet<ObjRef>,
+    pub(crate) files: CosSet<ObjRef>,
 }
 
 impl Uses {
-    pub(crate) fn read(overlay: &Overlay<'_, '_>, reachable: &BTreeSet<ObjRef>) -> Result<Self> {
+    pub(crate) fn read(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Self> {
         let mut found = Uses::default();
         for &r in reachable {
             let node = overlay.get(r)?;

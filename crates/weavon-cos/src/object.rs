@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::fmt;
+
+use crate::map::CosMap;
 
 /// The number and the generation of an indirect object, as in `12 0 R`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -205,7 +206,7 @@ impl Dict {
                 }
             }
         } else {
-            let mut places: HashMap<Name, usize> = HashMap::with_capacity(entries.len());
+            let mut places: CosMap<Name, usize> = CosMap::with_capacity(entries.len());
             for (key, value) in entries {
                 match places.get(&key) {
                     Some(&place) => out[place].1 = value,

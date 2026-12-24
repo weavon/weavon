@@ -1,11 +1,11 @@
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::io::Write;
 
 use crate::dests::{NamedDests, Target};
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::output::{Body, Layout, StreamBytes, Trailer, write_file};
 use crate::overlay::{Data, Node, Overlay, Stream, node_of};
@@ -52,17 +52,17 @@ pub(crate) struct Copier<'a, 's> {
     limits: &'a CosLimits,
     unreadable: Unreadable,
     destinations: Destinations,
-    redirects: BTreeMap<(usize, ObjRef), Object>,
-    pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
-    parent_keys: BTreeMap<(usize, ObjRef), (&'static str, i64)>,
-    dropped: BTreeSet<(usize, ObjRef)>,
-    stand_ins: BTreeMap<(usize, ObjRef), ObjRef>,
+    redirects: CosMap<(usize, ObjRef), Object>,
+    pages: CosMap<(usize, ObjRef), Option<ObjRef>>,
+    parent_keys: CosMap<(usize, ObjRef), (&'static str, i64)>,
+    dropped: CosSet<(usize, ObjRef)>,
+    stand_ins: CosMap<(usize, ObjRef), ObjRef>,
     lender: Option<Source<'a, 's>>,
-    copied: BTreeMap<(usize, ObjRef), ObjRef>,
+    copied: CosMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
-    bodies: BTreeMap<u32, Body<'s>>,
+    bodies: Vec<Body<'s>>,
     planned_len: u64,
-    dests: BTreeMap<usize, NamedDests>,
+    dests: Vec<Option<NamedDests>>,
 }
 
 impl<'a, 's> Copier<'a, 's> {
@@ -75,17 +75,17 @@ impl<'a, 's> Copier<'a, 's> {
             limits,
             unreadable,
             destinations,
-            redirects: BTreeMap::new(),
-            pages: BTreeMap::new(),
-            parent_keys: BTreeMap::new(),
-            dropped: BTreeSet::new(),
-            stand_ins: BTreeMap::new(),
+            redirects: CosMap::new(),
+            pages: CosMap::new(),
+            parent_keys: CosMap::new(),
+            dropped: CosSet::new(),
+            stand_ins: CosMap::new(),
             lender: None,
-            copied: BTreeMap::new(),
+            copied: CosMap::new(),
             queue: VecDeque::new(),
-            bodies: BTreeMap::new(),
+            bodies: Vec::new(),
             planned_len: 0,
-            dests: BTreeMap::new(),
+            dests: Vec::new(),
         }
     }
 
@@ -96,7 +96,14 @@ impl<'a, 's> Copier<'a, 's> {
             .filter(|&num| num < self.limits.max_objects)
             .ok_or(CosError::Limit(Limit::Objects))?;
         let r = ObjRef::new(num, 0);
-        self.put(r, &Object::Null)?;
+        let bytes = self.object_bytes(r, &Object::Null)?;
+        let body = Body::Object(bytes);
+        let added = body.len(num);
+        self.bodies.push(body);
+        self.planned_len = self.planned_len.saturating_add(added);
+        if self.planned_len > self.limits.max_output_len {
+            return Err(CosError::Limit(Limit::OutputLen));
+        }
         Ok(r)
     }
 
@@ -112,7 +119,10 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     fn room(&self, num: u32) -> MaxLen {
-        let replaced = self.bodies.get(&num).map_or(0, |body| body.len(num));
+        let replaced = self
+            .bodies
+            .get((num - 1) as usize)
+            .map_or(0, |body| body.len(num));
         let used = self.planned_len.saturating_sub(replaced);
         let room = self.limits.max_output_len.saturating_sub(used);
         MaxLen(usize::try_from(room).unwrap_or(usize::MAX))
@@ -120,7 +130,8 @@ impl<'a, 's> Copier<'a, 's> {
 
     fn set_body(&mut self, num: u32, body: Body<'s>) -> Result<()> {
         let added = body.len(num);
-        let replaced = self.bodies.insert(num, body).map_or(0, |old| old.len(num));
+        let slot = &mut self.bodies[(num - 1) as usize];
+        let replaced = std::mem::replace(slot, body).len(num);
         self.planned_len = self
             .planned_len
             .saturating_sub(replaced)
@@ -206,8 +217,7 @@ impl<'a, 's> Copier<'a, 's> {
         let next = self.parent_keys.len() as i64;
         let (kind, key) = *self
             .parent_keys
-            .entry((source.index, from))
-            .or_insert((name, next));
+            .get_or_insert((source.index, from), (name, next));
         if kind != name {
             return Err(CosError::malformed(
                 0,
@@ -342,11 +352,16 @@ impl<'a, 's> Copier<'a, 's> {
     fn destination(&mut self, source: Source<'a, 's>, value: &Object) -> Result<Option<Object>> {
         let mut found = resolve_readable(source.doc, Some(value))?;
         if let Some(name @ (Object::Name(_) | Object::String(_))) = &found {
-            let dests = match self.dests.entry(source.index) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(NamedDests::read(source.doc, self.limits)?),
-            };
-            let named = dests.get(name).cloned();
+            if self.dests.len() <= source.index {
+                self.dests.resize_with(source.index + 1, || None);
+            }
+            if self.dests[source.index].is_none() {
+                self.dests[source.index] = Some(NamedDests::read(source.doc, self.limits)?);
+            }
+            let named = self.dests[source.index]
+                .as_ref()
+                .and_then(|dests| dests.get(name))
+                .cloned();
             found = match resolve_readable(source.doc, named.as_ref())? {
                 Some(Object::Dict(dict)) => resolve_readable(source.doc, dict.get(b"D"))?,
                 other => other,

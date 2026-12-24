@@ -42,6 +42,8 @@ mod layers;
 #[cfg(feature = "document")]
 mod limits;
 #[cfg(feature = "document")]
+mod map;
+#[cfg(feature = "document")]
 mod object;
 #[cfg(feature = "document")]
 mod objstm;
