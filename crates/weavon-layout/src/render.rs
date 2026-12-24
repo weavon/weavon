@@ -101,6 +101,8 @@ struct State<'a> {
     newlines: usize,
     fonts: Vec<Font>,
     link: Option<&'a str>,
+    /// The open links in `link`. They have no effect.
+    inner_links: usize,
     written: usize,
 }
 
@@ -291,16 +293,14 @@ impl<'a> State<'a> {
                 if self.link.is_none() {
                     self.link = Some(*target);
                 } else {
-                    let mut rest = items.split_off(i + 1);
-                    crate::steps::count(rest.len());
-                    if let Some(close) = rest.iter().position(|x| matches!(x, Flat::LinkClose)) {
-                        rest.remove(close);
-                    }
-                    *items = rest;
-                    frame.next = 0;
+                    self.inner_links += 1;
                 }
             }
-            Flat::LinkClose => self.link = None,
+            Flat::LinkClose => {
+                if !self.close_inner_link(item) {
+                    self.link = None;
+                }
+            }
             Flat::Prefixed(prefixed) => {
                 let (prefix, inner) = &mut **prefixed;
                 let combined = if self.prefix.text.is_empty() {
@@ -373,13 +373,7 @@ impl<'a> State<'a> {
             }
             Flat::NewLine => self.newline(),
             Flat::BreakingSpace => {
-                let mut j = i + 1;
-                while items
-                    .get(j)
-                    .is_some_and(|x| matches!(x, Flat::BreakingSpace))
-                {
-                    j += 1;
-                }
+                let j = self.run_end(items, i, |x| matches!(x, Flat::BreakingSpace));
                 let following = items
                     .iter()
                     .skip(j)
@@ -404,22 +398,40 @@ impl<'a> State<'a> {
                 }
             }
             Flat::Block(..) | Flat::VFill(..) => {
-                let mut j = i + 1;
-                while items.get(j).is_some_and(Flat::is_block) {
-                    j += 1;
-                }
-                crate::steps::count(items.len() - i);
-                let blocks: Vec<Flat<'a>> = items.drain(i..j).collect();
-                frame.next = i;
+                let j = self.run_end(items, i, Flat::is_block);
+                crate::steps::count(j - i);
+                frame.next = j;
+                let run = items.get(i..j).unwrap_or_default();
+                let blocks: Vec<&Flat<'a>> = run.iter().filter(|x| x.is_block()).collect();
                 return self.render_blocks(&blocks);
             }
         }
         None
     }
 
+    /// Returns the end of the run of items of one kind that starts at `start`.
+    /// The end of a link in a link does not end the run.
+    fn run_end(&mut self, items: &[Flat<'a>], start: usize, same: fn(&Flat<'a>) -> bool) -> usize {
+        let mut end = start + 1;
+        while items
+            .get(end)
+            .is_some_and(|x| same(x) || self.close_inner_link(x))
+        {
+            end += 1;
+        }
+        end
+    }
+
+    /// Ends a link in a link when `item` is its end.
+    fn close_inner_link(&mut self, item: &Flat<'a>) -> bool {
+        let closes = self.inner_links > 0 && matches!(item, Flat::LinkClose);
+        self.inner_links -= usize::from(closes);
+        closes
+    }
+
     /// Joins adjacent blocks line by line. Returns the frame that lays out
     /// the joined lines with the current column as the prefix.
-    fn render_blocks(&mut self, blocks: &[Flat<'a>]) -> Option<Frame<'a>> {
+    fn render_blocks(&mut self, blocks: &[&Flat<'a>]) -> Option<Frame<'a>> {
         let font = self.font();
         let height = blocks
             .iter()
@@ -500,7 +512,7 @@ impl<'a> State<'a> {
                 _ => (0, Vec::new()),
             }
         };
-        let mut specs = blocks.iter();
+        let mut specs = blocks.iter().copied();
         let first = specs.next().map(spec).unwrap_or_default();
         let (_, lines) = specs.fold(first, |acc, b| merge_blocks(height, acc, spec(b)));
         let extra = self.column.wrapping_sub(self.prefix.length);
@@ -680,6 +692,7 @@ impl Stream {
             newlines: self.newlines,
             fonts: Vec::new(),
             link: None,
+            inner_links: 0,
             written: 0,
         };
         state.render_list(list, &mut self.stop);
