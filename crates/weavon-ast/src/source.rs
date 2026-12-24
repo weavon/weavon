@@ -952,14 +952,24 @@ impl SourceMap {
     /// keeps an entry when a node of the same kind moved to its path. After a
     /// step that changes the tree, call [`SourceMap::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
-        let before = self.entries.len();
         let mut trail = Trail::new(blocks);
-        self.entries.retain(|path, entry| {
-            trail
-                .node(path)
-                .is_some_and(|node| entry.kind.matches(node.kind()))
-        });
-        before - self.entries.len()
+        let valid: Vec<bool> = (self.entries.iter())
+            .map(|(path, entry)| {
+                trail
+                    .node(path)
+                    .is_some_and(|node| entry.kind.matches(node.kind()))
+            })
+            .collect();
+        let removed = valid.iter().filter(|valid| !**valid).count();
+        if removed > 0 {
+            // A second map needs less code than the removal of single entries.
+            for ((path, entry), valid) in std::mem::take(&mut self.entries).into_iter().zip(valid) {
+                if valid {
+                    self.entries.insert(path, entry);
+                }
+            }
+        }
+        removed
     }
 
     /// Returns the entries whose span is outside `text` or splits a UTF-8
