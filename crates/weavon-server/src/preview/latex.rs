@@ -8,9 +8,12 @@
 //! defines.
 //!
 //! The search skips the text in which the LaTeX reader finds no group. Examples
-//! are comments, escapes, verbatim text and addresses. When the search cannot
-//! know what ends a group, it reports an open group. It does not report an
-//! open group from before `\begin{document}`.
+//! are comments, escapes, verbatim text and addresses. The search stops at a mark
+//! that does not end the last open group, and at text that the reader can read in
+//! a different way. It then reports an open group, and it reports each definition
+//! as a definition in a group. After a stop in a preamble, the search starts
+//! again at `\begin{document}`, and it reports no group of the preamble as open.
+//! The reader shows no text from a preamble without that command.
 
 use weavon_ast::slicing::SliceExt as _;
 
@@ -28,9 +31,27 @@ pub(super) struct Groups {
 pub(super) fn groups(text: &str) -> Groups {
     let mut found = Groups::default();
     let mut open = Vec::new();
+    let mut is_preamble = starts_with_preamble(text);
+    let mut has_document = false;
+    let mut has_definition = false;
     let mut is_unsure = false;
     let mut rest = text;
-    while let Some(at) = rest.find(['\\', '{', '}', '%', '\n']) {
+    loop {
+        if is_unsure {
+            let document = rest.find("\\begin{document}").filter(|_| is_preamble);
+            let unread = rest.at(..document.unwrap_or(rest.len()));
+            has_definition |= definitions(unread).next().is_some();
+            found.hold_definition |= has_definition;
+            let Some(document) = document else {
+                found.stay_open = true;
+                return found;
+            };
+            rest = rest.at(document..);
+            is_unsure = false;
+        }
+        let Some(at) = rest.find(['\\', '{', '}', '%', '\n']) else {
+            break;
+        };
         let mark = rest.at(at..=at);
         rest = rest.at(at + 1..);
         let name = match mark {
@@ -49,7 +70,7 @@ pub(super) fn groups(text: &str) -> Groups {
                 continue;
             }
             _ => {
-                is_unsure |= open.pop() != Some((mark, ""));
+                is_unsure = open.pop() != Some((mark, ""));
                 continue;
             }
         };
@@ -57,50 +78,82 @@ pub(super) fn groups(text: &str) -> Groups {
         // `MAX_ARGUMENT` can be in the middle of a character of UTF-8 text.
         let argument = (0..4).find_map(|less| rest.get(..MAX_ARGUMENT - less));
         let argument = argument.unwrap_or(rest);
+        // After `\makeatletter`, `@` is a part of the name. After `\ExplSyntaxOn`,
+        // `:` and `_` are parts of the name.
+        let has_unsure_name = rest.starts_with(['@', ':', '_']);
         match name {
             "" => {
                 let escaped = rest.chars().next().filter(|c| *c != '\n');
                 rest = rest.at(escaped.map_or(0, char::len_utf8)..);
             }
             "begin" => match environment_name(argument) {
-                Some("document") => {
+                Some("document") if is_preamble => {
+                    found.hold_definition |= has_definition && !open.is_empty();
                     open.clear();
-                    (is_unsure, found.stay_open) = (false, false);
+                    (is_preamble, has_document) = (false, true);
+                    found.stay_open = false;
                 }
+                Some("document") if open.is_empty() && !has_document => has_document = true,
                 Some(name) if is_verbatim(name) => {
                     let end = weavon_ast::join_text!("\\end{", name, "}");
-                    let after = rest.split_once(end.as_str());
-                    is_unsure |= after.is_none();
-                    rest = after.map_or("", |(_, after)| after);
+                    match rest.split_once(end.as_str()) {
+                        Some((_, after)) => rest = after,
+                        None => is_unsure = true,
+                    }
                 }
                 Some(name) => open.push(("end", name)),
                 None => is_unsure = true,
             },
             "begingroup" => open.push(("endgroup", "")),
             "bgroup" => open.push(("egroup", "")),
-            "egroup" | "endgroup" => is_unsure |= open.pop() != Some((name, "")),
+            "egroup" | "endgroup" => {
+                is_unsure = has_unsure_name || open.pop() != Some((name, ""));
+            }
             "end" => {
-                is_unsure |= environment_name(argument)
-                    .is_some_and(|environment| open.pop() != Some((name, environment)));
+                is_unsure = environment_name(argument)
+                    .is_none_or(|environment| open.pop() != Some((name, environment)));
+            }
+            "href" | "lstinline" | "mintinline" | "nolinkurl" | "url" | "verb" => {
+                match after_verbatim(name, argument) {
+                    Some(after) if !has_unsure_name => {
+                        rest = rest.at(argument.len() - after.len()..);
+                    }
+                    _ => is_unsure = true,
+                }
             }
             _ => {
-                if let Some(after) = after_verbatim(name, argument) {
-                    // After `\makeatletter`, `@` is a part of the name. After
-                    // `\ExplSyntaxOn`, `:` and `_` are parts of the name.
-                    is_unsure |= argument.starts_with(['@', ':', '_']);
-                    rest = rest.at(argument.len() - after.len()..);
-                } else if has_verbatim_text(name) {
-                    // The end can be after the text that the search reads.
-                    is_unsure |= argument.len() < rest.len();
+                is_unsure = (is_condition(name) && !open.is_empty())
+                    || (name.ends_with("DocumentCommand") && has_verbatim_argument(argument));
+                if is_definition(name) {
+                    has_definition = true;
+                    found.hold_definition |= !open.is_empty();
                 }
-                is_unsure |= is_condition(name) && !open.is_empty();
-                is_unsure |= name.ends_with("DocumentCommand") && has_verbatim_argument(argument);
-                found.hold_definition |= is_definition(name) && (is_unsure || !open.is_empty());
             }
         }
     }
-    found.stay_open |= is_unsure || !open.is_empty();
+    found.stay_open |= !open.is_empty();
     found
+}
+
+/// Returns whether the reader reads `\documentclass` as the start of a preamble.
+/// The command can have a different effect after other text, for example in
+/// verbatim text or in a condition. The LaTeX output of Pandoc has
+/// `\PassOptionsToPackage` before it.
+fn starts_with_preamble(text: &str) -> bool {
+    let is = |line: &str, names: &[&str]| {
+        let command = line.strip_prefix('\\');
+        command.is_some_and(|command| names.contains(&command_name(command)))
+    };
+    let is_package = |line: &str| {
+        is(line, &["PassOptionsToPackage", "RequirePackage"])
+            && line.ends_with('}')
+            && line.matches('{').count() == line.matches('}').count()
+            && !line.at(1..).contains(['\\', '%', '$'])
+    };
+    text.lines()
+        .map(str::trim)
+        .find(|line| !(line.is_empty() || line.starts_with('%') || is_package(line)))
+        .is_some_and(|line| is(line, &["documentclass"]))
 }
 
 fn is_verbatim(environment: &str) -> bool {
@@ -126,49 +179,67 @@ fn environment_name(text: &str) -> Option<&str> {
     (!name.contains('\n')).then_some(name)
 }
 
-fn has_verbatim_text(command: &str) -> bool {
-    [
-        "href",
-        "lstinline",
-        "mintinline",
-        "nolinkurl",
-        "url",
-        "verb",
-    ]
-    .contains(&command)
-}
-
 /// Returns the text after the argument of a command whose argument has no
-/// groups, comments or commands.
+/// groups, comments or commands. The rules are the rules of the tokenizer in
+/// `weavon-latex-reader-core`, in `src/tokens/verbatim.rs`.
 fn after_verbatim<'t>(name: &str, text: &'t str) -> Option<&'t str> {
     let text = text.strip_prefix('*').unwrap_or(text);
-    let argument = text.trim_start_matches(' ');
     match name {
-        "verb" => delimited(text),
-        "href" | "nolinkurl" | "url" => braced(argument).map(|(_, after)| after),
+        "verb" => {
+            let is_text = |c: char| c.is_alphabetic() || c == ' ' || c == '\n';
+            delimited(text).filter(|_| !text.starts_with(is_text))
+        }
         "lstinline" | "mintinline" => {
-            let mut code = argument;
-            if let Some(options) = code.trim_start().strip_prefix('[') {
-                code = options.split_once(']')?.1.trim_start();
+            let has_language = name == "mintinline";
+            let mut code = text.trim_start_matches([' ', '\t']);
+            let options = if has_language {
+                skip_spaces_and_single_newline(code)
+            } else {
+                code
+            };
+            if let Some(options) = options.strip_prefix('[') {
+                code = skip_spaces_and_single_newline(after_options(options)?);
             }
-            if name == "mintinline" {
+            if has_language {
                 code = braced(code)?.1;
             }
-            match code.chars().next()? {
-                '{' => braced(code).map(|(_, after)| after),
-                c if c.is_numeric() => None,
-                _ => delimited(code),
+            if code.starts_with('{') {
+                return braced(code).map(|(_, after)| after);
             }
+            let is_text = |c: char| c.is_alphanumeric() || c.is_whitespace();
+            delimited(code).filter(|_| !code.starts_with(is_text))
         }
-        _ => None,
+        _ => braced(text.trim_start_matches(' ')).map(|(_, after)| after),
     }
 }
 
+fn skip_spaces_and_single_newline(text: &str) -> &str {
+    let text = text.trim_start_matches([' ', '\t']);
+    let next = text.strip_prefix('\n');
+    let next = next.map(|next| next.trim_start_matches([' ', '\t']));
+    next.filter(|next| !next.starts_with('\n')).unwrap_or(text)
+}
+
+/// Returns the text after the `]` that ends the options on the same line. A `]`
+/// in braces does not end them.
+fn after_options(text: &str) -> Option<&str> {
+    let mut depth = 0_usize;
+    for (at, mark) in text.match_indices(['{', '}', ']', '\n']) {
+        match mark {
+            "{" => depth += 1,
+            "}" => depth = depth.saturating_sub(1),
+            "]" if depth == 0 => return Some(text.at(at + 1..)),
+            "]" => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// For a text that starts with a delimiter, returns the text after the next
+/// delimiter on the same line.
 fn delimited(text: &str) -> Option<&str> {
     let delimiter = text.chars().next()?;
-    if delimiter.is_alphabetic() || delimiter.is_whitespace() {
-        return None;
-    }
     let text = text.at(delimiter.len_utf8()..);
     let end = text.find([delimiter, '\n'])?;
     text.at(end..).strip_prefix(delimiter)
@@ -232,6 +303,6 @@ pub(super) fn definitions(text: &str) -> impl Iterator<Item = usize> {
 }
 
 pub(super) fn command_name(text: &str) -> &str {
-    let len = text.bytes().take_while(u8::is_ascii_alphabetic).count();
-    text.at(..len)
+    let end = text.find(|c: char| !c.is_alphabetic());
+    text.at(..end.unwrap_or(text.len()))
 }
