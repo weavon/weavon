@@ -7,7 +7,7 @@ mod inlines;
 mod tables;
 mod trace;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::CrateResult as Result;
@@ -53,8 +53,7 @@ pub(super) fn read(
         definitions: HashMap::new(),
         contents: Vec::new(),
         includes: Vec::new(),
-        ids: HashSet::new(),
-        suffixes: HashMap::new(),
+        ids: HashMap::new(),
         sections: Vec::new(),
         headings: Vec::new(),
         header_chars: 0,
@@ -110,8 +109,7 @@ struct State<'a> {
     definitions: HashMap<String, usize>,
     contents: Vec<Option<(Vec<Inline>, u64)>>,
     includes: Vec<PathBuf>,
-    ids: HashSet<String>,
-    suffixes: HashMap<String, usize>,
+    ids: HashMap<String, usize>,
     sections: Vec<usize>,
     headings: Vec<(usize, String, bool, String)>,
     header_chars: usize,
@@ -284,7 +282,7 @@ impl State<'_> {
             } else {
                 "/"
             };
-            format!("{}{sep}{target}", base_str.trim_end_matches(['/', '\\']))
+            weavon_data::concat3(base_str.trim_end_matches(['/', '\\']), sep, target)
         };
         let path = PathBuf::from(&joined);
         let display = joined.as_str();

@@ -15,12 +15,19 @@ pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
 }
 
 pub(super) fn attribute_line(text: &str) -> Option<&str> {
-    let value = text.strip_prefix('[')?.strip_suffix(']')?;
-    (!value.starts_with('[') && !value.contains(']')).then_some(value)
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0] == b'[' && bytes[bytes.len() - 1] == b']' {
+        let value = weavon_core::shared::str_range(text, 1, bytes.len() - 1);
+        return (!value.starts_with('[') && !value.as_bytes().contains(&b']')).then_some(value);
+    }
+    None
 }
 
 pub(super) fn title_line(text: &str) -> Option<&str> {
-    let value = text.strip_prefix('.')?;
+    if text.as_bytes().first() != Some(&b'.') {
+        return None;
+    }
+    let value = weavon_core::shared::str_from(text, 1);
     value
         .starts_with(|ch: char| !ch.is_whitespace() && ch != '.')
         .then_some(value)
@@ -44,31 +51,26 @@ pub(super) fn is_fence(line: &str, delimiter: char) -> bool {
 }
 
 pub(super) fn fence(line: &str) -> Option<Fence> {
-    let first = line.chars().next()?;
-    if line == "--" {
+    let bytes = line.as_bytes();
+    let first = *bytes.first()?;
+    if bytes == b"--" {
         return Some(Fence::Open);
     }
-    if matches!(first, '|' | ':' | ',' | '!')
-        && weavon_core::shared::str_from(line, 1).starts_with("===")
-        && weavon_core::shared::str_from(line, 1)
-            .bytes()
-            .all(|ch| ch == b'=')
-    {
-        return Some(Fence::Table);
+    if matches!(first, b'|' | b':' | b',' | b'!') {
+        let rest = &bytes[1..];
+        return (rest.len() >= 3 && rest.iter().all(|&ch| ch == b'=')).then_some(Fence::Table);
     }
-    if !first.is_ascii() || !is_fence(line, first) {
-        return None;
-    }
-    Some(match first {
-        '/' => Fence::Comment,
-        '.' => Fence::Literal,
-        '-' => Fence::Listing,
-        '+' => Fence::Pass,
-        '_' => Fence::Quote,
-        '=' => Fence::Example,
-        '*' => Fence::Sidebar,
+    let kind = match first {
+        b'/' => Fence::Comment,
+        b'.' => Fence::Literal,
+        b'-' => Fence::Listing,
+        b'+' => Fence::Pass,
+        b'_' => Fence::Quote,
+        b'=' => Fence::Example,
+        b'*' => Fence::Sidebar,
         _ => return None,
-    })
+    };
+    (bytes.len() >= 4 && bytes.iter().all(|&ch| ch == first)).then_some(kind)
 }
 
 pub(super) fn take_fence<'a, 'b>(

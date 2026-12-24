@@ -70,8 +70,9 @@ const INDEXED: u8 = 4;
 
 static CLASSES: [u8; 256] = {
     let mut classes = [0; 256];
-    let groups: [(&[u8], u8); 3] = [
-        (b" \t\n\x0c\r[{", ENDS_RUN | INDEXED),
+    let groups: [(&[u8], u8); 4] = [
+        (b" \t\n\x0c\r", ENDS_RUN),
+        (b"[{", ENDS_RUN | INDEXED),
         (b"\\&(=-.", ENDS_RUN),
         (b":@]}", INDEXED),
     ];
@@ -125,8 +126,8 @@ impl Index {
         let mut next = [[None; 4]; DELIMITERS.len()];
         let mut bracket_stack = Vec::new();
         let mut attribute_end = None;
-        let mut macro_end = text.len();
-        for (offset, &byte) in text.as_bytes().iter().enumerate().rev() {
+        let bytes = text.as_bytes();
+        for (offset, &byte) in bytes.iter().enumerate().rev() {
             if !is(byte, DELIMITER | INDEXED) {
                 continue;
             }
@@ -139,8 +140,12 @@ impl Index {
                     });
                     if let Some((start, name)) = macros {
                         index.macro_or_address_starts.push(start);
-                        if text.as_bytes().get(macro_end) == Some(&b'[') {
-                            index.macros.push(start, (name, macro_end));
+                        let tail = &bytes[offset + 1..];
+                        if let Some(rel) = tail.iter().position(|&b| {
+                            matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'[')
+                        }) && tail[rel] == b'['
+                        {
+                            index.macros.push(start, (name, offset + 1 + rel));
                         }
                     }
                 }
@@ -160,15 +165,12 @@ impl Index {
                         index.attribute_ends.push(offset, end);
                     }
                 }
-                _ if is(byte, DELIMITER) => index.delimiter(text, offset, &mut next),
-                _ => {
-                    macro_end = offset;
-                    if byte == b'['
-                        && let Some(end) = bracket_stack.pop()
-                    {
+                b'[' => {
+                    if let Some(end) = bracket_stack.pop() {
                         index.brackets.push(offset, end);
                     }
                 }
+                _ => index.delimiter(text, offset, byte, &mut next),
             }
         }
         index
@@ -178,6 +180,7 @@ impl Index {
         &mut self,
         text: &str,
         offset: usize,
+        byte: u8,
         next: &mut [[Option<usize>; 4]; DELIMITERS.len()],
     ) {
         let (head, tail) = text.split_at(offset);
@@ -186,7 +189,13 @@ impl Index {
         }
         let before = head.chars().next_back();
         for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
-            if begins(tail, opener)
+            let match_open = opener.as_bytes()[0] == byte;
+            let match_close = delimiter.as_bytes()[0] == byte;
+            if !match_open && !match_close {
+                continue;
+            }
+            if match_open
+                && tail.starts_with(opener)
                 && let Some(end) = next
                     .copy_at(kind)
                     .iter()
@@ -196,7 +205,7 @@ impl Index {
             {
                 self.closing[kind].push(offset, end);
             }
-            if !begins(tail, delimiter) {
+            if !match_close || !tail.starts_with(delimiter) {
                 continue;
             }
             let has_boundary = !weavon_core::shared::str_from(tail, delimiter.len())
@@ -245,7 +254,7 @@ impl State<'_> {
         hard: bool,
     ) -> Result<Vec<Inline>> {
         self.depth(depth)?;
-        let mut output = Vec::new();
+        let mut output = Vec::with_capacity(((end - start) / 5).min(128));
         let mut i = start;
         let mut word = Word {
             step: start,
@@ -643,6 +652,18 @@ impl State<'_> {
         hard: bool,
     ) -> Result<Vec<Inline>> {
         let text = text.trim();
+        if !hard
+            && !self.verse
+            && self.trace.is_none()
+            && !self
+                .options
+                .extensions
+                .contains(Extension::EastAsianLineBreaks)
+            && let Some(inlines) = plain_paragraph(text)
+        {
+            self.depth(depth)?;
+            return Ok(inlines);
+        }
         self.inline_range(text, &Index::new(text), 0, text.len(), depth, hard)
     }
 
@@ -740,18 +761,61 @@ impl State<'_> {
     }
 
     fn unique_id(&mut self, base: &str, separator: &str) -> String {
-        if self.ids.insert(base.into()) {
+        if !self.ids.contains_key(base) {
+            self.ids.insert(base.into(), 2);
             return base.into();
         }
-        let count = self.suffixes.entry(base.into()).or_insert(2);
+        let mut count = self.ids.get(base).copied().unwrap_or(2);
         loop {
-            let id = format!("{base}{separator}{count}");
-            *count += 1;
-            if self.ids.insert(id.clone()) {
+            let id = weavon_data::concat3(base, separator, &weavon_data::usize_str(count));
+            count += 1;
+            if !self.ids.contains_key(&id) {
+                self.ids.insert(base.into(), count);
+                self.ids.insert(id.clone(), 2);
                 return id;
             }
         }
     }
+}
+
+fn plain_paragraph(text: &str) -> Option<Vec<Inline>> {
+    let bytes = text.as_bytes();
+    if bytes.iter().any(|&b| {
+        is(b, ENDS_RUN | DELIMITER | INDEXED)
+            && !matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+    }) {
+        return None;
+    }
+    let mut output = Vec::with_capacity((bytes.len() / 5).min(128));
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+            i += 1;
+        }
+        if i > start {
+            output.push(Inline::Str(weavon_core::shared::text_from(
+                weavon_core::shared::str_range(text, start, i),
+            )));
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            if matches!(output.last(), Some(Inline::Space)) {
+                output.pop();
+            }
+            output.push(Inline::SoftBreak);
+        } else if !matches!(
+            output.last(),
+            None | Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+        ) {
+            output.push(Inline::Space);
+        }
+        i += 1;
+    }
+    if matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        output.pop();
+    }
+    Some(output)
 }
 
 fn link(key: &str, label: Vec<Inline>) -> Inline {

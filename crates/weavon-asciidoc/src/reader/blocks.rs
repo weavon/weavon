@@ -712,7 +712,8 @@ impl State<'_> {
 
     fn listing_text(&mut self, lines: &[&str], parent: &Path, depth: usize) -> Result<String> {
         self.depth(depth)?;
-        let mut output = String::new();
+        let cap: usize = lines.iter().map(|line| line.len() + 1).sum();
+        let mut output = String::with_capacity(cap);
         let mut first = true;
         for line in lines {
             let included;
@@ -807,11 +808,16 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
         ..attrs::Attributes::default()
     };
     while let Some(&line) = lines.get(*i) {
+        let first = line.as_bytes().first().copied().unwrap_or(0);
+        if first != b'[' && first != b'.' {
+            break;
+        }
         let text = line.trim_end();
-        if let Some(value) = text
-            .strip_prefix("[[")
-            .and_then(|value| value.strip_suffix("]]"))
-            .filter(|_| mode.is_native() || text.len() == line.len())
+        if first == b'['
+            && let Some(value) = text
+                .strip_prefix("[[")
+                .and_then(|value| value.strip_suffix("]]"))
+                .filter(|_| mode.is_native() || text.len() == line.len())
         {
             let id = match value.split_once(',') {
                 Some((id, label)) if mode.is_native() => {
@@ -821,7 +827,9 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
                 _ => value,
             };
             attributes.attr.id = weavon_core::shared::text_from(id);
-        } else if let Some(value) = attribute_line(text) {
+        } else if first == b'['
+            && let Some(value) = attribute_line(text)
+        {
             attributes.parse(value, mode);
         } else if let Some(title) = title_line(text) {
             attributes.title = Some(title);
