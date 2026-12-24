@@ -113,81 +113,129 @@ const P521: Parameters = Parameters {
     ],
 };
 
-#[derive(Clone)]
+const MOST_LIMBS: usize = P521.p.len().div_ceil(8);
+
+type Element = [u64; MOST_LIMBS];
+
+#[derive(Clone, Copy)]
 struct JacobianPoint {
-    x: Limbs,
-    y: Limbs,
-    z: Limbs,
+    x: Element,
+    y: Element,
+    z: Element,
 }
 
 struct Field {
     p: Modulus,
+    len: usize,
 }
 
+type Operation = fn(&Modulus, &[u64], &[u64]) -> Limbs;
+
 impl Field {
+    fn new(p: &[u8]) -> Option<Self> {
+        let p = Modulus::new(p)?;
+        let len = p.one().len();
+        (len <= MOST_LIMBS).then_some(Field { p, len })
+    }
+
+    fn element(&self, limbs: &Limbs) -> Element {
+        std::array::from_fn(|at| limbs.get(at).copied().unwrap_or(0))
+    }
+
+    fn limbs<'e>(&self, element: &'e Element) -> &'e [u64] {
+        &element[..self.len]
+    }
+
+    fn calculate(&self, operation: Operation, a: &Element, b: &Element) -> Element {
+        self.element(&operation(&self.p, self.limbs(a), self.limbs(b)))
+    }
+
+    fn mul(&self, a: &Element, b: &Element) -> Element {
+        self.calculate(Modulus::mul, a, b)
+    }
+
+    fn sub(&self, a: &Element, b: &Element) -> Element {
+        self.calculate(Modulus::sub, a, b)
+    }
+
+    fn sum(&self, a: &Element, b: &Element) -> Element {
+        self.calculate(Modulus::add, a, b)
+    }
+
+    fn twice(&self, value: &Element) -> Element {
+        self.sum(value, value)
+    }
+
+    fn one(&self) -> Element {
+        self.element(&self.p.one())
+    }
+
     fn infinity(&self) -> JacobianPoint {
-        let one = self.p.one();
+        let one = self.one();
         JacobianPoint {
-            x: one.clone(),
-            y: one.clone(),
-            z: vec![0; one.len()],
+            x: one,
+            y: one,
+            z: [0; MOST_LIMBS],
         }
     }
 
+    fn read(&self, bytes: &[u8]) -> Option<Element> {
+        let number = self.p.number(bytes)?;
+        Some(self.element(&self.p.to_montgomery(&number)))
+    }
+
     fn point(&self, x: &[u8], y: &[u8], b: &[u8]) -> Option<JacobianPoint> {
-        let p = &self.p;
-        let [x, y, b] =
-            [x, y, b].map(|bytes| p.number(bytes).map(|number| p.to_montgomery(&number)));
-        let (x, y, b) = (x?, y?, b?);
-        let three = p.add(&p.add(&p.one(), &p.one()), &p.one());
-        let slope = p.sub(&p.mul(&x, &x), &three);
-        let right = p.add(&p.mul(&slope, &x), &b);
-        (p.mul(&y, &y) == right).then(|| JacobianPoint { x, y, z: p.one() })
+        let (x, y, b) = (self.read(x)?, self.read(y)?, self.read(b)?);
+        let one = self.one();
+        let three = self.sum(&self.twice(&one), &one);
+        let slope = self.sub(&self.mul(&x, &x), &three);
+        let right = self.sum(&self.mul(&slope, &x), &b);
+        (self.mul(&y, &y) == right).then_some(JacobianPoint { x, y, z: one })
     }
 
     fn double(&self, point: &JacobianPoint) -> JacobianPoint {
-        let p = &self.p;
-        let twice = |value: &Limbs| p.add(value, value);
-        let delta = p.mul(&point.z, &point.z);
-        let gamma = p.mul(&point.y, &point.y);
-        let beta = p.mul(&point.x, &gamma);
-        let product = p.mul(&p.sub(&point.x, &delta), &p.add(&point.x, &delta));
-        let alpha = p.add(&twice(&product), &product);
-        let four_beta = twice(&twice(&beta));
-        let x = p.sub(&p.mul(&alpha, &alpha), &twice(&four_beta));
-        let sum = p.add(&point.y, &point.z);
-        let z = p.sub(&p.sub(&p.mul(&sum, &sum), &gamma), &delta);
-        let gamma_squared = p.mul(&gamma, &gamma);
-        let eight_gamma_squared = twice(&twice(&twice(&gamma_squared)));
-        let y = p.sub(&p.mul(&alpha, &p.sub(&four_beta, &x)), &eight_gamma_squared);
+        let delta = self.mul(&point.z, &point.z);
+        let gamma = self.mul(&point.y, &point.y);
+        let beta = self.mul(&point.x, &gamma);
+        let product = self.mul(&self.sub(&point.x, &delta), &self.sum(&point.x, &delta));
+        let alpha = self.sum(&self.twice(&product), &product);
+        let four_beta = self.twice(&self.twice(&beta));
+        let x = self.sub(&self.mul(&alpha, &alpha), &self.twice(&four_beta));
+        let sum = self.sum(&point.y, &point.z);
+        let z = self.sub(&self.sub(&self.mul(&sum, &sum), &gamma), &delta);
+        let gamma_squared = self.mul(&gamma, &gamma);
+        let eight_gamma_squared = self.twice(&self.twice(&self.twice(&gamma_squared)));
+        let y = self.sub(
+            &self.mul(&alpha, &self.sub(&four_beta, &x)),
+            &eight_gamma_squared,
+        );
         JacobianPoint { x, y, z }
     }
 
     fn add(&self, a: &JacobianPoint, b: &JacobianPoint) -> JacobianPoint {
         if is_zero(&a.z) {
-            return b.clone();
+            return *b;
         }
         if is_zero(&b.z) {
-            return a.clone();
+            return *a;
         }
-        let p = &self.p;
-        let (a_square, b_square) = (p.mul(&a.z, &a.z), p.mul(&b.z, &b.z));
-        let (u1, u2) = (p.mul(&a.x, &b_square), p.mul(&b.x, &a_square));
-        let s1 = p.mul(&a.y, &p.mul(&b_square, &b.z));
-        let s2 = p.mul(&b.y, &p.mul(&a_square, &a.z));
-        let (h, r) = (p.sub(&u2, &u1), p.sub(&s2, &s1));
+        let (a_square, b_square) = (self.mul(&a.z, &a.z), self.mul(&b.z, &b.z));
+        let (u1, u2) = (self.mul(&a.x, &b_square), self.mul(&b.x, &a_square));
+        let s1 = self.mul(&a.y, &self.mul(&b_square, &b.z));
+        let s2 = self.mul(&b.y, &self.mul(&a_square, &a.z));
+        let (h, r) = (self.sub(&u2, &u1), self.sub(&s2, &s1));
         if is_zero(&h) {
             return match is_zero(&r) {
                 true => self.double(a),
                 false => self.infinity(),
             };
         }
-        let h_square = p.mul(&h, &h);
-        let h_cube = p.mul(&h_square, &h);
-        let v = p.mul(&u1, &h_square);
-        let x = p.sub(&p.sub(&p.mul(&r, &r), &h_cube), &p.add(&v, &v));
-        let y = p.sub(&p.mul(&r, &p.sub(&v, &x)), &p.mul(&s1, &h_cube));
-        let z = p.mul(&h, &p.mul(&a.z, &b.z));
+        let h_square = self.mul(&h, &h);
+        let h_cube = self.mul(&h_square, &h);
+        let v = self.mul(&u1, &h_square);
+        let x = self.sub(&self.sub(&self.mul(&r, &r), &h_cube), &self.twice(&v));
+        let y = self.sub(&self.mul(&r, &self.sub(&v, &x)), &self.mul(&s1, &h_cube));
+        let z = self.mul(&h, &self.mul(&a.z, &b.z));
         JacobianPoint { x, y, z }
     }
 
@@ -233,9 +281,7 @@ pub(super) fn verify(
         .ok_or(VerifyError::Unsupported)?;
     let (x, y) = coordinates.split_at(len);
     let unsupported = VerifyError::Unsupported;
-    let field = Field {
-        p: Modulus::new(parameters.p).ok_or(unsupported)?,
-    };
+    let field = Field::new(parameters.p).ok_or(unsupported)?;
     let order = Modulus::new(parameters.n).ok_or(unsupported)?;
     let base = field
         .point(parameters.x, parameters.y, parameters.b)
@@ -255,8 +301,9 @@ pub(super) fn verify(
     if is_zero(&sum.z) {
         return Err(VerifyError::Invalid);
     }
-    let z_inverse = field.p.invert_modulo_prime(&sum.z);
-    let x = field.p.mul(&sum.x, &field.p.mul(&z_inverse, &z_inverse));
+    let z_inverse = field.p.invert_modulo_prime(field.limbs(&sum.z));
+    let square = field.p.mul(&z_inverse, &z_inverse);
+    let x = field.p.mul(field.limbs(&sum.x), &square);
     match order.reduce_once(&field.p.montgomery_reduce(&x)) == r {
         true => Ok(()),
         false => Err(VerifyError::Invalid),
@@ -267,8 +314,8 @@ fn read_signature(signature: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut outer = Reader::new(signature);
     let mut parts = outer.enter(SEQUENCE).ok()?;
     outer.finish().ok()?;
-    let r = unsigned(parts.expect(INTEGER).ok()?.value).ok()?;
-    let s = unsigned(parts.expect(INTEGER).ok()?.value).ok()?;
+    let r = unsigned(parts.value(INTEGER).ok()?).ok()?;
+    let s = unsigned(parts.value(INTEGER).ok()?).ok()?;
     parts.finish().ok()?;
     Some((r, s))
 }

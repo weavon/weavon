@@ -1,3 +1,5 @@
+use weavon_core::SortCold as _;
+
 use super::geometry::{Extent, Point, length};
 use super::ink::{Light, is_dark, through};
 
@@ -75,13 +77,15 @@ impl Text {
         let Some(&&Run { across, up, .. }) = seen.first() else {
             return Some(Vec::new());
         };
-        seen.sort_by(|a, b| distance_along(b.start, up).total_cmp(&distance_along(a.start, up)));
+        seen.sort_cold_by(|a, b| {
+            distance_along(b.start, up).total_cmp(&distance_along(a.start, up))
+        });
         let same_line = |a: &&Run, b: &&Run| {
             distance_along(a.start, up) - distance_along(b.start, up)
                 <= LEAST_LEADING * length(a.up)
         };
         let lines = seen.chunk_by_mut(same_line).map(|line| {
-            line.sort_by(|a, b| {
+            line.sort_cold_by(|a, b| {
                 distance_along(a.start, across).total_cmp(&distance_along(b.start, across))
             });
             Line {

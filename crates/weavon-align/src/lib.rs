@@ -160,6 +160,7 @@ pub mod matrix;
 pub mod merge3;
 mod outline;
 mod pairing;
+mod positions;
 mod seq;
 mod similar;
 #[cfg(test)]
@@ -500,6 +501,22 @@ pub struct Gap {
     pub index: u32,
 }
 
+impl Gap {
+    pub(crate) const TOP: Self = Self {
+        parent: None,
+        slot: Slot::Top,
+        index: 0,
+    };
+
+    pub(crate) fn start(parent: u32, slot: Slot) -> Self {
+        Self {
+            parent: Some(TreeIx(parent)),
+            slot,
+            index: 0,
+        }
+    }
+}
+
 /// A floating drawing that is drawn.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,7 +599,7 @@ impl<'a, 't> Iterator for Walk<'a, 't> {
 }
 
 /// The story class of rule 3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Class {
     Body,
     TextBox,

@@ -58,8 +58,7 @@ impl Atoms {
     }
 }
 
-/// The text of an inline that can merge with an edited copy of itself.
-fn content(inline: &Inline) -> Option<String> {
+fn children(inline: &Inline) -> Option<&[Inline]> {
     Some(match inline {
         Inline::Emph(x)
         | Inline::Underline(x)
@@ -68,13 +67,20 @@ fn content(inline: &Inline) -> Option<String> {
         | Inline::Superscript(x)
         | Inline::Subscript(x)
         | Inline::SmallCaps(x)
-        | Inline::Quoted(_, x) => text(x),
-        Inline::Cite(b) => text(&b.1),
-        Inline::Link(b) | Inline::Image(b) => text(&b.1),
-        Inline::Span(b) => text(&b.1),
-        Inline::Note(blocks) => text_of(blocks),
+        | Inline::Quoted(_, x) => x,
+        Inline::Cite(b) => &b.1,
+        Inline::Link(b) | Inline::Image(b) => &b.1,
+        Inline::Span(b) => &b.1,
         _ => return None,
     })
+}
+
+/// The text of an inline that can merge with an edited copy of itself.
+fn content(inline: &Inline) -> Option<String> {
+    match inline {
+        Inline::Note(blocks) => Some(text_of(blocks)),
+        _ => children(inline).map(text),
+    }
 }
 
 fn weight(inline: &Inline) -> usize {
@@ -241,10 +247,11 @@ impl Merger<'_, '_> {
             pieces.ours.as_slice(),
             pieces.theirs.as_slice(),
         ) {
-            let parts = Three { base, ours, theirs };
-            if let Some(merged) = self.attempt(|this| this.container(parts)) {
+            let before = self.conflicts.len();
+            if let Some(merged) = self.container(Three { base, ours, theirs }) {
                 return vec![merged];
             }
+            self.conflicts.truncate(before);
         }
         let kind = match (pieces.base.is_empty(), &pieces.ours, &pieces.theirs) {
             (true, ..) => ConflictKind::InsertInsert,
@@ -262,59 +269,62 @@ impl Merger<'_, '_> {
 
     /// Merges the content of an inline that both sides edited.
     fn container(&mut self, parts: Three<&Inline>) -> Option<Inline> {
-        macro_rules! same {
-            ($($kind:ident),*) => {
-                match (parts.base, parts.ours, parts.theirs) {
-                    $((Inline::$kind(b), Inline::$kind(o), Inline::$kind(t)) => {
-                        return Some(Inline::$kind(self.inlines(Three {
-                            base: b.as_slice(),
-                            ours: o,
-                            theirs: t,
-                        })));
-                    })*
-                    _ => {}
-                }
-            };
+        let kind = std::mem::discriminant(parts.base);
+        if [parts.ours, parts.theirs].map(std::mem::discriminant) != [kind, kind] {
+            return None;
         }
-        same!(
-            Emph,
-            Underline,
-            Strong,
-            Strikeout,
-            Superscript,
-            Subscript,
-            SmallCaps
-        );
-        let mut inner = |base: &[Inline], ours: &[Inline], theirs: &[Inline]| {
-            self.inlines(Three { base, ours, theirs })
-        };
-        Some(match (parts.base, parts.ours, parts.theirs) {
-            (Inline::Quoted(b, x), Inline::Quoted(o, y), Inline::Quoted(t, z)) => {
-                Inline::Quoted(pick(*b, *o, *t)?, inner(x, y, z))
+        let mut merged = match (parts.base, parts.ours, parts.theirs) {
+            (Inline::Quoted(b, _), Inline::Quoted(o, _), Inline::Quoted(t, _)) => {
+                Inline::Quoted(pick(*b, *o, *t)?, Vec::new())
             }
             (Inline::Cite(b), Inline::Cite(o), Inline::Cite(t)) => {
-                let citations = pick(&b.0, &o.0, &t.0)?.clone();
-                Inline::cite(citations, inner(&b.1, &o.1, &t.1))
+                Inline::cite(pick(&b.0, &o.0, &t.0)?.clone(), Vec::new())
             }
-            (Inline::Link(b), Inline::Link(o), Inline::Link(t)) => {
+            (Inline::Link(b), Inline::Link(o), Inline::Link(t))
+            | (Inline::Image(b), Inline::Image(o), Inline::Image(t)) => {
                 let target = pick(&b.2, &o.2, &t.2)?.clone();
                 let attr = merge_attr(&b.0, &o.0, &t.0)?;
-                Inline::link(attr, inner(&b.1, &o.1, &t.1), target)
-            }
-            (Inline::Image(b), Inline::Image(o), Inline::Image(t)) => {
-                let target = pick(&b.2, &o.2, &t.2)?.clone();
-                let attr = merge_attr(&b.0, &o.0, &t.0)?;
-                Inline::image(attr, inner(&b.1, &o.1, &t.1), target)
+                if matches!(parts.ours, Inline::Link(_)) {
+                    Inline::link(attr, Vec::new(), target)
+                } else {
+                    Inline::image(attr, Vec::new(), target)
+                }
             }
             (Inline::Span(b), Inline::Span(o), Inline::Span(t)) => {
-                let attr = merge_attr(&b.0, &o.0, &t.0)?;
-                Inline::span(attr, inner(&b.1, &o.1, &t.1))
+                Inline::span(merge_attr(&b.0, &o.0, &t.0)?, Vec::new())
             }
             (Inline::Note(b), Inline::Note(o), Inline::Note(t)) => {
-                Inline::Note(self.blocks(b, o, t))
+                return Some(Inline::Note(self.blocks(b, o, t)));
             }
+            (_, Inline::Emph(_), _) => Inline::Emph(Vec::new()),
+            (_, Inline::Underline(_), _) => Inline::Underline(Vec::new()),
+            (_, Inline::Strong(_), _) => Inline::Strong(Vec::new()),
+            (_, Inline::Strikeout(_), _) => Inline::Strikeout(Vec::new()),
+            (_, Inline::Superscript(_), _) => Inline::Superscript(Vec::new()),
+            (_, Inline::Subscript(_), _) => Inline::Subscript(Vec::new()),
+            (_, Inline::SmallCaps(_), _) => Inline::SmallCaps(Vec::new()),
             _ => return None,
-        })
+        };
+        let inner = self.inlines(Three {
+            base: children(parts.base)?,
+            ours: children(parts.ours)?,
+            theirs: children(parts.theirs)?,
+        });
+        match &mut merged {
+            Inline::Emph(x)
+            | Inline::Underline(x)
+            | Inline::Strong(x)
+            | Inline::Strikeout(x)
+            | Inline::Superscript(x)
+            | Inline::Subscript(x)
+            | Inline::SmallCaps(x)
+            | Inline::Quoted(_, x) => *x = inner,
+            Inline::Cite(b) => b.1 = inner,
+            Inline::Link(b) | Inline::Image(b) => b.1 = inner,
+            Inline::Span(b) => b.1 = inner,
+            _ => {}
+        }
+        Some(merged)
     }
 }
 

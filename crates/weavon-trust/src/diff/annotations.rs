@@ -1,10 +1,9 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 
-use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page};
+use weavon_cos::{Dict, ObjRef, Object, Page};
 
-use super::{Diff, is_window};
-use crate::error::Result;
-use crate::form::Field;
+use super::{Diff, FieldList, is_window, last_places};
+use crate::budget::Step;
 use crate::report::{ChangeKind, FindingKind};
 
 /// The types of ISO 32000-2, Table 171, other than `/Widget`. A reader does
@@ -48,22 +47,18 @@ impl Diff<'_> {
         index: usize,
         before: &Page,
         after: &Page,
-        old_fields: &BTreeMap<ObjRef, &Field>,
-        new_fields: &BTreeMap<ObjRef, &Field>,
-    ) -> Result<()> {
+        old_fields: &FieldList<'_>,
+        new_fields: &FieldList<'_>,
+    ) -> Step<()> {
         let old = self.budget.array(self.before, before.get(b"Annots"))?;
         let new = self.budget.array(self.after, after.get(b"Annots"))?;
-        let places: HashMap<ObjRef, usize> = new
-            .iter()
-            .enumerate()
-            .filter_map(|(at, annotation)| Some((annotation.as_reference()?, at)))
-            .collect();
+        let places = last_places(&mut new.iter().map(Object::as_reference));
         let mut known: HashSet<ObjRef> = HashSet::new();
-        let mut kept: HashSet<usize> = HashSet::new();
+        let mut kept = vec![false; new.len()];
         let mut lowest_place = 0;
         for annotation in &old {
             let r = annotation.as_reference();
-            let old_dict = self.annotation(self.before, annotation)?;
+            let old_dict = self.budget.entries(self.before, Some(annotation))?;
             if is_window(&old_dict) || r.is_some_and(|r| !known.insert(r)) {
                 continue;
             }
@@ -76,9 +71,9 @@ impl Diff<'_> {
                 continue;
             };
             lowest_place = place + 1;
-            kept.insert(place);
-            if r.is_none_or(|r| !old_fields.contains_key(&r)) {
-                let new_dict = self.annotation(self.after, &new[place])?;
+            kept[place] = true;
+            if r.is_none_or(|r| !old_fields.has(r)) {
+                let new_dict = self.budget.entries(self.after, Some(&new[place]))?;
                 let ignored: &[&[u8]] = &[b"M", b"P", b"Popup"];
                 if !self.changed_keys(&old_dict, &new_dict, ignored)?.is_empty() {
                     self.finding(FindingKind::AnnotationChanged, r, Some(index));
@@ -87,18 +82,14 @@ impl Diff<'_> {
         }
         for (at, annotation) in new.iter().enumerate() {
             let r = annotation.as_reference();
-            if kept.contains(&at) || r.is_some_and(|r| known.contains(&r)) {
+            if kept[at] || r.is_some_and(|r| known.contains(&r)) {
                 continue;
             }
-            let dict = self.annotation(self.after, annotation)?;
-            let is_field = r.is_some_and(|r| new_fields.contains_key(&r));
+            let dict = self.budget.entries(self.after, Some(annotation))?;
+            let is_field = r.is_some_and(|r| new_fields.has(r));
             self.new_annotation(index, r, &dict, is_field)?;
         }
         Ok(())
-    }
-
-    fn annotation(&mut self, doc: &CosDoc<'_>, annotation: &Object) -> Result<Dict> {
-        Ok(self.budget.dict(doc, Some(annotation))?.unwrap_or_default())
     }
 
     fn place_of_direct(
@@ -106,7 +97,7 @@ impl Diff<'_> {
         annotation: &Object,
         new: &[Object],
         lowest_place: usize,
-    ) -> Result<Option<usize>> {
+    ) -> Step<Option<usize>> {
         for (at, candidate) in new.iter().enumerate().skip(lowest_place) {
             if candidate.as_reference().is_none() && self.same(Some(annotation), Some(candidate))? {
                 return Ok(Some(at));
@@ -121,7 +112,7 @@ impl Diff<'_> {
         r: Option<ObjRef>,
         dict: &Dict,
         is_field: bool,
-    ) -> Result<()> {
+    ) -> Step<()> {
         if dict.has_name(b"Subtype", b"Widget") {
             if !is_field {
                 self.finding(FindingKind::FieldAdded, r, Some(page));
@@ -138,7 +129,7 @@ impl Diff<'_> {
         self.annotation_overlay(page, r, dict)
     }
 
-    fn has_action(&mut self, annotation: &Dict) -> Result<bool> {
+    fn has_action(&mut self, annotation: &Dict) -> Step<bool> {
         if annotation.get(b"AA").is_some() {
             return Ok(true);
         }

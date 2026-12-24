@@ -28,7 +28,9 @@
 use weavon_ast::align::Budget;
 use weavon_ast::json::JsonWriter;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableHead};
+use weavon_ast::{
+    Block, Cell, ColSpec, Inline, Pandoc, Row, SortCold as _, Table, TableBody, TableHead,
+};
 
 use crate::address::Address;
 use crate::compare::{CompareError, CompareLimits, cap, checked_nodes, fold, not_cancelled};
@@ -232,11 +234,11 @@ impl Rows<'_> {
             for (clause, item) in items.iter().enumerate().filter(|(_, i)| i.depth == depth) {
                 let parent = item.parent.and_then(|parent| row_of.copy_at(parent));
                 let mut found = self.candidates(clause, item, parent, known, budget);
-                found.sort_by_key(|found| (std::cmp::Reverse(found.score), found.row));
+                found.sort_cold_by_key(|found| (std::cmp::Reverse(found.score), found.row));
                 found.truncate(MAX_CANDIDATES);
                 candidates.extend(found);
             }
-            candidates.sort_by_key(|c| (std::cmp::Reverse(c.score), c.row, c.clause));
+            candidates.sort_cold_by_key(|c| (std::cmp::Reverse(c.score), c.row, c.clause));
             for Candidate { clause, row, .. } in candidates {
                 let cells = &mut self.rows.at_mut(row).cells;
                 let is_free = cells.last().is_none_or(|(last, _)| *last != document);
