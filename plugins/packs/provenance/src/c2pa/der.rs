@@ -102,15 +102,14 @@ const ORGANIZATION: [u8; 3] = [0x55, 4, 10];
 
 fn each_part_of_name<'b>(
     sets: &mut Elements<'b>,
-    mut visit: impl FnMut(&'b [u8], Element<'b>),
+    mut visit: impl FnMut(&'b [u8], Element<'b>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     sets.each(|sets| {
         sets.inside(SET, |pairs| {
             pairs.each(|pairs| {
                 pairs.inside(SEQUENCE, |pair| {
                     let id = pair.plain(OBJECT_IDENTIFIER)?;
-                    visit(id, pair.any()?);
-                    Ok(())
+                    visit(id, pair.any()?)
                 })
             })
         })
@@ -121,7 +120,9 @@ fn each_part_of_name<'b>(
 fn name<'b>(names: &mut Elements<'b>) -> Result<&'b [u8], Failure> {
     let name = names.take(SEQUENCE)?;
     check(name.len() <= MAX_VALUE)?;
-    whole(name, names.work, |sets| each_part_of_name(sets, |_, _| {}))?;
+    whole(name, names.work, |sets| {
+        each_part_of_name(sets, |_, _| Ok(()))
+    })?;
     Ok(name)
 }
 
@@ -132,9 +133,10 @@ fn common_name_and_organization(name: &[u8], work: &Work) -> Result<[Option<Stri
             let ids = [COMMON_NAME, ORGANIZATION];
             for (known, found) in ids.iter().zip(&mut found) {
                 if id == known && found.is_none() {
-                    *found = Some(value.text());
+                    *found = Some(value.text().ok_or(Failure::Malformed)?);
                 }
             }
+            Ok(())
         })
     })?;
     Ok(found)
@@ -290,7 +292,7 @@ fn status_text(parts: &mut Elements<'_>) -> Result<(), Failure> {
     parts.each(|parts| {
         let part = parts.plain(UTF8_STRING)?;
         left = left.checked_sub(part.len()).ok_or(Failure::Malformed)?;
-        check(!part.iter().any(u8::is_ascii_control))
+        Ok(())
     })
 }
 

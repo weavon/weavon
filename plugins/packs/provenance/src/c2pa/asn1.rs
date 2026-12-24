@@ -43,13 +43,37 @@ pub(super) struct Element<'b> {
 }
 
 impl Element<'_> {
-    pub(super) fn text(self) -> String {
-        if self.tag == BMP_STRING {
-            let units = self.content.as_chunks().0.iter().copied();
-            let units: Vec<u16> = units.map(u16::from_be_bytes).collect();
-            return String::from_utf16_lossy(&units);
+    pub(super) fn text(self) -> Option<String> {
+        let mut text = String::with_capacity(self.content.len());
+        self.each_letter(|letter| text.push(letter))?;
+        Some(text)
+    }
+
+    /// Reads a text with no control character. A byte of a type with one byte for
+    /// each character is a character of ISO 8859-1.
+    fn each_letter(self, mut visit: impl FnMut(char)) -> Option<()> {
+        let mut visit = |letter: char| (!letter.is_control()).then(|| visit(letter));
+        let content = self.content;
+        match self.tag {
+            UTF8_STRING => std::str::from_utf8(content)
+                .ok()?
+                .chars()
+                .try_for_each(visit),
+            NUMERIC_STRING | PRINTABLE_STRING | VISIBLE_STRING | IA5_STRING | TELETEX_STRING
+            | GENERAL_STRING => content.iter().try_for_each(|&byte| visit(byte.into())),
+            BMP_STRING => {
+                let units = characters(content)?.iter().copied();
+                char::decode_utf16(units.map(u16::from_be_bytes))
+                    .try_for_each(|letter| visit(letter.ok()?))
+            }
+            UNIVERSAL_STRING => {
+                let letters = characters(content)?.iter().copied();
+                letters
+                    .map(u32::from_be_bytes)
+                    .try_for_each(|letter| visit(char::from_u32(letter)?))
+            }
+            _ => None,
         }
-        String::from_utf8_lossy(self.content).into_owned()
     }
 
     /// Reads a time of a certificate (RFC 5280, section 4.1.2.5).
@@ -88,16 +112,15 @@ impl Element<'_> {
             BIT_STRING => is_bits(content),
             NULL => content.is_empty(),
             OBJECT_IDENTIFIER => is_object_identifier(content),
-            UTF8_STRING => std::str::from_utf8(content).is_ok() && has_no_control::<1>(content),
             NUMERIC_STRING => content.iter().all(|&byte| is_numeric(byte)),
             PRINTABLE_STRING => content.iter().all(|&byte| is_printable(byte)),
             VISIBLE_STRING => content.iter().all(|byte| matches!(byte, b' '..=b'~')),
-            IA5_STRING => content.is_ascii() && has_no_control::<1>(content),
+            IA5_STRING => content.is_ascii() && self.each_letter(|_| {}).is_some(),
             UTC_TIME => self.date().is_some(),
             GENERALIZED_TIME => self.time().is_some(),
-            TELETEX_STRING | GENERAL_STRING => has_no_control::<1>(content),
-            BMP_STRING => has_no_control::<2>(content),
-            UNIVERSAL_STRING => has_no_control::<4>(content),
+            UTF8_STRING | TELETEX_STRING | GENERAL_STRING | BMP_STRING | UNIVERSAL_STRING => {
+                self.each_letter(|_| {}).is_some()
+            }
             OCTET_STRING => true,
             tag => CONTEXT.contains(&tag),
         }
@@ -129,17 +152,10 @@ fn is_printable(byte: u8) -> bool {
         )
 }
 
-/// Tells whether `content` has characters of `N` bytes, and no ASCII control
-/// character.
-fn has_no_control<const N: usize>(content: &[u8]) -> bool {
-    let (characters, rest) = content.as_chunks::<N>();
-    let is_control = |character: &[u8; N]| {
-        let [high @ .., low] = character.as_slice() else {
-            return false;
-        };
-        low.is_ascii_control() && high.iter().all(|&byte| byte == 0)
-    };
-    rest.is_empty() && !characters.iter().any(is_control)
+/// The characters of `content`, which has `N` bytes for each character.
+fn characters<const N: usize>(content: &[u8]) -> Option<&[[u8; N]]> {
+    let (characters, rest) = content.as_chunks();
+    rest.is_empty().then_some(characters)
 }
 
 fn is_integer(content: &[u8]) -> bool {
