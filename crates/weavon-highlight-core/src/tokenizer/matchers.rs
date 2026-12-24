@@ -201,8 +201,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 max_steps: budget,
                 // The flag of the pattern with `%1` also holds after the
                 // substitution, because a capture gives only fixed characters.
-                ordered: long && compiled.ordered,
-                probe: false,
+                ordered: Some(long && compiled.ordered.unwrap_or(false)),
+                probe: Some(false),
                 program: long.then_some(&sub.program),
                 memory: &mut self.memory,
                 base: self.cursor.byte_pos,

@@ -30,7 +30,7 @@ mod rules;
 mod static_prefix;
 
 use frames::{Captures, Frame, FrameStack};
-pub use static_prefix::Prefix2;
+pub use static_prefix::{Prefix2, static_regex_prefix};
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,
 /// the rest of the line gets the attribute of the current context.

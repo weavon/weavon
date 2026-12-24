@@ -1289,4 +1289,73 @@ mod tests {
         let err = registry.add_definitions(files).unwrap_err();
         assert!(err.contains("exceed"), "unexpected error: {err}");
     }
+
+    #[test]
+    fn static_regex_prefix_is_sound_for_all_embedded_regexes() {
+        let mut total = 0usize;
+        let mut covered = 0usize;
+        for s in Registry::embedded().syntaxes() {
+            for c in s.contexts.values() {
+                let mut stack: Vec<&syntax::Rule> = c.rules.iter().collect();
+                while let Some(r) = stack.pop() {
+                    if let syntax::Matcher::RegExpr(re) = &r.matcher
+                        && !r.dynamic
+                    {
+                        total += 1;
+                        if let Some((first, second)) =
+                            weavon_highlight_core::tokenizer::static_regex_prefix(
+                                &re.source,
+                                re.case_sensitive,
+                            )
+                        {
+                            covered += 1;
+                            let compiled = re
+                                .compiled_with(crate::regex::compile)
+                                .as_ref()
+                                .unwrap_or_else(|e| panic!("{} {}: {e}", s.name, re.source));
+                            let exact_first = compiled.ascii_start_mask();
+                            assert_eq!(
+                                exact_first & !first,
+                                0,
+                                "first-byte miss on {} {} {:?}: exact={exact_first:#x} static={first:#x}",
+                                s.name,
+                                c.name,
+                                re.source
+                            );
+                            if let Some((exact_sec, exact_wide)) = compiled.second {
+                                assert_eq!(
+                                    exact_sec & !second.ascii,
+                                    0,
+                                    "second-byte miss on {} {} {:?}: exact={exact_sec:#x} static={:#x}",
+                                    s.name,
+                                    c.name,
+                                    re.source,
+                                    second.ascii
+                                );
+                                if exact_wide {
+                                    assert!(
+                                        second.allow_other,
+                                        "second-wide miss on {} {} {:?}",
+                                        s.name, c.name, re.source
+                                    );
+                                }
+                            } else if re.case_sensitive && !re.source.contains("(?") {
+                                // Only check second-filter looseness when `compiled.second`
+                                // did not bail due to conservative `IsFold` wide handling.
+                                assert!(
+                                    second.ascii == u128::MAX && second.allow_other,
+                                    "over-restricted second filter on {} {} {:?}",
+                                    s.name,
+                                    c.name,
+                                    re.source
+                                );
+                            }
+                        }
+                    }
+                    stack.extend(r.children.iter());
+                }
+            }
+        }
+        assert!(covered * 100 / total >= 95, "covered {covered}/{total}");
+    }
 }

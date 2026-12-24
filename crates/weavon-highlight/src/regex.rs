@@ -54,14 +54,26 @@ pub(crate) fn compile(
                 .as_ref()
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
     });
+    let fast = fast::Fast::new(&expression);
+    // `Fast::new` rejects subroutines and dynamic placeholders, so `groups`,
+    // `ordered`, and `probe` are only needed when falling back to `match_budgeted`.
+    let (groups, ordered, probe) = if fast.is_some() {
+        (HashMap::new(), None, None)
+    } else {
+        (
+            capturing_groups(&expression),
+            Some(ordered_search_applies(&expression)),
+            Some(probe_applies(&expression)),
+        )
+    };
     Ok(Compiled {
-        groups: capturing_groups(&expression),
+        groups,
         first,
         second: second_chars_of_match(&expression),
         must_have,
-        fast: fast::Fast::new(&expression),
-        ordered: ordered_search_applies(&expression),
-        probe: probe_applies(&expression),
+        fast,
+        ordered,
+        probe,
         program: ProgramCell::default(),
         expression,
     })

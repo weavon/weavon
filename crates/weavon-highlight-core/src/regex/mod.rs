@@ -125,10 +125,10 @@ pub struct Compiled {
     pub must_have: Option<u128>,
     /// Fast backtracking matcher when applicable.
     pub fast: Option<fast::Fast>,
-    /// Whether ordered search applies.
-    pub ordered: bool,
-    /// Whether dead-end probe applies.
-    pub probe: bool,
+    /// Whether ordered search applies (`None` when deferred for fast-engine patterns).
+    pub ordered: Option<bool>,
+    /// Whether dead-end probe applies (`None` when deferred for fast-engine patterns).
+    pub probe: Option<bool>,
     pub program: ProgramCell,
 }
 
@@ -408,10 +408,10 @@ pub struct RegexMatch {
 pub struct Search<'a> {
     /// The work budget of the call in steps.
     pub max_steps: usize,
-    /// Whether ordered search runs first.
-    pub ordered: bool,
-    /// Whether the probe runs first.
-    pub probe: bool,
+    /// Whether ordered search runs first (`None` computes lazily on fallback).
+    pub ordered: Option<bool>,
+    /// Whether the probe runs first (`None` computes lazily on fallback).
+    pub probe: Option<bool>,
     /// The program of the ordered matcher, or `None` for the set search alone.
     pub program: Option<&'a ProgramCell>,
     /// The memory of the matchers for the line that holds the input.

@@ -290,11 +290,42 @@ impl Chars {
     /// The characters that can start a match of `re`; `None` when `re`
     /// can match the empty string or its first characters are not known.
     fn first(re: &Regex) -> Option<Chars> {
-        let first = super::first_chars(re)?;
-        Some(Chars {
-            ascii: first.ascii,
-            wide: first.preds.iter().any(may_be_wide),
-        })
+        let mut acc = Chars::NONE;
+        Self::first_into(re, &mut acc, 0).then_some(acc)
+    }
+
+    fn first_into(re: &Regex, out: &mut Chars, depth: usize) -> bool {
+        if depth > super::MAX_FIRST_DEPTH {
+            return false;
+        }
+        match re {
+            Regex::MatchChar(p) => {
+                out.ascii |= p.ascii_bits();
+                out.wide |= may_be_wide(p);
+                true
+            }
+            Regex::MatchAlt(a, b) => {
+                Self::first_into(a, out, depth + 1) && Self::first_into(b, out, depth + 1)
+            }
+            Regex::MatchSome(r)
+            | Regex::Lazy(r)
+            | Regex::Possessive(r)
+            | Regex::MatchCapture(_, r) => Self::first_into(r, out, depth + 1),
+            Regex::MatchConcat(items) => {
+                for item in items {
+                    match item {
+                        Regex::AssertBeginning
+                        | Regex::AssertEnd
+                        | Regex::AssertWordBoundary
+                        | Regex::AssertPositive(..)
+                        | Regex::AssertNegative(..) => continue,
+                        other => return Self::first_into(other, out, depth + 1),
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     fn union(self, other: Chars) -> Chars {
@@ -384,14 +415,17 @@ fn check(re: &Regex, input: Kind, depth: usize) -> Option<Kind> {
             }
             // With one state and first characters that exclude each other,
             // at most one alternative gives states.
-            let firsts: Option<Vec<Chars>> = alts.iter().map(|a| Chars::first(a)).collect();
-            let disjoint = firsts.is_some_and(|firsts| {
-                firsts
-                    .iter()
-                    .enumerate()
-                    .all(|(i, a)| firsts.iter().skip(i + 1).all(|b| a.disjoint(*b)))
-            });
-            Some(if input == ONE && mono && disjoint {
+            let mut seen = Chars::NONE;
+            let disjoint = input == ONE
+                && mono
+                && alts.iter().all(|a| {
+                    Chars::first(a).is_some_and(|f| {
+                        let apart = f.disjoint(seen);
+                        seen = seen.union(f);
+                        apart
+                    })
+                });
+            Some(if disjoint {
                 Kind::Mono(out)
             } else {
                 Kind::Many
