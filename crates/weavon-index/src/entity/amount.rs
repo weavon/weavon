@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_ast::slicing::SliceExt as _;
@@ -6,28 +5,26 @@ use weavon_ast::slicing::SliceExt as _;
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
 use crate::error::Result;
 
-const SIGNS: [(&str, &str); 10] = [
-    ("US$", "usd"),
-    ("HK$", "hkd"),
-    ("C$", "cad"),
-    ("A$", "aud"),
-    ("S$", "sgd"),
-    ("$", "usd"),
-    ("\u{20AC}", "eur"),
-    ("\u{A3}", "gbp"),
-    ("\u{A5}", "jpy"),
-    ("\u{20B9}", "inr"),
-];
-const CODES: [&str; 19] = [
-    "aud", "brl", "cad", "chf", "cny", "dkk", "eur", "gbp", "hkd", "inr", "jpy", "krw", "mxn",
-    "nok", "nzd", "sek", "sgd", "usd", "zar",
-];
-const SCALES: [(&str, usize); 4] = [
+const SIGNS: &str =
+    "US$ usd HK$ hkd C$ cad A$ aud S$ sgd $ usd \u{20AC} eur \u{A3} gbp \u{A5} jpy \u{20B9} inr";
+const CODES: &str = "aud brl cad chf cny dkk eur gbp hkd inr jpy krw mxn nok nzd sek sgd usd zar";
+pub(crate) const SCALES: [(&str, u32); 4] = [
     ("thousand", 3),
     ("million", 6),
     ("billion", 9),
     ("trillion", 12),
 ];
+
+/// Returns each currency sign with its lowercase code. `US$` comes before its ending `$`.
+pub(crate) fn signs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let mut parts = SIGNS.split(' ');
+    std::iter::from_fn(move || Some((parts.next()?, parts.next()?)))
+}
+
+pub(crate) fn is_code(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_uppercase())
+        && CODES.split(' ').any(|code| code.eq_ignore_ascii_case(text))
+}
 
 struct Number {
     negative: bool,
@@ -37,29 +34,26 @@ struct Number {
 }
 
 pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
-    let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut push = |span: Range<usize>, code: &str, number: &Number, scale: usize| {
-        if taken
-            .range(..span.end)
-            .next_back()
-            .is_some_and(|(_, &end)| end > span.start)
-        {
+    if !scan.has_digit {
+        return Ok(());
+    }
+    let mut taken = Vec::new();
+    let mut push = |span: Range<usize>, code: &str, number: &Number, scale: u32| {
+        taken.resize(scan.text.len(), false);
+        let bytes = taken.at_mut(span.clone());
+        if bytes.contains(&true) {
             return Ok(());
         }
-        taken.insert(span.start, span.end);
+        bytes.fill(true);
         found.push(scan.entity(
             EntityKind::Amount,
-            format!("{code} {}", value(number, scale)),
+            format!("{code} {}", value(number, scale as usize)),
             span,
         ))
     };
     let ends_a_sign = |c| matches!(c, '$' | '\u{20AC}' | '\u{A3}' | '\u{A5}' | '\u{20B9}');
-    let signs = if scan.text.contains(ends_a_sign) {
-        SIGNS.as_slice()
-    } else {
-        &[]
-    };
-    for &(sign, code) in signs {
+    let has_sign = scan.text.contains(ends_a_sign);
+    for (sign, code) in signs().take_while(|_| has_sign) {
         for (start, _) in scan.text.match_indices(sign) {
             if !scan.boundary_before(start) {
                 continue;
@@ -85,7 +79,7 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
             push(start..end, code, &number, scale)?;
         }
     }
-    for code in CODES {
+    for code in CODES.split(' ') {
         for start in scan.words(code) {
             let end = start + code.len();
             let written = scan.text.at(start..end);
@@ -149,7 +143,7 @@ fn number_at(scan: &Scan<'_>, at: usize) -> Option<Number> {
     })
 }
 
-fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
+fn scale_after(scan: &Scan<'_>, end: usize) -> (u32, usize) {
     let at = spaces_end(scan.text, end);
     if at == end {
         return (0, end);
@@ -162,7 +156,7 @@ fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
         .map_or((0, end), |&(word, power)| (power, at + word.len()))
 }
 
-fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
+fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, u32)> {
     let head = scan.text.at(..code).trim_end_matches(is_space);
     if head.len() == code {
         return None;

@@ -3,45 +3,20 @@ use weavon_ast::slicing::SliceExt as _;
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
 use crate::error::Result;
 
-const MONTHS: [(&str, u32); 24] = [
-    ("january", 1),
-    ("jan", 1),
-    ("february", 2),
-    ("feb", 2),
-    ("march", 3),
-    ("mar", 3),
-    ("april", 4),
-    ("apr", 4),
-    ("may", 5),
-    ("june", 6),
-    ("jun", 6),
-    ("july", 7),
-    ("jul", 7),
-    ("august", 8),
-    ("aug", 8),
-    ("september", 9),
-    ("sept", 9),
-    ("sep", 9),
-    ("october", 10),
-    ("oct", 10),
-    ("november", 11),
-    ("nov", 11),
-    ("december", 12),
-    ("dec", 12),
-];
+const MONTHS: &str = "january/jan february/feb march/mar april/apr may june/jun july/jul \
+    august/aug september/sept/sep october/oct november/nov december/dec";
 
 pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
+    if !scan.has_digit {
+        return Ok(());
+    }
     iso_dates(scan, found)?;
-    for (name, month) in MONTHS {
-        for start in scan.words(name) {
-            if scan
-                .text
-                .at(start..)
-                .chars()
-                .next()
-                .is_some_and(char::is_uppercase)
-            {
-                written_date(scan, start, start + name.len(), month, found)?;
+    for (names, month) in MONTHS.split(' ').zip(1..) {
+        for name in names.split('/') {
+            for start in scan.words(name) {
+                if scan.text.at(start..).starts_with(char::is_uppercase) {
+                    written_date(scan, start, start + name.len(), month, found)?;
+                }
             }
         }
     }

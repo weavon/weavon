@@ -4,24 +4,13 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::model::{Kind, Scalar};
+use crate::entity::amount::{SCALES, is_code, signs};
 use crate::entity::{EntityKind, extract_entities};
 use crate::fold::fold;
 
 const MAX_DIGITS: usize = 30;
 const MAX_STRING_BYTES: usize = 4096;
-const SIGNS: [&str; 10] = [
-    "US$", "HK$", "C$", "A$", "S$", "$", "\u{20AC}", "\u{A3}", "\u{A5}", "\u{20B9}",
-];
-const CODES: [&str; 19] = [
-    "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "INR", "JPY", "KRW", "MXN",
-    "NOK", "NZD", "SEK", "SGD", "USD", "ZAR",
-];
-const SCALES: [(&str, u32); 4] = [
-    ("thousand", 3),
-    ("million", 6),
-    ("billion", 9),
-    ("trillion", 12),
-];
+const CODE_BYTES: usize = 3;
 const GROUP_SPACES: [char; 4] = [' ', '\u{A0}', '\u{202F}', '\u{2009}'];
 const TRUE_WORDS: [&str; 7] = ["yes", "y", "true", "x", "[x]", "\u{2611}", "\u{2612}"];
 const FALSE_WORDS: [&str; 5] = ["no", "n", "false", "[ ]", "\u{2610}"];
@@ -359,29 +348,25 @@ fn strip_minus(text: &str) -> Option<&str> {
 }
 
 fn strip_currency_prefix(text: &str) -> Option<&str> {
-    SIGNS
-        .iter()
-        .find_map(|sign| text.strip_prefix(sign))
-        .or_else(|| {
-            CODES.iter().find_map(|code| {
-                text.strip_prefix(code)
-                    .filter(|rest| rest.starts_with(char::is_whitespace))
-            })
-        })
-        .map(str::trim_start)
+    let rest = match signs().find_map(|(sign, _)| text.strip_prefix(sign)) {
+        Some(rest) => rest,
+        None => {
+            let (code, rest) = text.split_at_checked(CODE_BYTES)?;
+            (is_code(code) && rest.starts_with(char::is_whitespace)).then_some(rest)?
+        }
+    };
+    Some(rest.trim_start())
 }
 
 fn strip_currency_suffix(text: &str) -> Option<&str> {
-    SIGNS
-        .iter()
-        .find_map(|sign| text.strip_suffix(sign))
-        .or_else(|| {
-            CODES.iter().find_map(|code| {
-                text.strip_suffix(code)
-                    .filter(|rest| rest.ends_with(char::is_whitespace))
-            })
-        })
-        .map(str::trim_end)
+    let rest = match signs().find_map(|(sign, _)| text.strip_suffix(sign)) {
+        Some(rest) => rest,
+        None => {
+            let (rest, code) = text.split_at_checked(text.len().checked_sub(CODE_BYTES)?)?;
+            (is_code(code) && rest.ends_with(char::is_whitespace)).then_some(rest)?
+        }
+    };
+    Some(rest.trim_end())
 }
 
 fn lone_mark_is_decimal(text: &str, at: usize, is_document_decimal_mark: bool) -> bool {
@@ -427,19 +412,29 @@ fn digits(text: &str, decimal_comma: bool) -> Option<Decimal> {
     if !fraction.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let groups: Vec<&str> = whole
-        .split(|c: char| matches!(c, ',' | '.' | '\'') || GROUP_SPACES.contains(&c))
-        .collect();
-    let grouped = groups.len() > 1;
-    let marks: Vec<char> = whole.chars().filter(|c| !c.is_ascii_digit()).collect();
-    if grouped
-        && (marks.iter().any(|&mark| mark != marks[0])
-            || !(1..=3).contains(&groups[0].len())
-            || groups[1..].iter().any(|group| group.len() != 3))
-    {
+    let mut digits = String::with_capacity(text.len());
+    let mut group = 0;
+    let mut mark = None;
+    for c in whole.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            group += 1;
+            continue;
+        }
+        let closes = match mark {
+            None => (1..=3).contains(&group),
+            Some(mark) => mark == c && group == 3,
+        };
+        if !closes {
+            return None;
+        }
+        mark = Some(c);
+        group = 0;
+    }
+    if mark.is_some() && group != 3 {
         return None;
     }
-    let digits: String = groups.concat() + fraction;
+    digits.push_str(fraction);
     let digits = digits.trim_start_matches('0');
     if digits.len() > MAX_DIGITS {
         return None;

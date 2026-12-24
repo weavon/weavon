@@ -1,4 +1,4 @@
-mod amount;
+pub(crate) mod amount;
 mod date;
 mod terms;
 mod xref;
@@ -176,6 +176,7 @@ fn letter_index(byte: u8) -> usize {
 pub(super) struct Scan<'a> {
     text: &'a str,
     lower: String,
+    has_digit: bool,
     /// The starts of the words in `lower`, one list for each first letter from `a` to `z`.
     word_starts: [Vec<usize>; LETTERS],
 }
@@ -206,6 +207,7 @@ impl<'a> Scan<'a> {
         Scan {
             text,
             lower,
+            has_digit: text.bytes().any(|byte| byte.is_ascii_digit()),
             word_starts,
         }
     }
