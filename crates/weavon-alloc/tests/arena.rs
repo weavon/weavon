@@ -9,6 +9,7 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
+use std::ptr::NonNull;
 use std::sync::mpsc;
 
 use weavon_alloc::{CountingAllocator, arena};
@@ -20,7 +21,7 @@ const KIB: usize = 1 << 10;
 
 struct Block<'a> {
     allocator: &'a CountingAllocator,
-    start: *mut u8,
+    start: NonNull<u8>,
     layout: Layout,
     fill: u8,
 }
@@ -33,9 +34,8 @@ impl<'a> Block<'a> {
     fn new(allocator: &'a CountingAllocator, size: usize, align: usize, fill: u8) -> Self {
         let layout = Layout::from_size_align(size, align).unwrap();
         // SAFETY: The layout has a size above 0.
-        let start = unsafe { allocator.alloc(layout) };
-        assert!(!start.is_null());
-        assert_eq!(start.addr() % align, 0);
+        let start = NonNull::new(unsafe { allocator.alloc(layout) }).unwrap();
+        assert_eq!(start.addr().get() % align, 0);
         // SAFETY: The block has `size` bytes.
         unsafe { start.write_bytes(fill, size) };
         Self {
@@ -49,19 +49,19 @@ impl<'a> Block<'a> {
     fn assert_content(&self, bytes: usize) {
         // SAFETY: The caller gives at most the size of the block, and `new`
         // or `resize` wrote each byte.
-        let content = unsafe { std::slice::from_raw_parts(self.start, bytes) };
+        let content = unsafe { std::slice::from_raw_parts(self.start.as_ptr(), bytes) };
         assert!(content.iter().all(|&byte| byte == self.fill));
     }
 
     fn resize(&mut self, size: usize) {
         self.assert_content(self.layout.size());
         // SAFETY: `start` came from this allocator with `layout`, and `size` is above 0.
-        let start = unsafe { self.allocator.realloc(self.start, self.layout, size) };
-        assert!(!start.is_null());
+        let start = unsafe { (self.allocator).realloc(self.start.as_ptr(), self.layout, size) };
+        let start = NonNull::new(start).unwrap();
         let kept = self.layout.size().min(size);
         self.start = start;
         self.layout = Layout::from_size_align(size, self.layout.align()).unwrap();
-        assert_eq!(start.addr() % self.layout.align(), 0);
+        assert_eq!(start.addr().get() % self.layout.align(), 0);
         self.assert_content(kept);
         // SAFETY: The block has `size` bytes.
         unsafe { start.write_bytes(self.fill, size) };
@@ -73,7 +73,7 @@ impl Drop for Block<'_> {
         self.assert_content(self.layout.size());
         // SAFETY: `start` came from this allocator with `layout`, and only
         // this drop releases it.
-        unsafe { self.allocator.dealloc(self.start, self.layout) };
+        unsafe { self.allocator.dealloc(self.start.as_ptr(), self.layout) };
     }
 }
 
@@ -102,7 +102,7 @@ fn each_size_and_alignment_gets_its_own_bytes() {
             .collect();
         let mut starts = BTreeSet::new();
         for block in &blocks {
-            assert!(starts.insert(block.start.addr()));
+            assert!(starts.insert(block.start.addr().get()));
         }
     }
 }
@@ -146,7 +146,7 @@ fn a_block_keeps_its_content_when_its_size_changes() {
 fn a_smaller_request_releases_the_rest_of_its_block() {
     arena::open();
     let mut large = [1, 2].map(|fill| Block::new(&ALLOCATOR, 2 * KIB, 8, fill));
-    let mut starts = large.each_ref().map(|block| block.start.addr());
+    let mut starts = large.each_ref().map(|block| block.start.addr().get());
     for block in large.iter_mut().rev() {
         block.resize(16);
     }
@@ -154,7 +154,7 @@ fn a_smaller_request_releases_the_rest_of_its_block() {
     next.sort_by_key(|block| block.start);
     starts.sort_unstable();
     for (block, start) in next.iter().zip(starts) {
-        assert!(block.start.addr() - start <= 32);
+        assert!(block.start.addr().get() - start <= 32);
     }
 }
 

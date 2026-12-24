@@ -13,7 +13,7 @@
 
 use std::alloc::Layout;
 use std::cell::Cell;
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::sync::atomic::{
     AtomicBool, AtomicPtr, AtomicUsize,
     Ordering::{Acquire, Relaxed, Release},
@@ -107,9 +107,10 @@ pub(crate) fn allocate(layout: Layout) -> *mut u8 {
 /// caller does not use `block` again.
 #[inline(always)]
 pub(crate) unsafe fn release(block: *mut u8, size: usize) {
-    // SAFETY: The caller gives the block back. It has the bytes of the class of
-    // its last request, or more when that request became smaller under a limit.
-    LOCAL.with(|local| unsafe { local.push(block, class(size)) });
+    // SAFETY: A block of the arena is not null. The caller gives the block back.
+    // It has the bytes of the class of its last request, or more when that
+    // request became smaller under a limit.
+    LOCAL.with(|local| unsafe { local.push(NonNull::new_unchecked(block), class(size)) });
 }
 
 #[inline(always)]
@@ -157,12 +158,12 @@ impl Local {
     /// The block is in the arena, it has the bytes of the class or more, and
     /// nothing uses it.
     #[inline(always)]
-    unsafe fn push(&self, block: *mut u8, class: usize) {
+    unsafe fn push(&self, block: NonNull<u8>, class: usize) {
         let first = &self.free[class];
         // SAFETY: Nothing uses the block. Its size and its alignment are
         // `ALIGN` or more, so a pointer fits.
         unsafe { block.cast::<*mut u8>().write(first.get()) };
-        first.set(block);
+        first.set(block.as_ptr());
         if class >= FIRST_CUT_CLASS {
             self.large.set(self.large.get() | 1 << class);
         }
@@ -175,10 +176,12 @@ impl Local {
             return ptr::null_mut();
         };
         let left = self.left.get();
-        if left > 0 {
+        if left > 0
+            && let Some(rest) = NonNull::new(self.next.get())
+        {
             // SAFETY: Nothing uses the rest of the old chunk. It is below
             // `bytes` and a multiple of 16, so it is the size of a class.
-            unsafe { self.push(self.next.get(), class(left)) };
+            unsafe { self.push(rest, class(left)) };
         }
         self.next.set(start);
         self.left.set(room);
