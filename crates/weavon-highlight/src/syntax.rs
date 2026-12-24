@@ -402,32 +402,32 @@ fn to_token_type(t: &str) -> TokenType {
 /// name one list with one case mode share one word set.
 #[cfg(test)]
 pub(crate) fn resolve_keywords(syntaxes: &mut [Syntax]) {
-    resolve_keywords_with_limit(syntaxes, MAX_RESOLVED_BYTES);
+    resolve_keywords_within(syntaxes, KeywordBudget::new());
 }
 
 #[cfg(test)]
-fn resolve_keywords_with_limit(syntaxes: &mut [Syntax], mut byte_budget: usize) {
+fn resolve_keywords_within(syntaxes: &mut [Syntax], mut budget: KeywordBudget) {
     let lists: HashMap<String, BTreeMap<String, Vec<ListItem>>> = syntaxes
         .iter()
         .map(|s| (s.name.clone(), s.lists.clone()))
         .collect();
     for syntax in syntaxes {
         let lookup = |syntax: &str, list: &str| lists.get(syntax)?.get(list).map(Vec::as_slice);
-        resolve_syntax_keywords(syntax, lookup, &mut byte_budget);
+        resolve_syntax_keywords(syntax, lookup, &mut budget);
     }
 }
 
 pub(crate) fn resolve_syntax_keywords<'a>(
     syntax: &mut Syntax,
     lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
-    byte_budget: &mut usize,
+    budget: &mut KeywordBudget,
 ) {
     resolve_syntax_keywords_parts(
         &syntax.name,
         &syntax.lists,
         &mut syntax.contexts,
         lookup,
-        byte_budget,
+        budget,
     );
 }
 
@@ -436,7 +436,7 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     own_lists: &BTreeMap<String, Vec<ListItem>>,
     contexts: &mut NameMap<Context>,
     lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
-    byte_budget: &mut usize,
+    budget: &mut KeywordBudget,
 ) {
     let combined = |target: &str, list: &str| {
         if target == syntax_name {
@@ -447,7 +447,6 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     };
     let mut resolved: HashMap<(String, bool), Arc<WordSet>> = HashMap::new();
     let mut word_budget = MAX_RESOLVED_WORDS;
-    let mut read_budget = MAX_TOTAL_DEFINITION_BYTES;
     for context in contexts.values_mut() {
         for rule in &mut context.rules {
             let Matcher::Keyword(attr, list) = &mut rule.matcher else {
@@ -463,7 +462,7 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
             let words = resolved
                 .entry(key)
                 .or_insert_with_key(|(name, case_sensitive)| {
-                    let words = if word_budget == 0 || *byte_budget == 0 {
+                    let words = if word_budget == 0 || budget.words == 0 || budget.read == 0 {
                         Vec::new()
                     } else {
                         collect_words(
@@ -471,14 +470,14 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
                             name,
                             &combined,
                             *case_sensitive,
-                            &mut read_budget,
+                            &mut budget.read,
                         )
                     };
                     Arc::new(WordSet::within_budget(
                         &words,
                         !*case_sensitive,
                         &mut word_budget,
-                        byte_budget,
+                        &mut budget.words,
                     ))
                 });
             *list = KeywordList::Resolved(Arc::clone(words));
@@ -491,17 +490,40 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
 /// otherwise include one large list from very many lists.
 const MAX_RESOLVED_WORDS: usize = 1_000_000;
 
+/// The bytes that the resolver can still use. Each embedded definition has its
+/// own budget when it resolves on demand. The definitions that a caller adds
+/// share one budget, because they are not trusted.
+pub(crate) struct KeywordBudget {
+    /// For the words of the resolved sets.
+    words: usize,
+    /// For the items that the resolver reads. An item that adds no word uses
+    /// only this budget, also when many lists include it.
+    read: usize,
+}
+
+impl KeywordBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            words: MAX_RESOLVED_BYTES,
+            read: MAX_TOTAL_DEFINITION_BYTES,
+        }
+    }
+}
+
 /// The largest byte length of resolved keyword strings (32 MiB). It stops
-/// byte amplification when many lists include a list with huge words. Each
-/// embedded definition has its own budget when it resolves on demand. The
-/// definitions that a caller adds share one budget, because they are not
-/// trusted.
-pub(crate) const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
+/// byte amplification when many lists include a list with huge words.
+const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
+
+/// What a word costs in addition to its text: the length of its tags.
+const WORD_COST: usize = "<item></item>".len();
+
+/// What an `include` item costs in addition to its names. The resolver looks up a
+/// list for it, which takes about four times the work of a word.
+const INCLUDE_COST: usize = 4 * WORD_COST;
 
 /// The words of the list `list` of `syntax` and of each list that its `include`
 /// items reach. Each list is expanded once, so a cycle ends. A word can occur
-/// more than once. A list costs one of `read_budget`, and a word costs one and its
-/// length, so lists that include the same large list many times come to an end.
+/// more than once. Each item costs its text and a constant of `read_budget`.
 fn collect_words<'a, 'b>(
     syntax: &'b str,
     list: &'b str,
@@ -515,30 +537,32 @@ where
     let mut words = Vec::new();
     let mut expanded: HashSet<(&str, &str)> = HashSet::new();
     let mut pending: Vec<(&str, &str)> = vec![(syntax, list)];
-    while *read_budget > 0
-        && let Some((syntax, list)) = pending.pop()
-    {
-        *read_budget -= 1;
+    while let Some((syntax, list)) = pending.pop() {
         if !expanded.insert((syntax, list)) {
             continue;
         }
         let items = lookup(syntax, list).unwrap_or_default();
-        words.reserve(items.len());
+        words.reserve(items.len().min(*read_budget / WORD_COST));
         for item in items {
-            match item {
+            let cost = match item {
                 ListItem::Item(word) => {
-                    let Some(left) = read_budget.checked_sub(word.len() + 1) else {
-                        *read_budget = 0;
-                        break;
-                    };
-                    *read_budget = left;
-                    words.push(if case_sensitive {
+                    let word = if case_sensitive {
                         Cow::Borrowed(word.as_str())
                     } else {
                         Cow::Owned(fold_case(word))
-                    });
+                    };
+                    let cost = WORD_COST + word.len();
+                    words.push(word);
+                    cost
                 }
-                ListItem::IncludeList(syntax, list) => pending.push((syntax, list)),
+                ListItem::IncludeList(syntax, list) => {
+                    pending.push((syntax, list));
+                    INCLUDE_COST + syntax.len() + list.len()
+                }
+            };
+            *read_budget = read_budget.saturating_sub(cost);
+            if *read_budget == 0 {
+                return words;
             }
         }
     }
@@ -830,7 +854,11 @@ mod tests {
             )
             .unwrap(),
         ];
-        resolve_keywords_with_limit(&mut registry, 5);
+        let budget = KeywordBudget {
+            words: 5,
+            ..KeywordBudget::new()
+        };
+        resolve_keywords_within(&mut registry, budget);
         for (syntax, word, expected) in [
             (&registry[0], "first", true),
             (&registry[1], "other", false),
@@ -948,7 +976,7 @@ mod tests {
             .collect();
         lists.push(("big", vec![word(&"a".repeat(size)); 100]));
         let sets = resolve_lists(&names, lists);
-        let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(100 * (size + 1) + 2);
+        let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(100 * size);
         assert_eq!(sets.iter().filter(|set| set.len() == 1).count(), full);
         assert!(sets[full..].iter().all(|set| set.is_empty()));
     }
