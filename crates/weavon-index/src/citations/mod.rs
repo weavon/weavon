@@ -19,7 +19,6 @@ use crate::limits::Interrupt;
 const OWN_ID_BLOCKS: usize = 3;
 const MIN_TITLE_WORDS: usize = 3;
 const MAX_ENTRIES: usize = 10_000;
-/// The target of a heading key that two blocks have or that no block has.
 const NO_BLOCK: usize = usize::MAX;
 
 /// How a citation names the document that it cites.
@@ -184,14 +183,10 @@ pub struct CitationGraph {
 
 struct Titles {
     words: Vec<Vec<String>>,
-    /// The last document for the first words of a title.
     starts: HashMap<String, usize>,
-    /// For each document, the document before it whose title has the same
-    /// first words.
     earlier: Vec<Option<usize>>,
 }
 
-/// Writes the first words of a title to `key`. No word holds a line feed.
 fn title_key<'w>(key: &mut String, words: impl Iterator<Item = &'w String>) {
     key.clear();
     for word in words.take(MIN_TITLE_WORDS) {
@@ -479,7 +474,6 @@ fn write_place(out: &mut JsonWriter, place: &Place) {
     });
 }
 
-/// Writes a node, or the edge between two nodes, with its label.
 fn dot_line(out: &mut String, indent: &str, nodes: &[&str], label: &str) {
     let mut before = indent;
     for node in nodes {
@@ -506,7 +500,6 @@ fn dot_id(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// The index of each key that one document has.
 fn unique(
     documents: &[GraphDocument],
     key: fn(&GraphDocument) -> Option<&String>,
@@ -701,8 +694,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Finds the documents whose identifiers `text` holds. Returns whether it
-    /// holds a DOI and an arXiv identifier, of a document of the graph or not.
     fn identified(&self, text: &str, found: &mut Vec<Match>) -> [bool; 2] {
         let ids = [
             (parse::dois(text), self.dois, CitationMatch::Doi),

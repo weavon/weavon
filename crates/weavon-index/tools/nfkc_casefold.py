@@ -87,13 +87,6 @@ def number(value):
 
 
 def pack(entries):
-    """The byte lengths of the five columns, and then the columns.
-
-    The columns hold the gap before each range, its span, the length of its
-    target, its step, and the characters of the target after the first. The
-    step is the change of the distance from the first code point of a range to
-    the first character of its target, with the sign in bit 0.
-    """
     assert sum(len(target.encode("utf-8")) for _, _, target in entries) < 1 << 16
     gaps, spans, lengths, steps, rest = ("" for _ in range(5))
     end = distance = 0
@@ -111,11 +104,10 @@ def pack(entries):
 
 
 def compress(data):
-    """The smallest zlib stream of the memory levels and the strategies."""
     streams = []
-    for level in range(1, 10):
+    for memory_level in range(1, 10):
         for strategy in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED):
-            packer = zlib.compressobj(9, zlib.DEFLATED, zlib.MAX_WBITS, level, strategy)
+            packer = zlib.compressobj(9, zlib.DEFLATED, zlib.MAX_WBITS, memory_level, strategy)
             streams.append(packer.compress(data) + packer.flush())
     return min(streams, key=len)
 

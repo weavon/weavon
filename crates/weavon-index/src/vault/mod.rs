@@ -15,7 +15,6 @@ use crate::fold::fold;
 use crate::index::CorpusIndex;
 use crate::limits::Interrupt;
 
-/// The files that `build.rs` compresses, with a zero byte between them.
 static ASSETS: LazyLock<String> = LazyLock::new(|| {
     inflate_text(
         include_bytes!(concat!(env!("OUT_DIR"), "/vault.zlib")),
@@ -100,12 +99,11 @@ struct Posting {
     blocks: Vec<u32>,
 }
 
-/// The characters of a corpus that are not ASCII, one bit for each code point.
-struct CharSet(Vec<u64>);
+struct NonAsciiSet(Vec<u64>);
 
-impl CharSet {
+impl NonAsciiSet {
     fn new() -> Self {
-        CharSet(vec![0; char::MAX as usize / 64 + 1])
+        NonAsciiSet(vec![0; char::MAX as usize / 64 + 1])
     }
 
     fn add(&mut self, text: &str) {
@@ -142,7 +140,7 @@ impl Vault {
     ) -> Result<Self, IndexError> {
         let mut postings: Vec<(String, Vec<Posting>)> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
-        let [mut raw_chars, mut folded_chars] = [CharSet::new(), CharSet::new()];
+        let [mut raw_chars, mut folded_chars] = [NonAsciiSet::new(), NonAsciiSet::new()];
         let mut files = Vec::new();
         let mut documents = Vec::new();
         for (number, info) in (0u32..).zip(index.documents()) {
@@ -313,7 +311,6 @@ fn harden(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
-/// The assets, in the order in which `build.rs` joins them.
 enum Asset {
     Script,
     Head,
@@ -366,8 +363,8 @@ fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
 fn meta(
     shard_count: usize,
     documents: &[(String, String, String)],
-    raw_chars: &CharSet,
-    folded_chars: &CharSet,
+    raw_chars: &NonAsciiSet,
+    folded_chars: &NonAsciiSet,
 ) -> String {
     let mut out = JsonWriter::new();
     out.object(|out| {
@@ -445,6 +442,13 @@ fn numbers(out: &mut JsonWriter, values: &[u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_asset_is_its_source_file() {
+        assert_eq!(asset(Asset::Script), include_str!("vault.js"));
+        assert_eq!(asset(Asset::Head), include_str!("head.html"));
+        assert_eq!(asset(Asset::Search), include_str!("search.html"));
+    }
 
     #[test]
     fn terms_split_words_and_cjk_runs() {

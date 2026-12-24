@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ops::Range;
 use std::str::Chars;
 use std::sync::LazyLock;
 
@@ -57,7 +58,6 @@ fn push_mapped(c: char, out: &mut String) {
     } else if matches!(code, 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
         && let Some(parts) = canonical_decomposition(c)
     {
-        // The table has no CJK compatibility ideographs.
         out.extend(parts);
     } else {
         out.push(c);
@@ -117,7 +117,6 @@ struct RangeTable {
 }
 
 impl RangeTable {
-    /// Unpacks the columns that `pack` in `tools/nfkc_casefold.py` writes.
     fn unpack(packed: &str) -> Self {
         let mut head = packed.chars();
         let sizes = [(); 5].map(|()| number(&mut head) as usize);
@@ -180,10 +179,15 @@ impl RangeTable {
     }
 }
 
-/// Reads a number that `number` in `tools/nfkc_casefold.py` writes as a character.
+const SURROGATES: Range<u32> = 0xD800..0xE000;
+
 fn number(chars: &mut Chars<'_>) -> u32 {
     let code = chars.next().map_or(0, u32::from);
-    if code < 0xE000 { code } else { code - 0x800 }
+    if code < SURROGATES.start {
+        code
+    } else {
+        code - SURROGATES.len() as u32
+    }
 }
 
 pub(crate) struct FoldedText {

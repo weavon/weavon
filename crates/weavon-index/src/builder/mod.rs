@@ -101,7 +101,6 @@ pub struct IndexBuilder {
     config: IndexConfig,
     analyzer: Analyzer,
     docs: Vec<(DocPath, AnalyzedDoc)>,
-    /// The index in `docs` of each path.
     places: HashMap<String, usize>,
     entities: u64,
 }

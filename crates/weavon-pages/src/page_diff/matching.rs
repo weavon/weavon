@@ -6,7 +6,7 @@ use std::ops::Range;
 use super::boxes::PageBox;
 use super::{BoxDiff, BoxEdit, Prepared};
 use crate::geometry::Rect;
-use crate::sort::{sort_by_keys, total_order};
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 const MAX_PAGE_CELLS: usize = 1_000_000;
 const PAGE_PERCENT: u32 = 30;
@@ -293,7 +293,7 @@ impl Matcher<'_> {
             }
             let order = |boxes: &[PageBox], list: &mut Vec<usize>| {
                 let edge = |at: usize, edge: usize| {
-                    total_order(boxes.get(at).map_or(0.0, |item| item.bbox.edges()[edge]))
+                    total_cmp_key(boxes.get(at).map_or(0.0, |item| item.bbox.edges()[edge]))
                 };
                 sort_by_keys(list, &[&|&at| edge(at, 1), &|&at| edge(at, 0)]);
             };
@@ -301,8 +301,7 @@ impl Matcher<'_> {
             order(self.new, &mut new);
             pairs.extend(old.into_iter().zip(new).map(|(a, b)| (0.0, a, b)));
         }
-        // The pairs of one box have equal content, and they are in order here.
-        sort_by_keys(&mut pairs, &[&|pair| total_order(pair.0)]);
+        sort_by_keys(&mut pairs, &[&|pair| total_cmp_key(pair.0)]);
         for (_, a, b) in pairs {
             self.link(a, b);
         }
@@ -329,7 +328,10 @@ impl Matcher<'_> {
                 }
             }
         }
-        sort_by_keys(&mut pairs, &[&|pair| !pair.0, &|pair| total_order(pair.1)]);
+        sort_by_keys(
+            &mut pairs,
+            &[&|pair| !pair.0, &|pair| total_cmp_key(pair.1)],
+        );
         for (.., a, b) in pairs {
             self.link(a, b);
         }
@@ -385,7 +387,7 @@ pub(super) fn pair_boxes(
     out.extend(added);
     let edge = |diff: &BoxDiff, edge: usize| {
         let side = diff.new.as_ref().or(diff.old.as_ref());
-        total_order(side.map_or(0.0, |side| side.bbox.edges()[edge]))
+        total_cmp_key(side.map_or(0.0, |side| side.bbox.edges()[edge]))
     };
     sort_by_keys(
         &mut out,

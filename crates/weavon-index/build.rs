@@ -9,7 +9,6 @@ use std::{env, fs};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
-/// The order is the order of `Asset` in `src/vault/mod.rs`.
 const ASSETS: [&str; 3] = [
     "src/vault/vault.js",
     "src/vault/head.html",

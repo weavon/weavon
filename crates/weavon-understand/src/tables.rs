@@ -34,7 +34,6 @@ pub(crate) struct TableCell<'p> {
 }
 
 impl TableCell<'_> {
-    /// The left and the right edge of the text.
     fn sides(&self) -> Option<Gap> {
         let mut sides: Option<Gap> = None;
         for line in &self.lines {

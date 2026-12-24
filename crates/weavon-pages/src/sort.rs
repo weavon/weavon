@@ -1,11 +1,8 @@
 //! A stable sort by number keys with one shared copy of the sort code.
 //!
 //! The standard `sort_by` makes one copy of its algorithm, of 1 KB to 3 KB,
-//! for each element type and each comparison. [`sort_by_keys`] sorts `u64`
-//! values that hold a key and a place, and then moves the elements.
+//! for each element type and each comparison.
 
-/// Sorts the slice stably by its keys, the most significant key first. The
-/// slice has at most `u32::MAX` elements.
 pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[&dyn Fn(&T) -> u32]) {
     if items.len() < 2 {
         return;
@@ -27,8 +24,7 @@ pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[&dyn Fn(&T) -> u32]) {
     }
 }
 
-/// The key that orders numbers as [`f32::total_cmp`] does.
-pub(crate) fn total_order(value: f32) -> u32 {
+pub(crate) fn total_cmp_key(value: f32) -> u32 {
     let bits = value.to_bits();
     if bits >> 31 == 0 {
         bits | 1 << 31
@@ -37,7 +33,6 @@ pub(crate) fn total_order(value: f32) -> u32 {
     }
 }
 
-/// The low half of each entry is the index of the element for its place.
 fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32) -> Vec<u64> {
     let mut entries: Vec<u64> = (0..len as u64).collect();
     let mut before = Vec::new();
@@ -46,7 +41,6 @@ fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32)
             *entry = u64::from(key_of(*entry as u32 as usize, key)) << 32 | place;
         }
         entries.sort_unstable();
-        // For the first sort, the place of an element is its index.
         for entry in &mut entries {
             *entry = before
                 .get(*entry as u32 as usize)
@@ -62,7 +56,7 @@ fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32)
 
 #[cfg(test)]
 mod tests {
-    use super::{sort_by_keys, total_order};
+    use super::{sort_by_keys, total_cmp_key};
 
     #[test]
     fn gives_the_result_of_the_standard_stable_sort() {
@@ -89,7 +83,10 @@ mod tests {
                 .collect();
             let mut expected = items.clone();
             expected.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
-            sort_by_keys(&mut items, &[&|item| total_order(item.0), &|item| !item.1]);
+            sort_by_keys(
+                &mut items,
+                &[&|item| total_cmp_key(item.0), &|item| !item.1],
+            );
             assert_eq!(format!("{items:?}"), format!("{expected:?}"));
         }
     }

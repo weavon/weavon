@@ -137,12 +137,9 @@ pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun
     runs
 }
 
-/// The number of `/Artifact` sequences that open or close at each item of the
-/// page. The time grows with the items and the sequences, not with their
-/// product.
 fn artifact_changes(page: &Page) -> Vec<i64> {
     let count = page.items.len();
-    let mut depth = vec![0_i64; count + 1];
+    let mut changes = vec![0_i64; count + 1];
     let index = |end: u32| usize::try_from(end).map_or(count, |end| end.min(count));
     for span in page
         .marked_content
@@ -151,11 +148,11 @@ fn artifact_changes(page: &Page) -> Vec<i64> {
     {
         let (start, end) = (index(span.item_range.start), index(span.item_range.end));
         if start < end {
-            depth[start] += 1;
-            depth[end] -= 1;
+            changes[start] += 1;
+            changes[end] -= 1;
         }
     }
-    depth
+    changes
 }
 
 fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Option<TextRun<'p>> {
@@ -181,8 +178,6 @@ fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Opti
     })
 }
 
-/// The font size, in quarters of a point, of the most characters. The smaller
-/// size wins when two sizes have the same number.
 pub(crate) fn modal_size(runs: &[TextRun<'_>]) -> Option<f32> {
     let mut weights: Vec<u64> = Vec::with_capacity(runs.len());
     for run in runs {

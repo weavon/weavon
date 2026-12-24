@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use crate::geometry::Rect;
 use crate::page::{Page, PageItem, WritingDirection};
-use crate::sort::{sort_by_keys, total_order};
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -73,7 +73,6 @@ pub struct RepeatedBand {
 #[derive(Clone, Debug)]
 struct SpaceSaving<K> {
     cap: usize,
-    /// In the order of the keys.
     entries: Vec<(K, Tally)>,
 }
 
@@ -637,8 +636,8 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
 }
 
 fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
-    let left = |run: &BandRun<'_>| total_order(run.bbox.x0());
-    sort_by_keys(&mut runs, &[&|run| total_order(run.bbox.y0()), &left]);
+    let left = |run: &BandRun<'_>| total_cmp_key(run.bbox.x0());
+    sort_by_keys(&mut runs, &[&|run| total_cmp_key(run.bbox.y0()), &left]);
     let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {

@@ -3,8 +3,6 @@ use std::fmt::Write as _;
 use crate::overlay::RenderError;
 use crate::page::Color;
 
-/// An SVG text of at most `limit` bytes. After the first part that does not
-/// fit, it takes no more text, and [`Svg::finish`] gives the error.
 pub(crate) struct Svg {
     out: String,
     limit: usize,
@@ -64,7 +62,6 @@ impl Svg {
         self.number = number;
     }
 
-    /// Writes the template with one of the values in place of each `~`.
     pub(crate) fn fill(&mut self, template: &str, values: &[f64]) {
         let mut values = values.iter();
         for (index, part) in template.split('~').enumerate() {

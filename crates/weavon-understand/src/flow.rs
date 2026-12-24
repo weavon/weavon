@@ -373,7 +373,6 @@ fn has_later_item(
     false
 }
 
-/// The lines after the line `index` that a decision about it can use.
 fn lines_after(index: usize, lines: usize) -> Range<usize> {
     index + 1..lines.min(index + 1 + MAX_LOOKAHEAD)
 }

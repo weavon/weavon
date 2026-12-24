@@ -31,7 +31,6 @@ pub(super) struct Slot<'s> {
     pub(super) node: &'s Node,
     pub(super) parent: Option<usize>,
     pub(super) children: Vec<usize>,
-    /// The slot that each label names in the scope of this slot, or [`AMBIGUOUS`].
     labels: HashMap<String, usize>,
 }
 

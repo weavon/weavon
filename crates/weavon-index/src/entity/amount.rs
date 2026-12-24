@@ -15,7 +15,6 @@ pub(crate) const SCALES: [(&str, u32); 4] = [
     ("trillion", 12),
 ];
 
-/// Returns each currency sign with its lowercase code. `US$` comes before its ending `$`.
 pub(crate) fn signs() -> impl Iterator<Item = (&'static str, &'static str)> {
     let mut parts = SIGNS.split(' ');
     std::iter::from_fn(move || Some((parts.next()?, parts.next()?)))
