@@ -73,12 +73,15 @@ pub(crate) fn binary_search(
     size: usize,
     mut cmp: impl FnMut(usize) -> Option<Ordering>,
 ) -> Option<usize> {
+    let available = data.len().checked_sub(start)? / size;
     let mut lo = 0usize;
     let mut hi = count;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let offset = start.checked_add(mid.checked_mul(size)?)?;
-        slice(data, offset, size)?;
+        if mid >= available {
+            return None;
+        }
+        let offset = start + mid * size;
         match cmp(offset)? {
             Ordering::Less => lo = mid + 1,
             Ordering::Greater => hi = mid,
@@ -101,10 +104,12 @@ pub(crate) fn find_record(
     [first, last]: Ends,
     value: u16,
 ) -> Option<usize> {
+    let value_at = |at: usize| Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?));
     binary_search(data, start, count, size, |at| {
-        Some(if u16_at(data, at + last)? < value {
-            Ordering::Less
-        } else if u16_at(data, at + first)? > value {
+        let order = value_at(at + last)?.cmp(&value);
+        Some(if first == last || order.is_lt() {
+            order
+        } else if value_at(at + first)? > value {
             Ordering::Greater
         } else {
             Ordering::Equal
