@@ -311,6 +311,15 @@ fn a_run_counts_the_skipped_write_units_and_fails_above_the_limit() {
     ];
     assert_eq!(harness("run", &update).0, Some(2));
     assert!(!baseline.exists());
+    let allowed = [&update[..], &["--allow-writer-skips", "2"]].concat();
+    assert_eq!(harness("run", &allowed).0, Some(0));
+    let passing = fs::read_to_string(&baseline).unwrap();
+    assert!(passing.contains("bad/f/a#write:html"), "{passing}");
+    assert!(!passing.contains("bad/f/b#write"), "{passing}");
+    fs::write(&baseline, r#"{"passing":["bad/f/b#write:html"]}"#).unwrap();
+    let compare = [&update[..2], &["--allow-writer-skips", "2"]].concat();
+    assert_eq!(harness("run", &compare).0, Some(1));
+    assert_eq!(harness("run", &[]).0, Some(1));
 
     let report = folder.0.join("target/harness/report.json");
     let report: serde_json::Value =

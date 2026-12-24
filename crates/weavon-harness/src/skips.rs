@@ -41,7 +41,6 @@ impl WriterSkips {
         }
     }
 
-    /// Prints the cause when it returns false.
     pub(crate) fn check_limit(&self) -> bool {
         let skipped = self.total().writer_skipped;
         if skipped > self.allowed {

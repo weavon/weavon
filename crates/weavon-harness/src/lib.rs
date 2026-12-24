@@ -54,7 +54,10 @@ Options:
                       oracle_data from it. Without it, those units are skipped.
   --allow-writer-skips N
                       run and verify-oracle: fail when more than N write units have no
-                      document tree of the oracle. Default: 0.
+                      document tree of the oracle. Default: 0. With N skipped units or
+                      fewer, --update-baseline and --matrix write their files without the
+                      skipped units. A skipped unit that is in the --baseline file still
+                      fails the run.
   --baseline FILE     run: fail when a unit in FILE does not pass.
   --update-baseline   run: write the passing units to the baseline file.
   --matrix FILE       run: write the capability matrix to FILE. Needs --baseline.

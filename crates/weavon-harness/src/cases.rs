@@ -177,6 +177,14 @@ impl Unit {
 
 const UNSETTABLE: [&str; 4] = ["SOURCE_DATE_EPOCH", "TZ", "LANG", "LC_ALL"];
 
+fn is_same_variable(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 /// The prefix of an argument that names a fixture file.
 pub(crate) const FIXTURE_PREFIX: &str = "conformance/fixtures/";
 
@@ -340,11 +348,10 @@ fn expand_case(
             }
         }
     }
-    if let Some(name) = case
-        .unset_env
-        .iter()
-        .find(|name| !UNSETTABLE.contains(&name.as_str()) || case.env.contains_key(*name))
-    {
+    if let Some(name) = case.unset_env.iter().find(|name| {
+        !UNSETTABLE.contains(&name.as_str())
+            || case.env.keys().any(|key| is_same_variable(key, name))
+    }) {
         return Err(format!(
             "unset_env '{name}' is not one of {}, or 'env' sets it",
             UNSETTABLE.join(", ")
