@@ -170,11 +170,10 @@ fn analyze_item(
 }
 
 /// `universe`: the output and each part inside it, in pre-order.
-pub(crate) fn universe(x: &Output) -> Vec<&Output> {
-    let mut out = Vec::new();
+pub(crate) fn universe(x: &Output) -> impl Iterator<Item = &Output> {
     let mut pending = vec![x];
-    while let Some(x) = pending.pop() {
-        out.push(x);
+    std::iter::from_fn(move || {
+        let x = pending.pop()?;
         match x {
             Output::Formatted(_, parts) | Output::Linked(_, parts) => {
                 pending.extend(parts.iter().rev());
@@ -182,8 +181,8 @@ pub(crate) fn universe(x: &Output) -> Vec<&Output> {
             Output::Tagged(_, inner) | Output::InNote(inner) => pending.push(inner),
             Output::Literal(_) | Output::Null => {}
         }
-    }
-    out
+        Some(x)
+    })
 }
 
 /// `groupAmbiguities`: the groups of at least two items with the same
@@ -639,7 +638,7 @@ fn get_names(x: &Output) -> Option<FirstNames<'_>> {
         return None;
     };
     let first = parts.first()?;
-    universe(first).into_iter().find_map(|y| match y {
+    universe(first).find_map(|y| match y {
         Output::Tagged(Tag::Names { names, .. }, inner) => Some((names.as_slice(), &**inner)),
         _ => None,
     })
@@ -688,7 +687,6 @@ fn replace_names(
         SubsequentAuthorSubstituteRule::CompleteAll => {
             let rendered_names = |x: &Output| -> Vec<String> {
                 universe(x)
-                    .into_iter()
                     .filter_map(|y| match y {
                         Output::Tagged(Tag::Name(_), o) => Some(output::output_to_text(o)),
                         _ => None,

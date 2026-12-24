@@ -207,7 +207,12 @@ impl<'a> Eval<'a, '_> {
             Output::Tagged(
                 Tag::Names {
                     variable: variable.original.to_owned(),
-                    format: Box::new(names_format.clone()),
+                    // No step after a sort key reads the format.
+                    format: Box::new(if self.in_sort_key {
+                        NamesFormat::default()
+                    } else {
+                        names_format.clone()
+                    }),
                     names: names.clone(),
                 },
                 Box::new(output::formatted(Formatting::default(), parts)),

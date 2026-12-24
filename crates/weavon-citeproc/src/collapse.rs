@@ -21,7 +21,7 @@ struct Item {
     output: Output,
     has_prefix: bool,
     has_suffix: bool,
-    tagged: Option<Output>,
+    /// The text before the date of an item that has no names.
     lead: String,
     keys: [Option<u64>; 2],
 }
@@ -59,6 +59,16 @@ fn delimited(delimiter: Option<String>, parts: Vec<Output>) -> Output {
     raw(
         Formatting {
             delimiter,
+            ..Formatting::default()
+        },
+        parts,
+    )
+}
+
+fn suffixed(suffix: Option<String>, parts: Vec<Output>) -> Output {
+    raw(
+        Formatting {
+            suffix,
             ..Formatting::default()
         },
         parts,
@@ -260,6 +270,21 @@ impl Collapse<'_> {
             return Ok(None);
         };
         let ys: Vec<Output> = group.collect();
+        let flipped = kind == Collapsing::Year;
+        let after = self
+            .after_collapse_delimiter
+            .or(self.delimiter)
+            .map(str::to_owned);
+        if ys.is_empty() {
+            let suffix = if !more {
+                None
+            } else if flipped {
+                after
+            } else {
+                self.delimiter.map(str::to_owned)
+            };
+            return Ok(Some(suffixed(suffix, vec![y])));
+        }
         let mut without_names = vec![y.clone()];
         for u in &ys {
             let mut u = u.clone();
@@ -277,16 +302,9 @@ impl Collapse<'_> {
         original.extend(ys);
         let no_collapse = ws == original;
         let no_year_suffix_collapse = ws == without_names;
-        let any_locator = ws.iter().any(|u| {
-            universe(u)
-                .iter()
-                .any(|x| matches!(x, Output::Tagged(Tag::Locator, _)))
-        });
-        let flipped = kind == Collapsing::Year;
-        let after = self
-            .after_collapse_delimiter
-            .or(self.delimiter)
-            .map(str::to_owned);
+        let any_locator = ws
+            .iter()
+            .any(|u| universe(u).any(|x| matches!(x, Output::Tagged(Tag::Locator, _))));
         let count = ws.len();
         let mut parts = Vec::with_capacity(count);
         for (n, u) in ws.into_iter().enumerate() {
@@ -299,13 +317,7 @@ impl Collapse<'_> {
                     } else {
                         after.clone()
                     };
-                parts.push(raw(
-                    Formatting {
-                        suffix,
-                        ..Formatting::default()
-                    },
-                    vec![u],
-                ));
+                parts.push(suffixed(suffix, vec![u]));
             }
         }
         let suffix = if !more {
@@ -315,13 +327,7 @@ impl Collapse<'_> {
         } else {
             after
         };
-        Ok(Some(raw(
-            Formatting {
-                suffix,
-                ..Formatting::default()
-            },
-            parts,
-        )))
+        Ok(Some(suffixed(suffix, parts)))
     }
 
     /// `collapseYearSuffix`.
@@ -344,7 +350,6 @@ impl Collapse<'_> {
                     transform(&mut item, self.depth, &mut |x| {
                         if let Output::Tagged(Tag::Date(_), inner) = x {
                             let suffix = universe(inner)
-                                .into_iter()
                                 .find(|y| matches!(y, Output::Tagged(Tag::YearSuffix(_), _)))
                                 .cloned()
                                 .unwrap_or(Output::Null);
@@ -408,7 +413,6 @@ fn group_successive(zs: Vec<Output>, adjacent: fn(&Output, &Output) -> bool) -> 
 
 fn year_suffixes(x: &Output) -> Vec<i64> {
     universe(x)
-        .into_iter()
         .filter_map(|y| match y {
             Output::Tagged(Tag::YearSuffix(n), _) => Some(*n),
             _ => None,
@@ -442,7 +446,6 @@ fn is_adjacent_citation_number(x: &Output, y: &Output) -> bool {
 /// `getYears`: the first parts of the dates that are not literal.
 fn years(x: &Output) -> Vec<Vec<Option<i64>>> {
     universe(x)
-        .into_iter()
         .filter_map(|y| match y {
             Output::Tagged(Tag::Date(date), _) if date.literal.is_none() => Some(date_years(date)),
             _ => None,
@@ -455,22 +458,24 @@ fn date_years(date: &Date) -> Vec<Option<i64>> {
 }
 
 fn annotate(x: Output) -> Item {
-    let all = universe(&x);
-    let has_prefix = all
-        .iter()
-        .any(|y| matches!(y, Output::Tagged(Tag::Prefix, _)));
-    let has_suffix = all
-        .iter()
-        .any(|y| matches!(y, Output::Tagged(Tag::Suffix, _)));
-    let tagged = extract_tagged(&all);
+    let (mut has_prefix, mut has_suffix) = (false, false);
+    for y in universe(&x) {
+        match y {
+            Output::Tagged(Tag::Prefix, _) => has_prefix = true,
+            Output::Tagged(Tag::Suffix, _) => has_suffix = true,
+            _ => {}
+        }
+    }
+    let tagged = extract_tagged(&x);
     let mut words = Vec::new();
-    leading(&x, &mut words);
+    if matches!(tagged, Some(Output::Tagged(Tag::Date(_), _))) {
+        leading(&x, &mut words);
+    }
     let lead = words.join(" ");
-    let keys = keys_of(tagged.as_ref(), &lead);
+    let keys = keys_of(tagged, &lead);
     Item {
         has_prefix,
         has_suffix,
-        tagged,
         lead,
         keys,
         output: x,
@@ -479,30 +484,20 @@ fn annotate(x: Output) -> Item {
 
 /// `extractTagged`: the first names of the items that are not author-only,
 /// else their first date.
-fn extract_tagged(all: &[&Output]) -> Option<Output> {
-    let items: Vec<&Output> = all
-        .iter()
-        .copied()
+fn extract_tagged(x: &Output) -> Option<&Output> {
+    let mut date = None;
+    universe(x)
         .filter(|y| {
             matches!(y, Output::Tagged(Tag::Item { kind, .. }, _) if *kind != ItemType::AuthorOnly)
         })
-        .collect();
-    if items.is_empty() {
-        return None;
-    }
-    let mut inside: Vec<&Output> = Vec::new();
-    for i in items {
-        inside.extend(universe(i));
-    }
-    inside
-        .iter()
-        .find(|y| matches!(y, Output::Tagged(Tag::Names { .. }, _)))
-        .or_else(|| {
-            inside
-                .iter()
-                .find(|y| matches!(y, Output::Tagged(Tag::Date(_), _)))
+        .flat_map(universe)
+        .find(|y| {
+            if date.is_none() && matches!(y, Output::Tagged(Tag::Date(_), _)) {
+                date = Some(*y);
+            }
+            matches!(y, Output::Tagged(Tag::Names { .. }, _))
         })
-        .map(|y| (*y).clone())
+        .or(date)
 }
 
 /// `leadingText`: the texts before the first date, without the prefix.
@@ -527,7 +522,7 @@ fn same_names(x: &Item, y: &Item) -> bool {
     if !key(0) && !key(1) {
         return false;
     }
-    match (&x.tagged, &y.tagged) {
+    match (extract_tagged(&x.output), extract_tagged(&y.output)) {
         (
             Some(Output::Tagged(
                 Tag::Names {

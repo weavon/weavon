@@ -1,6 +1,11 @@
 /// The lowest first weight of an ideograph.
 pub(crate) const FIRST_IDEOGRAPH: u32 = 0xFB40;
 
+/// The code points of Latin text: letters, marks and general punctuation.
+pub(crate) fn is_common(cp: u32) -> bool {
+    matches!(cp, 0..=0x36F | 0x2010..=0x2027)
+}
+
 /// The two primary weights of `calculateImplicitWeight`.
 pub(crate) fn implicit_primaries(cp: u32) -> [u16; 2] {
     let unified = matches!(cp,

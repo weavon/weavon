@@ -183,9 +183,16 @@ fn main() -> io::Result<()> {
     let source = PathBuf::from(variable("CARGO_MANIFEST_DIR")?).join("src/collate");
     let out = PathBuf::from(variable("OUT_DIR")?);
     let rules = fs::read_to_string(source.join("tailorings.tsv"))?;
-    let tables = legacy::read(&fs::read(source.join("ducet.bin"))?)
-        .and_then(|root| pack(root_entries(root), &rules))
+    let root = legacy::read(&fs::read(source.join("ducet.bin"))?).map(root_entries);
+    let common = root
+        .iter()
+        .flatten()
+        .filter(|entry| entry.code_points.iter().all(|&cp| implicit::is_common(cp)));
+    let common = pack(common.cloned().collect(), "");
+    let (common, tables) = common
+        .zip(root.and_then(|root| pack(root, &rules)))
         .ok_or_else(|| io::Error::other("Cannot pack the collation tables"))?;
+    fs::write(out.join("collation-common.bin"), common)?;
     fs::write(
         out.join("collation.lzma"),
         weavon_buildutil::lzma_compress(&tables)?,

@@ -21,6 +21,9 @@ impl Tailoring {
         region: Option<&str>,
         collation: Option<&str>,
     ) -> Option<Self> {
+        if collation.is_none() && matches!(language, "" | "en") {
+            return None;
+        }
         let tags = tables()?.tags;
         let find = |wanted: &str| {
             tags.lines()

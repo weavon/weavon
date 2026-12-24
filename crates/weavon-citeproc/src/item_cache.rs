@@ -63,9 +63,8 @@ impl Analysis {
         Analysis {
             data: Rc::new(data),
             name_groups,
-            author_groups: eval::first_names(x).map_or(0, |names| {
-                universe(names).into_iter().filter(is_names).count()
-            }),
+            author_groups: eval::first_names(x)
+                .map_or(0, |names| universe(names).filter(is_names).count()),
             has_ibid,
         }
     }

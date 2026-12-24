@@ -8,6 +8,8 @@
 //! inlines, and [`finish`] applies the punctuation and quote rules of the
 //! locale. The walks stop at `max_depth` levels with [`TooDeep`].
 
+use std::borrow::Cow;
+
 use weavon_ast::{Attr, Inline, QuoteType, Target};
 
 use crate::case_transform::add_text_case;
@@ -146,9 +148,12 @@ pub fn render_output(
         Output::Tagged(_, inner) => render(inner)?,
         Output::Formatted(formatting, parts) => {
             if let [Output::Linked(url, inner)] = parts.as_slice() {
-                let anchor: String = inner.iter().map(output_to_text).collect();
-                let prefix = formatting.prefix.as_deref().unwrap_or("");
-                if options.link_bibliography && *url == weavon_data::concat2(prefix, &anchor) {
+                let is_anchor = || {
+                    let anchor: String = inner.iter().map(output_to_text).collect();
+                    let prefix = formatting.prefix.as_deref().unwrap_or("");
+                    *url == weavon_data::concat2(prefix, &anchor)
+                };
+                if options.link_bibliography && is_anchor() {
                     let moved = Output::Linked(
                         url.clone(),
                         vec![Output::Formatted(formatting.clone(), inner.clone())],
@@ -166,8 +171,8 @@ pub fn render_output(
             if let Some(delimiter) = &formatting.delimiter {
                 rendered = add_delimiters(&from_text(delimiter), rendered);
             }
-            let inlines = concat(fix_punct(rendered));
-            let mut formatting = formatting.clone();
+            let inlines = join(rendered);
+            let mut formatting = Cow::Borrowed(&**formatting);
             let italic = matches!(
                 formatting.font_style,
                 Some(FontStyle::Italic | FontStyle::Oblique)
@@ -175,7 +180,7 @@ pub fn render_output(
             if italic && parts.iter().all(is_text_leaf) {
                 let text: String = parts.iter().map(output_to_text).collect();
                 if text.chars().any(is_letter) && !is_byzantine(&text) {
-                    formatting.font_style = None;
+                    formatting.to_mut().font_style = None;
                 }
             }
             add_formatting(locale, &formatting, inlines, depth)?
@@ -185,7 +190,7 @@ pub fn render_output(
             for part in parts {
                 rendered.push(render(part)?);
             }
-            let inlines = concat(fix_punct(rendered));
+            let inlines = join(rendered);
             if options.link_bibliography {
                 add_hyperlink(url, inlines)
             } else {
@@ -245,13 +250,20 @@ impl Drop for Output {
     }
 }
 
+/// The drop of a leaf reaches no other part.
+fn is_leaf(output: &Output) -> bool {
+    matches!(output, Output::Null | Output::Literal(_))
+}
+
 fn take_parts(output: &mut Output, pending: &mut Vec<Output>) {
     match output {
         Output::Formatted(_, parts) | Output::Linked(_, parts) => {
-            pending.append(parts);
+            if !parts.iter().all(is_leaf) {
+                pending.append(parts);
+            }
         }
         Output::Tagged(_, inner) | Output::InNote(inner) => {
-            if !matches!(**inner, Output::Null) {
+            if !is_leaf(inner) {
                 pending.push(std::mem::replace(&mut **inner, Output::Null));
             }
         }
@@ -302,6 +314,14 @@ pub fn concat(parts: Vec<Vec<Inline>>) -> Vec<Inline> {
     out.0
 }
 
+/// The parts as one list, with the punctuation of [`fix_punct`].
+fn join(mut parts: Vec<Vec<Inline>>) -> Vec<Inline> {
+    match parts.len() {
+        0 | 1 => parts.pop().unwrap_or_default(),
+        _ => concat(fix_punct(parts)),
+    }
+}
+
 /// `addFormatting`.
 pub fn add_formatting(
     locale: &Locale,
@@ -316,11 +336,11 @@ pub fn add_formatting(
         let mut inlines = inlines;
         if let Some(suffix) = &formatting.suffix {
             let suffix = parse_csl_json(locale, suffix, max_depth)?;
-            inlines = concat(fix_punct(vec![inlines, suffix]));
+            inlines = join(vec![inlines, suffix]);
         }
         if let Some(prefix) = &formatting.prefix {
             let prefix = parse_csl_json(locale, prefix, max_depth)?;
-            inlines = concat(fix_punct(vec![prefix, inlines]));
+            inlines = join(vec![prefix, inlines]);
         }
         Ok(inlines)
     };
@@ -369,7 +389,7 @@ pub fn add_delimiters(delimiter: &[Inline], parts: Vec<Vec<Inline>>) -> Vec<Vec<
     while let Some(part) = parts.next() {
         out.push(part);
         if let Some(next) = parts.peek()
-            && !stringify(next).starts_with([',', ';', '.'])
+            && !matches!(punctuation::first_char(next), Some(',' | ';' | '.'))
         {
             out.push(delimiter.to_vec());
         }
@@ -383,15 +403,14 @@ pub fn parse_csl_json(
     text: &str,
     max_depth: usize,
 ) -> Result<Vec<Inline>, TooDeep> {
-    let marks = locale_marks(locale);
-    if markup::is_plain(text, marks) {
+    if markup::is_plain(text, || locale_marks(locale)) {
         return if max_depth == 0 {
             Err(TooDeep)
         } else {
             Ok(from_text(&markup::narrow_spaces(text)))
         };
     }
-    let parsed = markup::parse_with_marks(text, marks, max_depth)?;
+    let parsed = markup::parse_with_marks(text, locale_marks(locale), max_depth)?;
     markup_to_inlines(locale, &parsed, max_depth)
 }
 

@@ -22,42 +22,6 @@ impl<'a> Eval<'a, '_> {
         if value.is_some() {
             self.delete_substituted(variable.folded_name());
         }
-        let shown = |part: &DatePart| match show {
-            Some(ShowDateParts::Year) => part.name == DatePartName::Year,
-            Some(ShowDateParts::YearMonth) => part.name != DatePartName::Day,
-            Some(ShowDateParts::YearMonthDay) | None => true,
-        };
-        let mut first_part: [Option<&DatePart>; 3] = [None; 3];
-        for part in parts {
-            first_part[date_part_index(part.name)].get_or_insert(part);
-        }
-        let (parts, formatting): (Vec<DatePart>, Formatting) = match self.locale.date(date_type) {
-            Some(Element {
-                kind:
-                    ElementType::Date {
-                        parts: locale_parts,
-                        ..
-                    },
-                formatting: locale_formatting,
-            }) => (
-                locale_parts
-                    .iter()
-                    .map(|old| match first_part[date_part_index(old.name)] {
-                        Some(new) => DatePart {
-                            formatting: old.formatting.combine(&new.formatting),
-                            ..new.clone()
-                        },
-                        None => old.clone(),
-                    })
-                    .filter(shown)
-                    .collect(),
-                formatting.combine(locale_formatting),
-            ),
-            _ => (
-                parts.iter().filter(|p| shown(p)).cloned().collect(),
-                formatting.clone(),
-            ),
-        };
         let date = match value.as_deref() {
             None => return Ok(Output::Null),
             Some(Val::Date(date)) => date,
@@ -69,6 +33,47 @@ impl<'a> Eval<'a, '_> {
                 return Ok(Output::Null);
             }
         };
+        let shown = |part: &DatePart| match show {
+            Some(ShowDateParts::Year) => part.name == DatePartName::Year,
+            Some(ShowDateParts::YearMonth) => part.name != DatePartName::Day,
+            Some(ShowDateParts::YearMonthDay) | None => true,
+        };
+        let mut first_part: [Option<&DatePart>; 3] = [None; 3];
+        for part in parts {
+            first_part[date_part_index(part.name)].get_or_insert(part);
+        }
+        let (parts, formatting): (Vec<Cow<DatePart>>, Formatting) =
+            match self.locale.date(date_type) {
+                Some(Element {
+                    kind:
+                        ElementType::Date {
+                            parts: locale_parts,
+                            ..
+                        },
+                    formatting: locale_formatting,
+                }) => (
+                    locale_parts
+                        .iter()
+                        .map(|old| match first_part[date_part_index(old.name)] {
+                            Some(new) => Cow::Owned(DatePart {
+                                formatting: old.formatting.combine(&new.formatting),
+                                ..new.clone()
+                            }),
+                            None => Cow::Borrowed(old),
+                        })
+                        .filter(|part| shown(part))
+                        .collect(),
+                    formatting.combine(locale_formatting),
+                ),
+                _ => (
+                    parts
+                        .iter()
+                        .filter(|p| shown(p))
+                        .map(Cow::Borrowed)
+                        .collect(),
+                    formatting.clone(),
+                ),
+            };
         if let Some(text) = &date.literal {
             // A literal stands for the year: parts with no year leave it out.
             if parts.is_empty() || parts.iter().any(|p| p.name == DatePartName::Year) {
@@ -113,7 +118,7 @@ impl<'a> Eval<'a, '_> {
     /// are equal once.
     fn date_parts(
         &mut self,
-        specs: &[DatePart],
+        specs: &[Cow<DatePart>],
         date: Option<&DateParts>,
         next: Option<&DateParts>,
         depth: usize,
@@ -136,7 +141,7 @@ impl<'a> Eval<'a, '_> {
             }
             same[index(name)] = true;
         }
-        let is_same = |p: &DatePart| same[index(p.name)];
+        let is_same = |p: &Cow<DatePart>| same[index(p.name)];
         let split = specs
             .iter()
             .position(|p| !is_same(p))
@@ -195,7 +200,7 @@ impl<'a> Eval<'a, '_> {
     fn date_parts_present(
         &mut self,
         ymd: Ymd,
-        specs: &[DatePart],
+        specs: &[Cow<DatePart>],
         depth: usize,
     ) -> Result<Vec<Output>, EvalError> {
         let mut out = Vec::with_capacity(specs.len());
@@ -276,7 +281,7 @@ impl<'a> Eval<'a, '_> {
 
 /// `formatSortDate`: the parts of the date that the element shows, as
 /// digits that sort (the year plus 5000).
-fn format_sort_date(specs: &[DatePart], ymd: Ymd) -> Output {
+fn format_sort_date(specs: &[Cow<DatePart>], ymd: Ymd) -> Output {
     let has = |name: DatePartName| specs.iter().any(|p| p.name == name);
     let mut text = String::new();
     if let (Some(year), true) = (ymd[0], has(DatePartName::Year)) {

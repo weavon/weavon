@@ -173,7 +173,7 @@ pub(crate) fn parse_with_marks(
     marks: Marks,
     max_depth: usize,
 ) -> Result<Vec<Markup>, TooDeep> {
-    if is_plain(text, marks) {
+    if is_plain(text, || marks) {
         return Ok(plain_runs(text));
     }
     let parser = Parser::new(text, marks);
@@ -182,16 +182,21 @@ pub(crate) fn parse_with_marks(
 
 /// No character of the text starts a tag, a quote or a superscript, so the
 /// parser gives only [`Markup::Text`] parts.
-pub(crate) fn is_plain(text: &str, marks: Marks) -> bool {
-    !text.contains(['<', '>', '\'', '"'])
-        && (text.is_ascii()
-            || !(marks.iter().any(|mark| mark.contains('-'))
-                || text.chars().any(|c| {
-                    !c.is_ascii()
-                        && (c == '\u{2019}'
-                            || marks.iter().any(|mark| mark.contains(c))
-                            || superscript(c).is_some())
-                })))
+pub(crate) fn is_plain<'a>(text: &str, marks: impl FnOnce() -> Marks<'a>) -> bool {
+    if text.contains(['<', '>', '\'', '"']) {
+        return false;
+    }
+    if text.is_ascii() {
+        return true;
+    }
+    let marks = marks();
+    !(marks.iter().any(|mark| mark.contains('-'))
+        || text.chars().any(|c| {
+            !c.is_ascii()
+                && (c == '\u{2019}'
+                    || marks.iter().any(|mark| mark.contains(c))
+                    || superscript(c).is_some())
+        }))
 }
 
 /// The runs of letters and digits and the runs of other characters of a
@@ -801,18 +806,18 @@ mod tests {
             "e\u{301} \u{3B1}\u{2014}\u{416} \u{1F600} \u{2BC}",
         ] {
             for marks in marks {
-                if is_plain(text, marks) {
+                if is_plain(text, || marks) {
                     let parser = Parser::new(text, marks);
                     let parsed = parser.build(0, parser.chars.len(), 1).unwrap();
                     assert_eq!(plain_runs(text), parsed, "{text:?}");
                 }
             }
-            assert!(is_plain(text, DEFAULT_MARKS), "{text:?}");
+            assert!(is_plain(text, || DEFAULT_MARKS), "{text:?}");
         }
         for text in [
             "<i", "a>", "'", "\"", "\u{2019}", "\u{201C}", "x\u{B2}", "\u{2122}",
         ] {
-            assert!(!is_plain(text, DEFAULT_MARKS), "{text:?}");
+            assert!(!is_plain(text, || DEFAULT_MARKS), "{text:?}");
         }
     }
 

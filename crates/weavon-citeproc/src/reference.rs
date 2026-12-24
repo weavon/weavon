@@ -6,6 +6,7 @@ use weavon_ast::sort::SortCold;
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use crate::haskell;
 use crate::json::{self, DecodeError, Json};
@@ -88,7 +89,18 @@ pub enum VariableType {
 /// The type of a variable from its lower-case name (`variableType`).
 #[inline(never)]
 fn variable_type(folded: &str) -> VariableType {
-    match weavon_data::cold::lookup_byte(weavon_data::cold::CITEPROC_VAR_TYPES, folded) {
+    static TYPES: OnceLock<Vec<(&str, Option<u8>)>> = OnceLock::new();
+    let types = TYPES.get_or_init(|| {
+        let mut types: Vec<_> = weavon_data::cold::get(weavon_data::cold::CITEPROC_VAR_TYPES)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(name, kind)| (name, kind.bytes().next()))
+            .collect();
+        types.sort_cold();
+        types
+    });
+    let index = types.binary_search_by_key(&folded, |&(name, _)| name).ok();
+    match index.and_then(|index| types.get(index)?.1) {
         Some(b'D') => VariableType::Date,
         Some(b'N') => VariableType::Name,
         Some(b'U') => VariableType::Number,
