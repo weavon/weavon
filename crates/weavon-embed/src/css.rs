@@ -78,6 +78,9 @@ pub(crate) fn process(
     import_key: Option<&str>,
     fetcher: &mut Fetcher<'_>,
 ) -> Result<(Vec<u8>, usize)> {
+    if import_key.is_some() {
+        fetcher.charge_css_work(bytes.len())?;
+    }
     let mut output = CssOutput::default();
     let mut stack = import_key.into_iter().map(Text::new).collect();
     scan(bytes, base, fetcher, &mut stack, 0, &mut output)?;
@@ -139,8 +142,7 @@ fn scan(
             input = trim_start(rest);
         } else if let Some(after) = input.strip_prefix(b"@import") {
             if let Some((target, tail)) = import_target(after, &mut delimiters) {
-                let url = target.resolve(base);
-                let expanded = match url {
+                let expanded = match target.resolve(base, fetcher)? {
                     Some(url) => import(&url, fetcher, stack, depth, output)?,
                     None => false,
                 };
@@ -154,7 +156,7 @@ fn scan(
             }
         } else if let Some((target, tail)) = url_target(input, &mut delimiters) {
             output.emit(b"url(", external, fetcher)?;
-            let uri = match target.resolve(base) {
+            let uri = match target.resolve(base, fetcher)? {
                 Some(url) => encode_url(&url, fetcher, stack, depth)?,
                 None => None,
             };
@@ -252,12 +254,17 @@ struct Target<'a> {
 }
 
 impl Target<'_> {
-    fn resolve(self, base: &Base) -> Option<Text> {
-        let url = std::str::from_utf8(self.value).ok()?;
+    fn resolve(self, base: &Base, fetcher: &mut Fetcher<'_>) -> Result<Option<Text>> {
+        let Ok(url) = std::str::from_utf8(self.value) else {
+            return Ok(None);
+        };
         if url.starts_with("data:") || url.starts_with('#') {
-            return None;
+            return Ok(None);
         }
-        Some(base.resolve(url))
+        let resolved = base.resolve(url);
+        // The cache and the log keep one copy of the base path for each URL.
+        fetcher.charge_css_work(resolved.len().saturating_sub(url.len()))?;
+        Ok(Some(resolved))
     }
 }
 

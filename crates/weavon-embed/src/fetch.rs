@@ -1,4 +1,5 @@
 use crate::Result;
+use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use weavon_core::{Context, Error, Host, LogMessage, Text};
 use crate::css::Base;
 
 const MAX_CSS_EXPANSIONS: usize = 16_384;
+const DECODE_STEP: u64 = 1 << 20;
 const SIZE_LIMIT: &str = "the resource exceeds the size limit";
 const GZIP_ERROR: &str = "could not decompress: Codec.Compression.Zlib: compressed data stream format error (incorrect header check)";
 
@@ -35,7 +37,8 @@ pub(crate) struct Resource {
 pub(crate) struct Fetcher<'a> {
     context: &'a mut Context,
     host: Option<&'a mut dyn Host>,
-    cache: Vec<((Option<Text>, Text), Fetched)>,
+    /// Results by type hint, then by URL. An absent hint is empty.
+    cache: HashMap<Text, HashMap<Text, Fetched>>,
     remaining: u64,
     cache_remaining: u64,
     css_bytes_remaining: u64,
@@ -51,7 +54,7 @@ impl<'a> Fetcher<'a> {
             css_expansions_remaining: MAX_CSS_EXPANSIONS,
             context,
             host,
-            cache: Vec::new(),
+            cache: HashMap::new(),
         }
     }
 
@@ -67,19 +70,18 @@ impl<'a> Fetcher<'a> {
         if url.starts_with('#') {
             return Ok(Fetched::Unchanged);
         }
-        let hint = hint.filter(|value| !value.is_empty());
-        let key = (hint.map(Text::new), text_from(url));
-        if let Some((_, result)) = self.cache.iter().find(|(k, _)| k == &key) {
+        let hint = hint.unwrap_or_default();
+        if let Some(result) = self.cache.get(hint).and_then(|urls| urls.get(url)) {
             return Ok(result.clone());
         }
-        let result = self.load(url, hint)?;
+        let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
         if let Fetched::Item(item) = &result {
-            self.cache_remaining = self
-                .cache_remaining
-                .checked_sub(item.bytes.len() as u64)
-                .ok_or_else(embed_size_error)?;
+            take(&mut self.cache_remaining, item.bytes.len())?;
         }
-        self.cache.push((key, result.clone()));
+        self.cache
+            .entry(text_from(hint))
+            .or_default()
+            .insert(text_from(url), result.clone());
         Ok(result)
     }
 
@@ -111,11 +113,12 @@ impl<'a> Fetcher<'a> {
             .css_expansions_remaining
             .checked_sub(1)
             .ok_or_else(embed_size_error)?;
-        self.css_bytes_remaining = self
-            .css_bytes_remaining
-            .checked_sub(bytes as u64)
-            .ok_or_else(embed_size_error)?;
-        Ok(())
+        self.charge_css_work(bytes)
+    }
+
+    /// Counts bytes that CSS processing reads or makes and that the output can omit.
+    pub(crate) fn charge_css_work(&mut self, bytes: usize) -> Result<()> {
+        take(&mut self.css_bytes_remaining, bytes)
     }
 
     pub(crate) fn check_budget(&self, bytes: usize) -> Result<()> {
@@ -126,9 +129,7 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn charge(&mut self, bytes: usize) -> Result<()> {
-        self.check_budget(bytes)?;
-        self.remaining -= bytes as u64;
-        Ok(())
+        take(&mut self.remaining, bytes)
     }
 
     fn load(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
@@ -406,33 +407,53 @@ impl<'a> Fetcher<'a> {
         if bytes.len() > self.read_limit(path) {
             return self.failed(url, SIZE_LIMIT);
         }
+        let mut valid = true;
         if is_gzip(path) {
-            let mut decoded = Vec::new();
-            let limit = self
-                .context
-                .limits
-                .max_resource_size
-                .min(self.cache_remaining)
-                .saturating_add(1);
-            if GzDecoder::new(bytes.as_slice())
-                .take(limit)
-                .read_to_end(&mut decoded)
-                .is_err()
-            {
-                return self.failed(url, GZIP_ERROR);
-            }
-            bytes = decoded;
+            let compressed = std::mem::take(&mut bytes);
+            valid = self.decode_gzip(&compressed, &mut bytes)?;
         }
-        if !self.within_limit(bytes.len()) {
-            return self.failed(url, SIZE_LIMIT);
-        }
-        Ok(Fetched::Item(Rc::new(Resource {
-            mime,
-            bytes,
-            base,
-            import_key,
-        })))
+        let detail = if !valid {
+            GZIP_ERROR
+        } else if !self.within_limit(bytes.len()) {
+            SIZE_LIMIT
+        } else {
+            return Ok(Fetched::Item(Rc::new(Resource {
+                mime,
+                bytes,
+                base,
+                import_key,
+            })));
+        };
+        self.warning(url, detail);
+        take(&mut self.cache_remaining, bytes.len())?;
+        Ok(Fetched::Failed)
     }
+
+    /// Returns whether the data is valid up to the size limits.
+    fn decode_gzip(&self, compressed: &[u8], decoded: &mut Vec<u8>) -> Result<bool> {
+        let limit = self
+            .context
+            .limits
+            .max_resource_size
+            .min(self.cache_remaining)
+            .saturating_add(1);
+        let mut decoder = GzDecoder::new(compressed).take(limit);
+        loop {
+            self.check_deadline()?;
+            match decoder.by_ref().take(DECODE_STEP).read_to_end(decoded) {
+                Ok(0) => return Ok(true),
+                Ok(_) => {}
+                Err(_) => return Ok(false),
+            }
+        }
+    }
+}
+
+fn take(remaining: &mut u64, bytes: usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(bytes as u64)
+        .ok_or_else(embed_size_error)?;
+    Ok(())
 }
 
 fn embed_size_error() -> BoxError {

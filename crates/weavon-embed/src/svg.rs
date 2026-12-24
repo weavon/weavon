@@ -1,7 +1,7 @@
 use crate::Result;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_archive::media::sha1_hex;
@@ -61,23 +61,23 @@ impl Inliner {
         if self.images.is_empty() {
             return Ok(document);
         }
-        let mut definitions: Vec<(String, Attributes)> = Vec::new();
-        let mut digests: Vec<(*const crate::fetch::Resource, String)> = Vec::new();
+        // The root attributes of each SVG by digest, or `None` when it has no complete root.
+        let mut definitions: HashMap<Rc<str>, Option<Attributes>> = HashMap::new();
+        let mut digests: HashMap<*const Resource, Rc<str>> = HashMap::new();
         let mut replacements = Vec::with_capacity(self.images.len());
         // Keep the last copy of each SVG. Earlier copies refer to its ID.
         for image in self.images.into_iter().rev() {
+            fetcher.check_deadline()?;
             let bytes = &image.resource.bytes;
-            let ptr = Rc::as_ptr(&image.resource);
-            let digest_idx = if let Some(idx) = digests.iter().position(|&(p, _)| p == ptr) {
-                idx
-            } else {
-                digests.push((ptr, sha1_hex(bytes)));
-                digests.len() - 1
-            };
-            let digest = digests.at(digest_idx).1.as_str();
-            let tokens = if let Some((_, root)) = definitions.iter().find(|(k, _)| k == digest) {
+            let digest = digests
+                .entry(Rc::as_ptr(&image.resource))
+                .or_insert_with(|| sha1_hex(bytes).into());
+            let definition = definitions.get(digest);
+            let tokens = if let Some(Some(root)) = definition {
                 duplicate(image.attributes, root)
-            } else if let Some((svg_attributes, mut body)) = parse(bytes) {
+            } else if definition.is_none()
+                && let Some((svg_attributes, mut body)) = parse(bytes)
+            {
                 let id = attribute(&image.attributes, "id")
                     .or_else(|| attribute(&svg_attributes, "id"))
                     .map_or_else(
@@ -87,14 +87,17 @@ impl Inliner {
                 let mut root = merge(image.attributes, &svg_attributes);
                 root.insert_at(0, ("id".into_text(), id.clone().into_text()));
                 dimensions(&mut root);
+                let mut prefixed = 0;
                 for token in &mut body {
                     if let TokenKind::Open(_, attributes) = token {
-                        prefix_references(attributes, &id);
+                        fetcher.check_deadline()?;
+                        prefix_references(attributes, &id, &mut prefixed, fetcher)?;
                     }
                 }
-                definitions.push((digest.to_owned(), root.clone()));
+                definitions.insert(digest.clone(), Some(root.clone()));
                 svg(root, body)
             } else {
+                definitions.entry(digest.clone()).or_default();
                 let mut attributes = image.attributes;
                 attributes.retain(|(name, _)| name != "src");
                 let mut tokens = vec![TokenKind::Open("img".into_text(), attributes)];
@@ -189,11 +192,12 @@ fn merge(mut image: Attributes, fallback: &[(Text, Text)]) -> Attributes {
     if attribute(&image, "role").is_none() {
         image.insert_at(0, ("role".into_text(), "img".into_text()));
     }
+    let mut names: HashSet<Text> = image.iter().map(|(name, _)| name.clone()).collect();
     for (name, value) in fallback {
         if !weavon_ast::is_name!(
             name.as_str(),
             "id" | "role" | "class" | "version" | "xmlns" | "xmlns:xlink"
-        ) && attribute(&image, name).is_none()
+        ) && names.insert(name.clone())
         {
             image.push((name.clone(), value.clone()));
         }
@@ -232,18 +236,39 @@ fn dimensions(attributes: &mut Attributes) {
     }
 }
 
-fn prefix_references(attributes: &mut Attributes, prefix: &str) {
+/// Adds the size of each new value to `size` and refuses a total above the limit
+/// before it makes the value.
+fn prefix_references(
+    attributes: &mut Attributes,
+    prefix: &str,
+    size: &mut usize,
+    fetcher: &Fetcher<'_>,
+) -> Result<()> {
     for (name, value) in attributes {
-        if name == "id" {
-            *value = weavon_ast::join_text!(prefix, "_", value).into_text();
-        } else if matches!(name.as_str(), "href" | "xlink:href")
-            && let Some(fragment) = value.strip_prefix('#')
-        {
-            *value = weavon_ast::join_text!("#", prefix, "_", fragment).into_text();
-        } else if value.contains("url(#") {
-            *value = weavon_ast::Text::from(
-                value.replace("url(#", &weavon_ast::join_text!("url(#", prefix, "_")),
-            );
+        let fragment = matches!(name.as_str(), "href" | "xlink:href")
+            .then(|| value.strip_prefix('#'))
+            .flatten();
+        let references = if name == "id" || fragment.is_some() {
+            1
+        } else {
+            value.matches("url(#").count()
+        };
+        if references == 0 {
+            continue;
         }
+        *size = references
+            .saturating_mul(prefix.len() + 1)
+            .saturating_add(value.len())
+            .saturating_add(*size);
+        fetcher.check_budget(*size)?;
+        *value = if name == "id" {
+            weavon_ast::join_text!(prefix, "_", value)
+        } else if let Some(fragment) = fragment {
+            weavon_ast::join_text!("#", prefix, "_", fragment)
+        } else {
+            value.replace("url(#", &weavon_ast::join_text!("url(#", prefix, "_"))
+        }
+        .into_text();
     }
+    Ok(())
 }
