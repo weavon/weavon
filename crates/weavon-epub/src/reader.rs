@@ -7,7 +7,7 @@ use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
 use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
-use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_inlines_mut, walk_mut};
+use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon_core::{
     BinaryReader, Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources,
@@ -231,6 +231,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         } else {
             Sources::from_text(text)
         };
+        let may_have_title_page = options.extensions.contains(Extension::EpubHtmlExts)
+            && xhtml::may_have_title_page(&sources.as_cow());
         context.limits.max_table_cells = remaining;
         context.limits.max_nesting_depth = depth;
         let chapter = html.read(&sources, options, context);
@@ -244,68 +246,96 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
                 " cells that the input does not write",
             )))
         })?;
-        if options.extensions.contains(Extension::EpubHtmlExts) {
+        if may_have_title_page {
             remove_title_pages(&mut chapter.blocks);
         }
-        let rename = |attr: &mut Attr| {
-            if !attr.id.is_empty() {
-                attr.id = weavon_core::shared::text_owned(weavon_data::concat3(
-                    &chapter_id,
-                    "_",
-                    &(attr.id),
-                ));
-            }
+        let mut visitor = ChapterVisitor {
+            id: &chapter_id,
+            path: &archive_path,
+            folder: path::parent(item.href),
+            native_ids: chapter_ids.as_ref(),
+            basenames: &basenames,
+            media: &mut media,
+            context,
+            result: Ok(()),
         };
-        walk_blocks_mut(&mut chapter.blocks, |block| {
-            let table = matches!(block, Block::Table(..));
-            let prefix_id = native || !matches!(block, Block::Table(..) | Block::Figure(..));
-            tree::block_attrs(block, |attr| {
-                if prefix_id {
-                    rename(attr);
-                }
-                if !table {
-                    attr.attributes.retain(|(key, _)| key != "epub:type");
-                }
-            });
-        });
-        let mut result = Ok(());
-        walk_inlines_mut(&mut chapter.blocks, |inline| {
-            let is_image = matches!(inline, Inline::Image(..));
-            if let Some(attr) = tree::inline_attr(inline) {
-                rename(attr);
-                if !is_image {
-                    attr.attributes.retain(|(key, _)| key != "epub:type");
-                }
-            }
-            if result.is_err() {
-                return;
-            }
-            match inline {
-                Inline::Link(b) => {
-                    let (_, _, target) = &mut **b;
-                    if let Some(ids) = &chapter_ids {
-                        rewrite_native_link(&mut target.url, &archive_path, ids);
-                    } else {
-                        rewrite_link(&mut target.url, &chapter_id, &basenames);
-                    }
-                }
-                Inline::Image(b) if !path::external(&b.2.url) && !b.2.url.starts_with('/') => {
-                    let (_, _, target) = &mut **b;
-                    match media.load(&path::join(path::parent(item.href), &target.url), context) {
-                        Ok(url) => target.url = weavon_core::shared::text_owned(url),
-                        Err(error) => result = Err(error),
-                    }
-                }
-                _ => {}
-            }
-        });
-        result?;
+        walk_mut(&mut chapter.blocks, &mut visitor);
+        visitor.result?;
         append_chapter(&mut blocks, chapter, metadata, native);
     }
     Ok(Pandoc {
         meta: read_metadata(metadata, context.compat_mode().is_native()),
         blocks,
     })
+}
+
+struct ChapterVisitor<'a, 'b, 'c> {
+    id: &'a str,
+    path: &'a str,
+    folder: &'a str,
+    native_ids: Option<&'a HashMap<String, String>>,
+    basenames: &'a [String],
+    media: &'a mut Media<'b, 'c>,
+    context: &'a mut Context,
+    result: Result<()>,
+}
+
+impl ChapterVisitor<'_, '_, '_> {
+    fn rename(&self, attr: &mut Attr) {
+        if !attr.id.is_empty() {
+            attr.id = weavon_core::shared::text_owned(weavon_data::concat3(self.id, "_", &attr.id));
+        }
+    }
+}
+
+fn remove_type(attr: &mut Attr) {
+    attr.attributes.retain(|(key, _)| key != "epub:type");
+}
+
+impl VisitorMut for ChapterVisitor<'_, '_, '_> {
+    fn block(&mut self, block: &mut Block) {
+        let table = matches!(block, Block::Table(..));
+        let prefix_id = self.native_ids.is_some() || !(table || matches!(block, Block::Figure(..)));
+        tree::block_attrs(block, |attr| {
+            if prefix_id {
+                self.rename(attr);
+            }
+            if !table {
+                remove_type(attr);
+            }
+        });
+    }
+
+    fn inline(&mut self, inline: &mut Inline) {
+        let is_image = matches!(inline, Inline::Image(..));
+        if let Some(attr) = tree::inline_attr(inline) {
+            self.rename(attr);
+            if !is_image {
+                remove_type(attr);
+            }
+        }
+        if self.result.is_err() {
+            return;
+        }
+        match inline {
+            Inline::Link(b) => {
+                let url = &mut b.2.url;
+                if let Some(ids) = self.native_ids {
+                    rewrite_native_link(url, self.path, ids);
+                } else {
+                    rewrite_link(url, self.id, self.basenames);
+                }
+            }
+            Inline::Image(b) if !path::external(&b.2.url) && !b.2.url.starts_with('/') => {
+                let url = &mut b.2.url;
+                match self.media.load(&path::join(self.folder, url), self.context) {
+                    Ok(name) => *url = weavon_core::shared::text_owned(name),
+                    Err(error) => self.result = Err(error),
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn append_chapter(
