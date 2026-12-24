@@ -1,12 +1,13 @@
 use std::ops::Range;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Token<'a> {
     ArrayStart,
     ArrayEnd,
     DictStart,
     DictEnd,
-    Name(Vec<u8>),
+    /// The text after the slash. [`name_bytes`] reads it.
+    Name(&'a [u8]),
     HexString,
     LiteralString,
     Word(&'a [u8]),
@@ -98,7 +99,7 @@ impl<'a> Iterator for Lexer<'a> {
             }
             b'/' => {
                 let end = self.end_while(start + 1, is_regular);
-                (end, Token::Name(name(&self.bytes[start + 1..end])))
+                (end, Token::Name(&self.bytes[start + 1..end]))
             }
             byte if is_regular(byte) => {
                 let end = self.end_while(start, is_regular);
@@ -123,7 +124,7 @@ fn is_regular(byte: u8) -> bool {
         )
 }
 
-fn name(text: &[u8]) -> Vec<u8> {
+pub(crate) fn name_bytes(text: &[u8]) -> Vec<u8> {
     let digit = |at: usize| text.get(at).and_then(|&byte| char::from(byte).to_digit(16));
     let mut out = Vec::with_capacity(text.len());
     let mut at = 0;
@@ -224,7 +225,7 @@ pub(crate) fn only_entry(lexer: &mut Lexer<'_>, key: &[u8]) -> Option<Range<usiz
     loop {
         let is_key = match lexer.next()?.1 {
             Token::DictEnd => return found,
-            Token::Name(name) => name == key,
+            Token::Name(name) => name_bytes(name) == key,
             _ => return None,
         };
         let value = value(lexer)?;

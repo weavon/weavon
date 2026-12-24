@@ -10,7 +10,7 @@ use super::path::Path;
 use super::text::{Run, Text};
 use super::thin::{ThinLine, WIDE_LINE};
 use crate::budget::{Budget, Step};
-use crate::lexer::{Lexer, Token, is_whitespace, string_bytes};
+use crate::lexer::{Lexer, Token, is_whitespace, name_bytes, string_bytes};
 
 /// The looks of `/AP`. A reader draws the last two while the pointer is on
 /// the annotation.
@@ -276,14 +276,14 @@ struct Painter<'d, 's> {
 }
 
 #[derive(Default)]
-struct Strings {
-    items: Vec<PlacedString>,
+struct Strings<'c> {
+    items: Vec<PlacedString<'c>>,
     are_in_array: bool,
 }
 
-struct PlacedString {
+struct PlacedString<'c> {
     operands_before: usize,
-    bytes: Vec<u8>,
+    text: &'c [u8],
 }
 
 impl<'d, 's> Painter<'d, 's> {
@@ -355,14 +355,14 @@ impl<'d, 's> Painter<'d, 's> {
     ) -> Step<()> {
         let mut saved: Vec<State> = Vec::new();
         let mut operands: Vec<f64> = Vec::new();
-        let mut names: Vec<Vec<u8>> = Vec::new();
+        let mut name: Vec<u8> = Vec::new();
         let mut strings = Strings::default();
         let mut path = Path::default();
         let mut lexer = Lexer::new(content, 0);
         while let Some((place, token)) = lexer.next() {
             let operator = match token {
-                Token::Name(name) => {
-                    names.push(name);
+                Token::Name(text) => {
+                    name = name_bytes(text);
                     continue;
                 }
                 Token::HexString | Token::LiteralString => {
@@ -371,7 +371,7 @@ impl<'d, 's> Painter<'d, 's> {
                     }
                     strings.items.push(PlacedString {
                         operands_before: operands.len(),
-                        bytes: string_bytes(&content[place]),
+                        text: &content[place],
                     });
                     continue;
                 }
@@ -393,7 +393,6 @@ impl<'d, 's> Painter<'d, 's> {
                 Token::Word(word) => word,
                 _ => continue,
             };
-            let name = names.last().map(Vec::as_slice).unwrap_or_default();
             match operator {
                 b"q" if saved.len() == MAX_SAVED_STATES => {
                     self.give_up();
@@ -410,7 +409,7 @@ impl<'d, 's> Painter<'d, 's> {
                 b"gs" => {
                     let states = resources.get(b"ExtGState");
                     let states = self.budget.entries(self.source.doc, states)?;
-                    let entry = self.budget.entries(self.source.doc, states.get(name))?;
+                    let entry = self.budget.entries(self.source.doc, states.get(&name))?;
                     self.graphics_state(&entry, &mut state)?;
                 }
                 b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => {
@@ -425,8 +424,8 @@ impl<'d, 's> Painter<'d, 's> {
                 b"BDC" => self.has_layers = true,
                 b"g" | b"rg" | b"k" => state.fill.set_device_color(&operands),
                 b"G" | b"RG" | b"K" => state.stroke.set_device_color(&operands),
-                b"cs" => state.fill.set_space(is_device(name)),
-                b"CS" => state.stroke.set_space(is_device(name)),
+                b"cs" => state.fill.set_space(is_device(&name)),
+                b"CS" => state.stroke.set_space(is_device(&name)),
                 b"sc" | b"scn" => state.fill.set_color(&operands),
                 b"SC" | b"SCN" => state.stroke.set_color(&operands),
                 b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"S" | b"s" | b"n" => {
@@ -443,7 +442,7 @@ impl<'d, 's> Painter<'d, 's> {
                     path = Path::default();
                 }
                 b"Tf" => {
-                    let font = self.resource(resources, b"Font", name)?;
+                    let font = self.resource(resources, b"Font", &name)?;
                     state.font = Rc::new(match &font {
                         Some(font) => Font::read(self.source, font, self.budget)?,
                         None => Font::UNKNOWN,
@@ -463,11 +462,11 @@ impl<'d, 's> Painter<'d, 's> {
                     };
                     lexer.seek(end);
                 }
-                b"Do" => self.object(resources, name, state.clone(), depth)?,
+                b"Do" => self.object(resources, &name, state.clone(), depth)?,
                 _ => {}
             }
             operands.clear();
-            names.clear();
+            name.clear();
             strings = Strings::default();
         }
         Ok(())
@@ -748,7 +747,7 @@ impl<'d, 's> Painter<'d, 's> {
     fn show(
         &mut self,
         operator: &[u8],
-        strings: &Strings,
+        strings: &Strings<'_>,
         operands: &[f64],
         state: &mut State,
     ) -> Step<()> {
@@ -767,7 +766,7 @@ impl<'d, 's> Painter<'d, 's> {
                 state.text.move_line(0.0, -state.text.leading);
             }
             return match strings.items.last() {
-                Some(string) => self.string(&string.bytes, state),
+                Some(string) => self.string(string.text, state),
                 None => Ok(()),
             };
         }
@@ -778,15 +777,16 @@ impl<'d, 's> Painter<'d, 's> {
             if gap.abs() >= LEAST_TJ_GAP {
                 state.text.advance(-gap / 1000.0 * state.text.size);
             }
-            self.string(&string.bytes, state)?;
+            self.string(string.text, state)?;
         }
         Ok(())
     }
 
-    fn string(&mut self, bytes: &[u8], state: &mut State) -> Step<()> {
+    fn string(&mut self, text: &[u8], state: &mut State) -> Step<()> {
         let Target::Look(rect) = self.target else {
             return Ok(());
         };
+        let bytes = &string_bytes(text)[..];
         let text = state.text;
         let character = text.character(state.matrix);
         if !bytes.is_empty() {

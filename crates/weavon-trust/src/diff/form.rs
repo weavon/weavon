@@ -122,7 +122,7 @@ impl Diff<'_> {
         if moved || changed.iter().any(|key| !is_free(key)) {
             self.finding(FindingKind::FieldChanged, r, page);
         }
-        let has_changed = |name: &[u8]| changed.iter().any(|key| key == name);
+        let has_changed = |name: &[u8]| changed.contains(&name);
         let new_look = has_changed(b"AP") || has_changed(b"AS");
         let new_value = !self.same(old.value.as_deref(), new.value.as_deref())?;
         if !new_look && !new_value {

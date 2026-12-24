@@ -8,6 +8,7 @@ mod ink;
 mod overlay;
 mod paint;
 mod path;
+mod slots;
 mod structure;
 mod text;
 mod thin;
@@ -173,11 +174,11 @@ impl Diff<'_> {
         let before = catalog(self.before, &mut self.budget)?;
         let after = catalog(self.after, &mut self.budget)?;
         for key in self.changed_keys(&before, &after, &[b"AcroForm", b"StructTreeRoot"])? {
-            let object = after.get_ref(&key);
-            match key.as_slice() {
+            let object = after.get_ref(key);
+            match key {
                 b"DSS" => self.change(ChangeKind::ValidationData, object, None),
                 b"Extensions" | b"Version" => {
-                    let kind = self.version_change(&key, &before, &after)?;
+                    let kind = self.version_change(key, &before, &after)?;
                     self.change(kind, object, None);
                 }
                 b"Metadata" => self.change(ChangeKind::Metadata, object, None),
@@ -227,9 +228,9 @@ impl Diff<'_> {
 
     fn page(&mut self, index: usize, before: &Page, after: &Page) -> Step<()> {
         let ignored: [&[u8]; 2] = [b"Annots", b"Parent"];
-        let keys = self.changed_keys(&before.materialized(), &after.materialized(), &ignored)?;
-        for key in keys {
-            let kind = match key.as_slice() {
+        let (old, new) = (before.materialized(), after.materialized());
+        for key in self.changed_keys(&old, &new, &ignored)? {
+            let kind = match key {
                 b"Contents" => FindingKind::PageContent,
                 b"MediaBox" | b"CropBox" | b"BleedBox" | b"TrimBox" | b"ArtBox" | b"Rotate"
                 | b"UserUnit" => FindingKind::PageBox,

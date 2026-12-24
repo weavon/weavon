@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
-
 use weavon_cos::ObjRef;
 
 use super::geometry::{Extent, Point, Side, length};
+use super::slots::{Place, Slots};
 use crate::budget::{Budget, Step};
 
 pub(super) const WIDE_LINE: f64 = 4.0;
@@ -127,27 +126,6 @@ impl Part {
     }
 }
 
-type Place = [i64; 2];
-
-/// Gives the next free number to each new place of an object.
-#[derive(Default)]
-struct Slots(BTreeMap<(Option<ObjRef>, Place), usize>);
-
-impl Slots {
-    fn of(&mut self, object: Option<ObjRef>, place: Place) -> usize {
-        let next = self.0.len();
-        *self.0.entry((object, place)).or_insert(next)
-    }
-
-    fn get(&self, place: Place) -> Option<usize> {
-        self.0.get(&(None, place)).copied()
-    }
-
-    fn places(&self) -> impl Iterator<Item = Place> {
-        self.0.keys().map(|&(_, place)| place)
-    }
-}
-
 #[derive(Default)]
 struct Grid {
     slots: Slots,
@@ -193,12 +171,12 @@ impl Grid {
 
     fn find_hidden(&mut self, budget: &mut Budget) -> Step<()> {
         let mut first_blocks_of_parts = Slots::default();
-        for [x, y] in self.slots.places() {
+        for ([x, y], _) in self.slots.places() {
             for place in [[x, y], [x - 1, y], [x, y - 1], [x - 1, y - 1]] {
                 first_blocks_of_parts.of(None, place);
             }
         }
-        for [x, y] in first_blocks_of_parts.places() {
+        for ([x, y], _) in first_blocks_of_parts.places() {
             budget.take(4 * CELLS)?;
             let near = [[0, 0], [1, 0], [0, 1], [1, 1]];
             let near = near.map(|step| (step, self.slots.get([x + step[0], y + step[1]])));

@@ -123,11 +123,10 @@ impl Diff<'_> {
             _ => Vec::new(),
         };
         let lines = self.points(annotation)?;
-        let corners = rect
-            .map(Extent::from)
-            .map(|Extent { low, high }| [low, high]);
-        let points = corners.into_iter().flatten().chain(marks.iter().copied());
-        let area = Extent::of(points.chain(lines.iter().flatten().copied()));
+        let mut area = rect.map(Extent::from);
+        for points in [&marks].into_iter().chain(&lines) {
+            area = Extent::around(area, points);
+        }
         let Some(area) = area.and_then(|area| area.rect()) else {
             return Ok(None);
         };
@@ -136,15 +135,16 @@ impl Diff<'_> {
             b"Text" | b"Popup" | b"FileAttachment" | b"Underline" | b"Squiggly" => Paint::default(),
             b"Highlight" => {
                 let light = self.ink(annotation)?.light(Blend::Multiply);
-                let mut parts: Vec<Extent> = marks
-                    .chunks(4)
-                    .filter_map(|part| Extent::of(part.iter().copied()))
-                    .collect();
-                if parts.is_empty() {
-                    parts.push(area.into());
+                let mut veils = Vec::new();
+                for part in marks.chunks(4) {
+                    let part = Extent::around(None, part);
+                    veils.extend(part.map(|extent| Veil { extent, light }));
                 }
-                let veils = parts.into_iter().map(|extent| Veil { extent, light });
-                Paint::layers(veils.collect())
+                if veils.is_empty() {
+                    let extent = area.into();
+                    veils.push(Veil { extent, light });
+                }
+                Paint::layers(veils)
             }
             b"Square" | b"Circle" | b"Line" | b"Polygon" | b"PolyLine" | b"Ink" | b"Link"
             | b"Widget" => self.default_lines(annotation, area, &lines)?,

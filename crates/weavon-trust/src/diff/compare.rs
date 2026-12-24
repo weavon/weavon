@@ -64,16 +64,16 @@ impl Diff<'_> {
         self.file.get(start..start.checked_add(len)?)
     }
 
-    pub(super) fn changed_keys(
+    pub(super) fn changed_keys<'d>(
         &mut self,
-        before: &Dict,
-        after: &Dict,
+        before: &'d Dict,
+        after: &'d Dict,
         ignored: &[&[u8]],
-    ) -> Step<Vec<Vec<u8>>> {
+    ) -> Step<Vec<&'d [u8]>> {
         let mut changed = Vec::new();
         for key in keys(before, after) {
             if !ignored.contains(&key) && !self.same(before.get(key), after.get(key))? {
-                changed.push(key.to_vec());
+                changed.push(key);
             }
         }
         Ok(changed)

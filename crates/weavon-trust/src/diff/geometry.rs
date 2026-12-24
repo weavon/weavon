@@ -50,16 +50,22 @@ impl From<Rect> for Extent {
 }
 
 impl Extent {
-    pub(super) fn of(points: impl IntoIterator<Item = Point>) -> Option<Self> {
-        points.into_iter().fold(None, |extent: Option<Extent>, p| {
-            let own = Extent { low: p, high: p };
-            Some(extent.map_or(own, |extent| extent.with(own)))
-        })
+    /// Returns the least extent that holds `inside` and `points`.
+    pub(super) fn around(inside: Option<Extent>, points: &[Point]) -> Option<Self> {
+        let mut extent = inside;
+        for &point in points {
+            let own = Extent {
+                low: point,
+                high: point,
+            };
+            extent = Some(extent.map_or(own, |extent| extent.with(own)));
+        }
+        extent
     }
 
     pub(super) fn of_box([x0, y0, x1, y1]: [f64; 4], matrix: Matrix) -> Option<Self> {
         let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
-        Self::of(corners.map(|corner| apply(matrix, corner)))
+        Self::around(None, &corners.map(|corner| apply(matrix, corner)))
     }
 
     pub(super) fn size(&self) -> [f64; 2] {
