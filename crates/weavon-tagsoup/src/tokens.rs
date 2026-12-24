@@ -620,6 +620,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_other_attribute_forms_after_quoted_attributes() {
+        assert_eq!(
+            kinds("<a b=\"1\" c='2&amp;3' d=\"4\" E=5 f/>x"),
+            vec![
+                open(
+                    "a",
+                    &[("b", "1"), ("c", "2&3"), ("d", "4"), ("E", "5"), ("f", "")]
+                ),
+                close("a"),
+                text("x"),
+            ]
+        );
+        assert_eq!(
+            kinds("<a b=\"1\"c=\"2\" d=\"3"),
+            vec![open("a", &[("b", "1"), ("c", "2"), ("d", "3")])]
+        );
+        assert_eq!(kinds("</a b=\"1\" c>"), vec![close("a")]);
+    }
+
+    #[test]
+    fn repeated_references_give_the_same_text() {
+        assert_eq!(
+            kinds("&rsquo;&T&rsquo;&T&uuml;&uuml;&nosuch;&nosuch;"),
+            vec![text("\u{2019}&T\u{2019}&T\u{fc}\u{fc}&nosuch;&nosuch;")]
+        );
+    }
+
+    #[test]
     fn reads_declarations_and_processing_instructions() {
         assert_eq!(
             kinds("<!DOCTYPE html PUBLIC \"a b\">"),
@@ -698,6 +726,17 @@ mod tests {
                 text("if (a<b) { \"</p>\" }"),
                 close("SCRIPT"),
                 text("z"),
+            ]
+        );
+        assert_eq!(
+            kinds("<script? x>a<b></script><scripts>c<b>"),
+            vec![
+                open("script?", &[("x", "")]),
+                text("a<b>"),
+                close("script"),
+                open("scripts", &[]),
+                text("c"),
+                open("b", &[]),
             ]
         );
         assert_eq!(

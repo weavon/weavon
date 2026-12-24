@@ -14,11 +14,13 @@ pub use span::{AttrRange, TextSpan};
 #[cfg(test)]
 use span::{MAX_COMPACT_OFFSET, WIDE_SPAN_LEN};
 
-/// The kind of tag that the state machine reads.
+/// The kind of tag that the lexer reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TagType {
+enum TagKind {
     /// `<name`
-    Normal,
+    Open,
+    /// `</name`
+    Close,
     /// `<?name`
     Xml,
     /// `<!name`
@@ -27,23 +29,9 @@ enum TagType {
     Script,
 }
 
-/// A state inside a tag.
-#[derive(Clone, Copy)]
-enum TagState {
-    Name,
-    XmlClose,
-    BeforeAttName,
-    AttName,
-    AfterAttName,
-    BeforeAttValue,
-    AttValueQuoted(char),
-    AttValueUnquoted,
-    AfterAttValueQuoted,
-    SelfClosing,
-}
-
 /// A zero-copy-first text accumulator that appends directly into the lexer's
 /// arena whenever non-contiguous slices or decoded entities are pushed.
+#[derive(Clone, Copy)]
 enum TextBuf {
     Empty,
     Slice(usize, usize),
@@ -53,11 +41,10 @@ enum TextBuf {
 
 impl TextBuf {
     #[inline]
-    fn is_empty(&self) -> bool {
+    fn is_empty(self) -> bool {
         matches!(self, Self::Empty)
     }
 
-    #[inline]
     fn push_range(&mut self, input: &str, arena: &mut String, range: std::ops::Range<usize>) {
         if range.is_empty() {
             return;
@@ -65,87 +52,37 @@ impl TextBuf {
         match self {
             Self::Empty => *self = Self::Slice(range.start, range.end),
             Self::Slice(_, end) if *end == range.start => *end = range.end,
-            Self::Slice(start, end) => {
-                let first = input.get(*start..*end).unwrap_or("");
-                let next = input.get(range).unwrap_or("");
-                let arena_start = arena.len();
-                arena.reserve(first.len() + next.len());
-                arena.push_str(first);
-                arena.push_str(next);
-                *self = Self::Arena(arena_start);
-            }
-            Self::Arena(_) => {
-                if let Some(next) = input.get(range) {
-                    arena.push_str(next);
-                }
-            }
+            _ => self.push_str(input, arena, input.get(range).unwrap_or("")),
         }
     }
 
-    #[inline]
     fn push_str(&mut self, input: &str, arena: &mut String, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        match self {
-            Self::Empty => {
-                let arena_start = arena.len();
-                arena.push_str(text);
-                *self = Self::Arena(arena_start);
-            }
+        let start = match *self {
+            Self::Arena(start) => start,
+            Self::Empty => arena.len(),
             Self::Slice(start, end) => {
-                let first = input.get(*start..*end).unwrap_or("");
                 let arena_start = arena.len();
-                arena.reserve(first.len() + text.len());
-                arena.push_str(first);
-                arena.push_str(text);
-                *self = Self::Arena(arena_start);
+                arena.push_str(input.get(start..end).unwrap_or(""));
+                arena_start
             }
-            Self::Arena(_) => arena.push_str(text),
-        }
+        };
+        arena.push_str(text);
+        *self = Self::Arena(start);
     }
 
-    #[inline]
-    fn push_char(&mut self, input: &str, arena: &mut String, c: char) {
-        match self {
-            Self::Empty => {
-                let arena_start = arena.len();
-                arena.push(c);
-                *self = Self::Arena(arena_start);
-            }
-            Self::Slice(start, end) => {
-                let first = input.get(*start..*end).unwrap_or("");
-                let arena_start = arena.len();
-                arena.reserve(first.len() + c.len_utf8());
-                arena.push_str(first);
-                arena.push(c);
-                *self = Self::Arena(arena_start);
-            }
-            Self::Arena(_) => arena.push(c),
-        }
-    }
-
-    #[inline]
     fn push_char_ref(&mut self, input: &str, arena: &mut String, char_ref: CharRef) {
         match char_ref {
             CharRef::Verbatim(start, end) => self.push_range(input, arena, start..end),
             CharRef::Static(text) => self.push_str(input, arena, text),
-            CharRef::Char(c) => self.push_char(input, arena, c),
+            CharRef::Char(c) => self.push_str(input, arena, c.encode_utf8(&mut [0; 4])),
         }
     }
 
-    #[inline]
-    fn take_span(&mut self, arena: &str, wide_spans: &mut Vec<(usize, usize)>) -> TextSpan {
-        match std::mem::replace(self, Self::Empty) {
+    fn span(self, arena: &str, wide_spans: &mut Vec<(usize, usize)>) -> TextSpan {
+        match self {
             Self::Empty => TextSpan::EMPTY,
             Self::Slice(start, end) => encode_span(start, end - start, false, wide_spans),
-            Self::Arena(start) => {
-                let len = arena.len() - start;
-                if len == 0 {
-                    return TextSpan::EMPTY;
-                }
-                encode_span(start, len, true, wide_spans)
-            }
+            Self::Arena(start) => encode_span(start, arena.len() - start, true, wide_spans),
         }
     }
 }
@@ -158,6 +95,7 @@ enum CharRef {
 }
 
 /// How a tag ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum TagEnd {
     /// `>`
     Plain,
@@ -169,8 +107,8 @@ enum TagEnd {
 
 /// ASCII byte classification flags for fast table-driven scanning.
 const FLAG_WHITE: u8 = 1 << 0;
-/// Byte allowed in fast-path canonical attribute keys (`a..=z`, `0..=9`, `-`, `_`).
-const FLAG_ATTR_KEY_FAST: u8 = 1 << 1;
+/// Byte outside the plain attribute keys (`a..=z`, `0..=9`, `-`, `_`).
+const FLAG_ODD_KEY: u8 = 1 << 1;
 const FLAG_NAME_END: u8 = 1 << 2;
 const FLAG_ATT_NAME_END: u8 = 1 << 3;
 const FLAG_UNQUOTED_END: u8 = 1 << 4;
@@ -180,48 +118,12 @@ const FLAG_ENTITY_CHAR: u8 = 1 << 6;
 const FLAG_NON_CANONICAL: u8 = 1 << 7;
 
 const SWAR_ONES: u64 = u64::from_ne_bytes([0x01; 8]);
-#[cfg(test)]
-#[cfg(test)]
-const SWAR_LOWS: u64 = u64::from_ne_bytes([0x7f; 8]);
 const SWAR_HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
 
 #[inline(always)]
 fn swar_eq(word: u64, byte: u8) -> u64 {
     let x = word ^ (SWAR_ONES * u64::from(byte));
     x.wrapping_sub(SWAR_ONES) & !x & SWAR_HIGHS
-}
-
-/// Sets bit 7 of every byte lane in `word` that equals `byte`, with zero
-/// cross-lane borrow so `count_ones()` is always exact (even on `<=======`).
-#[cfg(test)]
-#[cfg(test)]
-#[inline(always)]
-fn swar_eq_exact(word: u64, byte: u8) -> u64 {
-    let x = word ^ (SWAR_ONES * u64::from(byte));
-    !((x & SWAR_LOWS).wrapping_add(SWAR_LOWS) | x) & SWAR_HIGHS
-}
-
-/// Counts occurrences of `<` and `=` in `bytes` using 8-byte SWAR chunks.
-#[cfg(test)]
-#[cfg(test)]
-#[inline]
-fn count_lt_and_eq(bytes: &[u8]) -> (usize, usize) {
-    let mut tags = 0usize;
-    let mut eqs = 0usize;
-    let (chunks, remainder) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        let w = u64::from_ne_bytes(*chunk);
-        tags += swar_eq_exact(w, b'<').count_ones() as usize;
-        eqs += swar_eq_exact(w, b'=').count_ones() as usize;
-    }
-    for &b in remainder {
-        if b == b'<' {
-            tags += 1;
-        } else if b == b'=' {
-            eqs += 1;
-        }
-    }
-    (tags, eqs)
 }
 
 /// Returns the first index at or after `from` where `bytes[i] == needle`, or `bytes.len()`.
@@ -288,7 +190,7 @@ fn find_two_bytes(bytes: &[u8], from: usize, n1: u8, n2: u8) -> usize {
 /// 256-byte ASCII classification table. Non-ASCII bytes (`>= 0x80`) have all
 /// stop flags clear so byte loops always stop on UTF-8 character boundaries.
 const BYTE_FLAGS: [u8; 256] = {
-    let mut table = [0u8; 256];
+    let mut table = [FLAG_ODD_KEY; 256];
     // Whitespace: ' ', '\t', '\n', '\x0c', '\r'.
     let white = [b' ', b'\t', b'\n', 0x0c, b'\r'];
     let mut i = 0;
@@ -304,7 +206,7 @@ const BYTE_FLAGS: [u8; 256] = {
     table[b'?' as usize] |= FLAG_XML_Q;
     let mut b = b'0';
     while b <= b'9' {
-        table[b as usize] |= FLAG_ENTITY_CHAR | FLAG_ATTR_KEY_FAST;
+        table[b as usize] = FLAG_ENTITY_CHAR;
         b += 1;
     }
     let mut b = b'A';
@@ -314,12 +216,12 @@ const BYTE_FLAGS: [u8; 256] = {
     }
     let mut b = b'a';
     while b <= b'z' {
-        table[b as usize] |= FLAG_ENTITY_CHAR | FLAG_ATTR_KEY_FAST;
+        table[b as usize] = FLAG_ENTITY_CHAR;
         b += 1;
     }
     table[b':' as usize] |= FLAG_ENTITY_CHAR | FLAG_NON_CANONICAL;
-    table[b'-' as usize] |= FLAG_ENTITY_CHAR | FLAG_ATTR_KEY_FAST;
-    table[b'_' as usize] |= FLAG_ENTITY_CHAR | FLAG_ATTR_KEY_FAST;
+    table[b'-' as usize] = FLAG_ENTITY_CHAR;
+    table[b'_' as usize] = FLAG_ENTITY_CHAR;
     let mut b = 0x80usize;
     while b < 256 {
         table[b] |= FLAG_NON_CANONICAL;
@@ -380,16 +282,5 @@ mod tests {
         assert_eq!(tokens.source_slice(input, src_span), Some("hello_world"));
         assert_eq!(tokens.resolve(input, arena_span), "ARENA_TEXT");
         assert_eq!(tokens.source_slice(input, arena_span), None);
-    }
-
-    #[test]
-    fn count_lt_and_eq_has_no_swar_borrow_overcount() {
-        assert_eq!(count_lt_and_eq(b"<======="), (1, 7));
-        assert_eq!(count_lt_and_eq(b"<=======<======="), (2, 14));
-        assert_eq!(count_lt_and_eq(b"<<<<<<<<"), (8, 0));
-        assert_eq!(count_lt_and_eq(b"========"), (0, 8));
-        assert_eq!(count_lt_and_eq(b"a<b=c<d=e<f=g<h="), (4, 4));
-        let repeated = "<=======".repeat(128);
-        assert_eq!(count_lt_and_eq(repeated.as_bytes()), (128, 128 * 7));
     }
 }
