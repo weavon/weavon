@@ -4,7 +4,7 @@ const DAY: i64 = 86_400;
 const WHOLE_SECONDS: usize = b"YYYYMMDDHHMMSS".len();
 
 const INVALID: DerError =
-    DerError("a time does not have the form YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ");
+    DerError(&"a time does not have the form YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ");
 
 /// Reads a UTCTime or a GeneralizedTime in the form of RFC 5280 (4.1.2.5), as
 /// seconds after 1970-01-01T00:00:00Z.

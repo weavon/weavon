@@ -267,8 +267,8 @@ fn read_signature(signature: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut outer = Reader::new(signature);
     let mut parts = outer.enter(SEQUENCE).ok()?;
     outer.finish().ok()?;
-    let r = unsigned(parts.expect(INTEGER).ok()?.value).ok()?;
-    let s = unsigned(parts.expect(INTEGER).ok()?.value).ok()?;
+    let r = unsigned(parts.value(INTEGER).ok()?).ok()?;
+    let s = unsigned(parts.value(INTEGER).ok()?).ok()?;
     parts.finish().ok()?;
     Some((r, s))
 }

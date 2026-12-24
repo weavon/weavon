@@ -38,7 +38,7 @@ const WITH_HASH: [(&[u8], SignatureAlgorithm); 6] = [
 /// Reads the content of an `AlgorithmIdentifier` (RFC 5280, 4.1.1.2), and
 /// returns the OID and the parameters.
 pub(crate) fn identifier<'a>(mut parts: Reader<'a>) -> Result<(&'a [u8], Option<Tlv<'a>>)> {
-    let id = parts.expect(OID)?.value;
+    let id = parts.value(OID)?;
     let parameters = match parts.is_empty() {
         true => None,
         false => Some(parts.any()?),
@@ -92,15 +92,15 @@ fn pss(mut parameters: Reader<'_>) -> Result<Option<SignatureAlgorithm>> {
     };
     let salt_len = match parameters.optional(context(2))? {
         Some(len) => {
-            let len = saturating_number(Reader::only(len.value, INTEGER)?.value)?;
+            let len = saturating_number(Reader::only(len.value, INTEGER)?)?;
             usize::try_from(len).unwrap_or(usize::MAX)
         }
         None => DEFAULT_SALT_LEN,
     };
     if let Some(trailer) = parameters.optional(context(3))?
-        && Reader::only(trailer.value, INTEGER)?.value != [1]
+        && Reader::only(trailer.value, INTEGER)? != [1]
     {
-        return Err(DerError("RSASSA-PSS has an unknown trailer"));
+        return Err(DerError(&"RSASSA-PSS has an unknown trailer"));
     }
     parameters.finish()?;
     Ok(hash

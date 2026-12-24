@@ -28,7 +28,7 @@ impl KeyUsage {
         let (unused, bytes) = match bit_string {
             [0, bytes @ ..] => (0, bytes),
             [unused @ 1..=7, bytes @ ..] if !bytes.is_empty() => (usize::from(*unused), bytes),
-            _ => return Err(DerError("a keyUsage has a wrong number of unused bits")),
+            _ => return Err(DerError(&"a keyUsage has a wrong number of unused bits")),
         };
         let bits = bytes.iter().take(2).enumerate();
         let bits = bits.fold(0, |all, (at, byte)| {
@@ -50,7 +50,7 @@ struct BasicConstraints {
 }
 
 /// An X.509 certificate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct Certificate {
     der: Vec<u8>,
     to_be_signed: Vec<u8>,
@@ -69,6 +69,13 @@ pub struct Certificate {
     signature: Vec<u8>,
 }
 
+/// Each other field comes from the DER bytes.
+impl PartialEq for Certificate {
+    fn eq(&self, other: &Self) -> bool {
+        self.der == other.der
+    }
+}
+
 impl Certificate {
     /// Reads a DER certificate.
     ///
@@ -81,29 +88,29 @@ impl Certificate {
         outer.finish()?;
         let to_be_signed = certificate.expect(SEQUENCE)?;
         let outer_algorithm = certificate.expect(SEQUENCE)?;
-        let signature = bit_string(certificate.expect(BIT_STRING)?.value)?;
+        let signature = bit_string(certificate.value(BIT_STRING)?)?;
         certificate.finish()?;
 
         let mut body = Reader::new(to_be_signed.value);
         let version = match body.optional(context(0))? {
             None => 1,
-            Some(field) => match Reader::only(field.value, INTEGER)?.value {
+            Some(field) => match Reader::only(field.value, INTEGER)? {
                 [1] => 2,
                 [2] => 3,
-                _ => return Err(DerError("a certificate has an unknown version")),
+                _ => return Err(DerError(&"a certificate has an unknown version")),
             },
         };
-        let serial = integer(body.expect(INTEGER)?.value)?;
-        if body.expect(SEQUENCE)?.whole != outer_algorithm.whole {
-            return Err(DerError("a certificate names two signature algorithms"));
+        let serial = integer(body.value(INTEGER)?)?;
+        if body.whole(SEQUENCE)? != outer_algorithm.whole {
+            return Err(DerError(&"a certificate names two signature algorithms"));
         }
-        let issuer = body.expect(SEQUENCE)?.whole;
+        let issuer = body.whole(SEQUENCE)?;
         let mut validity = body.enter(SEQUENCE)?;
         let not_before = read_time(validity.any()?)?;
         let not_after = read_time(validity.any()?)?;
         validity.finish()?;
-        let subject = body.expect(SEQUENCE)?.whole;
-        let public_key = public_key(body.expect(SEQUENCE)?.whole)?;
+        let subject = body.whole(SEQUENCE)?;
+        let public_key = public_key(body.whole(SEQUENCE)?)?;
         let mut found = Certificate {
             der: der.to_vec(),
             to_be_signed: to_be_signed.whole.to_vec(),
@@ -121,7 +128,7 @@ impl Certificate {
             algorithm: signature_algorithm(outer_algorithm.value, None)?,
             signature: signature.to_vec(),
         };
-        let later_field = DerError("a certificate has a field of a later version");
+        let later_field = DerError(&"a certificate has a field of a later version");
         for tag in UNIQUE_IDS {
             if body.optional(tag)?.is_some() && version < 2 {
                 return Err(later_field);
@@ -143,7 +150,7 @@ impl Certificate {
             }
             ids.sort_cold();
             if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-                damage = Some(DerError("an extension occurs two times"));
+                damage = Some(DerError(&"an extension occurs two times"));
             }
             if let Some(error) = damage {
                 return Err(error);
@@ -155,9 +162,9 @@ impl Certificate {
 
     fn extension<'a>(&mut self, mut extension: Reader<'a>) -> Result<&'a [u8]> {
         let flag = |value: Option<Tlv<'_>>| value.map_or(Ok(false), |flag| boolean(flag.value));
-        let id = extension.expect(OID)?.value;
+        let id = extension.value(OID)?;
         let critical = flag(extension.optional(BOOLEAN)?)?;
-        let value = extension.expect(OCTET_STRING)?.value;
+        let value = extension.value(OCTET_STRING)?;
         extension.finish()?;
         if id == oid::BASIC_CONSTRAINTS {
             let mut parts = Reader::enter_only(value, SEQUENCE)?;
@@ -170,17 +177,17 @@ impl Certificate {
             };
             parts.finish()?;
         } else if id == oid::KEY_USAGE {
-            let bits = Reader::only(value, BIT_STRING)?.value;
+            let bits = Reader::only(value, BIT_STRING)?;
             self.key_usage = Some(KeyUsage::read(bits)?);
         } else if id == oid::EXTENDED_KEY_USAGE {
             let mut list = Reader::enter_only(value, SEQUENCE)?;
             let mut purposes = Vec::new();
             while !list.is_empty() {
-                purposes.push(list.expect(OID)?.value);
+                purposes.push(list.value(OID)?);
             }
             self.stamps_time = critical && purposes == [oid::TIME_STAMPING];
         } else if id == oid::SUBJECT_KEY_ID {
-            self.subject_key_id = Some(Reader::only(value, OCTET_STRING)?.value.to_vec());
+            self.subject_key_id = Some(Reader::only(value, OCTET_STRING)?.to_vec());
         } else {
             self.has_unknown_critical_extension |= critical;
         }
@@ -235,22 +242,22 @@ impl Certificate {
 fn bit_string(value: &[u8]) -> Result<&[u8]> {
     match value {
         [0, bytes @ ..] => Ok(bytes),
-        _ => Err(DerError("a key or a signature is not a number of bytes")),
+        _ => Err(DerError(&"a key or a signature is not a number of bytes")),
     }
 }
 
 fn public_key(info: &[u8]) -> Result<PublicKey> {
     let mut parts = Reader::new(info).enter(SEQUENCE)?;
     let (id, parameters) = identifier(parts.enter(SEQUENCE)?)?;
-    let bytes = bit_string(parts.expect(BIT_STRING)?.value)?;
+    let bytes = bit_string(parts.value(BIT_STRING)?)?;
     parts.finish()?;
     let other = || PublicKey::Other(info.to_vec());
     Ok(if id == oid::ED25519 {
         <[u8; 32]>::try_from(bytes).map_or_else(|_| other(), PublicKey::Ed25519)
     } else if id == oid::RSA {
         let mut numbers = Reader::enter_only(bytes, SEQUENCE)?;
-        let modulus = unsigned(numbers.expect(INTEGER)?.value)?.to_vec();
-        let exponent = unsigned(numbers.expect(INTEGER)?.value)?.to_vec();
+        let modulus = unsigned(numbers.value(INTEGER)?)?.to_vec();
+        let exponent = unsigned(numbers.value(INTEGER)?)?.to_vec();
         numbers.finish()?;
         PublicKey::Rsa { modulus, exponent }
     } else if id == oid::EC_PUBLIC_KEY {

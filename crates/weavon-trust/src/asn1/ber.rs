@@ -19,7 +19,7 @@ fn value(bytes: &[u8], depth: usize) -> Result<(Vec<u8>, usize)> {
         return Ok((whole.to_vec(), whole.len()));
     };
     if tag & CONSTRUCTED == 0 || depth == MAX_DEPTH {
-        return Err(DerError("a length has an indefinite or a large form"));
+        return Err(DerError(&"a length has an indefinite or a large form"));
     }
     let is_string = tag == OCTET_STRING | CONSTRUCTED;
     let mut parts = Vec::new();
@@ -27,7 +27,7 @@ fn value(bytes: &[u8], depth: usize) -> Result<(Vec<u8>, usize)> {
     while !rest[at..].starts_with(&END) {
         let (part, len) = value(&rest[at..], depth + 1)?;
         match is_string {
-            true => parts.extend_from_slice(Reader::new(&part).expect(OCTET_STRING)?.value),
+            true => parts.extend_from_slice(Reader::new(&part).value(OCTET_STRING)?),
             false => parts.extend_from_slice(&part),
         }
         at += len;
