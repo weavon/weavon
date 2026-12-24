@@ -27,9 +27,10 @@ use std::io::ErrorKind;
 use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonKind, JsonValue, parse_value};
 use weavon_ast::walk::{Visitor, query};
-use weavon_ast::{Inline, MetaValue, Pandoc};
+use weavon_ast::{Inline, Meta, MetaValue, Pandoc};
 use weavon_core::{ByteSpan, Context, Diagnostic, Error, FileId, Result};
 
+use crate::util::push_json_str;
 use fetch::fetch_entry;
 
 /// The default path of the lockfile.
@@ -318,63 +319,85 @@ fn lock_key(cite_id: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 // JSON
 
-/// Appends a JSON string literal.
-fn json_string(out: &mut String, text: &str) {
-    crate::util::push_json_str(out, text);
+/// Appends a value of [`LockEntry::record`] as JSON.
+fn push_value(out: &mut String, value: &MetaValue) {
+    match value {
+        MetaValue::MetaMap(map) => {
+            out.push('{');
+            let mut separator = "";
+            for (key, value) in map {
+                out.push_str(separator);
+                separator = ", ";
+                push_json_str(out, key);
+                out.push_str(": ");
+                push_value(out, value);
+            }
+            out.push('}');
+        }
+        MetaValue::MetaList(list) => {
+            out.push('[');
+            let mut separator = "";
+            for value in list {
+                out.push_str(separator);
+                separator = ", ";
+                push_value(out, value);
+            }
+            out.push(']');
+        }
+        MetaValue::MetaString(text) => push_json_str(out, text),
+        _ => {}
+    }
+}
+
+fn string(text: &str) -> MetaValue {
+    MetaValue::MetaString(weavon_core::shared::text_from(text))
 }
 
 impl LockEntry {
-    /// The CSL JSON fields of the entry, in sorted key order. Each value is
-    /// JSON text.
-    fn fields(&self) -> Vec<(&'static str, String)> {
-        let mut fields = Vec::new();
-        let text = |value: &str| {
-            let mut out = String::new();
-            json_string(&mut out, value);
-            out
-        };
-        fields.push(("id", text(&self.id)));
-        fields.push(("type", text(&self.entry_type)));
-        if !self.title.is_empty() {
-            fields.push(("title", text(&self.title)));
-        }
+    /// The CSL fields of the entry, in sorted key order. The year of
+    /// `issued` is a string, as the citation processor reads it.
+    fn record(&self, id: &str, url: Option<&str>, arxiv: Option<&str>) -> Meta {
+        let mut map = Meta::default();
+        map.insert("id", string(id));
+        map.insert("type", string(&self.entry_type));
         if !self.authors.is_empty() {
-            let names: Vec<String> = self
+            let names = self
                 .authors
                 .iter()
                 .map(|(family, given)| {
-                    let mut out = String::from("{\"family\": ");
-                    json_string(&mut out, family);
+                    let mut name = Meta::default();
+                    name.insert("family", string(family));
                     if !given.is_empty() {
-                        out.push_str(", \"given\": ");
-                        json_string(&mut out, given);
+                        name.insert("given", string(given));
                     }
-                    out.push('}');
-                    out
+                    MetaValue::MetaMap(name.0)
                 })
                 .collect();
-            fields.push(("author", weavon_ast::join_text!("[", names.join(", "), "]")));
+            map.insert("author", MetaValue::MetaList(names));
         }
         if let Some(year) = self.year {
-            fields.push(("issued", format!("{{\"date-parts\": [[{}]]}}", year)));
+            let mut issued = Meta::default();
+            let parts = MetaValue::MetaList(vec![string(&year.to_string())]);
+            issued.insert("date-parts", MetaValue::MetaList(vec![parts]));
+            map.insert("issued", MetaValue::MetaMap(issued.0));
         }
         for (key, value) in [
-            ("container-title", &self.container_title),
-            ("volume", &self.volume),
-            ("issue", &self.issue),
-            ("page", &self.page),
-            ("DOI", &self.doi),
-            ("URL", &self.url),
-            ("arxiv", &self.arxiv),
-            ("PMID", &self.pmid),
-            ("ISBN", &self.isbn),
+            ("title", Some(self.title.as_str())),
+            ("container-title", self.container_title.as_deref()),
+            ("volume", self.volume.as_deref()),
+            ("issue", self.issue.as_deref()),
+            ("page", self.page.as_deref()),
+            ("DOI", self.doi.as_deref()),
+            ("URL", url),
+            ("arxiv", arxiv),
+            ("PMID", self.pmid.as_deref()),
+            ("ISBN", self.isbn.as_deref()),
         ] {
-            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
-                fields.push((key, text(value)));
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                map.insert(key, string(value));
             }
         }
-        fields.sort_cold_by_key(|&(k, _)| k);
-        fields
+        map
     }
 
     /// Reads an entry from a CSL JSON object. `key` is the lockfile key.
@@ -420,62 +443,10 @@ impl LockEntry {
     /// Returns the CSL reference as document metadata. `cite_id` is the
     /// key as the document writes it.
     fn to_meta(&self, cite_id: &str) -> MetaValue {
-        let tf = weavon_core::shared::text_from;
-        let mut map = BTreeMap::new();
-        let string = |text: &str| MetaValue::MetaString(tf(text));
-        map.insert(tf("id"), string(cite_id));
-        map.insert(tf("type"), string(&self.entry_type));
-        if !self.title.is_empty() {
-            map.insert(tf("title"), string(&self.title));
-        }
-        if !self.authors.is_empty() {
-            let names = self
-                .authors
-                .iter()
-                .map(|(family, given)| {
-                    let mut name = BTreeMap::new();
-                    name.insert(tf("family"), string(family));
-                    if !given.is_empty() {
-                        name.insert(tf("given"), string(given));
-                    }
-                    MetaValue::MetaMap(name)
-                })
-                .collect();
-            map.insert(tf("author"), MetaValue::MetaList(names));
-        }
-        if let Some(year) = self.year {
-            let mut issued = BTreeMap::new();
-            issued.insert(
-                tf("date-parts"),
-                MetaValue::MetaList(vec![MetaValue::MetaList(vec![string(&year.to_string())])]),
-            );
-            map.insert(tf("issued"), MetaValue::MetaMap(issued));
-        }
-        let url = self
-            .url
-            .clone()
-            .filter(|url| is_valid_url(url))
-            .or_else(|| {
-                self.arxiv
-                    .as_ref()
-                    .filter(|id| is_valid_arxiv(id))
-                    .map(|id| format!("https://arxiv.org/abs/{}", id))
-            });
-        for (key, value) in [
-            ("container-title", &self.container_title),
-            ("volume", &self.volume),
-            ("issue", &self.issue),
-            ("page", &self.page),
-            ("DOI", &self.doi),
-            ("URL", &url),
-            ("PMID", &self.pmid),
-            ("ISBN", &self.isbn),
-        ] {
-            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
-                map.insert(tf(key), string(value));
-            }
-        }
-        MetaValue::MetaMap(map)
+        let arxiv = self.arxiv.as_deref().filter(|id| is_valid_arxiv(id));
+        let arxiv_url = arxiv.map(|id| weavon_ast::join_text!("https://arxiv.org/abs/", id));
+        let url = self.url.as_deref().filter(|url| is_valid_url(url));
+        MetaValue::MetaMap(self.record(cite_id, url.or(arxiv_url.as_deref()), None).0)
     }
 }
 
@@ -516,11 +487,8 @@ fn first_year(text: &str) -> Option<i32> {
         let digits = window.iter().all(u8::is_ascii_digit);
         let alone =
             !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit);
-        if digits && alone {
-            std::str::from_utf8(window).ok()?.parse().ok()
-        } else {
-            None
-        }
+        let year = |year, digit: &u8| year * 10 + i32::from(digit.wrapping_sub(b'0'));
+        (digits && alone).then(|| window.iter().fold(0, year))
     })
 }
 
@@ -528,30 +496,32 @@ impl CitationLockfile {
     /// Returns the lockfile as JSON with sorted keys and a final new line.
     /// The same entries give the same bytes.
     pub fn to_json(&self) -> String {
-        let mut out = String::from("{\n  \"entries\": {\n");
-        let count = self.entries.len();
-        for (index, (key, entry)) in self.entries.iter().enumerate() {
+        let mut out = String::from("{\n  \"entries\": {");
+        let mut separator = "\n";
+        for (key, entry) in &self.entries {
+            out.push_str(separator);
+            separator = ",\n";
             out.push_str("    ");
-            json_string(&mut out, key);
-            out.push_str(": {\n");
-            let fields = entry.fields();
-            let field_count = fields.len();
-            for (field_index, (name, value)) in fields.into_iter().enumerate() {
+            push_json_str(&mut out, key);
+            out.push_str(": {");
+            let record = entry.record(&entry.id, entry.url.as_deref(), entry.arxiv.as_deref());
+            let mut separator = "\n";
+            for (name, value) in &record.0 {
+                out.push_str(separator);
+                separator = ",\n";
                 out.push_str("      ");
-                json_string(&mut out, name);
+                push_json_str(&mut out, name);
                 out.push_str(": ");
-                out.push_str(&value);
-                if field_index + 1 < field_count {
-                    out.push(',');
+                match entry.year {
+                    Some(year) if name == "issued" => {
+                        out.push_str(&weavon_ast::join_text!("{\"date-parts\": [[", year, "]]}"));
+                    }
+                    _ => push_value(&mut out, value),
                 }
-                out.push('\n');
             }
-            out.push_str("    }");
-            if index + 1 < count {
-                out.push(',');
-            }
-            out.push('\n');
+            out.push_str("\n    }");
         }
+        out.push('\n');
         out.push_str("  },\n  \"version\": ");
         crate::util::push_u64(&mut out, u64::from(self.version));
         out.push_str("\n}\n");
@@ -565,17 +535,16 @@ impl CitationLockfile {
     /// Text that is not JSON, a root that is not an object, an unknown
     /// version and an entry that is not an object give [`Error::Parse`].
     pub fn from_json(text: &str) -> Result<Self> {
+        let fail = |message: &str| Error::Parse(weavon_core::shared::text_from(message));
         let tape = parse_value(text, MAX_JSON_DEPTH).map_err(|error| {
-            Error::Parse(weavon_core::shared::text_owned(weavon_ast::join_text!(
+            fail(&weavon_ast::join_text!(
                 "the citation lockfile is not JSON: ",
                 error
-            )))
+            ))
         })?;
         let root = tape.root();
         if root.kind() != JsonKind::Object {
-            return Err(Error::Parse(weavon_core::shared::text_from(
-                "the citation lockfile is not a JSON object",
-            )));
+            return Err(fail("the citation lockfile is not a JSON object"));
         }
         let version = match root.lookup("version").map(|v| v.kind()) {
             Some(JsonKind::Number(number)) => number.parse::<u32>().ok(),
@@ -585,22 +554,22 @@ impl CitationLockfile {
         let version = version
             .filter(|version| *version == LOCKFILE_VERSION)
             .ok_or_else(|| {
-                Error::Parse(weavon_core::shared::text_owned(weavon_ast::join_text!(
+                fail(&weavon_ast::join_text!(
                     "the citation lockfile version is not ",
                     LOCKFILE_VERSION
-                )))
+                ))
             })?;
         let mut entries = BTreeMap::new();
         if let Some(list) = root.lookup("entries") {
             if list.kind() != JsonKind::Object {
-                return Err(Error::Parse(weavon_core::shared::text_from(
-                    "the lockfile `entries` is not an object",
-                )));
+                return Err(fail("the lockfile `entries` is not an object"));
             }
             for (key, value) in list.entries() {
                 if value.kind() != JsonKind::Object {
-                    return Err(Error::Parse(weavon_core::shared::text_owned(
-                        weavon_ast::join_text!("the lockfile entry ", key, " is not an object"),
+                    return Err(fail(&weavon_ast::join_text!(
+                        "the lockfile entry ",
+                        key,
+                        " is not an object"
                     )));
                 }
                 let key = lock_key(key).unwrap_or_else(|| key.to_owned());
@@ -661,7 +630,17 @@ fn read_lockfile(path: &str, context: &mut Context) -> Result<Option<CitationLoc
 
 fn lockfile_error(context: &mut Context, path: &str, error: &Error) -> Error {
     let message = weavon_ast::join_text!(path, ": ", error);
-    context.emit_diagnostic(Diagnostic::error("E_CITATION_LOCKFILE", message.clone()));
+    report(context, "E_CITATION_LOCKFILE", message, None)
+}
+
+/// Adds an error diagnostic at the first use of `cite`, and returns the
+/// matching error.
+fn report(context: &mut Context, code: &str, message: String, cite: Option<&str>) -> Error {
+    let mut diagnostic = Diagnostic::error(code, message.clone());
+    if let Some(span) = cite.and_then(|cite| key_span(context, cite)) {
+        diagnostic = diagnostic.with_span(span);
+    }
+    context.emit_diagnostic(diagnostic);
     Error::App(message.into_text())
 }
 
@@ -715,7 +694,12 @@ pub fn resolve_document_citations(
     context.check_deadline()?;
     let path = options.lockfile_path.as_str();
     let existing = read_lockfile(path, context)?;
-    let mut lockfile = existing.clone().unwrap_or_default();
+    let is_new = existing.is_none();
+    let mut lockfile = existing.unwrap_or_default();
+    let cite_of = |key: &str| {
+        let cite = cited.iter().find(|(_, known)| known == key);
+        cite.map_or("", |(cite, _)| cite.as_str())
+    };
     let missing: Vec<&str> = distinct
         .iter()
         .copied()
@@ -727,10 +711,7 @@ pub fn resolve_document_citations(
         ResolveCitationsMode::Lockfile => {
             if let Some(first) = missing.first() {
                 for key in &missing {
-                    let cite = cited
-                        .iter()
-                        .find(|(_, k)| k == key)
-                        .map_or(*key, |(cite, _)| cite.as_str());
+                    let cite = cite_of(key);
                     let mut diagnostic = Diagnostic::error(
                         "E_CITATION_UNLOCKED",
                         weavon_ast::join_text!(
@@ -746,10 +727,7 @@ pub fn resolve_document_citations(
                     }
                     context.emit_diagnostic(diagnostic);
                 }
-                let cite = cited
-                    .iter()
-                    .find(|(_, k)| k == first)
-                    .map_or(*first, |(cite, _)| cite.as_str());
+                let cite = cite_of(first);
                 let more = match missing.len() {
                     1 => String::new(),
                     count => weavon_ast::join_text!(" (", count, " keys are missing)"),
@@ -770,8 +748,7 @@ pub fn resolve_document_citations(
                     missing.len(),
                     " keys are missing)"
                 );
-                context.emit_diagnostic(Diagnostic::error("E_CITATION_NETWORK", message.clone()));
-                return Err(Error::App(message.into_text()));
+                return Err(report(context, "E_CITATION_NETWORK", message, None));
             }
             for key in &missing {
                 context.check_deadline()?;
@@ -790,20 +767,12 @@ pub fn resolve_document_citations(
                             ": ",
                             error
                         );
-                        let mut diagnostic = Diagnostic::error("E_CITATION_FETCH", message.clone());
-                        if let Some(span) = cited
-                            .iter()
-                            .find(|(_, k)| k == key)
-                            .and_then(|(cite, _)| key_span(context, cite))
-                        {
-                            diagnostic = diagnostic.with_span(span);
-                        }
-                        context.emit_diagnostic(diagnostic);
-                        return Err(Error::App(message.into_text()));
+                        let cite = Some(cite_of(key));
+                        return Err(report(context, "E_CITATION_FETCH", message, cite));
                     }
                 }
             }
-            if existing.as_ref() != Some(&lockfile) {
+            if is_new || stats.fetched > 0 {
                 let json = lockfile.to_json();
                 let limit = lockfile_limit(context);
                 if json.len() > limit {
