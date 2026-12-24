@@ -6,8 +6,9 @@ use super::*;
 use crate::reader::cmap::Font;
 
 fn is_private_use(text: &str) -> bool {
-    text.chars()
-        .any(|c| matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{10FFFF}'))
+    text.chars().any(|c| {
+        matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
