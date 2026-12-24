@@ -7,19 +7,9 @@ use weavon_core::shared::{canonical_decomposition, nfc, nfc_with_spans};
 
 use crate::fold_table;
 
-static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-    let packed = inflate_text(&fold_table::TABLES, fold_table::TEXT_BYTES);
-    let rest = &mut packed.as_str();
-    Tables {
-        mapping: RangeTable::unpack(rest),
-        composing: RangeTable::unpack(rest),
-    }
+static MAPPING: LazyLock<RangeTable> = LazyLock::new(|| {
+    RangeTable::unpack(&inflate_text(&fold_table::MAPPING, fold_table::TEXT_BYTES))
 });
-
-struct Tables {
-    mapping: RangeTable,
-    composing: RangeTable,
-}
 
 /// Returns `toNFKC_Casefold(text)` of Unicode 18.0.0. The result is in NFKC,
 /// has full case folding, and has no default ignorable code points.
@@ -38,7 +28,7 @@ pub fn fold(text: &str) -> String {
     for c in text.chars() {
         push_folded(c, &mut mapped);
     }
-    if !mapped.chars().any(composes) {
+    if mapped.chars().all(|c| never_composes(u32::from(c))) {
         return mapped;
     }
     match nfc(&mapped) {
@@ -50,12 +40,19 @@ pub fn fold(text: &str) -> String {
 fn push_folded(c: char, out: &mut String) {
     if c.is_ascii() {
         out.push(c.to_ascii_lowercase());
-        return;
+    } else {
+        push_mapped(c, out);
     }
+}
+
+// The search for a mapping stays out of the loop over the characters of a text,
+// so that the loop keeps its state in registers.
+#[inline(never)]
+fn push_mapped(c: char, out: &mut String) {
     let code = u32::from(c);
     if is_unmapped(code) {
         out.push(c);
-    } else if let Some(target) = TABLES.mapping.target(code) {
+    } else if let Some(target) = MAPPING.target(code) {
         out.push_str(target);
     } else if matches!(code, 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
         && let Some(parts) = canonical_decomposition(c)
@@ -82,12 +79,26 @@ fn is_unmapped(code: u32) -> bool {
         .any(|&(first, last)| (first..=last).contains(&code))
 }
 
-/// Returns `true` for a character that NFC can reorder or join with the
-/// character before it. A text of mapped characters without one is in NFC,
-/// as `tools/nfkc_casefold.py` checks.
-fn composes(c: char) -> bool {
-    let code = u32::from(c);
-    code >= 0x300 && !is_unmapped(code) && TABLES.composing.range(code).is_some()
+/// Returns `true` for a character of a common script that NFC does not reorder
+/// or join with the character before it. A mapped text of such characters is in
+/// NFC, and [`nfc`] would search its tables for each of them.
+fn never_composes(code: u32) -> bool {
+    if code < 0x300 {
+        return true;
+    }
+    matches!(
+        code,
+        0x370..=0x482
+            | 0x48A..=0x590
+            | 0x620..=0x64A
+            | 0x1E00..=0x20CF
+            | 0x2100..=0x2CEE
+            | 0x3001..=0x3029
+            | 0x3041..=0x3096
+            | 0x309B..=0xA66E
+            | 0xAC00..=0xD7A3
+            | 0x1F000..=0x2FFFF
+    )
 }
 
 struct FoldRange {
@@ -107,13 +118,13 @@ struct RangeTable {
 
 impl RangeTable {
     /// Unpacks the columns that `pack` in `tools/nfkc_casefold.py` writes.
-    fn unpack(packed: &mut &str) -> Self {
+    fn unpack(packed: &str) -> Self {
         let mut head = packed.chars();
         let sizes = [(); 5].map(|()| number(&mut head) as usize);
-        *packed = head.as_str();
+        let mut columns = head.as_str();
         let [mut gaps, mut spans, mut lengths, mut steps, mut others] = sizes.map(|size| {
-            let (column, rest) = packed.split_at_checked(size).unwrap_or_default();
-            *packed = rest;
+            let (column, rest) = columns.split_at_checked(size).unwrap_or_default();
+            columns = rest;
             column.chars()
         });
         let mut table = RangeTable {
@@ -154,19 +165,16 @@ impl RangeTable {
         }
     }
 
-    fn range(&self, code: u32) -> Option<&FoldRange> {
+    fn target(&self, code: u32) -> Option<&str> {
         let block = (code >> 8) as usize;
         let start = usize::from(*self.blocks.get(block)?);
         let end = usize::from(*self.blocks.get(block + 1)?);
         let in_block = self.ranges.get(start..end)?;
         let after = start + in_block.partition_point(|range| range.first <= code);
-        self.ranges
+        let range = self
+            .ranges
             .get(after.checked_sub(1)?)
-            .filter(|range| code <= range.last)
-    }
-
-    fn target(&self, code: u32) -> Option<&str> {
-        let range = self.range(code)?;
+            .filter(|range| code <= range.last)?;
         self.targets
             .get(usize::from(range.target_start)..usize::from(range.target_end))
     }
@@ -220,36 +228,50 @@ impl FoldedText {
 
 #[cfg(test)]
 mod tests {
-    use weavon_core::shared::sha256_hex;
+    use weavon_core::shared::{canonical_decomposition, combining_class, sha256_hex};
 
-    use super::{FoldedText, TABLES, UNMAPPED, composes, fold};
+    use super::{FoldedText, MAPPING, UNMAPPED, fold, never_composes};
 
     #[test]
-    fn the_unmapped_blocks_have_no_mapping_and_no_composing_character() {
+    fn the_unmapped_blocks_have_no_mapping() {
         for (first, last) in UNMAPPED {
             for code in first..=last {
-                assert_eq!(TABLES.mapping.target(code), None, "U+{code:04X}");
-                assert!(TABLES.composing.range(code).is_none(), "U+{code:04X}");
+                assert_eq!(MAPPING.target(code), None, "U+{code:04X}");
             }
         }
     }
 
     #[test]
+    fn the_blocks_that_skip_nfc_have_no_character_that_composes() {
+        for c in '\0'..=char::MAX {
+            let skipped = never_composes(u32::from(c));
+            assert!(!skipped || combining_class(c) == 0, "{c:?}");
+            for &mark in canonical_decomposition(c)
+                .unwrap_or_default()
+                .iter()
+                .skip(1)
+            {
+                assert!(!never_composes(u32::from(mark)), "{mark:?}");
+            }
+        }
+        assert!(!('\u{1100}'..='\u{11FF}').any(|jamo| never_composes(u32::from(jamo))));
+    }
+
+    #[test]
     fn every_scalar_value_keeps_its_unicode_18_fold() {
-        let (mut folds, mut scalars, mut changed, mut composing) = (String::new(), 0, 0, 0);
+        let (mut folds, mut scalars, mut changed) = (String::new(), 0, 0);
         for c in '\0'..=char::MAX {
             let text = c.to_string();
             let folded = fold(&text);
             scalars += 1;
             changed += usize::from(folded != text);
-            composing += usize::from(composes(c));
             folds.push_str(&folded);
-            folds.push(if composes(c) { '\x01' } else { '\0' });
+            folds.push('\0');
         }
-        assert_eq!((scalars, changed, composing), (1_112_064, 10_671, 1_095));
+        assert_eq!((scalars, changed), (1_112_064, 10_671));
         assert_eq!(
             sha256_hex(folds.as_bytes()),
-            "9dee299ce60045b5f617b18990ae0c35875552b122f2a4c4d026c54c1ca9dc9e"
+            "943e1c581bba5633b73379236315e9de3547a81b62a5a17b3d6695f7af32b9a2"
         );
     }
 
@@ -274,22 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn composing_characters_are_the_ones_that_nfc_joins() {
-        for c in [
-            '\u{301}',
-            '\u{3099}',
-            '\u{1161}',
-            '\u{11A8}',
-            '\u{16D67}',
-            '\u{0F71}',
-        ] {
-            assert!(composes(c), "{c:?}");
-        }
-        for c in [
-            'a', '\u{E9}', '\u{30C7}', '\u{4E00}', '\u{AC00}', '\u{1100}',
-        ] {
-            assert!(!composes(c), "{c:?}");
-        }
+    fn fold_joins_and_orders_combining_characters() {
         assert_eq!(fold("\u{30C6}\u{3099}"), "\u{30C7}");
         assert_eq!(fold("\u{1100}\u{1161}\u{11A8}"), "\u{AC01}");
         assert_eq!(fold("E\u{301}\u{323}"), "\u{1EB9}\u{301}");
