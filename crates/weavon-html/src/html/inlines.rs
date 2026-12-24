@@ -1,16 +1,32 @@
 use super::*;
-use weavon_html_core::{FastInlineConfig, fast_plain_inlines_loop};
+use weavon_html_core::{FastInlineConfig, FillConfig, fast_plain_inlines_loop};
 
 impl Html<'_> {
-    fn fast_plain_inlines(&mut self, inlines: &[Inline], i: &mut usize, wraps: bool, depth: usize) {
-        let cfg = FastInlineConfig {
-            wraps,
+    pub(crate) fn inline_config(&self, depth: usize) -> FastInlineConfig {
+        FastInlineConfig {
+            wraps: self.wraps(),
             can_nest: depth + 2 < self.max_depth,
             html5: self.html5(),
             in_link: self.in_link,
             in_cite: self.in_cite,
             plain_fragment_ok: !self.revealjs() && self.options.identifier_prefix.is_empty(),
+        }
+    }
+
+    pub(crate) fn fill_config(&self, depth: usize) -> Option<FillConfig> {
+        let inline = self.inline_config(depth);
+        let limit = match self.options.wrap_text {
+            WrapOption::WrapAuto if !self.epub() => {
+                usize::try_from(self.options.columns).unwrap_or(72)
+            }
+            _ => usize::MAX,
         };
+        (!self.may_be_indented && !self.obfuscating && depth + 5 < self.max_depth)
+            .then_some(FillConfig { inline, limit })
+    }
+
+    fn fast_plain_inlines(&mut self, inlines: &[Inline], i: &mut usize, depth: usize) {
+        let cfg = self.inline_config(depth);
         while let Some(text) = fast_plain_inlines_loop(&mut self.out, inlines, i, cfg) {
             self.text(text);
             *i += 1;
@@ -37,7 +53,6 @@ impl Html<'_> {
         mut i: usize,
         depth: usize,
     ) -> Result<()> {
-        let wraps = self.wraps();
         while i < inlines.len() {
             let start = i;
             let end = if self.cancel.is_some() || self.deadline.is_some() {
@@ -46,7 +61,7 @@ impl Html<'_> {
             } else {
                 inlines.len()
             };
-            self.fast_plain_inlines(&inlines[..end], &mut i, wraps, depth);
+            self.fast_plain_inlines(&inlines[..end], &mut i, depth);
             if i == start && i < inlines.len() {
                 self.inline(&inlines[i], depth)?;
                 i += 1;
@@ -793,6 +808,9 @@ pub(super) fn starts_math_environment(text: &str) -> bool {
         .is_some_and(|(name, _)| weavon_ast::is_name!(name, in MATH_ENVIRONMENTS))
 }
 
+pub(super) const IMAGES_WITHOUT_TABLE_LOOKUP: [&str; 6] =
+    ["png", "jpg", "jpeg", "gif", "svg", "webp"];
+
 /// Selects an HTML element for the type of media in an image target.
 fn image_element(url: &str) -> &'static str {
     if let Some(data) = url.strip_prefix("data:") {
@@ -811,12 +829,15 @@ fn image_element(url: &str) -> &'static str {
         Some(authority) => authority.split_once('/').map_or("", |(_, path)| path),
         None => path,
     };
-    let kind = path
+    let extension = path
         .rsplit('/')
         .next()
         .and_then(|name| name.rsplit_once('.'))
-        .and_then(|(_, ext)| weavon_archive::mime::by_extension(ext));
-    match kind {
+        .map(|(_, extension)| extension);
+    if extension.is_some_and(|extension| IMAGES_WITHOUT_TABLE_LOOKUP.contains(&extension)) {
+        return "img";
+    }
+    match extension.and_then(weavon_archive::mime::by_extension) {
         Some(mime) if mime.starts_with("image/") => "img",
         Some(mime) if mime.starts_with("video/") => "video",
         Some(mime) if mime.starts_with("audio/") => "audio",
