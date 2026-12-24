@@ -55,11 +55,11 @@
       "source": ".github/workflows/release.yml"
     },
     "conformancePassing": {
-      "value": 67041,
+      "value": 67143,
       "source": "spec/capabilities.json"
     },
     "conformanceTotal": {
-      "value": 67041,
+      "value": 67143,
       "source": "spec/capabilities.json"
     },
     "conformanceDeliberate": {
@@ -153,7 +153,7 @@
   },
   "facts": [
     {
-      "claim": "67,041 of 67,041 conformance units give the same output, warnings, and exit code as Pandoc 3.14 (100.00%), and 66,908 of them are byte-identical.",
+      "claim": "67,143 of 67,143 conformance units give the same output, warnings, and exit code as Pandoc 3.14 (100.00%), and 67,010 of them are byte-identical.",
       "source": "spec/baseline.json"
     },
     {

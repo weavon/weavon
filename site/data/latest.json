@@ -18,9 +18,9 @@
   ],
   "summary": {
     "conformance": {
-      "passing": 67041,
-      "total": 67041,
-      "byteIdentical": 66908,
+      "passing": 67143,
+      "total": 67143,
+      "byteIdentical": 67010,
       "skipped": 0,
       "deliberate": 0,
       "regressions": 0
@@ -532,13 +532,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 1358,
-          "total": 1358
+          "passing": 1392,
+          "total": 1392
         },
         {
           "kind": "read",
-          "passing": 799,
-          "total": 799
+          "passing": 833,
+          "total": 833
         }
       ]
     },
@@ -1014,13 +1014,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 629,
-          "total": 629
+          "passing": 663,
+          "total": 663
         },
         {
           "kind": "write",
-          "passing": 579,
-          "total": 579
+          "passing": 613,
+          "total": 613
         }
       ]
     },

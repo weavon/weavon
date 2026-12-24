@@ -7,7 +7,7 @@ Change only the rows that your change is about. Do not sort or rewrap the other 
 
 ## Conformance accounting
 
-Each of the <!-- fact:conformance_total -->67,041<!-- /fact --> non-skipped units in `conformance/expected/` passes, and `spec/baseline.json` records <!-- fact:conformance_passing -->67,041<!-- /fact --> passing units (<!-- fact:conformance_pct -->100.00%<!-- /fact -->). Compat mode gives the stop text of the oracle for the units of `I-CLI-06`, `I-JSON-01` and `I-ROFF-01`.
+Each of the <!-- fact:conformance_total -->67,143<!-- /fact --> non-skipped units in `conformance/expected/` passes, and `spec/baseline.json` records <!-- fact:conformance_passing -->67,143<!-- /fact --> passing units (<!-- fact:conformance_pct -->100.00%<!-- /fact -->). Compat mode gives the stop text of the oracle for the units of `I-CLI-06`, `I-JSON-01` and `I-ROFF-01`.
 
 Weavon does not bundle the GPL data files of Pandoc (`reference.docx`, `reference.odt`, `reference.pptx` and `epub.css`, see `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02` and `I-ODT-01`). A case whose output uses these defaults names the files in `oracle_data`. The harness gets each file from the oracle at run time and gives it to Weavon with `--data-dir`, so these units pass. Their stored results keep only a digest of the output, because the output holds parts of the data files. Without the oracle, `weavon-harness run` skips these units, names the cause and fails.
 
