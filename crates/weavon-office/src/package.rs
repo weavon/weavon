@@ -120,7 +120,11 @@ impl<'a> Package<'a> {
 
     pub(crate) fn xml(&mut self, name: &str) -> Result<PartXml> {
         let bytes = self.read(name)?;
-        (PartXml::from_bytes(&bytes, &self.xml_budget).map_err(|error| {
+        self.parse(&bytes)
+    }
+
+    pub(crate) fn parse(&self, bytes: &[u8]) -> Result<PartXml> {
+        (PartXml::from_bytes(bytes, &self.xml_budget).map_err(|error| {
             error
                 .native_refusal(self.format)
                 .unwrap_or_else(|| self.error(error.format_pandoc()))

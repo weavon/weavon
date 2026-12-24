@@ -1,20 +1,10 @@
 use weavon_core::Error;
 
-use crate::package::PartXml;
-
 use super::*;
 
-struct OpenedWorksheet<'a> {
-    package: Package<'a>,
-    xml: PartXml,
-    ns: String,
-    strings: Vec<SharedText>,
-    styles: Vec<Font>,
-    remaining_text: u64,
-}
-
+/// The cells of one window, in row order.
 struct SheetWindow<'a> {
-    occupied: Vec<((usize, usize), &'a XmlElement)>,
+    cells: Vec<SheetCell<'a>>,
     start_row: usize,
     start_col: usize,
     end_row: usize,
@@ -23,68 +13,45 @@ struct SheetWindow<'a> {
 }
 
 impl<'a> SheetWindow<'a> {
-    fn get(&self, key: (usize, usize)) -> Option<&'a XmlElement> {
-        self.occupied
-            .binary_search_by_key(&key, |&(k, _)| k)
-            .ok()
-            .map(|i| self.occupied[i].1)
+    fn is_empty(&self) -> bool {
+        self.start_row > self.end_row || self.start_col > self.end_col
+    }
+
+    /// Returns the cells of `row`, in column order.
+    fn row(&self, row: usize) -> &[SheetCell<'a>] {
+        let start = self.cells.partition_point(|cell| cell.place.0 < row);
+        let rest = self.cells.at(start..);
+        rest.at(..rest.partition_point(|cell| cell.place.0 == row))
     }
 }
 
-pub(super) fn finalize_occupied(
-    mut raw: Vec<((usize, usize), usize, &XmlElement)>,
-) -> Vec<((usize, usize), &XmlElement)> {
-    // Keep the last cell for duplicate coordinates, matching HashMap::insert.
-    raw.sort_cold_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
-    raw.dedup_by(|a, b| a.0 == b.0);
-    raw.into_iter().map(|(k, _, v)| (k, v)).collect()
+fn cell_at<'c, 'a>(row: &'c [SheetCell<'a>], col: usize) -> Option<&'c SheetCell<'a>> {
+    row.binary_search_by_key(&col, |cell| cell.place.1)
+        .ok()
+        .and_then(|at| row.get(at))
 }
 
-fn open_worksheet<'a>(
+/// Opens the workbook and returns the path of the sheet that `sheet` names.
+fn open_sheet<'a>(
     bytes: &'a [u8],
     sheet: Option<&str>,
-    load_styles: bool,
     context: &Context,
-) -> Result<Option<OpenedWorksheet<'a>>> {
-    let mut package = Package::open(bytes, context, "XLSX")?;
-    let root = package.relationships("")?;
-    let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
-        Some(rel) => target(&package, "", rel)?,
-        None => "xl/workbook.xml".into(),
-    };
-    let doc = package.xml(&workbook)?;
-    let ns = doc.root.name.ns.as_deref().unwrap_or_default().to_owned();
-    let rels = package.relationships(&workbook)?;
-    let rels_map = rel_index(rels.clone());
-
-    let sheet_entries: Vec<(String, String)> = doc
-        .root
-        .child(&ns, "sheets")
-        .into_iter()
-        .flat_map(|sheets| sheets.children_ns(&ns, "sheet"))
-        .map(|s| {
-            let name = s.attr_unqualified("name").unwrap_or_default().to_owned();
-            let id = rel_attr(s, "id").unwrap_or_default().to_owned();
-            (name, id)
-        })
-        .collect();
-    if sheet_entries.is_empty() {
+) -> Result<Option<(Book<'a>, String)>> {
+    let book = Book::open(bytes, context)?;
+    let sheets = &book.sheets;
+    let Some(first) = sheets.first() else {
         return Ok(None);
-    }
-
-    let chosen_idx = match sheet {
-        None => 0,
-        Some(raw) => {
-            let name = raw.trim();
-            if let Some(pos) = sheet_entries.iter().position(|(n, _)| n == name) {
-                pos
-            } else if let Ok(index) = name.parse::<usize>()
-                && index >= 1
-                && index <= sheet_entries.len()
-            {
-                index - 1
+    };
+    let chosen = match sheet.map(str::trim) {
+        None => first,
+        Some(name) => {
+            if let Some(found) = sheets.iter().find(|sheet| sheet.name == name).or_else(|| {
+                let number = name.parse::<usize>().ok()?;
+                sheets.get(number.checked_sub(1)?)
+            }) {
+                found
             } else {
-                let available: Vec<&str> = sheet_entries.iter().map(|(n, _)| n.as_str()).collect();
+                let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
                 return Err(crate::BoxError::from(Error::App(
                     weavon_core::shared::text_owned(weavon_data::concat5(
                         "sheet `",
@@ -97,50 +64,8 @@ fn open_worksheet<'a>(
             }
         }
     };
-
-    let (_, rel_id) = sheet_entries.at(chosen_idx);
-    let rel = rels_map
-        .get(rel_id.as_str())
-        .ok_or_else(|| package.error("Missing sheet relationship"))?;
-    let sheet_path = target(&package, &workbook, rel)?;
-
-    let mut strings = Vec::new();
-    let mut styles = Vec::new();
-    for rel in &rels {
-        if rel_kind(rel, "sharedStrings") {
-            let path = target(&package, &workbook, rel)?;
-            let xml = package.xml(&path)?;
-            strings = xml
-                .root
-                .children_ns(&ns, "si")
-                .map(|element| {
-                    SharedText::new(
-                        shared_text(element, &ns),
-                        load_styles && context.compat_mode().is_native(),
-                    )
-                })
-                .collect();
-        } else if load_styles && rel_kind(rel, "styles") {
-            let path = target(&package, &workbook, rel)?;
-            styles = font_styles(&package.xml(&path)?.root, &ns);
-        }
-    }
-
-    let remaining_text = context
-        .limits
-        .max_input_size
-        .min(package.xml_budget.limits.max_dom_bytes as u64)
-        .min((bytes.len() as u64).saturating_mul(256));
-
-    let xml = package.xml(&sheet_path)?;
-    Ok(Some(OpenedWorksheet {
-        package,
-        xml,
-        ns,
-        strings,
-        styles,
-        remaining_text,
-    }))
+    let path = book.sheet_path(Some(chosen.rel_id.as_deref().unwrap_or_default()))?;
+    Ok(Some((book, path)))
 }
 
 pub(super) fn lookup_shared_string<'a>(
@@ -156,140 +81,99 @@ pub(super) fn lookup_shared_string<'a>(
         .and_then(|index| strings.get(index))
 }
 
-fn cell_has_value(cell: &XmlElement, ns: &str, strings: &[SharedText]) -> bool {
-    match cell.attr_unqualified("t") {
-        Some("inlineStr") => cell
-            .child(ns, "is")
-            .is_some_and(|item| !shared_text(item, ns).is_empty()),
-        Some("s") => cell
-            .child(ns, "v")
-            .and_then(|v| lookup_shared_string(&v.text(), strings))
-            .is_some_and(|s| !s.text.is_empty()),
-        _ => cell.child(ns, "v").is_some_and(|v| !v.text().is_empty()),
+fn cell_has_value(cell: &SheetCell<'_>, strings: &[SharedText]) -> bool {
+    match cell.kind {
+        CellKind::Inline => cell.item.as_ref().is_some_and(|item| !item.is_empty()),
+        CellKind::Shared => {
+            lookup_shared_string(&cell.value, strings).is_some_and(|shared| !shared.text.is_empty())
+        }
+        _ => !cell.value.is_empty(),
     }
 }
 
-fn collect_sheet_window<'a>(
-    data: &'a XmlElement,
-    ns: &'a str,
+/// Drops the cells after `last_row`. Returns true when one of them has a value.
+fn cap_rows(cells: &mut Vec<SheetCell<'_>>, last_row: usize, strings: &[SharedText]) -> bool {
+    let mut truncated = false;
+    cells.retain(|cell| {
+        let keep = cell.place.0 <= last_row;
+        truncated = truncated || (!keep && cell_has_value(cell, strings));
+        keep
+    });
+    truncated
+}
+
+fn sheet_window<'a>(
+    cells: Option<Vec<SheetCell<'a>>>,
     strings: &[SharedText],
     range: Option<(usize, usize, usize, usize)>,
     max_rows: Option<usize>,
-) -> Option<SheetWindow<'a>> {
-    if max_rows == Some(0) {
-        let mut truncated = false;
-        for row in data.children_ns(ns, "row") {
-            for cell in row.children_ns(ns, "c") {
-                let Some((r, c)) = cell.attr_unqualified("r").and_then(coordinate) else {
-                    continue;
-                };
-                if let Some((r1, c1, r2, c2)) = range
-                    && (r < r1 || r > r2 || c < c1 || c > c2)
-                {
-                    continue;
-                }
-                if cell_has_value(cell, ns, strings) {
-                    truncated = true;
-                    break;
-                }
-            }
-            if truncated {
-                break;
-            }
-        }
-        return truncated.then(|| SheetWindow {
-            occupied: Vec::new(),
-            start_row: 1,
-            start_col: 1,
-            end_row: 0,
-            end_col: 0,
-            truncated: true,
-        });
-    }
-
-    let row_cap_upper = range.and_then(|(r1, _, r2, _)| {
-        max_rows.map(|m| r2.min(r1.saturating_add(m.saturating_sub(1))))
-    });
-
-    let mut raw_occupied: Vec<((usize, usize), usize, &'a XmlElement)> = Vec::new();
-    let (mut min_r, mut min_c, mut max_r, mut max_c) = (usize::MAX, usize::MAX, 0usize, 0usize);
+) -> SheetWindow<'a> {
+    let mut cells = cells.unwrap_or_default();
     let mut truncated = false;
-
-    for row in data.children_ns(ns, "row") {
-        for cell in row.children_ns(ns, "c") {
-            let Some((r, c)) = cell.attr_unqualified("r").and_then(coordinate) else {
-                continue;
-            };
-            if let Some((r1, c1, r2, c2)) = range {
-                if r < r1 || r > r2 || c < c1 || c > c2 {
-                    continue;
-                }
-                if let Some(effective_r2) = row_cap_upper
-                    && r > effective_r2
-                {
-                    if cell_has_value(cell, ns, strings) {
-                        truncated = true;
-                    }
-                    continue;
-                }
-            }
-            min_r = min_r.min(r);
-            min_c = min_c.min(c);
-            max_r = max_r.max(r);
-            max_c = max_c.max(c);
-            let seq = raw_occupied.len();
-            raw_occupied.push(((r, c), seq, cell));
-        }
-    }
-    let occupied = finalize_occupied(raw_occupied);
-
-    if occupied.is_empty() {
-        return truncated.then_some(SheetWindow {
-            occupied,
-            start_row: 1,
-            start_col: 1,
-            end_row: 0,
-            end_col: 0,
-            truncated: true,
-        });
-    }
-
-    let (start_row, start_col, mut end_row, end_col) = match range {
-        Some((r1, c1, r2, c2)) => (r1, c1, max_r.min(r2), max_c.min(c2)),
-        None => (min_r, min_c, max_r, max_c),
+    let last_row = |first: usize| match max_rows {
+        Some(0) => 0,
+        Some(rows) => first.saturating_add(rows - 1),
+        None => usize::MAX,
     };
-    if let Some(limit_rows) = max_rows {
-        let capped_end = start_row.saturating_add(limit_rows.saturating_sub(1));
-        if end_row > capped_end {
-            if !truncated
-                && occupied
-                    .iter()
-                    .any(|&((r, _), cell)| r > capped_end && cell_has_value(cell, ns, strings))
-            {
-                truncated = true;
-            }
-            end_row = capped_end;
-        }
+    if let Some((r1, c1, r2, c2)) = range {
+        cells.retain(|cell| (r1..=r2).contains(&cell.place.0) && (c1..=c2).contains(&cell.place.1));
+        truncated = cap_rows(&mut cells, last_row(r1), strings);
+    } else if max_rows == Some(0) {
+        truncated = cap_rows(&mut cells, 0, strings);
     }
-    if start_row > end_row || start_col > end_col {
-        return truncated.then(|| SheetWindow {
-            occupied: Vec::new(),
-            start_row,
-            start_col,
-            end_row: 0,
-            end_col: 0,
-            truncated: true,
-        });
-    }
-
-    Some(SheetWindow {
-        occupied,
+    keep_last(&mut cells, |cell| cell.place);
+    let columns = cells.iter().map(|cell| cell.place.1);
+    let (first_col, end_col) = (columns.clone().min(), columns.max().unwrap_or(0));
+    let mut end_row = cells.last().map_or(0, |cell| cell.place.0);
+    let (start_row, start_col) = if let Some((r1, c1, ..)) = range {
+        (r1, c1)
+    } else {
+        let first_row = cells.first().map_or(1, |cell| cell.place.0);
+        end_row = end_row.min(last_row(first_row));
+        truncated |= cap_rows(&mut cells, end_row, strings);
+        (first_row, first_col.unwrap_or(1))
+    };
+    SheetWindow {
+        cells,
         start_row,
         start_col,
         end_row,
         end_col,
         truncated,
-    })
+    }
+}
+
+fn check_width(width: usize, max_cells: usize) -> Result<()> {
+    if width <= max_cells.max(16_384) {
+        return Ok(());
+    }
+    Err(crate::BoxError::from(Error::App(
+        weavon_core::shared::text_owned(weavon_data::concat4(
+            "table width (",
+            &weavon_data::usize_str(width),
+            ") exceeds max_table_cells limit of ",
+            &weavon_data::usize_str(max_cells),
+        )),
+    )))
+}
+
+fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
+    if rows
+        .checked_mul(columns)
+        .is_some_and(|cells| cells <= max_cells)
+    {
+        return Ok(());
+    }
+    Err(crate::BoxError::from(Error::App(
+        weavon_core::shared::text_owned(weavon_data::concat_slices(&[
+            "table (",
+            &weavon_data::usize_str(rows),
+            "x",
+            &weavon_data::usize_str(columns),
+            ") exceeds max_table_cells limit of ",
+            &weavon_data::usize_str(max_cells),
+        ])),
+    )))
 }
 
 pub(super) fn extract_sheet_rows_inner<F>(
@@ -303,54 +187,26 @@ pub(super) fn extract_sheet_rows_inner<F>(
 where
     F: FnOnce(&[Cell]) -> weavon_core::Result<Vec<usize>>,
 {
-    let native = true;
-    let Some(mut opened) = open_worksheet(bytes, sheet, true, context)? else {
+    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(Vec::new());
     };
-    if max_rows == Some(0) {
-        return Ok(Vec::new());
-    }
-    let Some(data) = opened.xml.root.child(&opened.ns, "sheetData") else {
-        return Ok(Vec::new());
-    };
-    let Some(window) = collect_sheet_window(data, &opened.ns, &opened.strings, range, max_rows)
-    else {
-        return Ok(Vec::new());
-    };
-    if window.start_row > window.end_row || window.start_col > window.end_col {
+    book.load(true, book.native, false)?;
+    let part = book.package.read(&path)?;
+    let (_, cells) = read_sheet(&book.package, &part, &book.ns)?;
+    let window = sheet_window(cells, &book.strings, range, max_rows);
+    if window.is_empty() {
         return Ok(Vec::new());
     }
 
     let width = window.end_col - window.start_col + 1;
     let max_cells = context.limits.max_table_cells;
-    if width > max_cells.max(16_384) {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_owned(weavon_data::concat4(
-                "table width (",
-                &weavon_data::usize_str(width),
-                ") exceeds max_table_cells limit of ",
-                &weavon_data::usize_str(max_cells),
-            )),
-        )));
-    }
+    check_width(width, max_cells)?;
 
     // Decode only the first row in the selected window to resolve column selection.
-    let mut first_row_cells = Vec::with_capacity(width);
-    for col in window.start_col..=window.end_col {
-        let cell = match window.get((window.start_row, col)) {
-            Some(el) => decode_cell(
-                &opened.package,
-                el,
-                &opened.ns,
-                &opened.strings,
-                &opened.styles,
-                &mut opened.remaining_text,
-                native,
-            )?,
-            None => Cell::default(),
-        };
-        first_row_cells.push(cell);
-    }
+    let first_row = window.row(window.start_row);
+    let first_row_cells = (window.start_col..=window.end_col)
+        .map(|col| decode_cell(&mut book, cell_at(first_row, col)))
+        .collect::<Result<Vec<Cell>>>()?;
 
     let selected = select_columns(&first_row_cells)?;
     if selected.is_empty() {
@@ -358,19 +214,7 @@ where
     }
 
     let num_rows = window.end_row - window.start_row + 1;
-    let num_cols = selected.len();
-    if num_rows.checked_mul(num_cols).is_none_or(|n| n > max_cells) {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_owned(weavon_data::concat_slices(&[
-                "table (",
-                &weavon_data::usize_str(num_rows),
-                "x",
-                &weavon_data::usize_str(num_cols),
-                ") exceeds max_table_cells limit of ",
-                &weavon_data::usize_str(max_cells),
-            ])),
-        )));
-    }
+    check_cells(num_rows, selected.len(), max_cells)?;
 
     let mut rows = Vec::with_capacity(num_rows);
     rows.push(Row {
@@ -381,23 +225,11 @@ where
         ..Row::default()
     });
     for row_idx in (window.start_row + 1)..=window.end_row {
-        let mut cells = Vec::with_capacity(num_cols);
-        for &offset in &selected {
-            let col = window.start_col + offset;
-            let cell = match window.get((row_idx, col)) {
-                Some(el) => decode_cell(
-                    &opened.package,
-                    el,
-                    &opened.ns,
-                    &opened.strings,
-                    &opened.styles,
-                    &mut opened.remaining_text,
-                    native,
-                )?,
-                None => Cell::default(),
-            };
-            cells.push(cell);
-        }
+        let row = window.row(row_idx);
+        let cells = selected
+            .iter()
+            .map(|&offset| decode_cell(&mut book, cell_at(row, window.start_col + offset)))
+            .collect::<Result<Vec<Cell>>>()?;
         rows.push(Row {
             cells,
             ..Row::default()
@@ -423,30 +255,20 @@ pub(super) fn extract_sheet_values_inner(
     max_columns: Option<usize>,
     context: &mut Context,
 ) -> Result<SheetTable> {
-    let Some(mut opened) = open_worksheet(bytes, sheet, false, context)? else {
-        return Ok(SheetTable {
-            rows: Vec::new(),
-            truncated: false,
-        });
+    let mut table = SheetTable {
+        rows: Vec::new(),
+        truncated: false,
     };
-    let Some(data) = opened.xml.root.child(&opened.ns, "sheetData") else {
-        return Ok(SheetTable {
-            rows: Vec::new(),
-            truncated: false,
-        });
+    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
+        return Ok(table);
     };
-    let Some(window) = collect_sheet_window(data, &opened.ns, &opened.strings, range, max_rows)
-    else {
-        return Ok(SheetTable {
-            rows: Vec::new(),
-            truncated: false,
-        });
-    };
-    if window.start_row > window.end_row || window.start_col > window.end_col {
-        return Ok(SheetTable {
-            rows: Vec::new(),
-            truncated: window.truncated,
-        });
+    book.load(false, false, false)?;
+    let part = book.package.read(&path)?;
+    let (_, cells) = read_sheet(&book.package, &part, &book.ns)?;
+    let window = sheet_window(cells, &book.strings, range, max_rows);
+    table.truncated = window.truncated;
+    if window.is_empty() {
+        return Ok(table);
     }
 
     let width = window.end_col - window.start_col + 1;
@@ -461,63 +283,33 @@ pub(super) fn extract_sheet_values_inner(
         )));
     }
     let max_cells = context.limits.max_table_cells;
-    if width > max_cells.max(16_384) {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_owned(weavon_data::concat4(
-                "table width (",
-                &weavon_data::usize_str(width),
-                ") exceeds max_table_cells limit of ",
-                &weavon_data::usize_str(max_cells),
-            )),
-        )));
-    }
-
+    check_width(width, max_cells)?;
     let num_rows = window.end_row - window.start_row + 1;
-    if num_rows.checked_mul(width).is_none_or(|n| n > max_cells) {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_owned(weavon_data::concat_slices(&[
-                "table (",
-                &weavon_data::usize_str(num_rows),
-                "x",
-                &weavon_data::usize_str(width),
-                ") exceeds max_table_cells limit of ",
-                &weavon_data::usize_str(max_cells),
-            ])),
-        )));
-    }
+    check_cells(num_rows, width, max_cells)?;
 
-    let mut rows = Vec::with_capacity(num_rows);
+    table.rows.reserve_exact(num_rows);
     for row_idx in window.start_row..=window.end_row {
-        let mut cells = Vec::with_capacity(width);
-        for col in window.start_col..=window.end_col {
-            let value = match window.get((row_idx, col)) {
-                Some(el) => decode_sheet_value(
-                    &opened.package,
-                    el,
-                    &opened.ns,
-                    &opened.strings,
-                    &mut opened.remaining_text,
-                )?,
-                None => SheetValue::Empty,
-            };
-            cells.push(value);
-        }
-        rows.push(cells);
+        let row = window.row(row_idx);
+        let values = (window.start_col..=window.end_col)
+            .map(|col| {
+                cell_at(row, col).map_or(Ok(SheetValue::Empty), |cell| {
+                    decode_sheet_value(&mut book, cell)
+                })
+            })
+            .collect::<Result<Vec<SheetValue>>>()?;
+        table.rows.push(values);
     }
 
     if range.is_none() {
-        while rows
+        while table
+            .rows
             .last()
             .is_some_and(|r| r.iter().all(|c| matches!(c, SheetValue::Empty)))
         {
-            rows.pop();
+            table.rows.pop();
         }
     }
-
-    Ok(SheetTable {
-        rows,
-        truncated: window.truncated,
-    })
+    Ok(table)
 }
 
 pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
@@ -528,116 +320,55 @@ pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
     }
 }
 
-fn decode_sheet_value(
-    package: &Package<'_>,
-    cell: &XmlElement,
-    ns: &str,
-    strings: &[SharedText],
-    remaining_text: &mut u64,
-) -> Result<SheetValue> {
-    let cell_type = cell.attr_unqualified("t");
-    if cell_type == Some("inlineStr") {
-        let Some(item) = cell.child(ns, "is") else {
-            return Ok(SheetValue::Empty);
-        };
-        let text = SharedText::new(shared_text(item, ns), false);
-        *remaining_text = remaining_text
-            .checked_sub(text.bytes)
-            .ok_or_else(|| package.error("Cell text exceeds the output limit"))?;
-        return Ok(if text.text.is_empty() {
+fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<SheetValue> {
+    let text = |text: String| {
+        if text.is_empty() {
             SheetValue::Empty
         } else {
-            SheetValue::String(text.text)
-        });
-    }
-
-    let value = cell
-        .child(ns, "v")
-        .map(XmlElement::text)
-        .unwrap_or_default();
-
-    if cell_type == Some("b") {
-        if let Some(b) = parse_excel_bool(&value) {
-            return Ok(SheetValue::Bool(b));
+            SheetValue::String(text)
         }
-        return Ok(if value.is_empty() {
-            SheetValue::Empty
-        } else {
-            SheetValue::String(value.into_string())
-        });
-    }
-
-    if cell_type == Some("s") {
-        return if let Some(shared) = lookup_shared_string(&value, strings) {
-            *remaining_text = remaining_text
-                .checked_sub(shared.bytes)
-                .ok_or_else(|| package.error("Shared strings exceed the output limit"))?;
-            Ok(if shared.text.is_empty() {
-                SheetValue::Empty
+    };
+    let value = &*cell.value;
+    Ok(match cell.kind {
+        CellKind::Inline => match &cell.item {
+            Some(item) => {
+                let item = SharedText::from_item(item, false, false);
+                book.charge(item.bytes, "Cell text exceeds the output limit")?;
+                text(item.text)
+            }
+            None => SheetValue::Empty,
+        },
+        CellKind::Bool => match parse_excel_bool(value) {
+            Some(value) => SheetValue::Bool(value),
+            None => text(value.to_owned()),
+        },
+        CellKind::Shared => match lookup_shared_string(value, &book.strings) {
+            Some(shared) => {
+                let (shown, bytes) = (shared.text.clone(), shared.bytes);
+                book.charge(bytes, "Shared strings exceed the output limit")?;
+                text(shown)
+            }
+            None => SheetValue::Empty,
+        },
+        CellKind::Number | CellKind::Formula | CellKind::Error | CellKind::Other => {
+            book.charge(value.len() as u64, "Cell text exceeds the output limit")?;
+            if !matches!(cell.kind, CellKind::Formula | CellKind::Error)
+                && (is_shortest_decimal(value) || read_double(value).is_some())
+            {
+                SheetValue::Number(value.trim().to_owned())
             } else {
-                SheetValue::String(shared.text.clone())
-            })
-        } else {
-            Ok(SheetValue::Empty)
-        };
-    }
-
-    if value.is_empty() {
-        return Ok(SheetValue::Empty);
-    }
-
-    let raw = value.into_string();
-    *remaining_text = remaining_text
-        .checked_sub(raw.len() as u64)
-        .ok_or_else(|| package.error("Cell text exceeds the output limit"))?;
-
-    if matches!(cell_type, Some("str" | "e")) {
-        return Ok(SheetValue::String(raw));
-    }
-
-    if read_double(&raw).is_some() {
-        Ok(SheetValue::Number(raw.trim().to_owned()))
-    } else {
-        Ok(SheetValue::String(raw))
-    }
+                text(value.to_owned())
+            }
+        }
+    })
 }
 
-fn decode_cell(
-    package: &Package<'_>,
-    cell: &XmlElement,
-    ns: &str,
-    strings: &[SharedText],
-    styles: &[Font],
-    remaining_text: &mut u64,
-    native: bool,
-) -> Result<Cell> {
-    let value = cell
-        .child(ns, "v")
-        .map(XmlElement::text)
-        .unwrap_or_default();
-    let mut inlines = if native && cell.attr_unqualified("t") == Some("inlineStr") {
-        inline_string(package, cell, ns, remaining_text, native)?
-    } else if native && cell.attr_unqualified("t") == Some("b") {
-        bool_inlines(&value)
-    } else {
-        read_value(
-            package,
-            cell,
-            &value,
-            strings,
-            remaining_text,
-            native,
-            native,
-        )?
+fn decode_cell(book: &mut Book<'_>, cell: Option<&SheetCell<'_>>) -> Result<Cell> {
+    let Some(cell) = cell else {
+        return Ok(Cell::default());
     };
-    if let Some(style) = index(cell, "s").and_then(|id| styles.get(id)) {
-        if style.bold {
-            inlines = vec![Inline::Strong(inlines)];
-        }
-        if style.italic {
-            inlines = vec![Inline::Emph(inlines)];
-        }
-    }
+    let inlines = book.value_inlines(cell, true)?;
+    let inlines = book.styled(cell, inlines);
     Ok(Cell {
         content: if inlines.is_empty() {
             Vec::new()
