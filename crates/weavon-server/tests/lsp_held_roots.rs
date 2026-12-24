@@ -51,3 +51,18 @@ fn a_folder_above_a_workspace_root_keeps_its_place() {
 fn a_folder_above_the_folder_of_a_document_keeps_its_place() {
     a_folder_keeps_its_place(false);
 }
+
+#[test]
+fn a_document_out_of_the_workspace_does_not_hold_its_folder() {
+    let folder = Folder::new("lsp-held-outside");
+    folder.write("work/guide.md", "# Inside title {#place}\n");
+    let page = folder.write("other/docs/page.md", PAGE);
+    let path = |name: &str| folder.0.join(name);
+    let mut client = Client::start(Some(path("work").as_path()), json!({}));
+    client.open(&page, "markdown", PAGE);
+    client.at("textDocument/hover", &page, &position(PAGE, "place"));
+
+    std::fs::rename(path("other"), path("moved")).unwrap();
+    assert!(std::fs::rename(path("work"), path("moved-work")).is_err());
+    drop(client);
+}
