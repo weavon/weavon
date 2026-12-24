@@ -754,3 +754,323 @@ fn a_type_hint_names_only_an_extension_that_pandoc_does_not_know() -> Result<()>
     assert_eq!(embed_resources(input, &mut ctx)?, expected);
     Ok(())
 }
+
+fn size_limit() -> Result<String> {
+    Err(Error::App(
+        "The embedded resources exceed the size limit.".into(),
+    ))
+}
+
+fn soon() -> Option<std::time::Instant> {
+    Some(std::time::Instant::now() + std::time::Duration::from_secs(60))
+}
+
+struct CancelOnRead {
+    token: weavon_core::CancelToken,
+    contents: Vec<u8>,
+}
+
+impl Host for CancelOnRead {
+    fn read_file(&mut self, _path: &str) -> io::Result<Vec<u8>> {
+        self.token.cancel();
+        Ok(self.contents.clone())
+    }
+
+    fn fetch_url(
+        &mut self,
+        _url: &str,
+        _headers: &[(Text, Text)],
+    ) -> Result<(Vec<u8>, Option<Text>)> {
+        self.token.cancel();
+        Ok((self.contents.clone(), None))
+    }
+}
+
+fn embed_and_cancel(html: &str, contents: Vec<u8>) -> Result<String> {
+    let token = weavon_core::CancelToken::new();
+    let mut ctx = Context::new(Box::new(CancelOnRead {
+        token: token.clone(),
+        contents,
+    }));
+    ctx.set_cancel_token(Some(token));
+    embed_resources(html, &mut ctx)
+}
+
+#[test]
+fn cancellation_stops_svg_expansion_and_gzip_decoding() -> io::Result<()> {
+    let svg = b"<svg><g/></svg>".to_vec();
+    assert_eq!(
+        embed_and_cancel("<img class=inline-svg src=a.svg>", svg.clone()),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(
+        embed_and_cancel("<img src=a.svgz>", gzip(&svg)?),
+        Err(Error::Cancelled)
+    );
+    Ok(())
+}
+
+#[test]
+fn cancellation_during_a_read_stops_the_conversion() {
+    let large = vec![b'x'; 64 << 20];
+    for (html, contents) in [
+        ("<link rel=stylesheet href=a.css>", b"a{}".to_vec()),
+        (
+            "<link rel=stylesheet href=a.css>",
+            b"a { b: url(c.png) }\n".repeat(1 << 16),
+        ),
+        ("<link rel=stylesheet href=a.css>", large.clone()),
+        ("<style>@import 'a.css';</style>", large.clone()),
+        ("<img src=a.png>", b"x".to_vec()),
+        ("<img src=a.png>", large.clone()),
+        ("<img src=a.txt>", large.clone()),
+        ("<script src=a.js></script>", b"f()".to_vec()),
+        ("<script src=a.js></script>", large),
+        ("<img src=a.svg>", b"<svg/>".to_vec()),
+        ("<img src='https://example.test/a.png'>", b"x".to_vec()),
+    ] {
+        assert_eq!(
+            embed_and_cancel(html, contents).map(|output| output.len()),
+            Err(Error::Cancelled),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn a_css_scan_without_rules_stops_on_cancellation() {
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut ctx = Context::pure();
+    ctx.set_cancel_token(Some(token));
+    let result = crate::css::process(
+        &vec![b'x'; 64 << 20],
+        &crate::css::Base::Document,
+        None,
+        &mut crate::fetch::Fetcher::new(&mut ctx, None),
+    );
+    assert_eq!(
+        result.map(|(css, _)| css.len()).map_err(Error::from),
+        Err(Error::Cancelled)
+    );
+}
+
+#[test]
+fn many_distinct_references_finish_before_the_deadline() -> Result<()> {
+    let html: String = (0..100_000)
+        .map(|index| format!("<img src=\"m/{index}\">"))
+        .collect();
+    let mut ctx = Context::pure();
+    ctx.set_deadline(soon());
+    assert_eq!(embed_resources(&html, &mut ctx)?, html);
+    assert_eq!(ctx.log().len(), 100_000);
+    Ok(())
+}
+
+#[test]
+fn repeated_and_wide_inline_svgs_finish_before_the_deadline() -> Result<()> {
+    let attributes: String = (0..20_000)
+        .map(|index| format!(" a{index}=\"1\""))
+        .collect();
+    let mut ctx = files(&[
+        (
+            "wide.svg",
+            format!("<svg{attributes} a0=\"2\"><g></g></svg>").as_bytes(),
+        ),
+        (
+            "open.svg",
+            format!("<svg>{}", "<g></g>".repeat(10_000)).as_bytes(),
+        ),
+    ]);
+    ctx.set_deadline(soon());
+    assert_eq!(
+        embed_resources("<img class=inline-svg id=i src=wide.svg>", &mut ctx)?,
+        format!("<svg id=\"i\" role=\"img\"{attributes}><g></g></svg>")
+    );
+    assert_eq!(
+        embed_resources(
+            &"<img class=inline-svg src=open.svg>".repeat(5_000),
+            &mut ctx
+        )?,
+        "<img class=\"inline-svg\">".repeat(5_000)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_svg_identifier_prefix_counts_against_the_size_limit() -> Result<()> {
+    let body = "<g id=\"a\" fill=\"url(#a) url(#a)\" />".repeat(100);
+    let mut ctx = files(&[("a.svg", format!("<svg>{body}</svg>").as_bytes())]);
+    let html = format!("<img class=inline-svg id={} src=a.svg>", "p".repeat(1000));
+    let output = embed_resources(&html, &mut ctx)?;
+    ctx.limits.max_embedded_size = output.len() as u64;
+    assert_eq!(embed_resources(&html, &mut ctx)?, output);
+    ctx.limits.max_embedded_size -= 1;
+    assert_eq!(embed_resources(&html, &mut ctx), size_limit());
+    ctx.limits.max_embedded_size = 5_000;
+    assert_eq!(embed_resources(&html, &mut ctx), size_limit());
+    Ok(())
+}
+
+#[test]
+fn css_input_counts_against_the_size_limit_when_it_gives_no_output() -> Result<()> {
+    let mut ctx = files(&[("c.css", format!("/*{}*/", "x".repeat(1000)).as_bytes())]);
+    ctx.limits.max_embedded_size = 3_500;
+    let link = "<link rel=stylesheet href=c.css>";
+    assert_eq!(
+        embed_resources(&link.repeat(3), &mut ctx)?,
+        "<style type=\"text/css\"></style>".repeat(3)
+    );
+    assert_eq!(embed_resources(&link.repeat(4), &mut ctx), size_limit());
+    Ok(())
+}
+
+#[test]
+fn css_base_paths_count_against_the_size_limit() -> Result<()> {
+    let path = format!("{}c.css", "d/".repeat(500));
+    let css: String = (0..100).map(|index| format!("url(m{index})")).collect();
+    let mut ctx = files(&[(&path, css.as_bytes())]);
+    ctx.limits.max_embedded_size = 200_000;
+    let html = format!("<link rel=stylesheet href={path}>");
+    assert_eq!(
+        embed_resources(&html, &mut ctx)?,
+        format!("<style type=\"text/css\">{css}</style>")
+    );
+    ctx.limits.max_embedded_size = 50_000;
+    assert_eq!(embed_resources(&html, &mut ctx), size_limit());
+    Ok(())
+}
+
+#[test]
+fn discarded_decompressed_bytes_count_against_the_size_limit() -> io::Result<()> {
+    let bomb = gzip(&[b'x'; 10_000])?;
+    let mut damaged = gzip(&[b'x'; 900])?;
+    damaged.truncate(damaged.len() - 8);
+    let mut ctx = files(&[("bomb.png.gz", &bomb), ("bad.png.gz", &damaged)]);
+    ctx.limits.max_resource_size = 1_000;
+    ctx.limits.max_embedded_size = 2_500;
+    for (file, warnings) in [("bomb.png.gz", 2), ("bad.png.gz", 2)] {
+        let html = |count| -> String {
+            (0..count)
+                .map(|index| format!("<img src=\"{file}?{index}\">"))
+                .collect()
+        };
+        ctx.take_log_from(0);
+        assert_eq!(embed_resources(&html(2), &mut ctx), Ok(html(2)));
+        assert_eq!(
+            ctx.log()
+                .iter()
+                .filter(|message| matches!(message, LogMessage::CouldNotFetchResource(..)))
+                .count(),
+            warnings
+        );
+        assert_eq!(embed_resources(&html(4), &mut ctx), size_limit());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_oversized_gzip_resource_does_not_use_the_embedded_size_limit() -> io::Result<()> {
+    let html = "<img src=\"bomb.png.gz\"><img src=\"p.png\">";
+    for limit in [1_000, 65_536] {
+        let bomb = gzip(&vec![b'x'; 10 * limit])?;
+        let mut from_media = files(&[("p.png", b"x")]);
+        from_media.media.insert(
+            "bomb.png.gz",
+            MediaItem {
+                mime_type: "image/png".into(),
+                contents: bomb.clone(),
+            },
+        );
+        for mut ctx in [
+            files(&[("bomb.png.gz", &bomb), ("p.png", b"x")]),
+            from_media,
+        ] {
+            ctx.limits.max_resource_size = limit as u64;
+            ctx.limits.max_embedded_size = limit as u64;
+            assert_eq!(
+                embed_resources(html, &mut ctx),
+                Ok(format!("<img src=\"bomb.png.gz\"><img src=\"{PNG}\">"))
+            );
+            let warnings: Vec<_> = ctx
+                .log()
+                .iter()
+                .filter(|message| matches!(message, LogMessage::CouldNotFetchResource(..)))
+                .collect();
+            assert_eq!(
+                warnings,
+                [&LogMessage::CouldNotFetchResource(
+                    "bomb.png.gz".into(),
+                    "the resource exceeds the size limit".into()
+                )]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_import_chain_expands_to_the_default_depth_limit() -> Result<()> {
+    let depth = Context::pure().limits.max_nesting_depth;
+    let mut ctx = Context::pure();
+    for level in 0..=depth {
+        let css = format!("@import '{}.css';l{level}{{}}", level + 1);
+        ctx.media.insert(
+            format!("{level}.css"),
+            MediaItem {
+                mime_type: "text/css".into(),
+                contents: css.into_bytes(),
+            },
+        );
+    }
+    let output = embed_resources("<style>@import '0.css';</style>", &mut ctx)?;
+    assert!(output.starts_with(&format!("<style>@import '{depth}.css';l{}{{}}", depth - 1)));
+    assert!(output.ends_with("l1{}l0{}</style>"));
+    Ok(())
+}
+
+#[test]
+fn malformed_references_stay_as_text_and_values_stay_escaped() -> Result<()> {
+    let mut ctx = files(&[
+        (
+            "a.css",
+            b"url(\xff)\0url('p.png\")url(\"p.png' ) @import p.png; @import 'p.png' url(p.png",
+        ),
+        ("p.png", b"x"),
+        ("t.x", b"<'\"&>\0\x7f"),
+    ]);
+    assert!(matches!(
+        embed_resources("<img src=a.css>", &mut ctx),
+        Err(Error::Io(_))
+    ));
+    assert_eq!(
+        embed_resources(
+            "<style>\0url('p.png\")url(\"p.png' ) @import p.png; @import 'p.png' url(p.png</style>",
+            &mut ctx
+        )?,
+        "<style>\0url('p.png\")url(\"p.png') @import p.png; @import 'p.png' url(p.png</style>"
+    );
+    assert_eq!(
+        embed_resources("<img src=t.x type='text/\"&lt;'>", &mut ctx)?,
+        "<img src=\"data:text/&quot;&lt;;charset=utf-8,%3C%27%22%26%3E%00%7F\" type=\"text/&quot;&lt;\">"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_inline_svg_shares_the_raw_text_state_of_the_document() -> Result<()> {
+    let mut ctx = files(&[("a.svg", b"<svg>&lt;<style></STYLE>&lt;</svg>")]);
+    let image = "<img class=inline-svg id=i src=a.svg>";
+    assert_eq!(
+        embed_resources(
+            &format!("<script></SCRIPT>&lt;{image}&lt;</script>&lt;"),
+            &mut ctx
+        )?,
+        "<script></SCRIPT><<svg id=\"i\" role=\"img\"><<style></STYLE><</svg><</script>&lt;"
+    );
+    assert_eq!(
+        embed_resources(&format!("{image}&lt;</style>&lt;"), &mut ctx)?,
+        "<svg id=\"i\" role=\"img\">&lt;<style></STYLE><</svg><</style>&lt;"
+    );
+    Ok(())
+}
