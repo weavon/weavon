@@ -219,8 +219,8 @@ mod unix {
     #[cfg(any(target_os = "linux", test))]
     fn name_proc(error: io::Error) -> io::Error {
         match error.kind() {
-            io::ErrorKind::NotFound => io::Error::other(
-                "Weavon reads the access control list of an open file through /proc, which this system does not show",
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::other(
+                "Weavon cannot read the access control list of an open file through /proc",
             ),
             _ => error,
         }
@@ -474,10 +474,20 @@ mod unix {
         size: impl Fn() -> rustix::io::Result<usize>,
         read: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
     ) -> rustix::io::Result<Vec<u8>> {
-        let mut bytes = vec![0; size()?];
-        let length = read(&mut bytes)?;
-        bytes.truncate(length);
-        Ok(bytes)
+        const RETRIES: usize = 3;
+        let attempt = || {
+            let mut bytes = vec![0; size()?];
+            let length = read(&mut bytes)?;
+            bytes.truncate(length);
+            Ok(bytes)
+        };
+        for _ in 0..RETRIES {
+            match attempt() {
+                Err(rustix::io::Errno::RANGE) => {}
+                result => return result,
+            }
+        }
+        attempt()
     }
 
     #[cfg(test)]
