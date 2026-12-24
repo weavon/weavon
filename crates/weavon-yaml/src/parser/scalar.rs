@@ -1,135 +1,60 @@
-use super::flow::{is_flow_indicator, opened_collections, starts_item};
-use super::{Context, Parsed, Parser, Result, Scalar, Stop, Style, YamlError};
+use super::unexpected::{LESS_INDENTED, starts_item};
+use super::{
+    END, Fault, NodeId, Parser, Result, Stop, Style, byte_at, ends_token, indentation,
+    is_flow_indicator, skip_blanks,
+};
 
+/// The continuation lines of a quoted scalar need `indent` spaces.
 struct QuoteState {
     indent: usize,
     start: usize,
     kind: &'static str,
-    violation: Option<YamlError>,
+    violation: Option<Fault>,
 }
 
+const BAD_ESCAPE: &str = "invalid escape sequence, write \\\\ for a backslash or use single quotes";
+
 impl Parser<'_, '_> {
-    // The arms of `block_content` that do not start a nested block node are
-    // separate functions, so that the frame of `block_content`, which is on
-    // the stack once for each nesting level, stays small.
-
-    pub(super) fn flow_content(
-        &mut self,
-        start: usize,
-        col: usize,
-        parent: isize,
-        context: Context,
-        depth: usize,
-    ) -> Result<Parsed> {
-        self.flow.indent = usize::try_from(parent.saturating_add(1)).unwrap_or(0);
-        let value = self.flow_collection(depth)?;
-        if let Some(mapping) = self.mapping_from(start, col, context, depth)? {
-            return Ok(mapping);
-        }
-        if self.finish_line().is_err() {
-            return Err(self.unexpected_after(None));
-        }
-        Ok(Parsed::Node(value, start))
-    }
-
-    pub(super) fn mapping_from(
-        &mut self,
-        start: usize,
-        col: usize,
-        context: Context,
-        depth: usize,
-    ) -> Result<Option<Parsed>> {
-        let end = self.pos;
-        self.skip_spaces();
-        if self.peek() != Some(':') {
-            self.pos = end;
-            return Ok(None);
-        }
-        if !matches!(self.peek_second(), None | Some(' ' | '\t' | '\n')) {
-            if context.own_line() {
-                self.bump();
-                return Err(self.unexpected_after_colon());
-            }
-            return Err(self.unexpected_after(None));
-        }
-        if self.slice(start, end).contains('\n') {
-            return Err(self.error(self.pos, "unexpected ':', a key must be on a single line"));
-        }
-        if !context.own_line() {
-            return Err(self.unexpected_colon());
-        }
-        self.rewind(start);
-        Ok(Some(Parsed::Node(self.block_mapping(col, depth)?, start)))
-    }
-
-    pub(super) fn quoted_content(
-        &mut self,
-        quote: char,
-        start: usize,
-        col: usize,
-        parent: isize,
-        context: Context,
-        depth: usize,
-    ) -> Result<Parsed> {
-        let indent = usize::try_from(parent.saturating_add(1)).unwrap_or(0);
-        let text = self.quoted(quote, indent)?;
-        if let Some(mapping) = self.mapping_from(start, col, context, depth)? {
-            return Ok(mapping);
-        }
-        if self.finish_line().is_err() {
-            return Err(self.unexpected_after(None));
-        }
-        Ok(Parsed::Scalar(Scalar {
-            text,
-            style: if quote == '"' {
-                Style::DoubleQuoted
-            } else {
-                Style::SingleQuoted
-            },
-            pos: start,
-        }))
-    }
-
     /// Finds where a plain scalar stops on the current line. Returns the end
-    /// of its last character that is not a space, and the reason.
+    /// of its last character that is not a space, and the reason. Only spaces
+    /// and tabs are between that end and the character that stops the scalar.
     pub(super) fn scan_plain(&self, flow: bool) -> (usize, Stop) {
-        let base = self.pos;
-        let mut end = base;
-        let mut after_space = false;
-        let mut chars = self.rest().char_indices().peekable();
-        while let Some((i, c)) = chars.next() {
+        let bytes = self.rest().as_bytes();
+        let mut end = 0;
+        let mut stop = Stop::Eol;
+        for (i, &b) in bytes.iter().enumerate() {
             crate::steps::add(1);
-            let at = base + i;
-            let next = chars.peek().map(|(_, n)| *n);
-            match c {
-                '\n' => return (end, Stop::Eol),
-                '#' if after_space => return (end, Stop::Comment),
-                ':' if matches!(next, None | Some(' ' | '\t' | '\n'))
-                    || (flow && next.is_some_and(is_flow_indicator)) =>
-                {
-                    return (end, Stop::Colon(at));
+            stop = match b {
+                b'\n' => break,
+                b' ' | b'\t' => continue,
+                b'#' if end < i => Stop::Comment,
+                b':' => {
+                    let next = bytes.get(i + 1).copied().unwrap_or(END);
+                    if ends_token(next) || (flow && is_flow_indicator(next)) {
+                        Stop::Colon
+                    } else {
+                        Stop::Eol
+                    }
                 }
-                c if flow && is_flow_indicator(c) => return (end, Stop::Flow),
-                ' ' | '\t' => {
-                    after_space = true;
-                    continue;
-                }
-                _ => {}
+                _ if flow && is_flow_indicator(b) => Stop::Flow,
+                _ => Stop::Eol,
+            };
+            if stop != Stop::Eol {
+                break;
             }
-            after_space = false;
-            end = at + c.len_utf8();
+            end = i + 1;
         }
-        (end, Stop::Eol)
+        (self.pos + end, stop)
     }
 
-    pub(super) fn block_plain(&mut self, parent: isize) -> Result<Scalar> {
+    pub(super) fn block_plain(&mut self, parent: isize) -> Result<NodeId> {
         let start = self.pos;
         let (end, mut stop) = self.scan_plain(false);
         let mut text = self.slice(start, end).to_string();
         self.pos = end;
         while stop == Stop::Eol {
             self.skip_spaces();
-            if self.peek() != Some('\n') {
+            if self.peek() != b'\n' {
                 break;
             }
             let line_end = self.pos;
@@ -138,39 +63,33 @@ impl Parser<'_, '_> {
             loop {
                 let line_start = self.pos;
                 self.skip_spaces();
-                if self.peek() == Some('\n') {
-                    self.pos += 1;
-                    empty_lines += 1;
-                } else {
+                if self.peek() != b'\n' {
                     self.pos = line_start;
                     break;
                 }
+                self.pos += 1;
+                empty_lines += 1;
             }
-            let n = self.rest().bytes().take_while(|b| *b == b' ').count();
+            let n = indentation(self.rest());
             self.pos += n;
-            if self.eof() || n as isize <= parent {
+            let comment = self.peek() == b'#';
+            if self.eof() || n as isize <= parent || comment {
+                if comment && n as isize > parent {
+                    stop = Stop::Comment;
+                }
                 self.pos = line_end;
-                break;
-            }
-            if self.peek() == Some('#') {
-                self.pos = line_end;
-                stop = Stop::Comment;
                 break;
             }
             self.skip_spaces();
             let line_start = self.pos;
             let (end, next_stop) = self.scan_plain(false);
-            if let Stop::Colon(colon) = next_stop {
-                self.pos = colon;
+            self.pos = end;
+            if next_stop == Stop::Colon {
+                self.skip_spaces();
                 return Err(self.unexpected_colon());
             }
-            if empty_lines == 0 {
-                text.push(' ');
-            } else {
-                text.push_str(&"\n".repeat(empty_lines));
-            }
+            fold(&mut text, empty_lines);
             text.push_str(self.slice(line_start, end));
-            self.pos = end;
             stop = next_stop;
         }
         if self.finish_line().is_err() {
@@ -179,80 +98,65 @@ impl Parser<'_, '_> {
         if stop == Stop::Comment {
             let line_start = self.pos;
             self.skip_blank_lines();
-            let n = self.rest().bytes().take_while(|b| *b == b' ').count();
+            let n = indentation(self.rest());
             if !self.eof() && n as isize > parent {
                 self.pos += n;
                 return Err(self.unexpected_line(Some(&text)));
             }
             self.pos = line_start;
         }
-        Ok(Scalar {
-            text,
-            style: Style::Plain,
-            pos: start,
-        })
+        Ok(self.scalar(start, text, Style::Plain))
     }
 
-    pub(super) fn block_scalar(&mut self, parent: isize) -> Result<Scalar> {
+    pub(super) fn block_scalar(&mut self, parent: isize) -> Result<NodeId> {
         let start = self.pos;
-        let literal = self.bump() == Some('|');
+        let style = if self.peek() == b'|' {
+            Style::Literal
+        } else {
+            Style::Folded
+        };
         let mut chomp = None;
-        let mut explicit = None;
+        let mut digit = None;
         loop {
-            match self.peek() {
-                Some('-') if chomp.is_none() => chomp = Some(Chomp::Strip),
-                Some('+') if chomp.is_none() => chomp = Some(Chomp::Keep),
-                Some('0') if explicit.is_none() => return Err(self.indent_indicator_error()),
-                Some(c @ '1'..='9') if explicit.is_none() => explicit = c.to_digit(10),
-                Some('0'..='9') => return Err(self.indent_indicator_error()),
-                _ => break,
-            }
             self.bump();
-        }
-        let chomp = chomp.unwrap_or(Chomp::Clip);
-        match self.peek() {
-            None | Some('\n') => {}
-            Some(' ' | '\t') => {
-                self.skip_spaces();
-                if !self.at_comment_or_eol() {
-                    return Err(self.error(
-                        self.pos,
-                        "the content of a block scalar starts on the next line",
+            match self.peek() {
+                b'-' if chomp.is_none() => chomp = Some(Chomp::Strip),
+                b'+' if chomp.is_none() => chomp = Some(Chomp::Keep),
+                b @ b'1'..=b'9' if digit.is_none() => digit = Some(b - b'0'),
+                b'0'..=b'9' => {
+                    return Err(self.error_here(
+                        "the indentation indicator of a block scalar must be from 1 to 9",
                     ));
                 }
+                _ => break,
             }
-            Some(_) => return Err(self.error(start, "invalid block scalar header")),
+        }
+        if !ends_token(self.peek()) {
+            return Err(self.error(start, "invalid block scalar header"));
+        }
+        self.skip_spaces();
+        if !self.at_comment_or_eol() {
+            return Err(self.error_here("the content of a block scalar starts on the next line"));
         }
         let _ = self.finish_line();
-        let indent = match explicit {
-            Some(digit) => (parent.max(0) + digit as isize) as usize,
+        let indent = match digit {
+            Some(digit) => (parent.max(0) + isize::from(digit)) as usize,
             None => self.detect_indent(parent)?,
         };
         let mut lines: Vec<&str> = Vec::new();
         while !self.eof() {
-            let rest = self.rest();
-            let line = rest.split('\n').next().unwrap_or("");
-            let n = line.bytes().take_while(|b| *b == b' ').count();
-            let skip = (line.len() + 1).min(rest.len());
-            if n == line.len() || n >= indent {
-                lines.push(line.get(indent..).unwrap_or(""));
-                self.pos += skip;
-                continue;
+            let line = self.line();
+            let n = indentation(line);
+            if n != line.len() && n < indent {
+                break;
             }
-            break;
+            lines.push(line.get(indent..).unwrap_or(""));
+            self.pos = (self.pos + line.len() + 1).min(self.text.len());
         }
-        let has_text = lines.iter().any(|l| l.bytes().any(|b| b != b' '));
+        let has_text = lines.iter().any(|l| indentation(l) < l.len());
         self.after_block_scalar(start, indent, has_text)?;
-        let (text, style) = if literal {
-            (literal_text(&lines, chomp), Style::Literal)
-        } else {
-            (folded_text(&lines, chomp), Style::Folded)
-        };
-        Ok(Scalar {
-            text,
-            style,
-            pos: start,
-        })
+        let text = block_text(&lines, style, chomp.unwrap_or(Chomp::Clip));
+        Ok(self.scalar(start, text, style))
     }
 
     /// Checks the first line below a block scalar and its comment lines. Pandoc
@@ -263,61 +167,44 @@ impl Parser<'_, '_> {
     fn after_block_scalar(&self, header: usize, indent: usize, has_text: bool) -> Result<()> {
         let line_start = self.slice(0, header).rfind('\n').map_or(0, |i| i + 1);
         let header_line = self.slice(line_start, header);
-        let low = header_line.bytes().take_while(|b| *b == b' ').count();
-        let opened = opened_collections(header_line);
         let mut at = self.pos;
         let mut after_comment = false;
         let mut first_tab = None;
         for line in self.rest().split('\n') {
-            let n = line.bytes().take_while(|b| *b == b' ').count();
-            let tab_error = |pos| self.error(pos, "tabs cannot be used for indentation");
-            match line.as_bytes().get(n) {
-                None => {}
-                Some(b'#') => after_comment = true,
-                Some(b'\t') => {
-                    let content = line[n..].trim_start_matches([' ', '\t']);
-                    if !content.is_empty() && !content.starts_with('#') {
-                        if after_comment
-                            && first_tab.is_none()
-                            && let Some(ch) = content.chars().next()
-                        {
-                            return Err(self.error(
-                                at + line.len() - content.len(),
-                                format!("unexpected {ch:?}"),
-                            ));
-                        }
-                        return Err(tab_error(first_tab.unwrap_or(at + n)));
-                    }
-                    if !after_comment {
-                        first_tab.get_or_insert(at + n);
-                    }
-                }
-                Some(_) => {
-                    if let Some(pos) = first_tab {
-                        return Err(tab_error(pos));
-                    }
-                    if n <= low
-                        || (has_text && n >= indent)
-                        || opened.contains(&(n, starts_item(&line[n..])))
-                    {
-                        return Ok(());
-                    }
-                    return Err(self.error(
-                        at + n,
-                        "unexpected indentation, the line has less indentation than the block scalar above it",
-                    ));
-                }
-            }
+            let n = indentation(line);
+            let text = line.get(n..).unwrap_or("");
+            let start = at + n;
             at += line.len() + 1;
+            if text.starts_with('#') {
+                after_comment = true;
+            } else if text.starts_with('\t') {
+                let content = skip_blanks(text);
+                match content.chars().next() {
+                    None | Some('#') => {
+                        if !after_comment {
+                            first_tab.get_or_insert(start);
+                        }
+                    }
+                    Some(c) if after_comment && first_tab.is_none() => {
+                        let pos = start + text.len() - content.len();
+                        return Err(self.error(pos, format!("unexpected {c:?}")));
+                    }
+                    Some(_) => return Err(self.tab_error(first_tab.unwrap_or(start))),
+                }
+            } else if !text.is_empty() {
+                if let Some(pos) = first_tab {
+                    return Err(self.tab_error(pos));
+                }
+                if n <= indentation(header_line)
+                    || (has_text && n >= indent)
+                    || opens_collection(header_line, n, starts_item(text))
+                {
+                    return Ok(());
+                }
+                return Err(self.error(start, LESS_INDENTED));
+            }
         }
         Ok(())
-    }
-
-    fn indent_indicator_error(&self) -> YamlError {
-        self.error(
-            self.pos,
-            "the indentation indicator of a block scalar must be from 1 to 9",
-        )
     }
 
     /// Finds the indentation of a block scalar from its first line with text.
@@ -328,7 +215,7 @@ impl Parser<'_, '_> {
         let mut longest_at = self.pos;
         let mut at = self.pos;
         for line in self.rest().split('\n') {
-            let n = line.bytes().take_while(|b| *b == b' ').count();
+            let n = indentation(line);
             if n < line.len() {
                 if n as isize > parent {
                     if longest_blank > n.max(minimum) {
@@ -337,7 +224,7 @@ impl Parser<'_, '_> {
                             "a leading empty line of a block scalar has more spaces than the first non-empty line",
                         ));
                     }
-                    return Ok(n.max(minimum));
+                    longest_blank = n;
                 }
                 break;
             }
@@ -354,58 +241,74 @@ impl Parser<'_, '_> {
         self.slice(start, self.pos).contains('\n')
     }
 
-    pub(super) fn quoted(&mut self, quote: char, indent: usize) -> Result<String> {
-        let double = quote == '"';
-        let state = QuoteState {
+    pub(super) fn quoted(&mut self, indent: usize) -> Result<NodeId> {
+        let start = self.pos;
+        let quote = self.peek();
+        let double = quote == b'"';
+        let mut state = QuoteState {
             indent,
-            start: self.pos,
+            start,
             kind: if double { "double" } else { "single" },
             violation: None,
         };
-        if double {
-            self.double_quoted(state)
-        } else {
-            self.single_quoted(state)
-        }
-    }
-
-    fn double_quoted(&mut self, mut state: QuoteState) -> Result<String> {
         self.bump();
         let mut out = String::new();
+        // The part of the text that the folding of a line cannot shorten.
         let mut floor = 0;
         loop {
+            let run = self
+                .rest()
+                .bytes()
+                .position(|b| b == quote || b == b'\n' || (double && b == b'\\'));
+            let Some(run) = run else {
+                self.pos = self.text.len();
+                return Err(self.unterminated_quote(&state));
+            };
+            crate::steps::add(run);
+            out.push_str(self.slice(self.pos, self.pos + run));
+            self.pos += run;
             let at = self.pos;
-            match self.bump() {
-                None => return Err(self.error(state.start, "unterminated double-quoted scalar")),
-                Some('"') => return self.end_quoted(out, state),
-                Some('\n') => {
-                    self.fold_quoted_continuation(&mut out, floor, &mut state);
-                    floor = out.len();
-                }
-                Some('\\') => {
-                    match self.bump() {
-                        None => {
-                            return Err(
-                                self.error(state.start, "unterminated double-quoted scalar")
-                            );
-                        }
-                        Some('\n') => loop {
-                            // An escaped line break keeps the empty lines after it.
-                            self.quote_line(&mut state);
-                            self.skip_spaces();
-                            if self.peek() != Some('\n') {
-                                break;
-                            }
-                            self.pos += 1;
-                            out.push('\n');
-                        },
-                        Some(c) => out.push(self.escape(c, at)?),
+            let stop = self.peek();
+            self.bump();
+            match stop {
+                b'\n' => self.fold_quoted_continuation(&mut out, floor, &mut state),
+                b'\\' => match self.peek_char() {
+                    None => return Err(self.unterminated_quote(&state)),
+                    Some('\n') => {
+                        // An escaped line break keeps the empty lines after it.
+                        self.pos += 1;
+                        let empty_lines = self.quoted_empty_lines(&mut state);
+                        push_breaks(&mut out, empty_lines);
                     }
-                    floor = out.len();
+                    Some(c) => {
+                        self.pos += c.len_utf8();
+                        out.push(self.escape(c, at)?);
+                    }
+                },
+                _ if !double && self.peek() == quote => {
+                    self.bump();
+                    out.push('\'');
                 }
-                Some(c) => out.push(c),
+                _ => break,
             }
+            floor = out.len();
         }
+        if let Some(error) = self.quote_error(state) {
+            return Err(error);
+        }
+        let style = if double {
+            Style::DoubleQuoted
+        } else {
+            Style::SingleQuoted
+        };
+        Ok(self.scalar(start, out, style))
+    }
+
+    fn unterminated_quote(&self, state: &QuoteState) -> Fault {
+        self.error(
+            state.start,
+            format!("unterminated {}-quoted scalar", state.kind),
+        )
     }
 
     fn escape(&mut self, c: char, at: usize) -> Result<char> {
@@ -427,75 +330,45 @@ impl Parser<'_, '_> {
             'x' => 2,
             'u' => 4,
             'U' => 8,
-            _ => {
-                return Err(self.error(
-                    at,
-                    "invalid escape sequence, write \\\\ for a backslash or use single quotes",
-                ));
-            }
+            _ => return Err(self.error(at, BAD_ESCAPE)),
         };
-        let hex = self.rest().get(..digits).unwrap_or("");
+        let hex = self.slice(self.pos, self.pos + digits);
         let code = if hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
         } else {
             None
         };
-        match code {
-            Some(ch) => {
-                self.pos += digits;
-                Ok(ch)
-            }
-            None if self.rest().starts_with(|c: char| c.is_ascii_hexdigit()) => {
-                Err(self.error(at, "invalid escape sequence"))
-            }
-            None => Err(self.error(
-                at,
-                "invalid escape sequence, write \\\\ for a backslash or use single quotes",
-            )),
+        if let Some(c) = code {
+            self.pos += digits;
+            return Ok(c);
         }
-    }
-
-    fn single_quoted(&mut self, mut state: QuoteState) -> Result<String> {
-        self.bump();
-        let mut out = String::new();
-        let mut floor = 0;
-        loop {
-            match self.bump() {
-                None => return Err(self.error(state.start, "unterminated single-quoted scalar")),
-                Some('\'') if self.peek() == Some('\'') => {
-                    self.bump();
-                    out.push('\'');
-                    floor = out.len();
-                }
-                Some('\'') => return self.end_quoted(out, state),
-                Some('\n') => {
-                    self.fold_quoted_continuation(&mut out, floor, &mut state);
-                    floor = out.len();
-                }
-                Some(c) => out.push(c),
-            }
-        }
+        let message = if self.peek().is_ascii_hexdigit() {
+            "invalid escape sequence"
+        } else {
+            BAD_ESCAPE
+        };
+        Err(self.error(at, message))
     }
 
     fn fold_quoted_continuation(&mut self, out: &mut String, floor: usize, state: &mut QuoteState) {
         while out.len() > floor && out.ends_with([' ', '\t']) {
             out.pop();
         }
+        fold(out, self.quoted_empty_lines(state));
+    }
+
+    /// Goes to the text of the next line with text and returns the number of
+    /// empty lines before it.
+    fn quoted_empty_lines(&mut self, state: &mut QuoteState) -> usize {
         let mut empty_lines = 0;
         loop {
             self.quote_line(state);
             self.skip_spaces();
-            if self.peek() == Some('\n') {
-                self.pos += 1;
-                empty_lines += 1;
-            } else {
-                break;
+            if self.peek() != b'\n' {
+                return empty_lines;
             }
-        }
-        if empty_lines == 0 {
-            out.push(' ');
-        } else {
-            out.push_str(&"\n".repeat(empty_lines));
+            self.pos += 1;
+            empty_lines += 1;
         }
     }
 
@@ -506,47 +379,62 @@ impl Parser<'_, '_> {
     ///
     /// Pandoc reports a bad line only when the scalar ends.
     fn quote_line(&self, state: &mut QuoteState) {
-        let n = self.rest().bytes().take_while(|b| *b == b' ').count();
+        let n = indentation(self.rest());
         if n >= state.indent || state.violation.is_some() {
             return;
         }
-        let after = self.rest().get(n..).unwrap_or("");
-        let line = after.split('\n').next().unwrap_or("");
-        let message = if after.starts_with('\t') {
-            "tabs cannot be used for indentation".to_string()
-        } else if line.is_empty() {
-            return;
-        } else {
-            format!(
-                "invalid indentation of a line in a {}-quoted scalar",
-                state.kind
-            )
+        let at = self.pos + n;
+        state.violation = match byte_at(self.text, at) {
+            END | b'\n' => return,
+            b'\t' => Some(self.tab_error(at)),
+            _ => Some(self.error(
+                at,
+                format!(
+                    "invalid indentation of a line in a {}-quoted scalar",
+                    state.kind
+                ),
+            )),
         };
-        state.violation = Some(self.error(self.pos + n, message));
     }
 
     /// When a line of the scalar has too little indentation and text that cannot
     /// follow a scalar comes after the scalar, Pandoc takes the quote as the
     /// start of a different scalar.
-    fn end_quoted(&self, text: String, state: QuoteState) -> Result<String> {
-        let Some(violation) = state.violation else {
-            return Ok(text);
-        };
+    fn quote_error(&self, mut state: QuoteState) -> Option<Fault> {
+        let violation = state.violation.take()?;
         let rest = self.rest();
-        let after = rest.trim_start_matches([' ', '\t']);
-        let ends = match after.chars().next() {
-            None | Some('\n' | ':' | ',' | ']' | '}') => true,
-            Some('#') => after.len() < rest.len(),
-            Some(_) => false,
+        let after = skip_blanks(rest);
+        let ends = match byte_at(after, 0) {
+            END | b'\n' | b':' | b',' | b']' | b'}' => true,
+            b'#' => after.len() < rest.len(),
+            _ => false,
         };
-        Err(if ends {
+        Some(if ends {
             violation
         } else {
-            self.error(
-                state.start,
-                format!("unterminated {}-quoted scalar", state.kind),
-            )
+            self.unterminated_quote(&state)
         })
+    }
+}
+
+/// Returns `true` when a line opens a block collection at a column before a
+/// block scalar header: a list for each `- `, a mapping for each `? ` or `: `,
+/// and a mapping for a key.
+fn opens_collection(line: &str, col: usize, list: bool) -> bool {
+    let mut at = indentation(line);
+    loop {
+        let rest = line.get(at..).unwrap_or("");
+        let indicator = byte_at(rest, 0);
+        let after = rest.get(1..).unwrap_or("");
+        if !(matches!(indicator, b'-' | b'?' | b':') && after.starts_with([' ', '\t'])) {
+            return at == col
+                && !list
+                && rest.split_whitespace().any(|t| !t.starts_with(['&', '!']));
+        }
+        if at == col {
+            return list == (indicator == b'-');
+        }
+        at = line.len() - skip_blanks(after).len();
     }
 }
 
@@ -557,54 +445,50 @@ enum Chomp {
     Keep,
 }
 
-/// Adds the final line breaks of a block scalar. `trailing` is the number of
-/// empty lines after the last line with text.
-fn chomp_text(mut body: String, has_text: bool, trailing: usize, chomp: Chomp) -> String {
-    match chomp {
-        Chomp::Strip => {}
-        Chomp::Clip if has_text => body.push('\n'),
-        Chomp::Clip => {}
-        Chomp::Keep if has_text => body.push_str(&"\n".repeat(trailing + 1)),
-        Chomp::Keep => body.push_str(&"\n".repeat(trailing)),
+fn push_breaks(out: &mut String, n: usize) {
+    for _ in 0..n {
+        out.push('\n');
     }
-    body
 }
 
-fn literal_text(lines: &[&str], chomp: Chomp) -> String {
-    let Some(last) = lines.iter().rposition(|line| !line.is_empty()) else {
-        return chomp_text(String::new(), false, lines.len(), chomp);
-    };
-    let body = lines.get(..=last).unwrap_or(&[]).join("\n");
-    chomp_text(body, true, lines.len() - last - 1, chomp)
+/// Joins the next line of a scalar. A line break becomes a space, or the empty
+/// lines after it when there are some.
+pub(super) fn fold(out: &mut String, empty_lines: usize) {
+    if empty_lines == 0 {
+        out.push(' ');
+    }
+    push_breaks(out, empty_lines);
 }
 
-fn folded_text(lines: &[&str], chomp: Chomp) -> String {
-    let Some(last) = lines.iter().rposition(|line| !line.is_empty()) else {
-        return chomp_text(String::new(), false, lines.len(), chomp);
-    };
+/// Joins the lines of a block scalar.
+fn block_text(lines: &[&str], style: Style, chomp: Chomp) -> String {
     let more_indented = |line: &str| line.starts_with([' ', '\t']);
-    let mut body = String::new();
+    let mut text = String::new();
     let mut previous: Option<&str> = None;
     let mut empty_lines = 0;
-    for line in lines.get(..=last).unwrap_or(&[]) {
+    for line in lines {
         if line.is_empty() {
             empty_lines += 1;
             continue;
         }
         match previous {
-            None => body.push_str(&"\n".repeat(empty_lines)),
-            Some(prev) if !more_indented(prev) && !more_indented(line) => {
-                if empty_lines == 0 {
-                    body.push(' ');
-                } else {
-                    body.push_str(&"\n".repeat(empty_lines));
-                }
+            Some(previous)
+                if style == Style::Folded && !more_indented(previous) && !more_indented(line) =>
+            {
+                fold(&mut text, empty_lines);
             }
-            Some(_) => body.push_str(&"\n".repeat(empty_lines + 1)),
+            _ => push_breaks(&mut text, empty_lines + usize::from(previous.is_some())),
         }
-        body.push_str(line);
+        text.push_str(line);
         previous = Some(line);
         empty_lines = 0;
     }
-    chomp_text(body, true, lines.len() - last - 1, chomp)
+    let last_break = usize::from(previous.is_some());
+    let breaks = match chomp {
+        Chomp::Strip => 0,
+        Chomp::Clip => last_break,
+        Chomp::Keep => empty_lines + last_break,
+    };
+    push_breaks(&mut text, breaks);
+    text
 }

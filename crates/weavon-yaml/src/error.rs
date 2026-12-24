@@ -27,6 +27,11 @@ pub struct YamlError {
     pub more: Vec<Located>,
 }
 
+/// The error inside the crate. It is one word, so that a result costs no copy
+/// of a complete error in each caller.
+pub(crate) type Fault = Box<YamlError>;
+pub(crate) type Result<T> = std::result::Result<T, Fault>;
+
 /// The place where the YAML text comes from. It decides the first line of the
 /// error text, the file name in front of each position and the line numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +196,11 @@ pub(crate) fn is_printable(c: char) -> bool {
     std::str::from_utf8(&text[..end]).is_ok_and(|text| text.escape_debug().count() == 2)
 }
 
+/// Returns the text before the first line break.
+pub(crate) fn first_line(text: &str) -> &str {
+    text.split('\n').next().unwrap_or("")
+}
+
 /// Finds the line and the column of a byte position. Positions mostly come
 /// in increasing order, so the index keeps the last answer and counts on from
 /// it on the same line.
@@ -211,14 +221,16 @@ impl<'a> LineIndex<'a> {
         }
     }
 
+    /// Returns the byte position of the start of a line, from 1.
+    fn line_start(&self, line: usize) -> usize {
+        let start = line.checked_sub(1).and_then(|i| self.starts.get(i));
+        start.copied().unwrap_or(0)
+    }
+
     pub(crate) fn mark(&self, pos: usize) -> Mark {
         let pos = pos.min(self.text.len());
         let line = self.starts.partition_point(|start| *start <= pos);
-        let start = line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
+        let start = self.line_start(line);
         let (last_pos, last_mark) = self.last.get();
         let (from, column) = if last_mark.line == line && last_pos <= pos && last_pos >= start {
             (last_pos, last_mark.column)
@@ -235,12 +247,7 @@ impl<'a> LineIndex<'a> {
 
     /// Returns the byte position of a mark.
     pub(crate) fn position(&self, mark: Mark) -> usize {
-        let start = mark
-            .line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
+        let start = self.line_start(mark.line);
         let rest = self.text.get(start..).unwrap_or("");
         let offset = rest
             .char_indices()
@@ -249,33 +256,22 @@ impl<'a> LineIndex<'a> {
         start + offset
     }
 
-    pub(crate) fn after(&self, mark: Mark) -> &'a str {
-        self.text.get(self.position(mark)..).unwrap_or("")
-    }
-
-    /// Returns the text of the line of a position.
-    pub(crate) fn source(&self, pos: usize) -> String {
-        let pos = pos.min(self.text.len());
-        let line = self.starts.partition_point(|start| *start <= pos);
-        let start = line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
-        let rest = self.text.get(start..).unwrap_or("");
-        rest.split('\n').next().unwrap_or("").to_string()
+    pub(crate) fn after(&self, pos: usize) -> &'a str {
+        self.text.get(pos..).unwrap_or("")
     }
 
     pub(crate) fn located(&self, pos: usize, message: impl Into<String>) -> Located {
+        let mark = self.mark(pos);
+        let rest = self.text.get(self.line_start(mark.line)..).unwrap_or("");
         Located {
-            mark: self.mark(pos),
+            mark,
             message: message.into(),
-            source: self.source(pos),
+            source: first_line(rest).to_string(),
         }
     }
 
-    pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> YamlError {
-        YamlError::new(self.located(pos, message))
+    pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> Fault {
+        Box::new(YamlError::new(self.located(pos, message)))
     }
 }
 

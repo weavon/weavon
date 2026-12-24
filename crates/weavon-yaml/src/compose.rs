@@ -3,50 +3,33 @@
 //! Pandoc reports these errors after the whole text is read, in document
 //! order. The duplicate keys of a mapping are checked after its entries.
 //!
-//! The composer first builds an arena of nodes. An alias is a second
-//! reference to the node of its anchor, so an anchor costs no copy. The
-//! last step builds the [`Node`] tree and copies a node at each alias; the
-//! alias budget bounds these copies.
+//! An alias is a second reference to the node of its anchor in the arena of
+//! the parser, so an anchor costs no copy. The last step builds the [`Node`]
+//! tree and copies a node at each alias; the alias budget bounds these copies.
 
 use std::collections::HashMap;
 
-use crate::error::{LineIndex, Located, YamlError, is_printable};
-use crate::parser::{Raw, RawDocument, RawKind, full_tag_size, node_name};
+use crate::error::{Fault, LineIndex, Located, Result, YamlError, is_printable};
+use crate::parser::{NodeId, Raw, RawDocument, RawKind, full_tag_size, node_name};
 use crate::resolve::{Value, resolve};
 use crate::{Kind, Limits, Mark, Node, Style};
-
-type Result<T> = std::result::Result<T, YamlError>;
 
 /// The tags of the core schema for scalars.
 const SCALAR_TAGS: [&str; 5] = ["!!str", "!!int", "!!float", "!!bool", "!!null"];
 
-/// A node in the arena.
-struct Entry {
+/// What the walk finds for a node of the arena.
+#[derive(Clone, Default)]
+struct Info {
     mark: Mark,
-    tag: Option<String>,
-    kind: EntryKind,
+    /// The node that an alias refers to.
+    target: Option<NodeId>,
     identity: Option<usize>,
 }
 
-enum EntryKind {
-    Scalar { text: String, style: Style },
-    Sequence(Vec<Use>),
-    Mapping(Vec<(Use, Use)>),
-}
-
-/// A use of an arena node: in its own place, or at an alias.
-#[derive(Clone, Copy)]
-struct Use {
-    id: usize,
-    /// The position of an alias, which each node of the copy takes.
-    alias: Option<Mark>,
-}
-
-/// A built node, its size in nodes and characters, and its height. The size
-/// of an anchor leaves out the anchor names of its own node.
+/// The size of a walked node in nodes and characters, and its height. The
+/// size of an anchor leaves out the anchor names of its own node.
 #[derive(Clone, Copy)]
 struct Built {
-    used: Use,
     size: usize,
     height: usize,
 }
@@ -56,15 +39,18 @@ struct Composer<'a, 'b> {
     limits: Limits,
     budget: usize,
     added: usize,
-    anchor_name_lengths: Vec<usize>,
-    arena: Vec<Entry>,
-    /// The arena node, the size and the height of each complete anchor.
-    anchors: Vec<Option<Built>>,
+    document: &'b RawDocument,
+    info: Vec<Info>,
+    /// The node, the size and the height of each complete anchor.
+    anchors: Vec<Option<(NodeId, Built)>>,
     path: Path,
-    identities: HashMap<Identity, usize>,
+    /// A number for each different value of a key, by its canonical text.
+    identities: HashMap<String, usize>,
+    /// The last mapping with a key of each identity, and that key.
+    seen: Vec<Option<(NodeId, NodeId)>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Path {
     parts: Vec<Segment>,
     shown: Option<usize>,
@@ -89,7 +75,7 @@ impl Path {
 
 #[derive(Clone, Copy)]
 enum Segment {
-    Key(Use),
+    Key(NodeId),
     Index(usize),
 }
 
@@ -120,99 +106,79 @@ impl Report {
 }
 
 pub(crate) fn compose(
-    document: RawDocument,
+    document: &RawDocument,
     lines: &LineIndex<'_>,
     limits: Limits,
 ) -> Result<Node> {
-    let own = own_size(&document.root, &document.anchor_name_lengths);
     let mut composer = Composer {
         lines,
         limits,
-        budget: own.max(limits.alias_budget),
+        budget: own_size(document).max(limits.alias_budget),
         added: 0,
-        arena: Vec::new(),
-        anchors: Vec::new(),
-        anchor_name_lengths: document.anchor_name_lengths,
+        info: vec![Info::default(); document.nodes.len()],
+        anchors: vec![None; document.anchor_name_lengths.len()],
+        document,
         path: Path::default(),
         identities: HashMap::new(),
+        seen: Vec::new(),
     };
-    composer
-        .anchors
-        .resize_with(composer.anchor_name_lengths.len(), || None);
-    let root = composer.walk(document.root, 0)?.used;
+    composer.walk(document.root, 0)?;
     let mut report = Report::default();
-    let node = composer.build(root, None, &mut report);
+    let node = composer.build(document.root, None, &mut report);
     let mut errors = report.errors.into_iter();
     match errors.next() {
         None => Ok(node),
-        Some(error) => Err(YamlError {
-            error: Box::new(error),
-            more: errors.collect(),
-        }),
+        Some(error) => Err(fault(error, errors.collect())),
     }
 }
 
-/// The size of a node in the text, as the oracle counts it. It is one for
-/// each node and alias, and one for each character of a scalar, an anchor
+fn fault(error: Located, more: Vec<Located>) -> Fault {
+    Box::new(YamlError {
+        error: Box::new(error),
+        more,
+    })
+}
+
+/// The size of the document in the text, as the oracle counts it. It is one
+/// for each node and alias, and one for each character of a scalar, an anchor
 /// name and a full tag.
-fn own_size(raw: &Raw, anchor_name_lengths: &[usize]) -> usize {
-    let tag = raw.tag.as_deref().map_or(0, full_tag_size);
-    let properties = raw
-        .anchors
-        .iter()
-        .filter_map(|id| anchor_name_lengths.get(*id))
-        .fold(tag, |sum, size| sum.saturating_add(*size));
-    let content = match &raw.kind {
-        RawKind::Scalar { text, .. } => text.chars().count(),
-        RawKind::Alias { .. } => 0,
-        RawKind::Sequence(items) => items.iter().fold(0, |sum: usize, item| {
-            sum.saturating_add(own_size(item, anchor_name_lengths))
-        }),
-        RawKind::Mapping(entries) => entries.iter().fold(0, |sum: usize, (k, v)| {
-            sum.saturating_add(own_size(k, anchor_name_lengths))
-                .saturating_add(own_size(v, anchor_name_lengths))
-        }),
-    };
-    properties.saturating_add(content).saturating_add(1)
+fn own_size(document: &RawDocument) -> usize {
+    let names: usize = document.anchor_name_lengths.iter().sum();
+    let nodes = document.nodes.iter().map(|raw| {
+        let content = match &raw.kind {
+            RawKind::Scalar { text, .. } => text.chars().count(),
+            _ => 0,
+        };
+        content + tag_size(raw) + 1
+    });
+    nodes.fold(names, usize::saturating_add)
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum Identity {
-    Null,
-    Bool(bool),
-    Integer(i64),
-    Float(String),
-    /// Each NaN is equal to each other NaN, and to no other value.
-    NaN,
-    String(String),
-    Tagged(String, String),
-    Sequence(Option<String>, Vec<usize>),
-    Mapping(Option<String>, Vec<(usize, usize)>),
+fn tag_size(raw: &Raw) -> usize {
+    raw.tag.as_deref().map_or(0, full_tag_size)
 }
 
-/// A negative zero float is not equal to a positive zero.
-fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> Identity {
-    if let Some(tag) = local_tag(tag) {
-        return Identity::Tagged(tag, text.to_string());
-    }
+fn local_tag(raw: &Raw) -> Option<&str> {
+    raw.tag
+        .as_deref()
+        .filter(|t| *t != "!" && !t.starts_with("!!"))
+}
+
+/// Writes the canonical text of a scalar. The first character tells its type.
+/// A negative zero float is not equal to a positive zero. Each NaN is equal to
+/// each other NaN, and to no other value.
+fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> String {
     if crate::resolve::is_nan(text, style, tag) {
-        return Identity::NaN;
+        return "nan".to_string();
     }
     match resolve(text, style, tag) {
-        Ok(Value::Null) => Identity::Null,
-        Ok(Value::Bool(b)) => Identity::Bool(b),
-        Ok(Value::Integer(i)) => Identity::Integer(i),
-        Ok(Value::Float(f)) if f == "0" && text.trim_start().starts_with('-') => {
-            Identity::Float("-0".to_string())
-        }
-        Ok(Value::Float(f)) => Identity::Float(f),
-        _ => Identity::String(text.to_string()),
+        Ok(Value::Null) => "null".to_string(),
+        Ok(Value::Bool(b)) => format!("b{b}"),
+        Ok(Value::Integer(i)) => format!("i{i}"),
+        Ok(Value::Float(f)) if f == "0" && text.trim_start().starts_with('-') => "f-0".to_string(),
+        Ok(Value::Float(f)) => format!("f{f}"),
+        _ => format!("s{text}"),
     }
-}
-
-fn local_tag(tag: Option<&str>) -> Option<String> {
-    tag.filter(|t| *t != "!" && !t.starts_with("!!"))
-        .map(str::to_string)
 }
 
 /// Writes a key in double quotes, with the escapes that Pandoc uses.
@@ -252,7 +218,11 @@ fn path_key(key: &str) -> String {
     }
 }
 
-impl Composer<'_, '_> {
+impl<'b> Composer<'_, 'b> {
+    fn raw(&self, id: NodeId) -> &'b Raw {
+        &self.document.nodes[id]
+    }
+
     /// Writes a message with the path of its node in front, as Pandoc does:
     /// `a.b[0]: message`.
     fn path_message(&self, path: &mut Path, message: &str) -> String {
@@ -278,225 +248,171 @@ impl Composer<'_, '_> {
         if !out.is_empty() {
             out.push('.');
         }
-        match (key.alias, self.entry(key).map(|e| &e.kind)) {
-            (Some(mark), _) => {
-                out.push('*');
-                out.push_str(self.alias_name(mark));
-            }
-            (None, Some(EntryKind::Scalar { text, .. })) => out.push_str(&path_key(text)),
-            (None, _) => out.push('?'),
+        match &self.raw(key).kind {
+            RawKind::Alias(_) => out.push_str(&self.alias_name(key)),
+            RawKind::Scalar { text, .. } => out.push_str(&path_key(text)),
+            _ => out.push('?'),
         }
     }
 
-    fn alias_name(&self, mark: Mark) -> &str {
-        let rest = self.lines.after(mark);
-        node_name(rest.strip_prefix('*').unwrap_or(rest))
+    /// The name of an alias, with its `*`.
+    fn alias_name(&self, alias: NodeId) -> String {
+        let name = self.lines.after(self.raw(alias).pos + 1);
+        format!("*{}", node_name(name))
     }
 
-    fn error(&self, pos: usize, message: &str) -> YamlError {
-        let message = self.path_message(&mut self.path.clone(), message);
-        self.lines.error(pos, message)
+    fn error(&mut self, id: NodeId, message: &str) -> Fault {
+        let mut path = std::mem::take(&mut self.path);
+        let message = self.path_message(&mut path, message);
+        self.lines.error(self.raw(id).pos, message)
     }
 
-    fn entry(&self, used: Use) -> Option<&Entry> {
-        self.arena.get(used.id)
+    /// Returns the node that a node or an alias refers to.
+    fn target(&self, id: NodeId) -> NodeId {
+        self.info[id].target.unwrap_or(id)
     }
 
-    fn push(&mut self, entry: Entry) -> Use {
-        self.arena.push(entry);
-        Use {
-            id: self.arena.len() - 1,
-            alias: None,
-        }
-    }
-
-    fn walk(&mut self, raw: Raw, depth: usize) -> Result<Built> {
-        let Raw {
-            pos,
-            tag,
-            anchors,
-            kind,
-        } = raw;
+    fn walk(&mut self, id: NodeId, depth: usize) -> Result<Built> {
         crate::steps::add(1);
-        let mark = self.lines.mark(pos);
-        if let Some(tag) = tag.as_deref() {
-            let (what, allowed) = match &kind {
+        let raw = self.raw(id);
+        self.info[id].mark = self.lines.mark(raw.pos);
+        if let Some(tag) = raw.tag.as_deref() {
+            let scalar = SCALAR_TAGS.contains(&tag);
+            let (what, allowed) = match &raw.kind {
                 RawKind::Scalar { .. } => ("scalar", !matches!(tag, "!!seq" | "!!map")),
-                RawKind::Sequence(_) => ("sequence", !SCALAR_TAGS.contains(&tag) && tag != "!!map"),
-                RawKind::Mapping(_) => ("mapping", !SCALAR_TAGS.contains(&tag) && tag != "!!seq"),
-                RawKind::Alias { .. } => ("alias", true),
+                RawKind::Sequence(_) => ("sequence", !scalar && tag != "!!map"),
+                RawKind::Mapping(_) => ("mapping", !scalar && tag != "!!seq"),
+                RawKind::Alias(_) => ("alias", true),
             };
             if !allowed {
-                return Err(self.error(pos, &format!("the tag {tag} cannot be used on a {what}")));
+                return Err(self.error(id, &format!("the tag {tag} cannot be used on a {what}")));
             }
         }
-        let tag_size = tag.as_deref().map_or(0, full_tag_size);
-        let mut built = match kind {
+        let mut built = Built { size: 1, height: 0 };
+        let child_depth = depth.saturating_add(1);
+        match &raw.kind {
             RawKind::Scalar { text, style } => {
-                if let Err(message) = resolve(&text, style, tag.as_deref()) {
-                    return Err(self.error(pos, &message));
+                if let Err(message) = resolve(text, *style, raw.tag.as_deref()) {
+                    return Err(self.error(id, &message));
                 }
-                let size = text.chars().count().saturating_add(1);
-                let used = self.push(Entry {
-                    mark,
-                    tag,
-                    kind: EntryKind::Scalar { text, style },
-                    identity: None,
-                });
-                Built {
-                    used,
-                    size,
-                    height: 0,
-                }
+                built.size = built.size.saturating_add(text.chars().count());
             }
-            RawKind::Alias { name, target } => self.alias(pos, mark, &name, target, depth)?,
+            RawKind::Alias(target) => built = self.alias(id, *target, depth)?,
             RawKind::Sequence(items) => {
-                let mut uses = Vec::with_capacity(items.len());
-                let (mut size, mut height) = (1usize, 0usize);
-                for (i, item) in items.into_iter().enumerate() {
+                for (i, item) in items.iter().enumerate() {
                     self.path.parts.push(Segment::Index(i));
-                    let child = self.walk(item, depth.saturating_add(1))?;
+                    let child = self.walk(*item, child_depth)?;
                     self.path.pop();
-                    size = size.saturating_add(child.size);
-                    height = height.max(child.height.saturating_add(1));
-                    uses.push(child.used);
+                    built.add(child);
                 }
-                let used = self.push(Entry {
-                    mark,
-                    tag,
-                    kind: EntryKind::Sequence(uses),
-                    identity: None,
-                });
-                Built { used, size, height }
             }
             RawKind::Mapping(entries) => {
-                let mut pairs = Vec::with_capacity(entries.len());
-                let (mut size, mut height) = (1usize, 0usize);
-                for (key, value) in entries {
+                for &(key, value) in entries {
                     let outer = self.path.freeze();
-                    let key = self.walk(key, depth.saturating_add(1))?;
+                    let child = self.walk(key, child_depth)?;
                     self.path.shown = outer;
-                    self.path.parts.push(Segment::Key(key.used));
-                    let value = self.walk(value, depth.saturating_add(1))?;
+                    built.add(child);
+                    self.path.parts.push(Segment::Key(key));
+                    let child = self.walk(value, child_depth)?;
                     self.path.pop();
-                    size = size.saturating_add(key.size).saturating_add(value.size);
-                    height = height
-                        .max(key.height.saturating_add(1))
-                        .max(value.height.saturating_add(1));
-                    pairs.push((key.used, value.used));
+                    built.add(child);
                 }
-                self.check_keys(&pairs)?;
-                let used = self.push(Entry {
-                    mark,
-                    tag,
-                    kind: EntryKind::Mapping(pairs),
-                    identity: None,
-                });
-                Built { used, size, height }
+                self.check_keys(id, entries)?;
             }
-        };
-        built.size = built.size.saturating_add(tag_size);
-        let anchor = built;
-        for id in anchors {
-            if let Some(slot) = self.anchors.get_mut(id) {
-                *slot = Some(anchor);
-            }
-            let name = self.anchor_name_lengths.get(id).copied().unwrap_or(0);
+        }
+        built.size = built.size.saturating_add(tag_size(raw));
+        let anchor = (self.target(id), built);
+        for &number in &raw.anchors {
+            self.anchors[number] = Some(anchor);
+            let name = self.document.anchor_name_lengths[number];
             built.size = built.size.saturating_add(name);
         }
         Ok(built)
     }
 
-    fn alias(
-        &mut self,
-        pos: usize,
-        mark: Mark,
-        name: &str,
-        target: Option<usize>,
-        depth: usize,
-    ) -> Result<Built> {
-        let Some(id) = target else {
-            return Err(self.error(pos, &format!("undefined alias *{name}")));
+    fn alias(&mut self, id: NodeId, target: Option<usize>, depth: usize) -> Result<Built> {
+        let name = |composer: &Self| composer.alias_name(id);
+        let Some(number) = target else {
+            return Err(self.error(id, &format!("undefined alias {}", name(self))));
         };
-        let Some(Some(anchor)) = self.anchors.get(id) else {
-            return Err(self.error(
-                pos,
-                &format!("the alias *{name} refers to a node that contains it"),
-            ));
+        let Some((target, built)) = self.anchors[number] else {
+            let message = format!("the alias {} refers to a node that contains it", name(self));
+            return Err(self.error(id, &message));
         };
-        let (target, size, height) = (anchor.used, anchor.size, anchor.height);
-        if depth.saturating_add(height) > self.limits.max_depth {
+        if depth.saturating_add(built.height) > self.limits.max_depth {
+            let pos = self.raw(id).pos;
             return Err(self
                 .lines
                 .error(pos, "the YAML metadata is nested too deeply"));
         }
-        let added = self.added.saturating_add(size);
-        if added > self.budget {
-            return Err(self.error(
-                pos,
-                &format!(
-                    "the aliases add more than {} nodes and characters",
-                    self.budget
-                ),
-            ));
+        self.added = self.added.saturating_add(built.size);
+        if self.added > self.budget {
+            let message = format!(
+                "the aliases add more than {} nodes and characters",
+                self.budget
+            );
+            return Err(self.error(id, &message));
         }
-        self.added = added;
-        Ok(Built {
-            used: Use {
-                id: target.id,
-                alias: Some(mark),
-            },
-            size,
-            height,
-        })
+        self.info[id].target = Some(target);
+        Ok(built)
     }
 
-    fn mark_of(&self, used: Use) -> Mark {
-        used.alias
-            .or_else(|| self.entry(used).map(|e| e.mark))
-            .unwrap_or_default()
-    }
-
-    fn identity(&mut self, id: usize) -> usize {
-        let Some(entry) = self.arena.get(id) else {
-            return usize::MAX;
-        };
-        if let Some(known) = entry.identity {
+    /// Returns a number that two nodes share only when they are the same value.
+    fn identity(&mut self, id: NodeId) -> usize {
+        let id = self.target(id);
+        if let Some(known) = self.info[id].identity {
             return known;
         }
         crate::steps::add(1);
-        let tag = local_tag(entry.tag.as_deref());
-        let identity = match &entry.kind {
-            EntryKind::Scalar { text, style } => {
-                scalar_identity(text, *style, entry.tag.as_deref())
+        let raw = self.raw(id);
+        let tag = local_tag(raw).unwrap_or("");
+        let mut parts = Vec::new();
+        let (kind, text) = match &raw.kind {
+            RawKind::Scalar { text, style } if tag.is_empty() => {
+                return self.number(id, scalar_identity(text, *style, raw.tag.as_deref()));
             }
-            EntryKind::Sequence(items) => {
-                let items = items.clone();
-                Identity::Sequence(tag, items.iter().map(|u| self.identity(u.id)).collect())
+            RawKind::Scalar { text, .. } => ('t', text.as_str()),
+            RawKind::Alias(_) => ('a', ""),
+            RawKind::Sequence(items) => {
+                parts.extend(items.iter().map(|item| self.identity(*item)));
+                ('[', "")
             }
-            EntryKind::Mapping(pairs) => {
-                let pairs = pairs.clone();
-                let mut ids: Vec<(usize, usize)> = pairs
-                    .iter()
-                    .map(|(k, v)| (self.identity(k.id), self.identity(v.id)))
-                    .collect();
-                ids.sort_unstable();
-                Identity::Mapping(tag, ids)
+            RawKind::Mapping(entries) => {
+                for &(key, value) in entries {
+                    let pair = format!("p{},{}", self.identity(key), self.identity(value));
+                    parts.push(self.intern(pair));
+                }
+                parts.sort_unstable();
+                ('{', "")
             }
         };
-        let next = self.identities.len();
-        let number = *self.identities.entry(identity).or_insert(next);
-        if let Some(entry) = self.arena.get_mut(id) {
-            entry.identity = Some(number);
+        let mut canonical = format!("{kind}{},{tag}{text}", tag.len());
+        for part in parts {
+            canonical.push_str(&format!("{part},"));
         }
+        self.number(id, canonical)
+    }
+
+    fn number(&mut self, id: NodeId, canonical: String) -> usize {
+        let number = self.intern(canonical);
+        self.info[id].identity = Some(number);
         number
     }
 
-    fn check_keys(&mut self, pairs: &[(Use, Use)]) -> Result<()> {
-        let mut seen: HashMap<usize, Use> = HashMap::new();
-        for &(key, _) in pairs {
-            let Some(first) = seen.insert(self.identity(key.id), key) else {
-                continue;
+    fn intern(&mut self, canonical: String) -> usize {
+        let next = self.identities.len();
+        *self.identities.entry(canonical).or_insert(next)
+    }
+
+    fn check_keys(&mut self, mapping: NodeId, entries: &[(NodeId, NodeId)]) -> Result<()> {
+        for &(key, _) in entries {
+            let identity = self.identity(key);
+            if identity >= self.seen.len() {
+                self.seen.resize(self.identities.len(), None);
+            }
+            let first = match self.seen[identity].replace((mapping, key)) {
+                Some((last, first)) if last == mapping => first,
+                _ => continue,
             };
             let (shown, first_shown) = (self.shown_key(key), self.shown_key(first));
             let message = if self.is_merge_key(key) {
@@ -506,39 +422,33 @@ impl Composer<'_, '_> {
             } else {
                 format!("duplicate key {shown}, the same value as the first key")
             };
-            let marks = (self.mark_of(key), self.mark_of(first));
-            let [error, note] =
-                self.duplicate(&mut self.path.clone(), marks, &message, &first_shown);
-            return Err(YamlError {
-                error: Box::new(error),
-                more: vec![note],
-            });
+            let mut path = std::mem::take(&mut self.path);
+            let marks = [key, first].map(|key| self.info[key].mark);
+            let [error, note] = self.duplicate(&mut path, marks, &message, &first_shown);
+            return Err(fault(error, vec![note]));
         }
         Ok(())
     }
 
-    fn is_merge_key(&self, key: Use) -> bool {
-        self.entry(key).is_some_and(|entry| {
-            matches!(&entry.kind, EntryKind::Scalar { text, .. } if text == "<<")
-                && local_tag(entry.tag.as_deref()).is_none()
-        })
+    fn is_merge_key(&self, key: NodeId) -> bool {
+        let raw = self.raw(self.target(key));
+        matches!(&raw.kind, RawKind::Scalar { text, .. } if text == "<<")
+            && local_tag(raw).is_none()
     }
 
-    fn shown_key(&self, key: Use) -> String {
-        match key.alias {
-            Some(mark) => format!("*{}", self.alias_name(mark)),
+    fn shown_key(&self, key: NodeId) -> String {
+        match self.info[key].target {
+            Some(_) => self.alias_name(key),
             None => self.shown_scalar(key),
         }
     }
 
-    fn shown_scalar(&self, key: Use) -> String {
-        let Some(entry) = self.entry(key) else {
+    fn shown_scalar(&self, key: NodeId) -> String {
+        let raw = self.raw(self.target(key));
+        let RawKind::Scalar { text, style } = &raw.kind else {
             return String::new();
         };
-        let EntryKind::Scalar { text, style } = &entry.kind else {
-            return String::new();
-        };
-        match resolve(text, *style, entry.tag.as_deref()) {
+        match resolve(text, *style, raw.tag.as_deref()) {
             Ok(Value::String(_)) => quote_key(text),
             _ => text.clone(),
         }
@@ -547,7 +457,7 @@ impl Composer<'_, '_> {
     fn duplicate(
         &self,
         path: &mut Path,
-        (key, first): (Mark, Mark),
+        [key, first]: [Mark; 2],
         message: &str,
         first_shown: &str,
     ) -> [Located; 2] {
@@ -562,31 +472,28 @@ impl Composer<'_, '_> {
             .located(self.lines.position(mark), self.path_message(path, message))
     }
 
-    fn build(&self, used: Use, alias: Option<Mark>, report: &mut Report) -> Node {
+    /// Builds the tree of a node. Each node in the copy of an alias has the
+    /// position of the outermost alias.
+    fn build(&self, id: NodeId, alias: Option<Mark>, report: &mut Report) -> Node {
         let outer = report.path.shown;
-        if used.alias.is_some() {
+        let target = self.target(id);
+        let mark = alias.unwrap_or(self.info[id].mark);
+        let mut alias = alias;
+        if target != id {
             report.path.freeze();
+            alias = Some(mark);
         }
-        let alias = alias.or(used.alias);
-        let Some(entry) = self.entry(used) else {
-            return Node {
-                mark: Mark::default(),
-                tag: None,
-                kind: Kind::Scalar {
-                    text: String::new(),
-                    style: Style::Plain,
-                },
-            };
-        };
-        let kind = match &entry.kind {
-            EntryKind::Scalar { text, style } => {
+        let raw = self.raw(target);
+        let kind = match &raw.kind {
+            RawKind::Alias(_) => Kind::Sequence(Vec::new()),
+            RawKind::Scalar { text, style } => {
                 crate::steps::add(text.len().saturating_add(1));
                 Kind::Scalar {
                     text: text.clone(),
                     style: *style,
                 }
             }
-            EntryKind::Sequence(items) => {
+            RawKind::Sequence(items) => {
                 crate::steps::add(1);
                 let mut nodes = Vec::with_capacity(items.len());
                 for (i, item) in items.iter().enumerate() {
@@ -596,22 +503,22 @@ impl Composer<'_, '_> {
                 }
                 Kind::Sequence(nodes)
             }
-            EntryKind::Mapping(pairs) => {
+            RawKind::Mapping(entries) => {
                 crate::steps::add(1);
                 let mut texts = HashMap::new();
-                let mut nodes = Vec::with_capacity(pairs.len());
-                for (key, value) in pairs {
+                let mut nodes = Vec::with_capacity(entries.len());
+                for &(key, value) in entries {
                     let errors = report.errors.len();
-                    let scalar = self.report_collection_key(*key, alias, report);
-                    report.path.parts.push(Segment::Key(*key));
-                    let value = self.build(*value, alias, report);
+                    let scalar = self.report_collection_key(key, alias, report);
+                    report.path.parts.push(Segment::Key(key));
+                    let value = self.build(value, alias, report);
                     report.path.pop();
                     if report.errors.len() == errors {
-                        self.report_same_text(*key, alias, &mut texts, report);
+                        self.report_same_text(key, alias, &mut texts, report);
                     }
                     // Pandoc does not convert a collection key.
                     if scalar {
-                        nodes.push((self.build(*key, alias, report), value));
+                        nodes.push((self.build(key, alias, report), value));
                     }
                 }
                 Kind::Mapping(nodes)
@@ -619,20 +526,20 @@ impl Composer<'_, '_> {
         };
         report.path.shown = outer;
         Node {
-            mark: alias.unwrap_or(entry.mark),
-            tag: entry.tag.clone(),
+            mark,
+            tag: raw.tag.clone(),
             kind,
         }
     }
 
-    fn report_collection_key(&self, key: Use, alias: Option<Mark>, report: &mut Report) -> bool {
-        let kind = match self.entry(key).map(|e| &e.kind) {
-            Some(EntryKind::Sequence(_)) => "list",
-            Some(EntryKind::Mapping(_)) => "mapping",
-            Some(EntryKind::Scalar { .. }) | None => return true,
+    fn report_collection_key(&self, key: NodeId, alias: Option<Mark>, report: &mut Report) -> bool {
+        let kind = match &self.raw(self.target(key)).kind {
+            RawKind::Sequence(_) => "list",
+            RawKind::Mapping(_) => "mapping",
+            RawKind::Scalar { .. } | RawKind::Alias(_) => return true,
         };
         if !report.is_full() {
-            let mark = alias.unwrap_or(self.mark_of(key));
+            let mark = alias.unwrap_or(self.info[key].mark);
             let message = format!("expected a scalar key, but got a {kind}");
             let error = self.located(&mut report.path, mark, &message);
             report.add(error);
@@ -642,12 +549,12 @@ impl Composer<'_, '_> {
 
     fn report_same_text<'s>(
         &'s self,
-        key: Use,
+        key: NodeId,
         alias: Option<Mark>,
-        texts: &mut HashMap<&'s str, Use>,
+        texts: &mut HashMap<&'s str, NodeId>,
         report: &mut Report,
     ) {
-        let Some(EntryKind::Scalar { text, .. }) = self.entry(key).map(|e| &e.kind) else {
+        let RawKind::Scalar { text, .. } = &self.raw(self.target(key)).kind else {
             return;
         };
         let Some(&first) = texts.get(text.as_str()) else {
@@ -657,12 +564,19 @@ impl Composer<'_, '_> {
         if !report.is_full() {
             let message = named("duplicate key", &self.shown_scalar(key));
             let message = format!("{message} after conversion");
-            let marks = [key, first].map(|used| alias.unwrap_or(self.mark_of(used)));
+            let marks = [key, first].map(|key| alias.unwrap_or(self.info[key].mark));
             let first_shown = self.shown_scalar(first);
-            for error in self.duplicate(&mut report.path, marks.into(), &message, &first_shown) {
+            for error in self.duplicate(&mut report.path, marks, &message, &first_shown) {
                 report.add(error);
             }
         }
+    }
+}
+
+impl Built {
+    fn add(&mut self, child: Built) {
+        self.size = self.size.saturating_add(child.size);
+        self.height = self.height.max(child.height.saturating_add(1));
     }
 }
 
