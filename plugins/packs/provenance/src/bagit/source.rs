@@ -1,5 +1,7 @@
 //! The files of the archive of a bag.
 
+use std::collections::BTreeSet;
+
 use weavon_plugin_kit::gzip;
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::{self, Archive, OtherName};
@@ -257,6 +259,28 @@ fn is_short_form(short: &str, path: &str) -> bool {
     })
 }
 
+/// Tells whether the path `header` of a tar header is only a part of `path`, which
+/// is too long for the header, or `path` without its letters that are not ASCII. Two
+/// entries can then have the same path in their headers.
+fn is_cut(header: &str, path: &str, is_short: bool) -> bool {
+    /// The length of the name in a tar header.
+    const NAME_LEN: usize = 100;
+    /// A program can remove a slash and a part of a letter from the end of the
+    /// name.
+    const MIN_LEN: usize = NAME_LEN - 4;
+    /// The folder of the paths that 7-Zip writes for long paths.
+    const SEVEN_ZIP: &str = "@PathCut/";
+    let inside = header.strip_prefix("./").unwrap_or(header);
+    // The path of an item has no `./` at its start.
+    let len = path.len() + header.len() - inside.len();
+    if header.len() >= MIN_LEN && len > header.len().max(NAME_LEN) {
+        return is_short || header.starts_with(SEVEN_ZIP);
+    }
+    let is_kept = |byte: &u8| byte.is_ascii() && *byte != b'?';
+    let kept = folder_path(inside).bytes().filter(is_kept);
+    !path.is_ascii() && kept.eq(folder_path(path).bytes().filter(is_kept))
+}
+
 /// A path that selects a file on a disk, with the entry that has it.
 struct Placed<'i> {
     place: String,
@@ -271,7 +295,15 @@ enum Reading<'i> {
     /// A program with a different encoding reads this path.
     Encoding(&'i str),
     /// A program that reads only the header of a tar entry reads this path.
-    Header(&'i str),
+    Header(Header<'i>),
+}
+
+struct Header<'i> {
+    path: &'i str,
+    /// See [`is_short_form`].
+    is_short: bool,
+    /// See [`is_cut`].
+    is_cut: bool,
 }
 
 /// The places of the entries, in an order that puts a folder before its files,
@@ -279,11 +311,7 @@ enum Reading<'i> {
 fn places(items: &[Item]) -> Vec<Placed<'_>> {
     let mut places = Vec::with_capacity(items.len());
     for item in items {
-        places.push(Placed {
-            place: place(&item.path),
-            item,
-            reading: Reading::Usual,
-        });
+        let full = place(&item.path);
         for name in &item.other_names {
             if let OtherName::Utf8(path) | OtherName::Cp437(path) = name {
                 places.push(Placed {
@@ -294,11 +322,26 @@ fn places(items: &[Item]) -> Vec<Placed<'_>> {
             }
         }
         let header_path = item.header_path.as_deref();
-        places.extend(header_path.map(|path| Placed {
-            place: place(path),
-            item,
-            reading: Reading::Header(path),
+        places.extend(header_path.map(|path| {
+            let place = place(path);
+            let is_short = is_short_form(&place, &full);
+            let is_cut = is_cut(path, &item.path, is_short);
+            let header = Header {
+                path,
+                is_short,
+                is_cut,
+            };
+            Placed {
+                place,
+                item,
+                reading: Reading::Header(header),
+            }
         }));
+        places.push(Placed {
+            place: full,
+            item,
+            reading: Reading::Usual,
+        });
     }
     places.sort_by(|a, b| {
         let is_header = |placed: &Placed| matches!(placed.reading, Reading::Header(_));
@@ -325,45 +368,92 @@ fn clash(previous: &Placed, next: &Placed) -> Option<&'static str> {
     }
 }
 
-/// Adds an error for the path of a tar header that goes out of the bag or that
-/// selects a different file, and a warning for a path that is not a short form of
-/// the full path. `previous` is before `header` in the order of [`places`].
+/// The offsets of the tar entries whose header path clashes with a different entry
+/// in a program that reads only the headers. The set does not have the entries of
+/// [`is_cut`].
+fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
+    let mut clashing = BTreeSet::new();
+    let (mut previous, mut file): (Option<&Placed>, Option<&Placed>) = (None, None);
+    for next in places {
+        let is_in_header = match next.reading {
+            Reading::Usual => next.item.header_path.is_none(),
+            Reading::Encoding(_) => false,
+            Reading::Header(_) => true,
+        };
+        if !is_in_header {
+            continue;
+        }
+        for other in [previous, file].into_iter().flatten() {
+            if clash(other, next).is_none() {
+                continue;
+            }
+            for placed in [other, next] {
+                if matches!(&placed.reading, Reading::Header(header) if !header.is_cut) {
+                    clashing.insert(placed.item.at);
+                }
+            }
+        }
+        previous = Some(next);
+        let is_inside = file.is_some_and(|file| next.place.starts_with(&file.place));
+        if next.item.kind != Kind::Folder && !next.place.is_empty() && !is_inside {
+            file = Some(next);
+        }
+    }
+    clashing
+}
+
+/// Adds an error for a header path that a bag cannot have, that selects a different
+/// file, or that clashes with a different header. Adds a warning for a path that is
+/// not a short form of the full path. `previous` is before `placed` in the order of
+/// [`places`].
 fn check_header_path(
-    header: &Placed,
-    path: &str,
+    placed: &Placed,
+    header: &Header,
+    is_clashing: bool,
     previous: Option<&Placed>,
     base: &str,
     findings: &mut Findings,
 ) {
-    let item = header.item;
+    let item = placed.item;
     let is_other_file = previous.is_some_and(|previous| {
-        previous.place == header.place
+        previous.place == placed.place
             && previous.item.kind != Kind::Folder
             && !std::ptr::eq(previous.item, item)
     });
+    let inside = header.path.strip_prefix("./").unwrap_or(header.path);
+    let inside = inside.strip_prefix(base).unwrap_or(inside);
+    let is_wrong = if header.is_cut {
+        // The last part of a cut path can be empty or a dot.
+        let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);
+        goes_out(inside) || path_problem(folder).is_some()
+    } else {
+        let plain = match item.kind {
+            Kind::File => inside,
+            _ => folder_path(inside),
+        };
+        placed.place.is_empty() || path_problem(plain).is_some()
+    };
     let name = shown(&item.path, base);
-    if is_other_file || goes_out(shown(path, base)) {
-        findings.error(name, other_program(path, base));
-    } else if !is_short_form(&header.place, &place(&item.path)) {
-        findings.warning(name, other_program(path, base));
+    if is_other_file || is_clashing || is_wrong {
+        findings.error(name, other_program(header.path, base));
+    } else if !header.is_short {
+        findings.warning(name, other_program(header.path, base));
     }
 }
 
 /// Adds a finding for each entry that a bag cannot have. `items` has the full
 /// path of each entry of the archive.
 fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
-    // The name of the folder of the bag can start with `~`, for example `~bag/`.
-    let folder = folder_path(base);
-    let base_problem = path_problem(match folder.trim_start_matches('~') {
-        "" => folder,
-        name => name,
-    });
+    let base_problem = path_problem(folder_path(base));
+    let places = places(items);
+    let header_clashes = clashing_headers(&places);
     let mut others = 0;
     let mut previous: Option<&Placed> = None;
-    for placed in &places(items) {
+    for placed in &places {
         let item = placed.item;
-        if let Reading::Header(path) = placed.reading {
-            check_header_path(placed, path, previous, base, findings);
+        if let Reading::Header(header) = &placed.reading {
+            let is_clashing = header_clashes.contains(&item.at);
+            check_header_path(placed, header, is_clashing, previous, base, findings);
             continue;
         }
         let clashing = previous.replace(placed);
