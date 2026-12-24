@@ -6,7 +6,7 @@ mod postprocess;
 mod tables;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -135,24 +135,24 @@ struct IncludeFrame {
 
 /// The keys share one tree type, so each value type adds little code.
 struct NameMap<V> {
-    index: BTreeMap<String, usize>,
+    index: HashMap<weavon_ast::Text, usize>,
     values: Vec<V>,
 }
 
 impl<V> NameMap<V> {
     fn new() -> Self {
         Self {
-            index: BTreeMap::new(),
+            index: HashMap::new(),
             values: Vec::new(),
         }
     }
 
     fn insert(&mut self, key: String, value: V) {
-        let next = self.values.len();
-        let at = *self.index.entry(key).or_insert(next);
-        if let Some(existing) = self.values.get_mut(at) {
+        let known = self.index.get(key.as_str());
+        if let Some(existing) = known.and_then(|at| self.values.get_mut(*at)) {
             *existing = value;
         } else {
+            self.index.insert(key.into(), self.values.len());
             self.values.push(value);
         }
     }
