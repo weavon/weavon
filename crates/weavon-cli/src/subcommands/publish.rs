@@ -1,3 +1,6 @@
+use crate::BoxError;
+use crate::Result;
+use crate::cold_text::MessageId;
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -5,7 +8,6 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use weavon::ast::join_text;
-use weavon::{Error, Result};
 
 use super::document::temp_path;
 use crate::native::hints::{native_io_error, native_write_error};
@@ -16,17 +18,17 @@ pub(super) enum Destination<'a> {
 }
 
 pub(super) struct Wording {
-    pub(super) error: fn(String) -> Error,
-    pub(super) not_saved: &'static str,
-    pub(super) undo_not_saved: &'static str,
-    pub(super) input_changed: &'static str,
+    pub(super) error: fn(String) -> BoxError,
+    pub(super) not_saved: MessageId,
+    pub(super) undo_not_saved: MessageId,
+    pub(super) input_changed: MessageId,
     #[cfg(unix)]
     pub(super) sync_error_names_folder: bool,
 }
 
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|error| native_io_error(&path.to_string_lossy(), &error))
+    Ok(weavon::read_regular_nofollow_file(path, Some(limit))
+        .map_err(|error| native_io_error(&path.to_string_lossy(), &error))?)
 }
 
 fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
@@ -80,9 +82,9 @@ impl Wording {
         match fs::hard_link(&backup.0, &undo) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if read(&undo, source.len())? != source {
-                    return Err((self.error)(join_text!(
-                        undo.display(),
-                        " exists and holds other data. Move it, then repeat the edit."
+                    return Err((self.error)(say!(
+                        "{} exists and holds other data. Move it, then repeat the edit.",
+                        display: undo.display()
                     )));
                 }
             }
@@ -99,8 +101,8 @@ impl Wording {
         Ok(undo)
     }
 
-    fn fail(&self, text: &str) -> Error {
-        (self.error)(text.to_owned())
+    fn fail(&self, text: MessageId) -> BoxError {
+        (self.error)(crate::cold_text::message(text).to_owned())
     }
 
     #[cfg(unix)]
@@ -135,15 +137,11 @@ impl Wording {
         name.push(".weavon.lock");
         let path = input.with_file_name(name);
         match TempFile::create(path.clone()) {
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                Err((self.error)(join_text!(
-                    "Another in-place edit of ",
-                    input.display(),
-                    " is running. If no edit runs, delete ",
-                    path.display(),
-                    "."
-                )))
-            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((self.error)(say!(
+                "Another in-place edit of {} is running. If no edit runs, delete {}.",
+                display: input.display(),
+                path.display()
+            ))),
             created => Ok(at(&path, created)?.0),
         }
     }
@@ -157,7 +155,7 @@ fn copy_access_mode(input: &Path, staged: &Path) -> io::Result<()> {
     if !metadata.is_file() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
-            "The input is not a regular file.",
+            cold!("The input is not a regular file."),
         ));
     }
     let mode = metadata.permissions().mode() & 0o777;

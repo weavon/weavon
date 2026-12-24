@@ -7,27 +7,30 @@ const MAX_OUTPUTS: usize = 16;
 pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     let outputs = &settings.native.outputs;
     if outputs.len() > MAX_OUTPUTS {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon: give {MAX_OUTPUTS} outputs or fewer with -o."
-        )));
+        return Err(opt_err!(
+            "weavon: give {} outputs or fewer with -o.",
+            display: MAX_OUTPUTS
+        ));
     }
     if outputs.iter().any(|output| output.path.is_empty()) {
-        return Err(crate::opt_err("weavon: give a file name to each -o."));
+        return Err(opt_err!("weavon: give a file name to each -o."));
     }
     for (index, OutputFile { path: output, .. }) in outputs.iter().enumerate() {
         let problem = if output == "-" {
-            "is standard output. Give a file name to each of more than one output."
+            cold!("is standard output. Give a file name to each of more than one output.")
         } else if Path::new(output).is_dir() {
-            "is a folder. Give a file name."
+            cold!("is a folder. Give a file name.")
         } else if output.ends_with(std::path::is_separator) {
-            "ends with a path separator. Give a file name."
+            cold!("ends with a path separator. Give a file name.")
         } else if settings.to.is_none() && format_from_extension(output).is_none() {
-            "has an extension that names no format. Give a known extension, or give the format with -t."
+            cold!(
+                "has an extension that names no format. Give a known extension, or give the format with -t."
+            )
         } else if outputs[..index]
             .iter()
             .any(|earlier| same_file(Path::new(&earlier.path), Path::new(output)))
         {
-            "is given two times."
+            cold!("is given two times.")
         } else if inputs
             .iter()
             .filter(|input| *input != "-" && !is_http_url(input))
@@ -37,13 +40,11 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
         } else {
             continue;
         };
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon: the output {output} {problem}"
-        )));
+        return Err(opt_err!("weavon: the output {} {}", output, problem));
     }
     if !outputs.is_empty() && settings.native.loss_report.is_some() {
-        return Err(crate::opt_err(
-            "weavon: --loss-report needs one output. Give one -o.",
+        return Err(opt_err!(
+            "weavon: --loss-report needs one output. Give one -o."
         ));
     }
     if let Some(log) = &settings.log_file
@@ -54,9 +55,10 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             .chain(&settings.output_file)
             .any(|output| output != "-" && same_file(Path::new(log), Path::new(output)))
     {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon: --log {log} is an output. Give the log another file name."
-        )));
+        return Err(opt_err!(
+            "weavon: --log {} is an output. Give the log another file name.",
+            log
+        ));
     }
     if settings.native.envelope {
         let single = outputs
@@ -77,9 +79,10 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
                 _ => spec.name.as_str(),
             };
             if is_binary_format(format) {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon: --envelope needs text output, and {format} output is not text."
-                )));
+                return Err(opt_err!(
+                    "weavon: --envelope needs text output, and {} output is not text.",
+                    format
+                ));
             }
         }
     }

@@ -1,6 +1,6 @@
 //! The tokenizer of merge templates, with the rules for standalone tag lines.
 
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::EditExt as _;
 use weavon::ast::slicing::SliceExt as _;
 
@@ -40,7 +40,7 @@ impl TokenKind {
 
 /// Tokenizes `source` into text and mustache tags, applying Mustache
 /// standalone block-tag line stripping.
-pub(super) fn tokenize(source: &str, name: &str) -> CliResult<Vec<Token>> {
+pub(super) fn tokenize(source: &str, name: &str) -> Result<Vec<Token>> {
     let mut tokens: Vec<Token> = Vec::new();
     let bytes = source.as_bytes();
     let mut pos = 0usize;
@@ -77,10 +77,11 @@ pub(super) fn tokenize(source: &str, name: &str) -> CliResult<Vec<Token>> {
         let close_pat = if triple { "}}}" } else { "}}" };
         let search_start = pos + open_len;
         let Some(rel_end) = source.at(search_start..).find(close_pat) else {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {tag_line}: unclosed '{{{{' tag."
-            ))
-            .into());
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: unclosed '{{' tag.",
+                display: name,
+                tag_line
+            ));
         };
         let inner_raw = source.at(search_start..search_start + rel_end);
         let after_tag = search_start + rel_end + close_pat.len();
@@ -147,12 +148,11 @@ pub(super) fn tokenize(source: &str, name: &str) -> CliResult<Vec<Token>> {
     Ok(tokens)
 }
 
-fn classify_tag(inner: &str, line: usize, name: &str) -> CliResult<TokenKind> {
+fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
     if inner.is_empty() {
         return Err(crate::parse_err_fmt(format_args!(
             "weavon merge: template '{name}' line {line}: empty '{{{{}}}}' tag."
-        ))
-        .into());
+        )));
     }
     if inner.starts_with('!') {
         return Ok(TokenKind::Comment);
@@ -167,40 +167,51 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> CliResult<TokenKind> {
         return match kw {
             "if" => {
                 if arg.is_empty() {
-                    return Err(crate::parse_err_fmt(format_args!(
-                        "weavon merge: template '{name}' line {line}: '#if' requires an expression."
-                    )).into());
+                    return Err(parse_err!(
+                        "weavon merge: template '{}' line {}: '#if' requires an expression.",
+                        display: name,
+                        line
+                    ));
                 }
                 Ok(TokenKind::OpenIf(arg.to_owned()))
             }
             "unless" => {
                 if arg.is_empty() {
-                    return Err(crate::parse_err_fmt(format_args!(
-                        "weavon merge: template '{name}' line {line}: '#unless' requires an expression."
-                    )).into());
+                    return Err(parse_err!(
+                        "weavon merge: template '{}' line {}: '#unless' requires an expression.",
+                        display: name,
+                        line
+                    ));
                 }
                 Ok(TokenKind::OpenUnless(arg.to_owned()))
             }
             "each" => {
                 if arg.is_empty() {
-                    return Err(crate::parse_err_fmt(format_args!(
-                        "weavon merge: template '{name}' line {line}: '#each' requires a collection expression."
-                    )).into());
+                    return Err(parse_err!(
+                        "weavon merge: template '{}' line {}: '#each' requires a collection expression.",
+                        display: name,
+                        line
+                    ));
                 }
                 Ok(TokenKind::OpenEach(arg.to_owned()))
             }
-            other => Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {line}: unknown block helper '#{other}'. Supported: #if, #unless, #each."
-            )).into()),
+            other => Err(parse_err!(
+                "weavon merge: template '{}' line {}: unknown block helper '#{}'. Supported: #if, #unless, #each.",
+                display: name,
+                line,
+                other
+            )),
         };
     }
     if let Some(rest) = inner.strip_prefix('/') {
         let kw = rest.trim();
         if !weavon::ast::is_name!(kw, "if" | "unless" | "each") {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {line}: unknown closing tag '/{kw}'."
-            ))
-            .into());
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: unknown closing tag '/{}'.",
+                display: name,
+                line,
+                kw
+            ));
         }
         return Ok(TokenKind::Close(kw.to_owned()));
     }

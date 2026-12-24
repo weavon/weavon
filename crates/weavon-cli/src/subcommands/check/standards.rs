@@ -1,10 +1,12 @@
 //! `weavon check --pdfx` and `weavon check --facturx`.
 
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::fmt::Display;
 
 use weavon::ast::json::JsonWriter;
 use weavon::byte_source::SliceSource;
-use weavon::{Diagnostic, Result, Severity};
+use weavon::{Diagnostic, Severity};
 use weavon_cos::{
     CheckFinding, CheckSeverity, CosDoc, ObjRef, PdfXProfile, PdfXRuleId, check_facturx,
     check_pdfx_source,
@@ -35,9 +37,10 @@ impl Profile {
         let mut found = PdfXProfile::ALL.to_vec();
         found.retain(|profile| !start.is_empty() && short(profile.name()).starts_with(&start));
         if found.is_empty() {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon check: unknown --pdfx profile '{value}'. The profiles are x-1a:2001, x-1a:2003, x-3:2002, x-3:2003, x-4 and x-6."
-            )));
+            return Err(opt_err!(
+                "weavon check: unknown --pdfx profile '{}'. The profiles are x-1a:2001, x-1a:2003, x-3:2002, x-3:2003, x-4 and x-6.",
+                value
+            ));
         }
         Ok(Self::Named(found))
     }
@@ -75,7 +78,7 @@ pub(super) fn pdfx(
         diagnostics.push(Diagnostic::new(
             "W_PDFX_IDENTIFICATION",
             Severity::Error,
-            "The metadata of the PDF file names no PDF/X profile. Name the profile that you want, for example --pdfx=x-4.",
+            cold!("The metadata of the PDF file names no PDF/X profile. Name the profile that you want, for example --pdfx=x-4."),
         ));
         return Ok(Detail {
             name: "pdfx",
@@ -86,7 +89,7 @@ pub(super) fn pdfx(
     let name = profile.unwrap_or("PDF/X");
     let rows = rows(&report.findings);
     let fields = [("profile", profile)];
-    diagnostics.extend(rows.iter().map(|row| diagnostic(name, row)));
+    diagnostics.push_all(rows.iter().map(|row| diagnostic(name, row)));
     Ok(detail("pdfx", &fields, name, &rows))
 }
 
@@ -104,7 +107,7 @@ pub(super) fn facturx(file: &[u8], diagnostics: &mut Vec<Diagnostic>) -> Result<
     }
     let rows = rows(&report.findings);
     let fields = [("file_name", file_name), ("level", level)];
-    diagnostics.extend(rows.iter().map(|row| diagnostic("Factur-X", row)));
+    diagnostics.push_all(rows.iter().map(|row| diagnostic("Factur-X", row)));
     Ok(detail("facturx", &fields, &title, &rows))
 }
 
@@ -126,7 +129,7 @@ fn rows<R: Display>(findings: &[CheckFinding<R>]) -> Vec<Row<'_>> {
             object: finding.object,
             message: &finding.message,
         })
-        .collect()
+        .collect_vec()
 }
 
 fn detail(
@@ -138,8 +141,8 @@ fn detail(
     let errors = rows.iter().filter(|row| row.is_error).count();
     let result = match errors {
         0 => "conforms".to_owned(),
-        1 => "does not conform (1 error)".to_owned(),
-        count => format!("does not conform ({count} errors)"),
+        1 => cold!("does not conform (1 error)").to_owned(),
+        count => say!("does not conform ({} errors)", display: count),
     };
     let mut json = JsonWriter::new();
     json.object(|out| {

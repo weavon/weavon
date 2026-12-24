@@ -1,3 +1,5 @@
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod sandbox_host;
 
@@ -7,7 +9,7 @@ use std::path::{Component, Path, is_separator};
 use weavon::ast::{Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
 use weavon::options::Abbreviations;
-use weavon::{Context, Error, LogMessage, Result};
+use weavon::{Context, Error, LogMessage};
 
 use super::input::{decode_owned, utf8_decoding_error};
 use super::metadata::{data_abbreviations, data_metadata_file, stays_in_metadata_directory};
@@ -30,9 +32,7 @@ pub(super) fn load_highlight_theme(
         return Ok(None);
     }
     if !style.ends_with(".theme") {
-        return Err(crate::opt_err_fmt(format_args!(
-            "Unknown highlight-style {style}"
-        )));
+        return Err(opt_err!("Unknown highlight-style {}", style));
     }
     let (bytes, _) = read_theme(style, read)?;
     Ok(Some(weavon::LoadedFile {
@@ -45,8 +45,9 @@ pub(super) fn load_highlight_theme(
 pub fn check_highlight_style(
     style: &str,
     read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<()> {
-    load_highlight_theme(style, read).map(|_| ())
+) -> weavon::Result<()> {
+    load_highlight_theme(style, read)?;
+    Ok(())
 }
 
 /// Reads and parses a theme file with the theme reader of the writers, so
@@ -59,9 +60,7 @@ fn read_theme(
     let theme = std::str::from_utf8(&bytes)
         .ok()
         .and_then(|text| weavon_highlight::Style::from_json(text).ok())
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!("Could not read highlighting theme {style}"))
-        })?;
+        .ok_or_else(|| opt_err!("Could not read highlighting theme {}", style))?;
     Ok((bytes, theme))
 }
 
@@ -90,7 +89,7 @@ fn fetch_media_url(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(weavon::ast::join_text!("HTTP status ", response.status));
+        return Err(say!("HTTP status {}", display: response.status));
     }
     Ok((
         response.body,
@@ -317,9 +316,9 @@ fn fetch_media_for_url(
         weavon::LocalResource::InvalidScheme => {
             context.report(LogMessage::CouldNotFetchResource(
                 url.as_str().into_text(),
-                weavon::ast::join_text!(
-                    weavon::invalid_scheme_message(&url),
-                    "\nReplacing image with description."
+                say!(
+                    "{}\nReplacing image with description.",
+                    weavon::invalid_scheme_message(&url)
                 )
                 .into_text(),
             ));
@@ -390,7 +389,7 @@ fn write_media_entries(
         .media
         .iter()
         .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect();
+        .collect_vec();
     let clean_dir = dir.trim_end_matches(is_separator);
     let mut rewrites: HashMap<String, String> = HashMap::new();
 
@@ -507,11 +506,11 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
 type SandboxNamedFiles = fn(&Settings) -> Vec<&String>;
 
 const SANDBOX_NAMED_FILES: &[SandboxNamedFiles] = &[
-    |s| s.reference_doc.iter().collect(),
-    |s| s.csl.iter().collect(),
-    |s| s.citation_abbreviations.iter().collect(),
-    |s| s.epub_fonts.iter().collect(),
-    |s| s.bibliography.iter().collect(),
+    |s| s.reference_doc.iter().collect_vec(),
+    |s| s.csl.iter().collect_vec(),
+    |s| s.citation_abbreviations.iter().collect_vec(),
+    |s| s.epub_fonts.iter().collect_vec(),
+    |s| s.bibliography.iter().collect_vec(),
 ];
 
 /// Checks the named files that Pandoc reads only in sandbox mode, in read order.
@@ -576,7 +575,8 @@ fn read_syntax_definition_files(
                 " syntax definitions",
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     let mode = context.compat_mode();
     let mut files = Vec::with_capacity(paths.len());
@@ -619,9 +619,9 @@ fn read_syntax_definition_files(
         if let Err(error) = std::str::from_utf8(&bytes) {
             let message = weavon_highlight::utf8_message(&bytes, &error);
             return Err(if mode.is_compat() {
-                Error::uncaught(&message, weavon::Uncaught::TextDecode)
+                Error::uncaught(&message, weavon::Uncaught::TextDecode).into()
             } else {
-                Error::Io(message.into_text())
+                crate::io_err(&message)
             });
         }
         files.push(weavon::LoadedFile {
@@ -642,14 +642,12 @@ fn read_syntax_definition_files(
 pub fn print_highlight_style(
     style: &str,
     read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Vec<u8>> {
+) -> weavon::Result<Vec<u8>> {
     if let Some(builtin) = weavon_highlight::Style::builtin(style) {
         return Ok(builtin.to_json().into_bytes());
     }
     if !style.ends_with(".theme") {
-        return Err(crate::opt_err_fmt(format_args!(
-            "Unknown highlight-style {style}"
-        )));
+        return Err(opt_err!("Unknown highlight-style {}", style).into());
     }
     let (_, theme) = read_theme(style, read)?;
     Ok(theme.to_json().into_bytes())
@@ -680,7 +678,7 @@ pub(super) fn abbreviations(
                 .data_dirs
                 .iter()
                 .map(|d| d.as_str().to_owned())
-                .collect();
+                .collect_vec();
             let mut found = None;
             for dir in std::iter::once(data_dir).chain(extra.iter().map(String::as_str)) {
                 if let Ok(bytes) = context.host().read_file(&data_abbreviations(dir)) {
@@ -760,7 +758,7 @@ pub fn resource_candidates(name: &str, resource_path: &VecDeque<String>) -> Vec<
     resource_path
         .iter()
         .map(|dir| join_resource(dir, name))
-        .collect()
+        .collect_vec()
 }
 
 /// Returns the first candidate of NAME that is a regular file.
@@ -808,10 +806,8 @@ pub(super) fn read_include(
 /// both with and without `--sandbox`. Only explicit CLI paths are ever passed
 /// here — document YAML frontmatter can never supply paths.
 pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> Result<Vec<u8>> {
-    use std::io::Read as _;
-
     #[cfg(unix)]
-    let file = {
+    let mut file = {
         use nix::fcntl::OFlag;
         use std::os::unix::fs::OpenOptionsExt as _;
         std::fs::OpenOptions::new()
@@ -820,70 +816,79 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
             .open(path)
             .map_err(|err| {
                 if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
-                    crate::pdf_err_fmt(format_args!(
-                        "{path}: symbolic links are not permitted for {flag_label}"
-                    ))
+                    pdf_err!(
+                        "{}: symbolic links are not permitted for {}",
+                        path,
+                        flag_label
+                    )
                 } else {
-                    crate::pdf_err_fmt(format_args!(
-                        "{path}: cannot open PDF file for {flag_label}: {err}"
-                    ))
+                    pdf_err!("{}: cannot open PDF file for {}: {}", display: path, flag_label, err)
                 }
             })?
     };
 
     #[cfg(not(unix))]
-    let file = {
-        let lmeta = std::fs::symlink_metadata(path).map_err(|err| {
-            crate::pdf_err_fmt(format_args!(
-                "{path}: cannot stat PDF file for {flag_label}: {err}"
-            ))
-        })?;
+    let mut file = {
+        let lmeta = std::fs::symlink_metadata(path).map_err(
+            |err| pdf_err!("{}: cannot stat PDF file for {}: {}", display: path, flag_label, err),
+        )?;
         if lmeta.file_type().is_symlink() {
-            return Err(crate::pdf_err_fmt(format_args!(
-                "{path}: symbolic links are not permitted for {flag_label}"
-            )));
+            return Err(pdf_err!(
+                "{}: symbolic links are not permitted for {}",
+                path,
+                flag_label
+            ));
         }
-        std::fs::File::open(path).map_err(|err| {
-            crate::pdf_err_fmt(format_args!(
-                "{path}: cannot open PDF file for {flag_label}: {err}"
-            ))
-        })?
+        std::fs::File::open(path).map_err(
+            |err| pdf_err!("{}: cannot open PDF file for {}: {}", display: path, flag_label, err),
+        )?
     };
 
     let meta = file.metadata().map_err(|err| {
-        crate::pdf_err_fmt(format_args!(
-            "{path}: cannot inspect PDF file for {flag_label}: {err}"
-        ))
+        pdf_err!(
+            "{}: cannot inspect PDF file for {}: {}",
+            display: path,
+            flag_label,
+            err
+        )
     })?;
     if meta.is_dir() {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: directories are not permitted for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: directories are not permitted for {}",
+            path,
+            flag_label
+        ));
     }
     if !meta.is_file() {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: only regular files are permitted for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: only regular files are permitted for {}",
+            path,
+            flag_label
+        ));
     }
     if meta.len() > max_bytes as u64 {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: PDF file exceeds the {max_bytes}-byte limit for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            display: path,
+            max_bytes,
+            flag_label
+        ));
     }
 
     let limit = u64::try_from(max_bytes)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).map_err(|err| {
-        crate::pdf_err_fmt(format_args!(
-            "{path}: cannot read PDF file for {flag_label}: {err}"
-        ))
-    })?;
+    crate::read_at_most(&mut file, limit, &mut bytes).map_err(
+        |err| pdf_err!("{}: cannot read PDF file for {}: {}", display: path, flag_label, err),
+    )?;
     if bytes.len() > max_bytes {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: PDF file exceeds the {max_bytes}-byte limit for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            display: path,
+            max_bytes,
+            flag_label
+        ));
     }
     Ok(bytes)
 }

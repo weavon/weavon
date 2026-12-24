@@ -1,5 +1,8 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
@@ -12,8 +15,8 @@ use weavon::lint::{
     parse_error_line_col,
 };
 use weavon::{
-    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, Host as _, Result,
-    Severity, SourceMap,
+    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, Host as _, Severity,
+    SourceMap,
 };
 
 use super::args::{Arg, Args};
@@ -21,15 +24,20 @@ use super::check::{FailOn, Report};
 use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, read_input, run_context};
 use crate::native::config::Loaded as Project;
 
-const KNOWN: &str =
-    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help";
+const KNOWN: MessageId = text_id!(
+    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help"
+);
 
-pub(super) const OPTIONS: &str = "\
+pub(super) fn option_lines() -> &'static str {
+    cold!(
+        "\
 \x20     --sandbox              Read only the inputs, and only from the current
                              folder. This also gives --no-check-files and
                              --no-config. W009 uses only the references of
                              the front matter.
-";
+"
+    )
+}
 
 /// Maximum sibling book chapters scanned for cross-chapter target resolution.
 const MAX_BOOK_CHAPTERS: usize = 4096;
@@ -39,8 +47,8 @@ const MAX_SIBLING_CHAPTER_BYTES: usize = 32 << 20;
 
 const MAX_BIBLIOGRAPHY_BYTES: u64 = 32 << 20;
 
-pub(super) struct Lint {
-    from: Option<String>,
+pub(super) struct Lint<'a> {
+    from: Option<&'a str>,
     disabled: BTreeSet<String>,
     check_files: bool,
     config_path: Option<String>,
@@ -50,13 +58,13 @@ pub(super) struct Lint {
     sandbox: bool,
 }
 
-impl Lint {
+impl<'a> Lint<'a> {
     pub(super) fn of_check(
-        from: Option<String>,
+        from: Option<&'a str>,
         input: String,
         sandbox: bool,
         citations: bool,
-    ) -> Lint {
+    ) -> Self {
         let mut disabled = BTreeSet::new();
         if sandbox && !citations {
             disabled.insert("W009".to_owned());
@@ -73,7 +81,7 @@ impl Lint {
         }
     }
 
-    fn parse(arguments: &[String]) -> Result<(DiagnosticFormat, FailOn, Lint)> {
+    fn parse(arguments: &'a [String]) -> Result<(DiagnosticFormat, FailOn, Self)> {
         let mut args = Args::new("lint", KNOWN, arguments);
         let mut from = None;
         let mut format = DiagnosticFormat::Human;
@@ -87,9 +95,9 @@ impl Lint {
         while let Some(arg) = args.next_arg() {
             match arg {
                 Arg::Option(name, value) => weavon::ast::match_name! { name,
-                    "-f" | "--from" => from = Some(args.value(name, value)?),
-                    "--config" => config_path = Some(args.value(name, value)?),
-                    "--bibliography" => bibliographies.push(args.value(name, value)?),
+                    "-f" | "--from" => from = Some(args.text(name, value)?),
+                    "--config" => config_path = Some(args.text(name, value)?.to_owned()),
+                    "--bibliography" => bibliographies.push(args.text(name, value)?.to_owned()),
                     "--no-config" => {
                         args.flag(name, value)?;
                         no_config = true;
@@ -101,9 +109,7 @@ impl Lint {
                     "--diagnostics" => {
                         let value = args.text(name, value)?;
                         format = DiagnosticFormat::parse(value).ok_or_else(|| {
-                            crate::opt_err_fmt(format_args!(
-                                "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
-                            ))
+                            opt_err!("weavon lint: unknown --diagnostics value '{}'. The values are human, json and sarif.", value)
                         })?;
                     },
                     "--disable" => {
@@ -115,9 +121,7 @@ impl Lint {
                         {
                             let code = rule.to_ascii_uppercase();
                             if !is_known_rule(&code) {
-                                return Err(crate::opt_err_fmt(format_args!(
-                                    "weavon lint: unknown rule '{rule}' in --disable. Known rules are W001..W010."
-                                )));
+                                return Err(opt_err!("weavon lint: unknown rule '{}' in --disable. Known rules are W001..W010.", rule));
                             }
                             disabled.insert(code);
                         }
@@ -129,15 +133,15 @@ impl Lint {
                     "--fail-on" => fail_on = FailOn::parse("lint", args.text(name, value)?)?,
                     _ => return Err(args.unknown(name)),
                 },
-                Arg::Positional(path) => inputs.push(path),
+                Arg::Positional(path) => inputs.push(path.to_owned()),
             }
         }
         if inputs.is_empty() {
             inputs.push("-".to_owned());
         }
         if sandbox && (config_path.is_some() || !bibliographies.is_empty()) {
-            return Err(crate::opt_err(
-                "weavon lint: --sandbox reads only the inputs. Use it without --config and --bibliography.",
+            return Err(opt_err!(
+                "weavon lint: --sandbox reads only the inputs. Use it without --config and --bibliography."
             ));
         }
         let lint = Lint {
@@ -155,7 +159,7 @@ impl Lint {
 }
 
 pub(super) fn findings(
-    lint: Lint,
+    lint: Lint<'_>,
     snapshot: Option<&[u8]>,
 ) -> Result<(Vec<Diagnostic>, SourceMap)> {
     let Lint {
@@ -201,7 +205,7 @@ pub(super) fn findings(
         // finding has the exact range of its node.
         context.set_track_source_spans(true);
         let load_options = LoadOptions {
-            from: from.clone(),
+            from,
             ..LoadOptions::default()
         };
         let raw;
@@ -227,7 +231,7 @@ pub(super) fn findings(
                     ids,
                 });
             }
-            Err(err @ weavon::Error::Parse(_)) => {
+            Err(err) if matches!(*err, weavon::Error::Parse(_)) => {
                 let text = String::from_utf8_lossy(bytes).into_owned();
                 prepared.push(PreparedInput::ParseError {
                     input: input.clone(),
@@ -239,7 +243,7 @@ pub(super) fn findings(
         }
     }
 
-    let book = collect_book_chapter_targets(project.as_ref(), from.as_deref(), &inputs);
+    let book = collect_book_chapter_targets(project.as_ref(), from, &inputs);
 
     let mut sources = SourceMap::new();
     for idx in 0..prepared.len() {
@@ -290,7 +294,7 @@ pub(super) fn findings(
                 };
                 let diagnostics =
                     lint_document(&loaded.doc, loaded.text.as_deref(), &options, context);
-                findings.extend(diagnostics.into_iter().map(|mut diagnostic| {
+                findings.push_all(diagnostics.into_iter().map(|mut diagnostic| {
                     move_spans(&mut diagnostic, file);
                     if rules.iter().any(|(code, level)| {
                         *level == RuleLevel::Error && *code == diagnostic.code.as_str()
@@ -315,7 +319,7 @@ pub(super) fn findings(
             }
         }
     }
-    findings.extend(book.note);
+    findings.push_all(book.note);
     // Sort findings deterministically by (file, start byte / line+col, end byte, code).
     findings.sort_cold_by(|a, b| {
         let loc_a = a
@@ -379,9 +383,9 @@ fn read_shared_keys(
         if project.trust.is_trusted() {
             files.extend(project.config.base.bibliography.iter().cloned());
         } else {
-            crate::native::config::warn(&weavon::ast::join_text!(
-                project.name(),
-                ": 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file."
+            crate::native::config::warn(&say!(
+                "{}: 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file.",
+                project.name()
             ));
         }
     }
@@ -395,7 +399,7 @@ fn read_shared_keys(
             files
                 .into_iter()
                 .map(|file| MetaValue::MetaString(file.into_text()))
-                .collect(),
+                .collect_vec(),
         ),
     );
     read_keys(meta, ".", Reach::Any, None, findings)
@@ -410,7 +414,7 @@ fn bibliography_meta(meta: &Meta) -> Option<Meta> {
     .iter()
     .filter(|file| has_text(file))
     .cloned()
-    .collect();
+    .collect_vec();
     if !files.is_empty() {
         out.insert("bibliography", MetaValue::MetaList(files));
     }
@@ -493,7 +497,7 @@ impl BibliographyHost {
 fn outside() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::PermissionDenied,
-        "outside the project folder",
+        cold!("outside the project folder"),
     )
 }
 
@@ -516,9 +520,9 @@ fn read_keys(
 ) -> Keys {
     let help = match &reach {
         Reach::Any => None,
-        Reach::Folder(root) => Some(weavon::ast::join_text!("the front matter can name only a regular file in the project folder ", root.display())),
+        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}", display: root.display())),
         Reach::Nothing => Some(
-            "standard input has no folder, so its front matter can name no file. Use --bibliography."
+            cold!("standard input has no folder, so its front matter can name no file. Use --bibliography.")
                 .to_owned(),
         ),
     };
@@ -532,9 +536,9 @@ fn read_keys(
         Err(error) => {
             let mut diagnostic = Diagnostic::error(
                 "E_BIBLIOGRAPHY",
-                weavon::ast::join_text!(
-                    "the bibliography cannot be read, so W009 did not run: ",
-                    error
+                say!(
+                    "the bibliography cannot be read, so W009 did not run: {}",
+                    display: error
                 ),
             );
             if let Some(span) = span {
@@ -661,7 +665,7 @@ fn collect_book_chapter_targets(
     let file_inputs: Vec<&String> = inputs
         .iter()
         .filter(|path| !is_stdin(Some(path.as_str())))
-        .collect();
+        .collect_vec();
     let Some(config) = project.map(|project| &project.config.base) else {
         return BookTargets::default();
     };
@@ -683,8 +687,9 @@ fn collect_book_chapter_targets(
         .filter_map(|path| std::fs::canonicalize(path).ok())
         .collect();
 
+    let sibling_format = from.map(safe_sibling_format);
     let sibling_load = LoadOptions {
-        from: from.map(safe_sibling_format),
+        from: sibling_format.as_deref(),
         ..LoadOptions::default()
     };
     let (targets, unscanned, chapters) = scan_chapters(
@@ -709,16 +714,11 @@ fn collect_book_chapter_targets(
         Diagnostic::info(
             "I_BOOK_SCAN",
             match unscanned.len() {
-                1 => "1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong".to_owned(),
-                count => weavon::ast::join_text!(count, " book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong"),
+                1 => cold!("1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong").to_owned(),
+                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong", display: count),
             },
         )
-        .with_help(format!(
-            "the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB",
-            first,
-            MAX_BOOK_CHAPTERS,
-            MAX_SIBLING_CHAPTER_BYTES >> 20
-        ))
+        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB", display: first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
     });
     BookTargets {
         chapters,
@@ -796,7 +796,7 @@ mod tests {
     #[test]
     fn the_help_names_each_option() {
         let usage = super::super::Subcommand::Lint.usage();
-        for name in KNOWN.split_whitespace() {
+        for name in crate::cold_text::message(KNOWN).split_whitespace() {
             assert!(
                 usage.contains(&format!("--{name}")),
                 "weavon lint --help does not name --{name}"

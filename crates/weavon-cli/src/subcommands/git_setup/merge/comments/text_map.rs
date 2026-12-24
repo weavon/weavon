@@ -1,9 +1,11 @@
 //! The places of a text in a changed copy of the text.
 
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::ops::{Range, RangeInclusive};
 
-use weavon::ast::align::{Budget, Edit, SpacelessTokens, myers};
+use weavon::ast::align::{Edit, SpacelessTokens};
 
+use super::super::shortest_edits;
 use super::{Marker, SEARCH};
 
 pub(super) fn tokens(text: &str) -> Vec<&str> {
@@ -11,7 +13,7 @@ pub(super) fn tokens(text: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     for run in text.split_inclusive(is_other) {
         let word = run.trim_end_matches(is_other);
-        tokens.extend(SpacelessTokens::new(word));
+        tokens.push_all(SpacelessTokens::new(word));
         tokens.extend(run.strip_prefix(word).filter(|other| !other.is_empty()));
     }
     tokens
@@ -41,11 +43,14 @@ impl TextMap {
         new: &[T],
         part: impl Fn(&T) -> Part,
     ) -> Option<Self> {
-        let mut go = || true;
-        let mut budget = Budget::new(SEARCH.max_work, &mut go);
         let same = |x: usize, y: usize| old.get(x) == new.get(y);
-        let edits = myers(old.len(), new.len(), SEARCH, &mut budget, same)?;
-        let [mut old_parts, mut new_parts] = [old, new].map(|parts| parts.iter().map(&part));
+        let parts = [old, new].map(|items| items.iter().map(&part).collect_vec());
+        Self::of_parts(parts, &same)
+    }
+
+    fn of_parts([old, new]: [Vec<Part>; 2], same: &dyn Fn(usize, usize) -> bool) -> Option<Self> {
+        let edits = shortest_edits(old.len(), new.len(), SEARCH, same)?;
+        let [mut old_parts, mut new_parts] = [old, new].map(Vec::into_iter);
         let (mut old_len, mut new_len) = (0, 0);
         let mut kept: Vec<Kept> = Vec::new();
         let [mut old_non_words, mut new_non_words] = [Vec::new(), Vec::new()];
@@ -72,7 +77,7 @@ impl TextMap {
                 (old_part, &mut old_len, &mut old_non_words),
                 (new_part, &mut new_len, &mut new_non_words),
             ] {
-                non_words.extend(part.filter(|part| !part.is_word).map(|_| *len));
+                non_words.push_all(part.filter(|part| !part.is_word).map(|_| *len));
                 *len += part.map_or(0, |part| part.len);
             }
         }

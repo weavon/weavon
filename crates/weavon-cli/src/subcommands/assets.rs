@@ -15,13 +15,14 @@
 //! Strict image-dimension (`MAX_IMAGE_DIM`, `MAX_IMAGE_PIXELS`) and byte-size
 //! (`MAX_ASSET_INPUT_BYTES`) budgets protect against image bombs and OOMs.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::{IntoText, text_from};
 mod image;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -32,7 +33,7 @@ use weavon::ast::{Inline, Pandoc, Text};
 use weavon::shared::is_non_local_url;
 use weavon::shared::png::unfilter;
 use weavon::shared::sha256_hex;
-use weavon::{Context, Error, MediaItem, Result};
+use weavon::{Context, Error, MediaItem};
 use weavon_archive::image::{ImageType, image_type};
 use weavon_archive::media::image_size_and_mime;
 use weavon_vector::png::read_chunk as read_png_chunk;
@@ -72,15 +73,15 @@ impl AssetOptStats {
         } else {
             0.0
         };
-        Some(format!(
-            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {:.1}%)",
-            self.unique,
+        Some(say!(
+            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {}%)",
+            display: self.unique,
             self.deduplicated,
             self.resized,
             self.bytes_before,
             self.bytes_after,
             saved,
-            pct
+            format_args!("{:.1}", pct)
         ))
     }
 }
@@ -196,12 +197,12 @@ impl AssetOptimizer {
                     target.url = Text::from(rewritten_url);
                 }
                 Ok(None) => {}
-                Err(err) => first_error = Some(err),
+                Err(err) => first_error = Some(err.into()),
             }
         });
 
         match first_error {
-            Some(err) => Err(err),
+            Some(err) => Err(err.into()),
             None => Ok(()),
         }
     }
@@ -269,7 +270,8 @@ impl AssetOptimizer {
         size: u64,
         emit: impl FnOnce() -> Result<EmittedAsset>,
     ) -> Result<Arc<EmittedAsset>> {
-        let lock_error = |_| Error::ShouldNeverHappen("asset optimizer lock poisoned".into_text());
+        let lock_error =
+            |_| Error::ShouldNeverHappen(cold!("asset optimizer lock poisoned").into_text());
         let slot = {
             let mut state = self.state.lock().map_err(lock_error)?;
             state.stats.references += 1;
@@ -305,14 +307,15 @@ impl AssetOptimizer {
             && name_comps.next().is_none()
             && !file_name.contains(['/', '\\', '\0']);
         if !valid_name {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: invalid optimized asset filename '{file_name}'"
-            )));
+            return Err(opt_err!(
+                "weavon build: invalid optimized asset filename '{}'",
+                file_name
+            ));
         }
 
         let canonical_root =
             super::batch::resolve_real_path(&self.approved_output_root).map_err(|error| {
-                weavon::error::io_error(
+                crate::io_error(
                     &self.approved_output_root.to_string_lossy(),
                     "canonicalize",
                     &error,
@@ -334,11 +337,11 @@ impl AssetOptimizer {
             .strip_prefix(&self.approved_output_root)
             .or_else(|_| self.assets_dir.strip_prefix(&canonical_root))
             .map_err(|_| {
-                crate::opt_err_fmt(format_args!(
+                opt_err!(
                     "weavon build: assets directory '{}' escapes output directory '{}'",
-                    self.assets_dir.display(),
+                    display: self.assets_dir.display(),
                     canonical_root.display()
-                ))
+                )
             })?;
         let mut probe = canonical_root.clone();
         for comp in rel_assets.components() {
@@ -348,25 +351,25 @@ impl AssetOptimizer {
                     if let Ok(meta) = std::fs::symlink_metadata(&probe)
                         && meta.file_type().is_symlink()
                     {
-                        return Err(crate::opt_err_fmt(format_args!(
+                        return Err(opt_err!(
                             "weavon build: assets directory '{}' traverses symlink '{}'",
-                            self.assets_dir.display(),
+                            display: self.assets_dir.display(),
                             probe.display()
-                        )));
+                        ));
                     }
                 }
                 Component::CurDir => {}
                 _ => {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "weavon build: assets directory '{}' escapes output directory",
-                        self.assets_dir.display()
-                    )));
+                        display: self.assets_dir.display()
+                    ));
                 }
             }
         }
 
         std::fs::create_dir_all(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(
+            crate::io_error(
                 &resolved_assets.to_string_lossy(),
                 "createDirectory",
                 &error,
@@ -374,27 +377,27 @@ impl AssetOptimizer {
         })?;
 
         let canon_root_after = std::fs::canonicalize(&canonical_root).map_err(|error| {
-            weavon::error::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
         })?;
         let canon_assets = std::fs::canonicalize(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
         })?;
         if !canon_assets.starts_with(&canon_root_after) {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: assets directory '{}' escapes output directory '{}'",
-                canon_assets.display(),
+                display: canon_assets.display(),
                 canon_root_after.display()
-            )));
+            ));
         }
 
         let dest_path = canon_assets.join(file_name);
         if let Ok(meta) = std::fs::symlink_metadata(&dest_path)
             && meta.file_type().is_symlink()
         {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: refusing to overwrite symlink asset '{}'",
-                dest_path.display()
-            )));
+                display: dest_path.display()
+            ));
         }
         super::batch::ensure_within_root(
             &canon_root_after,
@@ -437,9 +440,8 @@ impl AssetOptimizer {
         if !meta.is_file() || meta.len() > MAX_ASSET_INPUT_BYTES as u64 {
             return Ok(None);
         }
-        let bytes = std::fs::read(&canonical).map_err(|err| {
-            weavon::error::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err)
-        })?;
+        let bytes = std::fs::read(&canonical)
+            .map_err(|err| crate::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err))?;
         Ok(Some(bytes))
     }
 }
@@ -477,8 +479,8 @@ pub(crate) fn rebase_asset_urls(
 
 /// Computes a POSIX relative path from `from_dir` to `to_file`.
 fn relative_posix_path(from_dir: &Path, to_file: &Path) -> String {
-    let from_comps: Vec<_> = from_dir.components().collect();
-    let to_comps: Vec<_> = to_file.components().collect();
+    let from_comps: Vec<_> = from_dir.components().collect_vec();
+    let to_comps: Vec<_> = to_file.components().collect_vec();
     let common = from_comps
         .iter()
         .zip(&to_comps)
@@ -601,7 +603,7 @@ mod tests {
                             starts.fetch_add(1, Ordering::Relaxed);
                             let asset = resize(&bytes);
                             if fail {
-                                return Err(Error::Io("write failed".into()));
+                                return Err(Error::Io("write failed".into()).into());
                             }
                             Ok(asset)
                         })
@@ -617,7 +619,7 @@ mod tests {
             assert_eq!(stats.references, 8);
             if fail {
                 for result in results {
-                    assert_eq!(result.unwrap_err(), Error::Io("write failed".into()));
+                    assert_eq!(*result.unwrap_err(), Error::Io("write failed".into()));
                 }
                 assert_eq!(stats.unique, 0);
                 assert!(optimizer.emitted_root_urls().is_empty());

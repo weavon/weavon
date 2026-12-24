@@ -2,6 +2,8 @@
 
 pub(crate) mod ocr;
 
+use crate::BoxError;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -36,8 +38,9 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     for word in text.split_ascii_whitespace() {
         let key = PublicKey::from_hex(word).ok_or(NOT_KEYS)?;
         if !key.is_valid() {
-            return Err(format!(
-                "the root public key {word} is not a point of the curve, or is a point of small order"
+            return Err(say!(
+                "the root public key {} is not a point of the curve, or is a point of small order",
+                word
             ));
         }
         keys.push(key);
@@ -56,19 +59,17 @@ pub(crate) fn has_root_key() -> bool {
 
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
     if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
-        return parse_root_keys(&value.to_string_lossy())
-            .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error));
+        return Ok(parse_root_keys(&value.to_string_lossy())
+            .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error))?);
     }
     if OFFICIAL_ROOT_KEYS.is_empty() {
-        return Err(crate::app_err_fmt(format_args!(
-            "This build trusts no root key for signed packs. Set {ROOT_KEY_VARIABLE} to the root public key of the pack index."
-        )));
+        return Err(app_err!("This build trusts no root key for signed packs. Set {} to the root public key of the pack index.", ROOT_KEY_VARIABLE).into());
     }
-    parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
-        .map_err(|error| failed(&"the official root keys", &error))
+    Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
+        .map_err(|error| failed(&cold!("the official root keys"), &error))?)
 }
 
-fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> Error {
+fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
     crate::app_err_fmt(format_args!("{place}: {error}"))
 }
 
@@ -93,7 +94,7 @@ impl Installed {
     fn open(dir: &Path, keep: fn(&PackName) -> bool) -> Result<Option<Installed>, Refusal> {
         let store = FsPackStore::new(dir);
         let mut names = store.installed_names().map_err(|error| Refusal {
-            error: failed(&dir.display(), &error),
+            error: failed(&dir.display(), &error).into(),
             claims: Vec::new(),
         })?;
         names.retain(keep);
@@ -113,7 +114,7 @@ impl Installed {
                 claims: names
                     .iter()
                     .map(|name| UnverifiedClaim::of(&store, name, &limits))
-                    .collect(),
+                    .collect_vec(),
             }),
         }
     }
@@ -125,8 +126,9 @@ impl Installed {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
         if pack.manifest().name != *name {
-            return Err(PackError::InvalidManifest(format!(
-                "The file {name}.wvpk is the pack {}.",
+            return Err(PackError::InvalidManifest(say!(
+                "The file {}.wvpk is the pack {}.",
+                display: name,
                 pack.manifest().name
             )));
         }
@@ -154,29 +156,30 @@ impl Installed {
         }))
     }
 
-    fn refused(&self, name: &PackName, error: &PackError) -> Error {
-        crate::app_err_fmt(format_args!(
-            "Weavon refuses the installed pack {}. {error}\nRemove it with weavon setup {} --undo, or install it again.",
-            self.store.pack_path(name).display(),
+    fn refused(&self, name: &PackName, error: &PackError) -> BoxError {
+        app_err!(
+            "Weavon refuses the installed pack {}. {}\nRemove it with weavon setup {} --undo, or install it again.",
+            display: self.store.pack_path(name).display(),
+            error,
             if ocr::is_reserved_name(name) {
                 "ocr".to_owned()
             } else {
                 format!("plugin {name}")
             }
-        ))
+        )
     }
 }
 
 fn kept_index(dir: &Path, store: &FsPackStore, limits: &PackLimits) -> Result<PackIndex> {
-    store
+    Ok(store
         .kept_index(&trusted_roots()?, limits)
         .map_err(|error| failed(&dir.display(), &error))?
         .ok_or_else(|| {
             failed(
                 &dir.display(),
-                &"the folder has packs and no signed index. Install them with weavon setup",
+                &cold!("the folder has packs and no signed index. Install them with weavon setup"),
             )
-        })
+        })?)
 }
 
 impl UnverifiedClaim {
@@ -222,9 +225,9 @@ fn installed_plugins(dir: &Path) -> (Vec<InstalledPlugin>, Vec<Refusal>) {
         Ok(Some(installed)) => {
             for name in &installed.names {
                 match installed.load_plugin(name) {
-                    Ok(plugin) => plugins.extend(plugin),
+                    Ok(plugin) => plugins.push_all(plugin),
                     Err(error) => refusals.push(Refusal {
-                        error: installed.refused(name, &error),
+                        error: installed.refused(name, &error).into(),
                         claims: vec![UnverifiedClaim::of(
                             &installed.store,
                             name,
@@ -244,10 +247,13 @@ pub(crate) fn plugin_formats() -> (Vec<String>, Vec<Error>) {
         .iter()
         .flat_map(|plugin| plugin.descriptor.formats())
         .map(|format| format.name().to_owned())
-        .collect();
+        .collect_vec();
     formats.sort_cold();
     formats.dedup();
-    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+    let refused = refusals
+        .into_iter()
+        .map(|refusal| refusal.error)
+        .collect_vec();
     (formats, refused)
 }
 
@@ -261,8 +267,11 @@ pub(crate) fn installed_plugin_versions(dir: &Path) -> (Vec<(String, String)>, V
             let manifest = plugin.loaded.pack.manifest();
             (manifest.name.as_str().to_owned(), manifest.version.clone())
         })
-        .collect();
-    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+        .collect_vec();
+    let refused = refusals
+        .into_iter()
+        .map(|refusal| refusal.error)
+        .collect_vec();
     (versions, refused)
 }
 
@@ -323,7 +332,7 @@ impl Plugin {
                 let (distance, format) = wanted.nearest(&plugin.descriptor)?;
                 Some((distance, plugin, format))
             })
-            .collect();
+            .collect_vec();
         let nearest = matches.iter().map(|(distance, ..)| *distance).min();
         let mut chosen = matches
             .iter()
@@ -344,11 +353,11 @@ impl Plugin {
         let mut warnings: Vec<String> = refusals
             .iter()
             .map(|refusal| refusal.error.to_string())
-            .collect();
+            .collect_vec();
         let Some((_, plugin, format)) = found else {
             return Ok((None, warnings));
         };
-        warnings.extend(chosen.map(|(_, other, _)| {
+        warnings.push_all(chosen.map(|(_, other, _)| {
             format!(
                 "The plugins {0} and {1} read the same input. Weavon uses {0}. To use {1}, remove {0} with weavon setup plugin {0} --undo.",
                 plugin.name, other.name
@@ -377,13 +386,13 @@ impl Plugin {
             run_plugin_with_context(&self.module, source, &limits, context).map_err(|error| {
                 match error {
                     PluginError::Interrupted(error) => error,
-                    error => failed(&format_args!("The plugin {}", self.name), &error),
+                    error => failed(&format_args!("The plugin {}", self.name), &error).into(),
                 }
             })?;
         let json = String::from_utf8(json).map_err(|_| {
             failed(
                 &format_args!("The plugin {}", self.name),
-                &"the output is not UTF-8",
+                &cold!("the output is not UTF-8"),
             )
         })?;
         let reader = weavon::formats::text_reader_with_mode("json", CompatMode::Native)

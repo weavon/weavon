@@ -2,17 +2,19 @@
 //! theirs when it can, because a block that Weavon writes again can lose its
 //! format and its list number.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
-use weavon::ast::align::{Budget, Edit, SearchLimits, myers};
+use weavon::ast::align::{Edit, SearchLimits};
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon::ast::walk::{query_blocks, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::shared::stringify;
 use weavon::{
-    BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions, Result,
+    BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions,
     SourcePackage, TrackChanges, formats, hash_block,
 };
 use weavon_archive::media::sha1_hex;
@@ -26,7 +28,7 @@ use weavon_docx::edit::{
 use super::super::super::diff::{MediaNames, NameMedia};
 use super::super::super::document::run_context;
 use super::comments::{self, Comments, Marker};
-use super::{change_attr, docx_extensions};
+use super::{change_attr, docx_extensions, shortest_edits};
 
 /// Each edit reads and checks the full file, so a merge has few edits.
 const MAX_EDITS: usize = 200;
@@ -69,7 +71,7 @@ impl Side {
     }
 
     pub(super) fn change(&mut self, change: impl FnOnce(&mut Pandoc, &mut Comments)) {
-        let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect();
+        let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect_vec();
         change(&mut self.doc, &mut self.comments);
         let mut old_blocks = std::mem::take(&mut self.source.blocks);
         for (old, block) in old_hashes.iter().zip(&self.doc.blocks) {
@@ -169,8 +171,8 @@ fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Res
     options.native_features = true;
     options.track_changes = TrackChanges::AllChanges;
     match formats::reader_with_mode("docx", CompatMode::Native) {
-        Some(Reader::Binary(reader)) => reader.read(bytes, &options, context),
-        _ => Err(Error::UnknownReader("docx".into())),
+        Some(Reader::Binary(reader)) => Ok(reader.read(bytes, &options, context)?),
+        _ => Err(Error::UnknownReader("docx".into()).into()),
     }
 }
 
@@ -205,13 +207,13 @@ impl Unseen {
             |count: fn(&Self) -> usize| count(merged) + count(base) != count(ours) + count(theirs);
         let mut missing = Vec::new();
         if has_change(|file| &file.headers) {
-            missing.push("the headers and the footers");
+            missing.push(cold!("the headers and the footers"));
         }
         if has_change(|file| &file.objects) || has_other_count(|file| file.drawings) {
-            missing.push("the pictures, the charts and the shapes");
+            missing.push(cold!("the pictures, the charts and the shapes"));
         }
         if has_other_count(|file| file.breaks) {
-            missing.push("the sections and the page breaks");
+            missing.push(cold!("the sections and the page breaks"));
         }
         if has_change(|file| &file.unmarked_comments)
             || has_other_count(|file| file.resolved_comments)
@@ -257,15 +259,13 @@ pub(super) fn of_merge(
     names: &mut MediaNames,
 ) -> Result<(OfficeShadow, Vec<usize>)> {
     let our_blocks = ours.blocks().ok_or_else(|| {
-        crate::opt_err(
-            "weavon git-setup: Weavon cannot write this merge, because the merged file would lose a part of the file of ours, such as a text box.",
-        )
+        opt_err!("weavon git-setup: Weavon cannot write this merge, because the merged file would lose a part of the file of ours, such as a text box.")
     })?;
     let mut blocks: Vec<_> = merged
         .blocks
         .iter()
         .map(|block| (hash_without_start(block), None))
-        .collect();
+        .collect_vec();
     add_sources(&mut blocks, &our_blocks, |xml| Some(Arc::clone(xml)));
     if same_format(ours.package(), theirs.package()) {
         if let Some(their_blocks) = theirs.blocks() {
@@ -358,8 +358,8 @@ fn add_sources(
     side: &[SourceBlock<'_>],
     copy: impl Fn(&Arc<str>) -> Option<Arc<str>>,
 ) {
-    let old: Vec<_> = side.iter().map(|block| block.hash).collect();
-    let new: Vec<_> = blocks.iter().map(|(hash, _)| *hash).collect();
+    let old: Vec<_> = side.iter().map(|block| block.hash).collect_vec();
+    let new: Vec<_> = blocks.iter().map(|(hash, _)| *hash).collect_vec();
     let places = same_places(&old, &new);
     let used: HashSet<_> = places.iter().flatten().copied().collect();
     let mut moved = HashMap::<_, VecDeque<_>>::new();
@@ -522,7 +522,7 @@ fn put_texts(
     let places: Vec<_> = old
         .iter()
         .map(|paragraph| places.get_mut(paragraph.text.as_str())?.pop_front())
-        .collect();
+        .collect_vec();
     let mut package = EditedPackage {
         source: &side.bytes,
         edited: None,
@@ -635,7 +635,7 @@ fn new_comments(
         };
         Some(DocxComment::new(anchor, plain_text(&comment.text)?, by))
     });
-    comments.collect()
+    comments.collect_vec()
 }
 
 #[cold]
@@ -657,7 +657,7 @@ fn edits(
         xml.get(xml.find("rPr>")?..xml.rfind("rPr>")?)
     };
     let [old_words, new_words] =
-        [&place.text, &new.text].map(|text| text.split_inclusive(' ').collect::<Vec<_>>());
+        [&place.text, &new.text].map(|text| text.split_inclusive(' ').collect_vec());
     let target = EditTarget::Block(place.block_number);
     let mut edits = Vec::new();
     // The last edit comes first, so that the ranges before it stay correct.
@@ -673,7 +673,12 @@ fn edits(
         // The new text gets the format of the first run that it replaces.
         let touched =
             |piece: &&RunPiece| piece.text.start < change.end && change.start < piece.text.end;
-        let mut formats: Vec<_> = runs.pieces().iter().filter(touched).map(format).collect();
+        let mut formats: Vec<_> = runs
+            .pieces()
+            .iter()
+            .filter(touched)
+            .map(format)
+            .collect_vec();
         formats.dedup();
         if formats.len() > 1 && !added.is_empty() {
             return None;
@@ -761,10 +766,11 @@ fn changed_ranges<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<(Range<usize
         max_edit_distance: 2 * MAX_EDITS,
         max_work: usize::MAX,
     };
-    let mut go = || true;
-    let mut budget = Budget::new(usize::MAX, &mut go);
     let same = |x: usize, y: usize| old.get(x) == new.get(y);
-    let edits = myers(old.len(), new.len(), limits, &mut budget, same)?;
+    shortest_edits(old.len(), new.len(), limits, &same).map(|edits| changes(&edits))
+}
+
+fn changes(edits: &[Edit]) -> Vec<(Range<usize>, Range<usize>)> {
     let (mut x, mut y) = (0, 0);
     let mut changes = Vec::new();
     for run in edits.chunk_by(|a, b| (*a == Edit::Same) == (*b == Edit::Same)) {
@@ -775,5 +781,5 @@ fn changed_ranges<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<(Range<usize
             changes.push((start.0..x, start.1..y));
         }
     }
-    Some(changes)
+    changes
 }

@@ -1,15 +1,18 @@
 //! `weavon git-setup --merge`, the command that Git runs to merge a Word file
 //! that both branches changed.
 
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
+use weavon::ast::align::{Budget, Edit, SearchLimits, myers};
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
 use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
 use weavon::shared::{archive_timestamp, stringify_blocks, stringify_meta};
 use weavon::{
-    CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, Result, WriterOptions,
+    CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, WriterOptions,
     default_extensions, formats,
 };
 use weavon_align::merge3::{Conflict, ConflictKind, MergeOptions, merge};
@@ -26,21 +29,30 @@ mod source;
 
 const LISTED: usize = 20;
 
+fn shortest_edits(
+    old_len: usize,
+    new_len: usize,
+    limits: SearchLimits,
+    same: &dyn Fn(usize, usize) -> bool,
+) -> Option<Vec<Edit>> {
+    let mut go = || true;
+    let mut budget = Budget::new(limits.max_work, &mut go);
+    myers(old_len, new_len, limits, &mut budget, same)
+}
+
 #[cold]
 #[inline(never)]
-pub(super) fn run(files: &[String]) -> Result<i32> {
+pub(super) fn run(files: &[&str]) -> Result<i32> {
     let [base, ours, theirs, path] = files else {
-        return Err(crate::opt_err(
-            "weavon git-setup: --merge needs BASE OURS THEIRS PATH.",
+        return Err(opt_err!(
+            "weavon git-setup: --merge needs BASE OURS THEIRS PATH."
         ));
     };
     if !path.to_ascii_lowercase().ends_with(".docx") {
-        return Err(crate::opt_err(
-            "weavon git-setup: --merge needs a .docx file.",
-        ));
+        return Err(opt_err!("weavon git-setup: --merge needs a .docx file."));
     }
     merge_files(base, ours, theirs, path)
-        .inspect_err(|_| note(&format!("{path}: no merge. The file of ours stays.")))
+        .inspect_err(|_| note(&say!("{}: no merge. The file of ours stays.", path)))
 }
 
 #[cold]
@@ -65,7 +77,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let options = MergeOptions {
         limits: (&native_context().limits).into(),
     };
-    let error = |error: &dyn Display| crate::opt_err_fmt(format_args!("weavon git-setup: {error}"));
+    let error = |error: &dyn Display| opt_err!("weavon git-setup: {}", display: error);
     let mut merged =
         merge(&base, &file.doc, &their_side.doc, &options, &mut || true).map_err(|e| error(&e))?;
     let mut written_again = Vec::new();
@@ -94,15 +106,15 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
             // A title paragraph becomes metadata, so it has no source.
             let fields = merged.document.meta.0.iter();
             let paragraphs = fields.filter(|(key, _)| key.as_str() != "references");
-            written_again.extend(paragraphs.map(|(_, value)| stringify_meta(value)));
+            written_again.push_all(paragraphs.map(|(_, value)| stringify_meta(value)));
             let blocks = merged.document.blocks.iter();
             let texts: Vec<_> = blocks
                 .map(|b| stringify_blocks(std::slice::from_ref(b)))
-                .collect();
+                .collect_vec();
             let doc = &mut merged.document;
             let (source, missing) =
                 source::of_merge(doc, &comments, &file, their_side, &by, &mut media)?;
-            written_again.extend(missing.iter().filter_map(|at| texts.get(*at).cloned()));
+            written_again.push_all(missing.iter().filter_map(|at| texts.get(*at).cloned()));
             let bytes = write_docx(&mut merged.document, source, &missing, media.bag)?;
             file = Side::read(bytes, &mut MediaNames::new(false))?;
             right_numbers = list_numbers(&file.doc) == list_numbers(&merged.document);
@@ -116,34 +128,34 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         missing.push(source::COMMENTS);
     }
     let mut message = if merged.is_clean() {
-        "merged. A change of theirs that changes only a format, for example a color, is not in the file.".to_owned()
+        cold!("merged. A change of theirs that changes only a format, for example a color, is not in the file.").to_owned()
     } else {
         conflict_text(&merged.conflicts)
     };
     if kept_value {
-        message.push_str("\n  A conflict in a value that is not text, for example a list of authors, has no change to accept. The file keeps the value of ours.");
+        message.push_str(cold!("\n  A conflict in a value that is not text, for example a list of authors, has no change to accept. The file keeps the value of ours."));
     }
     let mut checks = Vec::new();
     if !written_again.is_empty() || !right_numbers {
-        checks.push("Check the format and the list numbers of the file.".to_owned());
+        checks.push(cold!("Check the format and the list numbers of the file.").to_owned());
     }
     if both_changed_comment {
-        checks.push("Both sides changed a comment. The file has both texts.".to_owned());
+        checks.push(cold!("Both sides changed a comment. The file has both texts.").to_owned());
     }
     for part in missing {
-        checks.push(format!("Compare {part} with the file of theirs."));
+        checks.push(say!("Compare {} with the file of theirs.", part));
     }
     for check in &checks {
         message.push_str(&format!("\n  {check}"));
     }
     if !checks.is_empty() {
-        message.push_str("\n  Then use git add.");
+        message.push_str(cold!("\n  Then use git add."));
     }
     if !written_again.is_empty() {
-        message.push_str("\n  Weavon wrote these parts again.");
+        message.push_str(cold!("\n  Weavon wrote these parts again."));
         let texts = written_again.iter();
         let line = |text: &Text| match text.trim() {
-            "" => "A part with no text.".to_owned(),
+            "" => cold!("A part with no text.").to_owned(),
             text => format!("\"{}\"", excerpt(text)),
         };
         push_lines(&mut message, texts.map(line));
@@ -214,18 +226,19 @@ fn conflict_text(conflicts: &[Conflict]) -> String {
         1 => "1 conflict".to_owned(),
         count => format!("{count} conflicts"),
     };
-    let mut text = format!(
-        "{count}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs."
+    let mut text = say!(
+        "{}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs.",
+        count
     );
     let lines = conflicts.iter().map(|conflict| {
         if conflict.kind == ConflictKind::MoveMove {
-            return format!("Both moved \"{}\".", excerpt(&conflict.base));
+            return say!("Both moved \"{}\".", excerpt(&conflict.base));
         }
         let [ours, theirs] = [&conflict.ours, &conflict.theirs].map(|text| match text.as_str() {
             "" => "has no text".to_owned(),
             text => format!("\"{}\"", excerpt(text)),
         });
-        format!("Ours {ours}, theirs {theirs}.")
+        say!("Ours {}, theirs {}.", ours, theirs)
     });
     push_lines(&mut text, lines);
     text

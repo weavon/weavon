@@ -3,6 +3,7 @@
 //! ink, folds its corners, wakes and looks at two commands to try. Later
 //! runs show the page at rest at once, so they take no time.
 
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -253,7 +254,11 @@ fn compose(at: f32, pose: Pose, columns: usize, rows: usize, largest: usize) -> 
         None => text_only(at, columns, above_prompt),
     };
     let blank = !body.is_empty() && body.len() < above_prompt;
-    blank.then(String::new).into_iter().chain(body).collect()
+    blank
+        .then(String::new)
+        .into_iter()
+        .chain(body)
+        .collect_vec()
 }
 
 /// Returns at most `room` lines of the text that fit in `columns`. A help
@@ -265,12 +270,12 @@ fn text_only(at: f32, columns: usize, room: usize) -> Vec<String> {
         .into_iter()
         .chain([Text::Title, Text::Example].into_iter().filter(fits))
         .take(room)
-        .collect();
+        .collect_vec();
     shown.sort_cold();
     shown
         .into_iter()
         .map(|text| weavon::ast::join_text!("  ", typed(text, at)))
-        .collect()
+        .collect_vec()
 }
 
 /// Returns the rows of the page with the text of `layout`: the text beside
@@ -298,10 +303,10 @@ fn page(at: f32, pose: Pose, layout: &Layout) -> Vec<String> {
             }
             line
         })
-        .collect();
+        .collect_vec();
     if !layout.below.is_empty() {
         rows.push(String::new());
-        rows.extend(
+        rows.push_all(
             layout
                 .below
                 .iter()

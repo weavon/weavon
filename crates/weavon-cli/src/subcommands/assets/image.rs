@@ -248,9 +248,9 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         return None;
     }
 
-    let mut decoder = ZlibDecoder::new(idat.as_slice()).take(raw_len as u64 + 1);
+    let mut decoder = ZlibDecoder::new(idat.as_slice());
     let mut raw = Vec::with_capacity(raw_len.min(1 << 20));
-    decoder.read_to_end(&mut raw).ok()?;
+    crate::read_at_most(&mut decoder, raw_len as u64 + 1, &mut raw).ok()?;
     if raw.len() != raw_len {
         return None;
     }

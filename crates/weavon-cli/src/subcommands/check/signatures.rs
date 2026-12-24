@@ -1,10 +1,11 @@
 //! `weavon check --signatures`.
 
+use crate::Result;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::shared::{civil_date, sha256_hex};
-use weavon::{Diagnostic, Result, Severity};
+use weavon::{Diagnostic, Severity};
 use weavon_trust::{
     AttackClass, BrokenReason, ChangeKind, CheckLimits, CheckOptions, Curve, Finding,
     HashAlgorithm, Integrity, PublicKey, SignatureAlgorithm, SignatureKind, SignatureReport, Trust,
@@ -44,7 +45,7 @@ pub(super) fn check(
         diagnostics.push(Diagnostic::new(
             "W_SIGNATURE_MISSING",
             Severity::Error,
-            "The PDF file has no signature.",
+            cold!("The PDF file has no signature."),
         ));
     }
     let mut json = JsonWriter::new();
@@ -83,15 +84,17 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
     match &report.integrity {
         Integrity::Broken(reason) => found.push(error(
             "W_SIGNATURE_BROKEN",
-            format!(
-                "The signature {field} is not valid because {}.",
+            say!(
+                "The signature {} is not valid because {}.",
+                field,
                 broken(reason)
             ),
         )),
         Integrity::Unverified(reason) => found.push(error(
             "W_SIGNATURE_UNVERIFIED",
-            format!(
-                "The signature {field} has no result because {}.",
+            say!(
+                "The signature {} has no result because {}.",
+                field,
                 unverified(reason)
             ),
         )),
@@ -101,8 +104,9 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
                 found.push(Diagnostic::new(
                     "W_SIGNATURE_CERTIFICATE",
                     Severity::Warning,
-                    format!(
-                        "The certificate of the signature {field} is valid only from {} to {}.",
+                    say!(
+                        "The certificate of the signature {} is valid only from {} to {}.",
+                        field,
                         utc(first),
                         utc(last)
                     ),
@@ -114,13 +118,13 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
     if let Some(Err(reason)) = report.trust {
         found.push(error(
             "W_SIGNATURE_UNTRUSTED",
-            format!("The signature {field} is not trusted because {reason}."),
+            say!("The signature {} is not trusted because {}.", display: field, reason),
         ));
     }
     for finding in &report.findings {
         let place = finding.page.map(|page| format!(" (page {page})"));
         let class = match finding.kind.class() {
-            AttackClass::Hide | AttackClass::Replace | AttackClass::HideAndReplace => format!(
+            AttackClass::Hide | AttackClass::Replace | AttackClass::HideAndReplace => say!(
                 " This is the shadow attack \"{}\".",
                 class_name(finding).replace('_', " ")
             ),
@@ -128,10 +132,12 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
         };
         found.push(error(
             "W_SIGNATURE_CHANGED",
-            format!(
-                "After the signature {field}, {}{}.{class}",
+            say!(
+                "After the signature {}, {}{}.{}",
+                display: field,
                 finding.kind,
-                place.unwrap_or_default()
+                place.unwrap_or_default(),
+                class
             ),
         ));
     }
@@ -151,12 +157,12 @@ fn class_name(finding: &Finding) -> &'static str {
 fn broken(reason: &BrokenReason) -> String {
     let text = match reason {
         BrokenReason::ByteRange(error) => return error.to_string(),
-        BrokenReason::Dictionary => "its dictionary is damaged",
-        BrokenReason::Padding => "it has data after its end",
-        BrokenReason::Digest => "the signed bytes changed",
-        BrokenReason::Signature => "it does not match the key of its certificate",
-        BrokenReason::Certificate => "it does not have the certificate that it names",
-        BrokenReason::TimestampKey => "its certificate does not permit a time stamp",
+        BrokenReason::Dictionary => cold!("its dictionary is damaged"),
+        BrokenReason::Padding => cold!("it has data after its end"),
+        BrokenReason::Digest => cold!("the signed bytes changed"),
+        BrokenReason::Signature => cold!("it does not match the key of its certificate"),
+        BrokenReason::Certificate => cold!("it does not have the certificate that it names"),
+        BrokenReason::TimestampKey => cold!("its certificate does not permit a time stamp"),
         _ => "it is damaged",
     };
     text.to_owned()
@@ -164,8 +170,8 @@ fn broken(reason: &BrokenReason) -> String {
 
 fn unverified(reason: &UnverifiedReason) -> String {
     let text = match reason {
-        UnverifiedReason::Format => "its format is not supported",
-        UnverifiedReason::Encoding => "its data cannot be read",
+        UnverifiedReason::Format => cold!("its format is not supported"),
+        UnverifiedReason::Encoding => cold!("its data cannot be read"),
         UnverifiedReason::Algorithm(error) => return error.to_string(),
         _ => "it cannot be read",
     };
@@ -188,15 +194,15 @@ fn algorithm_text(algorithm: SignatureAlgorithm, key: &PublicKey) -> String {
     };
     match (algorithm, key) {
         (SignatureAlgorithm::Ed25519, _) => "Ed25519".to_owned(),
-        (SignatureAlgorithm::RsaPkcs1(h), _) => format!("RSA PKCS #1 v1.5 with {}", hash(h)),
-        (SignatureAlgorithm::RsaPss { hash: h, .. }, _) => format!("RSA-PSS with {}", hash(h)),
+        (SignatureAlgorithm::RsaPkcs1(h), _) => say!("RSA PKCS #1 v1.5 with {}", hash(h)),
+        (SignatureAlgorithm::RsaPss { hash: h, .. }, _) => say!("RSA-PSS with {}", hash(h)),
         (SignatureAlgorithm::Ecdsa(h), PublicKey::Ecdsa { curve, .. }) => {
             let curve = match curve {
                 Curve::P256 => "P-256",
                 Curve::P384 => "P-384",
                 _ => "P-521",
             };
-            format!("ECDSA {curve} with {}", hash(h))
+            say!("ECDSA {} with {}", curve, hash(h))
         }
         _ => "unknown".to_owned(),
     }
@@ -209,9 +215,9 @@ fn change_text(kind: ChangeKind) -> &'static str {
         ChangeKind::Metadata => "the metadata",
         ChangeKind::Timestamp => "a time stamp",
         ChangeKind::Signature => "a signature",
-        ChangeKind::FieldValue => "the value of a form field",
+        ChangeKind::FieldValue => cold!("the value of a form field"),
         ChangeKind::Annotation => "an annotation",
-        _ => "a permitted change",
+        _ => cold!("a permitted change"),
     }
 }
 
@@ -235,30 +241,33 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
     {
         let (first, last) = signer.validity();
         let trust = match report.trust {
-            None => "not checked against a trusted certificate",
+            None => cold!("not checked against a trusted certificate"),
             Some(Ok(())) => "trusted",
             Some(Err(_)) => "not trusted",
         };
-        let _ = writeln!(
-            out,
-            "  Signer: {}\n  Issuer: {}\n  Certificate: {} to {}, {trust}\n  Algorithm: {}",
+        out.push_str(&say!(
+            "  Signer: {}\n  Issuer: {}\n  Certificate: {} to {}, {}\n  Algorithm: {}\n",
             line_text(&name_text(signer.subject())),
             line_text(&name_text(signer.issuer())),
             utc(first),
             utc(last),
-            algorithm_text(*algorithm, signer.public_key()),
-        );
+            trust,
+            algorithm_text(*algorithm, signer.public_key())
+        ));
         if let Some(time) = time {
-            let _ = writeln!(out, "  Time stamp: {}", utc(*time));
+            out.push_str(&say!("  Time stamp: {}\n", utc(*time)));
         }
     }
     if let Some(range) = report.range {
         let [first, second] = range.ranges();
-        let _ = writeln!(
-            out,
-            "  Signed bytes: {} to {} and {} to {} of {len}",
-            first.start, first.end, second.start, second.end
-        );
+        out.push_str(&say!(
+            "  Signed bytes: {} to {} and {} to {} of {}\n",
+            display: first.start,
+            first.end,
+            second.start,
+            second.end,
+            len
+        ));
     }
     let mut changes: Vec<&str> = Vec::new();
     for change in &report.changes {
@@ -268,7 +277,7 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
         }
     }
     if !changes.is_empty() {
-        let _ = writeln!(out, "  Permitted later changes: {}", changes.join(", "));
+        out.push_str(&say!("  Permitted later changes: {}\n", changes.join(", ")));
     }
 }
 

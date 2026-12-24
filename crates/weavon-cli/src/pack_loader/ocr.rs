@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ fn target_of_this_computer() -> Option<String> {
 
 pub(crate) fn names_by_preference() -> Vec<String> {
     let specific = target_of_this_computer().map(|target| weavon_data::concat2("ocr-", &target));
-    specific.into_iter().chain(["ocr".to_owned()]).collect()
+    specific.into_iter().chain(["ocr".to_owned()]).collect_vec()
 }
 
 pub(crate) fn is_name_for_this_computer(name: &PackName) -> bool {
@@ -59,16 +60,16 @@ pub(crate) fn is_reserved_name(name: &PackName) -> bool {
 pub(crate) fn check_pack(pack: &VerifiedPack) -> Result<(), PackError> {
     let manifest = pack.manifest();
     if manifest.kind != PackKind::Executable {
-        return Err(PackError::InvalidManifest(format!(
+        return Err(PackError::InvalidManifest(say!(
             "The pack {} is a {} pack, not an OCR program.",
-            manifest.name,
+            display: manifest.name,
             manifest.kind.as_str()
         )));
     }
     if manifest.target.is_none() || manifest.target != target_of_this_computer() {
-        return Err(PackError::InvalidManifest(format!(
-            "The pack for the target {:?} does not run on {} {}.",
-            manifest.target.as_deref().unwrap_or_default(),
+        return Err(PackError::InvalidManifest(say!(
+            "The pack for the target {} does not run on {} {}.",
+            display: format_args!("{:?}", manifest.target.as_deref().unwrap_or_default()),
             std::env::consts::OS,
             std::env::consts::ARCH
         )));
@@ -111,7 +112,7 @@ pub(crate) fn installed_command() -> (Option<Vec<Text>>, Vec<Error>) {
         });
         match folder {
             Ok(folder) => return (Some(command(&folder)), refused),
-            Err(error) => refused.push(installed.refused(name, &error)),
+            Err(error) => refused.push(installed.refused(name, &error).into()),
         }
     }
     (None, refused)
@@ -150,7 +151,7 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
         .files
         .iter()
         .map(|file| (file.path.as_str(), file.size, file.sha256))
-        .collect();
+        .collect_vec();
     expected.push((
         MANIFEST,
         json.len() as u64,
@@ -175,7 +176,7 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
                 check_file(&entry.path(), &path, size, sha256)?;
                 continue;
             }
-            return Err(refuse(&entry.path(), "is not a file of the pack"));
+            return Err(refuse(&entry.path(), cold!("is not a file of the pack")));
         }
     }
     match expected.first() {
@@ -190,7 +191,7 @@ fn check_file(file: &Path, path: &str, size: u64, sha256: Sha256Digest) -> Resul
     if path.starts_with("bin/") {
         use std::os::unix::fs::PermissionsExt as _;
         if open.metadata()?.permissions().mode() & 0o111 == 0 {
-            let text = format!("{} is not executable", file.display());
+            let text = say!("{} is not executable", display: file.display());
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, text).into());
         }
     }

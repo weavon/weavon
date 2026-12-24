@@ -1,6 +1,7 @@
 //! The keys of a defaults file and how each key changes the settings.
 
 use super::*;
+use crate::lists::CollectVec as _;
 
 fn filter(
     node: &Node,
@@ -9,9 +10,9 @@ fn filter(
 ) -> std::result::Result<Filter, KeyError> {
     let not_a_filter = || {
         (
-            weavon_data::concat2(
-                "parsing Filter failed, expected String, but encountered ",
-                node.type_name(),
+            say!(
+                "parsing Filter failed, expected String, but encountered {}",
+                node.type_name()
             ),
             node.mark(),
         )
@@ -86,7 +87,7 @@ pub(super) fn apply_key(
 pub(super) fn paths(decoded: Decoded, path: &mut dyn FnMut(String) -> String) -> Vec<String> {
     match decoded {
         Decoded::Texts(list) | Decoded::OptTexts(Some(list)) => {
-            list.into_iter().map(path).collect()
+            list.into_iter().map(path).collect_vec()
         }
         _ => Vec::new(),
     }
@@ -336,9 +337,9 @@ fn set_request_headers(s: &mut Settings, v: &Node) -> std::result::Result<(), Ke
             return Err(at(
                 index,
                 (
-                    weavon_data::concat2(
-                        "parsing (a, b) failed, expected Array, but encountered ",
-                        item.type_name(),
+                    say!(
+                        "parsing (a, b) failed, expected Array, but encountered {}",
+                        item.type_name()
                     ),
                     item.mark(),
                 ),
@@ -436,10 +437,7 @@ fn verbosity(v: &Node) -> std::result::Result<Verbosity, KeyError> {
 }
 
 fn unknown_key(key: &str, v: &Node) -> KeyError {
-    (
-        weavon_data::concat3("Unknown option \"", key, "\""),
-        v.mark(),
-    )
+    (say!("Unknown option \"{}\"", key), v.mark())
 }
 
 /// Decodes `html-math-method`: a method name, or a mapping with `method` and `url`.
@@ -450,10 +448,7 @@ fn html_math_method(v: &Node, native: bool) -> std::result::Result<HtmlMathMetho
             Value::String(name) => weavon_data::concat3("\"", name, "\""),
             _ => json_text(v),
         };
-        (
-            weavon_data::concat2("Unknown HTML math method ", &shown),
-            v.mark(),
-        )
+        (say!("Unknown HTML math method {}", shown), v.mark())
     };
     let (method, url) = match &v.kind {
         Kind::Mapping(fields) => {

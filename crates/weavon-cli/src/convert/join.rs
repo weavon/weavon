@@ -1,13 +1,14 @@
 //! `weavon build INPUT... -o FILE` reads each input in its own format and
 //! joins the documents into one.
 
+use crate::Result;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use weavon::ast::walk::{Visitor, VisitorMut, query, walk_inlines_mut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon::shared::{IntoText, is_scheme_url, percent_decode};
-use weavon::{Context, FormatId, FormatSpec, MediaBag, MediaItem, ReaderOptions, Result, formats};
+use weavon::{Context, FormatId, FormatSpec, MediaBag, MediaItem, ReaderOptions, formats};
 use weavon_archive::media::image_size_and_mime;
 
 use super::input::{self, InputReader, RawInput};

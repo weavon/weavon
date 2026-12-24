@@ -1,6 +1,8 @@
 //! `weavon diff --matrix`, the clauses of many documents side by side.
 
-use weavon::Result;
+use crate::BoxError;
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Pandoc};
 use weavon::shared::words_to_inlines;
@@ -24,8 +26,8 @@ struct PageChanges<'a> {
 }
 
 pub(super) struct Request<'a> {
-    pub(super) inputs: &'a [String],
-    pub(super) from: Option<String>,
+    pub(super) inputs: &'a [&'a str],
+    pub(super) from: Option<&'a str>,
     pub(super) format: DiffFormat,
     pub(super) standalone: bool,
     pub(super) output: Option<&'a str>,
@@ -43,7 +45,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let mut documents = Vec::with_capacity(request.inputs.len());
     let mut first_pdf: Option<(&str, Vec<Page>)> = None;
     let mut changes = Vec::new();
-    for input in request.inputs {
+    for &input in request.inputs {
         let bytes = read_input(input, request.sandbox)?;
         refuse_output_over_input(input, request.output)?;
         let mut context = run_context(request.sandbox);
@@ -52,7 +54,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         if !bytes.starts_with(b"%PDF-") {
             continue;
         }
-        let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.collect::<Result<Vec<_>>>()?;
+        let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.try_collect_vec()?;
         match &first_pdf {
             None => first_pdf = Some((input, pages)),
             Some((old, old_pages)) => changes.push(PageChanges {
@@ -62,12 +64,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
             }),
         }
     }
-    let named: Vec<(&str, &Pandoc)> = request
-        .inputs
-        .iter()
-        .map(String::as_str)
-        .zip(&documents)
-        .collect();
+    let named: Vec<(&str, &Pandoc)> = request.inputs.iter().copied().zip(&documents).collect_vec();
     let options = MatrixOptions {
         limits: (&run_context(request.sandbox).limits).into(),
     };
@@ -79,7 +76,9 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     } else {
         let mut document = Pandoc::default();
         document.blocks.push(matrix.to_table());
-        document.blocks.extend(changes.iter().flat_map(page_blocks));
+        document
+            .blocks
+            .push_all(changes.iter().flat_map(page_blocks));
         render(
             &document,
             request.format,
@@ -94,8 +93,8 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     Ok(!is_same)
 }
 
-fn failed(error: impl std::fmt::Display) -> weavon::Error {
-    crate::opt_err_fmt(format_args!("weavon diff: {error}"))
+fn failed(error: impl std::fmt::Display) -> BoxError {
+    opt_err!("weavon diff: {}", display: error)
 }
 
 #[cold]
@@ -103,14 +102,14 @@ fn failed(error: impl std::fmt::Display) -> weavon::Error {
 fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     let (old, new) = (change.old, change.new);
     if change.diff.is_unchanged() {
-        let text = format!("The pages of {new} are the same as the pages of {old}.");
+        let text = say!("The pages of {} are the same as the pages of {}.", new, old);
         return vec![Block::Para(words_to_inlines(&text))];
     }
     let changed = change.diff.pages.iter().filter(|page| !page.is_unchanged());
     let items = changed
         .map(|page| vec![Block::Plain(words_to_inlines(&page_text(page)))])
-        .collect();
-    let text = format!("The pages of {new} differ from the pages of {old}:");
+        .collect_vec();
+    let text = say!("The pages of {} differ from the pages of {}:", new, old);
     vec![
         Block::Para(words_to_inlines(&text)),
         Block::BulletList(items),
@@ -122,10 +121,10 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
 fn page_text(page: &PagePair) -> String {
     let (old, new) = match (&page.old, &page.new) {
         (Some(old), Some(new)) => (old, new),
-        (Some(old), None) => return format!("Page {} is gone.", old.number.get()),
+        (Some(old), None) => return say!("Page {} is gone.", display: old.number.get()),
         (_, new) => {
             let number = new.as_ref().map_or(0, |new| new.number.get());
-            return format!("Page {number} is new.");
+            return say!("Page {} is new.", display: number);
         }
     };
     let count = |is_counted: &dyn Fn(&BoxDiff) -> bool| {
@@ -140,7 +139,7 @@ fn page_text(page: &PagePair) -> String {
         .iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}"))
-        .collect();
+        .collect_vec();
     if old.size != new.size {
         parts.push("a new page size".to_owned());
     }

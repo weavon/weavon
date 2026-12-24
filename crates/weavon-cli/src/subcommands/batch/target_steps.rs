@@ -3,7 +3,7 @@
 //! filters.
 
 use super::*;
-use crate::CliResult;
+use crate::Result;
 use crate::convert::SandboxHost;
 use crate::native::trust::TrustedScripts;
 use crate::settings::Filter;
@@ -25,39 +25,32 @@ impl BookFilters {
         scripts: Option<Arc<TrustedScripts>>,
         chapters: &[String],
     ) -> Self {
-        let settings = Settings {
-            sandbox: cli.sandbox,
-            filters: config
-                .filters
-                .iter()
-                .cloned()
-                .map(Filter::Json)
-                .chain(config.lua_filters.iter().cloned().map(Filter::Lua))
-                .chain(cli.filters.iter().cloned())
-                .collect(),
-            native: crate::native::NativeSettings {
-                mode: CompatMode::Native,
-                offline: cli.offline || crate::native::offline_from_env(),
-                trusted: scripts,
-                filter_api: cli.filter_api.or_else(|| {
-                    config
-                        .filter_api
-                        .as_deref()
-                        .and_then(crate::native::FilterApiVersion::parse)
-                }),
-                ..Default::default()
-            },
-            ..Settings::default()
-        };
         let from = config.from.as_deref().unwrap_or("markdown");
-        BookFilters {
-            settings,
+        let mut filters = BookFilters {
+            settings: Settings::default(),
             chapters: chapters.to_vec(),
             citeproc_from: formats::format_spec_with_mode(from, CompatMode::Native).name,
             toc: config.toc,
             number_sections: config.number_sections,
             data_dir: crate::default_user_data_dir(),
-        }
+        };
+        let settings = &mut filters.settings;
+        settings.sandbox = cli.sandbox;
+        let json = config.filters.iter().cloned().map(Filter::Json);
+        let lua = config.lua_filters.iter().cloned().map(Filter::Lua);
+        settings.filters = json
+            .chain(lua)
+            .chain(cli.filters.iter().cloned())
+            .collect_vec();
+        let native = &mut settings.native;
+        native.mode = CompatMode::Native;
+        native.offline = cli.offline || crate::native::offline_from_env();
+        native.trusted = scripts;
+        native.filter_api = cli.filter_api.or_else(|| {
+            let version = config.filter_api.as_deref();
+            version.and_then(crate::native::FilterApiVersion::parse)
+        });
+        filters
     }
 
     pub(super) fn run(
@@ -109,7 +102,7 @@ impl BookFilters {
             self.chapters
                 .iter()
                 .map(|path| path.as_str().into_text())
-                .collect(),
+                .collect_vec(),
         );
         let output_file = std::mem::replace(
             &mut context.state.output_file,
@@ -120,7 +113,7 @@ impl BookFilters {
             crate::pandoc_data_dirs()
                 .into_iter()
                 .map(Into::into)
-                .collect(),
+                .collect_vec(),
         );
         let filtered = crate::convert::apply_filters(
             &settings,
@@ -156,7 +149,7 @@ pub(super) fn expand_target_figures(
     canonical_project_root: &Path,
     persistent_cache: Option<&PersistentCache>,
     ctx: &mut Context,
-) -> CliResult<()> {
+) -> Result<()> {
     let Some(diag_out) = DiagramOutput::for_writer(format) else {
         return Ok(());
     };

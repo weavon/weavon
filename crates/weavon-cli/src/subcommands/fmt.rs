@@ -3,15 +3,17 @@
 //! The formatter always compares the tree of its output with the tree of
 //! the input, and it refuses to give output that changes the document.
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use weavon::WrapOption;
 use weavon::fmt::{FmtOptions, format_markdown};
-use weavon::{Result, WrapOption};
 
 use super::args::{Arg, Args};
 use super::document::{
     check_output_file, is_stdin, native_context, read_bytes, write_regular_output,
 };
 
-const KNOWN: &str = "check write columns wrap help";
+const KNOWN: MessageId = text_id!("check write columns wrap help");
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
@@ -33,7 +35,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--columns" => {
                     options.columns = args.number(name, value)?;
                     if options.columns == 0 {
-                        return Err(crate::opt_err("Use a --columns width of 1 or more."));
+                        return Err(opt_err!("Use a --columns width of 1 or more."));
                     }
                 },
                 "--wrap" => {
@@ -43,9 +45,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "auto" => WrapOption::WrapAuto,
                         "none" => WrapOption::WrapNone,
                         _ => {
-                            return Err(crate::opt_err_fmt(format_args!(
-                                "weavon fmt: unknown --wrap value '{value}'. The values are preserve, auto and none."
-                            )));
+                            return Err(opt_err!("weavon fmt: unknown --wrap value '{}'. The values are preserve, auto and none.", value));
                         }
                     };
                 },
@@ -56,7 +56,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     options.verify_ast = true;
     if inputs.is_empty() {
-        inputs.push("-".to_owned());
+        inputs.push("-");
     }
     if write && !check {
         for input in inputs.iter().filter(|input| !is_stdin(Some(input))) {
@@ -64,8 +64,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let mut needs_change = false;
-    for input in &inputs {
-        let path = Some(input.as_str());
+    for input in inputs {
+        let path = Some(input);
         let in_place = write && !check && !is_stdin(path);
         let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
             crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())
@@ -75,9 +75,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if check {
             if result.changed {
                 needs_change = true;
-                crate::write_stdout(
-                    weavon_data::concat3("would reformat ", name, "\n").as_bytes(),
-                )?;
+                crate::write_stdout(say!("would reformat {}\n", name).as_bytes())?;
             }
         } else if in_place {
             if result.changed {

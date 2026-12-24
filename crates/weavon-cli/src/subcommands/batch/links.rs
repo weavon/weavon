@@ -293,27 +293,31 @@ pub(super) fn copy_referenced_local_assets(
                         if let Err(err) = write_bytes_atomic(&dest, &bytes) {
                             let msg = err.to_string();
                             guard.finish(Err(msg));
-                            first_error = Some(err);
+                            first_error = Some(err.into());
                             return;
                         }
                         guard.finish(Ok(()));
                     }
                     Err(err) => {
                         let io_err =
-                            weavon::error::io_error(&real_src.to_string_lossy(), "readAsset", &err);
+                            crate::io_error(&real_src.to_string_lossy(), "readAsset", &err);
                         let msg = io_err.to_string();
                         guard.finish(Err(msg));
-                        first_error = Some(io_err);
+                        first_error = Some(io_err.into());
                         return;
                     }
                 }
             }
             Ok(AssetReservation::Wait(tracker)) => {
                 if let Err(msg) = tracker.wait() {
-                    first_error = Some(crate::app_err_fmt(format_args!(
-                        "weavon build: failed to copy shared asset '{}': {msg}",
-                        dest.display()
-                    )));
+                    first_error = Some(
+                        app_err!(
+                            "weavon build: failed to copy shared asset '{}': {}",
+                            display: dest.display(),
+                            msg
+                        )
+                        .into(),
+                    );
                     return;
                 }
             }
@@ -328,14 +332,14 @@ pub(super) fn copy_referenced_local_assets(
     });
 
     match first_error {
-        Some(err) => Err(err),
+        Some(err) => Err(err.into()),
         None => Ok(()),
     }
 }
 
 fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_file.components().collect();
+    let from_parts: Vec<_> = from_dir.components().collect_vec();
+    let to_parts: Vec<_> = to_file.components().collect_vec();
     let common = from_parts
         .iter()
         .zip(&to_parts)

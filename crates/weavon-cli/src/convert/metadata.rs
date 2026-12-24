@@ -1,3 +1,5 @@
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path};
@@ -8,8 +10,8 @@ use weavon::shared::{IntoText, text_from};
 
 use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
 use weavon::{
-    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Result, Sources, Text,
-    Verbosity, formats,
+    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Sources, Text, Verbosity,
+    formats,
 };
 use weavon_yaml::{Entrance, Kind, Limits, Node, ResolveOptions, Value};
 
@@ -98,7 +100,7 @@ fn yaml_quoted(text: &str) -> String {
 /// Without a Markdown reader the text becomes words and spaces.
 fn markdown_meta(text: &str, options: &ReaderOptions, context: &mut Context) -> Result<MetaValue> {
     if let Some(reader) = formats::text_reader("markdown") {
-        let source = weavon_data::concat3("---\nx: ", &(yaml_quoted(text)), "\n---\n");
+        let source = say!("---\nx: {}\n---\n", (yaml_quoted(text)));
         let mut doc = reader.read(&Sources::from_text(&source), options, context)?;
         return Ok(doc
             .meta
@@ -148,7 +150,7 @@ pub(super) fn read_metadata_file(
                     .data_dirs
                     .iter()
                     .map(|d| d.as_str().to_owned())
-                    .collect();
+                    .collect_vec();
                 let mut last = error;
                 for dir in std::iter::once(data_dir).chain(extra.iter().map(String::as_str)) {
                     match context.host().read_file(&data_metadata_file(path, dir)) {
@@ -167,22 +169,23 @@ pub(super) fn read_metadata_file(
         })?;
     let entrance = Entrance::MetadataFile { name: path };
     let text = crate::node::decode_text(&bytes)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
     let documents = weavon_yaml::parse_all(&text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let mut meta = Meta::default();
     match documents.as_slice() {
         [] => {}
         [only] if only.is_null() => {}
         [first, ..] => {
             let Kind::Mapping(entries) = &first.kind else {
-                return Err(crate::parse_err_fmt(format_args!(
-                    "Error at \"{path}\" (line 1, column 1):\nexpected YAML object"
-                )));
+                return Err(parse_err!(
+                    "Error at \"{}\" (line 1, column 1):\nexpected YAML object",
+                    path
+                ));
             };
             for (key, value) in entries {
                 let value = yaml_to_meta(value, options, context)?;
@@ -266,7 +269,7 @@ pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
             .bibliography
             .iter()
             .map(|file| MetaValue::MetaString(file.as_str().into_text()))
-            .collect();
+            .collect_vec();
         doc.meta.insert("bibliography", MetaValue::MetaList(files));
     }
     if let Some(csl) = &settings.csl {
@@ -402,7 +405,7 @@ fn load_translation_table(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let mut table = None;
     let mut dirs = Vec::with_capacity(1 + extra.len());
     dirs.push(data_dir);
@@ -525,7 +528,9 @@ fn process_citations(
     context: &mut Context,
 ) -> Result<()> {
     if context.state.verbosity != Verbosity::Info {
-        return weavon_citeproc::filter::process_citations(context, doc, hooks);
+        return Ok(weavon_citeproc::filter::process_citations(
+            context, doc, hooks,
+        )?);
     }
 
     context.report(LogMessage::RunningFilter("citeproc".into_text()));
@@ -559,7 +564,7 @@ fn stringify_abbrev_meta(value: &MetaValue) -> String {
         MetaValue::MetaList(items) => items
             .iter()
             .map(stringify_abbrev_meta)
-            .collect::<Vec<_>>()
+            .collect_vec()
             .join(" "),
         other => weavon::shared::stringify_meta(other).into_string(),
     }
@@ -632,7 +637,7 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
             .state
             .all_data_dirs()
             .map(ToOwned::to_owned)
-            .collect();
+            .collect_vec();
         dirs.into_iter().find_map(|dir| {
             let path = weavon::ast::join_text!(dir, "/csl/", name);
             context.host().file_exists(&path).then_some(path)
@@ -668,7 +673,11 @@ pub(crate) fn citation_keys(
         None,
         None,
         context,
-        |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
+        |context, mut hooks| {
+            Ok(weavon_citeproc::filter::collect_references(
+                context, &doc, &mut hooks,
+            )?)
+        },
     )?;
     let mut keys = std::collections::BTreeSet::new();
     for reference in references {
@@ -699,7 +708,11 @@ pub(crate) fn run_lua_citeproc(
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
-            weavon_citeproc::filter::process_citations(context, abbrev_guard.doc, hooks)
+            Ok(weavon_citeproc::filter::process_citations(
+                context,
+                abbrev_guard.doc,
+                hooks,
+            )?)
         },
     )
 }
@@ -748,7 +761,7 @@ fn find_citation_resource(
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .collect_vec();
     for dir in dirs {
         let path = weavon::ast::join_text!(dir, "/csl/", name);
         if context.host().file_exists(&path) {
@@ -798,7 +811,7 @@ fn resource_lookup<'a>(
 
 fn yaml_lookup(
     options: &ReaderOptions,
-) -> impl FnMut(&mut Context, &str, &str) -> Result<Vec<MetaValue>> + '_ {
+) -> impl FnMut(&mut Context, &str, &str) -> weavon::Result<Vec<MetaValue>> + '_ {
     move |context: &mut Context, text: &str, path: &str| {
         yaml_references(text, path, options, context)
     }
@@ -827,14 +840,14 @@ pub(crate) fn yaml_references(
     path: &str,
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Vec<MetaValue>> {
+) -> weavon::Result<Vec<MetaValue>> {
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
     let entrance = Entrance::MetadataFile { name: path };
     let root = weavon_yaml::parse(text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     if let Kind::Mapping(entries) = &root.kind {
         for (key, value) in entries {
             if key.as_str() == Some("references")
