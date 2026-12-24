@@ -87,7 +87,8 @@ class Run:
 
 
 def run_tests(root: Path, package: Package, filters: list[str], exact: bool = False) -> Run:
-    argv = ["cargo", "test", "--locked", "--profile", package.profile, "-p", package.name, "--", "--test-threads=1"]
+    argv = ["cargo", "test", "--locked", "--no-fail-fast", "--profile", package.profile, "-p", package.name]
+    argv += ["--", "--test-threads=1"]
     if exact:
         argv.append("--exact")
     env = dict(os.environ, WEAVON_TIMING="1")
