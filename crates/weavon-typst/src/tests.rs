@@ -211,6 +211,141 @@ fn reader_rejects_unbounded_evaluation() {
 }
 
 #[test]
+fn reader_accepts_a_long_document() -> Result<()> {
+    let words = "a ".repeat(520_000);
+    let doc = read(&words, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 1_039_999));
+
+    let words = "word ".repeat(260_000);
+    let page = format!("#show: doc => [#doc]\n#show: doc => [#doc]\n{words}");
+    let doc = read(&page, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 519_999));
+    Ok(())
+}
+
+#[test]
+fn reader_rejects_unbounded_evaluation_in_a_long_document() {
+    let comment = "x".repeat(1_000_000);
+    for input in [
+        "#while true {}",
+        "#let f(n) = f(n + 1)\n#f(0)",
+        "#let s = \"x\"\n#for i in range(60) { s = s + s }\n#s",
+        "#let c = [xxxxxxxx]\n#for i in range(60) { c = [#c#c] }\n#c",
+        "#{ \"a\" * 1000000000 }",
+    ] {
+        let input = format!("/* {comment} */\n{input}");
+        assert!(
+            matches!(
+                read(&input, &options(), &mut Context::pure()),
+                Err(Error::Parse(message)) if message.contains("evaluation limit")
+            ),
+            "{:.80}",
+            input.get(comment.len()..).unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn a_long_source_permits_no_more_copies_of_arrays() {
+    let comment = "x".repeat(1_000_000);
+    let copies = "#let a = range(16000)\n#for i in range(1200) { a.push(i) }\n#a.len()";
+    for input in [copies.to_owned(), format!("/* {comment} */\n{copies}")] {
+        assert!(matches!(
+            read(&input, &options(), &mut Context::pure()),
+            Err(Error::Parse(message)) if message.contains("evaluation limit")
+        ));
+    }
+}
+
+#[test]
+fn comments_permit_no_more_evaluation() {
+    let comment = "x".repeat(6_000_000);
+    for input in [
+        "#let s = \"a\" * 60000000\n#s.len()",
+        "#let a = (1,) * 3000000\n#a.len()",
+        "#let a = range(100000)\n#for i in range(100) { let b = a + (i,) }",
+        "#let d = (a: \"x\" * 500000)\n#let s = \"\"\n#for i in range(80) { s = d.a + str(i) }",
+        "#let i = 0\n#while i < 500000 { i += 1 }",
+        "#let c = [xxxxxxxx]\n#for i in range(23) { c = [#c#c] }",
+    ] {
+        for input in [input.to_owned(), format!("/* {comment} */\n{input}")] {
+            assert!(
+                matches!(
+                    read(&input, &options(), &mut Context::pure()),
+                    Err(Error::Parse(message)) if message.contains("evaluation limit")
+                ),
+                "{:.80}",
+                input.get(comment.len()..).unwrap_or(&input)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_text_permits_a_fixed_size_of_other_values() {
+    let words = "word ".repeat(400_000);
+    let input = format!("#let s = \"a\" * 100000000\n#s.len()\n{words}");
+    assert!(matches!(
+        read(&input, &options(), &mut Context::pure()),
+        Err(Error::Parse(message)) if message.contains("evaluation limit")
+    ));
+}
+
+#[test]
+fn each_setting_counts_in_a_copy_of_the_settings() {
+    let names: String = (0..100).map(|index| format!("k{index}: 1, ")).collect();
+    let input = format!("#set text({names})\n#for i in range(12000) {{ set text(z: i) }}");
+    assert!(matches!(
+        read(&input, &options(), &mut Context::pure()),
+        Err(Error::Parse(message)) if message.contains("evaluation limit")
+    ));
+}
+
+#[test]
+fn reader_checks_the_deadline_before_it_repeats_a_text() {
+    let mut context = Context::pure();
+    context.set_deadline(Some(std::time::Instant::now()));
+    let result = read("#let s = \"a\" * 10000000", &options(), &mut context);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
+fn writer_stops_at_the_output_limit() -> Result<()> {
+    let doc = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::Str("x".repeat(99).into())])],
+        ..Pandoc::default()
+    };
+    let mut options = WriterOptions::default();
+    for template in [None, Some("$body$")] {
+        options.template = template.map(|text| {
+            weavon_templates::Template::compile("body.typ", text, 8, &mut |_| Err::<String, ()>(()))
+                .expect("template")
+        });
+        let mut context = Context::pure();
+        let length = super::writer::write(&doc, &options, &mut context)?.len();
+        context.limits.max_output_size = length as u64;
+        assert!(super::writer::write(&doc, &options, &mut context).is_ok());
+        context.limits.max_output_size -= 1;
+        assert!(super::writer::write(&doc, &options, &mut context).is_err());
+        context.limits.max_output_size = 10;
+        let result = super::writer::write(&doc, &options, &mut context);
+        assert!(matches!(
+            result.map_err(Error::from),
+            Err(Error::App(text)) if text == "The Typst document exceeds the output limit."
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn reader_stops_a_loop_at_the_deadline() {
+    let mut context = Context::pure();
+    context.set_deadline(Some(std::time::Instant::now()));
+    let result = read("#while true {}", &options(), &mut context);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
 fn reader_checks_depth_on_a_two_mib_stack() -> std::io::Result<()> {
     let thread = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

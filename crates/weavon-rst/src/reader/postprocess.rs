@@ -13,9 +13,13 @@ struct Active {
     notes: Vec<String>,
 }
 
+fn is_reference(inline: &Inline) -> bool {
+    matches!(inline, Inline::Span(b) if b.0.has_class("\0rst-reference"))
+}
+
 fn reference_index(inline: &Inline) -> Option<usize> {
     match inline {
-        Inline::Span(b) if b.0.has_class("\0rst-reference") => b.0.id.parse().ok(),
+        Inline::Span(b) if is_reference(inline) => b.0.id.parse().ok(),
         _ => None,
     }
 }
@@ -77,19 +81,22 @@ impl Parser<'_> {
             parser: self,
         };
         resolver.blocks(&mut blocks, 0)?;
+        let has_field_div = resolver.parser.has_field_div;
         let meta = if self.options.standalone {
             promote(&mut blocks)
         } else {
             Meta::default()
         };
-        weavon_ast::walk::walk_blocks_mut(&mut blocks, |block| {
-            if let Block::Div(b) = block
-                && b.0.has_class("\0rst-fields")
-                && let Some(field_list) = b.1.pop()
-            {
-                *block = field_list;
-            }
-        });
+        if has_field_div {
+            weavon_ast::walk::walk_blocks_mut(&mut blocks, |block| {
+                if let Block::Div(b) = block
+                    && b.0.has_class("\0rst-fields")
+                    && let Some(field_list) = b.1.pop()
+                {
+                    *block = field_list;
+                }
+            });
+        }
         Ok(Pandoc { meta, blocks })
     }
 
@@ -238,6 +245,13 @@ impl Resolver<'_, '_> {
         resolve_references: bool,
     ) -> Result<()> {
         self.parser.check_depth(depth)?;
+        if !inlines.iter().any(is_reference) {
+            for inline in inlines {
+                self.charge(1)?;
+                self.resolve_content(inline, depth, resolve_references)?;
+            }
+            return Ok(());
+        }
         let mut out = Vec::with_capacity(inlines.len());
         for mut inline in std::mem::take(inlines) {
             self.charge(1)?;
@@ -350,40 +364,48 @@ impl Resolver<'_, '_> {
                     }
                 }
             } else {
-                match &mut inline {
-                    Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
-                    Inline::Code(b) => {
-                        let (_, s) = &mut **b;
-                        self.charge(s.len())?
-                    }
-                    Inline::RawInline(b) => {
-                        let (_, s) = &mut **b;
-                        self.charge(s.len())?
-                    }
-                    Inline::Emph(ils)
-                    | Inline::Underline(ils)
-                    | Inline::Strong(ils)
-                    | Inline::Strikeout(ils)
-                    | Inline::Superscript(ils)
-                    | Inline::Subscript(ils)
-                    | Inline::SmallCaps(ils)
-                    | Inline::Quoted(_, ils) => {
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    Inline::Span(b) => {
-                        let (_, ils) = &mut **b;
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    Inline::Image(b) | Inline::Link(b) => {
-                        let (_, ils, _) = &mut **b;
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    _ => {}
-                }
+                self.resolve_content(&mut inline, depth, resolve_references)?;
             }
             out.push(inline);
         }
         *inlines = out;
+        Ok(())
+    }
+
+    fn resolve_content(
+        &mut self,
+        inline: &mut Inline,
+        depth: usize,
+        resolve_references: bool,
+    ) -> Result<()> {
+        match inline {
+            Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
+            Inline::Code(b) => {
+                let (_, s) = &mut **b;
+                self.charge(s.len())?
+            }
+            Inline::RawInline(b) => {
+                let (_, s) = &mut **b;
+                self.charge(s.len())?
+            }
+            Inline::Emph(ils)
+            | Inline::Underline(ils)
+            | Inline::Strong(ils)
+            | Inline::Strikeout(ils)
+            | Inline::Superscript(ils)
+            | Inline::Subscript(ils)
+            | Inline::SmallCaps(ils)
+            | Inline::Quoted(_, ils) => self.resolve_inlines(ils, depth + 1, resolve_references)?,
+            Inline::Span(b) => {
+                let (_, ils) = &mut **b;
+                self.resolve_inlines(ils, depth + 1, resolve_references)?
+            }
+            Inline::Image(b) | Inline::Link(b) => {
+                let (_, ils, _) = &mut **b;
+                self.resolve_inlines(ils, depth + 1, resolve_references)?
+            }
+            _ => {}
+        }
         Ok(())
     }
 

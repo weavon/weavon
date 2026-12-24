@@ -13,6 +13,65 @@ const FREE_NEW_INLINES: usize = 8;
 
 pub(super) const EXTRA_TABLE_LEVELS: usize = 1;
 
+/// `true` means that [`flatten`] changes nothing. `false` does not mean that
+/// it changes something.
+pub(super) fn is_flat(inlines: &[Inline], depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    let mut last: Option<&Inline> = None;
+    let mut last_is_plain = true;
+    inlines.iter().all(|inline| {
+        let before = last.replace(inline);
+        let is_plain = match inline {
+            Inline::Str(text) => !text.is_empty(),
+            other => is_space(other),
+        };
+        if std::mem::replace(&mut last_is_plain, is_plain) && is_plain {
+            return true;
+        }
+        let is_joined = before.is_none_or(|before| {
+            (!is_markup(before) || can_follow(inline))
+                && (!is_markup(inline) || can_precede(before))
+                && !(is_display_math(before) && matches!(inline, Inline::Space))
+        });
+        is_joined && (is_plain || is_flat_inline(inline, depth))
+    })
+}
+
+fn is_flat_inline(inline: &Inline, depth: usize) -> bool {
+    match inline {
+        Inline::Str(_) => return false,
+        Inline::Note(blocks) => {
+            return blocks.iter().all(|block| {
+                matches!(block, Block::Plain(text) | Block::Para(text)
+                    if is_flat(text, depth.saturating_sub(1)))
+            });
+        }
+        Inline::Cite(b) => {
+            let mut hidden = b.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
+            if !hidden.all(|text| is_flat(text, depth)) {
+                return false;
+            }
+        }
+        _ => {}
+    }
+    let Some(inner) = content(inline) else {
+        return true;
+    };
+    let is_whole = |child: &Inline| {
+        !holds_text_only(child) || matches!((inline, child), (Inline::Link(_), Inline::Image(_)))
+    };
+    let is_edge =
+        |child: Option<&Inline>| !matches!(child, None | Some(Inline::Space | Inline::SoftBreak));
+    if inner.is_empty() {
+        return matches!(inline, Inline::Link(_) | Inline::Image(_));
+    }
+    (!holds_text_only(inline) || inner.iter().all(is_whole))
+        && (!is_markup(inline) || is_edge(inner.first()) && is_edge(inner.last()))
+        && is_flat(inner, depth)
+}
+
 pub(super) fn flatten(
     inlines: &[Inline],
     context: &Context,
@@ -169,10 +228,15 @@ fn address_size(outer: &Inline) -> usize {
         return 0;
     };
     let (attr, _, target) = &**b;
-    let texts = [&attr.id, &target.url, &target.title].into_iter();
-    let texts = texts.chain(&attr.classes);
-    let texts = texts.chain(attr.attributes.iter().flat_map(|(k, v)| [k, v]));
-    texts.map(|text| text.len() + size_of::<Text>()).sum()
+    let size = |text: &Text| text.len() + size_of::<Text>();
+    let mut sum = size(&attr.id) + size(&target.url) + size(&target.title);
+    for class in &attr.classes {
+        sum += size(class);
+    }
+    for (name, value) in &attr.attributes {
+        sum += size(name) + size(value);
+    }
+    sum
 }
 
 pub(super) fn nests_within(blocks: &[Block], depth: usize) -> bool {
@@ -231,6 +295,7 @@ pub(super) fn inlines_nest_within(inlines: &[Inline], depth: usize) -> bool {
         return false;
     };
     inlines.iter().all(|inline| match inline {
+        Inline::Str(_) | Inline::Space => true,
         Inline::Note(blocks) => nests_within(blocks, depth),
         Inline::Cite(b) => {
             let mut parts = b.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
@@ -329,9 +394,50 @@ fn is_space(inline: &Inline) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use weavon_ast::{Citation, CitationMode, Target};
+    use weavon_ast::{Citation, CitationMode, MathType, Target};
 
     use super::*;
+
+    #[test]
+    fn flat_inlines_are_those_that_flatten_keeps() {
+        let string = |text: &str| Inline::Str(text.into());
+        let plain = [
+            string("a"),
+            string("."),
+            string(""),
+            Inline::Space,
+            Inline::SoftBreak,
+            Inline::LineBreak,
+            Inline::code(Attr::default(), "c".into()),
+            Inline::Math(MathType::DisplayMath, "m".into()),
+        ];
+        let wrap = |inner: Vec<Inline>| {
+            [
+                Inline::Emph(inner.clone()),
+                Inline::Strong(inner.clone()),
+                Inline::span(Attr::default(), inner.clone()),
+                Inline::Note(vec![Block::Para(inner.clone())]),
+                Inline::image(Attr::default(), inner.clone(), Target::new("i", "")),
+                Inline::link(Attr::default(), inner, Target::new("u", "")),
+            ]
+        };
+        let one = plain.iter().flat_map(|inline| wrap(vec![inline.clone()]));
+        let one = [wrap(vec![]).to_vec(), one.collect()].concat();
+        let two = one.iter().flat_map(|inline| wrap(vec![inline.clone()]));
+        let all = [plain.to_vec(), one.clone(), two.collect()].concat();
+        let mut flat = 0;
+        for first in &all {
+            for second in &all {
+                let text = [first.clone(), second.clone(), string("b")];
+                if is_flat(&text, 16) {
+                    flat += 1;
+                    let kept = flatten(&text, &Context::pure(), &mut usize::MAX.clone()).unwrap();
+                    assert_eq!(kept, text);
+                }
+            }
+        }
+        assert!(flat > 1000, "{flat}");
+    }
 
     #[test]
     fn a_divided_span_or_citation_keeps_one_copy_of_its_hidden_text() {

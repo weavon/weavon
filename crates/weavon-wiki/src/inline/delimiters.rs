@@ -1,5 +1,5 @@
 use super::{Extension, Inline, Parser, Result};
-use super::{url_end, wiki_url_start};
+use super::{letter_run, starts_word, url_end, wiki_url_start};
 use crate::Wiki;
 use crate::scan::{Scan, char_len};
 
@@ -37,6 +37,9 @@ impl Delimiters {
         let mut open: Vec<(&'static str, usize, bool)> = Vec::new();
         if wiki == Wiki::Media {
             result.media_apostrophes(scan, start, end);
+            if !smart && !math {
+                return result;
+            }
         }
         let mut in_quote = quote.is_some();
         let mut at = start;
@@ -46,6 +49,11 @@ impl Delimiters {
                 continue;
             }
             let tail = weavon_core::shared::str_range(scan.text, at, end);
+            let letters = letter_run(tail);
+            if letters > 0 && !(starts_word(scan.text, start, at) && wiki_url_start(wiki, tail)) {
+                at += letters;
+                continue;
+            }
             if wiki == Wiki::Creole && tail.starts_with('~') && tail.len() > 1 {
                 at += 1 + char_len(weavon_core::shared::str_from(tail, 1));
                 continue;
@@ -54,13 +62,7 @@ impl Delimiters {
                 at += 1 + char_len(weavon_core::shared::str_from(tail, 1));
                 continue;
             }
-            if wiki_url_start(wiki, tail)
-                && (at == start
-                    || scan
-                        .text
-                        .get(..at)
-                        .is_none_or(|prefix| !prefix.ends_with(char::is_alphanumeric)))
-            {
+            if letters > 0 {
                 at += url_end(tail);
                 continue;
             }
@@ -155,9 +157,11 @@ impl Delimiters {
         const STRONG: &str = "'''";
         let mut runs = Vec::new();
         let mut at = start;
-        while at < end
-            && let Some(tail) = scan.text.get(at..end)
-        {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\'');
+            let Some(tail) = scan.text.get(at..end).filter(|tail| !tail.is_empty()) else {
+                break;
+            };
             if let Some(region) = scan.region(at, end) {
                 at = region.end;
             } else if tail.starts_with('\'') {

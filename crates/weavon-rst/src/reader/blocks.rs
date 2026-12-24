@@ -46,11 +46,14 @@ pub(super) fn indented<'a>(
 }
 
 pub(super) fn joined(input: &[Line<'_>]) -> String {
-    input
-        .iter()
-        .map(|line| line.text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(input.iter().map(|line| line.text.len() + 1).sum());
+    for (i, line) in input.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.text);
+    }
+    out
 }
 
 fn adornment(text: &str) -> Option<(char, usize)> {
@@ -438,6 +441,7 @@ impl Parser<'_> {
         let block = if self.options.standalone
             && preceding.iter().all(|b| matches!(b, Block::Header(..)))
         {
+            self.has_field_div = true;
             Block::div(
                 attr("", &["\0rst-fields"]),
                 vec![Block::DefinitionList(fields)],
@@ -520,7 +524,7 @@ impl Parser<'_> {
                 para.truncate_at(if para.trim() == "::" { 0 } else { end - 1 });
             }
         }
-        let inlines = if literal.is_none() && para.contains("``") {
+        let inlines = if literal.is_none() && para.contains('`') && para.contains("``") {
             let (source, offsets) = paragraph_source.get_or_insert_with(|| {
                 let mut offsets = Vec::with_capacity(input.len() + 1);
                 let mut source = String::new();

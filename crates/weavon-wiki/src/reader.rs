@@ -333,7 +333,11 @@ impl Parser<'_> {
             return self.logical_line(scan, start, end);
         }
         let mut at = start;
-        while at < end && scan.text.as_bytes().get(at).copied().unwrap_or(0) != b'\n' {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\n');
+            if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
+                break;
+            }
             if at > start
                 && scan.tags.get(&at).is_some_and(|tag| {
                     if self.wiki == Wiki::Doku {
@@ -360,10 +364,13 @@ impl Parser<'_> {
 
     pub(crate) fn logical_line(&self, scan: &Scan<'_>, start: usize, end: usize) -> usize {
         let mut at = start;
-        while at < end && scan.text.as_bytes().get(at).copied().unwrap_or(0) != b'\n' {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\n');
+            if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
+                return at;
+            }
             at = scan.skip(at, end);
         }
-        at
     }
 
     fn block_start(&self, scan: &Scan<'_>, at: usize, end: usize, line: &str) -> bool {
