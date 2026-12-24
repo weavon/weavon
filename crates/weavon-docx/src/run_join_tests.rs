@@ -6,7 +6,8 @@ use weavon_core::{CompatMode, Context, Extension, ReaderOptions, TrackChanges};
 use crate::reader_tests::{Parts, docx};
 
 const CASES: &str = include_str!("../tests/data/run-joins.txt");
-const COMMENTS: &str = r#"<w:comment w:id="1"><w:p><w:r><w:t>remark</w:t></w:r></w:p></w:comment>"#;
+const DEEP_CASES: &str = include_str!("../tests/data/deep-joins.txt");
+const COMMENTS: &str = r#"<w:comment w:id="1"><w:p><w:r><w:t>remark</w:t></w:r></w:p></w:comment><w:comment w:id="2"><w:p/></w:comment>"#;
 const FOOTNOTES: &str =
     r#"<w:footnote w:id="7"><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote>"#;
 const STYLES: &str = r#"<w:style w:type="character" w:customStyle="1" w:styleId="VerbatimChar"><w:name w:val="Verbatim Char"/></w:style>"#;
@@ -39,7 +40,12 @@ fn group(name: &str, content: &str) -> String {
         let (begin, separate, end) = (part("begin"), part("separate"), part("end"));
         format!("{begin}<w:r><w:instrText>{code}</w:instrText></w:r>{separate}{content}{end}")
     };
-    let element = match name {
+    let kind = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let author = match &name[kind.len()..] {
+        "" => "R".to_owned(),
+        number => format!("A{number}"),
+    };
+    let element = match kind {
         "d" => "del",
         "i" => "ins",
         "dm" => "moveFrom",
@@ -49,7 +55,7 @@ fn group(name: &str, content: &str) -> String {
         "fx" => return field("DATE"),
         _ => panic!("no group {name}"),
     };
-    format!(r#"<w:{element} w:id="5" w:author="R">{content}</w:{element}>"#)
+    format!(r#"<w:{element} w:id="5" w:author="{author}">{content}</w:{element}>"#)
 }
 
 fn paragraph(case: &str) -> String {
@@ -61,6 +67,7 @@ fn paragraph(case: &str) -> String {
             "e" => "<w:r><w:rPr><w:b/></w:rPr></w:r>".into(),
             "lb" => "<w:r><w:lastRenderedPageBreak/></w:r>".into(),
             "cs1" => r#"<w:commentRangeStart w:id="1"/>"#.into(),
+            "cs2" => r#"<w:commentRangeStart w:id="2"/>"#.into(),
             "ce1" => r#"<w:commentRangeEnd w:id="1"/>"#.into(),
             "cr" => r#"<w:r><w:commentReference w:id="1"/></w:r>"#.into(),
             "fn" => r#"<w:r><w:footnoteReference w:id="7"/></w:r>"#.into(),
@@ -84,7 +91,10 @@ fn paragraph(case: &str) -> String {
 }
 
 fn show(inlines: &[Inline]) -> String {
-    let span = |attr: &Attr| attr.classes.join(".");
+    let span = |attr: &Attr| {
+        let author = attr.get("author").filter(|name| name.starts_with('A'));
+        attr.classes.join(".") + author.unwrap_or_default()
+    };
     let shown = inlines.iter().map(|inline| match inline {
         Inline::Str(text) => text.to_string(),
         Inline::Space => "_".into(),
@@ -146,6 +156,19 @@ fn compat_mode_joins_runs_and_tracked_changes_as_pandoc() {
 }
 
 #[test]
+fn compat_mode_joins_more_than_32_tracked_changes_as_pandoc() {
+    let mut wrong = Vec::new();
+    for line in DEEP_CASES.lines().filter(|line| !line.starts_with('#')) {
+        let (case, expected) = line.split_once(" | ").unwrap();
+        let actual = read(case, TrackChanges::AllChanges, CompatMode::Pandoc3_14);
+        if actual != expected {
+            wrong.push(format!("{case}\n  {expected}\n  {actual}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
 fn compat_mode_ignores_a_character_style_that_is_not_defined() {
     let run = |style: &str, text: &str| {
         format!(r#"<w:r><w:rPr><w:rStyle w:val="{style}"/></w:rPr><w:t>{text}</w:t></w:r>"#)
@@ -189,12 +212,26 @@ fn nested_insertions(count: usize) -> String {
     format!("{open}{run}{}", "</w:ins>".repeat(count))
 }
 
+fn cycled_deletions<const AUTHORS: usize>(count: usize) -> String {
+    let open = (0..count).map(|index| change("del", index % AUTHORS));
+    open.map(|open| open + "</w:del>").collect()
+}
+
+fn insertions_with_a_deletion_at_each_level(count: usize) -> String {
+    let level = |author| change("ins", author) + &change("del", author) + "</w:del>";
+    (0..count).map(level).collect::<String>() + &"</w:ins>".repeat(count)
+}
+
 fn read_changes(content: &str) -> (Vec<Block>, Duration) {
+    read_changes_at(16_384, content)
+}
+
+fn read_changes_at(max_nesting_depth: usize, content: &str) -> (Vec<Block>, Duration) {
     let bytes = docx(&format!("<w:p>{content}</w:p>"), &Parts::default());
     let mut options = ReaderOptions::default();
     options.track_changes = TrackChanges::AllChanges;
     let mut context = Context::pure().with_compat(CompatMode::Pandoc3_14);
-    context.limits.max_nesting_depth = 16_384;
+    context.limits.max_nesting_depth = max_nesting_depth;
     let start = Instant::now();
     let doc = crate::oracle_dump::read_docx(&bytes, &options, &mut context).unwrap();
     (doc.blocks, start.elapsed())
@@ -259,4 +296,64 @@ fn compat_mode_reads_many_empty_deletions_in_linear_time() {
 #[test]
 fn compat_mode_reads_many_nested_insertions_in_linear_time() {
     on_deep_stack(|| assert_linear(nested_insertions));
+}
+
+#[test]
+fn compat_mode_reads_changes_of_the_same_authors_in_linear_time() {
+    on_deep_stack(|| {
+        assert_linear(cycled_deletions::<32>);
+        assert_linear(cycled_deletions::<33>);
+        assert_linear(cycled_deletions::<700>);
+        assert_linear(insertions_with_a_deletion_at_each_level);
+    });
+}
+
+fn nesting(inlines: &[Inline]) -> usize {
+    let level = |inline: &Inline| match inline {
+        Inline::Span(b) => 1 + nesting(&b.1),
+        Inline::Link(b) => 1 + nesting(&b.1),
+        Inline::Emph(v) | Inline::Strong(v) | Inline::Underline(v) => 1 + nesting(v),
+        _ => 0,
+    };
+    inlines.iter().map(level).max().unwrap_or(0)
+}
+
+#[test]
+fn the_nesting_of_joined_changes_stays_in_the_limit() {
+    const LIMIT: usize = 200;
+    let nested = |inner: &str| {
+        let open: String = (0..150).map(|author| change("ins", author)).collect();
+        format!("{open}{inner}{}", "</w:ins>".repeat(150))
+    };
+    let repeated = |author: usize, inner: &str| {
+        let open = change("ins", author).repeat(150);
+        format!("{open}{inner}{}", "</w:ins>".repeat(150))
+    };
+    let text = "<w:r><w:t>x</w:t></w:r>";
+    let below = change("ins", 7) + &repeated(8, text) + "</w:ins>";
+    for (content, changes) in [
+        (empty_deletions(900), 900),
+        (nested(&empty_deletions(900)), 1050),
+        (empty_deletions(150) + &nested(&empty_deletions(150)), 450),
+        (repeated(7, text) + &below, 300),
+    ] {
+        let (blocks, _) = read_changes_at(LIMIT, &content);
+        let [Block::Para(inlines)] = blocks.as_slice() else {
+            panic!("{} blocks", blocks.len());
+        };
+        let deepest = nesting(inlines);
+        assert!((150..=LIMIT).contains(&deepest), "{deepest} levels");
+        let mut spans = 0;
+        count_spans(inlines, &mut spans);
+        assert!(spans >= changes, "{spans} of {changes} changes");
+    }
+}
+
+fn count_spans(inlines: &[Inline], spans: &mut usize) {
+    for inline in inlines {
+        if let Inline::Span(b) = inline {
+            *spans += 1;
+            count_spans(&b.1, spans);
+        }
+    }
 }

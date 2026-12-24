@@ -11,7 +11,8 @@
 # a hyperlink, fh is a HYPERLINK field and fx is a DATE field. The other items
 # are gb (the _GoBack bookmark), er (a run with no content), e (the same with
 # bold), lb (a rendered page break), cs1 and ce1 (the ends of a comment range),
-# cr (a comment reference) and fn (a footnote).
+# cs2 (the start of the range of an empty comment), cr (a comment reference) and
+# fn (a footnote).
 b:bold_ d[ b:alpha ] i[ b:BETA2 ] b:_here | Strong(bold) _ Strong(BETA2 _ here) | Strong(bold _ alpha _ here) | Strong(bold _ <deletion alpha> <insertion BETA2> _ here)
 b:bold_ d[ b:alpha_ ] b:here | Strong(bold) _ Strong(here) | Strong(bold _ alpha) _ Strong(here) | Strong(bold) _ <deletion Strong(alpha) _> Strong(here)
 b:bold d[ b:alpha ] b:here | Strong(boldhere) | Strong(boldalphahere) | Strong(bold <deletion alpha> here)
@@ -56,9 +57,20 @@ b:a_ i[ fx[ b:_1_ ] ] b:_c | Strong(a) _ Strong(1) _ Strong(c) | Strong(a) _ Str
 b:a_ fh[ b:x ] b:_c | Strong(a _ Link(x) _ c)
 b:a_ fh[ ] b:_c | Strong(a) _ Strong(c)
 fh[ b:a ] fh[ b:b ] | Link(Strong(ab))
+fh[ b:a_ ] fh[ b:b ] | Link(Strong(a) _ Strong(b))
+fh[ b:a_ ] b:b | Link(Strong(a)) _ Strong(b)
+fx[ fh[ b:a_ ] ] fh[ b:b ] | Link(Strong(a)) _ Link(Strong(b))
 k[ p:a_ ] k[ p:_b ] | Link(a _ b)
 b:a_^ i:_^b | Strong(a LineBreak) Emph(LineBreak b)
 b:a_^ p:_ p:^b | Strong(a LineBreak) LineBreak b
 p:a_^_b | a LineBreak b
 k[ b:a^ ] p:_b | Link(Strong(a LineBreak)) _ b
 b:a_ fn b:_c | Strong(a) _ Note _ Strong(c)
+cs1 cs1 | | | <comment-start remarkremark>
+cs1 d[ cs1 ] | | | <comment-start remark <deletion remark>>
+d[ cs1 ] cs1 | | | <comment-start <deletion remark> remark>
+d[ cs1 ] d[ cs1 ] | | | <deletion <comment-start remarkremark>>
+cs2 d[ ] i[ ] | | | <comment-start <deletion <insertion >>>
+d[ ] cs2 i[ ] dm[ ] | | | <deletion <comment-start <insertion >>>
+cs2 d[ ] cs2 d[ ] | | | <deletion <comment-start >>
+cs2 ce1 d[ ] | | | <comment-start <comment-end <deletion >>>
