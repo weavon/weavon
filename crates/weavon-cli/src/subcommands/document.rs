@@ -24,15 +24,15 @@ const MAX_LINKS: u8 = 40;
 
 /// How to read a document.
 #[derive(Debug, Clone, Default)]
-pub(super) struct LoadOptions {
+pub(super) struct LoadOptions<'a> {
     /// The input format with extension changes, for example `markdown+x_include`.
-    pub(super) from: Option<String>,
+    pub(super) from: Option<&'a str>,
     /// HTML input keeps only the main article.
     pub(super) main_content: bool,
     /// Cleans the tree for a language model.
     pub(super) clean: bool,
     /// The base URL of relative links and images.
-    pub(super) base_url: Option<String>,
+    pub(super) base_url: Option<&'a str>,
     pub(super) password: weavon::Password,
     pub(super) quiet: bool,
     pub(super) preserve_yaml_types: bool,
@@ -287,7 +287,7 @@ pub(super) fn open_beneath(
 /// Reads a document from a file or from standard input.
 pub(super) fn load(
     path: Option<&str>,
-    options: &LoadOptions,
+    options: &LoadOptions<'_>,
     context: &mut Context,
 ) -> Result<Loaded> {
     let bytes = read_bytes(path, context)?;
@@ -304,7 +304,7 @@ pub(super) fn load(
 pub(super) fn load_bytes(
     bytes: &[u8],
     name: &str,
-    options: &LoadOptions,
+    options: &LoadOptions<'_>,
     context: &mut Context,
 ) -> Result<Loaded> {
     if options.from.is_none() && weavon::parts::is_ods_file(name) {
@@ -312,8 +312,8 @@ pub(super) fn load_bytes(
     }
     let mode = CompatMode::Native;
     let mut sniffed = None;
-    let spec = match &options.from {
-        Some(spec) => spec.clone(),
+    let spec = match options.from {
+        Some(spec) => spec.to_owned(),
         None => match formats::native_extension_format(name) {
             Some(format) => format.to_owned(),
             None => {
@@ -372,8 +372,8 @@ pub(super) fn load_bytes(
         resolve_crossrefs(&mut doc, &crossref, context)?;
     }
     if options.clean {
-        clean_ast_for_llm(&mut doc, options.base_url.as_deref());
-    } else if let Some(base) = &options.base_url {
+        clean_ast_for_llm(&mut doc, options.base_url);
+    } else if let Some(base) = options.base_url {
         resolve_relative_urls(&mut doc, base);
     }
     if let Some(read_blocks) = read_blocks {

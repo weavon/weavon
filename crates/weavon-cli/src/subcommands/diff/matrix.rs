@@ -25,8 +25,8 @@ struct PageChanges<'a> {
 }
 
 pub(super) struct Request<'a> {
-    pub(super) inputs: &'a [String],
-    pub(super) from: Option<String>,
+    pub(super) inputs: &'a [&'a str],
+    pub(super) from: Option<&'a str>,
     pub(super) format: DiffFormat,
     pub(super) standalone: bool,
     pub(super) output: Option<&'a str>,
@@ -44,7 +44,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let mut documents = Vec::with_capacity(request.inputs.len());
     let mut first_pdf: Option<(&str, Vec<Page>)> = None;
     let mut changes = Vec::new();
-    for input in request.inputs {
+    for &input in request.inputs {
         let bytes = read_input(input, request.sandbox)?;
         refuse_output_over_input(input, request.output)?;
         let mut context = run_context(request.sandbox);
@@ -64,12 +64,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
             }),
         }
     }
-    let named: Vec<(&str, &Pandoc)> = request
-        .inputs
-        .iter()
-        .map(String::as_str)
-        .zip(&documents)
-        .collect();
+    let named: Vec<(&str, &Pandoc)> = request.inputs.iter().copied().zip(&documents).collect();
     let options = MatrixOptions {
         limits: (&run_context(request.sandbox).limits).into(),
     };

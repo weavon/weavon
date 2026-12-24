@@ -55,7 +55,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     options.verify_ast = true;
     if inputs.is_empty() {
-        inputs.push("-".to_owned());
+        inputs.push("-");
     }
     if write && !check {
         for input in inputs.iter().filter(|input| !is_stdin(Some(input))) {
@@ -63,8 +63,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let mut needs_change = false;
-    for input in &inputs {
-        let path = Some(input.as_str());
+    for input in inputs {
+        let path = Some(input);
         let in_place = write && !check && !is_stdin(path);
         let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
             crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())

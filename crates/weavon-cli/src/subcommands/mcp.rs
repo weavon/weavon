@@ -30,15 +30,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--http" => http = Some(args.value(name, value)?),
+                "--http" => http = Some(args.text(name, value)?),
                 "--token" => {
-                    let token = args.value(name, value)?;
+                    let token = args.text(name, value)?;
                     if token.trim().is_empty() {
                         return Err(opt_err!("weavon mcp: --token cannot be empty"));
                     }
-                    config.token = Some(token);
+                    config.token = Some(token.to_owned());
                 },
-                "--root" => config.root = Some(args.value(name, value)?.into()),
+                "--root" => config.root = Some(args.text(name, value)?.into()),
                 "--timeout" => {
                     config.timeout = Duration::from_secs(args.number(name, value)? as u64)
                 },
@@ -71,7 +71,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 },
                 _ => return Err(args.unknown(name)),
             },
-            Arg::Positional(input) => return Err(args.extra(&input)),
+            Arg::Positional(input) => return Err(args.extra(input)),
         }
     }
     if sandbox {
@@ -96,13 +96,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         run_mcp_stdio(&server).map_err(fail)?;
         return Ok(0);
     };
-    if !weavon_server::sse::is_loopback_authority(&addr) {
+    if !weavon_server::sse::is_loopback_authority(addr) {
         return Err(opt_err!(
             "weavon mcp: --http needs a loopback address, not '{}'",
             addr
         ));
     }
-    let handle = bind_mcp_http(server, &addr).map_err(fail)?;
+    let handle = bind_mcp_http(server, addr).map_err(fail)?;
     super::document::note(&say!(
         "weavon mcp: listening on http://{}/mcp",
         handle.local_addr()

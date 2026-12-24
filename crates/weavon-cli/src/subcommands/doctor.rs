@@ -155,7 +155,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 json = true;
             }
             Arg::Option(name, _) => return Err(args.unknown(name)),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let report = collect();

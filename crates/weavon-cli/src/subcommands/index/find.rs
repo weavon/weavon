@@ -141,9 +141,9 @@ pub(super) fn usage(job: Job) -> &'static str {
     }
 }
 
-pub(super) fn existing_folder(command: &str, dir: Option<String>) -> Result<String> {
-    let dir = dir.unwrap_or_else(|| ".".to_owned());
-    if Path::new(&dir).is_dir() {
+pub(super) fn existing_folder<'a>(command: &str, dir: Option<&'a str>) -> Result<&'a str> {
+    let dir = dir.unwrap_or(".");
+    if Path::new(dir).is_dir() {
         Ok(dir)
     } else {
         Err(opt_err!("weavon {}: {} is not a folder.", command, dir))
@@ -183,7 +183,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => {
                 let flag = match name {
                     "--rebuild" => &mut rebuild,
@@ -196,7 +196,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
         }
     }
     let dir = existing_folder("index", dir)?;
-    let root = Path::new(&dir);
+    let root = Path::new(dir);
     let (store, config, none) = (store(root), IndexConfig::default(), Interrupt::none());
     let mut folder = Folder::new(root);
     let mut stats = if rebuild {
@@ -209,18 +209,18 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
     {
         note(&say!(
             "weavon index: the index in {} is not valid, so weavon index builds it again. {}",
-            in_folder(&dir, ".weavon/index"),
+            in_folder(dir, ".weavon/index"),
             error
         ));
         folder = Folder::new(root);
         stats = store.rebuild(&mut folder, &config, &none);
     }
     let stats = stats.map_err(index_error)?;
-    note_failed("index", &dir, &folder.failed);
+    note_failed("index", dir, &folder.failed);
     let report = if json {
-        index_json(&dir, &stats, &folder.failed)
+        index_json(dir, &stats, &folder.failed)
     } else {
-        index_text(&dir, &stats, folder.failed.len())
+        index_text(dir, &stats, folder.failed.len())
     };
     crate::write_stdout(report.as_bytes())?;
     Ok(0)
@@ -285,9 +285,9 @@ fn index_json(dir: &str, stats: &UpdateStats, failed: &[(String, String)]) -> St
     })
 }
 
-struct GrepOptions {
-    query: String,
-    dir: Option<String>,
+struct GrepOptions<'a> {
+    query: &'a str,
+    dir: Option<&'a str>,
     stored: bool,
     kind: Option<BlockKind>,
     mode: QueryMode,
@@ -295,14 +295,14 @@ struct GrepOptions {
     json: bool,
 }
 
-fn grep_options(arguments: &[String]) -> Result<GrepOptions> {
+fn grep_options(arguments: &[String]) -> Result<GrepOptions<'_>> {
     let mut args = Args::new(
         "grep",
         "index kind any limit json ignore-case help",
         arguments,
     );
     let mut options = GrepOptions {
-        query: String::new(),
+        query: "",
         dir: None,
         stored: false,
         kind: None,
@@ -315,7 +315,7 @@ fn grep_options(arguments: &[String]) -> Result<GrepOptions> {
         match arg {
             Arg::Positional(words) if query.is_none() => query = Some(words),
             Arg::Positional(path) if options.dir.is_none() => options.dir = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "--kind" => options.kind = Some(block_kind(args.text(name, value)?)?),
                 "--limit" => options.limit = args.number(name, value)?,
@@ -361,8 +361,8 @@ fn kind_name(kind: BlockKind) -> &'static str {
 
 pub(super) fn grep(arguments: &[String]) -> Result<i32> {
     let options = grep_options(arguments)?;
-    let dir = existing_folder("grep", options.dir.clone())?;
-    let root = Path::new(&dir);
+    let dir = existing_folder("grep", options.dir)?;
+    let root = Path::new(dir);
     let (config, none) = (IndexConfig::default(), Interrupt::none());
     let index = if options.stored {
         store(root)
@@ -377,20 +377,20 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
             })?
     } else {
         let (index, folder) = current_index(root, &config)?;
-        note_failed("grep", &dir, &folder.failed);
+        note_failed("grep", dir, &folder.failed);
         index
     };
     let query = Query {
         mode: options.mode,
         limit: options.limit,
         kind: options.kind,
-        ..Query::new(&options.query)
+        ..Query::new(options.query)
     };
     let hits = index.search(&query, &none).map_err(index_error)?;
     let report = if options.json {
-        grep_json(&dir, &options.query, &hits)
+        grep_json(dir, options.query, &hits)
     } else {
-        grep_text(&dir, &hits)
+        grep_text(dir, &hits)
     };
     crate::write_stdout(report.as_bytes())?;
     Ok(i32::from(hits.is_empty()))
@@ -459,7 +459,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => match name {
                 "--max-tokens" => max_tokens = Some(args.number(name, value)?),
                 "--json" => {
@@ -474,7 +474,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     if max_tokens == Some(0) {
         return Err(opt_err!("weavon read: --max-tokens must be 1 or more."));
     }
-    let (path, part) = read_target(&input)?;
+    let (path, part) = read_target(input)?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
     let source = Source::read(&path, &bytes)?;
     let text = match &part {
@@ -507,7 +507,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         ));
     }
     let report = if json {
-        read_json(&input, max_tokens, &read)
+        read_json(input, max_tokens, &read)
     } else if read.text.is_empty() || read.text.ends_with('\n') {
         read.text
     } else {

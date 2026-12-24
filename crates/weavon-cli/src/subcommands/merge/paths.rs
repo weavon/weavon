@@ -24,15 +24,15 @@ pub(super) fn approved_output_root(output_dir: &str) -> Result<PathBuf> {
 
 /// The real paths of the local inputs, so that no output path replaces one.
 pub(super) fn protected_inputs(
-    cli: &MergeCli,
+    cli: &MergeCli<'_>,
     template_path: &str,
     data_path: &str,
 ) -> Vec<PathBuf> {
     let mut protected_inputs = Vec::new();
     let input_sources = [template_path, data_path]
         .into_iter()
-        .chain(cli.layout_template.as_deref())
-        .chain(cli.css.iter().map(String::as_str));
+        .chain(cli.layout_template)
+        .chain(cli.css.iter().copied());
     for src in input_sources {
         if src != "-"
             && !src.starts_with("http://")

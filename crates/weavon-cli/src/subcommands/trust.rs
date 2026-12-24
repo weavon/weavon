@@ -21,7 +21,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) if file.is_none() => file = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     if list && (remove || file.is_some()) {
@@ -40,7 +40,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         return show_records(&store, &cwd, host);
     }
     let path = match file {
-        Some(path) => path,
+        Some(path) => path.to_owned(),
         None => crate::native::config::discover(".", host).ok_or_else(|| {
             opt_err!("weavon trust: no weavon.yaml was found from this folder up to the folder with .git.")
         })?,

@@ -17,7 +17,7 @@ pub(super) struct RenderShared<'a> {
     pub(super) pdf_preset: Option<&'a str>,
     pub(super) pdf_standard: Option<&'a str>,
     pub(super) custom_layout_template: Option<&'a weavon_templates::Template>,
-    pub(super) css: &'a [String],
+    pub(super) css: &'a [&'a str],
     pub(super) standalone: bool,
     pub(super) strict: bool,
     pub(super) sandbox: bool,
@@ -386,7 +386,7 @@ fn write_target_document(
     }
 
     if !shared.css.is_empty() {
-        let list = shared.css.iter().map(|c| Val::text(c.as_str())).collect();
+        let list = shared.css.iter().map(|c| Val::text(*c)).collect();
         opts.variables.insert("css", Val::List(list));
     }
 
@@ -407,7 +407,7 @@ fn write_pdf_document(
     }
     if !shared.css.is_empty() {
         if shared.css.len() == 1 {
-            row_vars.insert("pdf-css", Val::text(shared.css[0].as_str()));
+            row_vars.insert("pdf-css", Val::text(shared.css[0]));
         } else {
             let mut combined = String::new();
             for css_path in shared.css {

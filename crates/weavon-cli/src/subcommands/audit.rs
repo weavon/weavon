@@ -24,8 +24,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-t" | "--to" => settings.to = Some(args.value(name, value)?),
-                "-f" | "--from" => settings.from = Some(args.value(name, value)?),
+                "-t" | "--to" => settings.to = Some(args.text(name, value)?.to_owned()),
+                "-f" | "--from" => settings.from = Some(args.text(name, value)?.to_owned()),
                 "--format" => {
                     let value = args.text(name, value)?;
                     format = DiagnosticFormat::parse(value).ok_or_else(|| {
@@ -52,7 +52,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             },
             Arg::Positional(path) => {
                 if input.is_some() {
-                    return Err(args.extra(&path));
+                    return Err(args.extra(path));
                 }
                 input = Some(path);
             }
@@ -65,7 +65,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     settings.native.loss_report = Some(format);
-    let input = input.unwrap_or_else(|| "-".to_owned());
+    let input = input.unwrap_or("-").to_owned();
     Report {
         diagnostics: None,
         loss: convert(settings, input, None)?.loss,

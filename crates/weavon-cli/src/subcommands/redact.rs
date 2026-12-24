@@ -63,11 +63,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => read.from = Some(args.value(name, value)?),
-                "-t" | "--to" => to = Some(args.value(name, value)?),
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-f" | "--from" => read.from = Some(args.text(name, value)?),
+                "-t" | "--to" => to = Some(args.text(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 "--profile" => {
                     rule.profile = weavon::ast::match_name! { args.text(name, value)?,
                         "pii" => RedactProfile::Pii,
@@ -79,13 +79,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                "--term" => rule.terms.push(args.value(name, value)?),
+                "--term" => rule.terms.push(args.text(name, value)?.to_owned()),
                 "--terms-file" => {
-                    let path = args.value(name, value)?;
+                    let path = args.text(name, value)?;
                     if path == "-" {
                         return Err(opt_err!("Specify a file path for --terms-file."));
                     }
-                    let bytes = read_bytes(Some(&path), &mut context)?;
+                    let bytes = read_bytes(Some(path), &mut context)?;
                     let terms = std::str::from_utf8(&bytes)
                         .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
                     rule.terms.extend(
@@ -96,8 +96,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                             .map(str::to_owned),
                     );
                 },
-                "--pattern" => rule.patterns.push(args.value(name, value)?),
-                "--replacement" => rule.replacement = Some(args.value(name, value)?),
+                "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
+                "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),
                 "--report" => {
                     report_format = Some(match args.text(name, value)? {
                         "text" => false,
@@ -130,9 +130,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.ok_or_else(|| opt_err!("Specify an input for redact."))?;
-    refuse_output_over_input(&input, output.as_deref())?;
-    let input_bytes = read_bytes(Some(&input), &mut context)?;
-    let input_name = if input == "-" { "" } else { input.as_str() };
+    refuse_output_over_input(input, output)?;
+    let input_bytes = read_bytes(Some(input), &mut context)?;
+    let input_name = if input == "-" { "" } else { input };
     let (extra_tokens, extra_metadata) = if verify {
         harvest_input_sensitive_artifacts(&input_bytes)
     } else {
@@ -144,16 +144,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .transpose()?;
     let mut doc = loaded.doc;
     let json_on_stderr =
-        report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
+        report_format == Some(true) && !dry_run && output.is_none_or(|path| path == "-");
     if !json_on_stderr {
         note_diagnostics(&context);
     }
-    load_images(&mut doc, &input, &mut context);
+    load_images(&mut doc, input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
-    let from_name = output
-        .as_deref()
-        .and_then(crate::convert::format_from_extension);
-    let spec = FormatSpec::parse(to.as_deref().or(from_name).unwrap_or("markdown"));
+    let from_name = output.and_then(crate::convert::format_from_extension);
+    let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
     let is_pdf_edit =
         spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
     #[cfg(feature = "pdf-edit")]
@@ -190,7 +188,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let mut reads = CapabilityPolicy::deny_all();
-    if let Some(folder) = input_folder(&input) {
+    if let Some(folder) = input_folder(input) {
         reads = reads.allow_read_root(folder.to_string_lossy());
     }
     let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
@@ -209,7 +207,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if !json_on_stderr {
         note_diagnostics_from(&context, noted);
     }
-    let output_file = output.as_deref().filter(|path| *path != "-");
+    let output_file = output.filter(|path| *path != "-");
     if verify && let Some(path) = output_file {
         check_output_file(path, "-o takes")?;
     }
@@ -226,7 +224,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .transpose()?;
     let passed = verification.as_ref().is_none_or(|ver| ver.passed);
     if passed {
-        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+        write_regular_output(output, &bytes, "-o takes")?;
     }
     let text = match (report_format, &verification) {
         (Some(json), ver) => Some(text_of(ver.as_ref(), json)),

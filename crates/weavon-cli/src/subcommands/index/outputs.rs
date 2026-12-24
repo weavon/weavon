@@ -22,7 +22,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "-t" | "--to" => {
                     let format = args.text(name, value)?;
@@ -30,15 +30,15 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
                         return Err(opt_err!("weavon build: --to vault writes only a vault, not '{}' too.", format));
                     }
                 },
-                "--output-dir" => output = Some(args.value(name, value)?),
-                "--title" => options.title = args.value(name, value)?,
+                "--output-dir" => output = Some(args.text(name, value)?),
+                "--title" => options.title = args.text(name, value)?.to_owned(),
                 _ => return Err(args.unknown(name)),
             },
         }
     }
     let dir = existing_folder("build", dir)?;
-    let output = output.unwrap_or_else(|| "vault".to_owned());
-    let target = Path::new(&output);
+    let output = output.unwrap_or("vault");
+    let target = Path::new(output);
     check_vault_folder(target)?;
     if holds_other_files(target)? {
         return Err(opt_err!(
@@ -47,23 +47,23 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
         ));
     }
     for name in VAULT_FILES {
-        check_output_file(&in_folder(&output, name), NEEDS)?;
+        check_output_file(&in_folder(output, name), NEEDS)?;
     }
-    let (index, failed) = current_index(Path::new(&dir), &IndexConfig::default())?;
-    note_failed("build", &dir, &failed.failed);
+    let (index, failed) = current_index(Path::new(dir), &IndexConfig::default())?;
+    note_failed("build", dir, &failed.failed);
     let vault = Vault::build(&index, &options, &Interrupt::none()).map_err(index_error)?;
     for file in &vault.files {
-        check_output_file(&in_folder(&output, &file.path), NEEDS)?;
+        check_output_file(&in_folder(output, &file.path), NEEDS)?;
     }
     for file in &vault.files {
-        write_regular_output(Some(&in_folder(&output, &file.path)), &file.bytes, NEEDS)?;
+        write_regular_output(Some(&in_folder(output, &file.path)), &file.bytes, NEEDS)?;
     }
     remove_old_files(target, &vault.files)?;
     note(&say!(
         "Wrote the vault of {} documents to {}. Open {} in a browser.",
         index.len(),
         output,
-        in_folder(&output, "index.html")
+        in_folder(output, "index.html")
     ));
     Ok(0)
 }
@@ -140,7 +140,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "--citations" => args.flag(name, value)?,
                 "-t" | "--to" => {
@@ -153,20 +153,20 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
         }
     }
     let dir = existing_folder("inspect", dir)?;
-    let (index, failed) = current_index(Path::new(&dir), &IndexConfig::default())?;
-    note_failed("inspect", &dir, &failed.failed);
+    let (index, failed) = current_index(Path::new(dir), &IndexConfig::default())?;
+    note_failed("inspect", dir, &failed.failed);
     let graph = CitationGraph::build(&index, &Interrupt::none()).map_err(index_error)?;
     let mut text = if dot { graph.to_dot() } else { graph.to_json() };
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    write_regular_output(output.as_deref(), text.as_bytes(), "-o takes")?;
+    write_regular_output(output, text.as_bytes(), "-o takes")?;
     Ok(0)
 }
 
@@ -176,10 +176,10 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--schema" => schema = Some(args.value(name, value)?),
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "--schema" => schema = Some(args.text(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
         }
@@ -187,7 +187,7 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
     let input = input.ok_or_else(|| opt_err!("weavon extract: give a file to read."))?;
     let schema = schema.ok_or_else(|| opt_err!("weavon extract: --schema needs a file."))?;
     let mut context = native_context();
-    let schema_bytes = read_bytes(Some(&schema), &mut context)?;
+    let schema_bytes = read_bytes(Some(schema), &mut context)?;
     let schema_text = std::str::from_utf8(&schema_bytes)
         .map_err(|_| opt_err!("weavon extract: {} is not UTF-8 text.", schema))?;
     let fields = Schema::parse(schema_text).map_err(|error| {
@@ -197,13 +197,13 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
             error
         )
     })?;
-    let bytes = read_bytes(Some(&input), &mut context)?;
-    let text = Source::read(&input, &bytes)?.for_reader()?;
+    let bytes = read_bytes(Some(input), &mut context)?;
+    let text = Source::read(input, &bytes)?.for_reader()?;
     let found = fields
-        .extract(&input, &text, &Interrupt::none())
+        .extract(input, &text, &Interrupt::none())
         .map_err(index_error)?;
     let mut json = found.to_json();
     json.push('\n');
-    write_regular_output(output.as_deref(), json.as_bytes(), "-o takes")?;
+    write_regular_output(output, json.as_bytes(), "-o takes")?;
     Ok(0)
 }

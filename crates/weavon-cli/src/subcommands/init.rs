@@ -75,14 +75,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 force = true;
             }
             Arg::Option(name @ ("--template" | "-t"), value) => {
-                template = Some(args.value(name, value)?);
+                template = Some(args.text(name, value)?);
             }
             Arg::Option(name, _) => return Err(args.unknown(name)),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     if let Some(template_name) = template {
-        let (canonical, files) = template_files(&template_name)?;
+        let (canonical, files) = template_files(template_name)?;
         let base = dir.unwrap_or_else(|| PathBuf::from("."));
         write_template_files(&base, &files, force)?;
         let listed: Vec<String> = files.iter().map(|f| display_path(&base, f.path)).collect();

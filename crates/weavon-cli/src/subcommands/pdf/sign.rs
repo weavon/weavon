@@ -28,21 +28,21 @@ const WORDING: Wording = Wording {
 };
 
 #[derive(Default)]
-struct Options {
-    file: Option<String>,
-    key: Option<String>,
-    certificates: Option<String>,
-    field: Option<String>,
-    reason: Option<String>,
-    output: Option<String>,
-    expected: Option<String>,
+struct Options<'a> {
+    file: Option<&'a str>,
+    key: Option<&'a str>,
+    certificates: Option<&'a str>,
+    field: Option<&'a str>,
+    reason: Option<&'a str>,
+    output: Option<&'a str>,
+    expected: Option<&'a str>,
     in_place: bool,
     policy: SigningPolicy,
 }
 
 #[cold]
 #[inline(never)]
-fn parse(args: &[String]) -> Result<Options> {
+fn parse(args: &[String]) -> Result<Options<'_>> {
     let mut args = Args::new(
         "pdf sign",
         "key cert field reason allow-p256 output in-place expect-sha256 help",
@@ -56,7 +56,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 options.file = Some(file);
                 continue;
             }
-            Arg::Positional(extra) => return Err(args.extra(&extra)),
+            Arg::Positional(extra) => return Err(args.extra(extra)),
         };
         let text = match name {
             "--in-place" | "--allow-p256" => {
@@ -75,7 +75,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "--expect-sha256" => &mut options.expected,
             _ => return Err(args.unknown(name)),
         };
-        *text = Some(args.value(name, inline)?);
+        *text = Some(args.text(name, inline)?);
     }
     Ok(options)
 }
@@ -88,7 +88,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         return Err(usage());
     };
     let input = Path::new(file);
-    let expected = options.expected.as_deref();
+    let expected = options.expected;
     let dest = match (options.in_place, &options.output, expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
@@ -99,7 +99,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(input.with_extension("signed.pdf")),
     };
-    let signer = key::Signer::read(key, options.certificates.as_deref())?;
+    let signer = key::Signer::read(key, options.certificates)?;
     if signer.is_p256() && !options.policy.allow_p256 {
         return Err(failed(cold!(
             "The key is on the curve P-256. Use a P-384 key, or give --allow-p256 when the receiver cannot check P-384"
@@ -125,11 +125,11 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         ..CheckOptions::default()
     };
     let field = match options.field {
-        Some(field) => field,
+        Some(field) => field.to_owned(),
         None => free_field(&source, &check)?,
     };
     let mut draft = SignatureDraft::new(field, time);
-    draft.reason = options.reason;
+    draft.reason = options.reason.map(str::to_owned);
     let signed = draft
         .prepare(&source, &limits)
         .and_then(|prepared| prepared.sign(&signer, options.policy))

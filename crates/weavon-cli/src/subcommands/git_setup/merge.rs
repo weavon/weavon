@@ -29,7 +29,7 @@ const LISTED: usize = 20;
 
 #[cold]
 #[inline(never)]
-pub(super) fn run(files: &[String]) -> Result<i32> {
+pub(super) fn run(files: &[&str]) -> Result<i32> {
     let [base, ours, theirs, path] = files else {
         return Err(opt_err!(
             "weavon git-setup: --merge needs BASE OURS THEIRS PATH."

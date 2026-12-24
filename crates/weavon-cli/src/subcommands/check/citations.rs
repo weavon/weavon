@@ -100,7 +100,7 @@ impl<'a> CitationCheck<'a> {
             context.set_show_messages(false);
             let name = if is_stdin(Some(input)) { "" } else { input };
             let options = LoadOptions {
-                from: from.map(str::to_owned),
+                from,
                 ..LoadOptions::default()
             };
             let doc = load_bytes(bytes, name, &options, &mut context)?.doc;

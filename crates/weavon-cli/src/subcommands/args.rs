@@ -13,7 +13,7 @@ pub(super) enum Arg<'a> {
     /// after `=` or after a short name.
     Option(&'a str, Option<&'a str>),
     /// An input.
-    Positional(String),
+    Positional(&'a str),
 }
 
 /// The arguments of one subcommand.
@@ -40,7 +40,7 @@ impl<'a> Args<'a> {
     pub(super) fn next_arg(&mut self) -> Option<Arg<'a>> {
         let arg = self.rest.next()?;
         if self.only_inputs || arg == "-" || !arg.starts_with('-') {
-            return Some(Arg::Positional(arg.clone()));
+            return Some(Arg::Positional(arg));
         }
         if arg == "--" {
             self.only_inputs = true;
@@ -57,10 +57,7 @@ impl<'a> Args<'a> {
         Some(Arg::Option(name, (!tail.is_empty()).then_some(tail)))
     }
 
-    pub(super) fn value(&mut self, name: &str, inline: Option<&'a str>) -> Result<String> {
-        self.text(name, inline).map(str::to_owned)
-    }
-
+    /// Returns the value of an option.
     pub(super) fn text(&mut self, name: &str, inline: Option<&'a str>) -> Result<&'a str> {
         inline
             .or_else(|| self.rest.next().map(String::as_str))

@@ -54,7 +54,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.value(name, value)?),
+                "-f" | "--from" => from = Some(args.text(name, value)?),
                 "--format" => format = Format::parse(args.text(name, value)?)?,
                 "--port" => port = args.number(name, value)?,
                 "--open" => {
@@ -64,7 +64,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let Some(input) = input else {
@@ -75,7 +75,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let input_path = PathBuf::from(&input);
     if !input_path.is_file() {
         return Err(crate::io_error(
-            &input,
+            input,
             "withBinaryFile",
             &std::io::Error::from(std::io::ErrorKind::NotFound),
         ));
@@ -96,7 +96,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     // and avoids duplicate WebSocket + EventSource reload subscriptions.
     let backend = start_preview(PreviewConfig {
         input: Some(input_path),
-        from,
+        from: from.map(str::to_owned),
         format: format.0,
         addr: "127.0.0.1:0".to_owned(),
     })

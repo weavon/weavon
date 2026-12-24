@@ -69,7 +69,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, value) => {
                 let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
-                        load_options.from = Some(args.value(name, value)?);
+                        load_options.from = Some(args.text(name, value)?);
                         continue;
                     },
                     "--password-env" => {
@@ -88,20 +88,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 *target = true;
             }
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let mut context = native_context();
-    let requested = input
-        .as_deref()
-        .filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
+    let requested = input.filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
     let locator = requested
         .map(|s| {
             s.parse::<Locator>()
                 .map_err(|_| weavon::Error::address(s, None))
         })
         .transpose()?;
-    let source = locator.as_ref().map(Locator::path).or(input.as_deref());
+    let source = locator.as_ref().map(Locator::path).or(input);
     load_options.quiet = json;
     let mut loaded = load(source, &load_options, &mut context)?;
     let path = source.unwrap_or("-");
@@ -126,7 +124,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let start = input
-        .as_deref()
         .filter(|path| *path != "-")
         .and_then(|path| std::path::Path::new(path).parent())
         .map(|parent| parent.to_string_lossy().into_owned())

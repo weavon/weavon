@@ -54,16 +54,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     if !names.is_empty() {
                         names.push(',');
                     }
-                    names.push_str(&name);
+                    names.push_str(name);
                 }
                 continue;
             }
-            Arg::Positional(word) if word == "plugin" => {
+            Arg::Positional("plugin") => {
                 plugin_names = true;
                 Action::Packs(Packs::Plugins(String::new()))
             }
-            Arg::Positional(word) if word == "ocr" => Action::Packs(Packs::Ocr),
-            Arg::Positional(word) if word == "pandoc" => Action::Link(Spelling::New),
+            Arg::Positional("ocr") => Action::Packs(Packs::Ocr),
+            Arg::Positional("pandoc") => Action::Link(Spelling::New),
             Arg::Option(name @ "--as-pandoc", value) => {
                 args.flag(name, value)?;
                 Action::Link(Spelling::Old { force: false })
@@ -72,9 +72,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 args.flag(name, value)?;
                 Action::Undo(Spelling::Old { force: false })
             }
-            Arg::Option(name @ "--fonts", value) => Action::Fonts(args.value(name, value)?),
+            Arg::Option(name @ "--fonts", value) => {
+                Action::Fonts(args.text(name, value)?.to_owned())
+            }
             Arg::Option(name @ "--plugins", value) => {
-                Action::Packs(Packs::Plugins(args.value(name, value)?))
+                Action::Packs(Packs::Plugins(args.text(name, value)?.to_owned()))
             }
             Arg::Option(name @ "--models", value) => match args.text(name, value)? {
                 "ocr" => Action::Packs(Packs::Ocr),
@@ -103,7 +105,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 continue;
             }
             Arg::Option(name, _) => return Err(args.unknown(name)),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         };
         if action != Action::Status && action != chosen {
             return Err(usage_error(cold!(

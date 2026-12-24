@@ -44,8 +44,8 @@ const MAX_SIBLING_CHAPTER_BYTES: usize = 32 << 20;
 
 const MAX_BIBLIOGRAPHY_BYTES: u64 = 32 << 20;
 
-pub(super) struct Lint {
-    from: Option<String>,
+pub(super) struct Lint<'a> {
+    from: Option<&'a str>,
     disabled: BTreeSet<String>,
     check_files: bool,
     config_path: Option<String>,
@@ -55,13 +55,13 @@ pub(super) struct Lint {
     sandbox: bool,
 }
 
-impl Lint {
+impl<'a> Lint<'a> {
     pub(super) fn of_check(
-        from: Option<String>,
+        from: Option<&'a str>,
         input: String,
         sandbox: bool,
         citations: bool,
-    ) -> Lint {
+    ) -> Self {
         let mut disabled = BTreeSet::new();
         if sandbox && !citations {
             disabled.insert("W009".to_owned());
@@ -78,7 +78,7 @@ impl Lint {
         }
     }
 
-    fn parse(arguments: &[String]) -> Result<(DiagnosticFormat, FailOn, Lint)> {
+    fn parse(arguments: &'a [String]) -> Result<(DiagnosticFormat, FailOn, Self)> {
         let mut args = Args::new("lint", KNOWN, arguments);
         let mut from = None;
         let mut format = DiagnosticFormat::Human;
@@ -92,9 +92,9 @@ impl Lint {
         while let Some(arg) = args.next_arg() {
             match arg {
                 Arg::Option(name, value) => weavon::ast::match_name! { name,
-                    "-f" | "--from" => from = Some(args.value(name, value)?),
-                    "--config" => config_path = Some(args.value(name, value)?),
-                    "--bibliography" => bibliographies.push(args.value(name, value)?),
+                    "-f" | "--from" => from = Some(args.text(name, value)?),
+                    "--config" => config_path = Some(args.text(name, value)?.to_owned()),
+                    "--bibliography" => bibliographies.push(args.text(name, value)?.to_owned()),
                     "--no-config" => {
                         args.flag(name, value)?;
                         no_config = true;
@@ -130,7 +130,7 @@ impl Lint {
                     "--fail-on" => fail_on = FailOn::parse("lint", args.text(name, value)?)?,
                     _ => return Err(args.unknown(name)),
                 },
-                Arg::Positional(path) => inputs.push(path),
+                Arg::Positional(path) => inputs.push(path.to_owned()),
             }
         }
         if inputs.is_empty() {
@@ -156,7 +156,7 @@ impl Lint {
 }
 
 pub(super) fn findings(
-    lint: Lint,
+    lint: Lint<'_>,
     snapshot: Option<&[u8]>,
 ) -> Result<(Vec<Diagnostic>, SourceMap)> {
     let Lint {
@@ -202,7 +202,7 @@ pub(super) fn findings(
         // finding has the exact range of its node.
         context.set_track_source_spans(true);
         let load_options = LoadOptions {
-            from: from.clone(),
+            from,
             ..LoadOptions::default()
         };
         let raw;
@@ -240,7 +240,7 @@ pub(super) fn findings(
         }
     }
 
-    let book = collect_book_chapter_targets(project.as_ref(), from.as_deref(), &inputs);
+    let book = collect_book_chapter_targets(project.as_ref(), from, &inputs);
 
     let mut sources = SourceMap::new();
     for idx in 0..prepared.len() {
@@ -684,8 +684,9 @@ fn collect_book_chapter_targets(
         .filter_map(|path| std::fs::canonicalize(path).ok())
         .collect();
 
+    let sibling_format = from.map(safe_sibling_format);
     let sibling_load = LoadOptions {
-        from: from.map(safe_sibling_format),
+        from: sibling_format.as_deref(),
         ..LoadOptions::default()
     };
     let (targets, unscanned, chapters) = scan_chapters(

@@ -296,8 +296,8 @@ struct Request<'a> {
     pdf_checks: PdfChecks<'a>,
     citations: CitationCheck<'a>,
     preflight: bool,
-    overlay: Option<String>,
-    input: Option<String>,
+    overlay: Option<&'a str>,
+    input: Option<&'a str>,
     bundle: Option<&'a str>,
     signing_key: Option<&'a str>,
     verify_key: Option<&'a str>,
@@ -322,13 +322,13 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => request.settings.from = Some(args.value(name, value)?),
-                "-t" | "--to" => request.settings.to = Some(args.value(name, value)?),
+                "-f" | "--from" => request.settings.from = Some(args.text(name, value)?.to_owned()),
+                "-t" | "--to" => request.settings.to = Some(args.text(name, value)?.to_owned()),
                 "--preflight" => {
                     args.flag(name, value)?;
                     request.preflight = true;
                 },
-                "--overlay" => request.overlay = Some(args.value(name, value)?),
+                "--overlay" => request.overlay = Some(args.text(name, value)?),
                 "--contact-sheet" => {
                     args.flag(name, value)?;
                     request.settings.native.contact_sheet = true;
@@ -351,7 +351,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
                     request.settings.sandbox = true;
                 },
                 "--data-dir" => {
-                    request.settings.data_dir = Some(args.value(name, value)?);
+                    request.settings.data_dir = Some(args.text(name, value)?.to_owned());
                 },
                 "-V" | "--variable" | "-M" | "--metadata" => {
                     push_value(&mut request.settings, name, args.text(name, value)?);
@@ -366,7 +366,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
             },
             Arg::Positional(path) => {
                 if request.input.is_some() {
-                    return Err(args.extra(&path));
+                    return Err(args.extra(path));
                 }
                 request.input = Some(path);
             }
@@ -413,7 +413,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if signing_key.is_some() && (bundle.is_none() || (input.is_none() && !check_flags)) {
         return Err(opt_err!("--signing-key needs --evidence BUNDLE FILE."));
     }
-    if let (Some(path), None) = (bundle, &input)
+    if let (Some(path), None) = (bundle, input)
         && !check_flags
         && signing_key.is_none()
     {
@@ -424,14 +424,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "Use --verify-key with --evidence BUNDLE without an input file."
         ));
     }
-    let input = input.unwrap_or_else(|| "-".to_owned());
+    let input = input.unwrap_or("-");
     if settings.sandbox {
         settings.native.current_folder_only = true;
         let fonts = crate::convert::caller_font_files(&settings);
         let named = settings.data_dir.iter().chain(&fonts);
         named
             .map(String::as_str)
-            .chain(Some(&*input).filter(|path| !is_stdin(Some(path))))
+            .chain(Some(input).filter(|path| !is_stdin(Some(path))))
             .chain(signing_key)
             .chain(pdf_checks.trusted_file())
             .chain(citations.source_files())
@@ -447,9 +447,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .get_or_insert_with(|| NO_FOLDER.to_owned());
     }
     if preflight {
-        return preflight::check(settings, input, format, fail_on, overlay);
+        return preflight::check(
+            settings,
+            input.to_owned(),
+            format,
+            fail_on,
+            overlay.map(str::to_owned),
+        );
     }
-    let stdin = is_stdin(Some(&input));
+    let stdin = is_stdin(Some(input));
     let pdf_input = !stdin
         && input
             .rsplit_once('.')
@@ -481,8 +487,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     let sandbox = settings.sandbox;
     let snapshot = match bundle.is_some() || shared_stdin {
-        true => Some(evidence::snapshot(&input, sandbox)?),
-        false if sandbox && !stdin => Some(read_input(&input, sandbox)?),
+        true => Some(evidence::snapshot(input, sandbox)?),
+        false if sandbox && !stdin => Some(read_input(input, sandbox)?),
         false => None,
     };
     if let Some(path) = signing_key
@@ -494,13 +500,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let read = || -> Result<Cow<'_, [u8]>> {
         match &snapshot {
             Some(bytes) => Ok(Cow::Borrowed(bytes)),
-            None => read_bytes(Some(&input), &mut native_context()).map(Cow::Owned),
+            None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
         }
     };
+    let from_format = settings.from.clone();
     let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
         let lint = Lint::of_check(
-            settings.from.clone(),
-            input.clone(),
+            from_format.as_deref(),
+            input.to_owned(),
             sandbox,
             citations.wanted,
         );
@@ -511,12 +518,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if checks & AUDIT != 0 {
         settings.native.loss_report = Some(format);
     }
-    let from_format = settings.from.clone();
     if citations.wanted {
         citations.keep_findings(checks & LINT != 0, &mut diagnostics);
     }
     let conversion = if converts {
-        convert(settings, input.clone(), snapshot.clone())?
+        convert(settings, input.to_owned(), snapshot.clone())?
     } else {
         Conversion::default()
     };
@@ -536,7 +542,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if checks & INJECTION != 0 {
         Report::injection(
             read()?.into_owned(),
-            (!stdin).then_some(input.as_str()),
+            (!stdin).then_some(input),
             injection_format(from_format.as_deref(), converts)?,
             &mut sources,
             &mut diagnostics,
@@ -547,7 +553,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let bytes = read()?;
         pdf_checks.run(&bytes, sandbox, &mut details, &mut diagnostics)?;
         let from = from_format.as_deref();
-        details.extend(citations.run(&bytes, &input, from, sandbox, &mut diagnostics)?);
+        details.extend(citations.run(&bytes, input, from, sandbox, &mut diagnostics)?);
     }
     let has_findings = checks & !AUDIT != 0 || !own_checks.is_empty();
     let report = Report {
@@ -559,7 +565,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         names.insert(names.partition_point(|other| *other < name), name);
     }
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
-        evidence::write(path, signing_key, sandbox, &input, &bytes, &report, &names)?;
+        evidence::write(path, signing_key, sandbox, input, &bytes, &report, &names)?;
     }
     write_with_details(&details, &report, format, fail_on, &names)
 }

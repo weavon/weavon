@@ -106,17 +106,17 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.value(name, value)?),
-                "--from-old" => from_old = Some(args.value(name, value)?),
-                "--from-new" => from_new = Some(args.value(name, value)?),
+                "-f" | "--from" => from = Some(args.text(name, value)?),
+                "--from-old" => from_old = Some(args.text(name, value)?),
+                "--from-new" => from_new = Some(args.text(name, value)?),
                 "-t" | "--to" => {
                     let format = args.text(name, value)?;
                     to = Some(DiffFormat::parse(format).ok_or_else(|| {
                         opt_err!("weavon diff: unknown output format '{}'. The formats are criticmarkup, html, markdown, docx, json and pdf.", format)
                     })?);
                 },
-                "--author" => options.author = Some(args.value(name, value)?.into_text()),
-                "--date" => options.date = Some(args.value(name, value)?.into_text()),
+                "--author" => options.author = Some(args.text(name, value)?.into_text()),
+                "--date" => options.date = Some(args.text(name, value)?.into_text()),
                 "--no-word-level" => {
                     args.flag(name, value)?;
                     options.word_level = false;
@@ -141,7 +141,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     args.flag(name, value)?;
                     sandbox = true;
                 },
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) => inputs.push(path),
@@ -156,7 +156,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         }
         let format = match to {
             None if json == crate::JsonMode::Output && output.is_none() => DiffFormat::Json,
-            None => match DiffFormat::for_output(output.as_deref()) {
+            None => match DiffFormat::for_output(output) {
                 DiffFormat::CriticMarkup => DiffFormat::Markdown,
                 format => format,
             },
@@ -167,13 +167,13 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             }
             Some(format) => format,
         };
-        refuse_binary_terminal(format, output.as_deref())?;
+        refuse_binary_terminal(format, output)?;
         let differs = matrix::run(matrix::Request {
             inputs: &inputs,
             from,
             format,
             standalone,
-            output: output.as_deref(),
+            output,
             sandbox,
         })?;
         return Ok(i32::from(exit_code && differs));
@@ -190,15 +190,15 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         if sandbox && !is_stdin(Some(input)) {
             refuse_outside_current_folder(input)?;
         }
-        refuse_output_over_input(input, output.as_deref())?;
+        refuse_output_over_input(input, output)?;
     }
-    let format = to.unwrap_or_else(|| match output.as_deref() {
+    let format = to.unwrap_or_else(|| match output {
         None if json == crate::JsonMode::Output => DiffFormat::Json,
         path => DiffFormat::for_output(path),
     });
-    refuse_binary_terminal(format, output.as_deref())?;
+    refuse_binary_terminal(format, output)?;
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<String>| -> Result<Pandoc> {
+    let mut read = |path: &str, format: Option<&str>| -> Result<Pandoc> {
         let options = LoadOptions {
             from: format,
             ..LoadOptions::default()
@@ -217,7 +217,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         );
         Ok(doc)
     };
-    let old = read(old_path, from_old.or_else(|| from.clone()))?;
+    let old = read(old_path, from_old.or(from))?;
     let new = read(new_path, from_new.or(from))?;
     let result = diff_documents(&old, &new, &options);
     if stats {
@@ -226,7 +226,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut context = run_context(sandbox);
     context.media = media.bag;
     let bytes = render(&result.document, format, standalone, context)?;
-    write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+    write_regular_output(output, &bytes, "-o takes")?;
     let differs = old.meta != new.meta
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0

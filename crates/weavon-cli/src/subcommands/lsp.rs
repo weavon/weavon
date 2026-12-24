@@ -31,7 +31,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--format" => format = super::preview::Format::parse(args.text(name, value)?)?,
                 _ => return Err(args.unknown(name)),
             },
-            Arg::Positional(input) => return Err(args.extra(&input)),
+            Arg::Positional(input) => return Err(args.extra(input)),
         }
     }
     let fail = |error: std::io::Error| app_err!("weavon lsp: {}", error);
