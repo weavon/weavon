@@ -1,12 +1,131 @@
-use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_scene::Attach;
 use weavon_scene::tree::{PandocCell, Slot};
+use weavon_scene::{Attach, Role};
 
-use super::{Ctx, Groups, Job, Linker, UnitSet, combine};
-use crate::Class;
-use crate::similar::Side;
+use super::{Ctx, Groups, Job, Linker, UnitList, combine, key_of};
+use crate::{Class, Gap};
+
+/// The members of each cell of a table.
+struct Cells<'g> {
+    /// The index in `members` of the first cell of each row, and the end.
+    starts: Vec<usize>,
+    members: Vec<&'g [u32]>,
+    cols: u32,
+}
+
+impl<'g> Cells<'g> {
+    fn new(rows: &[u32], groups: &'g Groups) -> Self {
+        let mut starts = vec![0];
+        let mut end = 0;
+        for &cols in rows {
+            end += cols as usize;
+            starts.push(end);
+        }
+        let mut cells = Self {
+            starts,
+            members: vec![&[]; end],
+            cols: rows.iter().copied().max().unwrap_or(0),
+        };
+        for (slot, members) in groups {
+            if let Slot::Cell { row, col } = *slot
+                && let Some(at) = cells.index(row, col)
+            {
+                *cells.members.at_mut(at) = members;
+            }
+        }
+        cells
+    }
+
+    fn index(&self, row: u32, col: u32) -> Option<usize> {
+        let at = *self.starts.get(row as usize)? + col as usize;
+        (at < *self.starts.get(row as usize + 1)?).then_some(at)
+    }
+
+    fn get(&self, row: u32, col: u32) -> &'g [u32] {
+        self.index(row, col)
+            .map_or(&[], |at| self.members.copy_at(at))
+    }
+
+    fn row(&self, row: usize) -> &[&'g [u32]] {
+        self.members
+            .at(self.starts.copy_at(row)..self.starts.copy_at(row + 1))
+    }
+
+    /// The units of the rows.
+    fn rows(&self, keys: &[u64]) -> UnitList {
+        let mut units = UnitList::default();
+        for row in 0..self.starts.len() - 1 {
+            add_unit(&mut units, self.row(row), keys);
+        }
+        units
+    }
+
+    /// The units of the columns, from the cells of some rows.
+    fn columns(&self, rows: &[u32], keys: &[u64]) -> UnitList {
+        let mut units = UnitList::default();
+        for col in 0..self.cols {
+            let cells: Vec<&[u32]> = rows.iter().map(|&row| self.get(row, col)).collect();
+            add_unit(&mut units, &cells, keys);
+        }
+        units
+    }
+}
+
+fn add_unit(units: &mut UnitList, cells: &[&[u32]], keys: &[u64]) {
+    for cell in cells {
+        units.members.extend_from_slice(cell);
+    }
+    let key = combine(cells.iter().map(|cell| key_of(cell, keys)));
+    units.end(key, Role::Body);
+}
+
+/// The term and the definitions of an item of a definition list.
+#[derive(Default)]
+struct Entry {
+    item: u32,
+    term: Option<u32>,
+    definitions: Groups,
+}
+
+fn entries(groups: &Groups) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for (slot, members) in groups {
+        match *slot {
+            Slot::Term { item } => out.push(Entry {
+                item,
+                term: members.first().copied(),
+                definitions: Vec::new(),
+            }),
+            Slot::Definition { item, .. } => {
+                if out.last().is_none_or(|last| last.item != item) {
+                    out.push(Entry {
+                        item,
+                        ..Entry::default()
+                    });
+                }
+                if let Some(last) = out.last_mut() {
+                    last.definitions.push((*slot, members.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn entry_units(entries: &[Entry], keys: &[u64]) -> UnitList {
+    let mut units = UnitList::default();
+    for entry in entries {
+        let mut members: Vec<u32> = entry.term.into_iter().collect();
+        for (_, definition) in &entry.definitions {
+            members.extend_from_slice(definition);
+        }
+        units.members.extend_from_slice(&members);
+        units.end(key_of(&members, keys), Role::Body);
+    }
+    units
+}
 
 impl Linker<'_, '_, '_> {
     pub(super) fn table(
@@ -18,169 +137,79 @@ impl Linker<'_, '_, '_> {
         src_groups: &Groups,
         ctx: Ctx,
     ) {
-        let cell_ctx = Ctx {
+        let ctx = Ctx {
             class: Class::Cell,
             ..ctx
         };
-        let src_rows: Vec<u32> = src
-            .and_then(|s| self.scene.node_ix(s as usize))
-            .map(|ix| self.scene.table_rows(ix).to_vec())
-            .unwrap_or_default();
-        let cells = |groups: &Groups| -> HashMap<(u32, u32), Vec<u32>> {
-            groups
-                .iter()
-                .filter_map(|(slot, members)| match *slot {
-                    Slot::Cell { row, col } => Some(((row, col), members.clone())),
-                    _ => None,
-                })
-                .collect()
-        };
-        let tree_cells = cells(tree_groups);
-        let src_cells = cells(src_groups);
-        let row_sets = |rows: &[u32], cells: &HashMap<(u32, u32), Vec<u32>>, keys: &[u64]| {
-            rows.iter()
-                .enumerate()
-                .map(|(r, &n)| {
-                    let mut members = Vec::new();
-                    let mut parts = Vec::new();
-                    for c in 0..n {
-                        let cell = cells.get(&(r as u32, c)).map(Vec::as_slice).unwrap_or(&[]);
-                        parts.push(combine(cell.iter().map(|&m| keys.copy_at(m as usize))));
-                        members.extend_from_slice(cell);
-                    }
-                    UnitSet {
-                        key: combine(parts),
-                        members,
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-        let tree_row_sets = row_sets(tree_rows, &tree_cells, &self.tree_keys);
-        let src_row_sets = row_sets(&src_rows, &src_cells, &self.src_keys);
-        let row_pairs = self.align_sets(&src_row_sets, &tree_row_sets);
-        let paired: Vec<(u32, u32)> = row_pairs
-            .iter()
-            .enumerate()
-            .filter_map(|(r, p)| p.map(|s| (r as u32, s as u32)))
-            .collect();
-        let col_sets =
-            |cols: u32, side: Side, cells: &HashMap<(u32, u32), Vec<u32>>, keys: &[u64]| {
-                (0..cols)
-                    .map(|c| {
-                        let mut members = Vec::new();
-                        let mut parts = Vec::new();
-                        for &(tr, sr) in &paired {
-                            let row = if side == Side::Tree { tr } else { sr };
-                            let cell = cells.get(&(row, c)).map(Vec::as_slice).unwrap_or(&[]);
-                            parts.push(combine(cell.iter().map(|&m| keys.copy_at(m as usize))));
-                            members.extend_from_slice(cell);
-                        }
-                        UnitSet {
-                            key: combine(parts),
-                            members,
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            };
-        let tree_cols = tree_rows.iter().copied().max().unwrap_or(0);
-        let src_cols = src_rows.iter().copied().max().unwrap_or(0);
-        let tree_col_sets = col_sets(tree_cols, Side::Tree, &tree_cells, &self.tree_keys);
-        let src_col_sets = col_sets(src_cols, Side::Source, &src_cells, &self.src_keys);
-        let col_pairs = self.align_sets(&src_col_sets, &tree_col_sets);
-        let word_table = src.and_then(|s| match &self.scene.mirror()[s as usize].attach {
+        let scene = self.scene;
+        let src_ix = src.and_then(|s| scene.node_ix(s as usize));
+        let src_rows = src_ix.map_or(&[][..], |ix| scene.table_rows(ix));
+        let tree_cells = Cells::new(tree_rows, tree_groups);
+        let src_cells = Cells::new(src_rows, src_groups);
+        let row_pairs = self
+            .align_units(
+                &src_cells.rows(&self.src_keys),
+                &tree_cells.rows(&self.tree_keys),
+            )
+            .pairs;
+        let (tree_paired, src_paired): (Vec<u32>, Vec<u32>) = (0..)
+            .zip(&row_pairs)
+            .filter_map(|(row, pair)| pair.map(|(source, _)| (row, source)))
+            .unzip();
+        let col_pairs = self
+            .align_units(
+                &src_cells.columns(&src_paired, &self.src_keys),
+                &tree_cells.columns(&tree_paired, &self.tree_keys),
+            )
+            .pairs;
+        let word_table = src.and_then(|s| match &scene.mirror().at(s as usize).attach {
             Some(Attach::Table { table }) => Some(*table),
             _ => None,
         });
-        for (r, &n) in tree_rows.iter().enumerate() {
-            for c in 0..n {
-                let source_cell = row_pairs
-                    .copy_at(r)
-                    .zip(col_pairs.get(c as usize).copied().flatten())
-                    .map(|(sr, sc)| (sr as u32, sc as u32))
-                    .filter(|&(sr, sc)| src_rows.get(sr as usize).is_some_and(|&k| sc < k));
-                let slot = Slot::Cell {
-                    row: r as u32,
-                    col: c,
-                };
-                if let (Some((sr, sc)), Some(s), Some(table)) = (source_cell, src, word_table)
-                    && let Some(ix) = self.scene.node_ix(s as usize)
-                    && let Some(word) = self.scene.cell_source(ix, PandocCell::new(sr, sc))
+        for (row, &row_pair) in row_pairs.iter().enumerate() {
+            for (col, members) in tree_cells.row(row).iter().enumerate() {
+                let source = row_pair
+                    .zip(col_pairs.copy_at(col))
+                    .map(|((row, _), (col, _))| (row, col))
+                    .filter(|&(row, col)| src_cells.index(row, col).is_some());
+                if let (Some((sr, sc)), Some(ix), Some(table)) = (source, src_ix, word_table)
+                    && let Some(word) = scene.cell_source(ix, PandocCell::new(sr, sc))
+                    && let Some(story) = scene.cell_story(table, word)
                 {
-                    self.cells.insert((table, word), (t, slot));
+                    let slot = Slot::Cell {
+                        row: row as u32,
+                        col: col as u32,
+                    };
+                    self.homes.push((story, Gap::start(t, slot)));
                 }
-                let tree_members = tree_cells.get(&(r as u32, c)).cloned().unwrap_or_default();
-                if tree_members.is_empty() {
-                    continue;
+                if !members.is_empty() {
+                    self.jobs.push(Job::Blocks {
+                        src: source
+                            .map_or(Vec::new(), |(row, col)| src_cells.get(row, col).to_vec()),
+                        tree: members.to_vec(),
+                        ctx,
+                    });
                 }
-                let src_members = source_cell
-                    .and_then(|cell| src_cells.get(&cell).cloned())
-                    .unwrap_or_default();
-                self.jobs.push(Job::Blocks {
-                    src: src_members,
-                    tree: tree_members,
-                    ctx: cell_ctx,
-                });
             }
         }
     }
 
     pub(super) fn definitions(&mut self, tree_groups: &Groups, src_groups: &Groups, ctx: Ctx) {
-        let items = |groups: &Groups| -> Vec<(Option<u32>, Groups)> {
-            let mut out: Vec<(u32, Option<u32>, Groups)> = Vec::new();
-            for (slot, members) in groups {
-                match *slot {
-                    Slot::Term { item } => out.push((item, members.first().copied(), Vec::new())),
-                    Slot::Definition { item, .. } => match out.last_mut() {
-                        Some((last, _, defs)) if *last == item => {
-                            defs.push((*slot, members.clone()))
-                        }
-                        _ => out.push((item, None, vec![(*slot, members.clone())])),
-                    },
-                    _ => {}
-                }
+        let tree = entries(tree_groups);
+        let src = entries(src_groups);
+        let pairs = self
+            .align_units(
+                &entry_units(&src, &self.src_keys),
+                &entry_units(&tree, &self.tree_keys),
+            )
+            .pairs;
+        let none = Entry::default();
+        for (entry, pair) in tree.iter().zip(pairs) {
+            let source = pair.map_or(&none, |(s, _)| src.at(s as usize));
+            if let Some(term) = entry.term {
+                self.link_one(term, source.term, ctx);
             }
-            out.into_iter()
-                .map(|(_, term, defs)| (term, defs))
-                .collect()
-        };
-        let tree_items = items(tree_groups);
-        let src_items = items(src_groups);
-        let sets = |items: &[(Option<u32>, Groups)], keys: &[u64]| -> Vec<UnitSet> {
-            items
-                .iter()
-                .map(|(term, defs)| {
-                    let mut members: Vec<u32> = term.iter().copied().collect();
-                    members.extend(defs.iter().flat_map(|(_, m)| m.iter().copied()));
-                    UnitSet {
-                        key: combine(members.iter().map(|&m| keys.copy_at(m as usize))),
-                        members,
-                    }
-                })
-                .collect()
-        };
-        let tree_sets = sets(&tree_items, &self.tree_keys);
-        let src_sets = sets(&src_items, &self.src_keys);
-        let pairs = self.align_sets(&src_sets, &tree_sets);
-        for (k, (term, defs)) in tree_items.iter().enumerate() {
-            let source = pairs.at(k).map(|j| src_items.at(j));
-            if let Some(term) = *term {
-                let src_term = source.and_then(|(st, _)| *st);
-                let format = match src_term {
-                    Some(s)
-                        if self.src_keys.copy_at(s as usize)
-                            == self.tree_keys.copy_at(term as usize) =>
-                    {
-                        self.unchanged(s)
-                    }
-                    Some(s) => self.edited(s),
-                    None => self.new_format(self.nodes.at(term as usize).role),
-                };
-                let at = src_term.map_or(ctx.at, |s| self.resolve(s, ctx));
-                self.set(term, format, at);
-                self.descend(term, ctx);
-            }
-            let src_defs = source.map(|(_, d)| d.clone()).unwrap_or_default();
-            self.unit_jobs(defs, &src_defs, ctx);
+            self.unit_jobs(&entry.definitions, &source.definitions, ctx);
         }
     }
 }
