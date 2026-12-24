@@ -790,11 +790,20 @@ impl Renderer<'_> {
     }
 }
 
+/// The bytes that `escape` does not copy.
+static ESCAPED: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < table.len() {
+        table[byte] = byte >= 128 || matches!(byte as u8, b'\t' | b'\n' | b'\\' | b'{' | b'}');
+        byte += 1;
+    }
+    table
+};
+
 pub(crate) fn escape(out: &mut String, mut text: &str) {
     loop {
-        let end = text
-            .bytes()
-            .position(|byte| byte >= 128 || matches!(byte, b'\t' | b'\n' | b'\\' | b'{' | b'}'));
+        let end = text.bytes().position(|byte| ESCAPED[usize::from(byte)]);
         let (run, rest) = text.split_at(end.unwrap_or(text.len()));
         out.push_str(run);
         let mut rest = rest.chars();
