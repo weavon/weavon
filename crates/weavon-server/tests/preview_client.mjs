@@ -1,9 +1,3 @@
-// Tests of `src/preview/client.js` in a small document model.
-//
-// Run them with `node --test crates/weavon-server/tests/preview_client.mjs`.
-// The Rust test `the_client_script_shows_the_page_of_a_full_render` also sets
-// WEAVON_PREVIEW_STEPS, a file with pages and messages of a real server.
-
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -107,15 +101,14 @@ const PAGE = '<p data-source-line="1" data-source-line-end="1">one</p>\n'
   + '<p data-source-line="3" data-source-line-end="3">three</p>\n'
   + '<p data-source-line="5" data-source-line-end="5">five</p>';
 
-/** A tab with the preview page. `timing` is false when `Server-Timing` is absent. */
-const open = ({ version = 1, page = PAGE, timing = true, without = [] } = {}) => {
+const open = ({ version = 1, page = PAGE, hasServerTiming = true, without = [] } = {}) => {
   const tab = { loads: [], fetches: [], timers: new Map(), sockets: [], streams: [], observers: [] };
   const frame = new Element('IFRAME');
   Object.defineProperty(frame, 'src', { set: url => tab.loads.push(url) });
   const ids = { 'preview-frame': frame, 'wv-sync-toggle': new Element('BUTTON'), 'wv-line-status': new Element('SPAN') };
   let timers = 0;
   tab.finish = (served, html) => {
-    const entries = timing ? [{ name: 'v', duration: served }] : [];
+    const entries = hasServerTiming ? [{ name: 'v', duration: served }] : [];
     frame.contentDocument = parse(html);
     frame.contentWindow = Object.assign(new Target(), {
       innerHeight: 800,
@@ -168,10 +161,10 @@ const patch = version => ({
   html: '<p data-source-line="1" data-source-line-end="2">new</p>\n',
 });
 
-test('each message of a server gives the page of a full render', () => {
-  const file = process.env.WEAVON_PREVIEW_STEPS;
-  const steps = file ? JSON.parse(readFileSync(file, 'utf8')) : [];
-  for (const { before, message, after } of steps) {
+const STEPS = process.env.WEAVON_PREVIEW_STEPS;
+const skip = STEPS ? false : 'WEAVON_PREVIEW_STEPS names no file with messages of a server';
+test('each message of a server gives the page of a full render', { skip }, () => {
+  for (const { before, message, after } of JSON.parse(readFileSync(STEPS, 'utf8'))) {
     const tab = open({ version: message.version - 1, page: before });
     tab.receive(message);
     if (tab.loads.length) tab.finish(message.version, after);
@@ -265,7 +258,7 @@ test('a server that starts again gives its page', () => {
 });
 
 test('a page without Server-Timing loads one time and then gets patches', () => {
-  const tab = open({ timing: false });
+  const tab = open({ hasServerTiming: false });
   tab.receive(patch(2));
   assert.deepEqual(tab.loads, ['/content?v=2']);
   tab.finish(2, '<meta name="weavon-version" content="2">' + PAGE);

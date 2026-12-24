@@ -153,8 +153,9 @@ fn main() -> Result<()> {
                 handle.update(syntax.file, &text);
             }
             let mut socket = Socket::open(handle.local_addr(), "/ws?patch")?;
-            // The first message has the version of the page.
-            socket.message()?;
+            if !socket.message()?.contains(r#""type":"connected""#) {
+                return Err("no connected message".into());
+            }
             let mut times = Vec::with_capacity(STEPS);
             let mut patches = 0;
             for step in 0..STEPS {

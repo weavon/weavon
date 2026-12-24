@@ -20,17 +20,21 @@
 //! the page, or when other parts can change the new text. The clients then get
 //! a `reload` event. Examples are:
 //! - An edit of metadata, a definition, a heading, a note or a table caption.
-//! - An edit that adds square brackets to visible Markdown text.
+//! - An edit of square brackets, or of the text in them, in Markdown text that
+//!   the reader of the page sees.
 //! - An edit of LaTeX text with a command, or of Typst text, after a definition
 //!   in an earlier section of the document.
-//! - Each edit of a document whose text sets one of the line attributes.
+//! - Each edit of a document whose text sets `data-source-line`,
+//!   `data-source-line-end` or `data-wv-line`.
 //!
-//! An edit of Markdown text with raw HTML renders only the blocks near the
-//! edit, but also gives a `reload` event.
+//! An edit beside raw HTML in Markdown can render only the blocks near the
+//! edit, but it always gives a `reload` event.
 //!
-//! The first event of a client that applies patches is `connected`. It has the
-//! version of the page and a number that is different after a new start of the
-//! server. So a client that connects again knows if its page is old.
+//! The first event of each event stream and of `/ws?patch` is `connected`. It
+//! has the version of the page and a number that is different after a new start
+//! of the server. So a client that connects again knows if its page is old. The
+//! page at `/content?v=N` starts with the element `<meta name="weavon-version">`,
+//! which holds the same version.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -226,11 +230,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct State {
     config: PreviewConfig,
     page: Mutex<Arc<Page>>,
-    /// Keeps the order of the texts from [`State::show`].
-    updates: Mutex<()>,
-    /// The start time in milliseconds, which is different for each server that
-    /// uses one address.
-    started: u128,
+    show_order: Mutex<()>,
+    server_id: u128,
     clients: Mutex<Vec<(u64, Arc<Client>)>>,
     sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
     cursor: Mutex<CursorState>,
@@ -263,8 +264,8 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
     let state = Arc::new(State {
         config,
         page: Mutex::default(),
-        updates: Mutex::default(),
-        started: SystemTime::now()
+        show_order: Mutex::default(),
+        server_id: SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |time| time.as_millis()),
         clients: Mutex::new(Vec::new()),
@@ -375,7 +376,14 @@ fn stamp(path: &PathBuf) -> Stamp {
 }
 
 fn stamps(input: Stamp, state: &State) -> Stamps {
-    let deps = state.shown().0.deps.iter().flatten().map(stamp).collect();
+    let deps = state
+        .shown()
+        .0
+        .known_deps
+        .iter()
+        .flatten()
+        .map(stamp)
+        .collect();
     Stamps { input, deps }
 }
 
@@ -457,7 +465,7 @@ struct Conversion {
 
 impl State {
     fn show(&self, name: &str, bytes: &[u8]) {
-        let _order = lock(&self.updates);
+        let _order = lock(&self.show_order);
         let options = self.options(name);
         let is_edit = self.edit(name, bytes, |text| {
             let conversion = convert(name, text.as_bytes(), &options).ok()?;
@@ -494,8 +502,8 @@ impl State {
     fn replace(&self, mut page: Page) {
         let version = {
             let mut current = lock(&self.page);
-            if page.deps.is_none() {
-                page.deps.clone_from(&current.deps);
+            if page.known_deps.is_none() {
+                page.known_deps.clone_from(&current.known_deps);
             }
             *current = Arc::new(page);
             self.next_version(&current)
@@ -549,7 +557,7 @@ impl State {
                 crate::mcp::pdf(bytes, name, &options, &mut context(host)).map(|(pdf, files)| {
                     Page {
                         pdf,
-                        deps: Some(files.into_iter().map(PathBuf::from).collect()),
+                        known_deps: Some(files.into_iter().map(PathBuf::from).collect()),
                         ..Page::default()
                     }
                 })
@@ -562,7 +570,7 @@ impl State {
                         let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
                         Page {
                             parts: vec![Part::whole(rendered)],
-                            deps: Some(conversion.deps),
+                            known_deps: Some(conversion.deps),
                             ..Page::default()
                         }
                     })
@@ -578,7 +586,7 @@ impl State {
                 Page {
                     parts,
                     source,
-                    deps: Some(conversion.deps),
+                    known_deps: Some(conversion.deps),
                     ..Page::default()
                 }
             }),

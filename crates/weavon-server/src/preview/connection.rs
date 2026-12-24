@@ -175,7 +175,7 @@ impl State {
         format!(
             "{{\"type\":\"connected\",\"version\":{},\"server\":{}}}",
             self.version.load(Ordering::Acquire),
-            self.started
+            self.server_id
         )
     }
 

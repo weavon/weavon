@@ -56,9 +56,7 @@ pub(super) struct Page {
     pub parts: Vec<Part>,
     pub source: Option<super::incremental::Source>,
     pub pdf: Vec<u8>,
-    /// The other files that the page needs. `None` for a page that shows an
-    /// error, because the render stops before it knows them all.
-    pub deps: Option<Vec<PathBuf>>,
+    pub known_deps: Option<Vec<PathBuf>>,
     pub source_name: String,
 }
 

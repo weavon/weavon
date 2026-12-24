@@ -193,8 +193,6 @@ pub(super) struct Doc {
     /// The change time and the length of a file of the workspace, when they
     /// are sufficient to find the next change.
     pub(super) stamp: Option<Stamp>,
-    /// The folder in which the server reads files for the document, when the
-    /// client gives no workspace root.
     pub(super) folder_at_open: Option<Named>,
 }
 
@@ -214,7 +212,6 @@ impl Doc {
         }
     }
 
-    /// Makes a document that also keeps its folder.
     pub(super) fn open(uri: &str, text: String, from: Option<&str>) -> Self {
         let folder = uri_path(uri).and_then(|path| Some(path.parent()?.to_path_buf()));
         Doc {

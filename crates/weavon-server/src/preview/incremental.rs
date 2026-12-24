@@ -1,15 +1,18 @@
 //! The render of only the parts of a document that an edit changes.
 //!
-//! Three checks keep the page equal to a full render:
+//! These rules keep the page equal to a full render:
 //!
 //! - The old text of the changed parts, rendered alone, must give the HTML
 //!   that the page has. So nothing outside these parts has an effect on them.
 //! - The old text and the new text must have the same names, definitions and
 //!   delimiters. So the edit has no effect outside these parts.
 //! - After a definition in an earlier section, the new text must have no mark
-//!   to which that definition can give a different meaning.
+//!   to which that definition can give a different meaning. The render of the
+//!   parts alone does not have that definition.
+//! - The document must not set the line attributes itself, because the client
+//!   shifts these attributes in the later parts.
 //!
-//! When a check fails, the caller renders the full document.
+//! When a rule does not hold, the caller renders the full document.
 
 use std::ops::Range;
 
@@ -39,9 +42,7 @@ enum Syntax {
 pub(super) struct Source {
     text: String,
     syntax: Syntax,
-    /// The byte after which a definition can change the text. The render of a
-    /// part alone does not have the definitions after the first part.
-    defined_from: Option<usize>,
+    first_definition: Option<usize>,
 }
 
 pub(super) struct Converted {
@@ -100,15 +101,15 @@ pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, 
             let lead = parts.first().filter(|part| !part.is_section);
             let (lead_text, own_text) = text.split_at_checked(lead.map_or(0, |lead| lead.bytes))?;
             let is_plain = syntax != Syntax::Latex || !own_text.contains("\\begin{document}");
-            let defined_from = syntax.defined_from(lead_text, own_text);
-            is_plain.then_some((parts, syntax, defined_from))
+            let first_definition = syntax.first_definition(lead_text, own_text);
+            is_plain.then_some((parts, syntax, first_definition))
         });
     match found {
-        Some((parts, syntax, defined_from)) => {
+        Some((parts, syntax, first_definition)) => {
             let source = Source {
                 text,
                 syntax,
-                defined_from,
+                first_definition,
             };
             (parts, Some(source))
         }
@@ -116,14 +117,11 @@ pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, 
     }
 }
 
-/// The client shifts the line attributes of the later parts, and cannot know
-/// which attributes the document has of its own.
 fn has_line_attribute(html: &str) -> bool {
     let html = html.to_ascii_lowercase();
     html.contains("data-source-line") || html.contains("data-wv-line")
 }
 
-/// The new parts of a page after an edit.
 pub(super) struct Edit {
     parts: Range<usize>,
     old: Range<usize>,
@@ -144,10 +142,10 @@ impl Edit {
         let Changed { parts, old, new } = Changed::find(&page.parts, source, text)?;
         let (old_text, new_text) = (source.text.get(old.clone())?, text.get(new)?);
         let syntax = source.syntax;
-        let is_defined = source.defined_from.is_some_and(|at| at < old.start);
+        let after_definition = source.first_definition.is_some_and(|at| at < old.start);
         if old_text.len().max(new_text.len()) > MAX_CHANGED
-            || syntax.fixed_words(old_text, is_defined)?
-                != syntax.fixed_words(new_text, is_defined)?
+            || syntax.fixed_words(old_text, after_definition)?
+                != syntax.fixed_words(new_text, after_definition)?
         {
             return None;
         }
@@ -211,7 +209,7 @@ impl Edit {
         let new_parts = self.parts.start..self.parts.start + self.changed.len();
         page.parts.splice(self.parts, self.changed);
         if let Some(source) = &mut page.source {
-            if let Some(at) = &mut source.defined_from
+            if let Some(at) = &mut source.first_definition
                 && *at >= self.old.end
             {
                 *at = *at - self.old.len() + self.new_text.len();
@@ -398,9 +396,8 @@ fn landmarks(html: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The text in square brackets that a reader of the page sees. In Markdown, a
-/// link definition or a heading in another part can make a link of this text.
-/// Brackets in a tag, in code and in math stay as they are.
+/// In Markdown, a link definition or a heading in another part can make a link
+/// of a text in square brackets.
 fn bracketed(html: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let (mut depth, mut start, mut from) = (0_usize, 0, 0);
@@ -468,7 +465,6 @@ impl Syntax {
         }
     }
 
-    /// The definitions that change the meaning of the text after them.
     fn definitions(self, text: &str) -> impl Iterator<Item = usize> {
         const TYPST: [&str; 5] = ["import", "include", "let", "set", "show"];
         const LATEX: [&str; 17] = [
@@ -504,7 +500,7 @@ impl Syntax {
         })
     }
 
-    fn defined_from(self, lead_text: &str, own_text: &str) -> Option<usize> {
+    fn first_definition(self, lead_text: &str, own_text: &str) -> Option<usize> {
         if self == Self::Markdown {
             return None;
         }
@@ -537,9 +533,7 @@ impl Syntax {
         })
     }
 
-    /// The words that an edit must keep. `is_defined` tells that a definition
-    /// in an earlier section can change the meaning of the text.
-    fn fixed_words(self, text: &str, is_defined: bool) -> Option<Vec<&str>> {
+    fn fixed_words(self, text: &str, after_definition: bool) -> Option<Vec<&str>> {
         const NAMES: [&str; 12] = [
             "]:",
             "\"cb",
@@ -562,10 +556,10 @@ impl Syntax {
         }
         // Typst code can assign a value to a name of the document.
         let is_code = || text.contains("#(") || (text.contains('#') && text.contains('{'));
-        if self == Self::Typst && (is_defined || is_code()) {
+        if self == Self::Typst && (after_definition || is_code()) {
             return None;
         }
-        if self == Self::Latex && is_defined && text.contains('\\') {
+        if self == Self::Latex && after_definition && text.contains('\\') {
             return None;
         }
         // A comment, raw HTML and a definition give a meaning to plain
@@ -573,7 +567,7 @@ impl Syntax {
         let is_strict = match self {
             Self::Markdown => text.contains('<'),
             Self::Typst => text.contains("//") || text.contains("/*") || text.contains("*/"),
-            Self::Latex => is_defined || text.contains('%'),
+            Self::Latex => after_definition || text.contains('%'),
         };
         let is_prose = |c: char| c.is_alphanumeric() || ".,;:!?'\"()-".contains(c);
         let mut words = Vec::new();

@@ -123,7 +123,6 @@ struct Client {
     socket: Socket,
     page: String,
     extension: &'static str,
-    /// What `client.js` needs to do the same steps.
     steps: Vec<Value>,
 }
 
@@ -147,8 +146,6 @@ impl Client {
         is_patch
     }
 
-    /// Returns whether the client got a patch, and each place where the result
-    /// is not the result of a full render.
     fn compare(&mut self, text: &str) -> (bool, Vec<String>) {
         self.handle.update(&format!("doc.{}", self.extension), text);
         let message = self.socket.message();
@@ -402,7 +399,6 @@ fn markdown(
     }
 }
 
-/// Edits whose new text gets its meaning from a different part of the document.
 fn cases() -> Vec<Case> {
     const EMPH: &str = "\\emph{word} here";
     const SITE: &str = "\n[site]: https://example.org\n\n[pic]: https://example.org/p.png\n";
@@ -723,7 +719,6 @@ fn an_edit_of_a_paragraph_with_a_link_or_of_code_with_brackets_is_a_patch() {
     );
 }
 
-/// Runs `client.js` in Node.js. A machine without Node.js skips the test.
 fn node(test: &str, steps: &[Value]) {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/preview_client.mjs");
     let file = std::env::temp_dir().join(format!("weavon-preview-{test}-{}", std::process::id()));
@@ -901,7 +896,6 @@ fn check_random_edits(extension: &'static str, document: &str, pieces: &[&str], 
             text = changed;
         }
     }
-    // A definition in a random edit gives a full render to the later sections.
     assert!(patches > STEPS / 10, "{patches} patches");
 }
 
