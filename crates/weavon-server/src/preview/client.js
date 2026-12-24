@@ -125,7 +125,6 @@
     const start = at(change.from), end = change.until ? at(change.until) : null;
     if (!start || (change.until && !end)) return false;
     const parsed = new DOMParser().parseFromString(change.html, 'text/html');
-    // A style changes the full page, also when it is not in the head.
     if (parsed.head.childNodes.length || /<style/i.test(change.html)) return false;
     const old = [];
     for (let node = start; node !== end; node = node.nextSibling) {

@@ -23,7 +23,7 @@ pub(super) type Listed = OpenFolder;
 
 /// Open handles that keep a folder at its path. While a handle without
 /// `FILE_SHARE_DELETE` is open, Windows does not rename or delete the folder,
-/// or a folder above it. So no other folder takes the path of a `Hold`.
+/// or a folder above it. So a rename or a deletion cannot free the path.
 ///
 /// A `Hold` does not protect the time before it exists. A folder that takes the
 /// path in that time is the folder that the `Hold` keeps. `std` has no stable
@@ -41,10 +41,9 @@ pub(super) struct Hold {
 impl Hold {
     /// Holds the folder that `shown` names, and gives its canonical path.
     ///
-    /// The first handle follows the links of `shown`, and it is open before the
-    /// server finds the canonical path. So the folder stays at its path between
-    /// these two steps. When a link of `shown` changes there, the canonical path
-    /// names the new target, and the `Hold` keeps that folder.
+    /// The first handle is open before the search for the canonical path, so a
+    /// rename cannot change the folder there. A link of `shown` can still change.
+    /// The `Hold` then keeps the new target.
     pub(super) fn new(shown: &std::path::Path) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -67,8 +66,8 @@ impl Hold {
         let _shown = open(shown, 0)?;
         let path = PinnedRoot::new(shown)?.path().to_path_buf();
         let mut folders = vec![open(&path, FILE_FLAG_OPEN_REPARSE_POINT)?];
-        // The account can lack the right to open a folder above the path. The
-        // open folder below protects that one too.
+        // An account can lack the right to open these folders. The first handle
+        // also protects them.
         let above = path.ancestors().skip(1);
         let above = above.filter(|path| path.parent().is_some());
         folders.extend(above.filter_map(|path| open(path, FILE_FLAG_OPEN_REPARSE_POINT).ok()));

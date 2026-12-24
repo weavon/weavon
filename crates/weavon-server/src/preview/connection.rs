@@ -16,9 +16,7 @@ use super::{
     shell,
 };
 
-/// Returns the last value of a field of the query. A field without a `=` has
-/// the value `true`.
-fn query_value(query: &str, name: &str) -> Option<String> {
+fn last_query_value(query: &str, name: &str) -> Option<String> {
     let decode = |text: &str| {
         let bytes = decode_percent_bytes(text, text.len())?;
         String::from_utf8(bytes).ok()
@@ -48,7 +46,7 @@ impl State {
             .target
             .split_once('?')
             .unwrap_or((&request.target, ""));
-        let applies_patches = query_value(query, "patch")
+        let applies_patches = last_query_value(query, "patch")
             .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
         let _ = match (request.method.as_str(), path) {
             ("GET", "/ws") => {
@@ -103,7 +101,8 @@ impl State {
                 // document has no script. It uses `performance`, or this
                 // element in a browser without the `Server-Timing` entries.
                 if self.config.format == PreviewFormat::Html
-                    && query_value(query, "v").is_some_and(|value| value.parse::<u64>().is_ok())
+                    && last_query_value(query, "v")
+                        .is_some_and(|value| value.parse::<u64>().is_ok())
                 {
                     let meta = weavon_ast::join_text!(
                         "<meta name=\"weavon-version\" content=\"",

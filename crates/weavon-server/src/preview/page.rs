@@ -37,7 +37,6 @@ pub(super) struct Annotated {
     pub all_matched: bool,
 }
 
-/// The effect that a part can have on later parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Effect {
     None,
@@ -65,7 +64,6 @@ pub(super) struct Rendered {
 
 #[derive(Clone, Default)]
 pub(super) struct Page {
-    /// An edit copies the page, but not the parts that stay equal.
     pub parts: Vec<Arc<Part>>,
     pub source: Option<super::incremental::Source>,
     pub pdf: Vec<u8>,

@@ -8,7 +8,8 @@
 //! second for an empty input). Then it renders the document again with
 //! source-span tracking enabled, annotates rendered HTML blocks with
 //! `data-source-line` and `data-source-line-end` attributes, updates
-//! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
+//! `/sourcemap`, and sends a `reload` or `patch` event to WebSocket and SSE
+//! clients.
 //!
 //! In an HTML preview, an edit of some blocks of a Markdown, Typst or LaTeX
 //! document renders only the blocks near the edit. The page stays equal to the
@@ -24,15 +25,18 @@
 //! - An edit of square brackets, or of the text in them, in Markdown text that
 //!   the reader of the page sees.
 //! - An edit of a Typst rule, or of code that changes a variable.
-//! - An edit after a definition that is in a different command, or in a group
-//!   that starts in an earlier block. An edit of plain LaTeX text can still
-//!   render only the blocks near it.
+//! - An edit after a LaTeX definition that has a condition, that is in a
+//!   different command, or that copies a command. An edit of plain text there
+//!   can still render only the blocks near it.
+//! - An edit after a definition in a group that starts in an earlier block. The
+//!   exception for plain LaTeX text also applies here.
+//! - An edit after a Typst function that has a rule for later text.
 //! - An edit of a Markdown document whose page shows the start of a tag or a
 //!   comment that has no end.
-//! - An edit that adds a `*` or `_` to Typst text, when one of these marks has no
-//!   closing mark.
-//! - Each edit of a Typst document in which a function, such as `#figure` or
-//!   `#table`, makes a block.
+//! - An edit that changes a Typst word with a `*` or `_`, when such a mark has no
+//!   closing mark. The open mark is before the edit or in its new text.
+//! - Each edit of a Typst document in which only code makes a paragraph, a table
+//!   or a figure. Examples are `#table` and a paragraph that has only `#name`.
 //! - Each edit of a document whose text sets `data-source-line`,
 //!   `data-source-line-end` or `data-wv-line`.
 //!
@@ -41,9 +45,10 @@
 //!
 //! The first event of each event stream and of `/ws?patch` is `connected`. It
 //! has the version of the page and a text that is different for each server. So
-//! a client that connects again knows if its page is old. When `N` is a number,
+//! a client that connects again knows if its page is old. In an HTML preview,
 //! the page at `/content?v=N` starts with the element
-//! `<meta name="weavon-version">`, which holds the version of the page.
+//! `<meta name="weavon-version">` when `N` is a whole number. The element holds
+//! the version of the page.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -53,7 +58,8 @@
 //!   stores the latest cursor range and broadcasts `cursor` events on SSE `/events`
 //!   and `/cursor/events` (and WebSocket `/ws`).
 //!
-//! The page at `/` is a frame for the rendered document at `/content`.
+//! The page at `/` is a frame for the document at `/content`, or at
+//! `/document.pdf` in a PDF preview.
 //! The HTML frame uses `sandbox="allow-same-origin"` (strictly without
 //! `allow-scripts`, `allow-forms`, `allow-popups`, or `allow-top-navigation`)
 //! and `/content` sends a strict content security policy (`script-src 'none';
@@ -239,8 +245,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The right to replace the page. One render at a time has it, from the read
-/// of the last page to the event of the new page.
+/// The right to replace the page and to send its event.
 #[derive(Default)]
 struct ShowOrder;
 
@@ -270,8 +275,8 @@ impl std::fmt::Debug for PreviewHandle {
     }
 }
 
-/// Returns a different name for each server. The count separates the servers of
-/// one process, and a random number of 64 bits separates the processes.
+/// The count separates the servers of one process. The random number separates
+/// two processes.
 fn new_server_id() -> String {
     static STARTED: AtomicU64 = AtomicU64::new(0);
     let count = STARTED.fetch_add(1, Ordering::Relaxed);

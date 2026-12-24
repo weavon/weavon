@@ -1,22 +1,26 @@
-//! The render of only the parts of a document that an edit changes.
+//! Renders the parts of a document that an edit changes.
 //!
-//! These rules keep the page equal to a full render:
+//! The server renders the old text and the new text of these parts. Before each
+//! text, it puts the text before the first section. For Typst and LaTeX, it also
+//! puts each earlier section that has a definition.
 //!
-//! - The old text of the changed parts, rendered alone, must give the HTML
-//!   that the page has. So nothing outside these parts has an effect on them.
-//! - The old text and the new text must have the same names, definitions and
-//!   delimiters. So the edit has no effect outside these parts.
-//! - A tag, a comment or a mark that stays open can close in a later part. When
-//!   the page shows a Markdown tag or comment of this type, each edit gets a full
-//!   render. When it shows a Typst mark, the edit must keep these marks.
-//! - The render of the changed parts alone must have each earlier definition,
-//!   because a definition gives a meaning to the new text. When a LaTeX command
-//!   can hide a definition, the texts must have no command and the same marks.
-//!   When an earlier Typst function can hide a rule, the edit gets a full render.
-//! - The document must not set the line attributes itself, because the client
-//!   shifts these attributes in the later parts.
+//! These rules keep the page equal to a full render. When a rule does not hold,
+//! the caller renders the full document.
 //!
-//! When a rule does not hold, the caller renders the full document.
+//! - The old text must give the HTML that the page has. A difference shows that
+//!   other text has an effect on these parts.
+//! - The old text and the new text must have no definition. They must show the
+//!   same headings, identifiers and text in square brackets.
+//! - Later text can close an open tag, comment or mark. When the page shows the
+//!   start of a Markdown tag or comment, each edit gets a full render.
+//! - A Typst `*` or `_` can be open before the edit or in its new text. The edit
+//!   must then keep each word that has one of these marks.
+//! - An earlier LaTeX definition can have a condition, be in a group, or copy a
+//!   command. The texts must then have no backslash and the same symbols.
+//! - An earlier Typst function can have a rule, or an earlier definition can be
+//!   in an open group. The edit then gets a full render.
+//! - The HTML must not contain the names of the line attributes. The client
+//!   changes these attributes in the later parts.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -498,8 +502,6 @@ fn has_open_mark(text: &str) -> bool {
     })
 }
 
-/// In Markdown, a tag or a comment that stays open is plain text. It can close
-/// in a later part.
 fn has_tag_start(text: &str, mark: &str) -> bool {
     text.match_indices(mark).any(|(at, _)| {
         let after = text.at(at + mark.len()..);
@@ -584,7 +586,6 @@ impl Syntax {
         }
     }
 
-    /// Returns whether the text can change the meaning of later text.
     fn changes_meaning(self, text: &str) -> bool {
         match self {
             Self::Typst => typst::changes_state(text),
@@ -606,9 +607,9 @@ impl Syntax {
             .sum()
     }
 
-    /// Returns whether a definition in the text can get a different meaning
-    /// with no later definition. A LaTeX command can have a definition or a
-    /// condition in its body, or be a copy of a definition command.
+    /// Returns whether a definition can get a different meaning with no later
+    /// definition. Examples are a condition, a definition in a command and a
+    /// copied command.
     fn has_defining_command(self, text: &str) -> bool {
         let is_copied = |at: usize| {
             let before = text.at(..at).trim_end_matches([' ', '=']);

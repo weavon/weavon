@@ -1,12 +1,22 @@
-//! The Typst code that changes the meaning of later text.
+//! Finds the Typst code that changes the meaning of later text.
 //!
-//! The Typst reader changes its variables and rules only in these operations:
-//! `let`, `import`, `include`, `set`, `show`, an assignment, and the methods
-//! that change an array or a dictionary. A function changes only its own
-//! variables, but a `set` or `show` rule out of a block stays after the call.
+//! In the Typst reader, only these operations change a variable or a rule for
+//! later text:
+//! - `let` and `import`
+//! - `set` and `show`
+//! - an assignment
+//! - a method that changes an array or a dictionary
 //!
-//! The functions here do not parse the text. They can find an operation in a
-//! comment or in a string, but they do not miss an operation.
+//! A block keeps its definitions and rules. An assignment in a block can change
+//! a variable outside the block. A function cannot change a variable of its
+//! caller. A `set` or `show` rule of a function stays after the call when the
+//! rule is not in a block.
+//!
+//! The search also reports `include`, so that the render of a later edit reads
+//! the file again.
+//!
+//! The functions here do not parse the text. They can report an operation that
+//! is only in a comment or in a string.
 
 use weavon_ast::slicing::SliceExt as _;
 
@@ -16,7 +26,8 @@ fn is_name(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '-'
 }
 
-/// Returns whether the text can change a variable or a rule for later text.
+/// Returns whether the text has an operation that changes later text. It does
+/// not find a call of a function that has a rule.
 pub(super) fn changes_state(text: &str) -> bool {
     if !text.contains('#') {
         return false;
@@ -26,7 +37,7 @@ pub(super) fn changes_state(text: &str) -> bool {
         && (has_assignment(&text)
             || has_changing_method(&text)
             || keywords(&text, &["import", "include", "let", "set", "show"])
-                .any(|at| can_start_expression(text.at(..at))))
+                .any(|at| is_outside_block(text.at(..at))))
 }
 
 /// Returns whether the text can define a function that leaves a rule. A call of
@@ -34,7 +45,7 @@ pub(super) fn changes_state(text: &str) -> bool {
 pub(super) fn has_rule_in_function(text: &str) -> bool {
     keywords(text, &["set", "show"]).any(|at| {
         let before = text.at(..at);
-        can_start_expression(before) && !before.ends_with('#') && !is_shown_rule(before)
+        is_outside_block(before) && !before.ends_with('#') && !is_shown_rule(before)
     })
 }
 
@@ -49,13 +60,13 @@ fn is_shown_rule(before: &str) -> bool {
     statement.starts_with("show") && !statement.contains("=>")
 }
 
-/// Removes the raw blocks at the start of the text. After a string, a comment
-/// or an escape, the marks of a raw block can be a part of it.
+/// Removes each raw block before the first string, comment, escape, equation or
+/// inline raw text. Later backticks can be a part of one of these.
 fn without_raw(text: &str) -> String {
     let mut code = String::new();
     let mut rest = text;
     while let Some((before, raw)) = rest.split_once(RAW) {
-        if before.contains(['"', '/', '`', '\\']) {
+        if before.contains(['"', '/', '`', '\\', '$']) {
             break;
         }
         let more = raw.len() - raw.trim_start_matches('`').len();
@@ -71,8 +82,7 @@ fn without_raw(text: &str) -> String {
 }
 
 fn has_assignment(text: &str) -> bool {
-    // A `=` at the start of a line makes a heading. An expression does not
-    // continue there.
+    // An expression does not continue on a line that starts with `=`.
     text.lines()
         .any(|line| line.trim_start().trim_start_matches('=').contains('='))
 }
@@ -102,8 +112,9 @@ fn keywords(text: &str, names: &'static [&str]) -> impl Iterator<Item = usize> {
     })
 }
 
-/// Returns whether an expression of Typst code can start after `before`.
-fn can_start_expression(mut before: &str) -> bool {
+/// Returns whether a rule after `before` is not a statement of a block. A block
+/// keeps its rules.
+fn is_outside_block(mut before: &str) -> bool {
     loop {
         before = before.trim_end();
         if ends_in_expression(before) {
