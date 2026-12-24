@@ -5,7 +5,9 @@ use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
 use super::metadata::name_parts;
-use super::{Dialect, Element, Node, Read, attr, class, id, limit_error, name, str, words};
+use super::{
+    Dialect, Element, Node, Read, append, attr, class, id, limit_error, name, str, text, words,
+};
 
 impl<'a> Read<'a, '_> {
     pub(super) fn fb2_block(
@@ -112,13 +114,18 @@ impl<'a> Read<'a, '_> {
                 self.meta_inlines(key, child, depth)?;
             }
         }
+        let compat = self.context.compat_mode().is_compat();
         let authors: Vec<_> = info
             .children_local("author")
             .map(|el| {
-                MetaValue::MetaInlines(words(&name_parts(
-                    el,
-                    &["first-name", "middle-name", "last-name", "nickname"],
-                )))
+                MetaValue::MetaInlines(if compat {
+                    author(el)
+                } else {
+                    words(&name_parts(
+                        el,
+                        &["first-name", "middle-name", "last-name", "nickname"],
+                    ))
+                })
             })
             .collect();
         if !authors.is_empty() {
@@ -185,6 +192,28 @@ impl<'a> Read<'a, '_> {
         }
         Ok(())
     }
+}
+
+/// Pandoc joins the text of each part in the order of the file, and keeps the
+/// line breaks and the spaces at both ends.
+fn author(el: &Element) -> Vec<Inline> {
+    let mut result = Vec::new();
+    for (index, part) in el
+        .elements()
+        .filter(|part| {
+            weavon_ast::is_name!(
+                name(part),
+                "first-name" | "middle-name" | "last-name" | "nickname" | "email" | "home-page"
+            )
+        })
+        .enumerate()
+    {
+        if index > 0 {
+            append(&mut result, [Inline::Space]);
+        }
+        text(&mut result, &part.text());
+    }
+    result
 }
 
 pub(super) fn image(el: &Element, block: bool) -> Inline {

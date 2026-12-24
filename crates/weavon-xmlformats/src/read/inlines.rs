@@ -130,7 +130,7 @@ impl<'a> Read<'a, '_> {
             "email" => {
                 let addr = el.all_text();
                 Inline::link(
-                    Attr::default(),
+                    self.with_role(Attr::default(), el),
                     words(&addr),
                     Target::new(weavon_data::concat2("mailto:", &addr), ""),
                 )
@@ -359,7 +359,11 @@ impl<'a> Read<'a, '_> {
             if label.is_empty() {
                 label.push(Inline::Str(target.clone().into()));
             }
-            return Ok(Inline::link(id(el), label, Target::new(target, title)));
+            let mut attributes = self.with_role(id(el), el);
+            if docbook {
+                add_classes(&mut attributes, attr(el, "role"));
+            }
+            return Ok(Inline::link(attributes, label, Target::new(target, title)));
         }
 
         let href = el
@@ -386,10 +390,18 @@ impl<'a> Read<'a, '_> {
             }
         };
         Ok(Inline::link(
-            id(el),
+            self.with_role(id(el), el),
             label,
             Target::new(target, attr(el, "title")),
         ))
+    }
+
+    fn with_role(&self, mut attributes: Attr, el: &Element) -> Attr {
+        let role = attr(el, "role");
+        if self.dialect.docbook() && !role.is_empty() {
+            set(&mut attributes, "role", role);
+        }
+        attributes
     }
 
     fn xref(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
@@ -399,7 +411,7 @@ impl<'a> Read<'a, '_> {
             .unwrap_or_default();
         if self.dialect.docbook() {
             return Ok(Inline::link(
-                Attr::default(),
+                self.with_role(Attr::default(), el),
                 self.docbook_label(el, key)?,
                 Target::new(weavon_data::concat2("#", key), ""),
             ));
