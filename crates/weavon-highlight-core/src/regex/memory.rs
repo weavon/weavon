@@ -133,16 +133,9 @@ impl LineMemory {
 
     #[inline]
     pub fn clear(&mut self) {
-        if !self.probe.is_empty() {
-            self.probe.clear();
-        }
-        if !self.slow.is_empty() {
-            self.slow.clear();
-        }
-        if !self.stopped.is_empty() {
-            self.stopped.clear();
-        }
-        // A clear of a large table costs its capacity, also for one entry.
+        clear_set(&mut self.probe);
+        clear_set(&mut self.slow);
+        clear_set(&mut self.stopped);
         if self.entries.capacity() > MAX_KEPT_CAPACITY {
             self.entries = AddressMap::default();
         } else if !self.entries.is_empty() {
@@ -152,6 +145,16 @@ impl LineMemory {
         self.set_steps = 0;
         self.stopped_forks = 0;
         self.contexts.clear();
+    }
+}
+
+/// A clear of a large table costs its capacity, also for one entry, so this
+/// releases a large table.
+fn clear_set<T>(set: &mut HashSet<T>) {
+    if set.capacity() > MAX_KEPT_CAPACITY {
+        *set = HashSet::default();
+    } else if !set.is_empty() {
+        set.clear();
     }
 }
 
