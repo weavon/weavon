@@ -590,11 +590,10 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
         out.work.spend(1, UNITS_PER_BLOCK)?;
         let head = bytes.number(3)? as usize;
         let len = head >> 3;
-        if len > MAX_BLOCK {
+        if len > frame.max_block {
             return Err(Failure::Malformed);
         }
         match head >> 1 & 3 {
-            0 | 1 if len > frame.max_block => return Err(Failure::Malformed),
             0 => out.extend(bytes.take(len)?)?,
             1 => out.repeat(bytes.byte()?, len)?,
             2 => frame.block(Bytes(bytes.take(len)?), out)?,
