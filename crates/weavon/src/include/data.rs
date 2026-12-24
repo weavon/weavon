@@ -263,13 +263,17 @@ pub(super) fn parse_xlsx(
     }
 }
 
+/// Takes the fields of one record.
+#[cfg(feature = "format-office")]
+type OnRecord<'a, 'f> = dyn FnMut(&[Cow<'a, str>]) -> weavon_core::Result<ControlFlow<()>> + 'f;
+
 /// Reads the records of CSV or TSV text.
 #[cfg(feature = "format-office")]
 pub(crate) fn scan_rows<'a>(
     text: &'a str,
     format: DataFormat,
     max_fields_per_row: usize,
-    on_record: &mut dyn FnMut(&[Cow<'a, str>]) -> weavon_core::Result<ControlFlow<()>>,
+    on_record: &mut OnRecord<'a, '_>,
 ) -> weavon_core::Result<()> {
     let (delimiter, quote) = match format {
         DataFormat::Tsv => (b'\t', None),

@@ -292,7 +292,7 @@ fn empty_cells_of_rows_with_text(cells: &[Placed], width: usize) -> usize {
         .saturating_sub(cells.len())
 }
 
-fn bounds<'a>(sheet: &Sheet, cells: &mut dyn Iterator<Item = &'a Placed>) -> Option<CellRange> {
+fn bounds(sheet: &Sheet, cells: &mut dyn Iterator<Item = &Placed>) -> Option<CellRange> {
     let &(first, _) = cells.next()?;
     let (mut from, mut to) = (first, first);
     for &(cell, _) in cells {
@@ -304,9 +304,9 @@ fn bounds<'a>(sheet: &Sheet, cells: &mut dyn Iterator<Item = &'a Placed>) -> Opt
     CellRange::new(sheet.name.clone(), from, to).ok()
 }
 
-fn part_text<'a>(
+fn part_text(
     sheet: &Sheet,
-    cells: &mut dyn Iterator<Item = &'a Placed>,
+    cells: &mut dyn Iterator<Item = &Placed>,
     heading: bool,
     text: String,
 ) -> Option<PartText> {

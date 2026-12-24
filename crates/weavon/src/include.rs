@@ -184,6 +184,10 @@ pub fn expand_includes(
 /// The attributes of an include directive. The table attributes start at
 /// `Header`.
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "format-office"),
+    expect(dead_code, reason = "only a workbook has a sheet and a range")
+)]
 enum Key {
     Lines,
     Start,

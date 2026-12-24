@@ -743,13 +743,16 @@ fn drop_paired_math_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
     )
 }
 
+/// Chooses the writer event that repeats an event of the document tree.
+type PickPair = fn(&LossEvent, &[(usize, &LossEvent)]) -> Option<usize>;
+
 /// Removes the writer event that `pick` chooses for each event of `is_tree`.
 /// `pick` gets the events of `is_writer` that have no pair.
 fn drop_pairs(
     events: Vec<LossEvent>,
     is_tree: fn(&LossEvent) -> bool,
     is_writer: fn(&LossEvent) -> bool,
-    pick: fn(&LossEvent, &[(usize, &LossEvent)]) -> Option<usize>,
+    pick: PickPair,
 ) -> Vec<LossEvent> {
     let mut drop = vec![false; events.len()];
     let mut writers: Vec<(usize, &LossEvent)> = events

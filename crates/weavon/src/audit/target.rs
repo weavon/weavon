@@ -308,8 +308,8 @@ impl Walker<'_> {
                 continue;
             }
             for url in urls {
-                let url = Some(url.as_str());
-                self.emit(path, kind, &LINK, [url.unwrap_or_default(), ""], url, url);
+                let url = url.as_str();
+                self.emit(path, kind, &LINK, [url, ""], Some(url), Some(url));
             }
         }
         let preview = preview(text);
