@@ -615,6 +615,12 @@ fn cases() -> Vec<Case> {
             edit: ("word here", EMPH),
         },
         Case {
+            name: "definition in a group of more paragraphs",
+            extension: "tex",
+            document: "\\section{One}\n\n{\n\n\\renewcommand{\\emph}[1]{HI #1}\n\nIntro.\n\n}\n\n\\section{Two}\n\nPlain word here.\n\n\\section{Three}\n\nEnd.\n".to_owned(),
+            edit: ("word here", EMPH),
+        },
+        Case {
             name: "copy of a definition command",
             extension: "tex",
             document: "\\documentclass{article}\n\\let\\change\\renewcommand\n\\begin{document}\n\n\\section{One}\n\n\\change{\\emph}[1]{HI #1}\n\nIntro.\n\n\\section{Two}\n\nPlain word here.\n\n\\end{document}\n".to_owned(),
@@ -637,6 +643,30 @@ fn cases() -> Vec<Case> {
             extension: "typ",
             document: "#let count = 1\n\n= One\n\n#(\n  count = 2\n)\n\nIntro.\n\n= Two\n\nThe count is #count.\n".to_owned(),
             edit: ("count = 2", "count = 3"),
+        },
+        Case {
+            name: "strong text after an open mark",
+            extension: "typ",
+            document: "Some *open text.\n\nPlain text here.\n\nEnd.\n".to_owned(),
+            edit: ("Plain text here.", "Plain *strong* text here."),
+        },
+        Case {
+            name: "mark in a word after an open mark",
+            extension: "typ",
+            document: "Some *open text.\n\nPlain text here.\n\nEnd.\n".to_owned(),
+            edit: ("Plain text here.", "Plain a*b here."),
+        },
+        Case {
+            name: "mark that a later part closes",
+            extension: "typ",
+            document: "Intro.\n\nPlain text here.\n\nSome *strong* text.\n\nEnd.\n".to_owned(),
+            edit: ("text here", "*text here"),
+        },
+        Case {
+            name: "show in a block of more paragraphs",
+            extension: "typ",
+            document: "= First\n\n#[\n\nIntro.\n\n#show \"magic\": [BOOM]\n\nMore.\n\n]\n\n= Second\n\nPlain text here.\n\n= Third\n\nEnd.\n".to_owned(),
+            edit: ("Plain text here.", "Plain magic here."),
         },
         Case {
             name: "show after a paragraph",
@@ -690,6 +720,7 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
         &[
             ("First text", "First \\emph{new} text", true),
             ("Third text", "Third new text", true),
+            ("Third text", "Third \\emph{new} text", true),
         ],
     );
     let typst = "= One\n\nFirst text.\n\n= Two\n\n#show \"new\": [BOOM]\n\nSecond text.\n\n= Three\n\nThird text.\n";
@@ -698,7 +729,7 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
         typst,
         &[
             ("First text", "First new text", true),
-            ("Third text", "Third new text", false),
+            ("Third text", "Third new text", true),
         ],
     );
 }
@@ -896,7 +927,7 @@ fn check_random_edits(extension: &'static str, document: &str, pieces: &[&str], 
             text = changed;
         }
     }
-    assert!(patches > STEPS / 10, "{patches} patches");
+    assert!(patches > STEPS / 8, "{patches} patches");
 }
 
 #[test]
