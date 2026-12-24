@@ -432,7 +432,7 @@ impl Cold<'_> {
                 let cs = self.cold_state_mut();
                 for (open, close) in results {
                     if let Some(line) = lines.get(open) {
-                        cs.kept_sources.push(Rc::clone(&line.src));
+                        cs.kept_sources.push(Arc::clone(&line.src));
                         let rest = lines.len() - open;
                         cs.div_close
                             .insert(key(line), (close.map(|c| c - open), rest));
@@ -582,7 +582,7 @@ impl Cold<'_> {
         let cs = self.cold_state_mut();
         for line in lines.iter().skip(1) {
             cs.no_marker_below.insert(key(line), end_key);
-            cs.kept_sources.push(Rc::clone(&line.src));
+            cs.kept_sources.push(Arc::clone(&line.src));
         }
         None
     }

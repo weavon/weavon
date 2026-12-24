@@ -64,7 +64,7 @@ pub struct ColdHooks {
     pub title_block: fn(&mut Parser, &[Ln]) -> usize,
     pub mmd_title_block: fn(&mut Parser, &[Ln]) -> usize,
     pub abbreviation: fn(&mut Parser, &[Ln]) -> Option<usize>,
-    pub span_init: fn(&mut Parser, Rc<str>),
+    pub span_init: fn(&mut Parser, Arc<str>),
     pub span_blocks_done: fn(&mut Parser),
     pub span_before_block: fn(
         &Parser,

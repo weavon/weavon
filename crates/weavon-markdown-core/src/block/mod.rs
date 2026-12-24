@@ -56,6 +56,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta,
@@ -98,7 +99,7 @@ pub fn may_start_ordered_list(bytes: &[u8], ind: usize, first_byte: u8) -> bool 
 /// Raw source text of a pending heading, borrowing the shared line buffer when
 /// possible to avoid heap allocation.
 pub enum HeaderRaw {
-    Shared(Rc<str>, usize, usize),
+    Shared(Arc<str>, usize, usize),
     Owned(Text),
 }
 
@@ -116,7 +117,7 @@ impl HeaderRaw {
 /// deep-clone on use).
 pub enum NoteBody {
     Blocks(Vec<Block>),
-    PlainLine(Rc<str>, usize, usize),
+    PlainLine(Arc<str>, usize, usize),
 }
 
 /// Phase-1 metadata for a heading, kept in `Parser::pending_headers` instead
@@ -178,7 +179,7 @@ pub struct Parser {
     pub header_refs_ready: bool,
     /// The largest number of characters of a key of `refs` or `header_refs`.
     pub longest_key: usize,
-    pub notes: FastHashMap<Rc<str>, (NoteBody, u64)>,
+    pub notes: FastHashMap<Arc<str>, (NoteBody, u64)>,
     pub expansion_left: u64,
     pub deadline: Option<std::time::Instant>,
     /// The cancel token of the context. `can_read` checks it with the deadline.
@@ -187,10 +188,10 @@ pub struct Parser {
     pub max_table_cells: usize,
     pub read_error: Option<Error>,
     pub deadline_steps: usize,
-    pub note_pos: Vec<(Rc<str>, SourcePos)>,
+    pub note_pos: Vec<(Arc<str>, SourcePos)>,
     /// The keys of the note references in the order of use. A parse that
     /// Pandoc discards truncates it.
-    pub used_notes: Vec<Rc<str>>,
+    pub used_notes: Vec<Arc<str>>,
     pub end_blank: bool,
     /// For the opening fence of a div (`Ln::src_id` and `Ln::text_start`),
     /// the number of lines to its closing fence, or `None` when it has no
@@ -520,10 +521,10 @@ impl Parser {
         let body = text.strip_suffix('\n').unwrap_or(text);
         let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 8);
         if !text.is_empty() {
-            let doc_src: Rc<str> = Rc::from(body);
+            let doc_src: Arc<str> = Arc::from(body);
             if self.track_spans {
                 self.has_spans = true;
-                (self.cold.span_init)(self, Rc::clone(&doc_src));
+                (self.cold.span_init)(self, Arc::clone(&doc_src));
             }
             if !scan_document_lines(&doc_src, tab_stop, &mut lines, || self.can_read())
                 && let Some(error) = self.read_error.take()

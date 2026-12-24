@@ -426,7 +426,7 @@ impl Parser {
             if t_ptr >= src_base && t_ptr + trimmed.len() <= src_base + inner[0].src.len() {
                 let start = t_ptr - src_base;
                 let end = start + trimmed.len();
-                let src = Rc::clone(&inner[0].src);
+                let src = Arc::clone(&inner[0].src);
                 self.put_ln_buf(inner);
                 NoteBody::PlainLine(src, start, end)
             } else {
@@ -443,7 +443,7 @@ impl Parser {
             self.put_ln_buf(inner);
             NoteBody::Blocks(blocks?)
         };
-        let key: Rc<str> = Rc::from(key);
+        let key: Arc<str> = Arc::from(key);
         if self.notes.contains_key(&key) {
             let pos = self.pos(first.n);
             self.warn(LogMessage::DuplicateNoteReference(
@@ -451,7 +451,7 @@ impl Parser {
                 pos,
             ));
         }
-        self.note_pos.push((Rc::clone(&key), self.pos(first.n)));
+        self.note_pos.push((Arc::clone(&key), self.pos(first.n)));
         self.notes.insert(key, (note_body, bytes));
         Ok(Some(j))
     }

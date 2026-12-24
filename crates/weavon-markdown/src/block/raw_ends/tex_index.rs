@@ -35,7 +35,7 @@ pub(super) struct TexIndex {
     /// For each line: its shared text, the address of its end and the start
     /// of the text that the index read. The index keeps the texts alive, so
     /// no other line gets the same name.
-    names: Vec<(Rc<str>, usize, usize)>,
+    names: Vec<(Arc<str>, usize, usize)>,
     pub(super) marks: Vec<TexMark>,
     /// The indices in `marks` of the markers of each name.
     pub(super) by_name: HashMap<Text, Vec<usize>>,
@@ -147,7 +147,7 @@ impl TexIndex {
             let off = line.off.get();
             group_sums.push(group_sums.last().copied().unwrap_or(0) + group_delta(t));
             byte_sums.push(byte_sums.last().copied().unwrap_or(0) + t.len() + 1);
-            names.push((Rc::clone(&line.src), end_address(line), off));
+            names.push((Arc::clone(&line.src), end_address(line), off));
             for item in tex_items(t, 0) {
                 match item {
                     TexItem::Comment(k) => comments.entry(j).or_default().push(off + k),
@@ -207,7 +207,7 @@ impl TexIndex {
         let same = |k: usize| {
             let line = lines.get(k)?;
             let (src, end, off) = self.names.get(shift + k)?;
-            (Rc::as_ptr(src).cast::<u8>() as usize == line.src_id()
+            (Arc::as_ptr(src).cast::<u8>() as usize == line.src_id()
                 && *end == end_address(line)
                 && line.off.get() >= *off)
                 .then_some(())

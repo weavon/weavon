@@ -106,7 +106,7 @@ impl Parser {
         let raw_text =
             if text_ptr >= src_base && text_ptr + text.len() <= src_base + first.src.len() {
                 let start = text_ptr - src_base;
-                HeaderRaw::Shared(Rc::clone(&first.src), start, start + text.len())
+                HeaderRaw::Shared(Arc::clone(&first.src), start, start + text.len())
             } else {
                 HeaderRaw::Owned(text_from(text))
             };

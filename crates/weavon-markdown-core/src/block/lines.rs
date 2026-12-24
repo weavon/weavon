@@ -101,7 +101,7 @@ fn swar_has_newline(word: u64) -> u64 {
 /// Splits `doc_src` into lines in a single SWAR pass, collecting line-start
 /// offsets and per-line trigger flags without separate `\n` or `\t` scans.
 pub fn scan_document_lines(
-    doc_src: &Rc<str>,
+    doc_src: &Arc<str>,
     tab_stop: usize,
     lines: &mut Vec<Ln>,
     mut check_cancel: impl FnMut() -> bool,
@@ -114,7 +114,7 @@ pub fn scan_document_lines(
         let n = u32::try_from(lines.len() + 1).unwrap_or(u32::MAX);
         if (fl & LN_HAS_TAB) == 0 {
             lines.push(Ln::from_shared_flagged(
-                Rc::clone(doc_src),
+                Arc::clone(doc_src),
                 start,
                 end,
                 fl,
@@ -123,7 +123,7 @@ pub fn scan_document_lines(
         } else {
             let line = doc_src.get(start..end).unwrap_or("");
             let mut ln = Ln::new(expand_tabs(line, tab_stop), n);
-            ln.raw = Some(Rc::from(line));
+            ln.raw = Some(Arc::from(line));
             lines.push(ln);
         }
         true
@@ -179,7 +179,7 @@ pub fn scan_document_lines(
 /// removing a marker or an indentation does not copy the text.
 #[derive(Debug, Clone)]
 pub struct Ln {
-    pub src: Rc<str>,
+    pub src: Arc<str>,
     /// The start of the line in `src`. `gobble` moves it in place, so that a
     /// block inside a raw HTML element starts with no copy of its lines.
     pub off: Cell<usize>,
@@ -194,7 +194,7 @@ pub struct Ln {
     flags: u8,
     /// The input text of the line when it has a tab: code blocks keep the
     /// tabs (`--preserve-tabs`).
-    pub raw: Option<Rc<str>>,
+    pub raw: Option<Arc<str>>,
     pub n: u32,
 }
 
@@ -216,7 +216,7 @@ impl Ln {
             spaces: Cell::new(spaces),
             blank,
             flags,
-            src: Rc::from(t),
+            src: Arc::from(t),
             off: Cell::new(0),
             end: bytes.len(),
             raw: None,
@@ -226,7 +226,7 @@ impl Ln {
 
     /// Makes a line that slices `start..end` of a shared buffer `src` with
     /// precomputed trigger flags (guaranteed tab-free).
-    pub fn from_shared_flagged(src: Rc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
+    pub fn from_shared_flagged(src: Arc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
         let bytes = src.as_bytes().get(start..end).unwrap_or(&[]);
         crate::step(bytes.len());
         let (spaces, blank) = indent_and_blank(bytes, false);
@@ -251,7 +251,7 @@ impl Ln {
     /// Like [`Ln::as_empty`], with an explicit line number `n`.
     pub fn as_empty_with_n(&self, n: u32) -> Self {
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.end),
             end: self.end,
             spaces: Cell::new(0),
@@ -396,13 +396,13 @@ impl Ln {
     /// rest of a line. A cache keeps the text alive, so no later text can
     /// reuse the name.
     pub fn src_id(&self) -> usize {
-        Rc::as_ptr(&self.src).cast::<u8>() as usize
+        Arc::as_ptr(&self.src).cast::<u8>() as usize
     }
 
     /// Returns the input offsets of the text after the leading spaces and
     /// of the end of the line, when the line shares the input text `src`.
-    pub fn source_bounds(&self, src: &Rc<str>) -> Option<(usize, usize)> {
-        Rc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
+    pub fn source_bounds(&self, src: &Arc<str>) -> Option<(usize, usize)> {
+        Arc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
     }
 
     /// Returns true when the line has only spaces and tabs.
@@ -416,7 +416,7 @@ impl Ln {
         let k = self.indent().min(n);
         crate::step(1);
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.off.get() + k),
             end: self.end,
             spaces: Cell::new(self.indent() - k),
@@ -448,7 +448,7 @@ impl Ln {
                 indent_and_blank(rest.as_bytes(), (self.flags & LN_HAS_TAB) != 0)
             };
             Ln {
-                src: Rc::clone(&self.src),
+                src: Arc::clone(&self.src),
                 off: Cell::new(self.off.get() + removed),
                 end: self.end,
                 spaces: Cell::new(spaces),

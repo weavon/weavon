@@ -39,7 +39,7 @@ enum RawEnd {
 pub(crate) struct RawEnds {
     ends: HashMap<(usize, usize, Text), RawEnd>,
     /// The texts that the keys name, so that no later text reuses a name.
-    kept: Vec<Rc<str>>,
+    kept: Vec<Arc<str>>,
     /// The TeX environment markers of the slices of lines that the searches
     /// read, by the address of the first line. The slices do not overlap
     /// in memory.
@@ -640,14 +640,14 @@ impl RawEnds {
         let Some(line) = lines.get(p.0) else {
             return;
         };
-        if self.kept.last().is_none_or(|s| !Rc::ptr_eq(s, &line.src)) {
-            self.kept.push(Rc::clone(&line.src));
+        if self.kept.last().is_none_or(|s| !Arc::ptr_eq(s, &line.src)) {
+            self.kept.push(Arc::clone(&line.src));
         }
         if let RawEnd::At(distance, ..) = value
             && let Some(l) = lines.get(p.0 + distance)
-            && !Rc::ptr_eq(&l.src, &line.src)
+            && !Arc::ptr_eq(&l.src, &line.src)
         {
-            self.kept.push(Rc::clone(&l.src));
+            self.kept.push(Arc::clone(&l.src));
         }
         self.ends
             .insert((line.src_id(), line.off.get() + p.1, name), value);

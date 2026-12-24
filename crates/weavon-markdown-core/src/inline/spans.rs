@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -391,13 +392,13 @@ impl<'s> Inl<'_, 's> {
         let key_str = self.slice(open + 2, close);
         if self.p.in_note {
             if let Some((k, _)) = self.p.notes.get_key_value(key_str) {
-                self.p.used_notes.push(Rc::clone(k));
+                self.p.used_notes.push(Arc::clone(k));
             }
             return NoteBracket::Rejected;
         }
         if let Some((k, (body, bytes))) = self.p.notes.get_key_value(key_str) {
             let bytes = *bytes;
-            let key_rc = Rc::clone(k);
+            let key_rc = Arc::clone(k);
             self.i = close + 1;
             self.p.used_notes.push(key_rc);
             if self.p.counting {
@@ -413,7 +414,7 @@ impl<'s> Inl<'_, 's> {
             let entry = match body {
                 crate::block::NoteBody::Blocks(blocks) => Ok(blocks.clone()),
                 crate::block::NoteBody::PlainLine(src, start, end) => {
-                    Err((Rc::clone(src), *start, *end))
+                    Err((Arc::clone(src), *start, *end))
                 }
             };
             match entry {

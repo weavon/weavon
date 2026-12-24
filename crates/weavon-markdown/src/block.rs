@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, Text};
 use weavon_core::{Extension, Extensions, LogMessage, ReaderOptions, Result};
@@ -31,7 +32,7 @@ pub(crate) struct ColdState {
     pub(crate) div_close: FastHashMap<(usize, usize), (Option<usize>, usize)>,
     pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize)>,
     pub(crate) raw_ends: RawEnds,
-    pub(crate) kept_sources: Vec<Rc<str>>,
+    pub(crate) kept_sources: Vec<Arc<str>>,
     pub(crate) no_raw_end: FastHashMap<(usize, usize, bool), (usize, usize)>,
     pub(crate) no_marker_below: FastHashMap<(usize, usize, Text), (usize, usize)>,
     pub(crate) macros: weavon_latex_reader::Macros,
@@ -242,7 +243,7 @@ fn hook_inline_critic(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline
     crate::inline::ColdInl(inl).critic(out)
 }
 
-fn hook_span_init(p: &mut Parser, src: Rc<str>) {
+fn hook_span_init(p: &mut Parser, src: Arc<str>) {
     Cold(p).cold_state_mut().spans = Some(spans::SpanState::new(src));
 }
 
