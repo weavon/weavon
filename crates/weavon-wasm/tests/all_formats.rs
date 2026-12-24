@@ -51,20 +51,18 @@ fn each_format_of_the_build_converts() {
         written.insert(to.as_str(), output.data);
     }
     for from in &names["input"] {
-        let file = samples["files"][from].as_str();
-        let input = match (samples["inputs"][from].as_str(), file) {
-            (Some(text), _) => text.as_bytes().to_vec(),
-            (None, Some(path)) => std::fs::read(root.join("../..").join(path)).unwrap(),
-            (None, None) => written[from.as_str()].clone(),
+        let (input, expected) = if let Some(text) = samples["inputs"][from].as_str() {
+            (text.as_bytes().to_vec(), "lighthouse")
+        } else if let Some(output) = written.get(from.as_str()) {
+            (output.clone(), "lighthouse")
+        } else {
+            let path = samples["files"][from].as_str().unwrap();
+            let file = std::fs::read(root.join("../..").join(path)).unwrap();
+            (file, "\"str\"")
         };
         let output = convert(&input, from, "json");
         let text = text_of(&output);
         assert!(output.is_ok(), "{from}: {text}");
-        let expected = if file.is_some() {
-            "\"str\""
-        } else {
-            "lighthouse"
-        };
         assert!(text.contains(expected), "{from} gives no text: {text}");
     }
 }

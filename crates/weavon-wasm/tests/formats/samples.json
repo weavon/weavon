@@ -20,6 +20,7 @@
     "vimwiki": "= Lighthouse =\n\nThe *lighthouse* has a lamp.\n"
   },
   "files": {
+    "pdf": "crates/weavon-c/tests/parity/addresses/report.pdf",
     "xlsx": "conformance/fixtures/reader-baseline/xlsx-shared-strings.xlsx"
   }
 }
