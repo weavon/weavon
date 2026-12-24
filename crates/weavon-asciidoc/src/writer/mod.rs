@@ -11,7 +11,8 @@ use weavon_ast::walk::query_inlines;
 use weavon_ast::{Inline, Pandoc, Text};
 use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::{Context, LogMessage, WrapOption, WriterOptions};
-use weavon_layout::{Stream, literal};
+use weavon_layout::sink::TapeEvent;
+use weavon_layout::{Doc, Sink, Tape, doc_to_tape, literal, tape_to_doc};
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::limit;
@@ -45,9 +46,9 @@ pub(super) fn write(
         in_list: false,
     };
     let mut renderer = new_renderer();
-    let mut stream = Stream::limited(renderer.width(), max).with_stop(context.layout_stop());
-    renderer.blocks_into(&doc.blocks, blocks::ListDepth::default(), 0, &mut stream);
-    let body = stream.finish_limited();
+    let mut sink = Sink::with_stop(renderer.width(), max, context.layout_stop());
+    renderer.blocks_into(&doc.blocks, blocks::ListDepth::default(), 0, &mut sink);
+    let body = sink.finish();
     crate::check_deadline(context)?;
     let mut body = body.ok_or_else(|| limit("output size"))?;
     if let Some(template) = &options.template {
@@ -55,11 +56,22 @@ pub(super) fn write(
         let mut variables = TemplateContext::from_meta(
             &doc.meta,
             &mut |blocks| {
-                meta_renderer
-                    .write_ref()
-                    .blocks(blocks, blocks::ListDepth::default(), 0)
+                let mut rec = Sink::recorder();
+                meta_renderer.write_ref().blocks_into(
+                    blocks,
+                    blocks::ListDepth::default(),
+                    0,
+                    &mut rec,
+                );
+                tape_to_doc(&rec.into_tape())
             },
-            &mut |inlines| meta_renderer.read_ref().inlines(inlines, false, false),
+            &mut |inlines| {
+                let mut rec = Sink::recorder();
+                meta_renderer
+                    .read_ref()
+                    .inlines_into(inlines, false, false, &mut rec);
+                tape_to_doc(&rec.into_tape())
+            },
         );
         renderer
             .messages
@@ -107,4 +119,34 @@ impl Renderer<'_> {
         (self.options.wrap_text == WrapOption::WrapAuto && self.options.columns > 0)
             .then_some(self.options.columns as usize)
     }
+}
+
+pub(super) fn append_doc(out: &mut Sink, doc: &Doc) {
+    if !doc.is_empty()
+        && let Some(tape) = doc_to_tape(doc)
+    {
+        out.append(&tape);
+    }
+}
+
+pub(super) fn append_chomped(out: &mut Sink, tape: Tape) {
+    if !tape.is_empty() {
+        let doc = weavon_layout::chomp(tape_to_doc(&tape));
+        append_doc(out, &doc);
+    }
+    out.recycle(tape);
+}
+
+pub(super) fn append_nowrap(out: &mut Sink, tape: &Tape) {
+    tape.for_each_event(|ev| match ev {
+        TapeEvent::Text(text, width) => out.text_sized(text, width.max(0) as usize),
+        TapeEvent::Space => out.text_sized(" ", 1),
+        TapeEvent::Cr => out.cr(),
+        TapeEvent::NewLine => out.newline(),
+        TapeEvent::Blank(n) => out.blanklines(n),
+        TapeEvent::Prefix(prefix) => out.open_prefix(prefix),
+        TapeEvent::Flush => out.open_flush(),
+        TapeEvent::AfterBreak(text) => out.after_break(text),
+        TapeEvent::Close => out.close(),
+    });
 }
