@@ -215,6 +215,31 @@ fn bytes_below(lanes: u64, limit: u8) -> u64 {
     !(not_below | lanes) & high_bits
 }
 
+#[inline]
+pub(crate) fn find_any<const N: usize>(
+    bytes: &[u8],
+    needles: [u8; N],
+    accepts: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for (chunk, start) in chunks.iter().zip((0..).step_by(8)) {
+        let lanes = u64::from_le_bytes(*chunk);
+        let equal = needles.map(|needle| bytes_below(lanes ^ (LANES * u64::from(needle)), 1));
+        let mut found = equal.iter().fold(0, |all, lanes| all | lanes);
+        while found != 0 {
+            let index = start + found.trailing_zeros() as usize / 8;
+            if accepts(index) {
+                return Some(index);
+            }
+            found &= found - 1;
+        }
+    }
+    (bytes.len() - tail.len()..)
+        .zip(tail)
+        .find(|&(index, byte)| needles.contains(byte) && accepts(index))
+        .map(|(index, _)| index)
+}
+
 #[inline(always)]
 fn is_space_byte(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
