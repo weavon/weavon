@@ -395,18 +395,16 @@ impl<'s> Inl<'_, 's> {
             }
             return NoteBracket::Rejected;
         }
-        if let Some((body, bytes)) = self.p.known().notes.get(key_str) {
-            let bytes = *bytes;
-            let copied = !self.p.counting && bytes <= self.p.expansion_left;
-            let body = copied.then(|| body.clone());
+        if let Some(&(_, bytes)) = self.p.known().notes.get(key_str) {
             self.i = close + 1;
             self.p.used_notes.push(text_from(key_str));
             if self.p.counting {
                 self.p.note_number += 1;
                 return NoteBracket::Read;
             }
-            let _ = self.p.charge_expansion(bytes);
-            match body {
+            let copied = self.p.charge_expansion(bytes);
+            let note = self.p.known().notes.get(key_str).filter(|_| copied);
+            match note.map(|(body, _)| body.clone()) {
                 None => {}
                 Some(crate::block::NoteBody::Blocks(blocks)) => {
                     let note = self.note(blocks);

@@ -70,7 +70,7 @@ use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
 
-use self::sections::{Fork, Section, Threads};
+use self::sections::{Fork, Section, ThreadExpansions, Threads};
 use crate::tokens::{BracketRegion, TokenIndex, TokenRules, View};
 use weavon_core::shared::{
     FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
@@ -171,6 +171,8 @@ pub struct Parser {
     pub defs: Definitions,
     /// The definitions of the document, for a thread of the inline phase.
     shared: Option<Arc<Definitions>>,
+    /// `None` outside a thread of the inline phase.
+    expansions: Option<ThreadExpansions>,
     /// What this block parser leaves for the inline phase.
     pub pending: Pending,
     pub expansion_left: u64,
@@ -391,6 +393,7 @@ impl Parser {
             log: Vec::new(),
             defs: Definitions::default(),
             shared: None,
+            expansions: None,
             pending: Pending::default(),
             expansion_left: u64::MAX,
             deadline: None,
@@ -512,11 +515,15 @@ impl Parser {
     }
 
     pub fn charge_expansion(&mut self, bytes: u64) -> bool {
-        if let Some(left) = self.expansion_left.checked_sub(bytes) {
+        if self
+            .expansions
+            .as_mut()
+            .is_none_or(|expansions| expansions.take(bytes))
+            && let Some(left) = self.expansion_left.checked_sub(bytes)
+        {
             self.expansion_left = left;
             return true;
         }
-        self.doubt();
         self.read_error = Some(Error::App(
             "Markdown references exceed the expansion limit.".into_text(),
         ));

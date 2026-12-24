@@ -15,7 +15,7 @@
 use super::definitions::part_base;
 use super::*;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use weavon_ast::SortCold as _;
@@ -38,13 +38,17 @@ const PART_AFTER: usize = 32;
 const LEAD_SIZE: usize = 4 << 10;
 /// A read uses threads only when more time than this is left to the deadline.
 const START_TIME: Duration = Duration::from_millis(2);
-/// The threads share the inline phase only when the bytes left for expansions
-/// are at least this many times the size of the text.
-const LEAST_EXPANSION: u64 = 4;
 /// A thread leaves text at this depth or deeper to the caller. This is the
 /// default of `Limits::max_nesting_depth`.
 pub(super) const THREAD_DEPTH: usize = 128;
 const STACK: usize = 8 << 20;
+/// A thread counts its expansions for all threads in steps of this many bytes,
+/// because a shared counter is slow. The texts of the tests are short.
+const COUNT_STEP: u64 = if cfg!(any(test, feature = "test-hooks")) {
+    64
+} else {
+    64 << 10
+};
 
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
@@ -234,6 +238,47 @@ impl Iterator for Spans<'_> {
     }
 }
 
+/// The bytes that all threads of the inline phase use for expansions. The
+/// threads together use no more than one parser does. So when they exceed the
+/// limit, one parser also reaches it.
+struct Expansions {
+    limit: u64,
+    used: AtomicU64,
+    spent: AtomicBool,
+}
+
+pub(super) struct ThreadExpansions {
+    all: Arc<Expansions>,
+    /// The bytes that `all` does not count yet.
+    owed: u64,
+    /// The index and the depth of each placeholder of the part, in the order
+    /// of the text.
+    placeholders: Vec<(usize, usize)>,
+}
+
+impl ThreadExpansions {
+    /// Returns `false` when a count finds that the threads exceeded the limit.
+    pub(super) fn take(&mut self, bytes: u64) -> bool {
+        self.owed = self.owed.saturating_add(bytes);
+        self.owed < COUNT_STEP || self.count()
+    }
+
+    fn count(&mut self) -> bool {
+        let owed = std::mem::take(&mut self.owed);
+        let used = self.all.used.fetch_add(owed, Relaxed).saturating_add(owed);
+        if used > self.all.limit {
+            self.all.spent.store(true, Relaxed);
+        }
+        !self.all.spent.load(Relaxed)
+    }
+
+    /// Returns `false` when the thread must not read the placeholder.
+    pub(super) fn add_placeholder(&mut self, index: usize, depth: usize) -> bool {
+        self.placeholders.push((index, depth));
+        !self.all.spent.load(Relaxed)
+    }
+}
+
 /// The budgets for splits, labels, citation groups and expansions.
 pub(super) type Budgets = [u64; 4];
 
@@ -254,6 +299,7 @@ struct Part {
     has_escaped_period: bool,
     /// How much of each budget the thread used.
     used: Budgets,
+    placeholders: Vec<(usize, usize)>,
     doubtful: bool,
 }
 
@@ -282,7 +328,6 @@ pub(super) struct Threads<'r> {
     /// The most threads of the process, without the callers.
     most: usize,
     depth: usize,
-    text_len: usize,
     fork: &'r Fork<'r>,
 }
 
@@ -300,7 +345,6 @@ impl<'r> Threads<'r> {
                 section_size,
                 most: cores - 1,
                 depth: thread_depth(),
-                text_len: len,
                 fork,
             },
         )
@@ -415,10 +459,7 @@ impl<'r> Threads<'r> {
     /// Does the work of `Parser::resolve_document` for the blocks `top` of
     /// `blocks`. Returns `false` when the caller must do it.
     pub(super) fn resolve(&self, parser: &mut Parser, blocks: &mut [Block], top: &[usize]) -> bool {
-        // Near the limit, only a parser that reads the blocks in order stops
-        // at the right one.
-        let near_limit = parser.expansion_left < LEAST_EXPANSION * self.text_len as u64;
-        if near_limit || parser.deep || !parser.inlines_have_no_order() {
+        if parser.deep || !parser.inlines_have_no_order() {
             return false;
         }
         let size = top.len().div_ceil(self.count * 8).max(1);
@@ -433,15 +474,26 @@ impl<'r> Threads<'r> {
             .collect();
         let jobs = top.chunks_mut(size);
         let share = jobs.len().max(1) as u64;
-        let budgets = parser.budgets().map(|left| left / share);
+        let mut budgets = parser.budgets().map(|left| left / share);
+        budgets[3] = parser.expansion_left;
+        let expansions = Arc::new(Expansions {
+            limit: parser.expansion_left,
+            used: AtomicU64::new(0),
+            spent: AtomicBool::new(false),
+        });
         let mut parts: Vec<_> = (0..jobs.len()).map(|_| None).collect();
         let jobs = Mutex::new(jobs.zip(&mut parts));
         let stop = AtomicBool::new(false);
         Self::run(&slots, &|| {
             let mut thread = self.parser();
             thread.shared = Some(Arc::clone(&shared));
+            thread.expansions = Some(ThreadExpansions {
+                all: Arc::clone(&expansions),
+                owed: 0,
+                placeholders: Vec::new(),
+            });
             thread.depth = 1;
-            while !stop.load(Relaxed) {
+            while !stop.load(Relaxed) && !expansions.spent.load(Relaxed) {
                 let job = lock(&jobs).next();
                 let Some((blocks, out)) = job else { break };
                 thread.start_part(budgets);
@@ -464,6 +516,11 @@ impl<'r> Threads<'r> {
         });
         if stop.into_inner() {
             parser.doubtful = true;
+            return true;
+        }
+        if expansions.spent.load(Relaxed) {
+            parser.shared = Some(shared);
+            parser.reach_limit(parts.into_iter().flatten().map(|(_, part)| part));
             return true;
         }
         count(Count::Parts, parts.len());
@@ -536,6 +593,27 @@ impl Parser {
         }
     }
 
+    /// Stops at the placeholder where one parser reaches the limit on
+    /// expansions, so that the messages are the same. The place is in `parts`,
+    /// because the threads exceeded the limit in them.
+    fn reach_limit(&mut self, parts: impl Iterator<Item = Part>) {
+        for part in parts {
+            // A part that is not complete has no budget left.
+            if part.used[3] < self.expansion_left {
+                self.absorb(part, 0);
+                continue;
+            }
+            for (index, depth) in part.placeholders {
+                self.depth = depth;
+                self.resolve_placeholder(index);
+                if !self.can_read() {
+                    return;
+                }
+            }
+        }
+        self.doubtful = true;
+    }
+
     pub fn last_line(&mut self) -> u32 {
         if self.end_line == 0 {
             self.doubt();
@@ -591,11 +669,19 @@ impl Parser {
     /// Returns the part that this parser read with `budgets`.
     fn take_part(&mut self, budgets: Budgets) -> Part {
         let left = self.budgets();
+        let placeholders = self
+            .expansions
+            .as_mut()
+            .map_or_else(Vec::new, |expansions| {
+                expansions.count();
+                std::mem::take(&mut expansions.placeholders)
+            });
         Part {
             used: std::array::from_fn(|k| budgets[k].saturating_sub(left[k])),
             doubtful: self.doubtful || self.read_error.is_some(),
             raw_tex: self.phase2_extra > 0,
             pending: std::mem::take(&mut self.pending),
+            placeholders,
             later: self.later.take().unwrap_or_default(),
             log: std::mem::take(&mut self.log),
             meta: std::mem::take(&mut self.meta),
@@ -650,7 +736,7 @@ impl Parser {
         after: usize,
     ) -> std::result::Result<Section, Unread> {
         let len = (span.end - span.start) as u64;
-        let budgets = [4 * len, len, 8 * len, self.expansion_left.min(32 * len)];
+        let budgets = [4 * len, len, 8 * len, self.expansion_left];
         self.start_part(budgets);
         let Some(base) = part_base(span.number) else {
             return Err(Unread::Unsure);
@@ -773,7 +859,6 @@ mod tests {
             section_size: 1,
             most,
             depth: THREAD_DEPTH,
-            text_len: 1 << 20,
             fork: &|| unreachable!("the test reads no text"),
         }
     }

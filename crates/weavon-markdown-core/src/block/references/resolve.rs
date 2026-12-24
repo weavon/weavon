@@ -287,7 +287,23 @@ impl Parser {
         }
     }
 
-    fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+    /// After the threads exceed the limit on expansions, each thread only
+    /// collects the other placeholders of its part.
+    pub(in crate::block) fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+        let expansions = self.expansions.as_mut().filter(|_| !self.in_note);
+        let can_expand = expansions.map(|all| all.add_placeholder(idx, self.depth));
+        if can_expand != Some(false) {
+            let inlines = self.read_placeholder(idx);
+            if can_expand.is_none() || !matches!(self.read_error, Some(Error::App(_))) {
+                return inlines;
+            }
+            self.read_error = None;
+        }
+        self.expansion_left = 0;
+        Vec::new()
+    }
+
+    fn read_placeholder(&mut self, idx: usize) -> Vec<Inline> {
         let Some(pending) = self.known().pending_inline(idx).cloned() else {
             return Vec::new();
         };

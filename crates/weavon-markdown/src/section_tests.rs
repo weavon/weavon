@@ -431,6 +431,7 @@ fn a_limit_error_in_the_text_of_a_raw_block_does_not_count() {
 
 thread_local! {
     static OUTPUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static NESTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Stops the read after `OUTPUT` bytes of expansions.
@@ -478,6 +479,30 @@ fn the_expansion_limit_stops_at_the_place_of_one_thread() {
         }
     });
     assert_eq!(reads.0, reads.1);
+}
+
+/// A note that is too deep is not used, and the messages show it.
+#[test]
+fn the_expansion_limit_and_the_nesting_limit_stop_at_the_place_of_one_thread() {
+    const LIMITS: Case = Case {
+        configure: |context, _| {
+            context.limits.max_nesting_depth = NESTING.get();
+            context.limits.max_output_size = OUTPUT.get();
+        },
+        ..PLAIN
+    };
+    let text: String = (0..20)
+        .map(|k| format!("# Part\n\n> - [r] and *a [b [^{k}]]{{.c}}* [r]\n\n"))
+        .chain(["[r]: /a-long-address-for-the-limit 'title'\n\n".to_owned()])
+        .chain((0..20).map(|k| format!("[^{k}]: Note.\n\n")))
+        .collect();
+    for depth in 1..14 {
+        NESTING.set(depth);
+        for limit in (0..3000).step_by(97) {
+            OUTPUT.set(limit);
+            assert_same_with(&text, &LIMITS, &[(2, 1), (8, 1)]);
+        }
+    }
 }
 
 #[test]
