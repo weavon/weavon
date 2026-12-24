@@ -31,9 +31,9 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// The `[...]` argument of a macro. Pandoc reads it after spaces, but not
     /// after a line end.
-    pub fn bracket_tokens_on_line(&mut self) -> Option<Vec<Tok>> {
+    pub fn bracket_tokens_on_line(&mut self) -> R<Option<Vec<Tok>>> {
         if self.bracket_gap().is_some_and(|(_, line_end)| line_end) {
-            return None;
+            return Ok(None);
         }
         self.source_bracket_tokens()
     }
@@ -44,45 +44,47 @@ impl<'a, 'c> Parser<'a, 'c> {
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
-            if !self.skip_bracket_tokens() {
+            if !self.skip_bracket_tokens()? {
                 return Ok(());
             }
         }
     }
 
     /// Consumes a `[...]` optional argument without allocating a `Vec<Tok>`.
-    pub fn skip_bracket_tokens(&mut self) -> bool {
+    pub fn skip_bracket_tokens(&mut self) -> R<bool> {
         self.take_option(&mut |_| {})
     }
 
     /// The tokens of a `[...]` argument without its brackets.
-    pub fn bracket_tokens(&mut self) -> Option<Vec<Tok>> {
+    pub fn bracket_tokens(&mut self) -> R<Option<Vec<Tok>>> {
         self.bracket_tokens_in(Conditionals::Evaluated)
     }
 
     /// The tokens of a `[...]` argument that keeps its conditionals.
-    pub fn source_bracket_tokens(&mut self) -> Option<Vec<Tok>> {
+    pub fn source_bracket_tokens(&mut self) -> R<Option<Vec<Tok>>> {
         self.bracket_tokens_in(Conditionals::Source)
     }
 
-    fn bracket_tokens_in(&mut self, conditionals: Conditionals) -> Option<Vec<Tok>> {
-        let option = self.open_option(conditionals)?;
+    fn bracket_tokens_in(&mut self, conditionals: Conditionals) -> R<Option<Vec<Tok>>> {
+        let Some(option) = self.open_option(conditionals) else {
+            return Ok(None);
+        };
         let mut tokens = Vec::new();
-        self.option_text(&option, &mut |tok| tokens.push(tok));
+        self.option_text(&option, &mut |tok| tokens.push(tok))?;
         self.bump();
-        Some(tokens)
+        Ok(Some(tokens))
     }
 
-    pub fn take_option(&mut self, keep: &mut dyn FnMut(Tok)) -> bool {
+    pub fn take_option(&mut self, keep: &mut dyn FnMut(Tok)) -> R<bool> {
         let Some(option) = self.open_option(Conditionals::Evaluated) else {
-            return false;
+            return Ok(false);
         };
         keep(option.open);
-        self.option_text(&option, keep);
+        self.option_text(&option, keep)?;
         if let Some(close) = self.bump() {
             keep(close);
         }
-        true
+        Ok(true)
     }
 
     /// True for a `[` that a `]` ends, false for a `[` that no `]` ends, and
@@ -121,12 +123,11 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Consumes the text of an option up to the `]` that ends it, and gives
     /// each token to `keep`.
-    fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) {
+    fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) -> R<()> {
         let mut inner_brackets = option.inner_brackets;
         for read in 0usize.. {
             if read.is_multiple_of(DEADLINE_ROUNDS) && self.context.check_deadline().is_err() {
-                self.stop_at_next_round();
-                return;
+                return Err(Stop::Late);
             }
             if option.conditionals == Conditionals::Evaluated
                 && self.peek_raw().is_some_and(|tok| {
@@ -141,25 +142,16 @@ impl<'a, 'c> Parser<'a, 'c> {
                 .is_some_and(|tok| tok.kind() == Kind::Other(']'))
             {
                 if inner_brackets == 0 {
-                    return;
+                    break;
                 }
                 inner_brackets -= 1;
             }
             let Some(tok) = self.bump() else {
-                return;
+                break;
             };
             keep(tok);
         }
-    }
-
-    /// Lets the next round check the deadline. The rest of the input stays, so
-    /// there is a next round, and no macro of it fails before that round.
-    fn stop_at_next_round(&mut self) {
-        self.rounds -= self.rounds % DEADLINE_ROUNDS;
-        let input = self.tokens.iter_mut().skip(self.position);
-        for tok in self.pending.iter_mut().chain(input) {
-            tok.frozen = true;
-        }
+        Ok(())
     }
 
     pub fn option_end_ahead(&self, offset: usize) -> Option<usize> {
@@ -256,11 +248,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         let Some(option) = self.open_option(Conditionals::Evaluated) else {
             return Ok(None);
         };
-        let tokens = self.unrecorded(|parser| {
+        let tokens = self.unrecorded(|parser| -> R<_> {
             let mut tokens = Vec::new();
-            parser.option_text(&option, &mut |tok| tokens.push(tok));
-            tokens
-        });
+            parser.option_text(&option, &mut |tok| tokens.push(tok))?;
+            Ok(tokens)
+        })?;
         let inlines = self.with_tokens(tokens, |parser| {
             let inlines = parser.inlines(Until::Paragraph)?;
             while parser.bump().is_some() {}

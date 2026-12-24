@@ -283,7 +283,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.closed_raw_option(0)
         {
             self.round(&mut rounds)?;
-            self.skip_bracket_tokens();
+            self.skip_bracket_tokens()?;
             self.skip_spaces();
         }
         if may_start_raw_dimension(&self.tokens, self.position, self.input, &self.pool) {

@@ -776,7 +776,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(text);
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let tokens = tokenize_into_arena(&text, &mut self.pool, lhs)?;
+        let tokens = self.tokenize(&text, lhs)?;
         let expanded = self.expand_tokens(tokens.clone())?;
         if expanded.len() == tokens.len()
             && expanded

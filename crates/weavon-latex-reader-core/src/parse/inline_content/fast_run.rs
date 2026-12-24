@@ -2,6 +2,8 @@ use std::ops::ControlFlow;
 
 use super::*;
 
+const TOKENS_PER_DEADLINE_CHECK: usize = 256;
+
 pub(super) struct FastRun<'r> {
     pub(super) tokens: &'r [Tok],
     pub(super) input: &'r str,
@@ -33,9 +35,24 @@ pub(super) struct FastRun<'r> {
 
 impl FastRun<'_> {
     #[inline(always)]
-    pub(super) fn run(&mut self, out: &mut Inlines) {
+    pub(super) fn run(&mut self, out: &mut Inlines) -> R<()> {
+        loop {
+            let end = self.tokens.len().min(self.pos + TOKENS_PER_DEADLINE_CHECK);
+            self.run_to(end, out);
+            if self.pos < end || end == self.tokens.len() {
+                return Ok(());
+            }
+            if self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn run_to(&mut self, end: usize, out: &mut Inlines) {
         let tokens = self.tokens;
-        while let Some(&tok) = tokens.get(self.pos) {
+        let window = tokens.at(..end);
+        while let Some(&tok) = window.get(self.pos) {
             if overlay_may_follow(tokens, self.pos) {
                 break;
             }

@@ -350,7 +350,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 out.push(Inline::span(attr, vec![Inline::Str(display)]));
             }
             "MakeUppercase" | "uppercase" | "MakeLowercase" | "lowercase" | "MakeTitlecase" => {
-                let options = self.bracket_tokens().unwrap_or_default();
+                let options = self.bracket_tokens()?.unwrap_or_default();
                 self.case_depth += 1;
                 let content = self.argument_inlines_untrimmed();
                 self.case_depth -= 1;
@@ -478,7 +478,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn footnotemark_command(&mut self, out: &mut Inlines) -> R<()> {
-        let option = self.bracket_tokens();
+        let option = self.bracket_tokens()?;
         if option.is_none() && self.bracket_gap().is_some() {
             self.ends_inside("unexpected end of input")?;
         }
@@ -498,7 +498,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn footnotetext_command(&mut self) -> R<()> {
         let key = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {

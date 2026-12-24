@@ -77,7 +77,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if is_definition(&name) && !self.is_active_definition(&name) {
                 blocks.push(Block::raw_block(
                     Format::new("latex"),
-                    self.definition_raw(),
+                    self.definition_raw()?,
                 ));
                 return Ok(Item::Read);
             }
@@ -150,7 +150,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let text = String::from_utf8_lossy(&bytes).replace('\r', "");
         let mut temp_pool = TextPool::with_max_bytes(self.max_input_bytes);
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let mut tokens = tokenize_for_include(&text, &mut temp_pool, lhs)?;
+        let mut tokens = tokenize_for_include(&text, &mut temp_pool, lhs, self.context)?;
         self.pool
             .commit_source_tokens(&path, &text, &temp_pool, &mut tokens)?;
         let Some(last) = tokens.last() else {

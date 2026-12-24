@@ -42,7 +42,10 @@ pub fn reader(format: &str) -> Option<Reader> {
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let input = sources.as_cow();
     let native = options.native_features || context.compat_mode().is_native();
-    let mut parser = new_parser(&input, options.extensions, context).map_err(parse_error)?;
+    let mut parser = match new_parser(&input, options.extensions, context) {
+        Ok(parser) => parser,
+        Err(stop) => return Err(parse_error(stop, context)),
+    };
     parser.native_features = native;
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
@@ -51,12 +54,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }
-        if stop == Stop::Late
-            && let Err(error) = parser.context.check_deadline()
-        {
-            return error;
-        }
-        parse_error(stop)
+        parse_error(stop, parser.context)
     })?;
     let spans = parser.spans.take();
     let meta = std::mem::take(&mut parser.meta);
@@ -84,7 +82,7 @@ pub fn parse_field_inlines(
     let extensions = Extensions::from_list(&[Extension::Smart, Extension::RawTex]);
     new_parser(text, extensions, &mut context)
         .and_then(|mut parser| Cold(&mut parser).field_inlines(options))
-        .map_err(parse_error)
+        .map_err(|stop| parse_error(stop, &context))
 }
 
 /// Adds the diagnostic of a document whose macro expansions used their
@@ -109,7 +107,7 @@ fn report_macro_limit(context: &mut Context) {
     );
 }
 
-fn parse_error(stop: Stop) -> Error {
+fn parse_error(stop: Stop, context: &Context) -> Error {
     match stop {
         Stop::NestedDocument => Error::Parse(text_from("unexpected nested document")),
         Stop::TableLimit => Error::Parse(text_from("the table has too many cells")),
@@ -118,7 +116,7 @@ fn parse_error(stop: Stop) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
-        Stop::Late => Error::Timeout,
+        Stop::Late => context.check_deadline().err().unwrap_or(Error::Timeout),
     }
 }
 

@@ -5,7 +5,7 @@ use weavon_core::shared::{IntoText, text_from};
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn measurement(&mut self, name: &str, out: &mut Inlines) -> R<()> {
         let options = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
             && key_value_options(&options)

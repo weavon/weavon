@@ -527,7 +527,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let is_description = name == "description";
         let div_rule = self.div_rule.is_next.then_some(self.div_rule.failures);
         let mut valid = name != "enumerate" || self.option_is_closed() != Some(false);
-        let option = self.bracket_tokens();
+        let option = self.bracket_tokens()?;
         match &option {
             Some(_) if is_description => valid = false,
             Some(label) => {
@@ -597,7 +597,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_overlay(true);
             self.skip_word_spaces();
             let term = if is_description {
-                match self.bracket_tokens() {
+                match self.bracket_tokens()? {
                     Some(tokens) => Some(self.option_inlines_of(tokens)?),
                     None => None,
                 }
@@ -671,7 +671,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> R<()> {
         let mut begin = vec![self.synthetic(Kind::Word, source)?];
         begin.push(self.synthetic(Kind::Open, "{")?);
-        begin.extend(tokenize_into_arena(name, &mut self.pool, false)?);
+        begin.extend(self.tokenize(name, false)?);
         begin.push(self.synthetic(Kind::Close, "}")?);
         self.pending.extend(begin.into_iter().rev());
         let mut blocks = Vec::new();

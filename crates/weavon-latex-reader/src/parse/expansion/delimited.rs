@@ -292,7 +292,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let option = if gap && !option_after_spaces {
                 None
             } else {
-                self.bracket_tokens_on_line()
+                self.bracket_tokens_on_line()?
             };
             arguments.push(option.unwrap_or(default));
         }

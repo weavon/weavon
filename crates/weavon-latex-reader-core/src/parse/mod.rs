@@ -42,7 +42,9 @@ use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::scope::Scoped;
-use crate::tokens::{Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize};
+use crate::tokens::{
+    Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize, tokenize_into_arena,
+};
 
 /// The expansion depth at which Weavon stops a macro as a loop.
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
@@ -671,6 +673,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             input,
             &mut pool,
             extensions.contains(Extension::LiterateHaskell),
+            context,
         )?;
         let level_offset = if tokenized.has_part {
             2
@@ -786,6 +789,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             body: None,
             conditionals: std::cell::OnceCell::new(),
         })
+    }
+
+    pub fn tokenize(&mut self, text: &str, literate_haskell: bool) -> R<Vec<Tok>> {
+        tokenize_into_arena(text, &mut self.pool, literate_haskell, self.context)
     }
 
     #[cfg(any(test, feature = "test-hooks"))]

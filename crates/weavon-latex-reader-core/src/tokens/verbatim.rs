@@ -110,7 +110,13 @@ impl<'a> Tokenizer<'a, '_> {
             }
             self.line_end = line_end;
             self.line_last.clear();
-            for (offset, ch) in self.input.at(body_start..line_end).char_indices() {
+            let chars = self.input.at(body_start..line_end).char_indices();
+            for (read, (offset, ch)) in chars.enumerate() {
+                if read % BYTES_PER_DEADLINE_CHECK == 0 && self.context.check_deadline().is_err() {
+                    self.error = Some(Stop::Late);
+                    self.pos = bytes.len();
+                    return;
+                }
                 self.line_last.insert(ch, body_start + offset);
             }
         }
@@ -234,7 +240,7 @@ impl<'a> Tokenizer<'a, '_> {
         };
         let body_span = self.make_span(body_start, body_end);
         let Ok(idx) = self.pool.push_inline_code(language, body_span) else {
-            self.error = Some(SpanLimit);
+            self.error = Some(SpanLimit.into());
             self.pos = self.bytes.len();
             return;
         };

@@ -9,7 +9,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
         }
         let mut tokens = Vec::new();
-        self.unrecorded(|parser| parser.take_option(&mut |tok| tokens.push(tok)));
+        self.unrecorded(|parser| parser.take_option(&mut |tok| tokens.push(tok)))?;
         let close = tokens.pop();
         let inlines = self.with_tokens(tokens, |parser| {
             parser.bump();

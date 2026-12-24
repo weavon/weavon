@@ -344,7 +344,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if name == "kern" && !self.has_tex_length_ahead(1, true) {
             self.start_record();
             let mut consumed = Vec::new();
-            self.unknown_command_tokens(&mut consumed);
+            self.unknown_command_tokens(&mut consumed)?;
             let raw = self.stop_record();
             if matches!(
                 self.peek_raw().map(|tok| tok.kind()),
@@ -411,7 +411,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn lstinputlisting_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         let options = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let path = self.argument_text()?;
         let mut attr = code_attributes("lstlisting", &weavon_ast::join_text!("[", options, "]")).0;
@@ -626,7 +626,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn definition_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        let raw = self.definition_raw();
+        let raw = self.definition_raw()?;
         blocks.push(Block::raw_block(Format::new("latex"), raw));
         Ok(true)
     }
@@ -842,6 +842,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             &text,
             &mut temp_pool,
             self.extensions.contains(Extension::LiterateHaskell),
+            self.context,
         )?;
         if subfile
             && let Some(begin) = tokens.iter().enumerate().find_map(|(index, tok)| {

@@ -1,6 +1,10 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+/// A longer text gives more runs, so that the parser can check the deadline
+/// between them.
+const MAX_TEXT_RUN: usize = 512;
+
 const CLS_OTHER: u8 = 0;
 
 const CLS_ALNUM: u8 = 1;
@@ -106,6 +110,7 @@ fn is_tokenizer_special_word(b0: u8, b1: u8) -> bool {
 }
 
 pub(super) struct Tokenizer<'a, 'p> {
+    pub(super) context: &'p Context,
     pub(super) input: &'a str,
     pub(super) bytes: &'a [u8],
     pub(super) pos: usize,
@@ -132,8 +137,7 @@ pub(super) struct Tokenizer<'a, 'p> {
     pub(super) stop_at_endinput: bool,
     /// Tracks `{` / `\begingroup` nesting for `stop_at_endinput`.
     pub(super) open_groups: usize,
-    /// Deferred limit error recorded during tokenization.
-    pub(super) error: Option<SpanLimit>,
+    pub(super) error: Option<Stop>,
 }
 
 impl<'a> Tokenizer<'a, '_> {
@@ -170,7 +174,7 @@ impl<'a> Tokenizer<'a, '_> {
         i
     }
 
-    pub(super) fn run(&mut self) -> Result<(), SpanLimit> {
+    pub(super) fn run(&mut self) -> R<()> {
         let bytes = self.bytes;
         let len = bytes.len();
         let track_groups = self.stop_at_endinput;
@@ -178,79 +182,82 @@ impl<'a> Tokenizer<'a, '_> {
         let mut out = std::mem::take(&mut self.out);
         let mut pos = self.pos;
         let mut prev_escaped_nl = false;
-        while pos < len {
-            let b = bytes[pos];
-            match BYTE_CLASS[usize::from(b)] {
-                CLS_ALNUM => {
-                    prev_escaped_nl = false;
-                    pos = self.alnum_run(&mut out, pos);
-                }
-                CLS_SPACE => pos = self.space_run(&mut out, pos),
-                CLS_BACKSLASH => {
-                    pos = self.backslash(&mut out, pos, &mut fast_bs, &mut prev_escaped_nl);
-                }
-                CLS_NEWLINE => pos = self.newline(&mut out, pos, &mut prev_escaped_nl),
-                CLS_OPEN => {
-                    prev_escaped_nl = false;
-                    if track_groups {
-                        self.open_groups += 1;
+        'input: while pos < len {
+            if self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
+            while pos < next_check {
+                let b = bytes[pos];
+                match BYTE_CLASS[usize::from(b)] {
+                    CLS_ALNUM => {
+                        prev_escaped_nl = false;
+                        pos = self.alnum_run(&mut out, pos);
                     }
-                    pos = self.one_byte(&mut out, KindTag::Open, 0, pos);
-                }
-                CLS_CLOSE => {
-                    prev_escaped_nl = false;
-                    if track_groups {
-                        self.open_groups = self.open_groups.saturating_sub(1);
+                    CLS_SPACE => pos = self.space_run(&mut out, pos),
+                    CLS_BACKSLASH => {
+                        pos = self.backslash(&mut out, pos, &mut fast_bs, &mut prev_escaped_nl);
                     }
-                    pos = self.one_byte(&mut out, KindTag::Close, 0, pos);
-                }
-                CLS_OTHER => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Other, u32::from(b), pos);
-                }
-                CLS_DOLLAR => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Dollar, 0, pos);
-                }
-                CLS_TAB => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Tab, 0, pos);
-                }
-                CLS_SUP => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Sup, 0, pos);
-                }
-                CLS_SUB => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Sub, 0, pos);
-                }
-                CLS_TILDE => {
-                    prev_escaped_nl = false;
-                    pos = self.one_byte(&mut out, KindTag::Tilde, 0, pos);
-                }
-                CLS_HASH => {
-                    prev_escaped_nl = false;
-                    pos = self.hash(&mut out, pos);
-                }
-                CLS_PERCENT => {
-                    prev_escaped_nl = false;
-                    pos = self.percent_comment(&mut out, pos);
-                }
-                _ => {
-                    prev_escaped_nl = false;
-                    let Some(next) = self.non_ascii(&mut out, pos) else {
-                        break;
-                    };
-                    pos = next;
+                    CLS_NEWLINE => pos = self.newline(&mut out, pos, &mut prev_escaped_nl),
+                    CLS_OPEN => {
+                        prev_escaped_nl = false;
+                        if track_groups {
+                            self.open_groups += 1;
+                        }
+                        pos = self.one_byte(&mut out, KindTag::Open, 0, pos);
+                    }
+                    CLS_CLOSE => {
+                        prev_escaped_nl = false;
+                        if track_groups {
+                            self.open_groups = self.open_groups.saturating_sub(1);
+                        }
+                        pos = self.one_byte(&mut out, KindTag::Close, 0, pos);
+                    }
+                    CLS_OTHER => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Other, u32::from(b), pos);
+                    }
+                    CLS_DOLLAR => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Dollar, 0, pos);
+                    }
+                    CLS_TAB => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Tab, 0, pos);
+                    }
+                    CLS_SUP => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Sup, 0, pos);
+                    }
+                    CLS_SUB => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Sub, 0, pos);
+                    }
+                    CLS_TILDE => {
+                        prev_escaped_nl = false;
+                        pos = self.one_byte(&mut out, KindTag::Tilde, 0, pos);
+                    }
+                    CLS_HASH => {
+                        prev_escaped_nl = false;
+                        pos = self.hash(&mut out, pos);
+                    }
+                    CLS_PERCENT => {
+                        prev_escaped_nl = false;
+                        pos = self.percent_comment(&mut out, pos);
+                    }
+                    _ => {
+                        prev_escaped_nl = false;
+                        let Some(next) = self.non_ascii(&mut out, pos) else {
+                            break 'input;
+                        };
+                        pos = next;
+                    }
                 }
             }
         }
         self.out = out;
         self.pos = pos;
-        if let Some(err) = self.error {
-            return Err(err);
-        }
-        Ok(())
+        self.error.take().map_or(Ok(()), Err)
     }
 
     #[inline(always)]
@@ -291,7 +298,8 @@ impl<'a> Tokenizer<'a, '_> {
             let mut run_end = pos;
             let mut words = 1u32;
             let mut scan = pos;
-            while scan + 1 < len
+            let run_limit = len.min(start + MAX_TEXT_RUN);
+            while scan + 1 < run_limit
                 && bytes.copy_at(scan) == b' '
                 && BYTE_CLASS[usize::from(bytes[scan + 1])] == CLS_ALNUM
             {

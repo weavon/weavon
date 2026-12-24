@@ -929,7 +929,9 @@ mod tests {
         for _ in 0..2_000 {
             let input: String = (0..next(24)).map(|_| PARTS[next(PARTS.len())]).collect();
             let mut pool = TextPool::default();
-            let tokens = tokenize(&input, &mut pool, false).expect("tokens").tokens;
+            let tokens = tokenize(&input, &mut pool, false, &Context::pure())
+                .expect("tokens")
+                .tokens;
             let depths = GroupDepths::new(&tokens, Tok::kind);
             for position in 0..=tokens.len() {
                 for nesting in 0..4 {

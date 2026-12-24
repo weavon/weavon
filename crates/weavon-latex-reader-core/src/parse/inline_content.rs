@@ -122,7 +122,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let out: &mut Inlines = open_quotes
                     .last_mut()
                     .map_or(&mut *root_out, |(_, buf, _)| buf);
-                self.fast_run(out, delimiter, is_quote, trim_leading);
+                self.fast_run(out, delimiter, is_quote, trim_leading)?;
                 match self.word_after_fast_run(out, &mut rounds, until, effective_until)? {
                     LoopStep::Continue => continue,
                     LoopStep::Break => break,
@@ -261,7 +261,13 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline(always)]
-    fn fast_run(&mut self, out: &mut Inlines, delimiter: u32, is_quote: bool, trim_leading: bool) {
+    fn fast_run(
+        &mut self,
+        out: &mut Inlines,
+        delimiter: u32,
+        is_quote: bool,
+        trim_leading: bool,
+    ) -> R<()> {
         let fast_symbols = self.spans.is_none() && self.field.is_none();
         let fast_unknown = fast_symbols
             && !self.extensions.contains(Extension::RawTex)
@@ -303,7 +309,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             extra_bumps: 0,
             last_inline: LastInline::of(out),
         };
-        run.run(out);
+        let result = run.run(out);
         let FastRun {
             pos,
             lc,
@@ -320,6 +326,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.expansion_call = None;
             self.mark_body_progress();
         }
+        result
     }
 
     #[inline(always)]

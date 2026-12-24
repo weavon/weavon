@@ -406,6 +406,37 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_ends_a_long_document_at_once() {
+        const SIZE: usize = 1 << 20;
+        for part in [
+            "word ",
+            "word word\n",
+            "word\n\n",
+            "1.",
+            "é ",
+            "\\emph{a} ",
+            "\\foo ",
+            "\\foo[a]{b} ",
+            "\\verb|a| ",
+            "$a$ ",
+            "a% b\n",
+            "{a}",
+            "\\section{a}\n",
+            "\\begin{quote}a\\end{quote}\n",
+            "\\begin{tabular}{ll}a & b\\\\ c & d\\end{tabular}\n",
+        ] {
+            let text = part.repeat(SIZE / part.len());
+            let time = |_| {
+                let start = Instant::now();
+                assert_eq!(read_until(&text, 1), Err(Error::Timeout), "{part:?}");
+                start.elapsed()
+            };
+            let least = (0..20).map(time).min();
+            assert!(least < Some(Duration::from_millis(5)), "{part:?} {least:?}");
+        }
+    }
+
+    #[test]
     fn a_stop_ends_the_text_of_a_long_option() {
         let plain = format!("\\foo[{}]\n", "a ".repeat(500_000));
         assert_eq!(read_until(&plain, 1), Err(Error::Timeout));

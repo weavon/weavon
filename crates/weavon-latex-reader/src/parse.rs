@@ -73,7 +73,6 @@ use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::tokens::{
     Kind, KindTag, SpanLimit, TextPool, TextSpan, Tok, listings_language, tokenize_for_include,
-    tokenize_into_arena,
 };
 
 /// Mutable cold-module view over `weavon_latex_reader_core::parse::Parser`.

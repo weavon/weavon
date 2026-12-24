@@ -152,7 +152,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.skip_overlay(false);
             }
             '\\' => {
-                if !self.skip_blank_line() && self.bracket_tokens().is_some() {
+                if !self.skip_blank_line() && self.bracket_tokens()?.is_some() {
                     self.skip_blank_line();
                 }
                 out.push(Inline::LineBreak);

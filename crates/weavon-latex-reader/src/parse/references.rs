@@ -24,7 +24,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             "hyperlink" | "hypertarget" | "hyperref" => {
                 let target = if name == "hyperref" {
-                    if let Some(label) = self.bracket_tokens() {
+                    if let Some(label) = self.bracket_tokens()? {
                         self.require_link_text()?;
                         weavon_ast::join_text!("#", self.tokens_text(&label))
                     } else {
@@ -115,7 +115,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             "includegraphics" => {
                 self.star();
-                let options = self.bracket_tokens().map(|tokens| {
+                let options = self.bracket_tokens()?.map(|tokens| {
                     let mut keep = without_comments();
                     tokens
                         .iter()

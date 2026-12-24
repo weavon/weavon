@@ -26,14 +26,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// star, and each option and argument group. Returns the source text.
     pub(super) fn unknown_command_raw(&mut self) -> R<Text> {
         self.start_record();
-        self.unknown_command_tokens(&mut Vec::new());
+        self.unknown_command_tokens(&mut Vec::new())?;
         Ok(self.stop_record())
     }
 
     /// Consumes an unknown command and keeps its tokens in `consumed`. As in
     /// Pandoc, a star comes first. Then overlays such as `<2>` and options
     /// in brackets come in any order, then a dimension, then groups.
-    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) {
+    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
         self.take_raw(consumed);
         let (space, holds_spaces) = consumed.last().map_or((false, false), |tok| {
             let text = self.tok_text_cow(tok);
@@ -71,7 +71,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for _ in 0..gap {
                 self.take_raw(consumed);
             }
-            self.take_option(&mut |tok| consumed.push(tok));
+            self.take_option(&mut |tok| consumed.push(tok))?;
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
         }
         self.consume_raw_dimension(Some(consumed));
@@ -95,6 +95,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
@@ -107,7 +108,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
-    pub(super) fn definition_raw(&mut self) -> Text {
+    pub(super) fn definition_raw(&mut self) -> R<Text> {
         self.start_record();
         let is_def = self
             .peek_raw()
@@ -124,9 +125,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.tokens_until_close();
         } else {
-            self.unknown_command_tokens(&mut Vec::new());
+            self.unknown_command_tokens(&mut Vec::new())?;
         }
-        self.stop_record()
+        Ok(self.stop_record())
     }
 
     pub(super) fn expanded_verb(&mut self, out: &mut Inlines) -> R<bool> {
@@ -161,7 +162,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let rest = tokenize_into_arena(&after, &mut self.pool, lhs)?;
+        let rest = self.tokenize(&after, lhs)?;
         if !rest.is_empty() {
             let pending_len = self.pending.len();
             self.pending_origins
@@ -194,7 +195,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if !closed {
                 break;
             }
-            self.skip_bracket_tokens();
+            self.skip_bracket_tokens()?;
             self.skip_spaces();
         }
         self.consume_raw_dimension(None);
@@ -255,7 +256,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if raw_tex || report {
                 self.start_record();
             }
-            self.unknown_command_tokens(&mut consumed);
+            self.unknown_command_tokens(&mut consumed)?;
             if raw_tex {
                 let raw = self.stop_record();
                 let command = consumed.at(first..);

@@ -34,7 +34,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn figure(&mut self, name: &str) -> R<Block> {
         let mut placement = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map(|tokens| self.tokens_text(&tokens));
         if name == "subfigure" {
             self.argument_tokens();
@@ -284,14 +284,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     Some("parbox") if open.is_empty() => {
                         if let Some(cell) = cells.last_mut() {
-                            self.unknown_command_tokens(cell);
+                            self.unknown_command_tokens(cell)?;
                         }
                         continue;
                     }
                     Some("tabularnewline") if open.is_empty() => {
                         self.bump();
                         let starred = self.star();
-                        self.bracket_tokens();
+                        self.bracket_tokens()?;
                         if !starred
                             && cells.len() == 1
                             && cells.at(0).is_empty()
@@ -316,7 +316,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Kind::Symbol('\\') if open.is_empty() => {
                     self.bump();
                     let starred = self.star();
-                    self.bracket_tokens();
+                    self.bracket_tokens()?;
                     if !starred
                         && cells.len() == 1
                         && cells.at(0).is_empty()

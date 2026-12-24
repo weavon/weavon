@@ -120,7 +120,8 @@ pub struct Tok {
     /// The number of macro expansions that made this token. Source tokens have 0.
     pub depth: u8,
     pub(super) tag: KindTag,
-    /// A control sequence copied by `\let` before it had a macro definition.
+    /// A control sequence that `\let` copied when it had no macro definition. A
+    /// later definition does not apply to it.
     pub frozen: bool,
     pub follows_branch: bool,
 }

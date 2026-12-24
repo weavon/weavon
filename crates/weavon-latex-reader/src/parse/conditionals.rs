@@ -334,7 +334,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn tokenize_in_place(&mut self, text: &str, span: TextSpan, offset: usize) -> R<Vec<Tok>> {
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
         let arena_end = self.pool.push_str("")?.byte_start();
-        let mut tokens = tokenize_into_arena(text, &mut self.pool, lhs)?;
+        let mut tokens = self.tokenize(text, lhs)?;
         for tok in &mut tokens {
             let at = offset + tok.span.byte_start() - arena_end;
             tok.span = span.slice(at, tok.span.len());

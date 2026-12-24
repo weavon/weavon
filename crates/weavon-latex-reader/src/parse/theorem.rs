@@ -19,10 +19,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         let shared = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map(|tokens| self.tokens_text(&tokens));
         let title = self.argument_tokens().unwrap_or_default().into();
-        self.bracket_tokens();
+        self.bracket_tokens()?;
         let counter = shared.unwrap_or_else(|| name.clone());
         let style = self.theorems.style;
         self.theorems.definitions.insert(

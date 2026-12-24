@@ -713,7 +713,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if let Some((body, tail)) = part.split_once(delimiter) {
                     text.push_str(body);
                     let lhs = self.extensions.contains(Extension::LiterateHaskell);
-                    let rest = tokenize_into_arena(tail, &mut self.pool, lhs)?;
+                    let rest = self.tokenize(tail, lhs)?;
                     self.pending.extend(rest.into_iter().rev());
                     break;
                 }
@@ -937,7 +937,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     vec![self.synthetic(Kind::Letters, &result)?]
                 } else {
                     let lhs = self.extensions.contains(Extension::LiterateHaskell);
-                    tokenize_into_arena(&input, &mut self.pool, lhs)?
+                    self.tokenize(&input, lhs)?
                 };
                 self.push_tokens(name, depth, out)?;
             }
