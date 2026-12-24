@@ -55,66 +55,55 @@ fn critic_content<'i>(inline: Option<&'i Inline>, kind: &str) -> Option<&'i [Inl
     }
 }
 
+/// Returns the old and the new text of a substitution: a deletion span
+/// directly before an insertion span.
+pub(super) fn critic_substitution<'i>(
+    inline: &'i Inline,
+    next: Option<&'i Inline>,
+) -> Option<(&'i [Inline], &'i [Inline])> {
+    Some((
+        critic_content(Some(inline), "deletion")?,
+        critic_content(next, "insertion")?,
+    ))
+}
+
+/// Returns the range, the text and the index of the end mark of a comment. The
+/// DOCX reader gives these spans for a Word comment. CriticMarkup comments
+/// cannot overlap, so a range with another comment mark gives `None`.
+pub(super) fn critic_comment(
+    inlines: &[Inline],
+    index: usize,
+) -> Option<(&[Inline], &[Inline], usize)> {
+    let Some(Inline::Span(start)) = inlines.get(index) else {
+        return None;
+    };
+    if !start.0.has_class("comment-start") {
+        return None;
+    }
+    let key = comment_key(&start.0)?;
+    let rest = inlines.get(index + 1..)?;
+    let offset = rest.iter().position(|inline| {
+        matches!(inline, Inline::Span(b)
+            if b.0.has_class("comment-end") && comment_key(&b.0) == Some(key))
+    })?;
+    let range = &rest[..offset];
+    if has_comment_mark(range) || has_comment_mark(&start.1) {
+        return None;
+    }
+    Some((range, &start.1, index + 1 + offset))
+}
+
 impl W<'_> {
-    /// Returns the old and the new text of a substitution: a deletion span
-    /// directly before an insertion span, with `x_criticmarkup`.
-    pub(super) fn critic_substitution<'i>(
-        &self,
-        inline: &'i Inline,
-        next: Option<&'i Inline>,
-    ) -> Option<(&'i [Inline], &'i [Inline])> {
-        if !self.has(Extension::XCriticmarkup) || self.plain() {
-            return None;
-        }
-        Some((
-            critic_content(Some(inline), "deletion")?,
-            critic_content(next, "insertion")?,
-        ))
-    }
-
-    /// Returns the range, the text and the index of the end mark of a
-    /// comment that CriticMarkup can show, with `x_criticmarkup`: a
-    /// `comment-start` span at `index` with the comment text, and the
-    /// `comment-end` span of the same comment later in the same list. The
-    /// DOCX reader gives these spans for a Word comment. No other comment
-    /// mark can be in the range, because CriticMarkup comments do not
-    /// overlap. Such a comment keeps its span form.
-    pub(super) fn critic_comment<'i>(
-        &self,
-        inlines: &'i [Inline],
-        index: usize,
-    ) -> Option<(&'i [Inline], &'i [Inline], usize)> {
-        if !self.has(Extension::XCriticmarkup) || self.plain() {
-            return None;
-        }
-        let Some(Inline::Span(start)) = inlines.get(index) else {
-            return None;
-        };
-        if !start.0.has_class("comment-start") {
-            return None;
-        }
-        let key = comment_key(&start.0)?;
-        let rest = inlines.get(index + 1..)?;
-        let offset = rest.iter().position(|inline| {
-            matches!(inline, Inline::Span(b)
-                if b.0.has_class("comment-end") && comment_key(&b.0) == Some(key))
-        })?;
-        let range = &rest[..offset];
-        if has_comment_mark(range) || has_comment_mark(&start.1) {
-            return None;
-        }
-        Some((range, &start.1, index + 1 + offset))
-    }
-
     /// Renders a comment as CriticMarkup: `{==range==}{>>note<<}`, or
     /// `{>>note<<}` when the range is empty. A highlight that covers the
     /// whole range is the `{==…==}` form itself. A highlight of a part of
     /// the range stays a highlight in the range.
-    pub(super) fn critic_note(&mut self, range: &[Inline], note: &[Inline]) -> Result<Doc> {
-        let note = literal("{>>") + self.inline_list(note, false)? + literal("<<}");
+    pub(super) fn critic_note(&mut self, range: &[Inline], note: &[Inline]) -> Result<()> {
         if range.is_empty() {
-            return Ok(note);
+            return self.enclosed(note, "{>>", "<<}");
         }
+        // The notes of the comment take their numbers before the range.
+        let note = self.tape(|w| w.enclosed(note, "{>>", "<<}"))?;
         let range = match range {
             [Inline::Span(b)]
                 if b.0.id.is_empty()
@@ -127,16 +116,17 @@ impl W<'_> {
         };
         let prev_highlight = self.in_critic_highlight;
         self.in_critic_highlight = true;
-        let rendered = self.inline_list(range, false);
+        self.enclosed(range, "{==", "==}")?;
         self.in_critic_highlight = prev_highlight;
-        let range = rendered?;
-        Ok(literal("{==") + range + literal("==}") + note)
+        self.out.append(&note);
+        Ok(())
     }
 
     /// Renders a CriticMarkup substitution: `{~~old~>new~~}`.
-    pub(super) fn critic_pair(&mut self, old: &[Inline], new: &[Inline]) -> Result<Doc> {
-        let old = self.inline_list(old, false)?;
-        let new = self.inline_list(new, false)?;
-        Ok(literal("{~~") + old + literal("~>") + new + literal("~~}"))
+    pub(super) fn critic_pair(&mut self, old: &[Inline], new: &[Inline]) -> Result<()> {
+        self.enclosed(old, "{~~", "~>")?;
+        self.write_inlines(new, false)?;
+        self.out.text("~~}");
+        Ok(())
     }
 }

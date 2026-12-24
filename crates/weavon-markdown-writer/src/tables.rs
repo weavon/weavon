@@ -4,6 +4,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod grid;
+mod lines;
 
 use grid::grid_span_lines;
 use weavon_ast::SortCold as _;
@@ -11,10 +12,7 @@ use weavon_ast::SortCold as _;
 use crate::Result;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Row, Table, Text};
 use weavon_core::{Extension, LogMessage};
-use weavon_layout::{
-    Doc, blankline, cblock, chomp, cr, empty, lblock, literal, nest, nowrap, rblock, real_length,
-    vfill,
-};
+use weavon_layout::{Doc, Tape, cblock, empty, lblock, rblock, real_length, tape_to_doc, vfill};
 
 use crate::W;
 
@@ -215,8 +213,11 @@ impl<'t> Layout<'t> {
 /// The lines of each cell of one row.
 type RowLines = Vec<Vec<Text>>;
 
-/// The documents of the header cells and of the body cells.
-type CellDocs = (Option<Vec<Doc>>, Vec<Vec<Doc>>);
+type Cells<T> = (Option<Vec<T>>, Vec<Vec<T>>);
+
+/// A table can render these at more than one width without a second build of
+/// nested tables.
+type CellDocs = Cells<Doc>;
 
 /// Renders a cell document as lines at a width.
 fn doc_lines(doc: &Doc, width: Option<usize>) -> Vec<Text> {
@@ -419,7 +420,7 @@ fn is_simple_cell(cell: &Cell, breaks_as_spaces: bool) -> bool {
 }
 
 impl W<'_> {
-    pub(crate) fn table(&mut self, block: &Block, table: &Table) -> Result<Doc> {
+    pub(crate) fn table(&mut self, block: &Block, table: &Table) -> Result<()> {
         let blank = Cell {
             attr: Attr::default(),
             align: Alignment::AlignDefault,
@@ -438,7 +439,6 @@ impl W<'_> {
         if rows.saturating_mul(columns) > self.max_table_cells {
             return Err(crate::table_size_error().into());
         }
-        let placed = layout(table, columns);
         let many_heads = table.head.rows.len() > 1;
         let regular = |g: &Grid<'_>| {
             g.head
@@ -450,7 +450,7 @@ impl W<'_> {
         // With no span, Pandoc fills short rows with empty cells, and the
         // header rows after the first one go to the body.
         let g = if !first.has_spans && (many_heads || !regular(&first)) {
-            placed.positions(&first, &blank)
+            layout(table, columns).positions(&first, &blank)
         } else {
             first
         };
@@ -467,14 +467,14 @@ impl W<'_> {
         let plain_ok = rows_ok && !g.has_spans;
         // Only grid and pipe tables can show a table foot.
         let no_foot = g.foot_start.is_none();
-        let (kind, indented) = if !plain_ok {
-            (None, false)
+        let kind = if !plain_ok {
+            None
         } else if !no_foot && self.has(Extension::GridTables) {
-            (Some(Kind::Grid), false)
+            Some(Kind::Grid)
         } else if all_simple && no_widths && no_foot && self.has(Extension::SimpleTables) {
-            (Some(Kind::Simple), true)
+            Some(Kind::Simple)
         } else if all_simple && no_widths && pipe {
-            (Some(Kind::Pipe), false)
+            Some(Kind::Pipe)
         } else if no_foot
             && !g.body.is_empty()
             && self.has(Extension::MultilineTables)
@@ -484,83 +484,59 @@ impl W<'_> {
                 .flatten()
                 .all(|c| c.content.iter().all(|b| matches!(b, Block::Plain(_))))
         {
-            (Some(Kind::Multiline), true)
+            Some(Kind::Multiline)
         } else if self.has(Extension::GridTables) {
-            (Some(Kind::Grid), false)
+            Some(Kind::Grid)
         } else if all_simple && pipe {
-            (Some(Kind::Pipe), false)
+            Some(Kind::Pipe)
         } else {
-            (None, false)
+            None
         };
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the caption before the cells, so the notes of
         // the caption come first. An HTML table also writes the caption in
         // Markdown first: its notes stay in the note list.
-        let caption_doc = self.caption_doc(table)?;
+        let caption = self.tape(|w| w.table_caption(table))?;
         let Some(kind) = kind else {
-            return self.table_fallback(
-                block,
-                &g,
-                &placed,
-                &blank,
-                caption_doc,
-                columns,
-                plain_ok,
-                pipe,
-            );
+            let placed = layout(table, columns);
+            return self.table_fallback(block, &g, &placed, &blank, &caption, plain_ok, pipe);
         };
-        let body = match kind {
-            Kind::Simple => self.simple_doc(&g)?,
-            Kind::Multiline => self.multiline_doc(&g)?,
-            Kind::Pipe => {
-                let lines = self.pipe_lines(&g)?;
-                if lines.is_empty() {
-                    return Ok(caption_doc);
+        let lines = match kind {
+            Kind::Simple | Kind::Multiline => {
+                if matches!(kind, Kind::Simple)
+                    && g.head
+                        .as_ref()
+                        .is_some_and(|cells| !cells.iter().all(|c| c.content.is_empty()))
+                {
+                    self.out.cr();
                 }
-                literal(lines.join("\n")) + cr()
-            }
-            Kind::Grid => {
-                let lines = if many_heads {
-                    self.span_grid_lines(&g, &placed)?
+                self.out.open_nest(2);
+                if matches!(kind, Kind::Simple) {
+                    self.simple_table(&g)?;
                 } else {
-                    self.grid_lines(&g)?
-                };
-                if lines.is_empty() {
-                    return Ok(caption_doc);
+                    self.multiline_table(&g)?;
                 }
-                literal(lines.join("\n")) + cr()
+                self.out.append(&caption);
+                self.out.close();
+                self.out.blankline();
+                return Ok(());
             }
+            Kind::Pipe => self.pipe_lines(&g)?,
+            Kind::Grid if many_heads => self.span_grid_lines(&g, &layout(table, columns))?,
+            Kind::Grid => self.grid_lines(&g)?,
         };
-        let has_head = g
-            .head
-            .as_ref()
-            .is_some_and(|cells| !cells.iter().all(|c| c.content.is_empty()));
-        Ok(Self::wrap_table_doc(
-            kind,
-            indented,
-            has_head,
-            body,
-            caption_doc,
-        ))
+        self.table_lines(&lines, &caption);
+        if !lines.is_empty() {
+            self.out.blankline();
+        }
+        Ok(())
     }
 
-    #[inline(never)]
-    fn wrap_table_doc(
-        kind: Kind,
-        indented: bool,
-        has_head: bool,
-        body: Doc,
-        caption_doc: Doc,
-    ) -> Doc {
-        if indented {
-            let lead = if matches!(kind, Kind::Simple) && has_head {
-                cr()
-            } else {
-                empty()
-            };
-            lead + nest(2, body + caption_doc) + blankline()
-        } else {
-            body + caption_doc + blankline()
+    fn table_lines(&mut self, lines: &[Text], caption: &Tape) {
+        if !lines.is_empty() {
+            self.out.text(&lines.join("\n"));
+            self.out.cr();
         }
+        self.out.append(caption);
     }
 
     #[inline(never)]
@@ -574,18 +550,19 @@ impl W<'_> {
         g: &Grid<'_>,
         placed: &Layout<'_>,
         blank: &Cell,
-        caption_doc: Doc,
-        columns: usize,
+        caption: &Tape,
         plain_ok: bool,
         pipe: bool,
-    ) -> Result<Doc> {
-        let spans_ok = !plain_ok && columns > 0;
+    ) -> Result<()> {
+        let spans_ok = !plain_ok && !g.aligns.is_empty();
         let lines = if spans_ok && self.has(Extension::GridTables) {
             self.span_grid_lines(g, placed)?
         } else if self.has(Extension::RawHtml) {
             // A blank line would end the HTML block in Markdown.
             let html = self.html_text(std::slice::from_ref(block))?;
-            return Ok(literal(crate::blocks::mark_blank_lines(&html)) + blankline());
+            self.out.text(&crate::blocks::mark_blank_lines(&html));
+            self.out.blankline();
+            return Ok(());
         } else if spans_ok && pipe {
             let flat = placed.positions(g, blank);
             let flat_simple = flat
@@ -594,22 +571,21 @@ impl W<'_> {
                 .chain(flat.body.iter())
                 .flatten()
                 .all(|cell| is_simple_cell(cell, self.breaks_as_spaces));
-            if flat_simple {
-                self.pipe_lines(&flat)?
-            } else {
-                return Ok(self.table_placeholder(block, caption_doc));
+            if !flat_simple {
+                self.table_placeholder(block, caption);
+                return Ok(());
             }
+            self.pipe_lines(&flat)?
         } else {
-            return Ok(self.table_placeholder(block, caption_doc));
+            self.table_placeholder(block, caption);
+            return Ok(());
         };
-        if lines.is_empty() {
-            return Ok(caption_doc);
-        }
-        Ok(literal(lines.join("\n")) + cr() + caption_doc)
+        self.table_lines(&lines, caption);
+        Ok(())
     }
 
     #[inline(never)]
-    fn table_placeholder(&mut self, block: &Block, caption_doc: Doc) -> Doc {
+    fn table_placeholder(&mut self, block: &Block, caption: &Tape) {
         let depth = self.max_depth.saturating_sub(self.depth);
         let message = if crate::deeper_than(std::slice::from_ref(block), depth) {
             "...".into_text()
@@ -617,56 +593,72 @@ impl W<'_> {
             weavon_native::show_block(block, depth)
         };
         self.messages.push(LogMessage::BlockNotRendered(message));
-        literal("[TABLE]") + caption_doc
+        self.out.text("[TABLE]");
+        self.out.append(caption);
     }
 
-    /// Builds the caption that follows a table, with the blank lines around
+    /// Writes the caption that follows a table, with the blank lines around
     /// it: the lines of the caption joined by line breaks, then the
     /// attributes of the table.
-    fn caption_doc(&mut self, table: &Table) -> Result<Doc> {
+    fn table_caption(&mut self, table: &Table) -> Result<()> {
         // Pandoc escapes no list marker at the start of a caption line.
-        let lines = self.caption_lines(&table.caption.long, (false, false))?;
-        if lines.empty {
-            return Ok(blankline());
+        let mut empty = false;
+        let caption = self.tape(|w| {
+            empty = w.caption_lines(&table.caption.long, (false, false))?;
+            Ok(())
+        })?;
+        self.out.blankline();
+        if empty {
+            return Ok(());
         }
-        let mut caption = lines.doc;
+        if self.has(Extension::TableCaptions) {
+            self.out.text(": ");
+        }
+        self.out.append(&caption);
         if !table.attr.is_empty() {
-            caption = caption.spaced(self.attr_doc(&self.prefixed(&table.attr)));
+            if !caption.is_empty() {
+                self.out.space();
+            }
+            self.write_attr(&self.prefixed(&table.attr));
         }
-        Ok(if self.has(Extension::TableCaptions) {
-            blankline() + literal(": ") + caption + blankline()
-        } else {
-            blankline() + caption + blankline()
-        })
+        self.out.blankline();
+        Ok(())
     }
 
-    /// Builds the document of the content of a cell.
-    fn cell_doc(&mut self, cell: &Cell) -> Result<Doc> {
+    fn cell_tape(&mut self, cell: &Cell) -> Result<Tape> {
         self.in_table = true;
-        let doc = self.block_list(&cell.content);
+        let tape = self.tape(|w| w.write_blocks(&cell.content));
         self.in_table = false;
-        doc
+        let tape = tape?;
+        self.cell_room = self
+            .cell_room
+            .checked_sub(tape.text_len())
+            .ok_or_else(crate::output_limit_error)?;
+        Ok(tape)
     }
 
-    /// Builds the documents of all cells once, so that a table can render
-    /// them at more than one width without building nested tables again.
-    fn cell_docs(&mut self, g: &Grid<'_>) -> Result<CellDocs> {
-        let mut head = None;
-        if let Some(row) = &g.head {
-            let mut cells = Vec::new();
-            for cell in row {
-                cells.push(self.cell_doc(cell)?);
-            }
-            head = Some(cells);
+    /// Fails when `lines` table lines of `width` characters are larger than
+    /// the output limit.
+    fn check_table_size(&self, width: usize, lines: usize) -> Result<()> {
+        if width.saturating_mul(lines) > self.out.limit() {
+            return Err(crate::output_limit_error().into());
         }
-        let mut body = Vec::new();
-        for row in &g.body {
-            let mut cells = Vec::new();
-            for cell in row {
-                cells.push(self.cell_doc(cell)?);
-            }
-            body.push(cells);
-        }
+        Ok(())
+    }
+
+    fn cell_doc(&mut self, cell: &Cell) -> Result<Doc> {
+        self.cell_tape(cell).map(|tape| tape_to_doc(&tape))
+    }
+
+    fn cells<T>(&mut self, g: &Grid<'_>, cell: impl Fn(&Tape) -> T) -> Result<Cells<T>> {
+        let mut row = |cells: &Vec<&Cell>| -> Result<Vec<T>> {
+            cells
+                .iter()
+                .map(|content| self.cell_tape(content).map(|tape| cell(&tape)))
+                .collect()
+        };
+        let head = g.head.as_ref().map(&mut row).transpose()?;
+        let body = g.body.iter().map(row).collect::<Result<_>>()?;
         Ok((head, body))
     }
 
@@ -731,48 +723,18 @@ impl W<'_> {
         row
     }
 
-    fn simple_doc(&mut self, g: &Grid<'_>) -> Result<Doc> {
-        let mut docs = self.cell_docs(g)?;
-        if g.head
-            .as_ref()
-            .is_some_and(|cells| cells.iter().all(|c| c.content.is_empty()))
-            || docs
-                .0
-                .as_deref()
-                .is_some_and(|cells| cells.iter().all(Doc::is_empty))
-        {
-            docs.0 = None;
-        }
-        let columns = g.aligns.len();
-        // The document width includes spaces that the renderer trims.
-        let widths: Vec<usize> = Self::natural_widths(&docs.0, &docs.1, columns, Doc::offset)
-            .iter()
-            .map(|w| w + 2)
-            .collect();
-        let dashes: String = widths
-            .iter()
-            .map(|w| "-".repeat(*w))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut out = empty();
-        match &docs.0 {
-            Some(cells) => {
-                out += Self::aligned_row_doc(g, &widths, cells)
-                    + cr()
-                    + literal(dashes.clone())
-                    + cr();
+    fn aligned_row(&mut self, g: &Grid<'_>, widths: &[usize], cells: &[Doc]) {
+        let row = Self::aligned_row_doc(g, widths, cells);
+        let width = row.offset();
+        for (index, line) in row.render(None).split('\n').enumerate() {
+            if index > 0 {
+                self.out.newline();
             }
-            None => {
-                out += literal(dashes.clone()) + cr();
+            if !line.is_empty() {
+                self.out.text_sized(line, width);
             }
         }
-        for row in &docs.1 {
-            out += Self::aligned_row_doc(g, &widths, row) + cr();
-        }
-        if docs.0.is_none() {
-            out += literal(dashes) + cr();
-        }
-        Ok(out)
+        self.out.cr();
     }
 
     /// The column widths from the relative widths of the table: a part of
@@ -812,8 +774,8 @@ impl W<'_> {
         )
     }
 
-    fn multiline_doc(&mut self, g: &Grid<'_>) -> Result<Doc> {
-        let mut docs = self.cell_docs(g)?;
+    fn multiline_table(&mut self, g: &Grid<'_>) -> Result<()> {
+        let mut docs = self.cells(g, tape_to_doc)?;
         if g.head
             .as_ref()
             .is_some_and(|cells| cells.iter().all(|c| c.content.is_empty()))
@@ -847,116 +809,26 @@ impl W<'_> {
         } else {
             dashes.clone()
         };
-        let mut out = literal(border.clone()) + cr();
+        self.out.text(&border);
+        self.out.cr();
         if let Some(cells) = &docs.0 {
-            out += Self::aligned_row_doc(g, &widths, cells) + cr() + literal(dashes) + cr();
+            self.aligned_row(g, &widths, cells);
+            self.out.text(&dashes);
+            self.out.cr();
         }
         for (index, row) in docs.1.iter().enumerate() {
+            self.step()?;
             if index > 0 {
-                out += blankline();
+                self.out.blankline();
             }
-            out += Self::aligned_row_doc(g, &widths, row) + cr();
+            self.aligned_row(g, &widths, row);
         }
         if docs.1.len() == 1 {
-            out += blankline();
+            self.out.blankline();
         }
-        out += literal(border) + cr();
-        Ok(out)
-    }
-
-    fn pipe_lines(&mut self, g: &Grid<'_>) -> Result<Vec<Text>> {
-        let docs = self.cell_docs(g)?;
-        let columns = g.aligns.len();
-        let natural: Vec<usize> = Self::natural_widths(&docs.0, &docs.1, columns, Doc::offset)
-            .iter()
-            .map(|w| (*w).max(3))
-            .collect();
-        // Cells are padded when the sum of natural widths fits the line; the
-        // separator switches to relative column widths once natural widths plus
-        // two padding spaces per column exceed the line.
-        let line_cols = crate::run_length(self.opts.columns);
-        let natural_sum: usize = natural.iter().sum();
-        let padded = natural_sum <= line_cols;
-        let has_rel = !matches!(
-            self.variant,
-            crate::Variant::Commonmark | crate::Variant::Markua
-        ) && g.widths.iter().any(|w| *w > 0.0);
-        let sep_widths: Vec<usize> =
-            if has_rel && natural_sum.saturating_add(columns + 1) > line_cols {
-                let room = self
-                    .opts
-                    .columns
-                    .saturating_sub(i64::try_from(columns).unwrap_or(i64::MAX))
-                    .saturating_sub(1);
-                g.widths
-                    .iter()
-                    .map(|w| {
-                        let chars = (room as f64 * w).floor();
-                        if chars.is_finite() && chars > 0.0 {
-                            (chars as usize).min(crate::MAX_RUN)
-                        } else {
-                            0
-                        }
-                    })
-                    .collect()
-            } else if padded {
-                natural.clone()
-            } else {
-                vec![2; columns]
-            };
-        let align_of = |index: usize| {
-            g.aligns
-                .get(index)
-                .copied()
-                .unwrap_or(Alignment::AlignDefault)
-        };
-        let make_row = |cells: &[Doc]| -> Text {
-            if columns == 0 {
-                return text_from("||");
-            }
-            let mut row = literal("|");
-            for index in 0..columns {
-                let cell = cells.get(index).cloned().unwrap_or_else(empty);
-                if padded {
-                    let trimmed = chomp(cell);
-                    let width = natural.get(index).copied().unwrap_or(3) + 2;
-                    row += match align_of(index) {
-                        Alignment::AlignRight => rblock(width, trimmed + literal(" ")),
-                        Alignment::AlignCenter => {
-                            cblock(width, literal(" ") + trimmed + literal(" "))
-                        }
-                        Alignment::AlignLeft | Alignment::AlignDefault => {
-                            lblock(width, literal(" ") + trimmed + literal(" "))
-                        }
-                    } + vfill("");
-                } else {
-                    row += literal(" ") + nowrap(chomp(cell)) + literal(" ");
-                }
-                row += literal("|");
-            }
-            row.render(None).into_text()
-        };
-        let mut sep = if columns == 0 {
-            text_from("||")
-        } else {
-            text_from("|")
-        };
-        for (index, width) in sep_widths.iter().enumerate() {
-            let cell = match align_of(index) {
-                Alignment::AlignLeft => weavon_ast::join_text!(":", "-".repeat(width + 1)),
-                Alignment::AlignRight => weavon_ast::join_text!("-".repeat(width + 1), ":"),
-                Alignment::AlignCenter => weavon_ast::join_text!(":", "-".repeat(*width), ":"),
-                Alignment::AlignDefault => "-".repeat(width + 2),
-            };
-            sep.push_str(&cell);
-            sep.push('|');
-        }
-        let empty_head = vec![empty(); columns];
-        let mut lines = vec![make_row(docs.0.as_deref().unwrap_or(&empty_head)), sep];
-        for row in &docs.1 {
-            lines.push(make_row(row));
-        }
-        Ok(lines)
+        self.out.text(&border);
+        self.out.cr();
+        Ok(())
     }
 }
 

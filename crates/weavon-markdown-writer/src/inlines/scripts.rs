@@ -45,45 +45,32 @@ fn subscript_char(c: char) -> Option<char> {
 }
 
 impl W<'_> {
-    pub(super) fn script(&mut self, content: &[Inline], superscript: bool) -> Result<Doc> {
-        let extension = if superscript {
-            Extension::Superscript
+    pub(super) fn script(&mut self, content: &[Inline], superscript: bool) -> Result<()> {
+        let (extension, mark, open, close) = if superscript {
+            (Extension::Superscript, "^", "<sup>", "</sup>")
         } else {
-            Extension::Subscript
+            (Extension::Subscript, "~", "<sub>", "</sub>")
         };
         if content.is_empty() {
-            return Ok(empty());
+            return Ok(());
         }
-        let markua = self.variant == Variant::Markua;
-        let native = self.has(extension) || self.has(Extension::RawHtml);
         let outer = self.in_script;
         self.in_script = self.variant == Variant::Markdown;
-        let result = if markua {
-            // Markua always has the delimiters, with the spacing of emphasis.
-            let mark = if superscript { "^" } else { "~" };
-            self.delimited(content, mark, mark)
-        } else if native {
-            if self.has(extension) {
-                let mark = if superscript { "^" } else { "~" };
-                self.delimited(content, mark, mark)
-            } else {
-                let tag = if superscript { "sup" } else { "sub" };
-                self.inline_list(content, false).map(|inner| {
-                    literal(weavon_ast::join_text!("<", tag, ">"))
-                        + inner
-                        + literal(weavon_ast::join_text!("</", tag, ">"))
-                })
-            }
+        // Markua always has the delimiters, with the spacing of emphasis.
+        if self.variant == Variant::Markua || self.has(extension) {
+            self.delimited(content, mark, mark)?;
+        } else if self.has(Extension::RawHtml) {
+            self.enclosed(content, open, close)?;
         } else {
-            self.unicode_script_doc(content, superscript)
-        };
+            self.unicode_script_text(content, superscript)?;
+        }
         self.in_script = outer;
-        result
+        Ok(())
     }
 
     /// A superscript or subscript in Unicode characters, or in the form
     /// `^(text)` or `_(text)` when a character has no such form.
-    fn unicode_script_doc(&mut self, content: &[Inline], superscript: bool) -> Result<Doc> {
+    fn unicode_script_text(&mut self, content: &[Inline], superscript: bool) -> Result<()> {
         let map = if superscript {
             superscript_char
         } else {
@@ -92,31 +79,32 @@ impl W<'_> {
         if !self.opts.prefer_ascii
             && let Some(converted) = self.unicode_script(content, map, self.depth)
         {
-            return self.inline_list(&converted, false);
+            return self.write_inlines(&converted, false);
         }
-        let text = self.inline_list(content, false)?.render(None);
+        let text = self.tape(|w| w.write_inlines(content, false))?.render(None);
         // Pandoc maps the text of other inlines with the superscript
         // characters, also in a subscript.
-        let mapped = {
-            let mut out = Text::default();
-            let mut ok = true;
-            for c in text.chars() {
+        let mapped: Option<String> = text
+            .chars()
+            .map(|c| {
                 if is_haskell_space(c) {
-                    out.push(c);
-                } else if let Some(m) = superscript_char(c) {
-                    out.push(m);
+                    Some(c)
                 } else {
-                    ok = false;
-                    break;
+                    superscript_char(c)
                 }
+            })
+            .collect();
+        let text = mapped.unwrap_or_else(|| {
+            let mark = if superscript { "^(" } else { "_(" };
+            weavon_ast::join_text!(mark, "", text, ")")
+        });
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                self.out.cr();
             }
-            ok.then_some(out)
-        };
-        let mark = if superscript { "^(" } else { "_(" };
-        Ok(match mapped {
-            Some(mapped) => lines(&mapped),
-            None => lines(&weavon_ast::join_text!(mark, "", text, ")")),
-        })
+            self.out.text(line);
+        }
+        Ok(())
     }
 
     /// The inlines of a superscript or subscript with the Unicode form of

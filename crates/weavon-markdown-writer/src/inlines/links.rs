@@ -27,17 +27,20 @@ fn valid_label(text: &str) -> bool {
     !text.trim_matches(is_haskell_space).is_empty() && !inner.contains(['[', ']'])
 }
 
-/// The link destination with the title.
-pub(super) fn destination(target: &Target) -> Doc {
-    let url = crate::url_text(&target.url);
-    if target.title.is_empty() {
-        literal(url)
-    } else {
-        literal(url) + literal(weavon_ast::join_text!(" \"", target.title, "\""))
-    }
-}
-
 impl W<'_> {
+    /// Writes the end of an inline link or image after its content.
+    pub(super) fn write_destination(&mut self, target: &Target, attr: Option<&Attr>) {
+        let url = crate::url_text(&target.url);
+        if target.title.is_empty() {
+            self.out.parts(&["](", &url, ")"]);
+        } else {
+            self.out.parts(&["](", &url, " \"", &target.title, "\")"]);
+        }
+        if let Some(attr) = attr {
+            self.write_attr(attr);
+        }
+    }
+
     /// Writes a link. `collapsed` asks for the `[text][]` form of a
     /// reference whose label is its text.
     pub(super) fn link(
@@ -46,7 +49,7 @@ impl W<'_> {
         content: &[Inline],
         target: &Target,
         collapsed: bool,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         if !self.plain()
             && (self.has(Extension::WikilinksTitleAfterPipe)
                 || self.has(Extension::WikilinksTitleBeforePipe))
@@ -54,29 +57,54 @@ impl W<'_> {
         {
             return self.wikilink(attr, content, target);
         }
-        if let Some(doc) = self.try_autolink(attr, content, target)? {
-            return Ok(doc);
+        if self.try_autolink(attr, content, target)? {
+            return Ok(());
         }
-        let images = self.images;
-        let links = self.links;
         let outer_no_shortcut = self.no_shortcut;
-        if collapsed {
-            self.no_shortcut = true;
-        }
-        let inner = self.inline_list(content, false);
-        self.no_shortcut = outer_no_shortcut;
-        let inner = inner?;
-        let has_nested = self.images != images || self.links != links;
-        if !self.plain()
-            && self.variant != Variant::Markua
+        self.no_shortcut |= collapsed;
+        let markdown = !self.plain() && self.variant != Variant::Markua;
+        if self.opts.reference_links {
+            let images = self.images;
+            let links = self.links;
+            let inner = self.tape(|w| w.write_inlines(content, false))?;
+            self.no_shortcut = outer_no_shortcut;
+            let has_nested = self.images != images || self.links != links;
+            self.link_with_inner(attr, &inner, has_nested, target, collapsed);
+        } else if markdown
             && !attr.is_empty()
             && !self.link_attributes()
             && self.has(Extension::RawHtml)
-            && !self.opts.reference_links
         {
-            return self.html_link(attr, content, target);
+            // The notes of the content stay in the note list.
+            self.tape(|w| w.write_inlines(content, false))?;
+            self.no_shortcut = outer_no_shortcut;
+            let link = Inline::link(attr.clone(), content.to_vec(), target.clone());
+            self.write_html(&[weavon_ast::Block::Plain(vec![link])])?;
+        } else {
+            if !self.plain() {
+                self.out.text("[");
+            }
+            self.write_inlines(content, false)?;
+            self.no_shortcut = outer_no_shortcut;
+            self.write_link_end(attr, target);
         }
-        Ok(self.link_with_inner(attr, inner, has_nested, target, collapsed))
+        Ok(())
+    }
+
+    /// Writes the part of an inline link after its content. A link in
+    /// `plain` has no such part.
+    fn write_link_end(&mut self, attr: &Attr, target: &Target) {
+        if self.variant == Variant::Markua {
+            let attrs = self
+                .markua_attrs(attr, "", &target.title)
+                .unwrap_or_default();
+            self.out.parts(&["](", &target.url, ")", &attrs]);
+        } else if !self.plain() {
+            self.links += 1;
+            let shown = self.prefixed(attr);
+            let has_attrs = !attr.is_empty() && self.link_attributes();
+            self.write_destination(target, has_attrs.then_some(&*shown));
+        }
     }
 
     #[inline(never)]
@@ -85,17 +113,13 @@ impl W<'_> {
         attr: &Attr,
         content: &[Inline],
         target: &Target,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let after_pipe = self.has(Extension::WikilinksTitleAfterPipe);
-        let text = if self.upper {
-            Text::from(stringify(content).to_uppercase())
-        } else {
-            stringify(content)
-        };
+        let text = self.shown_text(content);
         let url = &target.url;
         if self.opts.reference_links {
             // The definition takes the Markdown form of the text.
-            let label = self.inline_list(content, false)?.render(None);
+            let label = self.tape(|w| w.write_inlines(content, false))?.render(None);
             let ref_attr = if self.link_attributes() {
                 self.prefixed(attr).into_owned()
             } else {
@@ -103,22 +127,19 @@ impl W<'_> {
             };
             self.add_reference(&label, false, target, attr, ref_attr);
         }
-        Ok(literal(if text == *url {
+        self.out.text(&if text == *url {
             weavon_ast::join_text!("[[", url, "]]")
         } else if after_pipe {
             weavon_ast::join_text!("[[", url, "|", text, "]]")
         } else {
             weavon_ast::join_text!("[[", text, "|", url, "]]")
-        }))
+        });
+        Ok(())
     }
 
-    #[inline(never)]
-    fn try_autolink(
-        &mut self,
-        attr: &Attr,
-        content: &[Inline],
-        target: &Target,
-    ) -> Result<Option<Doc>> {
+    /// Writes the short form of a link whose text is its URL, or returns
+    /// `false` for another link.
+    fn try_autolink(&mut self, attr: &Attr, content: &[Inline], target: &Target) -> Result<bool> {
         // MDX has no autolinks: `<` starts a component.
         if let [Inline::Str(text)] = content
             && !self.has(Extension::XMdxSafe)
@@ -136,26 +157,21 @@ impl W<'_> {
                 text
             };
             if label == shown || label == crate::uri::escape_uri(shown) {
-                return Ok(Some(match self.variant {
-                    Variant::Plain => literal(label),
+                match self.variant {
+                    Variant::Plain => self.out.text(label),
                     // Markua has no autolink form. The link has no reference.
                     Variant::Markua => {
-                        let inner = self.inline_list(content, false)?;
-                        self.markua_link(attr, inner, target)
+                        self.enclosed(content, "[", "")?;
+                        self.write_link_end(attr, target);
                     }
                     Variant::Markdown | Variant::Commonmark => {
-                        literal(weavon_ast::join_text!("<", label, ">"))
+                        self.out.text(&weavon_ast::join_text!("<", label, ">"));
                     }
-                }));
+                }
+                return Ok(true);
             }
         }
-        Ok(None)
-    }
-
-    #[inline(never)]
-    fn html_link(&mut self, attr: &Attr, content: &[Inline], target: &Target) -> Result<Doc> {
-        let link = Inline::link(attr.clone(), content.to_vec(), target.clone());
-        self.html_blocks(&[weavon_ast::Block::Plain(vec![link])])
+        Ok(false)
     }
 
     pub(crate) fn markua_attrs(&self, attr: &Attr, alt: &str, title: &str) -> Option<Text> {
@@ -183,77 +199,59 @@ impl W<'_> {
         (!parts.is_empty()).then(|| format!("{{{}}}", parts.join(", ")).into_text())
     }
 
-    fn markua_link(&self, attr: &Attr, inner: Doc, target: &Target) -> Doc {
-        let attrs = self
-            .markua_attrs(attr, "", &target.title)
-            .unwrap_or_default();
-        literal("[") + inner + literal(format!("]({}){attrs}", target.url))
-    }
-
-    /// Writes a link with rendered content: in `plain` the content alone,
-    /// else an HTML link, a reference or an inline link. `has_image` is
-    /// `true` when the content holds an image, which gives a reference a
-    /// numbered label.
+    /// Writes a link with recorded content: in `plain` the content alone,
+    /// else a reference or an inline link. `numbered` is `true` when the
+    /// content holds a link or an image, which gives a reference a numbered
+    /// label.
     pub(crate) fn link_with_inner(
         &mut self,
         attr: &Attr,
-        inner: Doc,
-        has_image: bool,
+        inner: &Tape,
+        numbered: bool,
         target: &Target,
         collapsed: bool,
-    ) -> Doc {
-        if self.plain() {
-            if self.opts.reference_links {
-                let ref_attr = if !attr.is_empty() && self.link_attributes() {
-                    self.prefixed(attr).into_owned()
-                } else {
-                    Attr::default()
-                };
-                self.add_reference(&inner.render(None), has_image, target, attr, ref_attr);
-            }
-            return inner;
-        }
-        if self.variant == Variant::Markua {
-            // Markua writes the inline form also with reference links, but
-            // the references still list the link.
-            if self.opts.reference_links {
-                self.add_reference(
-                    &inner.render(None),
-                    has_image,
-                    target,
-                    attr,
-                    Attr::default(),
-                );
-            }
-            return self.markua_link(attr, inner, target);
-        }
-        let original = attr;
-        let shown = self.prefixed(attr);
-        let attr = &*shown;
-        self.links += 1;
-        let has_attrs = !attr.is_empty() && self.link_attributes();
+    ) {
+        let inline = self.plain() || self.variant == Variant::Markua;
         if self.opts.reference_links {
-            let label_text = inner.render(None);
-            let ref_attr = if has_attrs {
-                attr.clone()
+            let ref_attr = if self.variant != Variant::Markua && self.link_attributes() {
+                self.prefixed(attr).into_owned()
             } else {
                 Attr::default()
             };
-            let label = self.add_reference(&label_text, has_image, target, original, ref_attr);
-            return if reference_key(&label) != reference_key(&label_text) {
-                literal("[") + inner + literal(weavon_ast::join_text!("][", label, "]"))
-            } else if collapsed {
-                literal("[") + inner + literal("][]")
-            } else {
-                literal("[") + inner + literal("]")
-            };
+            let text = inner.render(None);
+            // Markua writes the inline form also with reference links, but
+            // the references still list the link.
+            let label = self.add_reference(&text, numbered, target, attr, ref_attr);
+            if !inline {
+                self.links += 1;
+                self.write_reference("[", inner, &text, &label, collapsed);
+                return;
+            }
         }
-        let attrs = if has_attrs {
-            self.attr_doc(attr)
+        if !self.plain() {
+            self.out.text("[");
+        }
+        self.out.append(inner);
+        self.write_link_end(attr, target);
+    }
+
+    /// Writes a reference to `label` with the content `inner`, whose text is
+    /// `text`.
+    pub(super) fn write_reference(
+        &mut self,
+        open: &str,
+        inner: &Tape,
+        text: &str,
+        label: &str,
+        collapsed: bool,
+    ) {
+        self.out.text(open);
+        self.out.append(inner);
+        if reference_key(label) != reference_key(text) {
+            self.out.text(&weavon_ast::join_text!("][", label, "]"));
         } else {
-            empty()
-        };
-        literal("[") + inner + literal("](") + destination(target) + literal(")") + attrs
+            self.out.text(if collapsed { "][]" } else { "]" });
+        }
     }
 
     /// Stores a link reference and returns its label. `attr` gives the
