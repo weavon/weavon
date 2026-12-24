@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use weavon_ast::slicing::SliceExt as _;
 
@@ -36,6 +37,16 @@ pub(super) struct Annotated {
     pub all_matched: bool,
 }
 
+/// The effect that a part can have on later parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Effect {
+    None,
+    /// The part can change the meaning of later text.
+    Definition,
+    /// The part shows the start of a tag or a comment that later text can end.
+    OpenTag,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Part {
     pub bytes: usize,
@@ -44,6 +55,7 @@ pub(super) struct Part {
     marks: Vec<Mark>,
     entries: Vec<Entry>,
     pub is_section: bool,
+    pub effect: Effect,
 }
 
 pub(super) struct Rendered {
@@ -53,7 +65,8 @@ pub(super) struct Rendered {
 
 #[derive(Clone, Default)]
 pub(super) struct Page {
-    pub parts: Vec<Part>,
+    /// An edit copies the page, but not the parts that stay equal.
+    pub parts: Vec<Arc<Part>>,
     pub source: Option<super::incremental::Source>,
     pub pdf: Vec<u8>,
     pub known_deps: Option<Vec<PathBuf>>,
@@ -72,7 +85,7 @@ impl Page {
     pub(super) fn html(&self, parts: Range<usize>) -> String {
         let mut line = self.lines_before(parts.start);
         let parts = self.parts.get(parts).unwrap_or_default();
-        let size = |part: &Part| part.html.len() + 64 * part.marks.len();
+        let size = |part: &Arc<Part>| part.html.len() + 64 * part.marks.len();
         let mut out = String::with_capacity(parts.iter().map(size).sum());
         for part in parts {
             part.write(line, &mut out);
@@ -105,15 +118,16 @@ impl Page {
 }
 
 impl Part {
-    pub(super) fn whole(rendered: Rendered) -> Self {
-        Part {
+    pub(super) fn whole(rendered: Rendered) -> Arc<Self> {
+        Arc::new(Part {
             bytes: 0,
             lines: 0,
             html: rendered.html,
             marks: rendered.found.marks,
             entries: rendered.found.entries,
             is_section: false,
-        }
+            effect: Effect::None,
+        })
     }
 
     fn write(&self, line: u32, out: &mut String) {
@@ -148,7 +162,8 @@ pub(super) fn split(
     Rendered { html, found }: &Rendered,
     text: &str,
     can_start: impl Fn(&str, &'static str) -> bool,
-) -> Option<Vec<Part>> {
+    effect: impl Fn(&str, &str) -> Effect,
+) -> Option<Vec<Arc<Part>>> {
     let end = Cut {
         source: text.len(),
         html: found.footnotes.unwrap_or(html.len()),
@@ -175,6 +190,7 @@ pub(super) fn split(
             continue;
         }
         let source = text.get(from.source..to.source)?;
+        let html = html.get(from.html..to.html)?;
         let lines = u32::try_from(source.matches('\n').count()).ok()?;
         let last = lines + u32::from(!source.ends_with('\n'));
         let local = |(start, end): (u32, u32)| {
@@ -205,25 +221,27 @@ pub(super) fn split(
                 })
             })
             .collect::<Option<_>>()?;
-        parts.push(Part {
+        parts.push(Arc::new(Part {
             bytes: source.len(),
             lines,
-            html: html.get(from.html..to.html)?.to_owned(),
+            html: html.to_owned(),
             marks,
             entries,
             is_section,
-        });
+            effect: effect(source, html),
+        }));
         line += lines;
     }
     if end.html < html.len() {
-        parts.push(Part {
+        parts.push(Arc::new(Part {
             bytes: 0,
             lines: 0,
             html: html.at(end.html..).to_owned(),
             marks: Vec::new(),
             entries: Vec::new(),
             is_section: false,
-        });
+            effect: Effect::None,
+        }));
     }
     Some(parts)
 }

@@ -19,6 +19,7 @@
 //! When a rule does not hold, the caller renders the full document.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use weavon::SpanTable;
 use weavon::ast::Pandoc;
@@ -27,7 +28,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::FormatId;
 
 use super::annotate::{annotate, find_tag_end};
-use super::page::{Page, Part, Rendered, split};
+use super::page::{Effect, Page, Part, Rendered, split};
 use super::typst;
 
 const MAX_CHANGED: usize = 32 << 10;
@@ -97,11 +98,15 @@ impl Patch {
     }
 }
 
-pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, Option<Source>) {
+pub(super) fn open(
+    rendered: Rendered,
+    text: String,
+    from: &str,
+) -> (Vec<Arc<Part>>, Option<Source>) {
     let parts = Syntax::parse(from)
         .filter(|_| rendered.found.all_matched && !has_line_attribute(&rendered.html))
         .and_then(|syntax| {
-            let parts = split(&rendered, &text, |text, kind| syntax.can_start(text, kind))?;
+            let parts = syntax.split(&rendered, &text)?;
             let lead = parts.first().filter(|part| !part.is_section);
             let own_text = text.get(lead.map_or(0, |lead| lead.bytes)..)?;
             let is_plain = syntax != Syntax::Latex || !own_text.contains("\\begin{document}");
@@ -122,7 +127,7 @@ pub(super) struct Edit {
     parts: Range<usize>,
     old: Range<usize>,
     new_text: String,
-    changed: Vec<Part>,
+    changed: Vec<Arc<Part>>,
     until: Option<u32>,
     delta: i64,
     has_raw_html: bool,
@@ -168,21 +173,13 @@ impl Edit {
             let mut pages = before.map(|part| &part.html).chain([&changed_html]);
             pages.any(|html| visible(html).any(|text| has_open_mark(html.at(text))))
         };
-        let shows_open_tag = || {
-            let pages = page.parts.iter().map(|part| &part.html);
-            let mut pages = pages.chain([&changed_html]);
-            pages.any(|html| visible(html).any(|text| has_tag_start(html.at(text), "&lt;")))
-        };
+        let mut all_parts = page.parts.iter().chain(&changed);
         if landmarks(&shown_html) != landmarks(&changed_html)
             || bracketed(&shown_html) != bracketed(&changed_html)
             || (syntax == Syntax::Typst
                 && marked_words(old_text).ne(marked_words(new_text))
                 && has_open_mark())
-            || (syntax == Syntax::Markdown
-                && [&source.text, new_text]
-                    .iter()
-                    .any(|text| has_tag_start(text, "<"))
-                && shows_open_tag())
+            || all_parts.any(|part| part.effect == Effect::OpenTag)
             || has_line_attribute(&changed_html)
         {
             return None;
@@ -195,7 +192,8 @@ impl Edit {
             return None;
         }
 
-        let lines = |parts: &[Part]| parts.iter().map(|part| i64::from(part.lines)).sum::<i64>();
+        let lines =
+            |parts: &[Arc<Part>]| parts.iter().map(|part| i64::from(part.lines)).sum::<i64>();
         Some(Self {
             until: (!is_last).then(|| page.lines_before(parts.end) + 1),
             delta: lines(&changed) - lines(shown),
@@ -236,7 +234,7 @@ struct Changed {
 }
 
 impl Changed {
-    fn find(parts: &[Part], source: &Source, new: &str) -> Option<Self> {
+    fn find(parts: &[Arc<Part>], source: &Source, new: &str) -> Option<Self> {
         let old = source.text.as_str();
         if old == new {
             return None;
@@ -287,7 +285,7 @@ impl Changed {
 struct Alone<'a> {
     /// The text before the first section, and each earlier section that has a
     /// definition.
-    before: Vec<&'a Part>,
+    before: Vec<&'a Arc<Part>>,
     before_text: String,
     has_hidden_definition: bool,
     is_last: bool,
@@ -312,7 +310,7 @@ impl<'a> Alone<'a> {
             let text = source.text.get(at..from)?;
             if !part.is_section {
                 alone.has_hidden_definition = syntax.has_defining_command(text);
-            } else if syntax != Syntax::Markdown && syntax.changes_meaning(text) {
+            } else if part.effect == Effect::Definition {
                 // A group that an earlier part opens can end before the edit.
                 depth += syntax.depth(source.text.get(counted..at)?);
                 counted = at;
@@ -343,7 +341,7 @@ impl<'a> Alone<'a> {
         before.chain([FENCE.1, "\n"]).collect()
     }
 
-    fn parts(&self, mut converted: Converted, text: &str, shift: u64) -> Option<Vec<Part>> {
+    fn parts(&self, mut converted: Converted, text: &str, shift: u64) -> Option<Vec<Arc<Part>>> {
         if shift > 0 {
             let before = self.html_before();
             let own = converted.html.strip_prefix(&before)?;
@@ -354,9 +352,9 @@ impl<'a> Alone<'a> {
         if !rendered.found.all_matched || rendered.found.footnotes.is_some() {
             return None;
         }
-        let can_start = |text: &str, kind| self.syntax.can_start(text, kind);
-        let mut parts = split(&rendered, &text, can_start)?;
-        let is_fence = |part: Part| part.bytes == FENCE.0.len() && part.html.trim_end() == FENCE.1;
+        let mut parts = self.syntax.split(&rendered, &text)?;
+        let is_fence =
+            |part: Arc<Part>| part.bytes == FENCE.0.len() && part.html.trim_end() == FENCE.1;
         if !self.is_last && !is_fence(parts.pop()?) {
             return None;
         }
@@ -553,6 +551,20 @@ impl Syntax {
             FormatId::Latex => Some(Self::Latex),
             _ => None,
         }
+    }
+
+    fn split(self, rendered: &Rendered, text: &str) -> Option<Vec<Arc<Part>>> {
+        let can_start = |text: &str, kind| self.can_start(text, kind);
+        split(rendered, text, can_start, |text, html| {
+            let shows_tag = |at: Range<usize>| has_tag_start(html.at(at), "&lt;");
+            match self {
+                Self::Typst | Self::Latex if self.changes_meaning(text) => Effect::Definition,
+                Self::Markdown if has_tag_start(text, "<") && visible(html).any(shows_tag) => {
+                    Effect::OpenTag
+                }
+                _ => Effect::None,
+            }
+        })
     }
 
     fn can_start(self, text: &str, kind: &str) -> bool {
