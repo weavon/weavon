@@ -236,15 +236,9 @@ fn writer_fields(options: &WriterOptions) -> Vec<(&'static str, Field<'_>)> {
 }
 
 /// Converts a template value to Lua. The depth limit applies to lists and maps.
-fn push_template_value(
-    lua: &Lua,
-    value: &Val,
-    level: usize,
-    max_depth: usize,
-) -> mlua::Result<Value> {
+fn push_template_value(lua: &Lua, value: &Val, level: usize, max_depth: usize) -> Peek<Value> {
     Ok(match value {
-        Val::Simple(doc) => crate::layout::userdata(lua, doc.clone())
-            .map_err(|error| mlua::Error::runtime(error.text()))?,
+        Val::Simple(doc) => crate::layout::userdata(lua, doc.clone()).map_err(PeekError::thrown)?,
         Val::List(items) => {
             let level = inner_level(level, max_depth)?;
             let mut values = Vec::with_capacity(items.len());
@@ -264,9 +258,9 @@ fn push_template_value(
     })
 }
 
-fn inner_level(level: usize, max_depth: usize) -> mlua::Result<usize> {
+fn inner_level(level: usize, max_depth: usize) -> Peek<usize> {
     if level >= max_depth {
-        return Err(mlua::Error::runtime(crate::peek::depth_message(max_depth)));
+        return Err(PeekError::throw(crate::peek::depth_message(max_depth)));
     }
     crate::bridge::ensure_stack(0)?;
     Ok(level + 1)
@@ -277,7 +271,7 @@ fn push_context(
     context: &TemplateContext,
     level: usize,
     max_depth: usize,
-) -> mlua::Result<Table> {
+) -> Peek<Table> {
     let table = crate::template::context_table(lua)?;
     for (name, value) in &context.0 {
         push::set_value(
@@ -289,7 +283,7 @@ fn push_context(
     Ok(table)
 }
 
-fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value> {
+fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> Peek<Value> {
     Ok(match field {
         Field::Boolean(value) => Value::Boolean(*value),
         Field::Integer(value) => Value::Integer(*value),
@@ -346,7 +340,7 @@ pub(crate) fn reader_object(
     cx: &Cx,
     options: &ReaderOptions,
     extensions: Option<&[Text]>,
-) -> mlua::Result<Value> {
+) -> Peek<Value> {
     new_host(
         cx.lua,
         LuaReaderOptions(
@@ -361,7 +355,7 @@ pub(crate) fn writer_object(
     cx: &Cx,
     options: &WriterOptions,
     extensions: Option<&[Text]>,
-) -> mlua::Result<Value> {
+) -> Peek<Value> {
     let variables = push_field(cx.lua, &Field::Variables(&options.variables), cx.max_depth)?;
     let object = new_host(
         cx.lua,
@@ -380,7 +374,7 @@ pub(crate) fn set_globals(
     reader: &ReaderOptions,
     writer: &WriterOptions,
     max_depth: usize,
-) -> mlua::Result<()> {
+) -> Peek<()> {
     let globals = lua.globals();
     push::set_value(
         &globals,
@@ -574,14 +568,14 @@ fn show_reader(
     )
 }
 
-fn push_opt_color(lua: &Lua, color: Option<Color>) -> mlua::Result<Value> {
+fn push_opt_color(lua: &Lua, color: Option<Color>) -> Peek<Value> {
     match color {
         Some(color) => push::text(lua, &color.to_string()),
         None => Ok(crate::json::null()),
     }
 }
 
-fn push_highlight_style(lua: &Lua, style: &Style) -> mlua::Result<Value> {
+fn push_highlight_style(lua: &Lua, style: &Style) -> Peek<Value> {
     let table = lua.create_table()?;
     push::set_value(
         &table,

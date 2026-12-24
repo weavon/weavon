@@ -27,7 +27,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             Some(ImageType::Webp) => "webp",
             None => return Ok(Value::Nil),
         };
-        return Ok(push::text(lua, name)?);
+        return push::text(lua, name);
     }
     let options = call
         .optional(1, "opts", |v| {

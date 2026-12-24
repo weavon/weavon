@@ -102,10 +102,7 @@ fn check_doc_budget(lua: &Lua, extra: usize) -> Peek<()> {
     if total() > live.limit {
         return Err(size_error());
     }
-    crate::tree::check_can_alloc_lua(lua, extra).map_err(|err| match err {
-        mlua::Error::MemoryError(msg) => PeekError::string_error(msg),
-        other => other.into(),
-    })
+    crate::tree::check_can_alloc_lua(lua, extra)
 }
 
 fn render_limit(lua: &Lua) -> usize {
@@ -137,12 +134,9 @@ pub(crate) fn userdata(lua: &Lua, doc: Doc) -> Peek<Value> {
     if total > live.limit {
         return Err(size_error());
     }
-    let alloc = crate::tree::alloc_lua(lua, bytes).map_err(|err| match err {
-        mlua::Error::MemoryError(msg) => PeekError::string_error(msg),
-        other => other.into(),
-    })?;
+    let alloc = crate::tree::alloc_lua(lua, bytes)?;
     live.used.set(total);
-    Ok(new_host(
+    new_host(
         lua,
         LuaDoc {
             doc,
@@ -150,17 +144,17 @@ pub(crate) fn userdata(lua: &Lua, doc: Doc) -> Peek<Value> {
             bytes,
             _alloc: alloc,
         },
-    )?)
+    )
 }
 
-pub(crate) fn install_constants(lua: &Lua, table: &Table) -> mlua::Result<()> {
+pub(crate) fn install_constants(lua: &Lua, table: &Table) -> Peek<()> {
     for (name, doc) in [
         ("empty", layout::empty()),
         ("space", layout::space()),
         ("cr", layout::cr()),
         ("blankline", layout::blankline()),
     ] {
-        let value = userdata(lua, doc).map_err(|error| mlua::Error::RuntimeError(error.text()))?;
+        let value = userdata(lua, doc)?;
         crate::push::raw_set_value(table, name, value)?;
     }
     Ok(())
@@ -239,7 +233,7 @@ fn render(call: &Call, value: &Value) -> Peek<Value> {
     }
     .ok_or_else(size_error)?;
     crate::runtime::charge_host_work(call.cx.lua, (text.len() as u64).saturating_mul(4).max(1))?;
-    Ok(push::text(call.cx.lua, &text)?)
+    push::text(call.cx.lua, &text)
 }
 
 fn equal(lua: &Lua, a: &Value, b: &Value) -> bool {
@@ -425,7 +419,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                             cx.lua,
                             (text.len() as u64).saturating_mul(4).max(1),
                         )?;
-                        return Ok(push::text(cx.lua, &text)?);
+                        return push::text(cx.lua, &text);
                     },
                     "update_column" => {
                         let column = call.integral(1, "i")? as isize;

@@ -26,7 +26,7 @@ use crate::push;
 use crate::tree::{
     SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation, SCitationData,
     SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData, STable,
-    STableBody, STableBodyData, STableFoot, STableHead, STableSectionData, Stats, blocks_stats,
+    STableBody, STableBodyData, STableSection, STableSectionData, Stats, blocks_stats,
     inlines_stats,
 };
 use crate::typed::{cache_of, with_node};

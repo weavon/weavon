@@ -13,7 +13,7 @@ use weavon_core::{Context, LogMessage, MediaItem, error::io_error};
 use crate::construct::Call;
 use crate::host::Host;
 use crate::peek::{Cx, Peek, PeekError, is_none, mismatch};
-use crate::tree::{AstAlloc, alloc_peek, check_can_alloc_peek};
+use crate::tree::{AstAlloc, alloc_lua, check_can_alloc_lua};
 use crate::{push, walk::check_document};
 
 /// Tracks live bytes inserted into `context.media` by this Lua state so
@@ -43,12 +43,12 @@ fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<A
         .and_then(|allocs| allocs.0.get(path).map(AstAlloc::bytes))
         .unwrap_or(0);
     if new_bytes > old_bytes {
-        check_can_alloc_peek(cx, new_bytes - old_bytes)?;
+        check_can_alloc_lua(cx.lua, new_bytes - old_bytes)?;
     }
     if let Some(mut allocs) = cx.lua.app_data_mut::<MediaAllocs>() {
         allocs.0.remove(path);
     }
-    alloc_peek(cx, new_bytes)
+    alloc_lua(cx.lua, new_bytes)
 }
 
 fn record_media_alloc(lua: &Lua, path: Text, alloc: Option<AstAlloc>) {
@@ -132,7 +132,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                         .map(|(_, item)| item.contents.len())
                         .fold(0usize, usize::saturating_add))
                 })?;
-                check_can_alloc_peek(cx, total_bytes)?;
+                check_can_alloc_lua(cx.lua, total_bytes)?;
                 crate::runtime::charge_host_work(lua, (total_bytes as u64).min(100_000_000))?;
             }
             let snapshot = host.context(|context| {
@@ -190,7 +190,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             } else {
                 raw.len().saturating_mul(2)
             };
-            check_can_alloc_peek(cx, est)?;
+            check_can_alloc_lua(cx.lua, est)?;
             crate::runtime::charge_host_work(lua, (raw.len() as u64).min(100_000_000))?;
             Ok(vec![push::text(lua, &data_uri(&mime, &raw))?])
         },

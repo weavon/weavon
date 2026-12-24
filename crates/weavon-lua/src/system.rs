@@ -536,7 +536,7 @@ fn process_options(cx: &Cx, value: &Value) -> Peek<ProcessOptions> {
     let Value::Table(table) = value else {
         return Err(mismatch(cx.lua, "table", value));
     };
-    let field = |name: &str| -> Peek<Value> { Ok(crate::push::raw_get_value(table, name)?) };
+    let field = |name: &str| -> Peek<Value> { crate::push::raw_get_value(table, name) };
     let environment = match field("env")? {
         Value::Nil => None,
         value => Some(within_field("env", string_pairs(cx, &value))?),

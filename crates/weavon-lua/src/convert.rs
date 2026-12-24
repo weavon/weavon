@@ -88,7 +88,7 @@ struct Flavored {
 
 /// Returns `pandoc.readers`: each name of Pandoc that `lookup` knows, with
 /// the value `text` or `bytestring`.
-pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> mlua::Result<Table> {
+pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> Peek<Table> {
     let table = lua.create_table()?;
     for name in crate::chunks::reader_names().split('|') {
         match lookup(name) {
@@ -101,7 +101,7 @@ pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> mlua::Result<Tab
 }
 
 /// Returns `pandoc.writers`, as [`readers_table`] does for the readers.
-pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> mlua::Result<Table> {
+pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> Peek<Table> {
     let table = lua.create_table()?;
     for name in crate::chunks::writer_names().split('|') {
         match lookup(name) {

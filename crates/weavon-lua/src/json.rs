@@ -54,7 +54,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             .map_err(|error| error.with_argument("object", call.name))?;
             let out = write(cx, &json, &tracker)?;
             drop(json);
-            crate::tree::check_can_alloc_peek(cx, out.capacity().saturating_add(out.len()))?;
+            crate::tree::check_can_alloc_lua(cx.lua, out.capacity().saturating_add(out.len()))?;
             Ok(vec![push::text(lua, &out)?])
         }
         "decode" => {
@@ -77,7 +77,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let typed = is_none_or_nil(&typed) || !matches!(typed, Value::Boolean(false));
             if typed && may_be_typed_json(text) {
                 crate::runtime::charge_host_work(lua, (text.len() as u64).min(100_000_000))?;
-                crate::tree::check_can_alloc_peek(cx, text.len().saturating_mul(4))?;
+                crate::tree::check_can_alloc_lua(cx.lua, text.len().saturating_mul(4))?;
                 if let Some(value) = decode_typed(cx, text)? {
                     return Ok(vec![value]);
                 }
@@ -145,7 +145,7 @@ impl EncodeTracker {
         self.bytes = self.bytes.saturating_add(add_bytes);
         if self.steps.is_multiple_of(1024) || add_bytes >= 4096 {
             crate::runtime::charge_host_work(cx.lua, 1024)?;
-            crate::tree::check_can_alloc_peek(cx, self.bytes)?;
+            crate::tree::check_can_alloc_lua(cx.lua, self.bytes)?;
         }
         Ok(())
     }
@@ -230,10 +230,10 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
                 Node::Cell(cell) => element_json(&cell.to_ast(), levels, max_depth, value_to_json)?,
                 Node::Row(row) => element_json(&row.to_ast(), levels, max_depth, value_to_json)?,
                 Node::TableHead(head) => {
-                    element_json(&head.to_ast(), levels, max_depth, value_to_json)?
+                    element_json(&head.to_head(), levels, max_depth, value_to_json)?
                 }
                 Node::TableFoot(foot) => {
-                    element_json(&foot.to_ast(), levels, max_depth, value_to_json)?
+                    element_json(&foot.to_foot(), levels, max_depth, value_to_json)?
                 }
                 Node::TableBody(body) => {
                     element_json(&body.to_ast(), levels, max_depth, value_to_json)?
@@ -251,7 +251,7 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
     })
 }
 
-fn has_call(table: &Table) -> mlua::Result<bool> {
+fn has_call(table: &Table) -> Peek<bool> {
     Ok(match table.metatable() {
         Some(metatable) => !matches!(push::raw_get_value(&metatable, "__call")?, Value::Nil),
         None => false,
@@ -354,7 +354,7 @@ fn custom_json(
     )?;
     let tape = max_tape_bytes(text, values);
     if tape >= 4096 {
-        crate::tree::check_can_alloc_peek(cx, tracker.bytes.saturating_add(tape))?;
+        crate::tree::check_can_alloc_lua(cx.lua, tracker.bytes.saturating_add(tape))?;
     }
     let limit = json_depth(cx.max_depth);
     let json = crate::bridge::on_enough_stack(cx.max_depth, || {
@@ -478,7 +478,7 @@ impl Writer<'_> {
 
     fn check_can_grow(&self, bytes: usize) -> Peek<()> {
         let used = self.json_bytes.saturating_add(self.out.len());
-        crate::tree::check_can_alloc_peek(self.cx, used.saturating_add(bytes))
+        crate::tree::check_can_alloc_lua(self.cx.lua, used.saturating_add(bytes))
     }
 
     fn string(&mut self, text: &str) -> Peek<()> {

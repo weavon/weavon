@@ -85,7 +85,7 @@ fn read(cx: &Cx, value: &Value) -> Peek<SimpleTable> {
     })
 }
 
-fn push_cells(lua: &Lua, cells: &[Vec<Block>]) -> mlua::Result<Value> {
+fn push_cells(lua: &Lua, cells: &[Vec<Block>]) -> Peek<Value> {
     push::list(lua, cells, |lua, cell| push::blocks(lua, cell))
 }
 
@@ -113,7 +113,7 @@ fn get_field(lua: &Lua, object: &Value, table: &SimpleTable, key: &Value) -> Pee
 }
 
 fn userdata(lua: &Lua, table: SimpleTable) -> Peek<Value> {
-    Ok(new_host(lua, LuaSimpleTable(table))?)
+    new_host(lua, LuaSimpleTable(table))
 }
 
 fn show_list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
@@ -263,7 +263,7 @@ fn property(call: &Call) -> Peek<Value> {
     let key = call.argument(1);
     if let Value::String(name) = &key {
         match (&*name.as_bytes(), call.name) {
-            (b"t", "get") => return Ok(push::text(call.cx.lua, "SimpleTable")?),
+            (b"t", "get") => return push::text(call.cx.lua, "SimpleTable"),
             (b"t", _) => {
                 return Err(PeekError::string_error(
                     "'t' is a read-only property.".into(),

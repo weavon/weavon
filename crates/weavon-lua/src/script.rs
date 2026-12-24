@@ -401,7 +401,7 @@ fn traced_value(cx: &Cx, function: Value, arguments: MultiValue) -> Peek<MultiVa
 /// The `Sources` value of a custom reader: a `Sources` list of `Source`
 /// userdata values with `pandoc.List` methods and `__tostring`.
 fn push_sources(cx: &Cx, sources: &Sources) -> Peek<Value> {
-    Ok(crate::source::push_sources(cx.lua, sources)?)
+    crate::source::push_sources(cx.lua, sources)
 }
 
 /// The command line of `pandoc lua`, which gives the global `arg`.

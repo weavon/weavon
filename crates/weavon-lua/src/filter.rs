@@ -818,7 +818,7 @@ fn system_result(lua: &Lua, result: Peek<Vec<Value>>) -> mlua::Result<MultiValue
     Ok(MultiValue::from_vec(values))
 }
 
-fn opt_text_value(lua: &Lua, value: Option<&str>) -> mlua::Result<Value> {
+fn opt_text_value(lua: &Lua, value: Option<&str>) -> Peek<Value> {
     match value {
         Some(text) => crate::push::text(lua, text),
         None => Ok(Value::Nil),
@@ -916,7 +916,7 @@ pub(crate) fn set_globals(
     set_value(&metatable, "__index", Value::Function(index))?;
     let proxy = lua.create_table()?;
     proxy.set_metatable(Some(metatable))?;
-    set_value(&globals, "PANDOC_STATE", Value::Table(proxy))
+    Ok(set_value(&globals, "PANDOC_STATE", Value::Table(proxy))?)
 }
 
 /// Returns the display name of `path` exposed to sandboxed Lua scripts: the

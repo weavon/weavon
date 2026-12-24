@@ -9,6 +9,12 @@ pub(super) enum LuaParseErr {
     Error(PeekError),
 }
 
+impl From<PeekError> for LuaParseErr {
+    fn from(err: PeekError) -> Self {
+        LuaParseErr::Error(err)
+    }
+}
+
 impl From<mlua::Error> for LuaParseErr {
     fn from(err: mlua::Error) -> Self {
         LuaParseErr::Error(err.into())

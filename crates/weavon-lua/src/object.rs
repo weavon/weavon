@@ -18,7 +18,7 @@ use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::properties::set_property;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SCaption, SCell, SCitation, SInline, SPandoc, SRow, STableBody,
-    STableFoot, STableHead, SVersion, Stats,
+    STableSection, SVersion, Stats,
 };
 use crate::typed::{cache_of, node_type_name, with_node};
 use crate::walk::check_node;
@@ -38,8 +38,8 @@ pub(crate) enum Node {
     ListAttributes(ListAttributes),
     Cell(SCell),
     Row(SRow),
-    TableHead(STableHead),
-    TableFoot(STableFoot),
+    TableHead(STableSection),
+    TableFoot(STableSection),
     TableBody(STableBody),
     Caption(SCaption),
     Version(SVersion),
@@ -131,33 +131,32 @@ impl Cx<'_> {
 
     fn object_value(&self, type_name: &str, value: &Value) -> Peek<Node> {
         let base = || {
-            with_node(self.lua, value, |node| self.clone_node(node))
-                .unwrap_or_else(|| Err(mismatch(self.lua, type_name, value)))
+            with_node(self.lua, value, |node| {
+                (node.type_name() == type_name).then(|| self.clone_node(node))
+            })
+            .flatten()
+            .unwrap_or_else(|| Err(mismatch(self.lua, type_name, value)))
+        };
+        let is_version = type_name == "Version";
+        let Some(cache) = cache_of(self.lua, value).filter(|cache| is_version || !cache.is_empty())
+        else {
+            return base();
         };
         if node_type_name(self.lua, value) != Some(type_name) {
             return Err(mismatch(self.lua, type_name, value));
         }
-        let Value::UserData(userdata) = value else {
-            return base();
-        };
-        if type_name == "Version" {
-            if let Some(cache) = cache_of(self.lua, value) {
-                let mut parts = Vec::new();
-                for index in 1.. {
-                    let item = crate::push::raw_get_index(&cache, index)?;
-                    if item.is_nil() {
-                        break;
-                    }
-                    parts.push(self.integral(&item)?);
+        if is_version {
+            let mut parts = Vec::new();
+            for index in 1.. {
+                let item = crate::push::raw_get_index(&cache, index)?;
+                if item.is_nil() {
+                    break;
                 }
-                return Ok(Node::Version(SVersion::new_lua(self.lua, parts)?));
+                parts.push(self.integral(&item)?);
             }
-            return base();
+            return Ok(Node::Version(SVersion::new_lua(self.lua, parts)?));
         }
-        let Some(cache) = cache_of(self.lua, value).filter(|cache| !cache.is_empty()) else {
-            return base();
-        };
-        let address = userdata.to_pointer() as usize;
+        let address = value.to_pointer() as usize;
         let Some(active) = active_objects(self.lua) else {
             return Err(PeekError::throw(
                 "internal error: no list of active objects".into(),

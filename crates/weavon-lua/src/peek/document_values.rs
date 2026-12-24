@@ -12,7 +12,7 @@ use super::{
 use crate::object::Node;
 use crate::tree::{
     SCaption, SCaptionData, SCell, SCellData, SCitation, SMeta, SMetaValue, SPandoc, SRow,
-    SRowData, STableBody, STableBodyData, STableFoot, STableHead,
+    SRowData, STableBody, STableBodyData, STableSection,
 };
 
 impl Cx<'_> {
@@ -283,7 +283,7 @@ impl Cx<'_> {
     }
 
     /// Reads a shared `TableHead` object.
-    pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableHead> {
+    pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableSection> {
         match self.object("TableHead", value)? {
             Node::TableHead(head) => Ok(head),
             _ => Err(mismatch(self.lua, "TableHead", value)),
@@ -291,7 +291,7 @@ impl Cx<'_> {
     }
 
     /// Reads a shared `TableFoot` object.
-    pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableFoot> {
+    pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableSection> {
         match self.object("TableFoot", value)? {
             Node::TableFoot(foot) => Ok(foot),
             _ => Err(mismatch(self.lua, "TableFoot", value)),

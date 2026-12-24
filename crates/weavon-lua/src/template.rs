@@ -60,7 +60,7 @@ impl Drop for LuaTemplate {
     }
 }
 
-pub(crate) fn userdata(lua: &Lua, template: Template) -> mlua::Result<Value> {
+pub(crate) fn userdata(lua: &Lua, template: Template) -> Peek<Value> {
     let live = match lua.app_data_ref::<LiveBytes>() {
         Some(live) => LiveBytes::clone(&live),
         None => {
@@ -72,7 +72,7 @@ pub(crate) fn userdata(lua: &Lua, template: Template) -> mlua::Result<Value> {
     let bytes = template.estimated_size();
     let total = live.used.get().saturating_add(bytes);
     if total > live.limit {
-        return Err(mlua::Error::RuntimeError(
+        return Err(PeekError::throw(
             "compiled templates exceeded live size limit".into(),
         ));
     }
@@ -225,19 +225,16 @@ pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
                     | FormatId::Xml
             )
         ) {
-            return Ok(push::text(cx.lua, "")?);
+            return push::text(cx.lua, "");
         }
         weavon_ast::join_text!("default.", template_format(&name))
     } else {
         if let Some(text) = read_text(host, &name, limit)? {
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         name.rsplit('/').next().unwrap_or(&name).to_owned()
     };
-    Ok(push::text(
-        cx.lua,
-        &data_template(host, &data_name, limit)?,
-    )?)
+    push::text(cx.lua, &data_template(host, &data_name, limit)?)
 }
 
 fn template_format(format: &str) -> &str {
@@ -317,10 +314,7 @@ pub(crate) fn compile_userdata(call: &Call, host: &mut Context) -> Peek<Value> {
     let source = call.required(0, "template", |v| call.cx.text(v))?;
     let path = call.optional(1, "path", |v| call.cx.text(v))?;
     let template = compile(call.cx, &source, path.as_deref(), Some(host))?;
-    userdata(call.cx.lua, template).map_err(|error| match error {
-        mlua::Error::RuntimeError(text) => PeekError::throw(text),
-        other => other.into(),
-    })
+    userdata(call.cx.lua, template)
 }
 
 fn compile(
@@ -430,7 +424,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &mut ContextBudg
     })
 }
 
-pub(crate) fn context_table(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn context_table(lua: &Lua) -> Peek<Table> {
     let table = lua.create_table()?;
     let metatable = lua.create_table()?;
     push::raw_set_text(lua, &metatable, "__name", "pandoc Context")?;

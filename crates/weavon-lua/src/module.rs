@@ -55,7 +55,7 @@ fn cx(lua: &Lua) -> Cx<'_> {
 /// Makes the `pandoc` module and its globals in a Lua state.
 ///
 /// `max_depth` is the largest nesting depth of a document value.
-pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
+pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     lua.set_app_data(Settings {
         max_depth,
         active_walks: Cell::new(0),
@@ -115,7 +115,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
                 Value::String(s) => s,
                 other => lua.create_string(other.to_string()?)?,
             };
-            new_host(lua, crate::log::LuaError(text))
+            Ok(new_host(lua, crate::log::LuaError(text))?)
         })?),
     )?;
     push::set_value(
@@ -202,7 +202,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
 
 /// Resets per-document runtime bookkeeping stored in `lua`'s app data and
 /// refreshes immutable version globals before reusing a pooled Lua state.
-pub(crate) fn reset_runtime_state(lua: &Lua) -> mlua::Result<()> {
+pub(crate) fn reset_runtime_state(lua: &Lua) -> Peek<()> {
     if let Some(settings) = lua.app_data_ref::<Settings>() {
         settings.active_walks.set(0);
     }
@@ -228,7 +228,7 @@ pub(crate) fn reset_runtime_state(lua: &Lua) -> mlua::Result<()> {
 
 /// Makes the table that tells the prelude the members of each object type.
 #[inline(never)]
-fn type_tables(lua: &Lua) -> mlua::Result<Table> {
+fn type_tables(lua: &Lua) -> Peek<Table> {
     let types = lua.create_table()?;
     for line in crate::chunks::type_specs().lines() {
         let mut parts = line.split('|');
@@ -446,7 +446,7 @@ fn property(cx: &Cx, object: &Value, key: &str, has_changes: bool) -> Peek<Value
     if has_changes {
         let type_name = node_type_name(cx.lua, object).unwrap_or("");
         let node = cx.object(type_name, object).map_err(PeekError::thrown)?;
-        return Ok(get_property(cx.lua, &node, key)?);
+        return get_property(cx.lua, &node, key);
     }
     Ok(
         with_node(cx.lua, object, |node| get_property(cx.lua, node, key))
@@ -653,7 +653,7 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
                 1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
             )?;
             let text = show_node(&node, cx.max_depth)?.unwrap_or_default();
-            return Ok(push::text(lua, &text)?);
+            return push::text(lua, &text);
         }
         "normalize" => {
             if let Node::Pandoc(doc) = &mut node {
@@ -675,7 +675,7 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
             )));
         }
     }
-    Ok(new_object(lua, node)?)
+    new_object(lua, node)
 }
 
 /// The operations of a `Version` object.
@@ -806,8 +806,8 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
             text.push_str(&stringify_blocks(&blocks_to_ast(&caption.data().long)));
             Ok(text)
         }
-        Some(Node::TableHead(head)) => Ok(stringify_rows(&head.to_ast().rows)),
-        Some(Node::TableFoot(foot)) => Ok(stringify_rows(&foot.to_ast().rows)),
+        Some(Node::TableHead(head)) => Ok(stringify_rows(&head.to_head().rows)),
+        Some(Node::TableFoot(foot)) => Ok(stringify_rows(&foot.to_foot().rows)),
         Some(Node::Attr(_) | Node::ListAttributes(_)) => Ok(String::new()),
         Some(_) => Err(mismatch(cx.lua, "table", value).thrown()),
         None if is_none_or_nil(value)
@@ -856,7 +856,7 @@ fn stringify_document(doc: &Pandoc) -> String {
 }
 
 /// Makes the list `PANDOC_STATE.FIELD` from strings.
-pub(crate) fn string_list(lua: &Lua, items: &[Text]) -> mlua::Result<Value> {
+pub(crate) fn string_list(lua: &Lua, items: &[Text]) -> Peek<Value> {
     push::list(lua, items, |lua, item| push::text(lua, item))
 }
 

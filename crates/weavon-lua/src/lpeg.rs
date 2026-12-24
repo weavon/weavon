@@ -90,7 +90,7 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
             .set_name("=weavon lpeg")
             .exec()?;
     }
-    crate::push::set_value(&globals, "re", Value::Table(re))
+    Ok(crate::push::set_value(&globals, "re", Value::Table(re))?)
 }
 
 /// Loads `re.lua` as a function that returns the module.

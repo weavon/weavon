@@ -38,6 +38,8 @@ enum PeekErrorKind {
     /// A plain Lua string error that is final (no caller tries a different form or adds a context),
     /// such as unknown or read-only property errors in `__newindex`.
     StringError(String),
+    /// An allocation above the memory limit, which is a string for Lua, as in each Lua state.
+    Memory(String),
     /// A fatal OS/process error that stops the program with exit code 1 even inside `pcall`.
     Fatal(String),
 }
@@ -64,6 +66,13 @@ impl PeekError {
         PeekError(Box::new(PeekErrorKind::StringError(message)))
     }
 
+    /// Makes the error of an allocation above the memory limit.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn memory(message: String) -> Self {
+        PeekError(Box::new(PeekErrorKind::Memory(message)))
+    }
+
     /// Makes a fatal error that stops the script with exit code 1.
     #[cold]
     #[inline(never)]
@@ -87,7 +96,7 @@ impl PeekError {
     /// Converts this error into the Lua error value (`PandocError` userdata or string).
     #[cold]
     #[inline(never)]
-    pub(crate) fn to_lua_value(&self, lua: &Lua) -> mlua::Result<Value> {
+    pub(crate) fn to_lua_value(&self, lua: &Lua) -> Peek<Value> {
         let text = lua.create_string(self.text())?;
         if self.is_pandoc_error() {
             crate::typed::new_host(lua, crate::log::LuaError(text))
@@ -146,6 +155,7 @@ impl PeekError {
         match self.0.as_ref() {
             PeekErrorKind::Thrown(message)
             | PeekErrorKind::StringError(message)
+            | PeekErrorKind::Memory(message)
             | PeekErrorKind::Fatal(message) => message.clone(),
             PeekErrorKind::Failure { message, context } => {
                 let mut text = message.clone();
@@ -223,8 +233,19 @@ impl From<mlua::Error> for PeekError {
     #[inline(never)]
     fn from(error: mlua::Error) -> Self {
         match error {
-            mlua::Error::MemoryError(msg) => Self::string_error(msg),
+            mlua::Error::MemoryError(msg) => Self::memory(msg),
             other => Self::throw(runtime::message(&other)),
+        }
+    }
+}
+
+impl From<PeekError> for mlua::Error {
+    #[cold]
+    #[inline(never)]
+    fn from(error: PeekError) -> Self {
+        match *error.0 {
+            PeekErrorKind::Memory(message) => Self::MemoryError(message),
+            _ => Self::RuntimeError(error.text()),
         }
     }
 }
@@ -536,7 +557,7 @@ impl Cx<'_> {
     #[inline(never)]
     fn raw_field(&self, value: &Value, name: &str) -> Peek<Value> {
         let table = self.raw_table(value)?;
-        Ok(crate::push::raw_get_value(table, name)?)
+        crate::push::raw_get_value(table, name)
     }
 
     fn field<T>(&self, value: &Value, name: &str, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {

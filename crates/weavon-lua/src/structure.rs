@@ -85,7 +85,7 @@ fn sections(call: &Call) -> Peek<Value> {
     }
     let sections = make_sections(blocks, number, base, cx.max_depth).map_err(core_error)?;
     check_blocks(cx, &sections)?;
-    Ok(push::blocks(cx.lua, &sections)?)
+    push::blocks(cx.lua, &sections)
 }
 
 fn split(call: &Call) -> Peek<Value> {
@@ -99,7 +99,7 @@ fn split(call: &Call) -> Peek<Value> {
         let Value::Table(table) = v else {
             return Err(mismatch(cx.lua, "table", v).thrown());
         };
-        let field = |name| push::raw_get_value(table, name).map_err(PeekError::from);
+        let field = |name| push::raw_get_value(table, name);
         let template = field("path_template")?;
         let template = if matches!(template, Value::Nil) {
             None
@@ -172,13 +172,13 @@ fn split(call: &Call) -> Peek<Value> {
             intro.chunk.title = title;
         }
     }
-    Ok(new_host(
+    new_host(
         cx.lua,
         LuaChunkedDoc {
             doc: Rc::new(chunked),
             meta: doc.meta,
         },
-    )?)
+    )
 }
 
 fn table_of_contents(call: &Call) -> Peek<Value> {
@@ -227,10 +227,10 @@ fn table_of_contents(call: &Call) -> Peek<Value> {
         toc_list(&entries, filter)
     };
     check_blocks(cx, std::slice::from_ref(&list))?;
-    Ok(push::block(cx.lua, &list)?)
+    push::block(cx.lua, &list)
 }
 
-fn chunk(lua: &Lua, doc: &Rc<ChunkedDoc>, index: Option<usize>, view: View) -> mlua::Result<Value> {
+fn chunk(lua: &Lua, doc: &Rc<ChunkedDoc>, index: Option<usize>, view: View) -> Peek<Value> {
     let Some(index) = index.filter(|&i| i < doc.chunks.len()) else {
         return Ok(Value::Nil);
     };
@@ -244,7 +244,7 @@ fn chunk(lua: &Lua, doc: &Rc<ChunkedDoc>, index: Option<usize>, view: View) -> m
     )
 }
 
-fn toc_tree(lua: &Lua, entry: Option<&TocEntry>, children: &[TocEntry]) -> mlua::Result<Table> {
+fn toc_tree(lua: &Lua, entry: Option<&TocEntry>, children: &[TocEntry]) -> Peek<Table> {
     let tree = lua.create_table_with_capacity(children.len(), 1)?;
     let fields = lua.create_table()?;
     if let Some(entry) = entry {
@@ -294,7 +294,7 @@ fn property(call: &Call) -> Peek<Value> {
         } else {
             format!("ChunkedDoc: {:p}", value.to_pointer())
         };
-        return Ok(push::text(lua, &text)?);
+        return push::text(lua, &text);
     }
     let key = call.argument(1);
     let name = match &key {
@@ -341,7 +341,7 @@ fn property(call: &Call) -> Peek<Value> {
     Ok(field)
 }
 
-fn doc_field(lua: &Lua, value: &LuaChunkedDoc, name: &str) -> mlua::Result<Value> {
+fn doc_field(lua: &Lua, value: &LuaChunkedDoc, name: &str) -> Peek<Value> {
     weavon_ast::match_name! { name,
         "chunks" => {
             let chunks = lua.create_table_with_capacity(value.doc.chunks.len(), 0)?;
@@ -356,7 +356,7 @@ fn doc_field(lua: &Lua, value: &LuaChunkedDoc, name: &str) -> mlua::Result<Value
     }
 }
 
-fn chunk_field(lua: &Lua, value: &LuaChunk, name: &str) -> mlua::Result<Value> {
+fn chunk_field(lua: &Lua, value: &LuaChunk, name: &str) -> Peek<Value> {
     let doc = &value.doc;
     let index = value.index;
     let Some(entry) = doc.chunks.get(index) else {

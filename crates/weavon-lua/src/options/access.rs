@@ -419,13 +419,13 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             let (options, names) = call.required(0, "opts", |value| {
                 retrieving("ReaderOptions", reader_parts(cx, value))
             })?;
-            return Ok(reader_object(cx, &options, names.as_deref())?);
+            return reader_object(cx, &options, names.as_deref());
         }
         "WriterOptions" => {
             let (options, names) = call.required(0, "opts", |value| {
                 retrieving("WriterOptions", writer_parts(cx, value))
             })?;
-            return Ok(writer_object(cx, &options, names.as_deref())?);
+            return writer_object(cx, &options, names.as_deref());
         }
         _ => {}
     }
@@ -481,7 +481,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         let (options, names) = &writer;
         if call.name == "tostring" {
             let text = show_writer(options, names.as_deref(), cx.max_depth);
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         (writer_fields(options), names.as_deref())
     } else if matches!(
@@ -492,7 +492,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         let (options, names) = &reader;
         if call.name == "tostring" {
             let text = show_reader(options, names.as_deref(), cx.max_depth);
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         (reader_fields(options), names.as_deref())
     } else {

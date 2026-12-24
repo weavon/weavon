@@ -15,7 +15,7 @@ use crate::push;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation,
     SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
-    STable, STableBody, STableBodyData, STableFoot, STableHead, STableSectionData,
+    STable, STableBody, STableBodyData, STableSection, STableSectionData,
 };
 use crate::typed::new_object;
 
@@ -142,16 +142,16 @@ impl Call<'_> {
 
 fn inline(call: &Call, kind: SInlineKind) -> Peek<Value> {
     let inline = SInline::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Inline(inline))?)
+    new_object(call.cx.lua, Node::Inline(inline))
 }
 
 fn block(call: &Call, kind: SBlockKind) -> Peek<Value> {
     let block = SBlock::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Block(block))?)
+    new_object(call.cx.lua, Node::Block(block))
 }
 
 fn object(call: &Call, node: Node) -> Peek<Value> {
-    Ok(new_object(call.cx.lua, node)?)
+    new_object(call.cx.lua, node)
 }
 
 /// Runs the constructor `call.name`.
@@ -504,7 +504,7 @@ fn build_table_body(call: &Call) -> Peek<Value> {
 fn build_table_foot(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let foot = STableFoot::new(
+    let foot = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,
@@ -517,7 +517,7 @@ fn build_table_foot(call: &Call) -> Peek<Value> {
 fn build_table_head(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let head = STableHead::new(
+    let head = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,

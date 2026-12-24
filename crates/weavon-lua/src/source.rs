@@ -22,7 +22,7 @@ impl HostType for LuaSource {
 
 /// Converts a `Sources` collection into the Lua `Sources` value (a `List`
 /// with `__name = "Sources"` whose elements are `Source` userdata).
-pub(crate) fn push_sources(lua: &Lua, sources: &Sources) -> mlua::Result<Value> {
+pub(crate) fn push_sources(lua: &Lua, sources: &Sources) -> Peek<Value> {
     let table = lua.create_table_with_capacity(sources.0.len(), 0)?;
     for (index, source) in sources.0.iter().enumerate() {
         push::raw_set_index(&table, index + 1, new_host(lua, LuaSource(source.clone()))?)?;
@@ -123,13 +123,13 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             for part in parts {
                 text.push_str(&part.text);
             }
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         _ => {}
     }
     let source = read(cx.lua, &value).ok_or_else(|| mismatch(cx.lua, "Source", &value))?;
     if call.name == "tostring" {
-        return Ok(push::text(cx.lua, &source.text)?);
+        return push::text(cx.lua, &source.text);
     }
     let name = cx.text(&call.argument(1)).unwrap_or_default();
     let text = match name.as_str() {
@@ -149,5 +149,5 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             "' is a read-only property."
         )));
     }
-    Ok(push::text(cx.lua, &text)?)
+    push::text(cx.lua, &text)
 }

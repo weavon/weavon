@@ -35,7 +35,7 @@ pub(crate) use inline::{
 };
 pub(crate) use table::{
     SCaption, SCaptionData, SCell, SCellData, SRow, SRowData, STableBody, STableBodyData,
-    STableFoot, STableHead, STableSectionData,
+    STableSection, STableSectionData,
 };
 
 /// Cached structural statistics stored on every shared AST node.
@@ -156,11 +156,11 @@ fn memory_tracker(lua: &Lua) -> AstMemory {
 /// Checks that `lua.used_memory() + host_used + extra_bytes` fits inside
 /// `max_memory`, collecting Lua garbage twice before failing with Lua's
 /// standard `"not enough memory"`.
-pub(crate) fn check_can_alloc_lua(lua: &Lua, extra_bytes: usize) -> mlua::Result<()> {
+pub(crate) fn check_can_alloc_lua(lua: &Lua, extra_bytes: usize) -> Peek<()> {
     check_can_alloc(lua, &memory_tracker(lua), extra_bytes)
 }
 
-fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> mlua::Result<()> {
+fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> Peek<()> {
     if let Some(limit) = tracker.limit {
         let exceeds = |used: usize| {
             lua.used_memory()
@@ -172,19 +172,11 @@ fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> mlua::
             let _ = lua.gc_collect();
             let _ = lua.gc_collect();
             if exceeds(tracker.used.get()) {
-                return Err(mlua::Error::MemoryError("not enough memory".into()));
+                return Err(PeekError::memory("not enough memory".into()));
             }
         }
     }
     Ok(())
-}
-
-/// Checks `check_can_alloc_lua` inside a `Peek` conversion.
-pub(crate) fn check_can_alloc_peek(cx: &Cx, extra_bytes: usize) -> Peek<()> {
-    check_can_alloc_lua(cx.lua, extra_bytes).map_err(|err| match err {
-        mlua::Error::MemoryError(msg) => PeekError::string_error(msg),
-        other => other.into(),
-    })
 }
 
 /// Returns the remaining bytes available under `max_memory` (Lua + host), or
@@ -197,7 +189,7 @@ pub(crate) fn remaining_memory(lua: &Lua) -> Option<usize> {
 
 /// Accounts `bytes` of new Rust AST/host heap allocation against `max_memory`.
 /// Triggers Lua GC twice before failing with Lua's standard `"not enough memory"`.
-pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> mlua::Result<Option<AstAlloc>> {
+pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> Peek<Option<AstAlloc>> {
     let tracker = memory_tracker(lua);
     check_can_alloc(lua, &tracker, bytes)?;
     tracker.used.set(tracker.used.get().saturating_add(bytes));
@@ -218,7 +210,7 @@ pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> mlua::Result<Option<AstAlloc
 
 struct Kept(AstAlloc);
 
-pub(crate) fn keep_lua(lua: &Lua, bytes: usize) -> mlua::Result<()> {
+pub(crate) fn keep_lua(lua: &Lua, bytes: usize) -> Peek<()> {
     let Some(mut alloc) = alloc_lua(lua, bytes)? else {
         return Ok(());
     };
@@ -232,14 +224,6 @@ pub(crate) fn keep_lua(lua: &Lua, bytes: usize) -> mlua::Result<()> {
         lua.set_app_data(Kept(alloc));
     }
     Ok(())
-}
-
-/// Accounts `bytes` of new Rust AST/host allocation inside a `Peek` conversion.
-pub(crate) fn alloc_peek(cx: &Cx, bytes: usize) -> Peek<Option<AstAlloc>> {
-    alloc_lua(cx.lua, bytes).map_err(|err| match err {
-        mlua::Error::MemoryError(msg) => PeekError::string_error(msg),
-        other => other.into(),
-    })
 }
 
 /// Per-`Rc` allocation overhead: 16-byte `RcBox` counts plus allocator bucket
@@ -331,6 +315,76 @@ pub(crate) fn blocks_stats(items: &[SBlock]) -> ListStats {
     }
 }
 
+/// The payload of a [`Shared`] node.
+pub(crate) trait Measure {
+    /// Returns the statistics of the subtree, and the heap bytes of this node
+    /// without its children.
+    fn measure(&self) -> (Stats, usize);
+}
+
+#[derive(Debug)]
+struct SharedInner<T> {
+    data: T,
+    stats: Stats,
+    _alloc: Option<AstAlloc>,
+}
+
+/// One reference-counted copy-on-write node.
+#[derive(Debug)]
+pub(crate) struct Shared<T>(Rc<SharedInner<T>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || self.data() == other.data()
+    }
+}
+
+impl<T> Shared<T> {
+    pub(crate) fn data(&self) -> &T {
+        &self.0.data
+    }
+
+    pub(crate) fn stats(&self) -> Stats {
+        self.0.stats
+    }
+
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T: Measure> Shared<T> {
+    /// Makes a node from a value that already passed the document limits.
+    pub(crate) fn new_lua(lua: &Lua, data: T) -> Peek<Self> {
+        Self::make(lua, None, data)
+    }
+
+    /// Makes a node from a value of a script, which the document limits bound.
+    pub(crate) fn new(cx: &Cx, data: T) -> Peek<Self> {
+        Self::make(cx.lua, Some(cx), data)
+    }
+
+    #[inline(never)]
+    fn make(lua: &Lua, limits: Option<&Cx>, data: T) -> Peek<Self> {
+        let (stats, heap) = data.measure();
+        if let Some(cx) = limits {
+            cx.check_stats(stats)?;
+        }
+        let alloc = alloc_lua(lua, heap)?;
+        Ok(Self(Rc::new(SharedInner {
+            data,
+            stats,
+            _alloc: alloc,
+        })))
+    }
+}
+
 /// Reference-counted wrapper for leaf/small tracked values (`Attr`, `AttributeList`, `Version`).
 #[derive(Debug)]
 struct TrackedInner<T> {
@@ -348,7 +402,7 @@ impl PartialEq for SAttr {
 }
 
 impl SAttr {
-    pub(crate) fn new_lua(lua: &Lua, attr: Attr) -> mlua::Result<Self> {
+    pub(crate) fn new_lua(lua: &Lua, attr: Attr) -> Peek<Self> {
         let bytes = RC_OVERHEAD
             .saturating_add(size_of::<TrackedInner<Attr>>())
             .saturating_add(attr_heap_bytes(&attr));
@@ -369,7 +423,7 @@ impl SAttr {
         let heap = RC_OVERHEAD
             .saturating_add(size_of::<TrackedInner<Attr>>())
             .saturating_add(attr_heap_bytes(&attr));
-        let alloc = alloc_peek(cx, heap)?;
+        let alloc = alloc_lua(cx.lua, heap)?;
         Ok(Self(Rc::new(TrackedInner {
             value: attr,
             _alloc: alloc,
@@ -407,7 +461,7 @@ impl PartialEq for SAttributeList {
 }
 
 impl SAttributeList {
-    pub(crate) fn new_lua(lua: &Lua, pairs: Vec<(Text, Text)>) -> mlua::Result<Self> {
+    pub(crate) fn new_lua(lua: &Lua, pairs: Vec<(Text, Text)>) -> Peek<Self> {
         let text_bytes: usize = pairs
             .iter()
             .map(|(k, v)| k.len().saturating_add(v.len()))
@@ -435,7 +489,7 @@ impl SAttributeList {
         let heap = size_of::<TrackedInner<Vec<(Text, Text)>>>()
             .saturating_add(text_bytes)
             .saturating_add(pairs.capacity().saturating_mul(size_of::<(Text, Text)>()));
-        let alloc = alloc_peek(cx, heap)?;
+        let alloc = alloc_lua(cx.lua, heap)?;
         Ok(Self(Rc::new(TrackedInner {
             value: pairs,
             _alloc: alloc,
@@ -471,7 +525,7 @@ impl PartialEq for SVersion {
 }
 
 impl SVersion {
-    pub(crate) fn new_lua(lua: &Lua, parts: Vec<i64>) -> mlua::Result<Self> {
+    pub(crate) fn new_lua(lua: &Lua, parts: Vec<i64>) -> Peek<Self> {
         let heap = size_of::<TrackedInner<Vec<i64>>>()
             .saturating_add(parts.capacity().saturating_mul(size_of::<i64>()));
         let alloc = alloc_lua(lua, heap)?;
@@ -518,7 +572,7 @@ fn meta_map_to_ast(map: &BTreeMap<Text, SMetaValue>) -> BTreeMap<Text, MetaValue
 }
 
 impl SMetaValue {
-    pub(crate) fn from_ast(lua: &Lua, value: &MetaValue) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, value: &MetaValue) -> Peek<Self> {
         crate::bridge::ensure_stack(0)?;
         Ok(match value {
             MetaValue::MetaMap(map) => {
@@ -620,7 +674,7 @@ impl SMetaValue {
 pub(crate) struct SMeta(pub(crate) BTreeMap<Text, SMetaValue>);
 
 impl SMeta {
-    pub(crate) fn from_ast(lua: &Lua, meta: &Meta) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, meta: &Meta) -> Peek<Self> {
         let mut out = BTreeMap::new();
         for (k, v) in &meta.0 {
             out.insert(k.clone(), SMetaValue::from_ast(lua, v)?);
@@ -658,72 +712,27 @@ pub(crate) struct SPandocData {
     pub(crate) blocks: Vec<SBlock>,
 }
 
-#[derive(Debug)]
-struct SPandocInner {
-    data: SPandocData,
-    stats: Stats,
-    _alloc: Option<AstAlloc>,
-}
-
 /// Reference-counted copy-on-write `Pandoc`.
-#[derive(Debug, Clone)]
-pub(crate) struct SPandoc(Rc<SPandocInner>);
+pub(crate) type SPandoc = Shared<SPandocData>;
 
-impl PartialEq for SPandoc {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.data == other.0.data
+impl Measure for SPandocData {
+    fn measure(&self) -> (Stats, usize) {
+        let (md, mn, mb, mh) = self.meta.stats();
+        let bs = blocks_stats(&self.blocks);
+        let stats = Stats {
+            child_height: md.max(bs.list_height),
+            expanded_nodes: mn.saturating_add(bs.expanded_nodes),
+            expanded_bytes: mb.saturating_add(bs.expanded_bytes),
+        };
+        let heap = size_of::<SharedInner<Self>>()
+            .saturating_add(mh)
+            .saturating_add(self.blocks.capacity().saturating_mul(size_of::<SBlock>()));
+        (stats, heap)
     }
-}
-
-fn pandoc_stats_and_heap(data: &SPandocData) -> (Stats, usize) {
-    let (md, mn, mb, mh) = data.meta.stats();
-    let bs = blocks_stats(&data.blocks);
-    let stats = Stats {
-        child_height: md.max(bs.list_height),
-        expanded_nodes: mn.saturating_add(bs.expanded_nodes),
-        expanded_bytes: mb.saturating_add(bs.expanded_bytes),
-    };
-    let heap = size_of::<SPandocInner>()
-        .saturating_add(mh)
-        .saturating_add(data.blocks.capacity().saturating_mul(size_of::<SBlock>()));
-    (stats, heap)
 }
 
 impl SPandoc {
-    pub(crate) fn new_lua(lua: &Lua, data: SPandocData) -> mlua::Result<Self> {
-        let (stats, heap) = pandoc_stats_and_heap(&data);
-        let alloc = alloc_lua(lua, heap)?;
-        Ok(Self(Rc::new(SPandocInner {
-            data,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn new(cx: &Cx, data: SPandocData) -> Peek<Self> {
-        let (stats, heap) = pandoc_stats_and_heap(&data);
-        cx.check_stats(stats)?;
-        let alloc = alloc_peek(cx, heap)?;
-        Ok(Self(Rc::new(SPandocInner {
-            data,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn data(&self) -> &SPandocData {
-        &self.0.data
-    }
-
-    pub(crate) fn stats(&self) -> Stats {
-        self.0.stats
-    }
-
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-
-    pub(crate) fn from_ast(lua: &Lua, doc: &Pandoc) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, doc: &Pandoc) -> Peek<Self> {
         Self::new_lua(
             lua,
             SPandocData {
@@ -735,8 +744,8 @@ impl SPandoc {
 
     pub(crate) fn to_ast(&self) -> Pandoc {
         Pandoc {
-            meta: self.0.data.meta.to_ast(),
-            blocks: blocks_to_ast(&self.0.data.blocks),
+            meta: self.data().meta.to_ast(),
+            blocks: blocks_to_ast(&self.data().blocks),
         }
     }
 }

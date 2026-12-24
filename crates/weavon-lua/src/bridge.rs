@@ -15,6 +15,7 @@ use mlua::{
     FromLuaMulti, Function, IntoLua, IntoLuaMulti, LightUserData, Lua, MultiValue, Table, Value,
 };
 
+use crate::peek::{Peek, PeekError};
 use crate::runtime::VmControl;
 
 #[allow(
@@ -281,18 +282,15 @@ fn stack_for(levels: usize, level_stack: usize) -> usize {
         .saturating_mul(level_stack)
 }
 
-pub(crate) fn ensure_stack(levels: usize) -> mlua::Result<()> {
+pub(crate) fn ensure_stack(levels: usize) -> Peek<()> {
     if stack_left() > stack_for(levels, HOST_LEVEL_STACK) {
         Ok(())
     } else {
-        Err(mlua::Error::runtime("C stack overflow"))
+        Err(PeekError::throw("C stack overflow".into()))
     }
 }
 
-pub(crate) fn on_enough_stack<R: Send>(
-    levels: usize,
-    work: impl FnOnce() -> R + Send,
-) -> mlua::Result<R> {
+pub(crate) fn on_enough_stack<R: Send>(levels: usize, work: impl FnOnce() -> R + Send) -> Peek<R> {
     let need = stack_for(levels, FORMAT_LEVEL_STACK);
     if stack_left() > need {
         return Ok(work());
@@ -301,7 +299,7 @@ pub(crate) fn on_enough_stack<R: Send>(
         let thread = std::thread::Builder::new()
             .stack_size(need)
             .spawn_scoped(scope, work)
-            .map_err(|_| mlua::Error::runtime("C stack overflow"))?;
+            .map_err(|_| PeekError::throw("C stack overflow".into()))?;
         thread
             .join()
             .map_err(|panic| std::panic::resume_unwind(panic))
@@ -406,7 +404,7 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
                 None => other.to_string()?,
             },
         };
-        crate::push::text(lua, &text)
+        Ok(crate::push::text(lua, &text)?)
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
     let msgh: Function = make_msgh.call(unwrap_error)?;
@@ -437,7 +435,7 @@ pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> mlua:
     Ok(())
 }
 
-pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
+pub(crate) fn metatable(lua: &Lua, name: &str) -> Peek<Table> {
     lua.app_data_ref::<Handles>()
         .and_then(|handles| {
             let mut metatables = handles.metatables.iter();
@@ -445,7 +443,7 @@ pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
                 .find(|(key, _)| key == name)
                 .map(|(_, metatable)| metatable.clone())
         })
-        .ok_or_else(|| missing(name))
+        .ok_or_else(|| missing(name).into())
 }
 
 pub(crate) enum ChangedObjects {
@@ -455,11 +453,7 @@ pub(crate) enum ChangedObjects {
     TooDeep,
 }
 
-pub(crate) fn changed_objects(
-    lua: &Lua,
-    cache: &Table,
-    max_depth: usize,
-) -> mlua::Result<ChangedObjects> {
+pub(crate) fn changed_objects(lua: &Lua, cache: &Table, max_depth: usize) -> Peek<ChangedObjects> {
     let function = lua
         .app_data_ref::<Handles>()
         .map(|handles| handles.changed_objects.clone())

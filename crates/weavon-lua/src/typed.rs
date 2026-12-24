@@ -15,7 +15,7 @@ use mlua::{FromLua as _, IntoLua as _, Lua, Table, Value};
 use mlua_sys::lua_State;
 
 use crate::object::Node;
-use crate::peek::LuaText as _;
+use crate::peek::{LuaText as _, Peek, PeekError};
 use crate::push;
 
 enum Payload {
@@ -79,7 +79,7 @@ pub(crate) extern "C" fn weavon_drop_value_rs(slot: *mut c_void) {
     unsafe_code,
     reason = "calls `weavon_new_value` with `lua_pcall` and moves a Rust value into a userdata"
 )]
-fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> mlua::Result<Value> {
+fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
     let slot = ManuallyDrop::new(Slot::new(Some(payload)));
     let source = Source {
         type_name: type_name.as_ptr().cast(),
@@ -113,14 +113,14 @@ fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> mlua::Result<
         }
     });
     match created {
-        Ok(value) => value,
+        Ok(value) => Ok(value?),
         Err((no_memory, message)) => {
             // The userdata did not get the value.
             drop(ManuallyDrop::into_inner(slot));
             Err(if no_memory {
-                mlua::Error::MemoryError(message)
+                PeekError::memory(message)
             } else {
-                mlua::Error::RuntimeError(message)
+                PeekError::throw(message)
             })
         }
     }
@@ -164,12 +164,12 @@ fn with_payload(lua: &Lua, value: &Value, read: &mut dyn FnMut(&Payload)) {
 }
 
 /// Makes a userdata value for `node`.
-pub(crate) fn new_object(lua: &Lua, node: Node) -> mlua::Result<Value> {
+pub(crate) fn new_object(lua: &Lua, node: Node) -> Peek<Value> {
     create(lua, node.type_name(), Payload::Node(node))
 }
 
 /// Makes a userdata value for a Rust value that is no document element.
-pub(crate) fn new_host<T: HostType>(lua: &Lua, value: T) -> mlua::Result<Value> {
+pub(crate) fn new_host<T: HostType>(lua: &Lua, value: T) -> Peek<Value> {
     create(lua, T::NAME, Payload::Host(T::NAME, Rc::new(value)))
 }
 
@@ -201,7 +201,7 @@ pub(crate) fn type_name(lua: &Lua, value: &Value) -> Option<&'static str> {
 }
 
 /// Returns the metatable of the userdata values with the type name `name`.
-pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
+pub(crate) fn metatable(lua: &Lua, name: &str) -> Peek<Table> {
     let native: Table = lua.named_registry_value(crate::module::NATIVE)?;
     push::get_table(&push::get_table(&native, "typed")?, name)
 }
@@ -246,17 +246,23 @@ pub(crate) fn replace_node(lua: &Lua, value: &Value, node: Node) -> bool {
     reason = "reads the user value of a userdata with the Lua C API"
 )]
 pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
-    slot(lua, value)?;
+    if !matches!(value, Value::UserData(_)) {
+        return None;
+    }
     lua.exec_raw_lua(|raw| {
         let state = raw.state();
-        // SAFETY: the stack has room for the userdata and its user value, and
-        // the block leaves the stack as it was. `lua_getiuservalue` raises no
-        // error.
+        // SAFETY: the stack has room for the userdata and for its metatable or
+        // its user value, and the block leaves the stack as it was.
+        // `weavon_value` and `lua_getiuservalue` raise no error.
         unsafe {
             if mlua::ffi::lua_checkstack(state, 2) == 0 {
                 return None;
             }
             value.push_into_stack(raw).ok()?;
+            if ffi::weavon_value(state, -1).is_null() {
+                mlua::ffi::lua_pop(state, 1);
+                return None;
+            }
             let found = mlua::ffi::lua_getiuservalue(state, -1, 1) == mlua::ffi::LUA_TTABLE;
             let cache = found.then(|| Table::from_stack(-1, raw).ok()).flatten();
             mlua::ffi::lua_pop(state, 2);
@@ -271,12 +277,12 @@ pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
     unsafe_code,
     reason = "sets the user value of a userdata with the Lua C API"
 )]
-pub(crate) fn ensure_cache(lua: &Lua, value: &Value) -> mlua::Result<Table> {
+pub(crate) fn ensure_cache(lua: &Lua, value: &Value) -> Peek<Table> {
     if let Some(cache) = cache_of(lua, value) {
         return Ok(cache);
     }
     if slot(lua, value).is_none() {
-        return Err(mlua::Error::runtime("internal error: no pandoc object"));
+        return Err(PeekError::throw("internal error: no pandoc object".into()));
     }
     let cache = lua.create_table()?;
     lua.exec_raw_lua(|raw| {

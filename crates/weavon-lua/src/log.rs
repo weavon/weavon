@@ -19,7 +19,7 @@ pub(crate) fn keep_log_message(
     mode: Mode,
     bytes: usize,
     position: Option<&SourcePos>,
-) -> mlua::Result<()> {
+) -> Peek<()> {
     crate::vfs::charge_bytes(lua, bytes)?;
     if mode != Mode::Full {
         let source = position.map_or(0, |position| position.source.len());
@@ -170,7 +170,7 @@ fn log_message_kind(message: &LogMessage) -> &'static str {
     }
 }
 
-fn fields(lua: &Lua, message: &LogMessage) -> mlua::Result<mlua::Table> {
+fn fields(lua: &Lua, message: &LogMessage) -> Peek<mlua::Table> {
     use LogMessage::*;
     let fields = lua.create_table()?;
     push::raw_set_text(lua, &fields, "type", log_message_kind(message))?;

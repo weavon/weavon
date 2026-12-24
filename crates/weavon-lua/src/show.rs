@@ -13,6 +13,7 @@ use weavon_core::shared::IntoText;
 use weavon_native::{show_block, show_inline};
 
 use crate::object::Node;
+use crate::peek::Peek;
 
 /// Returns the part of `text` between a prefix and a suffix.
 fn between(text: &str, prefix: &str, suffix: &str) -> String {
@@ -209,13 +210,13 @@ fn shown<T: Sync>(
     levels: u32,
     max_depth: usize,
     show: fn(&T, usize) -> String,
-) -> mlua::Result<String> {
+) -> Peek<String> {
     crate::bridge::on_enough_stack(levels as usize, || show(value, max_depth))
 }
 
 /// Shows the value of an object. `ListAttributes` has no such text in
 /// Pandoc, so its result is `None`.
-pub(crate) fn show_node(node: &Node, max_depth: usize) -> mlua::Result<Option<String>> {
+pub(crate) fn show_node(node: &Node, max_depth: usize) -> Peek<Option<String>> {
     let levels = node.stats().child_height;
     let text = match node {
         Node::Inline(inline) => shown(&inline.to_ast(), levels, max_depth, |inline, depth| {
@@ -234,8 +235,8 @@ pub(crate) fn show_node(node: &Node, max_depth: usize) -> mlua::Result<Option<St
         Node::ListAttributes(_) => return Ok(None),
         Node::Cell(cell) => shown(&cell.to_ast(), levels, max_depth, show_cell)?,
         Node::Row(row) => shown(&row.to_ast(), levels, max_depth, show_row)?,
-        Node::TableHead(head) => shown(&head.to_ast(), levels, max_depth, show_head)?,
-        Node::TableFoot(foot) => shown(&foot.to_ast(), levels, max_depth, show_foot)?,
+        Node::TableHead(head) => shown(&head.to_head(), levels, max_depth, show_head)?,
+        Node::TableFoot(foot) => shown(&foot.to_foot(), levels, max_depth, show_foot)?,
         Node::TableBody(body) => shown(&body.to_ast(), levels, max_depth, show_body)?,
         Node::Caption(caption) => shown(&caption.to_ast(), levels, max_depth, show_caption)?,
         Node::Version(parts) => show_version(parts.get()),

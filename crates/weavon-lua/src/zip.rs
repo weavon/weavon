@@ -16,7 +16,7 @@ use crate::host::Host;
 use crate::mediabag::bytes;
 use crate::peek::{Cx, Peek, PeekError, all_choices, is_none_or_nil, mismatch};
 use crate::push;
-use crate::tree::{check_can_alloc_peek, remaining_memory};
+use crate::tree::{check_can_alloc_lua, remaining_memory};
 use crate::typed::{HostType, ensure_cache, host, new_host};
 
 const ARCHIVE: &str = "zip.Archive";
@@ -45,18 +45,18 @@ fn typed<T: HostType>(lua: &Lua, value: &Value) -> Peek<Rc<T>> {
 }
 
 fn new_entry(lua: &Lua, path: String, contents: mlua::LuaString, modtime: i64) -> Peek<Value> {
-    Ok(new_host(
+    new_host(
         lua,
         LuaEntry(EntryContents {
             path,
             contents,
             modtime,
         }),
-    )?)
+    )
 }
 
 fn new_archive(lua: &Lua, entries: Vec<EntryContents>) -> Peek<Value> {
-    Ok(new_host(lua, LuaArchive(entries))?)
+    new_host(lua, LuaArchive(entries))
 }
 
 fn archive_entries(lua: &Lua, value: &Value) -> Peek<Value> {
@@ -213,7 +213,10 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
             call.cx.lua,
             (contents.len() as u64).saturating_mul(DEFLATE_STEPS_PER_BYTE),
         )?;
-        check_can_alloc_peek(call.cx, writer.written_len().saturating_add(contents.len()))?;
+        check_can_alloc_lua(
+            call.cx.lua,
+            writer.written_len().saturating_add(contents.len()),
+        )?;
         writer
             .write_smallest_with_time(&entry.path, &contents, Some(entry.modtime))
             .map_err(thrown)?;
@@ -222,7 +225,7 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
     if bytes.len() as u64 > limit {
         return Err(thrown("ZIP archive exceeds the size limit"));
     }
-    check_can_alloc_peek(call.cx, bytes.len().saturating_mul(2))?;
+    check_can_alloc_lua(call.cx.lua, bytes.len().saturating_mul(2))?;
     Ok(Value::String(call.cx.lua.create_string(bytes)?))
 }
 
