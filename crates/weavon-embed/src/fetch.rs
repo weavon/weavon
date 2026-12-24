@@ -1,22 +1,22 @@
 use crate::Result;
-use std::collections::{BTreeMap, HashMap};
+use std::cell::OnceCell;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
 use weavon_archive::media::{base64_decode_lenient, decode_percent_bytes};
 use weavon_archive::mime;
 use weavon_core::error::{BoxError, io_error};
 use weavon_core::{Context, Error, Host, LogMessage, Text};
 
 use crate::css::Base;
+use crate::index::Index;
 
 const MAX_CSS_EXPANSIONS: usize = 16_384;
-const DECODE_STEP: u64 = 1 << 20;
-/// The number of tokens between two checks of the deadline.
+pub(crate) const DEADLINE_CHECK_BYTES: usize = 1 << 16;
 pub(crate) const DEADLINE_CHECK_TOKENS: usize = 64;
 const SIZE_LIMIT: &str = "the resource exceeds the size limit";
 const GZIP_ERROR: &str = "could not decompress: Codec.Compression.Zlib: compressed data stream format error (incorrect header check)";
@@ -34,12 +34,14 @@ pub(crate) struct Resource {
     pub(crate) bytes: Vec<u8>,
     pub(crate) base: Base,
     pub(crate) import_key: Text,
+    pub(crate) digest: OnceCell<String>,
 }
 
 pub(crate) struct Fetcher<'a> {
     context: &'a mut Context,
     host: Option<&'a mut dyn Host>,
-    cache: BTreeMap<Text, HashMap<Text, Fetched>>,
+    index: Index,
+    fetched: Vec<Fetched>,
     remaining: u64,
     cache_remaining: u64,
     discarded_remaining: u64,
@@ -57,7 +59,8 @@ impl<'a> Fetcher<'a> {
             css_expansions_remaining: MAX_CSS_EXPANSIONS,
             context,
             host,
-            cache: BTreeMap::new(),
+            index: Index::default(),
+            fetched: Vec::new(),
         }
     }
 
@@ -74,18 +77,20 @@ impl<'a> Fetcher<'a> {
             return Ok(Fetched::Unchanged);
         }
         let hint = hint.unwrap_or_default();
-        if let Some(result) = self.cache.get(hint).and_then(|urls| urls.get(url)) {
-            return Ok(result.clone());
+        let mut key = Text::from(":");
+        if !hint.is_empty() {
+            key = format!("{}:{hint}", hint.len()).into_text();
+        }
+        key.push_str(url);
+        if let Some(found) = self.index.position_or_insert(key) {
+            return Ok(self.fetched.at(found).clone());
         }
         let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
         self.check_deadline()?;
         if let Fetched::Item(item) = &result {
             take(&mut self.cache_remaining, item.bytes.len() as u64)?;
         }
-        self.cache
-            .entry(text_from(hint))
-            .or_default()
-            .insert(text_from(url), result.clone());
+        self.fetched.push(result.clone());
         Ok(result)
     }
 
@@ -244,6 +249,7 @@ impl<'a> Fetcher<'a> {
             bytes,
             base: Base::Document,
             import_key: url.into_text(),
+            digest: OnceCell::new(),
         })))
     }
 
@@ -322,32 +328,24 @@ impl<'a> Fetcher<'a> {
         fatal_on_absolute: bool,
     ) -> Result<Option<Fetched>> {
         let absolute = path.starts_with('/') || Path::new(path).is_absolute();
-        let candidates = if absolute {
-            vec![path.to_owned()]
-        } else {
-            self.context
-                .state
-                .resource_path
-                .iter()
-                .map(|dir| {
-                    if dir == "." || dir.is_empty() {
-                        path.to_owned()
-                    } else {
-                        let dir = dir.trim_end_matches('/');
-                        weavon_ast::join_text!(dir, "/", path)
-                    }
-                })
-                .collect()
-        };
         let limit = self.read_limit(path);
-        for candidate in candidates {
+        let count = if absolute {
+            1
+        } else {
+            self.context.state.resource_path.len()
+        };
+        for index in 0..count {
+            let candidate = match self.context.state.resource_path.get(index) {
+                Some(dir) if !absolute && dir != "." && !dir.is_empty() => {
+                    join_segments("", &[dir.trim_end_matches('/'), path])
+                }
+                _ => text_from(path),
+            };
             self.check_deadline()?;
             match self.host().read_file_limited(&candidate, limit) {
                 Ok(bytes) => {
-                    self.context.report(LogMessage::LoadedResource(
-                        text_from(path),
-                        text_from(&candidate),
-                    ));
+                    self.context
+                        .report(LogMessage::LoadedResource(text_from(path), candidate));
                     return self.local_item(url, path, hint, bytes).map(Some);
                 }
                 Err(error) if error.kind() == ErrorKind::FileTooLarge => {
@@ -429,6 +427,7 @@ impl<'a> Fetcher<'a> {
                 bytes,
                 base,
                 import_key,
+                digest: OnceCell::new(),
             })));
         };
         self.warning(url, detail);
@@ -444,10 +443,15 @@ impl<'a> Fetcher<'a> {
             .max_resource_size
             .min(self.cache_remaining)
             .saturating_add(1);
-        let mut decoder = GzDecoder::new(compressed).take(limit);
+        let mut decoder = GzDecoder::new(compressed);
         loop {
             self.check_deadline()?;
-            match decoder.by_ref().take(DECODE_STEP).read_to_end(decoded) {
+            let start = decoded.len();
+            let room = (limit - start as u64).min(DEADLINE_CHECK_BYTES as u64) as usize;
+            decoded.resize(start + room, 0);
+            let read = decoder.read(decoded.at_mut(start..));
+            decoded.truncate(start + read.as_ref().map_or(0, |count| *count));
+            match read {
                 Ok(0) => return Ok(true),
                 Ok(_) => {}
                 Err(_) => return Ok(false),
@@ -519,9 +523,17 @@ fn path_key(path: &str) -> Text {
             _ => keys.push(part),
         }
     }
-    if path.starts_with('/') {
-        weavon_ast::join_text!("/", keys.join("/")).into_text()
-    } else {
-        keys.join("/").into_text()
+    let root = if path.starts_with('/') { "/" } else { "" };
+    join_segments(root, &keys)
+}
+
+pub(crate) fn join_segments(start: &str, segments: &[&str]) -> Text {
+    let mut path = Text::from(start);
+    for (index, segment) in segments.iter().enumerate() {
+        if index > 0 {
+            path.push('/');
+        }
+        path.push_str(segment);
     }
+    path
 }

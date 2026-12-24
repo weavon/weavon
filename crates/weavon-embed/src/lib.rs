@@ -9,6 +9,7 @@ use weavon_ast::slicing::SliceExt as _;
 mod css;
 mod data_uri;
 mod fetch;
+mod index;
 mod render;
 mod svg;
 
@@ -85,11 +86,9 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
                         range.len = 1;
                     }
                     let tag = if name == "link" { "style" } else { "script" };
-                    rewritten.extend([
-                        TokenKind::Open(tag.into(), range),
-                        TokenKind::Text(text.into()),
-                        TokenKind::Close(tag.into()),
-                    ]);
+                    rewritten.push(TokenKind::Open(tag.into(), range));
+                    rewritten.push(TokenKind::Text(text.into()));
+                    rewritten.push(TokenKind::Close(tag.into()));
                     if has_close {
                         tokens.next();
                     }
@@ -105,14 +104,14 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
                 if has_close {
                     tokens.next();
                 }
-                svgs.push(rewritten.len(), attributes.to_vec(), item, has_close);
+                svgs.push(rewritten.len(), range, item, has_close);
                 continue;
             }
             rewrite_attributes(attributes, &mut fetcher)?;
         }
         rewritten.push(TokenKind::Open(name, range));
     }
-    let svgs = svgs.expand(&mut fetcher)?;
+    let svgs = svgs.expand(&attrs, &mut fetcher)?;
     let mut output = String::with_capacity(html.len() + fetcher.embedded_bytes());
     let mut raw = None;
     let mut position = 0;
@@ -239,7 +238,9 @@ fn move_first<'a>(attributes: &mut [BorrowedAttr<'a>], key: &str, uri: Cow<'a, s
     let Some(found) = attributes.iter().position(|(name, _)| name == key) else {
         return attributes.len();
     };
-    attributes.at_mut(..=found).rotate_right(1);
+    for index in (0..found).rev() {
+        attributes.swap(index, index + 1);
+    }
     attributes[0].1 = uri;
     let mut kept = 1;
     for index in 1..attributes.len() {

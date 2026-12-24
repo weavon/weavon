@@ -1,8 +1,9 @@
-use std::borrow::Cow;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_core::Text;
 use weavon_core::shared::has_byte;
 
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind as TokenKind, PANDOC};
+
+const MEMCHR_MIN_LEN: usize = 256;
 
 pub(crate) fn render<'a>(
     tokens: &'a [TokenKind<'_>],
@@ -14,11 +15,8 @@ pub(crate) fn render<'a>(
     while let Some(token) = tokens.next() {
         match token {
             TokenKind::Open(name, range) => {
-                let lowercase = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                    Cow::Owned(name.to_ascii_lowercase())
-                } else {
-                    Cow::Borrowed(name.as_ref())
-                };
+                let mut lowercase = Text::from(name.as_ref());
+                lowercase.make_ascii_lowercase();
                 let attributes = attrs.get(range.as_range()).unwrap_or_default();
                 let empty = matches!(tokens.peek(), Some(TokenKind::Close(close)) if close == name)
                     && (PANDOC.minimize)(&lowercase);
@@ -62,12 +60,13 @@ fn open_tag(name: &str, attributes: &[BorrowedAttr<'_>], end: &str, out: &mut St
 
 fn escape(mut text: &str, out: &mut String) {
     let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
-    // For a long text, `memchr` is faster than the loop.
-    if text.len() < 256 || b"&<>\"'".iter().any(|&byte| has_byte(text, byte)) {
+    if text.len() < MEMCHR_MIN_LEN || b"&<>\"'".iter().any(|&byte| has_byte(text, byte)) {
         while let Some(index) = text.bytes().position(special) {
-            out.push_str(text.at(..index));
-            weavon_tagsoup::escape_into(text.at(index..=index), out);
-            text = text.at(index + 1..);
+            let (plain, rest) = text.split_at(index);
+            let (escaped, rest) = rest.split_at(1);
+            out.push_str(plain);
+            weavon_tagsoup::escape_into(escaped, out);
+            text = rest;
         }
     }
     out.push_str(text);

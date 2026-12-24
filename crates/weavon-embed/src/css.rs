@@ -4,9 +4,10 @@ use weavon_core::Text;
 use weavon_core::shared::IntoText;
 
 use crate::data_uri::data_uri;
-use crate::fetch::{Fetched, Fetcher, Resource, http_parts, path_part, scheme_parts};
-
-const DEADLINE_CHECK_BYTES: usize = 1 << 16;
+use crate::fetch::{
+    DEADLINE_CHECK_BYTES, Fetched, Fetcher, Resource, http_parts, join_segments, path_part,
+    scheme_parts,
+};
 
 pub(crate) enum Base {
     Document,
@@ -26,7 +27,7 @@ impl Base {
             Self::Document => url.into_text(),
             Self::Path(dir) | Self::MediaBag(dir) if url.is_empty() => dir.clone(),
             Self::Path(dir) | Self::MediaBag(dir) => {
-                format!("{}/{url}", dir.trim_end_matches('/')).into_text()
+                join_segments("", &[dir.trim_end_matches('/'), url])
             }
         }
     }
@@ -71,7 +72,9 @@ fn resolve_http(base: &str, relative: &str) -> Text {
             segments.push("");
         }
     }
-    format!("{origin}/{}{}", segments.join("/"), &relative[path.len()..]).into_text()
+    let mut resolved = join_segments(&weavon_ast::join_text!(origin, "/"), &segments);
+    resolved.push_str(relative.at(path.len()..));
+    resolved
 }
 
 pub(crate) fn process(
