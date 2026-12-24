@@ -63,6 +63,7 @@ const ZIP64_EXTRA: u16 = 1;
 const UNICODE_PATH_EXTRA: u16 = 0x7075;
 const WIDE: u64 = 0xFFFF_FFFF;
 const ENCRYPTED: u16 = 1;
+const DATA_DESCRIPTOR: u16 = 1 << 3;
 const UTF8_NAME: u16 = 1 << 11;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
@@ -218,8 +219,8 @@ struct Location {
 }
 
 impl Location {
-    /// Takes the values that the central header holds as `0xFFFFFFFF` from
-    /// the ZIP64 extra field, in the order of APPNOTE 4.5.3.
+    /// Takes the values that the header holds as `0xFFFFFFFF` from the ZIP64
+    /// extra field, in the order of APPNOTE 4.5.3.
     fn widen(mut self, extra: &[u8]) -> Result<Self, Failure> {
         if ![self.size, self.compressed, self.offset].contains(&WIDE) {
             return Ok(self);
@@ -240,6 +241,22 @@ impl Location {
             return Ok(self);
         }
         Err(Failure::Malformed)
+    }
+
+    /// `self` is from the central header. A local header can have a zero for each
+    /// value that a data descriptor gives (APPNOTE 4.4.4).
+    fn agrees(&self, local: &Location) -> bool {
+        let has_descriptor = local.flags & DATA_DESCRIPTOR != 0;
+        let values = [
+            (self.crc.into(), local.crc.into()),
+            (self.compressed, local.compressed),
+            (self.size, local.size),
+        ];
+        self.method == local.method
+            && (self.flags ^ local.flags) & (ENCRYPTED | DATA_DESCRIPTOR) == 0
+            && values
+                .iter()
+                .all(|(central, local)| central == local || (has_descriptor && *local == 0))
     }
 }
 
@@ -676,16 +693,34 @@ impl<'i> Archive<'i> {
         let mut local = Record { bytes: &header };
         local.signature(*LOCAL)?;
         local.take(2)?;
-        let flags = local.u16()?;
-        local.take(18)?;
+        let (flags, method) = (local.u16()?, local.u16()?);
+        local.take(4)?;
+        let location = Location {
+            flags,
+            method,
+            crc: local.u32()?,
+            compressed: local.u32()?.into(),
+            size: local.u32()?.into(),
+            offset: 0,
+        };
         let (name_len, extra_len) = (local.u16()?, local.u16()?);
         if local.take(name_len.into())? != name {
             return Err(Failure::Malformed);
         }
         let start = entry.location.offset.saturating_add(header_len);
+        let extra_len = u64::from(extra_len);
+        let location = if [location.compressed, location.size].contains(&WIDE) {
+            self.work.spend(extra_len as usize, UNITS_PER_EXTRA_BYTE)?;
+            location.widen(&read(self.input, start, extra_len, extra_len)?)?
+        } else {
+            location
+        };
+        if !entry.location.agrees(&location) {
+            return Err(Failure::Malformed);
+        }
         Ok(Local {
             flags,
-            extra: start..start.saturating_add(extra_len.into()),
+            extra: start..start.saturating_add(extra_len),
         })
     }
 }
