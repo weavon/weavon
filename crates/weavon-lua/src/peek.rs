@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use mlua::{Lua, Table, Value};
 use weavon_ast::{Block, Inline, Text};
 
-use crate::object::{Node, node_type_name};
+use crate::object::Node;
 use crate::runtime;
 use crate::tree::{SBlock, SBlockKind, SInline, SInlineKind, blocks_to_ast, inlines_to_ast};
 
@@ -90,9 +90,7 @@ impl PeekError {
     pub(crate) fn to_lua_value(&self, lua: &Lua) -> mlua::Result<Value> {
         let text = lua.create_string(self.text())?;
         if self.is_pandoc_error() {
-            Ok(Value::UserData(
-                lua.create_userdata(crate::log::LuaError(text))?,
-            ))
+            crate::typed::new_host(lua, crate::log::LuaError(text))
         } else {
             Ok(Value::String(text))
         }
@@ -347,18 +345,12 @@ pub(crate) fn metatable_name(table: &Table) -> Option<String> {
 /// metatable, or the name of its Lua type.
 #[cold]
 #[inline(never)]
-pub(crate) fn described_type(value: &Value) -> String {
+pub(crate) fn described_type(lua: &Lua, value: &Value) -> String {
     match value {
         Value::Table(table) => metatable_name(table).unwrap_or_else(|| "table".to_string()),
-        Value::UserData(userdata) => {
-            if let Some(name) = node_type_name(value) {
-                return name.to_string();
-            }
-            match userdata.type_name() {
-                Ok(name) => (name.text()).into_string(),
-                Err(_) => "userdata".to_string(),
-            }
-        }
+        Value::UserData(_) => crate::typed::type_name(lua, value)
+            .unwrap_or("userdata")
+            .to_string(),
         other => lua_type_name(other).to_string(),
     }
 }
@@ -366,11 +358,11 @@ pub(crate) fn described_type(value: &Value) -> String {
 /// Makes the failure `EXPECTED expected, got TYPE`.
 #[cold]
 #[inline(never)]
-pub(crate) fn mismatch(expected: &str, value: &Value) -> PeekError {
+pub(crate) fn mismatch(lua: &Lua, expected: &str, value: &Value) -> PeekError {
     PeekError::failure(weavon_ast::join_text!(
         expected,
         " expected, got ",
-        described_type(value)
+        described_type(lua, value)
     ))
 }
 
@@ -431,9 +423,9 @@ impl Cx<'_> {
             Value::String(text) => self.lua_text(text),
             Value::Integer(_) | Value::Number(_) => match self.lua.coerce_string(value.clone())? {
                 Some(text) => self.lua_text(&text),
-                None => Err(mismatch("string", value)),
+                None => Err(mismatch(self.lua, "string", value)),
             },
-            _ => Err(mismatch("string", value)),
+            _ => Err(mismatch(self.lua, "string", value)),
         }
     }
 
@@ -456,7 +448,7 @@ impl Cx<'_> {
             Value::String(text) => read_integer(&self.lua_text(text)?),
             _ => None,
         };
-        found.ok_or_else(|| mismatch("Integral", value))
+        found.ok_or_else(|| mismatch(self.lua, "Integral", value))
     }
 
     /// Reads a floating-point number.
@@ -467,7 +459,7 @@ impl Cx<'_> {
             Value::String(text) => read_double(&self.lua_text(text)?),
             _ => None,
         };
-        found.ok_or_else(|| mismatch("RealFloat", value))
+        found.ok_or_else(|| mismatch(self.lua, "RealFloat", value))
     }
 
     /// Reads a constructor name of a type with no fields.
@@ -484,7 +476,7 @@ impl Cx<'_> {
     ) -> Peek<()> {
         let mut read = || {
             let Value::Table(table) = value else {
-                return Err(mismatch("table", value));
+                return Err(mismatch(self.lua, "table", value));
             };
             let length = table.raw_len();
             self.charge(length, 0)?;
@@ -518,7 +510,7 @@ impl Cx<'_> {
     fn raw_table<'v>(&self, value: &'v Value) -> Peek<&'v Table> {
         match value {
             Value::Table(table) => Ok(table),
-            other => Err(mismatch("table", other).thrown()),
+            other => Err(mismatch(self.lua, "table", other).thrown()),
         }
     }
 
@@ -564,7 +556,7 @@ impl Cx<'_> {
         visit: &mut dyn FnMut(&Value, &Value) -> Peek<()>,
     ) -> Peek<()> {
         let Value::Table(table) = value else {
-            return Err(mismatch("table", value));
+            return Err(mismatch(self.lua, "table", value));
         };
         for pair in table.pairs::<Value, Value>() {
             self.charge(1, 0)?;
@@ -610,7 +602,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         match self.object("Inline", value)? {
             Node::Inline(inline) => Ok(inline),
-            _ => Err(mismatch("Inline", value)),
+            _ => Err(mismatch(self.lua, "Inline", value)),
         }
     }
 
@@ -624,7 +616,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         match self.object("Block", value)? {
             Node::Block(block) => Ok(block),
-            _ => Err(mismatch("Block", value)),
+            _ => Err(mismatch(self.lua, "Block", value)),
         }
     }
 
@@ -688,7 +680,7 @@ impl Cx<'_> {
             }
             Value::Table(_) => or_else(self.sinline_metamethod(value), || self.sinline(value)),
             Value::UserData(_) => or_else(self.sinline(value), || self.sinline_metamethod(value)),
-            _ => Err(mismatch("Inline-ish", value)),
+            _ => Err(mismatch(self.lua, "Inline-ish", value)),
         };
         retrieving("Inline", read())
     }
@@ -702,7 +694,13 @@ impl Cx<'_> {
                 self.list(value, |item| self.sinline_fuzzy(item))
             })?,
             Value::UserData(_) => self.sinline_fuzzy(value).map(|x| vec![x])?,
-            _ => return Err(mismatch("Inline, list of Inlines, or string", value)),
+            _ => {
+                return Err(mismatch(
+                    self.lua,
+                    "Inline, list of Inlines, or string",
+                    value,
+                ));
+            }
         };
         self.check_list_stats(crate::tree::inlines_stats(&items))?;
         Ok(items)
@@ -727,7 +725,9 @@ impl Cx<'_> {
             Value::Table(_) => or_else(self.sblock_metamethod(value), plain),
             _ => plain(),
         };
-        or_else(result, || Err(mismatch("Block or list of Inlines", value)))
+        or_else(result, || {
+            Err(mismatch(self.lua, "Block or list of Inlines", value))
+        })
     }
 
     /// Reads a value that can stand for a list of shared blocks.
@@ -743,6 +743,7 @@ impl Cx<'_> {
         };
         let items = or_else(result, || {
             Err(mismatch(
+                self.lua,
                 "Block, list of Blocks, or compatible element",
                 value,
             ))

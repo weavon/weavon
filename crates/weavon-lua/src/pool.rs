@@ -248,20 +248,6 @@ fn create_pooled_state(
         filter::install_guard(lua, environment)?;
         filter::set_globals(lua, globals, environment, key.max_depth)?;
 
-        let mut samples = crate::object::sample_objects(lua)?;
-        let g = lua.globals();
-        if let Ok(ro) = g.raw_get::<Value>("PANDOC_READER_OPTIONS")
-            && !matches!(ro, Value::Nil)
-        {
-            samples.push(ro);
-        }
-        if let Ok(wo) = g.raw_get::<Value>("PANDOC_WRITER_OPTIONS")
-            && !matches!(wo, Value::Nil)
-        {
-            samples.push(wo);
-        }
-        let sample_table = lua.create_sequence_from(samples)?;
-
         let cx = Cx {
             lua,
             max_depth: key.max_depth,
@@ -276,7 +262,7 @@ fn create_pooled_state(
                 .lua
                 .load(crate::chunks::pool_control())
                 .set_name("=[weavon pool]")
-                .call((native, sample_table, tracked_files))?;
+                .call((native, tracked_files))?;
             cx.lua.set_named_registry_value(POOL_RESET, reset_fn)?;
             Ok(())
         })

@@ -178,9 +178,10 @@ impl CustomScript {
             Value::Nil => None,
             Value::Table(table) => Some(table),
             other => {
-                return Err(Error::Lua(
-                    to(crate::peek::mismatch("table", &other).text()),
-                ));
+                return Err(Error::Lua(to(crate::peek::mismatch(
+                    cx.lua, "table", &other,
+                )
+                .text())));
             }
         };
         if let Some(table) = table {
@@ -344,7 +345,7 @@ impl CustomScript {
                 Value::Integer(_) | Value::Number(_) => {
                     Ok(cx.text(&result)?.into_string().into_bytes())
                 }
-                other => Err(crate::peek::mismatch("string", other).thrown()),
+                other => Err(crate::peek::mismatch(cx.lua, "string", other).thrown()),
             }
         })?;
         Ok(match kind {

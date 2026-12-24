@@ -9,7 +9,7 @@ use weavon_ast::{
     Attr, Cell, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::peek::{Cx, LuaText, Peek, PeekError, all_choices, is_none_or_nil, none, retrieving};
 use crate::push;
 use crate::tree::{
@@ -17,6 +17,7 @@ use crate::tree::{
     SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
     STable, STableBody, STableBodyData, STableFoot, STableHead, STableSectionData,
 };
+use crate::typed::new_object;
 
 /// The arguments of one call of a function of the `pandoc` module.
 pub(crate) struct Call<'a> {
@@ -552,9 +553,9 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
         Value::Table(_) => cx.list(value, |item| cx.integral(item)),
         Value::UserData(_) => match cx.object("Version", value)? {
             Node::Version(parts) => Ok(parts.get().to_vec()),
-            _ => Err(crate::peek::mismatch("Version", value)),
+            _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
         },
-        _ => Err(crate::peek::mismatch("Version", value)),
+        _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
     };
     retrieving("Version", read())
 }

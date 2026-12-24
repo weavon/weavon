@@ -107,32 +107,121 @@ static int weavon_raise(lua_State *L) {
   return lua_error(L);
 }
 
-/* `mlua` keeps the user values of a userdata in a table in slot 1, and the
- * caching table is the first of them (see `cache_of`). */
-static int weavon_push_cache(lua_State *L, int object) {
-  int top = lua_gettop(L);
-  if (lua_type(L, object) == LUA_TUSERDATA && lua_getiuservalue(L, object, 1) == LUA_TTABLE &&
-      lua_rawgeti(L, -1, 1) == LUA_TTABLE) {
-    lua_remove(L, -2);
-    return 1;
+/* A value of the `pandoc` module is a userdata with this header, then the Rust
+ * value of `src/typed.rs`. Only `weavon_new_value` writes the address of
+ * `weavon_types_key` into a block, and a script cannot write bytes into a
+ * userdata, so a block with this address always holds a Rust value. */
+typedef struct {
+  const void *key;
+  const void *metatable;
+} weavon_value_header;
+
+typedef struct {
+  const char *type_name;
+  size_t type_name_len;
+  const void *value;
+  size_t size;
+} weavon_value_source;
+
+static const char weavon_types_key = 0;
+
+extern void weavon_drop_value_rs(void *value);
+
+static weavon_value_header *weavon_header(lua_State *L, int idx) {
+  weavon_value_header *header = (weavon_value_header *)lua_touserdata(L, idx);
+  if (lua_type(L, idx) == LUA_TUSERDATA && lua_rawlen(L, idx) > sizeof(*header) &&
+      header->key == &weavon_types_key) {
+    return header;
   }
-  lua_settop(L, top);
+  return NULL;
+}
+
+/* Returns the Rust value of the userdata at `idx`, or NULL for each other
+ * userdata. A script that gives the userdata a different metatable with
+ * `debug.setmetatable` takes its type away. Needs one free stack slot. */
+void *weavon_value(lua_State *L, int idx) {
+  weavon_value_header *header = weavon_header(L, idx);
+  const void *metatable = NULL;
+  if (header != NULL && lua_getmetatable(L, idx)) {
+    metatable = lua_topointer(L, -1);
+    lua_pop(L, 1);
+  }
+  return metatable != NULL && metatable == header->metatable ? header + 1 : NULL;
+}
+
+/* A script can get this function with `debug.getmetatable`. Its call then does
+ * nothing, because the value can still be in use. */
+static int weavon_value_gc(lua_State *L) {
+  if (weavon_called_by_gc(L)) {
+    weavon_value_header *header = weavon_header(L, 1);
+    if (header != NULL) {
+      weavon_drop_value_rs(header + 1);
+    }
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* Completes the metatables of the table at index 1, which has the type names
+ * as keys, and keeps the table for `weavon_new_value`. */
+int weavon_seal_types(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 1);
+  lua_pushnil(L);
+  while (lua_next(L, 1) != 0) {
+    lua_pushcfunction(L, weavon_value_gc);
+    lua_setfield(L, 3, "__gc");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, 3, "__metatable");
+    lua_pushvalue(L, 2);
+    lua_setfield(L, 3, "__name");
+    lua_settop(L, 2);
+  }
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_types_key);
   return 0;
+}
+
+/* Moves the Rust value of the `weavon_value_source` at index 1 into a new
+ * userdata. No error can occur after the copy, so the caller still owns the
+ * value when this function raises an error. */
+int weavon_new_value(lua_State *L) {
+  const weavon_value_source *source = (const weavon_value_source *)lua_touserdata(L, 1);
+  weavon_value_header *header;
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_types_key) == LUA_TTABLE) {
+    lua_pushlstring(L, source->type_name, source->type_name_len);
+    lua_rawget(L, 2);
+  }
+  if (lua_type(L, -1) != LUA_TTABLE) {
+    return luaL_error(L, "internal error: no type of an object");
+  }
+  header = (weavon_value_header *)lua_newuserdatauv(L, sizeof(*header) + source->size, 1);
+  memcpy(header + 1, source->value, source->size);
+  header->metatable = lua_topointer(L, -2);
+  header->key = &weavon_types_key;
+  lua_insert(L, -2);
+  lua_setmetatable(L, -2);
+  return 1;
+}
+
+/* The user value of a userdata of this crate is its caching table. */
+static int weavon_push_cache(lua_State *L, int object) {
+  if (weavon_value(L, object) == NULL) {
+    return 0;
+  }
+  if (lua_getiuservalue(L, object, 1) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    return 0;
+  }
+  return 1;
 }
 
 static void weavon_ensure_cache(lua_State *L) {
   if (!weavon_push_cache(L, 1)) {
-    luaL_checktype(L, 1, LUA_TUSERDATA);
     lua_createtable(L, 0, 1);
-    if (lua_getiuservalue(L, 1, 1) != LUA_TTABLE) {
-      lua_pop(L, 1);
-      lua_createtable(L, 1, 0);
-      lua_pushvalue(L, -1);
-      lua_setiuservalue(L, 1, 1);
+    lua_pushvalue(L, -1);
+    if (weavon_value(L, 1) == NULL || !lua_setiuservalue(L, 1, 1)) {
+      luaL_typeerror(L, 1, "pandoc object");
     }
-    lua_pushvalue(L, -2);
-    lua_rawseti(L, -2, 1);
-    lua_pop(L, 1);
   }
 }
 

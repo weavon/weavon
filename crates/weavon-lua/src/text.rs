@@ -93,9 +93,9 @@ fn string_bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
         Value::String(text) => Ok(text.as_bytes().to_vec()),
         Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
             Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch("string", value)),
+            None => Err(mismatch(cx.lua, "string", value)),
         },
-        _ => Err(mismatch("string", value)),
+        _ => Err(mismatch(cx.lua, "string", value)),
     }
 }
 

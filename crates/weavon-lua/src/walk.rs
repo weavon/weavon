@@ -16,11 +16,11 @@
 //! unchanged callbacks and unchanged subtrees do zero cloning and zero parent
 //! rebuilding, so traversing a deep tree stays linear in node count.
 
-use mlua::{Function, MultiValue, ObjectLike, Value};
+use mlua::{Function, Lua, MultiValue, ObjectLike, Value};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Caption, Inline, Meta, MetaValue, Pandoc, Row};
 
-use crate::object::{Node, cache_of, with_node};
+use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, depth_message, lua_type_name};
 use crate::push;
 use crate::tree::{
@@ -29,6 +29,7 @@ use crate::tree::{
     STableBody, STableBodyData, STableFoot, STableHead, STableSectionData, Stats, blocks_stats,
     inlines_stats,
 };
+use crate::typed::{cache_of, with_node};
 
 mod children;
 mod traversal;
@@ -426,14 +427,11 @@ enum SpliceResult<T> {
     Replaced(Vec<T>),
 }
 
-fn is_unchanged_userdata(value: &Value, predicate: impl FnOnce(&Node) -> bool) -> bool {
-    let Value::UserData(ud) = value else {
-        return false;
-    };
-    if cache_of(ud).is_some_and(|cache| !cache.is_empty()) {
+fn is_unchanged_userdata(lua: &Lua, value: &Value, predicate: impl FnOnce(&Node) -> bool) -> bool {
+    if cache_of(lua, value).is_some_and(|cache| !cache.is_empty()) {
         return false;
     }
-    with_node(value, predicate).unwrap_or(false)
+    with_node(lua, value, predicate).unwrap_or(false)
 }
 
 /// The new elements for one inline: `Unchanged` when the callback returns
@@ -446,6 +444,7 @@ fn splice_inline(
     let (result, descend) = call(cx, function, push::sinline(cx.lua, inline)?)?;
     if result.is_nil()
         || is_unchanged_userdata(
+            cx.lua,
             &result,
             |node| matches!(node, Node::Inline(inner) if inner.ptr_eq(inline)),
         )
@@ -465,6 +464,7 @@ fn splice_block(
     let (result, descend) = call(cx, function, push::sblock(cx.lua, block)?)?;
     if result.is_nil()
         || is_unchanged_userdata(
+            cx.lua,
             &result,
             |node| matches!(node, Node::Block(inner) if inner.ptr_eq(block)),
         )
@@ -682,6 +682,7 @@ fn apply_pandoc(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<()> {
         let (result, _) = call(cx, function, push::spandoc(cx.lua, doc)?)?;
         if !result.is_nil()
             && !is_unchanged_userdata(
+                cx.lua,
                 &result,
                 |node| matches!(node, Node::Pandoc(inner) if inner.ptr_eq(doc)),
             )

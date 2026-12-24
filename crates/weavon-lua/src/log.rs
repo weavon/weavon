@@ -1,14 +1,14 @@
 //! Log operations and the Lua representation of a log message.
 
-use mlua::{Lua, UserData, UserDataFields, Value};
+use mlua::{Lua, Value};
 use weavon_core::{LogMessage, SourcePos};
 
 use crate::construct::Call;
 use crate::filter::caller_position;
 use crate::host::Host;
-use crate::object::typed_fields;
 use crate::peek::{Peek, PeekError, mismatch};
 use crate::runtime::Mode;
+use crate::typed::{HostType, host as host_value, new_host};
 use crate::{json, push};
 
 const TEXT_BLOCK_BYTES: usize = 160;
@@ -33,18 +33,14 @@ pub(crate) fn keep_log_message(
 
 struct LuaLogMessage(LogMessage);
 
-impl UserData for LuaLogMessage {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "LogMessage", &["__tojson"]);
-    }
+impl HostType for LuaLogMessage {
+    const NAME: &'static str = "LogMessage";
 }
 
 pub(crate) struct LuaError(pub(crate) mlua::LuaString);
 
-impl UserData for LuaError {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "PandocError", &[]);
-    }
+impl HostType for LuaError {
+    const NAME: &'static str = "PandocError";
 }
 
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
@@ -52,9 +48,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     weavon_ast::match_name! { call.name,
         "error" => {
             let text = call.text(0, "message")?;
-            Ok(vec![Value::UserData(
-                lua.create_userdata(LuaError(lua.create_string(text)?))?,
-            )])
+            Ok(vec![new_host(lua, LuaError(lua.create_string(text)?))?])
         },
         "info" | "warn" => {
             let text = call.text(0, "message")?;
@@ -84,9 +78,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             })?;
             let mut values = Vec::with_capacity(messages.len());
             for message in messages {
-                values.push(Value::UserData(
-                    lua.create_userdata(LuaLogMessage(message))?,
-                ));
+                values.push(new_host(lua, LuaLogMessage(message))?);
             }
             Ok(vec![push::list_of(lua, "List", values)?])
         },
@@ -95,15 +87,13 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         )),
         operation => {
             let value = call.argument(0);
-            let Value::UserData(data) = &value else {
-                return Err(mismatch("LogMessage", &value));
-            };
-            let message = data.borrow::<LuaLogMessage>()?;
+            let message = host_value::<LuaLogMessage>(lua, &value)
+                .ok_or_else(|| mismatch(lua, "LogMessage", &value))?;
             match operation {
                 "get" => Ok(vec![push::text(lua, &message.0.text())?]),
                 "tostring" => Ok(vec![push::text(
                     lua,
-                    &format!("LogMessage: {:p}", data.to_pointer()),
+                    &format!("LogMessage: {:p}", value.to_pointer()),
                 )?]),
                 "__tojson" => {
                     let args = [Value::Table(fields(lua, &message.0)?)];

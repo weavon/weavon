@@ -41,7 +41,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
 
     let mut overrides = call.required(0, "options", |value| {
         let Value::Table(table) = value else {
-            return Err(mismatch("table", value));
+            return Err(mismatch(cx.lua, "table", value));
         };
         let mut options = Overrides::default();
         for pair in table.pairs::<Value, Value>() {
@@ -52,7 +52,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 "request_headers" => {
                     options.headers = Some(cx.list(&value, |item| {
                         let Value::Table(item) = item else {
-                            return Err(mismatch("table", item));
+                            return Err(mismatch(cx.lua, "table", item));
                         };
                         Ok((
                             cx.text(&crate::push::raw_get_index(item, 1)?)?,

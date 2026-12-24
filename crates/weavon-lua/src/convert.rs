@@ -171,7 +171,7 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         Some(files) => with_read_env(context, files, run_reader)?,
     };
     let pushed = push::pandoc(cx.lua, &doc)?;
-    if let Some(stats) = crate::object::with_node(&pushed, crate::object::Node::stats) {
+    if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::object::Node::stats) {
         crate::runtime::charge_host_work(
             cx.lua,
             (stats.expanded_nodes as u64)
@@ -225,7 +225,8 @@ fn build_text_sources(call: &Call, format_name: &str, markup: &[Vec<u8>]) -> Pee
         && crate::peek::metatable_name(&table).as_deref() == Some("Sources")
     {
         let items = call.cx.list(&Value::Table(table), |value| {
-            crate::source::read(value)?.ok_or_else(|| mismatch("Source", value))
+            crate::source::read(call.cx.lua, value)
+                .ok_or_else(|| mismatch(call.cx.lua, "Source", value))
         })?;
         if items.len() <= 1 {
             return Ok(Sources(items));
@@ -306,7 +307,7 @@ fn thrown(error: &Error) -> PeekError {
 fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
     let cx = call.cx;
     let item = |value: &Value| {
-        if let Some(source) = crate::source::read(value)? {
+        if let Some(source) = crate::source::read(cx.lua, value) {
             return Ok(source.text.into_string().into_bytes());
         }
         match value {
@@ -315,7 +316,7 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
             Value::Table(_) => Err(PeekError::failure("all choices failed")),
             other => Err(PeekError::throw(weavon_ast::join_text!(
                 "table expected, got ",
-                described_type(other)
+                described_type(cx.lua, other)
             ))),
         }
     };
@@ -336,7 +337,7 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         }
         value => Err(PeekError::throw(weavon_ast::join_text!(
             "table expected, got ",
-            described_type(&value)
+            described_type(cx.lua, &value)
         ))),
     }
 }
@@ -357,7 +358,7 @@ fn utf8(bytes: Vec<u8>) -> Peek<Text> {
 /// virtual file tree.
 fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text, Vec<u8>>> {
     let Value::Table(table) = value else {
-        return Err(mismatch("table", value).with_retrieving("list"));
+        return Err(mismatch(cx.lua, "table", value).with_retrieving("list"));
     };
     let max_bytes = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     let max_depth = context.limits.max_nesting_depth;
@@ -385,7 +386,7 @@ fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text
                         cx.text(&val)?.into_string().into_bytes()
                     }
                     other => {
-                        return Err(mismatch("string", &other)
+                        return Err(mismatch(cx.lua, "string", &other)
                             .with_context("retrieving value".into())
                             .with_context("retrieving key-value pair".into()));
                     }
@@ -478,7 +479,7 @@ fn flavored(cx: &Cx, value: &Value) -> Peek<Flavored> {
     let read = || match value {
         Value::String(text) => from_spec(&text.text()),
         Value::Table(table) => from_table(cx, table),
-        _ => Err(mismatch("string or table", value)),
+        _ => Err(mismatch(cx.lua, "string or table", value)),
     };
     retrieving("flavored format", read())
 }
@@ -524,7 +525,7 @@ fn from_table(cx: &Cx, table: &Table) -> Peek<Flavored> {
         other => {
             return within(
                 || "retrieving raw field 'extensions'".into(),
-                Err(mismatch("table", &other)),
+                Err(mismatch(cx.lua, "table", &other)),
             );
         }
     };

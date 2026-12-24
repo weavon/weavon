@@ -984,7 +984,7 @@ pub(crate) fn run_chunk(cx: &Cx, chunk: Function, env: Table) -> Peek<Vec<Filter
         Value::String(text) if text.as_bytes().is_empty() => Ok(vec![Filter::peek(&last)?]),
         Value::String(_) | Value::UserData(_) => Err(retrieving::<Vec<Filter>>(
             "list",
-            Err(mismatch("table", &last)),
+            Err(mismatch(cx.lua, "table", &last)),
         )
         .err()
         .unwrap_or_else(|| PeekError::failure("table expected"))),

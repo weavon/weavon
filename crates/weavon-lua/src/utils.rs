@@ -89,7 +89,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
                 return Err(PeekError::failure_with_context(
                     weavon_ast::join_text!(
                         "table expected, got ",
-                        crate::peek::described_type(&used)
+                        crate::peek::described_type(cx.lua, &used)
                     ),
                     vec![
                         "retrieving Set".into(),
@@ -142,9 +142,9 @@ fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
         Value::String(text) => Ok(text.as_bytes().to_vec()),
         Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
             Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch("string", value)),
+            None => Err(mismatch(cx.lua, "string", value)),
         },
-        _ => Err(mismatch("string", value)),
+        _ => Err(mismatch(cx.lua, "string", value)),
     }
 }
 
@@ -562,7 +562,7 @@ pub(crate) fn sha1_hex(input: &[u8]) -> String {
 
 /// The blocks of a `Pandoc` object, or a value that can stand for blocks.
 pub(crate) fn document_blocks(cx: &Cx, value: &Value) -> Peek<Vec<Block>> {
-    if crate::object::node_type_name(value) == Some("Pandoc") {
+    if crate::typed::node_type_name(cx.lua, value) == Some("Pandoc") {
         return Ok(cx.pandoc(value).map_err(PeekError::thrown)?.blocks);
     }
     cx.blocks_fuzzy(value)

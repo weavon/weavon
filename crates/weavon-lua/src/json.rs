@@ -13,13 +13,14 @@ use weavon_ast::json::{
 use weavon_ast::{Block, Inline, Pandoc};
 
 use crate::construct::Call;
-use crate::object::{Node, node_type_name};
+use crate::object::Node;
 use crate::peek::{
     Cx, LuaText, Peek, PeekError, depth_message, is_none_or_nil, lua_type_name, mismatch, none,
     retrieving,
 };
 use crate::push;
 use crate::runtime;
+use crate::typed::{metatable, node_type_name, type_name};
 pub(crate) use weavon_core::shared::meta_context::write_string;
 
 mod decode;
@@ -194,13 +195,16 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
             tracker.account(cx, s.len())?;
             Json::String(s)
         }
-        Value::UserData(data) => {
-            if let Ok(tojson @ Value::Function(_)) =
-                data.metatable().and_then(|mt| mt.get("__tojson"))
+        Value::UserData(_) => {
+            let Some(name) = type_name(cx.lua, value) else {
+                return Err(no_tojson());
+            };
+            if let tojson @ Value::Function(_) =
+                push::raw_get_value(&metatable(cx.lua, name)?, "__tojson")?
             {
                 return custom_json(cx, value, &tojson, tracker)?.ok_or_else(no_tojson);
             }
-            let Some(type_name) = node_type_name(value) else {
+            let Some(type_name) = node_type_name(cx.lua, value) else {
                 return Err(no_tojson());
             };
             let node = cx.object(type_name, value).map_err(PeekError::thrown)?;
@@ -425,7 +429,7 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         let key = match &key {
             Value::String(text) => text.text().into_string(),
             Value::Integer(_) | Value::Number(_) => key.to_string()?,
-            other => return pair("key", Err(mismatch("string", other))),
+            other => return pair("key", Err(mismatch(cx.lua, "string", other))),
         };
         tracker.account(cx, key.len())?;
         let item = pair("value", to_json(cx, &item, depth + 1, tracker))?;

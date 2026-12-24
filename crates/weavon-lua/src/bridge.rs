@@ -29,6 +29,7 @@ mod ffi {
         pub(super) fn weavon_c_slot_wrap(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_set_list_functions(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_object_access(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_seal_types(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getmetatable(state: *mut lua_State) -> std::ffi::c_int;
@@ -232,6 +233,10 @@ pub(crate) fn refuse_finalizers(
     }
 }
 
+pub(crate) fn seal_types(lua: &Lua, types: Table) -> mlua::Result<()> {
+    bridge_fn(lua, ffi::weavon_seal_types)?.call(types)
+}
+
 pub(crate) fn track_files(lua: &Lua) -> mlua::Result<Table> {
     bridge_fn(lua, ffi::weavon_track_files)?.call(())
 }
@@ -396,13 +401,10 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
         let text = match value {
             Value::String(s) => return Ok(Value::String(s)),
             Value::Error(err) => crate::runtime::message(&err),
-            Value::UserData(ref ud) if ud.is::<crate::log::LuaError>() => {
-                if let Ok(err) = ud.borrow::<crate::log::LuaError>() {
-                    return Ok(Value::String(err.0.clone()));
-                }
-                value.to_string()?
-            }
-            other => other.to_string()?,
+            other => match crate::typed::host::<crate::log::LuaError>(lua, &other) {
+                Some(err) => return Ok(Value::String(err.0.clone())),
+                None => other.to_string()?,
+            },
         };
         crate::push::text(lua, &text)
     })?;

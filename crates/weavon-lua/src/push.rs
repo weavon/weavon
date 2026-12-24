@@ -10,11 +10,12 @@ use weavon_ast::{
     ListNumberDelim, ListNumberStyle, MathType, Meta, Pandoc, QuoteType,
 };
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::tree::{
     SAttr, SBlock, SCaption, SCell, SCitation, SInline, SMeta, SMetaValue, SPandoc, SRow,
     STableBody, STableFoot, STableHead,
 };
+use crate::typed::new_object;
 
 /// Returns the metatable with the given `__name` that the prelude made.
 /// A script can add a `__gc` field to that table, so restricted and

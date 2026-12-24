@@ -75,7 +75,7 @@ fn clear_media_allocs(lua: &Lua) {
 pub(crate) fn bytes(cx: &Cx, value: &Value) -> Peek<mlua::LuaString> {
     cx.lua
         .coerce_string(value.clone())?
-        .ok_or_else(|| mismatch("string", value))
+        .ok_or_else(|| mismatch(cx.lua, "string", value))
 }
 
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {

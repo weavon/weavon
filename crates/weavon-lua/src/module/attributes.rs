@@ -7,8 +7,8 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let operation = name_argument(arguments, 0)?;
     let object = argument(arguments, 1);
-    let Some(pairs) = attribute_list_pairs(&object) else {
-        return Err(mismatch("AttributeList", &object).thrown());
+    let Some(pairs) = attribute_list_pairs(lua, &object) else {
+        return Err(mismatch(cx.lua, "AttributeList", &object).thrown());
     };
     let key = argument(arguments, 2);
     let pair_value = |pair: &(Text, Text)| -> Peek<Value> {
@@ -47,7 +47,8 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         "newindex" => {
             let value = argument(arguments, 3);
             let updated = set_attribute(cx, pairs, &key, &value)?;
-            set_attribute_list(&object, SAttributeList::new(cx, updated)?);
+            let node = Node::AttributeList(SAttributeList::new(cx, updated)?);
+            replace_node(lua, &object, node);
             Ok(Vec::new())
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
@@ -81,7 +82,7 @@ fn set_attribute(
         Err(err) if err.is_failure() => {
             let table = match v {
                 Value::Table(table) => table,
-                other => return Err(mismatch("table", other).thrown()),
+                other => return Err(mismatch(cx.lua, "table", other).thrown()),
             };
             let key = cx.text(&push::raw_get_index(table, 1)?)?;
             let item = cx.text(&push::raw_get_index(table, 2)?)?;

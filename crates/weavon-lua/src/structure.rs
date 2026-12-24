@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use mlua::{Lua, ObjectLike, Table, UserData, UserDataFields, Value};
+use mlua::{Lua, ObjectLike, Table, Value};
 use weavon_ast::{Inline, Meta, MetaValue};
 use weavon_core::shared::chunks::{ChunkOptions, ChunkedDoc, split_into_chunked_doc};
 use weavon_core::shared::sections::{make_sections, prepare_slides};
@@ -10,10 +10,10 @@ use weavon_core::shared::toc::{TocEntry, TocOptions, toc_entries, toc_list};
 use weavon_core::{Extensions, WriterOptions};
 
 use crate::construct::Call;
-use crate::object::{cache_of, ensure_cache, typed_fields};
 use crate::peek::{Peek, PeekError, is_none, mismatch, retrieving, within};
 use crate::push;
 use crate::show::{show_blocks, show_inlines, show_text};
+use crate::typed::{HostType, cache_of, ensure_cache, host, new_host};
 use crate::utils::{document_blocks, is_truthy};
 use crate::walk::{check_blocks, check_document};
 
@@ -35,16 +35,12 @@ struct LuaChunk {
     view: View,
 }
 
-impl UserData for LuaChunkedDoc {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "ChunkedDoc", &[]);
-    }
+impl HostType for LuaChunkedDoc {
+    const NAME: &'static str = "ChunkedDoc";
 }
 
-impl UserData for LuaChunk {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "Chunk", &[]);
-    }
+impl HostType for LuaChunk {
+    const NAME: &'static str = "Chunk";
 }
 
 pub(crate) fn call(call: &Call) -> Peek<Value> {
@@ -101,7 +97,7 @@ fn split(call: &Call) -> Peek<Value> {
     let mut options = defaults;
     if let Some((level, template, number, base)) = call.optional(1, "opts", |v| {
         let Value::Table(table) = v else {
-            return Err(mismatch("table", v).thrown());
+            return Err(mismatch(cx.lua, "table", v).thrown());
         };
         let field = |name| push::raw_get_value(table, name).map_err(PeekError::from);
         let template = field("path_template")?;
@@ -176,26 +172,24 @@ fn split(call: &Call) -> Peek<Value> {
             intro.chunk.title = title;
         }
     }
-    Ok(Value::UserData(cx.lua.create_userdata(LuaChunkedDoc {
-        doc: Rc::new(chunked),
-        meta: doc.meta,
-    })?))
+    Ok(new_host(
+        cx.lua,
+        LuaChunkedDoc {
+            doc: Rc::new(chunked),
+            meta: doc.meta,
+        },
+    )?)
 }
 
 fn table_of_contents(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let source = call.argument(0);
-    let chunked = match &source {
-        Value::UserData(data) if data.is::<LuaChunkedDoc>() => {
-            Some(data.borrow::<LuaChunkedDoc>()?)
-        }
-        _ => None,
-    };
+    let chunked = host::<LuaChunkedDoc>(cx.lua, &source);
     let blocks = if chunked.is_none() {
         call.required(0, "toc_source", |value| {
             document_blocks(cx, value).map_err(|error| {
                 if error.is_failure() {
-                    mismatch("ChunkedDoc", value)
+                    mismatch(cx.lua, "ChunkedDoc", value)
                 } else {
                     error
                 }
@@ -240,11 +234,14 @@ fn chunk(lua: &Lua, doc: &Rc<ChunkedDoc>, index: Option<usize>, view: View) -> m
     let Some(index) = index.filter(|&i| i < doc.chunks.len()) else {
         return Ok(Value::Nil);
     };
-    Ok(Value::UserData(lua.create_userdata(LuaChunk {
-        doc: Rc::clone(doc),
-        index,
-        view,
-    })?))
+    new_host(
+        lua,
+        LuaChunk {
+            doc: Rc::clone(doc),
+            index,
+            view,
+        },
+    )
 }
 
 fn toc_tree(lua: &Lua, entry: Option<&TocEntry>, children: &[TocEntry]) -> mlua::Result<Table> {
@@ -284,21 +281,18 @@ const CHUNK_FIELDS: &str =
 fn property(call: &Call) -> Peek<Value> {
     let lua = call.cx.lua;
     let value = call.argument(0);
-    let Value::UserData(data) = &value else {
-        return Err(mismatch("ChunkedDoc or Chunk", &value));
-    };
-    let (type_name, fields) = if data.is::<LuaChunkedDoc>() {
-        ("ChunkedDoc", DOC_FIELDS)
-    } else if data.is::<LuaChunk>() {
-        ("Chunk", CHUNK_FIELDS)
-    } else {
-        return Err(mismatch("ChunkedDoc or Chunk", &value));
+    let chunked = host::<LuaChunkedDoc>(lua, &value);
+    let chunk = host::<LuaChunk>(lua, &value);
+    let fields = match (&chunked, &chunk) {
+        (Some(_), _) => DOC_FIELDS,
+        (_, Some(_)) => CHUNK_FIELDS,
+        _ => return Err(mismatch(lua, "ChunkedDoc or Chunk", &value)),
     };
     if call.name == "tostring" {
-        let text = if let Ok(chunk) = data.borrow::<LuaChunk>() {
+        let text = if let Some(chunk) = chunk {
             chunk_string(&chunk.doc, chunk.index, chunk.view, call.cx.max_depth).unwrap_or_default()
         } else {
-            format!("{type_name}: {:p}", data.to_pointer())
+            format!("ChunkedDoc: {:p}", value.to_pointer())
         };
         return Ok(push::text(lua, &text)?);
     }
@@ -320,32 +314,31 @@ fn property(call: &Call) -> Peek<Value> {
         };
     };
     if call.name == "set" {
-        if data.is::<LuaChunkedDoc>() {
+        if chunked.is_some() {
             return Err(PeekError::string_error(weavon_ast::join_text!(
                 "'",
                 name,
                 "' is a read-only property."
             )));
         }
-        ensure_cache(lua, data)?.raw_set(key, call.argument(2))?;
+        push::raw_set_value_key(&ensure_cache(lua, &value)?, key, call.argument(2))?;
         return Ok(Value::Nil);
     }
-    if let Some(cache) = cache_of(data) {
+    if let Some(cache) = cache_of(lua, &value) {
         let cached = push::raw_get_value_key(&cache, key.clone())?;
         if !matches!(cached, Value::Nil) {
             return Ok(cached);
         }
     }
-    let value = if let Ok(doc) = data.borrow::<LuaChunkedDoc>() {
-        doc_field(lua, &doc, name)?
-    } else {
-        let view = data.borrow::<LuaChunk>()?;
-        chunk_field(lua, &view, name)?
+    let field = match (chunked, chunk) {
+        (Some(doc), _) => doc_field(lua, &doc, name)?,
+        (_, Some(chunk)) => chunk_field(lua, &chunk, name)?,
+        _ => Value::Nil,
     };
-    if !matches!(value, Value::Nil) {
-        ensure_cache(lua, data)?.raw_set(key, value.clone())?;
+    if !matches!(field, Value::Nil) {
+        push::raw_set_value_key(&ensure_cache(lua, &value)?, key, field.clone())?;
     }
-    Ok(value)
+    Ok(field)
 }
 
 fn doc_field(lua: &Lua, value: &LuaChunkedDoc, name: &str) -> mlua::Result<Value> {

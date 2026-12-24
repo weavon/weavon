@@ -74,6 +74,7 @@ mod template;
 mod tests;
 mod text;
 mod tree;
+mod typed;
 mod utils;
 mod vfs;
 mod walk;

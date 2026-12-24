@@ -12,7 +12,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     let lua = cx.lua;
     let bytes = call.required(0, "image", |v| {
         lua.coerce_string(v.clone())?
-            .ok_or_else(|| mismatch("string", v))
+            .ok_or_else(|| mismatch(cx.lua, "string", v))
     })?;
     if call.name == "format" {
         let name = match image_type(&bytes.as_bytes()) {

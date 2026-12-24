@@ -80,7 +80,7 @@ fn run_lua(host: &Host, call: &Call, doc: &mut SPandoc, path: &str) -> Peek<()> 
     let _guard = FilterGuard::enter(lua)?;
     let env = call.optional(2, "env", |v| match v {
         Value::Table(table) => Ok(table.clone()),
-        _ => Err(mismatch("table", v)),
+        _ => Err(mismatch(cx.lua, "table", v)),
     })?;
     let env = match env {
         Some(env) => env,

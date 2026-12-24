@@ -1,17 +1,19 @@
 //! Conversion between the Lua SimpleTable type and document tables.
 
 use std::cell::Cell as CellBudget;
+use std::rc::Rc;
 
-use mlua::{AnyUserData, Lua, UserData, UserDataFields, Value};
+use mlua::{Lua, Value};
 use weavon_ast::{
     Alignment, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody, TableHead,
 };
 
 use crate::construct::Call;
-use crate::object::{block_tag, ensure_cache, typed_fields};
+use crate::object::block_tag;
 use crate::peek::{Cx, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::show::{show_blocks, show_inlines};
+use crate::typed::{HostType, ensure_cache, host, new_host};
 use crate::walk::check_blocks;
 
 pub(crate) struct TableCellLimit(pub(crate) usize);
@@ -25,10 +27,8 @@ fn cell_limit_for(lua: &Lua) -> usize {
 
 struct LuaSimpleTable(SimpleTable);
 
-impl UserData for LuaSimpleTable {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "SimpleTable", &["__eq"]);
-    }
+impl HostType for LuaSimpleTable {
+    const NAME: &'static str = "SimpleTable";
 }
 
 type Cells = Vec<Vec<Block>>;
@@ -61,17 +61,21 @@ fn cell_limit() -> PeekError {
     PeekError::throw("table exceeds the cell limit".into())
 }
 
-fn data(value: &Value) -> Peek<&AnyUserData> {
-    match value {
-        Value::UserData(data) if data.is::<LuaSimpleTable>() => Ok(data),
-        _ => Err(mismatch("SimpleTable", value)),
-    }
+fn data(lua: &Lua, value: &Value) -> Peek<Rc<LuaSimpleTable>> {
+    host(lua, value).ok_or_else(|| mismatch(lua, "SimpleTable", value))
 }
 
 fn read(cx: &Cx, value: &Value) -> Peek<SimpleTable> {
     let budget = CellBudget::new(cell_limit_for(cx.lua));
-    let data = data(value)?;
-    let field = |name| get_field(cx.lua, data, &Value::String(cx.lua.create_string(name)?));
+    let data = data(cx.lua, value)?;
+    let field = |name| {
+        get_field(
+            cx.lua,
+            value,
+            &data.0,
+            &Value::String(cx.lua.create_string(name)?),
+        )
+    };
     Ok(SimpleTable {
         caption: cx.inlines_fuzzy(&field("caption")?)?,
         aligns: cx.list(&field("aligns")?, |v| cx.alignment(v))?,
@@ -85,16 +89,15 @@ fn push_cells(lua: &Lua, cells: &[Vec<Block>]) -> mlua::Result<Value> {
     push::list(lua, cells, |lua, cell| push::blocks(lua, cell))
 }
 
-fn get_field(lua: &Lua, data: &AnyUserData, key: &Value) -> Peek<Value> {
+fn get_field(lua: &Lua, object: &Value, table: &SimpleTable, key: &Value) -> Peek<Value> {
     let Value::String(name) = key else {
         return Ok(Value::Nil);
     };
-    let fields = ensure_cache(lua, data)?;
+    let fields = ensure_cache(lua, object)?;
     let cached = crate::push::raw_get_value_key(&fields, key.clone())?;
     if !matches!(cached, Value::Nil) {
         return Ok(cached);
     }
-    let table = &data.borrow::<LuaSimpleTable>()?.0;
     let value = match &*name.as_bytes() {
         b"caption" => push::inlines(lua, &table.caption)?,
         b"aligns" => push::list(lua, &table.aligns, |lua, a| {
@@ -110,7 +113,7 @@ fn get_field(lua: &Lua, data: &AnyUserData, key: &Value) -> Peek<Value> {
 }
 
 fn userdata(lua: &Lua, table: SimpleTable) -> Peek<Value> {
-    Ok(Value::UserData(lua.create_userdata(LuaSimpleTable(table))?))
+    Ok(new_host(lua, LuaSimpleTable(table))?)
 }
 
 fn show_list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
@@ -256,7 +259,7 @@ fn from_simple(table: SimpleTable) -> Block {
 
 fn property(call: &Call) -> Peek<Value> {
     let value = call.argument(0);
-    let data = data(&value)?;
+    let data = data(call.cx.lua, &value)?;
     let key = call.argument(1);
     if let Value::String(name) = &key {
         match (&*name.as_bytes(), call.name) {
@@ -268,7 +271,7 @@ fn property(call: &Call) -> Peek<Value> {
             }
             (b"caption" | b"aligns" | b"widths" | b"headers" | b"rows", "set") => {
                 crate::push::raw_set_value_key(
-                    &ensure_cache(call.cx.lua, data)?,
+                    &ensure_cache(call.cx.lua, &value)?,
                     key,
                     call.argument(2),
                 )?;
@@ -278,7 +281,7 @@ fn property(call: &Call) -> Peek<Value> {
         }
     }
     if call.name == "get" {
-        get_field(call.cx.lua, data, &key)
+        get_field(call.cx.lua, &value, &data.0, &key)
     } else {
         Err(PeekError::string_error(
             "Cannot set unknown property.".into(),
@@ -322,7 +325,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         "__eq" => {
             let left = call.argument(0);
             let right = call.argument(1);
-            if data(&left).is_err() || data(&right).is_err() {
+            if data(lua, &left).is_err() || data(lua, &right).is_err() {
                 return Ok(Value::Boolean(false));
             }
             Ok(Value::Boolean(read(cx, &left)? == read(cx, &right)?))

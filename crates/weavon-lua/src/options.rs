@@ -6,7 +6,9 @@ mod access;
 
 pub(crate) use access::{call, reader_options, writer_options};
 
-use mlua::{Lua, Table, UserData, UserDataFields, Value};
+use std::cell::RefCell;
+
+use mlua::{Lua, Table, Value};
 use weavon_core::{
     CaptionPosition, CiteMethod, Extensions, HighlightMethod, HtmlMathMethod, ObfuscationMethod,
     ReaderOptions, ReferenceLocation, Text, TopLevelDivision, TrackChanges, WrapOption,
@@ -15,9 +17,9 @@ use weavon_core::{
 use weavon_highlight::{Color, Style};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
-use crate::object::{ensure_cache, typed_fields};
 use crate::peek::{Cx, LuaText, Peek, PeekError};
 use crate::push;
+use crate::typed::{HostType, ensure_cache, new_host};
 use access::{EPUB_CHAPTER_LEVEL, SPLIT_LEVEL};
 
 /// The reader options of the command line of Pandoc for the input format
@@ -324,28 +326,20 @@ fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value>
 /// function uses the object.
 type Assigned = Vec<&'static str>;
 
-#[derive(Clone)]
-struct LuaReaderOptions(ReaderOptions, Option<Vec<Text>>, Assigned);
+struct LuaReaderOptions(ReaderOptions, Option<Vec<Text>>, RefCell<Assigned>);
 struct ReadOnlyReaderOptions(ReaderOptions);
-#[derive(Clone)]
-struct LuaWriterOptions(WriterOptions, Option<Vec<Text>>, Assigned);
+struct LuaWriterOptions(WriterOptions, Option<Vec<Text>>, RefCell<Assigned>);
 
-impl UserData for LuaReaderOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "ReaderOptions", &[]);
-    }
+impl HostType for LuaReaderOptions {
+    const NAME: &'static str = "ReaderOptions";
 }
 
-impl UserData for ReadOnlyReaderOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "ReaderOptions (read-only)", &[]);
-    }
+impl HostType for ReadOnlyReaderOptions {
+    const NAME: &'static str = "ReaderOptions (read-only)";
 }
 
-impl UserData for LuaWriterOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "WriterOptions", &[]);
-    }
+impl HostType for LuaWriterOptions {
+    const NAME: &'static str = "WriterOptions";
 }
 
 pub(crate) fn reader_object(
@@ -353,13 +347,14 @@ pub(crate) fn reader_object(
     options: &ReaderOptions,
     extensions: Option<&[Text]>,
 ) -> mlua::Result<Value> {
-    Ok(Value::UserData(cx.lua.create_userdata(
+    new_host(
+        cx.lua,
         LuaReaderOptions(
             options.clone(),
             extensions.map(<[Text]>::to_vec),
-            Vec::new(),
+            RefCell::default(),
         ),
-    )?))
+    )
 }
 
 pub(crate) fn writer_object(
@@ -368,13 +363,16 @@ pub(crate) fn writer_object(
     extensions: Option<&[Text]>,
 ) -> mlua::Result<Value> {
     let variables = push_field(cx.lua, &Field::Variables(&options.variables), cx.max_depth)?;
-    let object = cx.lua.create_userdata(LuaWriterOptions(
-        options.clone(),
-        extensions.map(<[Text]>::to_vec),
-        Vec::new(),
-    ))?;
+    let object = new_host(
+        cx.lua,
+        LuaWriterOptions(
+            options.clone(),
+            extensions.map(<[Text]>::to_vec),
+            RefCell::default(),
+        ),
+    )?;
     push::raw_set_value(&ensure_cache(cx.lua, &object)?, "variables", variables)?;
-    Ok(Value::UserData(object))
+    Ok(object)
 }
 
 pub(crate) fn set_globals(
@@ -387,7 +385,7 @@ pub(crate) fn set_globals(
     push::set_value(
         &globals,
         "PANDOC_READER_OPTIONS",
-        Value::UserData(lua.create_userdata(ReadOnlyReaderOptions(reader.clone()))?),
+        new_host(lua, ReadOnlyReaderOptions(reader.clone()))?,
     )?;
     push::set_value(
         &globals,

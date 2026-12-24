@@ -20,7 +20,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("AttributeList", value)? {
                 Node::AttributeList(pairs) => Ok(pairs.get().to_vec()),
-                _ => Err(mismatch("AttributeList", value)),
+                _ => Err(mismatch(self.lua, "AttributeList", value)),
             },
             Value::Table(table) if table.raw_len() == 0 => {
                 self.key_value_pairs(value, |k| self.text(k), |v| self.text(v))
@@ -72,7 +72,7 @@ impl Cx<'_> {
             Value::String(text) => Ok(Attr::new(self.lua_text(text)?, Vec::new(), Vec::new())),
             Value::UserData(_) => match self.object("Attr", value)? {
                 Node::Attr(attr) => Ok(attr.into_attr()),
-                _ => Err(mismatch("Attr", value)),
+                _ => Err(mismatch(self.lua, "Attr", value)),
             },
             Value::Table(table) => self.attr_table(value, table),
             other => Err(PeekError::failure(weavon_ast::join_text!(
@@ -95,14 +95,14 @@ impl Cx<'_> {
             Value::UserData(_) => {
                 let attr = match self.object("Attr", id) {
                     Ok(Node::Attr(attr)) => Ok(attr.into_attr()),
-                    Ok(_) => Err(mismatch("Attr", id)),
+                    Ok(_) => Err(mismatch(self.lua, "Attr", id)),
                     Err(error) => Err(error),
                 };
                 or_else(attr, || match self.object("AttributeList", id)? {
                     Node::AttributeList(pairs) => {
                         Ok(Attr::new("", Vec::new(), pairs.get().to_vec()))
                     }
-                    _ => Err(mismatch("AttributeList", id)),
+                    _ => Err(mismatch(self.lua, "AttributeList", id)),
                 })
                 .map_err(PeekError::thrown)
             }
@@ -188,7 +188,7 @@ impl Cx<'_> {
     pub(crate) fn scitation(&self, value: &Value) -> Peek<SCitation> {
         match self.object("Citation", value)? {
             Node::Citation(citation) => Ok(citation),
-            _ => Err(mismatch("Citation", value)),
+            _ => Err(mismatch(self.lua, "Citation", value)),
         }
     }
 
@@ -196,7 +196,7 @@ impl Cx<'_> {
     pub(crate) fn list_attributes(&self, value: &Value) -> Peek<ListAttributes> {
         let object = match self.object("ListAttributes", value) {
             Ok(Node::ListAttributes(attributes)) => Ok(attributes),
-            Ok(_) => Err(mismatch("ListAttributes", value)),
+            Ok(_) => Err(mismatch(self.lua, "ListAttributes", value)),
             Err(error) => Err(error),
         };
         let result = or_else(object, || {
@@ -214,7 +214,7 @@ impl Cx<'_> {
     pub(crate) fn scaption_fuzzy(&self, value: &Value) -> Peek<SCaption> {
         let object = match self.object("Caption", value) {
             Ok(Node::Caption(caption)) => Ok(caption),
-            Ok(_) => Err(mismatch("Caption", value)),
+            Ok(_) => Err(mismatch(self.lua, "Caption", value)),
             Err(error) => Err(error),
         };
         let result = or_else(object, || {
@@ -228,6 +228,7 @@ impl Cx<'_> {
         });
         let result = or_else(result, || {
             Err(mismatch(
+                self.lua,
                 "Caption, list of Blocks, or compatible element",
                 value,
             ))
@@ -240,7 +241,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("Cell", value)? {
                 Node::Cell(cell) => Ok(cell),
-                _ => Err(mismatch("Cell", value)),
+                _ => Err(mismatch(self.lua, "Cell", value)),
             },
             Value::Table(_) => {
                 self.charge(1, 0)?;
@@ -253,7 +254,7 @@ impl Cx<'_> {
                 };
                 SCell::new(self, data)
             }
-            _ => Err(mismatch("Cell or table", value)),
+            _ => Err(mismatch(self.lua, "Cell or table", value)),
         }
     }
 
@@ -262,7 +263,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("Row", value)? {
                 Node::Row(row) => Ok(row),
-                _ => Err(mismatch("Row", value)),
+                _ => Err(mismatch(self.lua, "Row", value)),
             },
             Value::Table(_) => {
                 self.charge(1, 0)?;
@@ -273,7 +274,7 @@ impl Cx<'_> {
                 )?;
                 SRow::new(self, SRowData { attr, cells })
             }
-            _ => Err(mismatch("Row or table", value)),
+            _ => Err(mismatch(self.lua, "Row or table", value)),
         }
     }
 
@@ -285,7 +286,7 @@ impl Cx<'_> {
     pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableHead> {
         match self.object("TableHead", value)? {
             Node::TableHead(head) => Ok(head),
-            _ => Err(mismatch("TableHead", value)),
+            _ => Err(mismatch(self.lua, "TableHead", value)),
         }
     }
 
@@ -293,7 +294,7 @@ impl Cx<'_> {
     pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableFoot> {
         match self.object("TableFoot", value)? {
             Node::TableFoot(foot) => Ok(foot),
-            _ => Err(mismatch("TableFoot", value)),
+            _ => Err(mismatch(self.lua, "TableFoot", value)),
         }
     }
 
@@ -302,7 +303,7 @@ impl Cx<'_> {
         let read = || match value {
             Value::UserData(_) => match self.object("TableBody", value)? {
                 Node::TableBody(body) => Ok(body),
-                _ => Err(mismatch("TableBody", value)),
+                _ => Err(mismatch(self.lua, "TableBody", value)),
             },
             Value::Table(_) => {
                 let attr = self.field(value, "attr", |item| self.attr(item))?;
@@ -320,7 +321,7 @@ impl Cx<'_> {
                     },
                 )
             }
-            _ => Err(mismatch("Cell or table", value)),
+            _ => Err(mismatch(self.lua, "Cell or table", value)),
         };
         retrieving("TableBody", read())
     }
@@ -454,7 +455,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         let read = || match self.object("Pandoc", value)? {
             Node::Pandoc(doc) => Ok(doc),
-            _ => Err(mismatch("Pandoc", value)),
+            _ => Err(mismatch(self.lua, "Pandoc", value)),
         };
         retrieving("Pandoc", read())
     }

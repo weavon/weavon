@@ -188,10 +188,15 @@ function metamethods.__le(first, second)
   return compare(first, second, function(order) return order <= 0 end)
 end
 
+local COMMON_METAMETHODS = { '__eq', '__tostring', '__pairs' }
+local OWN_METAMETHODS = {
+  Pandoc = { '__concat' }, AttributeList = { '__len' }, Version = { '__len', '__lt', '__le' },
+}
 local get = c_wrap(native.get)
 local function object_type(name, index, newindex)
   local mt = { __index = index, __newindex = newindex }
-  for key, value in pairs(metamethods) do mt[key] = value end
+  for _, key in ipairs(COMMON_METAMETHODS) do mt[key] = metamethods[key] end
+  for _, key in ipairs(OWN_METAMETHODS[name] or {}) do mt[key] = metamethods[key] end
   native.typed[name] = mt
 end
 for name, spec in pairs(TYPES) do

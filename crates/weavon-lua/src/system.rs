@@ -481,7 +481,7 @@ fn haskell_name(name: &str) -> &str {
 fn callback(call: &Call, index: usize) -> Peek<()> {
     call.required(index, "callback", |value| match value {
         Value::Function(_) => Ok(()),
-        other => Err(mismatch("function", other)),
+        other => Err(mismatch(call.cx.lua, "function", other)),
     })
 }
 
@@ -490,7 +490,7 @@ fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
     match value {
         Value::String(text) => Ok(text.as_bytes().to_vec()),
         Value::Integer(_) | Value::Number(_) => Ok(cx.text(value)?.into_string().into_bytes()),
-        _ => Err(mismatch("string", value)),
+        _ => Err(mismatch(cx.lua, "string", value)),
     }
 }
 
@@ -498,7 +498,7 @@ fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
 /// reads them.
 fn string_pairs(cx: &Cx, value: &Value) -> Peek<Vec<(String, String)>> {
     let Value::Table(table) = value else {
-        return Err(mismatch("table", value));
+        return Err(mismatch(cx.lua, "table", value));
     };
     let mut pairs = Vec::new();
     for pair in table.pairs::<Value, Value>() {
@@ -534,7 +534,7 @@ fn set_env_semantics(pairs: Vec<(String, String)>) -> Peek<Variables> {
 /// The options table of `pandoc.system.command`: `env` and `cwd`.
 fn process_options(cx: &Cx, value: &Value) -> Peek<ProcessOptions> {
     let Value::Table(table) = value else {
-        return Err(mismatch("table", value));
+        return Err(mismatch(cx.lua, "table", value));
     };
     let field = |name: &str| -> Peek<Value> { Ok(crate::push::raw_get_value(table, name)?) };
     let environment = match field("env")? {

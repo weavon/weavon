@@ -92,8 +92,8 @@ int weavon_call_without_gc (lua_State *L, void (*f) (lua_State *L, void *ud),
 
 /*
 ** Runs the first steps of 'luaC_freeallobjects' in lgc.c, but only for
-** tables. In mlua, the '__gc' of a userdata drops its Rust value, and a
-** clone of 'mlua::Lua' keeps the state open after this call. So userdata
+** tables. The '__gc' of a userdata drops its Rust value, and a clone of
+** 'mlua::Lua' keeps the state open after this call. So userdata
 ** wait for 'lua_close'. With GCSTPCLS set, Lua gives no object a new
 ** finalizer. The collector first ends its cycle, because a sweep pointer
 ** can point into 'finobj'.

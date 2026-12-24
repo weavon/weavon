@@ -6,13 +6,14 @@
 use mlua::{Lua, Value};
 use weavon_ast::{Attr, Target};
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, SDefinitionItem};
 use crate::push;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SBlockKind, SCaption, SCell, SCitation, SInline, SInlineKind,
     SPandoc, SRow, STable, STableBody, STableFoot, STableHead,
 };
+use crate::typed::new_object;
 
 /// The content of an element, which has one of five forms.
 enum Content {
