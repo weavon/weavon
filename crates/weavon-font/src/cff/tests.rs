@@ -449,7 +449,7 @@ fn an_fd_select_outside_the_fd_array_is_an_error() {
     };
     let names = super::parse::Index::parse(table, 4, kind).unwrap();
     let tops = super::parse::Index::parse(table, names.end, kind).unwrap();
-    let top = super::parse::dict(tops.get(0, kind).unwrap(), kind, &[]).unwrap();
+    let top = super::parse::dict(tops.get(0).unwrap(), kind, &[]).unwrap();
     let at = super::parse::find_usize(&top, super::parse::op::FD_SELECT).unwrap();
     assert_eq!(table[at], 3, "the test font has FDSelect format 3");
     let mut font = CJK.to_vec();
@@ -521,10 +521,10 @@ fn dicts(cff: &[u8]) -> Dicts<'_> {
     use super::parse::{Index, dict, find, find_usize, op, private_range};
     let names = Index::parse(cff, usize::from(cff[2]), CFF_KIND).unwrap();
     let tops = Index::parse(cff, names.end, CFF_KIND).unwrap();
-    let top = dict(tops.get(0, CFF_KIND).unwrap(), CFF_KIND, &[]).unwrap();
+    let top = dict(tops.get(0).unwrap(), CFF_KIND, &[]).unwrap();
     let fd_array = Index::parse(cff, find_usize(&top, op::FD_ARRAY).unwrap(), CFF_KIND).unwrap();
-    let fd0 = dict(fd_array.get(0, CFF_KIND).unwrap(), CFF_KIND, &[]).unwrap();
-    let (size, at) = private_range(&fd0, CFF_KIND).unwrap();
+    let fd0 = dict(fd_array.get(0).unwrap(), CFF_KIND, &[]).unwrap();
+    let (size, at) = private_range(&fd0).unwrap();
     let private0 = dict(&cff[at..at + size], CFF_KIND, &[]).unwrap();
     let char_strings =
         Index::parse(cff, find_usize(&top, op::CHAR_STRINGS).unwrap(), CFF_KIND).unwrap();
@@ -561,7 +561,7 @@ fn subset_width(cff: &[u8], gid: u16) -> i64 {
     let int_of =
         |op| super::parse::find(&d.private0, op).map_or(0, |v| i64::from(v[0].int().unwrap()));
     let (default, nominal) = (int_of(20), int_of(21));
-    let code = d.char_strings.get(usize::from(gid), CFF_KIND).unwrap();
+    let code = d.char_strings.get(usize::from(gid)).unwrap();
     // The test glyphs start with numbers in the forms 32..=246, 247..=254
     // and 28, then `rmoveto` or `endchar`.
     let mut stack = Vec::new();
@@ -727,7 +727,7 @@ fn a_type2_charstring_without_endchar_gets_one() {
         ["M100,100", "L600,100", "L600,600", "L100,600", "Z"]
     );
     let d = dicts(&sub.bytes);
-    assert_eq!(d.char_strings.get(1, CFF_KIND).unwrap().last(), Some(&14));
+    assert_eq!(d.char_strings.get(1).unwrap().last(), Some(&14));
 }
 
 /// Builds a `CFF2` table with one glyph after `.notdef`: `glyph`, with a

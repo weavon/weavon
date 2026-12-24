@@ -37,8 +37,10 @@ mod line_break;
 mod math;
 mod nfc;
 mod otl;
+mod properties;
 mod reader;
 mod runs;
+mod script;
 mod shape;
 #[cfg(feature = "shaper-harfrust")]
 mod shape_harfrust;

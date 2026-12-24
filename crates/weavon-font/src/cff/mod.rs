@@ -29,7 +29,7 @@ use crate::reader::{u8_at, u16_at};
 
 use charstring::{Font, Local, Subrs, Width};
 pub(crate) use outline::{ink_box, outline};
-use parse::{Entry, FdSelect, Index, Kind, Operand, op};
+use parse::{Entry, Fault, FdSelect, Index, Kind, Operand, Result, op};
 
 /// The Private DICT operators that a Type 2 font keeps. `Subrs` does not
 /// stay, as the output has no subroutines.
@@ -62,53 +62,45 @@ struct FontDict<'a> {
     local: Local<'a>,
 }
 
+fn table<'a>(face: &Face<'a>) -> std::result::Result<(&'a [u8], Kind), FontError> {
+    let cff = |tag, cff2| Kind { tag, cff2 };
+    match (face.idx.cff, face.idx.cff2) {
+        (Some(span), _) => Ok((face.table(span), cff(tag::CFF, false))),
+        (None, Some(span)) => Ok((face.table(span), cff(tag::CFF2, true))),
+        (None, None) => Err(FontError::UnsupportedOutline),
+    }
+}
+
 impl<'a> Source<'a> {
-    fn parse(face: &Face<'a>) -> Result<Self, FontError> {
-        let (table, kind) = match (face.idx.cff, face.idx.cff2) {
-            (Some(span), _) => (
-                face.table(span),
-                Kind {
-                    tag: tag::CFF,
-                    cff2: false,
-                },
-            ),
-            (None, Some(span)) => (
-                face.table(span),
-                Kind {
-                    tag: tag::CFF2,
-                    cff2: true,
-                },
-            ),
-            (None, None) => return Err(FontError::UnsupportedOutline),
-        };
-        let header = usize::from(u8_at(table, 2).ok_or(kind.truncated())?);
-        let major = u8_at(table, 0).ok_or(kind.truncated())?;
+    fn parse(table: &'a [u8], kind: Kind) -> Result<Self> {
+        let header = usize::from(u8_at(table, 2).ok_or(Fault::Truncated)?);
+        let major = u8_at(table, 0).ok_or(Fault::Truncated)?;
         if major != if kind.cff2 { 2 } else { 1 } {
-            return Err(kind.bad("the table has an unknown major version"));
+            return Err(Fault::Bad("the table has an unknown major version"));
         }
 
         // The header, the Name INDEX (`CFF ` only), the Top DICT and the
         // Global Subr INDEX.
         let (name, top, global_at) = if kind.cff2 {
-            let len = usize::from(u16_at(table, 3).ok_or(kind.truncated())?);
-            let top = table.get(header..header + len).ok_or(kind.truncated())?;
+            let len = usize::from(u16_at(table, 3).ok_or(Fault::Truncated)?);
+            let top = table.get(header..header + len).ok_or(Fault::Truncated)?;
             (None, top, header + len)
         } else {
             let names = Index::parse(table, header, kind)?;
             let tops = Index::parse(table, names.end, kind)?;
             let strings = Index::parse(table, tops.end, kind)?;
-            (Some(names.get(0, kind)?), tops.get(0, kind)?, strings.end)
+            (Some(names.get(0)?), tops.get(0)?, strings.end)
         };
         let global = Subrs::new(non_empty(Index::parse(table, global_at, kind)?));
         let top = parse::dict(top, kind, &[])?;
         if parse::find_usize(&top, op::CHARSTRING_TYPE).is_some_and(|t| t != 2) {
-            return Err(kind.bad("the charstrings are not Type 2"));
+            return Err(Fault::Bad("the charstrings are not Type 2"));
         }
         let char_strings_at = parse::find_usize(&top, op::CHAR_STRINGS)
-            .ok_or(kind.bad("the Top DICT has no CharStrings"))?;
+            .ok_or(Fault::Bad("the Top DICT has no CharStrings"))?;
         let char_strings = Index::parse(table, char_strings_at, kind)?;
         let regions = match parse::find_usize(&top, op::VSTORE) {
-            Some(at) if kind.cff2 => parse::region_counts(table, at, kind)?,
+            Some(at) if kind.cff2 => parse::region_counts(table, at)?,
             _ => Vec::new(),
         };
 
@@ -124,12 +116,14 @@ impl<'a> Source<'a> {
                     Some(at) => FdSelect::parse(table, at, num_glyphs, kind)?,
                     None if fds.len() == 1 => FdSelect::Single,
                     None => {
-                        return Err(kind.bad("the font has several Font DICTs and no FDSelect"));
+                        return Err(Fault::Bad(
+                            "the font has several Font DICTs and no FDSelect",
+                        ));
                     }
                 };
                 (select, fds.len())
             }
-            None if kind.cff2 => return Err(kind.bad("the Top DICT has no FDArray")),
+            None if kind.cff2 => return Err(Fault::Bad("the Top DICT has no FDArray")),
             None => (FdSelect::Single, 1),
         };
         Ok(Self {
@@ -148,21 +142,21 @@ impl<'a> Source<'a> {
     }
 
     /// Reads Font DICT `fd` and its Private DICT.
-    fn font_dict(&self, fd: usize) -> Result<FontDict<'a>, FontError> {
+    fn font_dict(&self, fd: usize) -> Result<FontDict<'a>> {
         let kind = self.kind;
         let dict = match self.fd_array {
-            Some(fds) => parse::dict(fds.get(fd, kind)?, kind, &self.regions)?,
+            Some(fds) => parse::dict(fds.get(fd)?, kind, &self.regions)?,
             None => self.top.clone(),
         };
-        let (size, at) = parse::private_range(&dict, kind)?;
+        let (size, at) = parse::private_range(&dict)?;
         let bytes = self
             .table
-            .get(at..at.checked_add(size).ok_or(kind.truncated())?)
-            .ok_or(kind.truncated())?;
+            .get(at..at.checked_add(size).ok_or(Fault::Truncated)?)
+            .ok_or(Fault::Truncated)?;
         let private = parse::dict(bytes, kind, &self.regions)?;
         let subrs = parse::find_usize(&private, op::SUBRS)
             .map(|rel| {
-                let pos = at.checked_add(rel).ok_or(kind.truncated())?;
+                let pos = at.checked_add(rel).ok_or(Fault::Truncated)?;
                 Index::parse(self.table, pos, kind)
             })
             .transpose()?;
@@ -202,24 +196,26 @@ impl<'a> Source<'a> {
 
 /// Returns the `CFF ` table of a subset of `face` with the glyphs `keep`,
 /// in that order. `keep` starts with glyph 0.
-pub(crate) fn subset(face: &Face<'_>, keep: &[u16]) -> Result<Vec<u8>, FontError> {
-    let source = Source::parse(face)?;
-    let kind = source.kind;
-    if let Some(&g) = keep
-        .iter()
-        .find(|&&g| usize::from(g) >= source.char_strings.len())
-    {
+pub(crate) fn subset(face: &Face<'_>, keep: &[u16]) -> std::result::Result<Vec<u8>, FontError> {
+    let (table, kind) = table(face)?;
+    let source = Source::parse(table, kind).map_err(|fault| kind.error(fault))?;
+    let count = source.char_strings.len();
+    if let Some(&g) = keep.iter().find(|&&g| usize::from(g) >= count) {
         return Err(FontError::GlyphOutOfRange(g));
     }
+    subset_table(&source, face, keep).map_err(|fault| kind.error(fault))
+}
+
+fn subset_table(source: &Source<'_>, face: &Face<'_>, keep: &[u16]) -> Result<Vec<u8>> {
     let mut fd_of = Vec::with_capacity(keep.len());
     for &g in keep {
-        fd_of.push(source.fd_select.fd(g, source.fd_count, kind)?);
+        fd_of.push(source.fd_select.fd(g, source.fd_count)?);
     }
     let mut used: Vec<usize> = fd_of.clone();
     used.sort_cold();
     used.dedup();
     if used.len() > 256 {
-        return Err(FontError::Overflow(tag::CFF));
+        return Err(Fault::Overflow);
     }
     let mut dicts = Vec::with_capacity(used.len());
     for &fd in &used {
@@ -339,7 +335,7 @@ struct Bases {
 fn width_bases(
     private: &[Entry<'_>],
     advances: impl Iterator<Item = u16> + Clone,
-) -> Result<Option<Bases>, FontError> {
+) -> Result<Option<Bases>> {
     let int_of = |o: parse::Op| match parse::find(private, o) {
         None => Some(0),
         Some(v) => v.last().and_then(|v| v.int()),
@@ -361,7 +357,7 @@ fn width_bases(
         .fold((i32::MAX, i32::MIN), |(lo, hi), a| (lo.min(a), hi.max(a)));
     let middle = lo + (hi - lo + 1) / 2;
     if !fits(middle) {
-        return Err(FontError::Overflow(tag::CFF));
+        return Err(Fault::Overflow);
     }
     Ok(Some(Bases {
         default,
@@ -371,9 +367,8 @@ fn width_bases(
 }
 
 /// Returns the charstring width operand of `advance`.
-fn width_operand(advance: i32, nominal: i32) -> Result<i16, FontError> {
-    i16::try_from(i64::from(advance) - i64::from(nominal))
-        .map_err(|_| FontError::Overflow(tag::CFF))
+fn width_operand(advance: i32, nominal: i32) -> Result<i16> {
+    i16::try_from(i64::from(advance) - i64::from(nominal)).map_err(|_| Fault::Overflow)
 }
 
 fn non_empty(index: Index<'_>) -> Option<Index<'_>> {

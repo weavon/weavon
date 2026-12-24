@@ -1,6 +1,6 @@
-use super::flow::{is_blank, is_flow_indicator};
 use super::{
-    LineIndex, Marker, Parsed, Parser, Props, Raw, RawKind, Result, Style, YamlError, marker, shown,
+    END, Fault, LineIndex, Marker, NodeId, Parser, Props, RawKind, Result, Style, ends_token,
+    first_line, is_blank, is_flow_indicator, marker, next_line, skip_blanks,
 };
 
 /// Reads the directive lines at `pos` and the `---` marker after them.
@@ -14,9 +14,7 @@ pub(super) fn directives(
     let mut version = false;
     loop {
         let rest = text.get(pos..).unwrap_or("");
-        let line_len = rest.find('\n').unwrap_or(rest.len());
-        crate::steps::add(line_len + 1);
-        let line = rest.get(..line_len).unwrap_or("");
+        let line = first_line(rest);
         if line.starts_with('%') {
             // A comment starts at a `#` after a space or a tab.
             let comment = line
@@ -88,10 +86,7 @@ pub(super) fn directives(
                     }
                     if decode_tag(prefix).is_none() {
                         let at = pos + content.find(prefix).unwrap_or(0);
-                        return Err(lines.error(
-                            at,
-                            "invalid escape in the tag, write '%' and two hexadecimal digits",
-                        ));
+                        return Err(lines.error(at, BAD_TAG_ESCAPE));
                     }
                     if let Some(extra) = words.next() {
                         let at = pos + content.rfind(extra).unwrap_or(0);
@@ -106,25 +101,16 @@ pub(super) fn directives(
                 }
                 _ => {}
             }
-        } else if !{
-            let trimmed = line.trim_start_matches([' ', '\t']);
-            trimmed.is_empty() || trimmed.starts_with('#')
-        } {
+        } else if !is_comment_or_empty(line) {
             if matches!(marker(rest), Some(Marker::Start)) {
                 return Ok((pos + 3, handles));
             }
-            return Err(lines.error(
-                pos,
-                "expected a document start marker (---) after the directives",
-            ));
+            return Err(lines.error(pos, NO_START_MARKER));
         }
-        if line_len == rest.len() {
-            return Err(lines.error(
-                text.len(),
-                "expected a document start marker (---) after the directives",
-            ));
+        if line.len() == rest.len() {
+            return Err(lines.error(text.len(), NO_START_MARKER));
         }
-        pos += line_len + 1;
+        pos = next_line(text, pos);
     }
 }
 
@@ -133,18 +119,20 @@ pub(super) fn directives(
 pub(super) fn first_content(text: &str, mut pos: usize) -> &str {
     loop {
         let rest = text.get(pos..).unwrap_or("");
-        let line_len = rest.find('\n').unwrap_or(rest.len());
-        crate::steps::add(line_len + 1);
-        let line = rest
-            .get(..line_len)
-            .unwrap_or("")
-            .trim_start_matches([' ', '\t']);
-        if !(line.is_empty() || line.starts_with('#')) || line_len == rest.len() {
+        let line = first_line(rest);
+        if !is_comment_or_empty(line) || line.len() == rest.len() {
             return rest;
         }
-        pos += line_len + 1;
+        pos = next_line(text, pos);
     }
 }
+
+fn is_comment_or_empty(line: &str) -> bool {
+    let text = skip_blanks(line);
+    text.is_empty() || text.starts_with('#')
+}
+
+const NO_START_MARKER: &str = "expected a document start marker (---) after the directives";
 
 /// The tag handles of a document, from its `%TAG` directives.
 pub(super) type Handles = Vec<(String, String)>;
@@ -174,7 +162,8 @@ fn decode_tag(text: &str) -> Option<std::result::Result<String, ()>> {
 
 pub(crate) fn node_name(text: &str) -> &str {
     let end = text
-        .find(|c: char| is_blank(c) || is_flow_indicator(c))
+        .bytes()
+        .position(|b| is_blank(b) || is_flow_indicator(b))
         .unwrap_or(text.len());
     text.get(..end).unwrap_or(text)
 }
@@ -221,7 +210,7 @@ fn is_uri_scheme(scheme: &str) -> bool {
 /// A character of a tag after its handle: a URI character, but not `!` and
 /// not a flow indicator.
 fn is_tag_char(c: char) -> bool {
-    is_uri_char(c) && c != '!' && !is_flow_indicator(c)
+    is_uri_char(c) && !"!,[]".contains(c)
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
@@ -232,98 +221,71 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut props = Props::default();
         loop {
             match self.peek() {
-                Some('&') => {
-                    let named = self
-                        .rest()
-                        .chars()
-                        .nth(1)
-                        .is_some_and(|c| !is_blank(c) && !is_flow_indicator(c));
-                    if props.anchor.is_some() && named {
+                b'&' => {
+                    if props.anchor.is_some() && self.text_follows() {
                         return Err(self.duplicate_property(flow, entry));
                     }
                     self.bump();
                     let name = self.take_name();
                     if name.is_empty() {
-                        let at = if flow.is_some() || props.anchor.is_some() {
-                            self.pos - 1
-                        } else {
-                            self.pos
-                        };
                         if flow.is_none() && self.lone_on_line(entry) {
                             return Err(self.lone_properties_error(entry));
                         }
-                        return Err(self.error(at, "expected an anchor name after '&'"));
+                        let on_name = flow.is_none() && props.anchor.is_none();
+                        let at = self.pos - usize::from(!on_name);
+                        return Err(self.error(at, NO_ANCHOR_NAME));
                     }
-                    let id = self.define_anchor(name);
-                    props.anchor = Some((name.to_string(), id));
-                    props.end = self.pos;
+                    props.anchor = Some(self.define_anchor(name));
                 }
-                Some('!') => {
+                b'!' => {
                     if props.tag.is_some() {
                         return Err(self.duplicate_property(flow, entry));
                     }
-                    let verbatim = self.rest().starts_with("!<");
+                    let verbatim = self.peek_second() == b'<';
                     props.tag = Some(self.tag()?);
-                    props.end = self.pos;
                     // A verbatim tag ends at '>', so a ':' right after it
                     // follows an empty node.
-                    if verbatim && self.peek() == Some(':') {
-                        let plain = self
-                            .peek_second()
-                            .is_some_and(|c| !is_blank(c) && !is_flow_indicator(c));
+                    if verbatim && self.peek() == b':' {
+                        props.end = self.pos;
                         return match flow {
-                            Some(expected) if plain => Err(self.error(self.pos, expected)),
+                            Some(expected) if self.text_follows() => Err(self.error_here(expected)),
                             _ => Ok(props),
                         };
                     }
                 }
                 _ => return Ok(props),
             }
-            match self.peek() {
-                None | Some(' ' | '\t' | '\n') => self.skip_spaces(),
-                Some(',' | ']' | '}') if flow.is_some() => return Ok(props),
-                Some(c @ ('|' | '>')) if flow.is_some() => {
-                    return Err(self.error(
-                        self.pos,
-                        format!(
-                            "unexpected {}, a block scalar cannot be inside a flow collection",
-                            shown(c)
-                        ),
-                    ));
-                }
-                Some('`' | '@' | '%') if flow.is_none() && self.lone_on_line(entry) => {
+            props.end = self.pos;
+            match (self.peek(), flow) {
+                (END | b' ' | b'\t' | b'\n', _) => self.skip_spaces(),
+                (b',' | b']' | b'}', Some(_)) => return Ok(props),
+                (b'|' | b'>', Some(_)) => return Err(self.block_scalar_in_flow()),
+                (b'`' | b'@' | b'%', None) if self.lone_on_line(entry) => {
                     return Err(self.lone_properties_error(entry));
                 }
-                Some('`' | '@' | '%') => return Ok(props),
-                Some(c) => {
-                    return Err(match flow {
-                        Some(_) if c == '*' => self.error(
-                            self.pos,
-                            "unexpected '*', an alias cannot have an anchor or a tag",
-                        ),
-                        Some(expected) => self.error(self.pos, expected),
-                        None if !matches!(c, '|' | '>') && self.lone_on_line(entry) => {
-                            self.lone_properties_error(entry)
-                        }
-                        None => self.unexpected_here(),
-                    });
-                }
+                (b'`' | b'@' | b'%', _) => return Ok(props),
+                (b'*', Some(_)) => return Err(self.error_here(ALIAS_WITH_PROPERTIES)),
+                (_, Some(expected)) => return Err(self.error_here(expected)),
+                (b'|' | b'>', None) => return Err(self.unexpected_here()),
+                (_, None) => return Err(self.duplicate_property(None, entry)),
             }
-            if self.peek() == Some('*') {
-                return Err(self.token_error().unwrap_or_else(|| {
-                    self.error(
-                        self.pos,
-                        "unexpected '*', an alias cannot have an anchor or a tag",
-                    )
-                }));
+            if self.peek() == b'*' {
+                return Err(self
+                    .token_error()
+                    .unwrap_or_else(|| self.error_here(ALIAS_WITH_PROPERTIES)));
             }
         }
     }
 
-    fn duplicate_property(&self, flow: Option<&'static str>, entry: usize) -> YamlError {
+    pub(super) fn text_follows(&self) -> bool {
+        let next = self.peek_second();
+        !ends_token(next) && !is_flow_indicator(next)
+    }
+
+    fn duplicate_property(&self, flow: Option<&'static str>, entry: usize) -> Fault {
         match flow {
             None if self.lone_on_line(entry) => self.lone_properties_error(entry),
-            Some(expected) => self.error(self.pos, expected),
+            Some(expected) => self.error_here(expected),
             None => self.unexpected_here(),
         }
     }
@@ -331,39 +293,37 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn tag(&mut self) -> Result<String> {
         let start = self.pos;
         self.bump();
-        if self.peek() == Some('<') {
-            let rest = self.rest();
-            let Some(end) = rest.find('>') else {
-                return Err(self.error(start, "invalid verbatim tag"));
+        if self.peek() == b'<' {
+            let Some((inner, _)) = self.rest().split_once('>') else {
+                return Err(self.error(start, BAD_VERBATIM_TAG));
             };
-            let inner = rest.get(1..end).unwrap_or("");
+            let end = self.pos + inner.len() + 1;
+            let inner = inner.get(1..).unwrap_or("");
             let valid = if inner.starts_with('!') {
-                inner.chars().count() > 1
+                inner.len() > 1
             } else {
                 inner
                     .split_once(':')
                     .is_some_and(|(scheme, _)| is_uri_scheme(scheme))
             };
-            if !valid || !inner.chars().all(|c| is_uri_char(c) || c == '!') {
-                return Err(self.error(start, "invalid verbatim tag"));
+            if !valid || !inner.chars().all(is_uri_char) {
+                return Err(self.error(start, BAD_VERBATIM_TAG));
             }
-            self.pos += end + 1;
+            self.pos = end;
             return match decode_tag(inner) {
-                None => Err(self.error(start, "invalid verbatim tag")),
-                Some(Err(())) => {
-                    Err(self.error(start, "the escapes of the tag are not valid UTF-8"))
-                }
+                None => Err(self.error(start, BAD_VERBATIM_TAG)),
+                Some(Err(())) => Err(self.error(start, BAD_TAG_TEXT)),
                 Some(Ok(decoded)) => Ok(short_tag(&decoded)),
             };
         }
-        let word_end = self
-            .rest()
+        let rest = self.rest();
+        let word_end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .unwrap_or(self.rest().len());
-        let handle = if self.rest().as_bytes().get(word_end) == Some(&b'!') {
+            .unwrap_or(rest.len());
+        let handle = if rest.as_bytes().get(word_end) == Some(&b'!') {
             self.pos += word_end + 1;
             let handle = self.slice(start, self.pos);
-            if !self.peek().is_some_and(is_tag_char) {
+            if !self.rest().starts_with(is_tag_char) {
                 return Err(self.error(
                     self.pos,
                     format!("expected the rest of the tag after {handle}"),
@@ -377,18 +337,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             "!"
         };
         let suffix_start = self.pos;
-        while let Some(c) = self.peek() {
-            if c == '%' {
-                let hex = self.rest().get(1..3).unwrap_or("");
-                if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(self.error(
-                        self.pos,
-                        "invalid escape in the tag, write '%' and two hexadecimal digits",
-                    ));
-                }
-            }
-            if !is_tag_char(c) {
-                break;
+        while let Some(c) = self.peek_char().filter(|c| is_tag_char(*c)) {
+            let hex = self.slice(self.pos + 1, self.pos + 3);
+            if c == '%' && !(hex.len() == 2 && hex.bytes().all(|b| b.is_ascii_hexdigit())) {
+                return Err(self.error_here(BAD_TAG_ESCAPE));
             }
             self.bump();
         }
@@ -396,20 +348,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         if handle == "!" && suffix.is_empty() {
             return Ok("!".to_string());
         }
-        let prefix = match (
-            self.handles
-                .iter()
-                .find(|(h, _)| h == handle)
-                .map(|(_, p)| p.as_str()),
-            handle,
-        ) {
-            (Some(prefix), _) => prefix,
-            (None, "!!") => CORE_PREFIX,
-            (None, _) => "!",
+        let prefix = match self.handles.iter().find(|(h, _)| h == handle) {
+            Some((_, prefix)) => prefix,
+            None if handle == "!!" => CORE_PREFIX,
+            None => "!",
         };
         match decode_tag(&format!("{prefix}{suffix}")) {
             Some(Ok(full)) => Ok(short_tag(&full)),
-            _ => Err(self.error(start, "the escapes of the tag are not valid UTF-8")),
+            _ => Err(self.error(start, BAD_TAG_TEXT)),
         }
     }
 
@@ -420,33 +366,27 @@ impl<'a, 'b> Parser<'a, 'b> {
         name
     }
 
-    pub(super) fn finish_node(&mut self, parsed: Parsed, props: Props) -> Raw {
-        let (pos, kind) = match parsed {
-            Parsed::Below(mut raw) => {
-                raw.anchors.extend(props.anchor.map(|(_, id)| id));
-                if raw.tag.is_none() {
-                    raw.tag = props.tag;
-                }
-                return raw;
-            }
-            Parsed::Node(kind, pos) => (pos, kind),
-            Parsed::Scalar(s) => (
-                if s.text.is_empty() && s.style == Style::Plain && !props.is_empty() {
-                    props.end
-                } else {
-                    s.pos
-                },
-                RawKind::Scalar {
-                    text: s.text,
-                    style: s.style,
-                },
-            ),
+    /// An empty node is at the end of its properties.
+    pub(super) fn finish_node(&mut self, id: NodeId, props: Props) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
         };
-        Raw {
-            pos,
-            tag: props.tag,
-            anchors: props.anchor.map(|(_, id)| id).into_iter().collect(),
-            kind,
+        let bare = node.tag.is_none() && node.anchors.is_empty();
+        if bare
+            && !props.is_empty()
+            && matches!(&node.kind, RawKind::Scalar { text, style: Style::Plain } if text.is_empty())
+        {
+            node.pos = props.end;
+        }
+        node.anchors.extend(props.anchor);
+        if node.tag.is_none() {
+            node.tag = props.tag;
         }
     }
 }
+
+pub(super) const NO_ANCHOR_NAME: &str = "expected an anchor name after '&'";
+const ALIAS_WITH_PROPERTIES: &str = "unexpected '*', an alias cannot have an anchor or a tag";
+const BAD_VERBATIM_TAG: &str = "invalid verbatim tag";
+const BAD_TAG_ESCAPE: &str = "invalid escape in the tag, write '%' and two hexadecimal digits";
+const BAD_TAG_TEXT: &str = "the escapes of the tag are not valid UTF-8";

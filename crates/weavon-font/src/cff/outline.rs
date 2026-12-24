@@ -5,17 +5,17 @@ use crate::face::{Face, GlyphId, PathSink, Rect, cubic_controls};
 
 use super::Source;
 use super::charstring::Step;
+use super::parse::{Kind, Result};
 
 pub(crate) fn outline(
     face: &Face<'_>,
     glyph: GlyphId,
-    sink: &mut impl PathSink,
-) -> Result<(), FontError> {
-    let source = Source::parse(face)?;
-    let fd = source.fd_select.fd(glyph.0, source.fd_count, source.kind)?;
-    let font = source.font(vec![source.font_dict(fd)?.local]);
+    sink: &mut dyn PathSink,
+) -> std::result::Result<(), FontError> {
+    let (table, kind) = super::table(face)?;
+    let steps = steps(table, kind, glyph).map_err(|fault| kind.error(fault))?;
     let mut open = false;
-    for step in font.outline(glyph.0)? {
+    for step in steps {
         match step.map(to_units) {
             Step::Move((x, y)) => {
                 if std::mem::replace(&mut open, true) {
@@ -31,6 +31,13 @@ pub(crate) fn outline(
         sink.close();
     }
     Ok(())
+}
+
+fn steps(table: &[u8], kind: Kind, glyph: GlyphId) -> Result<Vec<Step<(i64, i64)>>> {
+    let source = Source::parse(table, kind)?;
+    let fd = source.fd_select.fd(glyph.0, source.fd_count)?;
+    let font = source.font(vec![source.font_dict(fd)?.local]);
+    font.outline(glyph.0)
 }
 
 /// Converts a 16.16 fixed point. A font unit fits in f32 without visible

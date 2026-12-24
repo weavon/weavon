@@ -1,31 +1,111 @@
 //! A number for each code point, stored as runs of equal numbers.
 
-/// The run table that `build.rs` writes.
-///
-/// A run is a `u16`. Its low `number_bits` bits are the number, and the other
-/// bits are the offset of its first code point in its block. A block has the
-/// size that those offset bits can address. `blocks` has the index of the
-/// first run that starts in each block, and then the count of all runs.
+use std::sync::OnceLock;
+
+pub(crate) struct BitReader {
+    bytes: &'static [u8],
+    at: usize,
+}
+
+impl BitReader {
+    pub(crate) const fn new(bytes: &'static [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub(crate) fn exp_golomb(&mut self, low: u32) -> u32 {
+        const AFTER_THE_END: u8 = 0xFF;
+        let mut bytes = [AFTER_THE_END; 8];
+        for (byte, &known) in bytes.iter_mut().zip(self.bytes.iter().skip(self.at / 8)) {
+            *byte = known;
+        }
+        let bits = u64::from_be_bytes(bytes) << (self.at % 8);
+        let zeros = bits.leading_zeros();
+        let width = zeros + low + 1;
+        self.at += (zeros + width) as usize;
+        (bits << zeros >> (u64::BITS - width)) as u32 - (1 << low)
+    }
+
+    pub(crate) fn zigzag(&mut self, low: u32) -> i32 {
+        let number = self.exp_golomb(low).cast_signed();
+        (number >> 1) ^ -(number & 1)
+    }
+}
+
+pub(crate) struct MoveToFront([u8; 256]);
+
+impl MoveToFront {
+    pub(crate) fn new() -> Self {
+        Self(std::array::from_fn(|at| (at as u8).wrapping_sub(1)))
+    }
+
+    pub(crate) fn take(&mut self, index: usize) -> u8 {
+        let used = &mut self.0[..=index];
+        used.rotate_right(1);
+        used[0]
+    }
+}
+
+pub(crate) fn each_run(packed: &'static [u8], mut run: impl FnMut(u32, u8)) {
+    let mut bits = BitReader::new(packed);
+    let mut recent = MoveToFront::new();
+    for _ in 0..bits.exp_golomb(0) {
+        let length = bits.exp_golomb(1) + 1;
+        run(length, recent.take(bits.exp_golomb(0) as usize + 1));
+    }
+}
+
+pub(crate) const NUMBER_BITS: u32 = 7;
+const BLOCK_BITS: u32 = u16::BITS - NUMBER_BITS;
+
 pub(crate) struct RunTable {
-    pub(crate) number_bits: u32,
-    pub(crate) blocks: &'static [u16],
-    pub(crate) runs: &'static [u16],
+    packed: &'static [u8],
+    runs: OnceLock<Runs>,
 }
 
 impl RunTable {
+    pub(crate) const fn new(packed: &'static [u8]) -> Self {
+        Self {
+            packed,
+            runs: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn runs(&self) -> &Runs {
+        self.runs.get_or_init(|| Runs::unpack(self.packed))
+    }
+}
+
+pub(crate) struct Runs {
+    blocks: Vec<u16>,
+    runs: Vec<u16>,
+}
+
+impl Runs {
+    fn unpack(packed: &'static [u8]) -> Self {
+        let mut blocks = Vec::new();
+        let mut runs = Vec::new();
+        let mut code = 0;
+        each_run(packed, |length, number| {
+            blocks.resize((code >> BLOCK_BITS) as usize + 1, runs.len() as u16);
+            let offset = code % (1 << BLOCK_BITS);
+            runs.push((offset as u16) << NUMBER_BITS | u16::from(number));
+            code += length;
+        });
+        blocks.resize((code >> BLOCK_BITS) as usize + 2, runs.len() as u16);
+        Self { blocks, runs }
+    }
+
     #[inline]
-    pub(crate) fn number(&self, code: u32) -> Option<usize> {
-        let block_bits = u16::BITS - self.number_bits;
-        let &[start, end] = self
-            .blocks
-            .get((code >> block_bits) as usize..)?
-            .first_chunk()?;
-        let start = usize::from(start);
-        let offset = (code & ((1 << block_bits) - 1)) as u16;
-        let next = start
-            + self.runs[start..usize::from(end)]
-                .partition_point(|&run| run >> self.number_bits <= offset);
-        let run = self.runs.get(next.checked_sub(1)?)?;
-        Some(usize::from(run & ((1 << self.number_bits) - 1)))
+    pub(crate) fn number(&self, code: u32) -> usize {
+        let number = |code: u32| {
+            let block = (code >> BLOCK_BITS) as usize;
+            let start = usize::from(*self.blocks.get(block)?);
+            let end = usize::from(*self.blocks.get(block + 1)?);
+            let offset = (code % (1 << BLOCK_BITS)) as u16;
+            let next =
+                start + self.runs[start..end].partition_point(|&run| run >> NUMBER_BITS <= offset);
+            self.runs.get(next.checked_sub(1)?)
+        };
+        number(code).map_or(0, |run| usize::from(run % (1 << NUMBER_BITS)))
     }
 }

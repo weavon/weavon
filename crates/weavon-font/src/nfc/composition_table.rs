@@ -1,5 +1,5 @@
 /// Sorted BMP primary canonical composition pairs `(base, comb, composed)`.
-pub(super) const COMP: &[(u16, u16, u16)] = &[
+pub(crate) const COMP: &[(u16, u16, u16)] = &[
     (0x003C, 0x0338, 0x226E),
     (0x003D, 0x0338, 0x2260),
     (0x003E, 0x0338, 0x226F),
