@@ -21,6 +21,63 @@ pub(super) type Listed = std::fs::File;
 #[cfg(not(unix))]
 pub(super) type Listed = OpenFolder;
 
+/// Open handles that keep a folder at its path. While a handle without
+/// `FILE_SHARE_DELETE` is open, Windows does not rename or delete the folder,
+/// or a folder above it. So a rename or a deletion cannot free the path.
+///
+/// A `Hold` does not protect the time before it exists. A folder that takes the
+/// path in that time is the folder that the `Hold` keeps. `std` has no stable
+/// access to the volume and the index of a file on Windows, and
+/// `PinnedRoot::identity` is zero there. So the server cannot find that the
+/// client meant an earlier folder.
+#[cfg(windows)]
+#[derive(Debug)]
+pub(super) struct Hold {
+    pub(super) path: std::path::PathBuf,
+    _folders: Vec<std::fs::File>,
+}
+
+#[cfg(windows)]
+impl Hold {
+    /// Holds the folder that `shown` names, and gives its canonical path.
+    ///
+    /// The first handle is open before the search for the canonical path, so a
+    /// rename cannot change the folder there. A link of `shown` can still change.
+    /// The `Hold` then keeps the new target.
+    pub(super) fn new(shown: &std::path::Path) -> io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        // Windows compares the share mode only with a handle that has a right
+        // to the data, to execute, or to delete. The right to traverse a folder
+        // is the right to execute, and an account can have it without the right
+        // to list the folder.
+        const FILE_TRAVERSE: u32 = 0x20;
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
+        const FILE_SHARE_READ_AND_WRITE: u32 = 0x3;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let open = |path: &std::path::Path, flags: u32| {
+            std::fs::OpenOptions::new()
+                .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ_AND_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags)
+                .open(path)
+        };
+        let _shown = open(shown, 0)?;
+        let path = PinnedRoot::new(shown)?.path().to_path_buf();
+        let mut folders = vec![open(&path, FILE_FLAG_OPEN_REPARSE_POINT)?];
+        // An account can lack the right to open these folders. The first handle
+        // also protects them.
+        let above = path.ancestors().skip(1);
+        let above = above.filter(|path| path.parent().is_some());
+        folders.extend(above.filter_map(|path| open(path, FILE_FLAG_OPEN_REPARSE_POINT).ok()));
+        Ok(Hold {
+            path,
+            _folders: folders,
+        })
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn open_child(
     root: &PinnedRoot,

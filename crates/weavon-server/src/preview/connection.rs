@@ -1,8 +1,12 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{self, Write as _};
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use weavon_archive::media::decode_percent_bytes;
 
 use crate::http::{Deadline, RequestReader};
 use crate::sse;
@@ -13,6 +17,27 @@ use super::{
     SLIDES_CSP, SSE_KEEPALIVE, SseChannel, SseClient, State, WS_IDLE, WS_PING, json_error, lock,
     shell,
 };
+
+/// The count separates the servers of one process. The random number separates
+/// two processes.
+pub(super) fn new_server_id() -> String {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let count = STARTED.fetch_add(1, Ordering::Relaxed);
+    let random = RandomState::new().build_hasher().finish();
+    format!("{random:x}-{count:x}")
+}
+
+fn last_query_value(query: &str, name: &str) -> Option<String> {
+    let decode = |text: &str| {
+        let bytes = decode_percent_bytes(text, text.len())?;
+        String::from_utf8(bytes).ok()
+    };
+    query.rsplit('&').find_map(|field| {
+        let (key, value) = field.split_once('=').unwrap_or((field, "true"));
+        let is_named = decode(key)?.eq_ignore_ascii_case(name);
+        is_named.then(|| decode(value).unwrap_or_default())
+    })
+}
 
 impl State {
     pub(super) fn connection(&self, stream: TcpStream) {
@@ -28,8 +53,12 @@ impl State {
         let nosniff = ("X-Content-Type-Options", "nosniff");
         let html = ("Content-Type", "text/html; charset=utf-8");
         let json_ct = ("Content-Type", "application/json; charset=utf-8");
-        let page = || lock(&self.page);
-        let path = request.target.split('?').next().unwrap_or("/");
+        let (path, query) = request
+            .target
+            .split_once('?')
+            .unwrap_or((&request.target, ""));
+        let applies_patches = last_query_value(query, "patch")
+            .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
         let _ = match (request.method.as_str(), path) {
             ("GET", "/ws") => {
                 let single = |name: &str| {
@@ -54,20 +83,20 @@ impl State {
                     None
                 };
                 return match key {
-                    Some(key) => self.websocket(&stream, key),
+                    Some(key) => self.websocket(&stream, key, applies_patches),
                     None => {
                         let _ = sse::write_response(&mut out, 400, &[], b"not a WebSocket upgrade");
                     }
                 };
             }
             ("GET", "/events") => {
-                return self.sse_stream(&stream, SseChannel::All);
+                return self.sse_stream(&stream, SseChannel::All, applies_patches);
             }
             ("GET", "/cursor/events") => {
-                return self.sse_stream(&stream, SseChannel::CursorOnly);
+                return self.sse_stream(&stream, SseChannel::CursorOnly, false);
             }
             ("GET", "/") => {
-                let body = shell(self.config.format);
+                let body = shell(self.config.format, self.version.load(Ordering::Acquire));
                 let headers = [
                     html,
                     nosniff,
@@ -77,13 +106,35 @@ impl State {
                 sse::write_response(&mut out, 200, &headers, body.as_bytes())
             }
             ("GET", "/content") => {
-                let body = page().body.clone();
+                let (page, version) = self.shown();
+                let mut body = page.body();
+                // The page script reads the version of the document, because the
+                // document has no script. It uses `performance`, or this
+                // element in a browser without the `Server-Timing` entries.
+                if self.config.format == PreviewFormat::Html
+                    && last_query_value(query, "v").is_some_and(|value| {
+                        !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+                    })
+                {
+                    let meta = weavon_ast::join_text!(
+                        "<meta name=\"weavon-version\" content=\"",
+                        version,
+                        "\">"
+                    );
+                    body.insert_str(0, &meta);
+                }
                 let csp = if self.config.format == PreviewFormat::Slides {
                     SLIDES_CSP
                 } else {
                     DOCUMENT_CSP
                 };
-                let headers = [html, nosniff, ("Content-Security-Policy", csp)];
+                let timing = format!("v;dur={version}");
+                let headers = [
+                    html,
+                    nosniff,
+                    ("Content-Security-Policy", csp),
+                    ("Server-Timing", &timing),
+                ];
                 sse::write_response(&mut out, 200, &headers, body.as_bytes())
             }
             ("GET", "/sourcemap") => {
@@ -127,25 +178,31 @@ impl State {
                 }
             },
             ("GET", "/document.pdf") => {
-                let (pdf, error) = {
-                    let page = page();
-                    (page.pdf.clone(), page.body.clone())
-                };
-                if pdf.is_empty() && !error.is_empty() {
+                let page = self.shown().0;
+                let error = page.body();
+                if page.pdf.is_empty() && !error.is_empty() {
                     let headers = [html, nosniff, ("Content-Security-Policy", DOCUMENT_CSP)];
                     sse::write_response(&mut out, 500, &headers, error.as_bytes())
                 } else {
                     let headers = [("Content-Type", "application/pdf"), nosniff];
-                    sse::write_response(&mut out, 200, &headers, &pdf)
+                    sse::write_response(&mut out, 200, &headers, &page.pdf)
                 }
             }
             _ => sse::write_response(&mut out, 404, &[], b"not found"),
         };
     }
 
+    fn connected_message(&self) -> String {
+        format!(
+            "{{\"type\":\"connected\",\"version\":{},\"server\":\"{}\"}}",
+            self.version.load(Ordering::Acquire),
+            self.server_id
+        )
+    }
+
     /// Serves one Server-Sent Events subscriber until the client closes or the
     /// server shuts down.
-    fn sse_stream(&self, stream: &TcpStream, channel: SseChannel) {
+    fn sse_stream(&self, stream: &TcpStream, channel: SseChannel, applies_patches: bool) {
         let Ok(writer) = stream.try_clone() else {
             return;
         };
@@ -154,6 +211,7 @@ impl State {
             stream: writer,
             write: Mutex::new(()),
             channel,
+            applies_patches,
         });
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
         {
@@ -174,11 +232,7 @@ impl State {
                 clients.push((id, Arc::clone(&client)));
             }
             let mut out = &client.stream;
-            let ready = sse::event(
-                Some("connected"),
-                None,
-                &format!("{{\"version\":{}}}", self.version.load(Ordering::Acquire)),
-            );
+            let ready = sse::event(Some("connected"), None, &self.connected_message());
             if sse::write_stream_head(&mut out, &[("X-Content-Type-Options", "nosniff")]).is_err()
                 || out.write_all(ready.as_bytes()).is_err()
                 || out.flush().is_err()
@@ -222,7 +276,7 @@ impl State {
 
     /// Serves one WebSocket client until it closes, it stays silent for
     /// [`WS_IDLE`], or the server stops.
-    fn websocket(&self, stream: &TcpStream, key: &str) {
+    fn websocket(&self, stream: &TcpStream, key: &str, applies_patches: bool) {
         let Ok(writer) = stream.try_clone() else {
             return;
         };
@@ -230,6 +284,7 @@ impl State {
         let client = Arc::new(Client {
             stream: writer,
             write: Mutex::new(()),
+            applies_patches,
         });
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
         {
@@ -246,9 +301,17 @@ impl State {
                 }
                 clients.push((id, Arc::clone(&client)));
             }
-            if io::Write::write_all(&mut &client.stream, ws::handshake_response(key).as_bytes())
-                .is_err()
-            {
+            let mut out = &client.stream;
+            let is_open = out
+                .write_all(ws::handshake_response(key).as_bytes())
+                .and_then(|()| {
+                    if applies_patches {
+                        ws::write_frame(&mut out, ws::TEXT, self.connected_message().as_bytes())
+                    } else {
+                        Ok(())
+                    }
+                });
+            if is_open.is_err() {
                 drop(_guard);
                 lock(&self.clients).retain(|(c, _)| *c != id);
                 return;
@@ -288,16 +351,18 @@ impl State {
             seen = Instant::now();
             if opcode == ws::TEXT {
                 if payload.starts_with(br#"{"type":"scroll""#) {
-                    self.broadcast(Some(id), &payload);
+                    self.broadcast(Some(id), |_| &payload);
                     if let Ok(text) = std::str::from_utf8(&payload) {
                         let clean = text.replace(['\r', '\n'], " ");
-                        self.broadcast_sse("scroll", &clean, SseChannel::All);
+                        let event = sse::event(Some("scroll"), None, &clean);
+                        self.broadcast_sse(SseChannel::All, |_| &event);
                     }
                 } else if payload.starts_with(br#"{"type":"cursor""#) {
-                    self.broadcast(Some(id), &payload);
+                    self.broadcast(Some(id), |_| &payload);
                     if let Ok(text) = std::str::from_utf8(&payload) {
                         let clean = text.replace(['\r', '\n'], " ");
-                        self.broadcast_sse("cursor", &clean, SseChannel::CursorOnly);
+                        let event = sse::event(Some("cursor"), None, &clean);
+                        self.broadcast_sse(SseChannel::CursorOnly, |_| &event);
                     }
                 }
                 continue;
