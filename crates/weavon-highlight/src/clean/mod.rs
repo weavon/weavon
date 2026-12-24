@@ -939,7 +939,12 @@ mod tests {
         for end in 0..code.len() {
             assert!(decode(&code[..end]).is_none(), "{end}");
         }
-        for damaged in ["\0\u{10ffff}", "\0\0\u{10ffff}\0\0\0\0"] {
+        // The last text has a switch of 139,263 pops and no push.
+        for damaged in [
+            "\0\u{10ffff}",
+            "\0\0\u{10ffff}\0\0\0\0",
+            "\0\0\u{1}\0\0\u{10fff8}\0",
+        ] {
             assert!(decode(damaged).is_none(), "{damaged:?}");
         }
     }

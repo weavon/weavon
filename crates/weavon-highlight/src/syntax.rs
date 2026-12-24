@@ -866,4 +866,67 @@ mod tests {
             .count();
         assert_eq!(populated, 32);
     }
+
+    /// Resolves one keyword rule for each list of `names` in a syntax with
+    /// `lists`, and gives the word sets in the order of the rules.
+    fn resolve_lists(names: &[&str], lists: Vec<(&str, Vec<ListItem>)>) -> Vec<Arc<WordSet>> {
+        let rules: String = names
+            .iter()
+            .map(|name| format!("<keyword String=\"{name}\" attribute=\"K\"/>"))
+            .collect();
+        let context = format!("<context name=\"A\" attribute=\"N\">{rules}</context>");
+        let mut syntax = parse(&definition(&context, "")).unwrap();
+        syntax.lists = lists
+            .into_iter()
+            .map(|(name, items)| (name.to_owned(), items))
+            .collect();
+        let mut all = [syntax];
+        resolve_keywords(&mut all);
+        all[0].contexts["A"]
+            .rules
+            .iter()
+            .map(|rule| match &rule.matcher {
+                Matcher::Keyword(_, KeywordList::Resolved(words)) => Arc::clone(words),
+                other => panic!("not resolved: {other:?}"),
+            })
+            .collect()
+    }
+
+    fn word(text: &str) -> ListItem {
+        ListItem::Item(text.to_owned())
+    }
+
+    fn include(list: &str) -> ListItem {
+        ListItem::IncludeList("T".to_owned(), list.to_owned())
+    }
+
+    #[test]
+    fn repeated_keywords_do_not_use_the_budgets() {
+        let long = "a".repeat(MAX_RESOLVED_BYTES / 4);
+        for (repeated, count) in [("a", MAX_RESOLVED_WORDS), (&long, 5)] {
+            let mut items = vec![word(repeated); count];
+            items.push(word("last"));
+            let sets = resolve_lists(&["kw"], vec![("kw", items)]);
+            assert_eq!(sets[0].len(), 2);
+            assert!(sets[0].contains(repeated) && sets[0].contains("last"));
+        }
+    }
+
+    #[test]
+    fn keywords_repeated_in_included_lists_do_not_use_the_word_budget() {
+        let half = vec![word("a"); MAX_RESOLVED_WORDS / 2];
+        let sets = resolve_lists(
+            &["kw", "next"],
+            vec![
+                ("kw", vec![include("last"), include("b"), include("c")]),
+                ("next", vec![word("next")]),
+                ("b", half.clone()),
+                ("c", half),
+                ("last", vec![word("last")]),
+            ],
+        );
+        assert_eq!(sets[0].len(), 2);
+        assert!(sets[0].contains("a") && sets[0].contains("last"));
+        assert!(sets[1].contains("next"));
+    }
 }

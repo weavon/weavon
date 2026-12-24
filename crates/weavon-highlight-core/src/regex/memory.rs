@@ -154,3 +154,19 @@ impl LineMemory {
         self.contexts.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_releases_the_large_tables_of_a_line() {
+        let mut memory = LineMemory::default();
+        memory.stopped.extend(0..100_000);
+        memory.probe.extend((0..100_000).map(|at| (at, at)));
+        memory.clear();
+        assert!(memory.stopped.is_empty() && memory.probe.is_empty());
+        assert!(memory.stopped.capacity() <= MAX_KEPT_CAPACITY);
+        assert!(memory.probe.capacity() <= MAX_KEPT_CAPACITY);
+    }
+}

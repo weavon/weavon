@@ -316,11 +316,13 @@ fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
 #[test]
 fn a_dynamic_pattern_reads_all_of_a_long_line_in_linear_time() {
     let rule = r#"<RegExpr String="(?:x|xx)+%1|x" dynamic="true" attribute="Alert"/>"#;
-    for count in [1_000, 4_096, 8_192] {
-        let letters = "x".repeat(count);
-        let (tokens, steps) = run_after_letter(rule, &format!("y{letters}"));
-        assert_eq!(tokens, Ok(vec![line(&[(Kw, "y"), (Alert, &letters)])]));
-        assert!(steps <= 100 * count, "{steps} steps for {count} letters");
+    for count in [1_000, 4_096, 8_192, 16_384] {
+        for end in ["", "y"] {
+            let rest = "x".repeat(count) + end;
+            let (tokens, steps) = run_after_letter(rule, &format!("y{rest}"));
+            assert_eq!(tokens, Ok(vec![line(&[(Kw, "y"), (Alert, &rest)])]));
+            assert!(steps <= 100 * count, "{steps} steps for {count} letters");
+        }
     }
 }
 

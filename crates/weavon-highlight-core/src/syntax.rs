@@ -751,4 +751,27 @@ mod tests {
         assert!(words.iter().all(|word| set.contains(word)));
         assert!(!set.contains("w") && !set.contains("x0"));
     }
+
+    #[test]
+    fn a_word_set_of_one_repeated_word_has_a_small_table() {
+        let set = WordSet::case_sensitive(&vec!["a"; 1_000_000]);
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("a") && !set.contains("b"));
+        assert!(set.slots.len() <= 4, "{} slots", set.slots.len());
+    }
+
+    #[test]
+    fn a_sorted_word_set_holds_the_words_after_the_first_long_probe() {
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 127 == 0)
+            .take(MAX_WORD_PROBES + 1)
+            .collect();
+        words.extend(["zebra-crossing", "w", "zebra-crossing"].map(str::to_owned));
+        let set = WordSet::case_sensitive(&words);
+        assert!(!set.hashed);
+        assert_eq!(set.len(), words.len() - 1);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("zebra"));
+    }
 }
