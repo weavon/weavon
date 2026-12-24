@@ -841,4 +841,48 @@ mod tests {
         assert!(words.iter().all(|word| set.contains(word)));
         assert!(!set.contains("zebra"));
     }
+
+    #[test]
+    fn a_word_set_with_repeated_words_has_a_table_of_its_own_size() {
+        let mut words: Vec<String> = (0..65).map(|i| format!("w{i}")).collect();
+        words.resize(256, "w0".to_owned());
+        let set = WordSet::case_sensitive(&words);
+        assert_eq!(set.len(), 65);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(set.slots.len() <= 4 * 65, "{} slots", set.slots.len());
+    }
+
+    fn long_probe_words(mut has_slot: impl FnMut(u64) -> bool) -> Vec<String> {
+        (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| has_slot(word_hash(word.as_bytes())))
+            .take(MAX_WORD_PROBES + 1)
+            .collect()
+    }
+
+    /// The words of the test need a first table of 2,048 slots and then a table of
+    /// 64 slots. The long probe is in the first table, and then in the second one.
+    #[test]
+    fn a_sorted_word_set_holds_the_first_words_that_fit() {
+        let mut used = BTreeSet::new();
+        for (table, first) in [
+            (1, long_probe_words(|hash| hash & 2047 == 0)),
+            (
+                2,
+                long_probe_words(|hash| hash & 63 == 0 && used.insert(hash & 2047)),
+            ),
+        ] {
+            let mut words = first.clone();
+            words.resize(1_000, first[0].clone());
+            words.extend(["b".repeat(100), "0".to_owned()]);
+            let mut byte_budget = first.concat().len() + 50;
+            let mut word_budget = 1_000;
+            let set = WordSet::within_budget(&words, false, &mut word_budget, &mut byte_budget);
+            assert!(!set.hashed);
+            assert_eq!(set.words().count(), first.len(), "table {table}");
+            assert!(first.iter().all(|word| set.contains(word)), "table {table}");
+            assert!(!set.contains("0"));
+            assert_eq!((word_budget, byte_budget), (1_000 - first.len(), 0));
+        }
+    }
 }

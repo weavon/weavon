@@ -952,4 +952,100 @@ mod tests {
         assert_eq!(sets.iter().filter(|set| set.len() == 1).count(), full);
         assert!(sets[full..].iter().all(|set| set.is_empty()));
     }
+
+    #[test]
+    fn a_list_keeps_one_of_its_equal_items() {
+        let list = "<list name=\"kw\">\n<item>a</item>\n<include>x##U</include>\n<item>a</item>\n\
+                    <item>b</item><include>x##U</include><item>x##U</item><item>a</item>\
+                    <item><![CDATA[c]]></item><item><![CDATA[c]]></item></list>";
+        let syntax = parse(&definition("<context name=\"A\"/>", list)).unwrap();
+        let included = ListItem::IncludeList("U".to_owned(), "x".to_owned());
+        assert_eq!(
+            syntax.lists["kw"],
+            [word("a"), included, word("b"), word("x##U"), word("c")]
+        );
+    }
+
+    #[test]
+    fn repeated_keywords_do_not_use_the_read_budget() {
+        let rules: String = (0..1_000)
+            .map(|i| format!("<keyword String=\"l{i}\" insensitive=\"1\"/>"))
+            .collect();
+        let lists: String = (0..1_000)
+            .map(|i| {
+                format!("<list name=\"l{i}\"><item>W{i}</item><include>big##T</include></list>")
+            })
+            .collect();
+        let big = "<item>a</item>".repeat(100_000);
+        let text = definition(
+            &format!("<context name=\"A\">{rules}</context>"),
+            &format!("{lists}<list name=\"big\">{big}</list>"),
+        );
+        let mut all = [parse(&text).unwrap()];
+        resolve_keywords(&mut all);
+        for (i, rule) in all[0].contexts["A"].rules.iter().enumerate() {
+            let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+                panic!("not resolved")
+            };
+            assert!(
+                words.contains("A") && words.contains(&format!("w{i}")),
+                "{i}"
+            );
+        }
+    }
+
+    /// Each added definition reads the four words of one list again. The words
+    /// are equal without case, so the budget for the resolved words is sufficient.
+    #[test]
+    fn added_definitions_share_one_read_budget() {
+        for (lower, upper, count) in [("a", "A", 1024 * 1024), ("i\u{307}", "İ", 512 * 1024)] {
+            let tail = upper.repeat(count - 2);
+            let big: String = [lower, upper]
+                .iter()
+                .flat_map(|a| [lower, upper].map(|b| format!("<item>{a}{b}{tail}</item>")))
+                .collect();
+            let context =
+                "<context name=\"A\"><keyword String=\"kw\" insensitive=\"1\"/></context>";
+            let named = |name: &str, list: &str| {
+                definition(context, &format!("<list name=\"kw\">{list}</list>"))
+                    .replace("name=\"T\"", &format!("name=\"{name}\""))
+            };
+            let mut files = vec![("big.xml", named("Z", &big))];
+            let names: Vec<String> = (0..20).map(|i| format!("U{i:02}")).collect();
+            files.extend(
+                names
+                    .iter()
+                    .map(|name| (name.as_str(), named(name, "<include>kw##Z</include>"))),
+            );
+            let mut registry = crate::Registry::new();
+            let added = registry.add_definitions(files.iter().map(|(p, t)| (*p, t.as_bytes())));
+            assert_eq!(added, Ok(()));
+            let read = 4 * fold_case(&upper.repeat(count)).len();
+            let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(read);
+            for (i, name) in names.iter().enumerate() {
+                let syntax = registry.get(name).unwrap();
+                let Matcher::Keyword(_, KeywordList::Resolved(words)) =
+                    &syntax.contexts["A"].rules[0].matcher
+                else {
+                    panic!("not resolved")
+                };
+                assert_eq!(words.len(), usize::from(i < full), "{upper} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn included_lists_without_words_have_a_read_budget() {
+        let names: Vec<String> = (0..200).map(|i| format!("l{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut lists: Vec<_> = names
+            .iter()
+            .map(|&name| (name, vec![word(name), include("big")]))
+            .collect();
+        let missing = (0..100_000).map(|i| include(&format!("missing{i}")));
+        lists.push(("big", missing.collect()));
+        let sets = resolve_lists(&names, lists);
+        assert!(sets[0].contains("l0"));
+        assert!(sets[199].is_empty());
+    }
 }

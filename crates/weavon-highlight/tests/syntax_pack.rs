@@ -23,6 +23,8 @@ fn an_included_list_has_no_control_character() {
 fn a_number_has_a_limited_length() {
     let with_delimiters = |len: &[u8]| [&[0], len, &[0, 0, 0]].concat();
     assert!(syntax_pack::pack_syntax(&with_delimiters(&[0])).is_ok());
-    let long = [vec![0x80; 10], vec![0]].concat();
-    assert!(syntax_pack::pack_syntax(&with_delimiters(&long)).is_err());
+    for end in [&[2][..], &[0x7f], &[0x80, 0]] {
+        let long = [&[0x80; 9], end].concat();
+        assert!(syntax_pack::pack_syntax(&with_delimiters(&long)).is_err());
+    }
 }
