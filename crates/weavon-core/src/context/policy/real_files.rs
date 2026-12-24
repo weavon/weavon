@@ -58,8 +58,8 @@ impl Place {
         let entry = || self.entry()?.ok_or_else(|| not_found(path));
         let volume = |before: Entry| match self {
             Place::In(folder, name) if before.kind() == PathKind::Directory => {
-                let same = folder.open_same_folder(name, before)?;
-                open_volume(same.ok_or_else(|| changed(path))?)
+                let unchanged = folder.open_unchanged_folder(name, before)?;
+                open_volume(unchanged.ok_or_else(|| changed(path))?)
             }
             Place::Root(folder) | Place::In(folder, _) => open_volume(folder),
         };

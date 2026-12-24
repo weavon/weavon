@@ -219,10 +219,8 @@ mod unix {
             })
         }
 
-        /// Opens the folder `name`, or gives `None` when it is not the folder
-        /// `before`.
         #[cfg(not(target_os = "linux"))]
-        pub(in crate::context) fn open_same_folder(
+        pub(in crate::context) fn open_unchanged_folder(
             &self,
             name: &OsStr,
             before: Entry,

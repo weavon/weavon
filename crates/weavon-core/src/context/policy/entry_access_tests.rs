@@ -56,7 +56,6 @@ fn writers(facts: &EntryAccess) -> &[Principal] {
     }
 }
 
-/// The results of four readers of `path` for one second.
 fn read_during_swaps<H: Host + Send>(
     hosts: [H; 4],
     path: &Path,
@@ -167,7 +166,7 @@ fn a_folder_that_took_the_name_of_a_different_folder_is_not_the_same_folder() {
     let before = folder.entry("one".as_ref()).unwrap().unwrap();
     let is_same = || {
         folder
-            .open_same_folder("one".as_ref(), before)
+            .open_unchanged_folder("one".as_ref(), before)
             .unwrap()
             .is_some()
     };
