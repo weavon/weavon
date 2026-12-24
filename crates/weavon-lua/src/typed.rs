@@ -91,7 +91,7 @@ fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
         // the moved value only when the status is `LUA_OK`, and `slot` is not
         // dropped here then.
         unsafe {
-            if mlua::ffi::lua_checkstack(state, 2) == 0 {
+            if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
                 return Err((false, "stack overflow".to_owned()));
             }
             mlua::ffi::lua_pushcfunction(state, ffi::weavon_new_value);
@@ -138,7 +138,7 @@ fn slot<'a>(lua: &'a Lua, value: &'a Value) -> Option<&'a Slot> {
         // block. The block does not move, and `value` keeps it alive in the
         // open state of `lua` for `'a`.
         unsafe {
-            if mlua::ffi::lua_checkstack(state, 2) == 0 {
+            if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
                 return None;
             }
             value.push_into_stack(raw).ok()?;
@@ -192,7 +192,7 @@ pub(crate) fn type_name(lua: &Lua, value: &Value) -> Option<&'static str> {
 }
 
 pub(crate) fn metatable(lua: &Lua, name: &str) -> Peek<Table> {
-    let native: Table = lua.named_registry_value(crate::module::NATIVE)?;
+    let native = push::registry_table(lua, crate::module::NATIVE)?;
     push::get_table(&push::get_table(&native, "typed")?, name)
 }
 
@@ -240,7 +240,7 @@ pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
         // its user value, and the block leaves the stack as it was.
         // `weavon_value` and `lua_getiuservalue` raise no error.
         unsafe {
-            if mlua::ffi::lua_checkstack(state, 2) == 0 {
+            if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
                 return None;
             }
             value.push_into_stack(raw).ok()?;
@@ -274,7 +274,7 @@ pub(crate) fn ensure_cache(lua: &Lua, value: &Value) -> Peek<Table> {
         // `lua_settop` leaves the stack as it was. `lua_setiuservalue` takes
         // the table, allocates no memory and raises no error.
         unsafe {
-            if mlua::ffi::lua_checkstack(state, 2) == 0 {
+            if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
                 return Err(mlua::Error::runtime("stack overflow"));
             }
             let top = mlua::ffi::lua_gettop(state);

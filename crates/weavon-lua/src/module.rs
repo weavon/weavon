@@ -152,10 +152,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
 }
 
 fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
-    let chunk = lua
-        .load(source)
-        .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
-        .into_function()?;
+    let chunk = push::load(lua, source, &weavon_ast::join_text!("=", PRELUDE_NAME))?;
     push::call(&chunk, vec![Value::Table(native.clone())])
 }
 

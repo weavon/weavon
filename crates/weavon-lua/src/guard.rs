@@ -259,10 +259,7 @@ pub(crate) fn install(lua: &Lua, guard: &LoaderGuard) -> mlua::Result<()> {
         call(&std.loadlib, args)
     })?;
 
-    let wrap = lua
-        .load(crate::chunks::guard_wrappers())
-        .set_name("=weavon-loader-guard")
-        .into_function()?;
+    let wrap = push::load(lua, crate::chunks::guard_wrappers(), "=weavon-loader-guard")?;
     push::call(&wrap, vec![loadfile, searcher_lua, searcher_c, loadlib])?;
     Ok(())
 }

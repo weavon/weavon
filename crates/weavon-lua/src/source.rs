@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use weavon_core::shared::IntoText;
 
-use mlua::{Lua, Table, Value};
+use mlua::{Lua, Value};
 use weavon_core::{Source, Sources};
 
 use crate::construct::Call;
@@ -27,7 +27,7 @@ pub(crate) fn push_sources(lua: &Lua, sources: &Sources) -> Peek<Value> {
     for (index, source) in sources.0.iter().enumerate() {
         push::raw_set_index(&table, index + 1, new_host(lua, LuaSource(source.clone()))?)?;
     }
-    let mt: Table = lua.named_registry_value(SOURCES_MT)?;
+    let mt = push::registry_table(lua, SOURCES_MT)?;
     table.set_metatable(Some(mt))?;
     Ok(Value::Table(table))
 }

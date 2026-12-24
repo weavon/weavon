@@ -150,6 +150,25 @@ pub(crate) fn get_function(table: &Table, key: &str) -> Peek<Function> {
     expect_function(get_value(table, key)?)
 }
 
+/// Loads a Lua chunk of this crate. `name` is the chunk name in the messages.
+pub(crate) fn load(lua: &Lua, source: &str, name: &str) -> Peek<Function> {
+    let mode = crate::runtime::Mode::Full;
+    let chunk = crate::runtime::load_code(lua, mode, source.as_bytes(), name)?;
+    Ok(chunk)
+}
+
+/// Returns the table with the registry name `name`.
+#[inline(never)]
+pub(crate) fn registry_table(lua: &Lua, name: &str) -> Peek<Table> {
+    expect_table(lua.named_registry_value(name)?)
+}
+
+/// Returns the function with the registry name `name`.
+#[inline(never)]
+pub(crate) fn registry_function(lua: &Lua, name: &str) -> Peek<Function> {
+    expect_function(lua.named_registry_value(name)?)
+}
+
 #[inline(never)]
 pub(crate) fn call_all(function: &Function, args: Vec<Value>) -> mlua::Result<MultiValue> {
     function.call(MultiValue::from_vec(args))

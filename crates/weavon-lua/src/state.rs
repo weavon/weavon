@@ -1,6 +1,6 @@
 //! Temporary overrides for the shared conversion state.
 
-use mlua::{Table, Value};
+use mlua::Value;
 use weavon_core::Text;
 
 use crate::construct::Call;
@@ -32,7 +32,10 @@ impl Overrides {
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     let cx = call.cx;
     const FIELDS: &str = "weavon.state.fields";
-    let previous: Option<Table> = cx.lua.named_registry_value(FIELDS)?;
+    let previous = match cx.lua.named_registry_value(FIELDS)? {
+        Value::Table(fields) => Some(fields),
+        _ => None,
+    };
     if call.name == "get" {
         return previous.map_or_else(
             || push::one(Value::Nil),

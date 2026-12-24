@@ -11,10 +11,7 @@ const CONTROL: &str = "weavon.sandbox";
 /// Gives the state of sandboxed mode its libraries `io`, `os` and
 /// `package`, and `require`, `loadfile` and `dofile`.
 pub(crate) fn install(lua: &Lua) -> Peek<Table> {
-    let chunk = lua
-        .load(crate::chunks::sandbox())
-        .set_name("=weavon sandbox")
-        .into_function()?;
+    let chunk = push::load(lua, crate::chunks::sandbox(), "=weavon sandbox")?;
     let mut results = push::call_all(&chunk, Vec::new())?.into_iter();
     let mut next = || push::expect_table(results.next().unwrap_or(Value::Nil));
     let (control, file_metatable) = (next()?, next()?);
@@ -24,7 +21,7 @@ pub(crate) fn install(lua: &Lua) -> Peek<Table> {
 
 /// Sets the operation function of the current conversion, or removes it.
 pub(crate) fn activate(lua: &Lua, op: Option<Function>) -> Peek<()> {
-    let control: Table = lua.named_registry_value(CONTROL)?;
+    let control = push::registry_table(lua, CONTROL)?;
     let value = op.map_or(Value::Nil, Value::Function);
     push::call_void(&control, "install", vec![value])
 }
@@ -41,6 +38,6 @@ pub(crate) fn install_cputime(lua: &Lua) -> Peek<()> {
 /// Flushes and closes each open file of the scripts, while the operation
 /// function of the conversion still works.
 pub(crate) fn close_all(lua: &Lua) -> Peek<()> {
-    let control: Table = lua.named_registry_value(CONTROL)?;
+    let control = push::registry_table(lua, CONTROL)?;
     push::call_void(&control, "close_all", Vec::new())
 }

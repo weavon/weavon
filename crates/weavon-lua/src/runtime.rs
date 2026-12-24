@@ -357,10 +357,7 @@ impl LuaRuntime {
             }
         };
         if mode != Mode::Full {
-            let setup = lua
-                .load(crate::chunks::restrict())
-                .set_name("=weavon setup")
-                .into_function()?;
+            let setup = push::load(&lua, crate::chunks::restrict(), "=weavon setup")?;
             let set_output = push::call(&setup, vec![push::text(&lua, PATTERN_LIMIT_MESSAGE)?])?;
             lua.set_named_registry_value(PRINT_OUTPUT, set_output)?;
         }
@@ -489,22 +486,29 @@ impl LuaRuntime {
     /// In restricted and sandboxed mode the chunk must be text: Lua does not check
     /// binary chunks, and a crafted one can read and write memory.
     pub fn run(&self, name: &str, source: &[u8]) -> Result<(), Error> {
-        load_code(&self.lua, self.mode, source)
-            .set_name(name)
-            .exec()
-            .map_err(|e| to_error(&e))
+        load_code(&self.lua, self.mode, source, name)
+            .and_then(|chunk| push::call_all(&chunk, Vec::new()))
+            .map_err(|e| to_error(&e))?;
+        Ok(())
     }
 }
 
-/// Prepares a chunk of code from outside the crate. Restricted and
+/// Loads a chunk of code from outside the crate. Restricted and
 /// sandboxed mode accept only text, full mode also a binary chunk, as
 /// Pandoc does.
-pub(crate) fn load_code<'a>(lua: &'a Lua, mode: Mode, source: &'a [u8]) -> mlua::chunk::Chunk<'a> {
-    let chunk = lua.load(source);
+#[inline(never)]
+pub(crate) fn load_code(
+    lua: &Lua,
+    mode: Mode,
+    source: &[u8],
+    name: &str,
+) -> mlua::Result<mlua::Function> {
+    let chunk = lua.load(source).set_name(name);
     match mode {
         Mode::Full => chunk,
         Mode::Restricted | Mode::Sandboxed => chunk.set_mode(mlua::chunk::ChunkMode::Text),
     }
+    .into_function()
 }
 
 /// Makes the state of full mode.

@@ -327,7 +327,7 @@ impl CustomScript {
             let doc = push::pandoc(cx.lua, doc)?;
             let options = options::writer_object(cx, options, Some(extensions))?;
             let result = if classic {
-                let runner: Function = cx.lua.named_registry_value(WRITE_CLASSIC)?;
+                let runner = push::registry_function(cx.lua, WRITE_CLASSIC)?;
                 let results = push::call_all(&runner, vec![doc, options])?;
                 let value = results.get(1).cloned().unwrap_or(Value::Nil);
                 if results.front() != Some(&Value::Boolean(true)) {
@@ -682,9 +682,9 @@ pub fn run_interpreter(
                     let chunk = load_chunk(cx, path, &bytes, environment.mode)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 } else {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, init.as_bytes())
-                        .set_name(chunk_name)
-                        .into_function()?;
+                    let source = init.as_bytes();
+                    let chunk =
+                        crate::runtime::load_code(lua, environment.mode, source, chunk_name)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
             }
@@ -692,9 +692,8 @@ pub fn run_interpreter(
         for action in &request.actions {
             match action {
                 InterpreterAction::Exec(stat) => {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, stat.as_bytes())
-                        .set_name(stat.as_str())
-                        .into_function()?;
+                    let source = stat.as_bytes();
+                    let chunk = crate::runtime::load_code(lua, environment.mode, source, stat)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
                 InterpreterAction::Load { global, module } => {

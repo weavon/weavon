@@ -359,10 +359,8 @@ pub(crate) fn run_init(cx: &Cx, environment: &FilterEnvironment) -> Peek<()> {
         saved.push(globals.raw_get::<Value>(name)?);
         globals.raw_set(name, Value::Nil)?;
     }
-    let error = match runtime::load_code(cx.lua, environment.mode, source)
-        .set_name(String::from_utf8_lossy(name))
-        .into_function()
-    {
+    let name = String::from_utf8_lossy(name);
+    let error = match runtime::load_code(cx.lua, environment.mode, source, &name) {
         Ok(chunk) => {
             let pcall = push::expect_function(push::raw_get_value(&globals, "pcall")?)?;
             let results = push::call_all(&pcall, vec![Value::Function(chunk)])?;
@@ -611,7 +609,7 @@ fn in_scope_dyn(
     let context = RefCell::new(context);
     let os = RefCell::new(Os::default());
     let result = lua.scope(|scope| {
-        let native: Table = lua.named_registry_value(module::NATIVE)?;
+        let native = push::registry_table(lua, module::NATIVE)?;
         let make_op = |op: ScopedOp| {
             let context = &context;
             let os = &os;
@@ -624,7 +622,7 @@ fn in_scope_dyn(
         let report = make_op(ScopedOp::Warn)?;
         push::call_void(&native, "install_warn", vec![Value::Function(report)])?;
         if environment.mode != Mode::Full {
-            let set_output: Function = lua.named_registry_value(crate::runtime::PRINT_OUTPUT)?;
+            let set_output = push::registry_function(lua, crate::runtime::PRINT_OUTPUT)?;
             push::call(
                 &set_output,
                 vec![Value::Function(make_op(ScopedOp::Print)?)],
@@ -864,7 +862,7 @@ pub(crate) fn set_globals(
         opt_text_value(lua, environment.output_file.as_deref())?,
     )?;
     let getters = lua.create_table()?;
-    let native: Table = lua.named_registry_value(module::NATIVE)?;
+    let native = push::registry_table(lua, module::NATIVE)?;
     set_value(&getters, "log", push::get_value(&native, "state_log")?)?;
     let mut header_values = Vec::with_capacity(environment.request_headers.len());
     for (name, value) in &environment.request_headers {
@@ -899,10 +897,7 @@ pub(crate) fn set_globals(
     // Pandoc makes each value again at each read, so a change to a list
     // that a script read does not change the state.
     let metatable = push::metatable(lua, "CommonStateInterface")?;
-    let make_index = lua
-        .load(crate::chunks::state_index())
-        .set_name("=[weavon]")
-        .into_function()?;
+    let make_index = push::load(lua, crate::chunks::state_index(), "=[weavon]")?;
     let arguments = vec![
         Value::Table(state),
         Value::Table(getters),
@@ -944,9 +939,8 @@ pub(crate) fn load_chunk(cx: &Cx, path: &str, source: &[u8], mode: Mode) -> Peek
     } else {
         path
     };
-    runtime::load_code(cx.lua, mode, source)
-        .set_name(weavon_ast::join_text!("@", display))
-        .into_function()
+    let name = weavon_ast::join_text!("@", display);
+    runtime::load_code(cx.lua, mode, source, &name)
         .map_err(|error| PeekError::throw(runtime::message(&error)))
 }
 

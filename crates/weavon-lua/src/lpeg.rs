@@ -89,9 +89,8 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
         }
     };
     if mode != Mode::Full {
-        lua.load("getmetatable(lpeg.P(0)).__metatable = false")
-            .set_name("=weavon lpeg")
-            .exec()?;
+        let hide = "getmetatable(lpeg.P(0)).__metatable = false";
+        push::call(&push::load(lua, hide, "=weavon lpeg")?, Vec::new())?;
     }
     push::set_value(&globals, "re", Value::Table(re))
 }
@@ -108,7 +107,7 @@ fn load_module(lua: &Lua, loader: &Function, name: &str) -> Peek<Table> {
 /// itself, and an error of `re` starts with `[string "--..."]:LINE:`.
 fn re_loader(lua: &Lua) -> Peek<Function> {
     let source = crate::chunks::re();
-    Ok(lua.load(source).set_name(source).into_function()?)
+    push::load(lua, source, source)
 }
 
 /// Loads `re` without `require`, which restricted mode does not have: the

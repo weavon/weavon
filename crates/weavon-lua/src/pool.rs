@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::marker::PhantomData;
 use weavon_ast::slicing::CellExt as _;
 
-use mlua::{Function, Table, Value};
+use mlua::Value;
 use weavon_ast::Pandoc;
 use weavon_core::Context;
 use weavon_core::shared::sha256;
@@ -214,7 +214,7 @@ pub(crate) fn apply_pooled(
         check_document(cx, doc)?;
         filter::run_init(cx, environment)?;
         let mut sdoc = crate::tree::SPandoc::from_ast(cx.lua, doc)?;
-        let chunk: Function = cx.lua.named_registry_value(POOL_CHUNK)?;
+        let chunk = push::registry_function(cx.lua, POOL_CHUNK)?;
         let filters = filter::run_chunk(cx, chunk, cx.lua.globals())?;
         for item in filters {
             apply_fully(cx, &item, &mut sdoc)?;
@@ -257,13 +257,9 @@ fn create_pooled_state(
         lua.set_named_registry_value(POOL_CHUNK, chunk)?;
 
         filter::in_scope(&runtime, environment, context, |cx| {
-            let native: Table = cx.lua.named_registry_value(module::NATIVE)?;
+            let native = push::registry_table(cx.lua, module::NATIVE)?;
             let tracked_files = crate::bridge::track_files(cx.lua)?;
-            let control = cx
-                .lua
-                .load(crate::chunks::pool_control())
-                .set_name("=[weavon pool]")
-                .into_function()?;
+            let control = push::load(cx.lua, crate::chunks::pool_control(), "=[weavon pool]")?;
             let arguments = vec![Value::Table(native), Value::Table(tracked_files)];
             let reset_fn = push::call(&control, arguments)?;
             cx.lua.set_named_registry_value(POOL_RESET, reset_fn)?;
@@ -296,7 +292,7 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     {
         return false;
     }
-    let healthy = match lua.named_registry_value::<Function>(POOL_RESET) {
+    let healthy = match push::registry_function(lua, POOL_RESET) {
         Ok(reset_fn) => matches!(
             push::call(&reset_fn, vec![Value::Boolean(tainted)]),
             Ok(Value::Boolean(true))
