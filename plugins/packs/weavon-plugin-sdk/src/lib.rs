@@ -235,8 +235,8 @@ impl Input {
     ///
     /// # Errors
     ///
-    /// [`Error::TooLarge`] when `len` is larger than `cap`,
-    /// [`Error::UnexpectedEof`] when the input ends before `offset + len`,
+    /// [`Error::TooLarge`] when `len` is larger than `cap` or than the free
+    /// memory, [`Error::UnexpectedEof`] when the input ends before `offset + len`,
     /// and the error that the host gives.
     pub fn read_slice_at(&self, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, Error> {
         if len > cap {
@@ -246,8 +246,17 @@ impl Input {
             return Err(Error::UnexpectedEof);
         }
         let size = usize::try_from(len).map_err(|_| Error::TooLarge { len, cap })?;
-        let mut bytes = vec![0; size];
-        self.read_exact_at(offset, &mut bytes)?;
+        let mut bytes = Vec::new();
+        let memory = bytes.try_reserve_exact(size);
+        memory.map_err(|_| Error::TooLarge { len, cap })?;
+        // A `resize` to the full size uses more fuel than these parts.
+        let mut chunk = [0; 8 << 10];
+        while bytes.len() < size {
+            let count = chunk.len().min(size - bytes.len());
+            let part = chunk.get_mut(..count).unwrap_or_default();
+            self.read_exact_at(offset.saturating_add(bytes.len() as u64), part)?;
+            bytes.extend_from_slice(part);
+        }
         Ok(bytes)
     }
 }

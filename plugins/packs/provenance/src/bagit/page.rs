@@ -1,0 +1,112 @@
+use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_sdk::{Failure, Input, Output};
+
+use super::manifest;
+use super::verify::{Check, FileReport, Summary, verify};
+use crate::digest::Budget;
+use crate::page::{Page, code_cell, count, text_units};
+
+/// The measured fuel to read one line of a manifest and to write its row,
+/// without the path.
+const UNITS_PER_ENTRY: u64 = 22_000;
+
+pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
+    let report = verify(input, &mut Budget::plugin())?;
+    let title = report
+        .info
+        .iter()
+        .find(|(label, _)| label == "External-Identifier")
+        .map_or("BagIt package", |(_, value)| value);
+    let mut page = Page::start(output, title)?;
+    page.para(match report.summary() {
+        Summary::Valid => "The bag is valid. Each digest matches.",
+        Summary::NotFullyChecked => {
+            "The bag has no error, and the plugin did not check each digest."
+        }
+        Summary::NotValid => "The bag is not valid.",
+    })?;
+    let (files, bytes) = report.payload_size();
+    let algorithms: Vec<&str> = report.algorithms.iter().map(|known| known.name()).collect();
+    let mut facts = vec![
+        ("BagIt version", words(&report.version)),
+        (
+            "Payload",
+            words(&format!("{}, {bytes} bytes", count(files, "file", "files"))),
+        ),
+        ("Algorithms", words(&algorithms.join(", "))),
+    ];
+    let info = report.info.iter();
+    facts.extend(info.map(|(label, value)| (label.as_str(), words(value))));
+    page.facts(facts)?;
+    page.findings(&report.findings)?;
+    write_files("Payload files", &report.payload, &mut page)?;
+    write_files("Tag files", &report.tags, &mut page)?;
+    if !report.fetch.is_empty() {
+        page.heading(1, "Files to fetch")?;
+        let rows = report.fetch.iter().map(|file| {
+            let len = file.len.map(|len| len.to_string());
+            vec![
+                code_cell(&file.path),
+                text_cell(&len.unwrap_or_default()),
+                code_cell(&file.url),
+            ]
+        });
+        page.table(&["File", "Bytes", "Address"], rows.collect())?;
+    }
+    page.finish()
+}
+
+fn write_files(title: &str, files: &[FileReport], page: &mut Page<'_>) -> Result<(), Failure> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    page.heading(1, title)?;
+    let rows = files.iter().map(|file| {
+        let checks: Vec<String> = file
+            .checks
+            .iter()
+            .map(|(algorithm, check)| {
+                let result = match check {
+                    Check::Match => "matches",
+                    Check::Mismatch => "does not match",
+                    Check::Missing => "no file",
+                    Check::Unreadable => "cannot be read",
+                    Check::NotChecked => "not checked",
+                };
+                format!("{} {result}", algorithm.name())
+            })
+            .collect();
+        let len = file.len.map(|len| len.to_string());
+        vec![
+            code_cell(&file.path),
+            text_cell(&len.unwrap_or_default()),
+            text_cell(&checks.join(", ")),
+        ]
+    });
+    page.table(&["File", "Bytes", "Fixity"], rows.collect())
+}
+
+/// Writes a manifest that is not in a bag. There are no files to check.
+pub(crate) fn write_manifest(
+    text: &str,
+    budget: &mut Budget,
+    output: &mut Output,
+) -> Result<(), Failure> {
+    let mut entries = Vec::new();
+    for entry in manifest::entries(text) {
+        let entry = entry?;
+        budget.spend_output(UNITS_PER_ENTRY + text_units(&entry.path))?;
+        entries.push(entry);
+    }
+    let algorithm = manifest::detect(text).ok_or(Failure::UnknownFormat)?;
+    let mut page = Page::start(output, "BagIt manifest")?;
+    page.facts([
+        ("Algorithm", words(algorithm.name())),
+        ("Files", words(&entries.len().to_string())),
+    ])?;
+    let rows = entries
+        .iter()
+        .map(|entry| vec![code_cell(&entry.path), code_cell(&entry.digest.to_string())]);
+    page.table(&["File", "Digest"], rows.collect())?;
+    page.finish()
+}

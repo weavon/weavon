@@ -15,6 +15,7 @@ weavon-plugin-sdk = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
 flate2 = { workspace = true }
+zlib-rs = { workspace = true }
 weavon-core = { workspace = true, optional = true }
 weavon-wasm-filter = { workspace = true, optional = true }
 
