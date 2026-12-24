@@ -204,12 +204,14 @@ pub(crate) struct Element {
     open: usize,
 }
 
-fn is_definition_part(node: Option<Node<'_>>) -> bool {
+fn is_definition_part_mark(mark: Mark) -> bool {
     matches!(
-        node,
-        Some(Node::Open(Tag::Dt | Tag::Dd, _) | Node::Close(Tag::Dl))
+        (mark.kind, mark.tag),
+        (CompactKind::Open, Tag::Dt | Tag::Dd) | (CompactKind::Close, Tag::Dl)
     )
 }
+
+const WIDE_SPAN_LEN: usize = u32::MAX as usize;
 
 /// The state that a failed rule restores.
 #[derive(Clone, Copy)]
@@ -520,10 +522,13 @@ impl<'a> Parser<'a> {
             return false;
         }
         for a in self.tokens.raw_attrs(range) {
-            if matches!(
-                self.tokens.resolve(self.input, a.key),
-                "epub:type" | "data-epub:type"
-            ) {
+            let klen = a.key.len();
+            if (klen == 9 || klen == 14 || klen == WIDE_SPAN_LEN)
+                && matches!(
+                    self.tokens.resolve(self.input, a.key),
+                    "epub:type" | "data-epub:type"
+                )
+            {
                 return true;
             }
         }
@@ -532,12 +537,30 @@ impl<'a> Parser<'a> {
 
     #[inline]
     pub(crate) fn raw_attr(&self, range: AttrRange, name: &str) -> Option<&'a str> {
+        if range.is_empty() {
+            return None;
+        }
+        let want = name.len();
         for a in self.tokens.raw_attrs(range) {
-            if self.tokens.resolve(self.input, a.key) == name {
+            let klen = a.key.len();
+            if (klen == want || klen == WIDE_SPAN_LEN)
+                && self.tokens.resolve(self.input, a.key) == name
+            {
                 return Some(self.tokens.resolve(self.input, a.value));
             }
         }
         None
+    }
+
+    #[inline]
+    pub(crate) fn skip_blank_and_comments(&mut self) {
+        while let Some(&mark) = self.marks.get(self.pos) {
+            match mark.kind {
+                CompactKind::Text if is_blank(self.token_text(self.pos)) => self.pos += 1,
+                CompactKind::Comment => self.pos += 1,
+                _ => break,
+            }
+        }
     }
 
     #[inline]
@@ -657,12 +680,19 @@ impl<'a> Parser<'a> {
     }
 
     fn next_close(&mut self, tag: Tag) -> Option<usize> {
-        let is_close = |index: &usize| self.is_close(*index, tag);
-        let len = self.tokens.tokens.len();
-        let scan_start = self.pos.saturating_add(1);
+        let len = self.marks.len();
+        let scan_start = self.pos.saturating_add(1).min(len);
         let scan_end = scan_start.saturating_add(64).min(len);
-        if let Some(close) = (scan_start..scan_end).find(is_close) {
-            return Some(close);
+        if let Some(rel) = self
+            .marks
+            .get(scan_start..scan_end)
+            .and_then(|slice| {
+                slice
+                    .iter()
+                    .position(|mark| mark.kind == CompactKind::Close && mark.tag == tag)
+            })
+        {
+            return Some(scan_start + rel);
         }
         if scan_end == len {
             return None;
@@ -670,10 +700,13 @@ impl<'a> Parser<'a> {
         let table = match self.close_tables.iter().position(|(key, _)| *key == tag) {
             Some(index) => index,
             None => {
-                let positions = (0..len)
-                    .filter(is_close)
-                    .map_while(|index| u32::try_from(index).ok());
-                let positions = positions.collect();
+                let positions = self
+                    .marks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mark)| mark.kind == CompactKind::Close && mark.tag == tag)
+                    .map_while(|(index, _)| u32::try_from(index).ok())
+                    .collect();
                 self.close_tables.push((tag, positions));
                 self.close_tables.len() - 1
             }

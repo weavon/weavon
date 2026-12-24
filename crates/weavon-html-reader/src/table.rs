@@ -14,7 +14,7 @@ use weavon_html_reader_cold::table::{
 
 use crate::parse::{Node, Parse, Parser, Stop};
 use crate::tag::Tag;
-use crate::text::{CleanAttrs, attribute, is_blank, to_attr, to_attr_excluding};
+use crate::text::{CleanAttrs, attribute, to_attr, to_attr_excluding};
 
 #[inline(always)]
 fn open_attr(parser: &Parser<'_>) -> Attr {
@@ -27,14 +27,9 @@ fn open_attr(parser: &Parser<'_>) -> Attr {
 }
 
 /// Moves over white space and comments between the parts of a table.
+#[inline]
 fn skip_blank(parser: &mut Parser<'_>) {
-    while match parser.peek() {
-        Some(Node::Text(text)) => is_blank(text),
-        Some(Node::Comment) => true,
-        _ => false,
-    } {
-        parser.advance();
-    }
+    parser.skip_blank_and_comments();
 }
 
 /// Cap on per-row `Vec::with_capacity` hints so ragged tables cannot reserve

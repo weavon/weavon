@@ -243,15 +243,33 @@ impl<'a> Parser<'a> {
     /// `application/x-tex` in the `math` element from the current token to
     /// `end`.
     fn tex_annotation(&self, end: usize) -> Option<Text> {
-        let start = (self.pos + 1..end).find(|&index| {
-            matches!(self.node(index), Some(Node::Open(Tag::Annotation, attr_range))
-                if self.raw_attr(attr_range, "encoding") == Some("application/x-tex"))
-        })?;
+        let marks = self.marks.get(..end)?;
+        let search_start = self.pos + 1;
+        let mut start = None;
+        for (rel, &mark) in marks.get(search_start..)?.iter().enumerate() {
+            if mark.kind == CompactKind::Open && mark.tag == Tag::Annotation {
+                let index = search_start + rel;
+                if let Some(token) = self.tokens.tokens.get(index)
+                    && self.raw_attr(token.attr_range(), "encoding") == Some("application/x-tex")
+                {
+                    start = Some(index);
+                    break;
+                }
+            }
+        }
+        let start = start?;
+        if let (Some(first), Some(second)) = (marks.get(start + 1), marks.get(start + 2))
+            && first.kind == CompactKind::Text
+            && second.kind == CompactKind::Close
+            && second.tag == Tag::Annotation
+        {
+            return Some(text_from(self.token_text(start + 1)));
+        }
         let mut tex = Text::default();
-        for index in start + 1..end {
-            match self.node(index) {
-                Some(Node::Close(Tag::Annotation)) => break,
-                Some(Node::Text(text)) => tex.push_str(text),
+        for (rel, &mark) in marks.get(start + 1..)?.iter().enumerate() {
+            match mark.kind {
+                CompactKind::Close if mark.tag == Tag::Annotation => break,
+                CompactKind::Text => tex.push_str(self.token_text(start + 1 + rel)),
                 _ => {}
             }
         }

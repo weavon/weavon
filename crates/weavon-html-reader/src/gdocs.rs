@@ -17,17 +17,62 @@ pub(crate) fn is_google_docs_page(input: &str, tokens: &CompactTokens) -> bool {
     has_marker_element(input, tokens) && is_google_docs_html(input)
 }
 
+const WIDE_SPAN_LEN: usize = u32::MAX as usize;
+
 fn has_marker_element(input: &str, tokens: &CompactTokens) -> bool {
-    let mut opens = tokens
-        .tokens
-        .iter()
-        .filter(|token| token.kind() == CompactKind::Open);
-    opens.any(|token| {
-        let name = tokens.resolve(input, token.text);
-        name.eq_ignore_ascii_case("style")
-            || tokens.raw_attrs(token.attr_range()).iter().any(|attr| {
+    for token in &tokens.tokens {
+        if token.kind() != CompactKind::Open {
+            continue;
+        }
+        let tlen = token.text.len();
+        if (tlen == 5 || tlen == WIDE_SPAN_LEN)
+            && tokens.resolve(input, token.text).eq_ignore_ascii_case("style")
+        {
+            return true;
+        }
+        let raw = tokens.raw_attrs(token.attr_range());
+        if raw.is_empty() {
+            continue;
+        }
+        let is_four = tlen == 4 || tlen == WIDE_SPAN_LEN;
+        for attr in raw {
+            let klen = attr.key.len();
+            let vlen = attr.value.len();
+            if klen == 2 {
+                if vlen >= 19
+                    && tokens
+                        .resolve(input, attr.value)
+                        .starts_with("docs-internal-guid-")
+                {
+                    return true;
+                }
+            } else if klen == 5 {
+                if vlen >= 8 {
+                    let value = tokens.resolve(input, attr.value);
+                    if (value.as_bytes().contains(&b'_') && value.contains("lst-kix_"))
+                        || (is_four
+                            && value.contains("doc-content")
+                            && tokens.resolve(input, token.text).eq_ignore_ascii_case("body"))
+                    {
+                        return true;
+                    }
+                }
+            } else if klen == 7 {
+                if is_four
+                    && vlen >= UTF8_CONTENT.len()
+                    && tokens.resolve(input, token.text).eq_ignore_ascii_case("meta")
+                    && tokens
+                        .resolve(input, attr.value)
+                        .trim()
+                        .eq_ignore_ascii_case(UTF8_CONTENT)
+                {
+                    return true;
+                }
+            } else if klen == WIDE_SPAN_LEN {
+                let name = tokens.resolve(input, token.text);
+                let key = tokens.resolve(input, attr.key);
                 let value = tokens.resolve(input, attr.value);
-                match tokens.resolve(input, attr.key).len() {
+                let matched = match key.len() {
                     2 => value.starts_with("docs-internal-guid-"),
                     5 => {
                         value.as_bytes().contains(&b'_') && value.contains("lst-kix_")
@@ -37,9 +82,14 @@ fn has_marker_element(input: &str, tokens: &CompactTokens) -> bool {
                         value.trim().eq_ignore_ascii_case(UTF8_CONTENT)
                     }
                     _ => false,
+                };
+                if matched {
+                    return true;
                 }
-            })
-    })
+            }
+        }
+    }
+    false
 }
 
 const UTF8_CONTENT: &str = "text/html; charset=utf-8";

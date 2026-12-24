@@ -84,24 +84,32 @@ impl<'a> Parser<'a> {
                 *class = text_from(language);
             }
         }
-        let (start, pre) = (self.pos, self.element());
-        while !self.ends(pre) {
-            self.check_deadline_at_token(self.pos)?;
-            self.pos += 1;
-        }
-        let nodes = || (start..self.pos).filter_map(|index| self.node(index));
-        let cap = nodes().map(|node| match node {
-            Node::Text(text) => text.len(),
-            _ => 0,
-        });
-        let mut text = Text::with_capacity(cap.sum());
-        for node in nodes() {
-            match node {
-                Node::Text(part) => text.push_str(part),
-                Node::Open(Tag::Br, _) => text.push('\n'),
+        let mut text = Text::with_capacity(128);
+        let mut idx = self.pos + 2;
+        let len = self.marks.len();
+        self.ended_at_eof = true;
+        while idx < len {
+            self.check_deadline_at_token(idx)?;
+            let Some(&mark) = self.marks.get(idx) else {
+                break;
+            };
+            match mark.kind {
+                CompactKind::Text => text.push_str(self.token_text(idx)),
+                CompactKind::Open if mark.tag == Tag::Br => text.push('\n'),
+                CompactKind::Close if mark.tag == Tag::Pre => {
+                    self.ended_at_eof = false;
+                    idx += 1;
+                    break;
+                }
+                CompactKind::Close if mark.tag.is_cell() => {
+                    self.ended_at_eof = false;
+                    break;
+                }
                 _ => {}
             }
+            idx += 1;
         }
+        self.pos = idx;
         if text.ends_with('\n') {
             text.pop();
         }
@@ -360,9 +368,13 @@ impl<'a> Parser<'a> {
     /// Moves to the next `dt` or `dd` open tag or to the `dl` close tag.
     fn skip_to_definition_part(&mut self) {
         if self.next_definition_part.is_empty() {
-            let len = self.tokens.tokens.len();
+            let len = self.marks.len();
             let scan_end = self.pos.saturating_add(16).min(len);
-            let next = (self.pos..scan_end).find(|&index| is_definition_part(self.node(index)));
+            let next = self
+                .marks
+                .get(self.pos..scan_end)
+                .and_then(|slice| slice.iter().position(|&mark| is_definition_part_mark(mark)))
+                .map(|rel| self.pos + rel);
             if next.is_some() || scan_end == len {
                 self.pos = next.unwrap_or(len);
                 return;
@@ -370,7 +382,11 @@ impl<'a> Parser<'a> {
             let mut parts = vec![len; len];
             let mut part = len;
             for (index, next) in parts.iter_mut().enumerate().rev() {
-                if is_definition_part(self.node(index)) {
+                if self
+                    .marks
+                    .get(index)
+                    .is_some_and(|&mark| is_definition_part_mark(mark))
+                {
                     part = index;
                 }
                 *next = part;

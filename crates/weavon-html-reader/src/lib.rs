@@ -110,11 +110,14 @@ fn read_html(
 /// read the rest as text. The newlines stay, so the positions do not move.
 fn blank_doctype_subset(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
-    let start = text::find_any(bytes, *b"<", |index| {
-        bytes
-            .get(index..index + 9)
-            .is_some_and(|start| start.eq_ignore_ascii_case(b"<!DOCTYPE"))
+    let bang = text::find_any(bytes, *b"!", |index| {
+        index > 0
+            && bytes.copy_at(index - 1) == b'<'
+            && bytes
+                .get(index - 1..index + 8)
+                .is_some_and(|start| start.eq_ignore_ascii_case(b"<!DOCTYPE"))
     })?;
+    let start = bang - 1;
     let subset = weavon_core::shared::xml_scan::doctype_subset(bytes.at(start..))?;
     let mut blanked = bytes.to_vec();
     for byte in blanked.at_mut(start + subset.start..start + subset.end) {
