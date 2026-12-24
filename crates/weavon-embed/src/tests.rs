@@ -775,6 +775,15 @@ impl Host for CancelOnRead {
         self.token.cancel();
         Ok(self.contents.clone())
     }
+
+    fn fetch_url(
+        &mut self,
+        _url: &str,
+        _headers: &[(Text, Text)],
+    ) -> Result<(Vec<u8>, Option<Text>)> {
+        self.token.cancel();
+        Ok((self.contents.clone(), None))
+    }
 }
 
 fn embed_and_cancel(html: &str, contents: Vec<u8>) -> Result<String> {
@@ -799,6 +808,51 @@ fn cancellation_stops_svg_expansion_and_gzip_decoding() -> io::Result<()> {
         Err(Error::Cancelled)
     );
     Ok(())
+}
+
+#[test]
+fn cancellation_during_a_read_stops_the_conversion() {
+    let large = vec![b'x'; 64 << 20];
+    for (html, contents) in [
+        ("<link rel=stylesheet href=a.css>", b"a{}".to_vec()),
+        (
+            "<link rel=stylesheet href=a.css>",
+            b"a { b: url(c.png) }\n".repeat(1 << 16),
+        ),
+        ("<link rel=stylesheet href=a.css>", large.clone()),
+        ("<style>@import 'a.css';</style>", large.clone()),
+        ("<img src=a.png>", b"x".to_vec()),
+        ("<img src=a.png>", large.clone()),
+        ("<img src=a.txt>", large.clone()),
+        ("<script src=a.js></script>", b"f()".to_vec()),
+        ("<script src=a.js></script>", large),
+        ("<img src=a.svg>", b"<svg/>".to_vec()),
+        ("<img src='https://example.test/a.png'>", b"x".to_vec()),
+    ] {
+        assert_eq!(
+            embed_and_cancel(html, contents).map(|output| output.len()),
+            Err(Error::Cancelled),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn a_css_scan_without_rules_stops_on_cancellation() {
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut ctx = Context::pure();
+    ctx.set_cancel_token(Some(token));
+    let result = crate::css::process(
+        &vec![b'x'; 64 << 20],
+        &crate::css::Base::Document,
+        None,
+        &mut crate::fetch::Fetcher::new(&mut ctx, None),
+    );
+    assert_eq!(
+        result.map(|(css, _)| css.len()).map_err(Error::from),
+        Err(Error::Cancelled)
+    );
 }
 
 #[test]
@@ -911,6 +965,46 @@ fn discarded_decompressed_bytes_count_against_the_size_limit() -> io::Result<()>
             warnings
         );
         assert_eq!(embed_resources(&html(4), &mut ctx), size_limit());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_oversized_gzip_resource_does_not_use_the_embedded_size_limit() -> io::Result<()> {
+    let html = "<img src=\"bomb.png.gz\"><img src=\"p.png\">";
+    for limit in [1_000, 65_536] {
+        let bomb = gzip(&vec![b'x'; 10 * limit])?;
+        let mut from_media = files(&[("p.png", b"x")]);
+        from_media.media.insert(
+            "bomb.png.gz",
+            MediaItem {
+                mime_type: "image/png".into(),
+                contents: bomb.clone(),
+            },
+        );
+        for mut ctx in [
+            files(&[("bomb.png.gz", &bomb), ("p.png", b"x")]),
+            from_media,
+        ] {
+            ctx.limits.max_resource_size = limit as u64;
+            ctx.limits.max_embedded_size = limit as u64;
+            assert_eq!(
+                embed_resources(html, &mut ctx),
+                Ok(format!("<img src=\"bomb.png.gz\"><img src=\"{PNG}\">"))
+            );
+            let warnings: Vec<_> = ctx
+                .log()
+                .iter()
+                .filter(|message| matches!(message, LogMessage::CouldNotFetchResource(..)))
+                .collect();
+            assert_eq!(
+                warnings,
+                [&LogMessage::CouldNotFetchResource(
+                    "bomb.png.gz".into(),
+                    "the resource exceeds the size limit".into()
+                )]
+            );
+        }
     }
     Ok(())
 }
