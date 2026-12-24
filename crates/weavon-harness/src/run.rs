@@ -8,6 +8,7 @@ use crate::compare::{self, Verdict};
 use crate::exec::{Program, parallel_map};
 use crate::matrix::{self, UnitFact};
 use crate::oracle::load_oracle_data;
+use crate::skips::WriterSkips;
 use crate::{Config, Session, parse_config, write_json};
 
 pub(super) enum RunOutcome<'a> {
@@ -331,6 +332,8 @@ pub(super) fn run(mut session: Session) -> Result<bool, String> {
             "harness: of the failed units, {failing} differ, {no_result} give no result and {not_recorded} have no current oracle result"
         );
     }
+    let skips = WriterSkips::of(&session);
+    skips.print();
     println!(
         "harness: output byte-identical {byte_identical}, content-identical {content_identical}"
     );
@@ -383,6 +386,7 @@ pub(super) fn run(mut session: Session) -> Result<bool, String> {
                 "not_recorded": not_recorded, "skipped": skipped, "unix_only": unix_only,
                 "byte_identical": byte_identical, "content_identical": content_identical,
             },
+            "writer_skipped": skips.report(),
             "units": report_units,
         }),
     )?;
@@ -407,7 +411,7 @@ pub(super) fn run(mut session: Session) -> Result<bool, String> {
         None => None,
     };
 
-    let mut ok = true;
+    let mut ok = skips.check_limit();
     if let Some(baseline_path) = &config.baseline {
         let passing_ids: BTreeSet<&str> = results
             .iter()
@@ -436,7 +440,7 @@ pub(super) fn run(mut session: Session) -> Result<bool, String> {
         for regression in &check.regressions {
             println!("  REGRESSION {regression}");
         }
-        if skipped > 0 {
+        if !ok || !check.without_oracle_data.is_empty() {
             println!("harness: {skipped} units were skipped. Each unit must run.");
         }
         if not_recorded > 0 {
@@ -445,7 +449,7 @@ pub(super) fn run(mut session: Session) -> Result<bool, String> {
         if no_result > 0 {
             println!("harness: {no_result} units give no result. Each unit must give a result.");
         }
-        ok = check.passes() && check.without_oracle_data.is_empty();
+        ok &= check.each_run_unit_is_good() && check.without_oracle_data.is_empty();
         if config.update_baseline {
             if !config.whole_suite() {
                 return Err(
@@ -632,10 +636,11 @@ impl BaselineCheck {
     /// `cargo test` passes without Pandoc. `weavon-harness run --baseline`
     /// also fails on such a unit, because it writes the baseline and the matrix.
     pub fn passes(&self) -> bool {
-        self.regressions.is_empty()
-            && self.skipped.is_empty()
-            && self.not_recorded.is_empty()
-            && self.no_result.is_empty()
+        self.skipped.is_empty() && self.each_run_unit_is_good()
+    }
+
+    fn each_run_unit_is_good(&self) -> bool {
+        self.regressions.is_empty() && self.not_recorded.is_empty() && self.no_result.is_empty()
     }
 }
 

@@ -16,6 +16,7 @@ mod random;
 mod records;
 mod run;
 mod scratch;
+mod skips;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -51,6 +52,9 @@ Options:
   --oracle PATH       The oracle program. Default: the WEAVON_ORACLE_PANDOC environment variable.
                       run and show read the data files that a case names in
                       oracle_data from it. Without it, those units are skipped.
+  --allow-writer-skips N
+                      run and verify-oracle: fail when more than N write units have no
+                      document tree of the oracle. Default: 0.
   --baseline FILE     run: fail when a unit in FILE does not pass.
   --update-baseline   run: write the passing units to the baseline file.
   --matrix FILE       run: write the capability matrix to FILE. Needs --baseline.
@@ -77,6 +81,7 @@ struct Config {
     files_only: bool,
     all: bool,
     register_oracle: bool,
+    allow_writer_skips: usize,
     weavon: Option<PathBuf>,
     oracle: Option<PathBuf>,
     baseline: Option<PathBuf>,
@@ -111,6 +116,7 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
         files_only: false,
         all: false,
         register_oracle: false,
+        allow_writer_skips: 0,
         weavon: None,
         oracle: None,
         baseline: None,
@@ -134,6 +140,11 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             "--files" => config.files_only = true,
             "--all" => config.all = true,
             "--register-oracle" => config.register_oracle = true,
+            "--allow-writer-skips" => {
+                config.allow_writer_skips = value()?
+                    .parse()
+                    .map_err(|_| "--allow-writer-skips needs a number")?;
+            }
             "--weavon" => config.weavon = Some(PathBuf::from(value()?)),
             "--oracle" => config.oracle = Some(PathBuf::from(value()?)),
             "--baseline" => config.baseline = Some(PathBuf::from(value()?)),

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::cases::{self, Outcome, Unit, UnitKind};
 use crate::exec::{DEFAULT_WALL_SECONDS, Program, parallel_map};
+use crate::skips::WriterSkips;
 use crate::{Session, write_json};
 
 pub(crate) const DECLARED_ORACLE: &str = "spec/inventory/oracle.json";
@@ -365,6 +366,7 @@ pub(super) fn record(mut session: Session) -> Result<bool, String> {
         "harness: recorded {recorded} units with {version}, removed {removed} results that have no unit, {errors} oracle errors, wrote {} expected files",
         changed.len()
     );
+    WriterSkips::of(&session).print();
     Ok(errors == 0)
 }
 
@@ -445,5 +447,7 @@ pub(super) fn verify_oracle(session: Session) -> Result<bool, String> {
     println!(
         "harness: checked {checked} units against the oracle, {unchanged} confirmed results did not change: {different} stored results are not current"
     );
-    Ok(different == 0)
+    let skips = WriterSkips::of(&session);
+    skips.print();
+    Ok(different == 0 && skips.check_limit())
 }

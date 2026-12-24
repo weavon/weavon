@@ -137,3 +137,101 @@ fn nothing_stays_after_sigterm() {
 fn nothing_stays_after_sigkill() {
     nothing_stays_after("KILL", 9);
 }
+
+#[test]
+fn a_run_counts_the_skipped_write_units_and_fails_above_the_limit() {
+    let folder = TestFolder::new("writer-skipped");
+    let cases = |ids: &[(&str, &str)]| {
+        let cases: Vec<String> = ids
+            .iter()
+            .map(|(id, input)| format!("[[case]]\nid = \"{id}\"\ninput = \"{input}\"\n"))
+            .collect();
+        format!(
+            "from = \"markdown\"\nto = [\"html\", \"rst\"]\n{}",
+            cases.concat()
+        )
+    };
+    folder.write(
+        "conformance/cases/bad/f.toml",
+        &cases(&[("a", "good"), ("b", "x")]),
+    );
+    folder.write("conformance/cases/good/f.toml", &cases(&[("a", "good")]));
+    let program = folder.program(
+        "program",
+        "input=$(cat)\nif [ \"$2\" = markdown ] && [ \"$input\" = x ]; then exit 64; fi\necho \"$input\"",
+    );
+    let harness = |command: &str, extra: &[&str]| {
+        let output = folder
+            .harness(command, &program)
+            .args(extra)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let skips: Vec<String> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("harness: writer_skipped"))
+            .map(str::to_owned)
+            .collect();
+        (output.status.code(), skips)
+    };
+    let two_skips = |allowed: usize| {
+        [
+            format!("=2 of 6 write units, {allowed} allowed"),
+            " by suite: bad=2 good=0".to_owned(),
+            " by writer: html=1 rst=1".to_owned(),
+        ]
+    };
+    let (code, skips) = harness("record", &["--register-oracle"]);
+    assert_eq!((code, skips), (Some(0), two_skips(0).to_vec()));
+    for command in ["run", "verify-oracle"] {
+        for (allowed, exit_code) in [(0, 1), (1, 1), (2, 0)] {
+            let limit = allowed.to_string();
+            let extra = ["--allow-writer-skips", limit.as_str()];
+            assert_eq!(
+                harness(command, &extra[..if allowed == 0 { 0 } else { 2 }]),
+                (Some(exit_code), two_skips(allowed).to_vec()),
+                "{command} {allowed}"
+            );
+        }
+    }
+    let baseline = folder.0.join("spec/baseline.json");
+    let update = [
+        "--baseline",
+        baseline.to_str().unwrap(),
+        "--update-baseline",
+    ];
+    assert_eq!(harness("run", &update).0, Some(2));
+    assert!(!baseline.exists());
+
+    let report = folder.0.join("target/harness/report.json");
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+    assert_eq!(
+        report["writer_skipped"],
+        serde_json::json!({
+            "total": 2,
+            "allowed": 0,
+            "suites": {
+                "bad": {
+                    "html": {"units": 2, "writer_skipped": 1},
+                    "rst": {"units": 2, "writer_skipped": 1},
+                },
+                "good": {
+                    "html": {"units": 1, "writer_skipped": 0},
+                    "rst": {"units": 1, "writer_skipped": 0},
+                },
+            },
+        })
+    );
+
+    let (code, skips) = harness("run", &["--filter", "good/"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        skips,
+        [
+            "=0 of 2 write units, 0 allowed",
+            " by suite: good=0",
+            " by writer: html=0 rst=0",
+        ]
+    );
+}
