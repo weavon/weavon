@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use super::*;
 
 /// The language names and file extensions that the highlighter of Pandoc
@@ -29,10 +31,27 @@ const LANGUAGES: &str = concat!(
 
 /// Returns `true` when the class names a language that the highlighter knows.
 fn is_language(class: &str) -> bool {
-    LANGUAGES
-        .split('\n')
-        .any(|lang| lang.eq_ignore_ascii_case(class))
+    let class = class.to_ascii_lowercase();
+    let (mut low, mut high) = (0, LANGUAGES.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let start = LANGUAGES
+            .at(low..middle)
+            .rfind('\n')
+            .map_or(low, |line_end| low + line_end + 1);
+        let end = LANGUAGES
+            .at(middle..high)
+            .find('\n')
+            .map_or(high, |line_end| middle + line_end);
+        match LANGUAGES.at(start..end).cmp(&class) {
+            Ordering::Less => low = end + 1,
+            Ordering::Equal => return true,
+            Ordering::Greater => high = start,
+        }
+    }
+    false
 }
+
 pub(super) enum CodeForm {
     Indented,
     BirdTrack,
