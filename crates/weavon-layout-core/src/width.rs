@@ -342,11 +342,16 @@ pub fn real_length_narrow_context_no_shortcut(text: &str) -> usize {
     usize::try_from(state.length()).unwrap_or(0)
 }
 
+/// Tells whether each character is printable ASCII. Such a character has
+/// width 1 and starts no sequence.
+pub fn is_printable_ascii(text: &str) -> bool {
+    text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+}
+
 /// The width of a string as the layout engine uses it. The value can be
 /// negative for some malformed emoji sequences.
 pub fn str_length(text: &str) -> isize {
-    // Each printable ASCII character has width 1 and starts no sequence.
-    if text.bytes().all(|byte| matches!(byte, b' '..=b'~')) {
+    if is_printable_ascii(text) {
         return isize::try_from(text.len()).unwrap_or(isize::MAX);
     }
     chars_length(text.chars())
