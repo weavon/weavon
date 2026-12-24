@@ -48,7 +48,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     weavon_ast::match_name! { call.name,
         "error" => {
             let text = call.text(0, "message")?;
-            Ok(vec![new_host(lua, LuaError(lua.create_string(text)?))?])
+            push::one(new_host(lua, LuaError(lua.create_string(text)?))?)
         },
         "info" | "warn" => {
             let text = call.text(0, "message")?;
@@ -80,7 +80,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             for message in messages {
                 values.push(new_host(lua, LuaLogMessage(message))?);
             }
-            Ok(vec![push::list_of(lua, "List", values)?])
+            push::one(push::list_of(lua, "List", values)?)
         },
         "set" => Err(PeekError::string_error(
             "Cannot set unknown property.".into(),
@@ -90,11 +90,11 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             let message = host_value::<LuaLogMessage>(lua, &value)
                 .ok_or_else(|| mismatch(lua, "LogMessage", &value))?;
             match operation {
-                "get" => Ok(vec![push::text(lua, &message.0.text())?]),
-                "tostring" => Ok(vec![push::text(
+                "get" => push::one(push::text(lua, &message.0.text())?),
+                "tostring" => push::one(push::text(
                     lua,
                     &format!("LogMessage: {:p}", value.to_pointer()),
-                )?]),
+                )?),
                 "__tojson" => {
                     let args = [Value::Table(fields(lua, &message.0)?)];
                     json::call(

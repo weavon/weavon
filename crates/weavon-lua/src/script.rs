@@ -302,7 +302,7 @@ impl CustomScript {
         context: &mut Context,
     ) -> Result<Pandoc, Error> {
         self.read(options, extensions, context, "ByteStringReader", |cx| {
-            Ok(Value::String(cx.lua.create_string(bytes)?))
+            push::bytes(cx.lua, bytes)
         })
     }
 

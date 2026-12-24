@@ -68,14 +68,7 @@ fn data(lua: &Lua, value: &Value) -> Peek<Rc<LuaSimpleTable>> {
 fn read(cx: &Cx, value: &Value) -> Peek<SimpleTable> {
     let budget = CellBudget::new(cell_limit_for(cx.lua));
     let data = data(cx.lua, value)?;
-    let field = |name| {
-        get_field(
-            cx.lua,
-            value,
-            &data.0,
-            &Value::String(cx.lua.create_string(name)?),
-        )
-    };
+    let field = |name| get_field(cx.lua, value, &data.0, &push::text(cx.lua, name)?);
     Ok(SimpleTable {
         caption: cx.inlines_fuzzy(&field("caption")?)?,
         aligns: cx.list(&field("aligns")?, |v| cx.alignment(v))?,

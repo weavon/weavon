@@ -104,7 +104,7 @@ impl<'a> LuaParser<'a> {
             b'f' => self.literal("false", Value::Boolean(false)),
             b'"' => {
                 let s = self.string_bytes()?;
-                Ok(Value::String(self.lua.create_string(&s)?))
+                Ok(push::bytes(self.lua, &s)?)
             }
             b'[' => {
                 self.at += 1;

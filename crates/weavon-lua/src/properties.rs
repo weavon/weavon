@@ -251,19 +251,11 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> Peek<Value> {
                 _ => absent,
             }
         }
-        Node::TableHead(head) => {
-            let head = head.data();
+        Node::TableHead(section) | Node::TableFoot(section) => {
+            let section = section.data();
             match key {
-                "attr" => push::attr(lua, &head.attr),
-                "rows" => push::list(lua, &head.rows, push::srow),
-                _ => absent,
-            }
-        }
-        Node::TableFoot(foot) => {
-            let foot = foot.data();
-            match key {
-                "attr" => push::attr(lua, &foot.attr),
-                "rows" => push::list(lua, &foot.rows, push::srow),
+                "attr" => push::attr(lua, &section.attr),
+                "rows" => push::list(lua, &section.rows, push::srow),
                 _ => absent,
             }
         }
@@ -558,6 +550,16 @@ fn set_block(cx: &Cx, block: SBlock, key: &str, value: &Value) -> Peek<SBlock> {
     SBlock::new(cx, kind)
 }
 
+fn set_section(cx: &Cx, section: STableSection, key: &str, value: &Value) -> Peek<STableSection> {
+    let mut data = section.data().clone();
+    match key {
+        "attr" => data.attr = force(cx.attr(value))?,
+        "rows" => data.rows = force(cx.srows(value))?,
+        _ => return Ok(section),
+    }
+    STableSection::new(cx, data)
+}
+
 /// Puts a cached property value into the base of an object.
 ///
 /// A key that is not a property that a script can write leaves the object
@@ -637,24 +639,8 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
             }
             Ok(Node::Row(SRow::new(cx, data)?))
         }
-        Node::TableHead(head) => {
-            let mut data = head.data().clone();
-            match key {
-                "attr" => data.attr = force(cx.attr(value))?,
-                "rows" => data.rows = force(cx.srows(value))?,
-                _ => return Ok(Node::TableHead(head)),
-            }
-            Ok(Node::TableHead(STableSection::new(cx, data)?))
-        }
-        Node::TableFoot(foot) => {
-            let mut data = foot.data().clone();
-            match key {
-                "attr" => data.attr = force(cx.attr(value))?,
-                "rows" => data.rows = force(cx.srows(value))?,
-                _ => return Ok(Node::TableFoot(foot)),
-            }
-            Ok(Node::TableFoot(STableSection::new(cx, data)?))
-        }
+        Node::TableHead(head) => set_section(cx, head, key, value).map(Node::TableHead),
+        Node::TableFoot(foot) => set_section(cx, foot, key, value).map(Node::TableFoot),
         Node::TableBody(body) => {
             let mut data = body.data().clone();
             weavon_ast::match_name! { key,

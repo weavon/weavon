@@ -295,7 +295,7 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
     })?
     .map_err(|error| thrown(&error))?;
     crate::runtime::charge_host_work(cx.lua, (bytes.len() as u64).saturating_mul(16))?;
-    Ok(Value::String(cx.lua.create_string(bytes)?))
+    push::bytes(cx.lua, &bytes)
 }
 
 fn thrown(error: &Error) -> PeekError {

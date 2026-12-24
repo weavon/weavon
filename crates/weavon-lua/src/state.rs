@@ -35,8 +35,8 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     let previous: Option<Table> = cx.lua.named_registry_value(FIELDS)?;
     if call.name == "get" {
         return previous.map_or_else(
-            || Ok(vec![Value::Nil]),
-            |fields| Ok(vec![push::get_value_key(&fields, call.argument(0))?]),
+            || push::one(Value::Nil),
+            |fields| push::one(push::get_value_key(&fields, call.argument(0))?),
         );
     }
 

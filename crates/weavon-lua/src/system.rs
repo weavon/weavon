@@ -8,6 +8,7 @@
 use std::io;
 
 use mlua::{Lua, Value};
+use weavon_ast::Text;
 use weavon_core::search_path::Platform;
 use weavon_core::{Host, PathKind, StartGuard, Timestamp};
 
@@ -40,37 +41,30 @@ pub(crate) fn call(
             let bytes = host
                 .read_file(&file)
                 .map_err(|e| ghc_error(Some(&file), "withBinaryFile", &e, true))?;
-            Ok(vec![Value::String(lua.create_string(bytes)?)])
+            push::one(push::bytes(lua, &bytes)?)
         },
         "write_file" => {
             let file = call.text(0, "filepath")?;
             let contents = call.required(1, "contents", |v| bytes(cx, v))?;
             check_nul_binary_file(&file)?;
-            host.write_file(&file, &contents)
-                .map_err(|e| ghc_error(Some(&file), "withBinaryFile", &e, false))?;
-            Ok(Vec::new())
+            let result = host.write_file(&file, &contents);
+            done(result, &file, "withBinaryFile", false)
         },
         "list_directory" => list_directory(&call, host),
         "make_directory" => {
-            let directory = call.text(0, "dirname")?;
-            check_nul_posix(&directory, None)?;
-            host.create_directory(&directory, truthy(&call, 1))
-                .map_err(|e| ghc_error(Some(&directory), "createDirectory", &e, false))?;
-            Ok(Vec::new())
+            let directory = posix_path(&call, "dirname", None)?;
+            let result = host.create_directory(&directory, truthy(&call, 1));
+            done(result, &directory, "createDirectory", false)
         },
         "remove" => {
-            let file = call.text(0, "filename")?;
-            check_nul_posix(&file, None)?;
-            host.remove_file(&file)
-                .map_err(|e| ghc_error(Some(&file), "removeLink", &e, false))?;
-            Ok(Vec::new())
+            let file = posix_path(&call, "filename", None)?;
+            done(host.remove_file(&file), &file, "removeLink", false)
         },
         "remove_directory" => remove_directory(&call, host, os),
         "rename" => rename(&call, host),
         "copy" => copy(&call, os),
         "times" => {
-            let file = call.text(0, "filepath")?;
-            check_nul_posix(&file, Some("getModificationTime"))?;
+            let file = posix_path(&call, "filepath", Some("getModificationTime"))?;
             let times = host.path_times(&file).map_err(|e| {
                 ghc_error(Some(&file), "getModificationTime:getFileStatus", &e, false)
             })?;
@@ -79,47 +73,36 @@ pub(crate) fn call(
                 push::text(lua, &iso_time(&times.accessed))?,
             ])
         },
-        "get_working_directory" => {
-            let directory = host
-                .working_directory()
-                .map_err(|e| ghc_error(None, "getCurrentDirectory", &e, false))?;
-            text(lua, &directory)
-        },
+        "get_working_directory" => text(lua, &current_directory(host)?),
         "set_working_directory" => {
-            let directory = call.text(0, "directory")?;
-            check_nul_posix(&directory, None)?;
-            host.set_working_directory(&directory)
-                .map_err(|e| ghc_error(Some(&directory), "changeWorkingDirectory", &e, false))?;
-            Ok(Vec::new())
+            let directory = posix_path(&call, "directory", None)?;
+            change_directory(host, &directory)
         },
         "environment" => {
             let table = lua.create_table()?;
             for (variable, value) in os.variables() {
                 push::set_text(lua, &table, &variable, &value)?;
             }
-            Ok(vec![Value::Table(table)])
+            push::one(Value::Table(table))
         },
         "getenv" => {
             let variable = call.text(0, "name")?;
-            Ok(vec![match os.variable(&variable) {
-                Some(value) => Value::String(lua.create_string(value)?),
+            push::one(match os.variable(&variable) {
+                Some(value) => push::bytes(lua, &value)?,
                 None => Value::Nil,
-            }])
+            })
         },
         "shell_command" => match os.shell_command(&call.text(0, "command")?) {
             Some(command) => text(lua, &command),
-            None => Ok(vec![Value::Nil]),
+            None => push::one(Value::Nil),
         },
         "run_shell" => run_shell(&call, os),
         "with_working_directory" => {
             let directory = call.text(0, "directory")?;
             callback(&call, 1)?;
             check_nul_posix(&directory, None)?;
-            let old = host
-                .working_directory()
-                .map_err(|e| ghc_error(None, "getCurrentDirectory", &e, false))?;
-            host.set_working_directory(&directory)
-                .map_err(|e| ghc_error(Some(&directory), "changeWorkingDirectory", &e, false))?;
+            let old = current_directory(host)?;
+            change_directory(host, &directory)?;
             let own = match scoped_working_directory(host) {
                 Some(directory) => push::text(lua, &directory)?,
                 None => Value::Nil,
@@ -189,14 +172,14 @@ pub(crate) fn call(
             };
             Ok(vec![
                 code,
-                Value::String(lua.create_string(&output.stdout)?),
-                Value::String(lua.create_string(&output.stderr)?),
+                push::bytes(lua, &output.stdout)?,
+                push::bytes(lua, &output.stderr)?,
             ])
         },
         "cputime" => {
             let picoseconds =
                 crate::c_os::picoseconds(host).map_err(|e| PeekError::throw(e.to_string()))?;
-            Ok(vec![Value::Integer(picoseconds)])
+            push::one(Value::Integer(picoseconds))
         },
         "xdg" => xdg(cx, os, &call),
         other => Err(PeekError::throw(weavon_ast::join_text!(
@@ -204,6 +187,36 @@ pub(crate) fn call(
             other
         ))),
     }
+}
+
+/// Reads the first argument as a path without a NUL character.
+fn posix_path(call: &Call, parameter: &str, op: Option<&str>) -> Peek<Text> {
+    let path = call.text(0, parameter)?;
+    check_nul_posix(&path, op)?;
+    Ok(path)
+}
+
+/// Gives no value, or the error of `operation` on `path`.
+fn done(
+    result: io::Result<()>,
+    path: &str,
+    operation: &str,
+    own_directory_text: bool,
+) -> Peek<Vec<Value>> {
+    match result {
+        Ok(()) => Ok(Vec::new()),
+        Err(error) => Err(ghc_error(Some(path), operation, &error, own_directory_text)),
+    }
+}
+
+fn current_directory(host: &mut dyn Host) -> Peek<Text> {
+    host.working_directory()
+        .map_err(|e| ghc_error(None, "getCurrentDirectory", &e, false))
+}
+
+fn change_directory(host: &mut dyn Host, directory: &str) -> Peek<Vec<Value>> {
+    let result = host.set_working_directory(directory);
+    done(result, directory, "changeWorkingDirectory", false)
 }
 
 fn list_directory(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
@@ -224,7 +237,7 @@ fn list_directory(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
     for name in &names {
         values.push(push::text(lua, name)?);
     }
-    Ok(vec![Value::Table(push::seq(lua, values)?)])
+    push::one(Value::Table(push::seq(lua, values)?))
 }
 
 fn remove_directory(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value>> {
@@ -247,14 +260,13 @@ fn remove_directory(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value
                 ": removeDirectoryRecursive: inappropriate type (not a directory)"
             )));
         }
-        remove_dir_tree(std::path::Path::new(&path))
-            .map_err(|e| ghc_error(Some(&directory), "removeDirectoryRecursive", &e, false))?;
+        let result = remove_dir_tree(std::path::Path::new(&path));
+        done(result, &directory, "removeDirectoryRecursive", false)
     } else {
         check_nul_posix(&directory, None)?;
-        host.remove_directory(&directory, false)
-            .map_err(|e| ghc_error(Some(&directory), "removeDirectory", &e, false))?;
+        let result = host.remove_directory(&directory, false);
+        done(result, &directory, "removeDirectory", false)
     }
-    Ok(Vec::new())
 }
 
 fn rename(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
@@ -358,7 +370,7 @@ fn run_shell(call: &Call, os: &mut Os) -> Peek<Vec<Value>> {
         ok,
         push::text(lua, kind)?,
         Value::Integer(code),
-        Value::String(lua.create_string(&output.stdout)?),
+        push::bytes(lua, &output.stdout)?,
     ])
 }
 
@@ -442,7 +454,7 @@ fn exists(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value>> {
             )));
         }
     };
-    Ok(vec![Value::Boolean(exists)])
+    push::one(Value::Boolean(exists))
 }
 
 fn scoped_working_directory(host: &mut dyn Host) -> Option<String> {
@@ -452,7 +464,7 @@ fn scoped_working_directory(host: &mut dyn Host) -> Option<String> {
 }
 
 fn text(lua: &Lua, value: &str) -> Peek<Vec<Value>> {
-    Ok(vec![push::text(lua, value)?])
+    push::one(push::text(lua, value)?)
 }
 
 fn truthy(call: &Call, index: usize) -> bool {
@@ -661,12 +673,12 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
     let file = call.optional(1, "filepath", |v| cx.text(v))?;
     if Platform::current() == Platform::Windows {
         let found = crate::xdg::windows(&key, file.as_deref(), &|name| os.variable_text(name));
-        return Ok(vec![match found {
+        return push::one(match found {
             crate::xdg::Found::One(directory) => push::text(lua, &directory)?,
             crate::xdg::Found::Many(directories) => {
                 push::list(lua, &directories, |lua, d| push::text(lua, d))?
             }
-        }]);
+        });
     }
     let home = os
         .variable_text("HOME")
@@ -712,15 +724,15 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
                 &["/usr/local/share/", "/usr/share/"],
                 &mut variable,
             );
-            return Ok(vec![push::list(lua, &dirs, |lua, d| push::text(lua, d))?]);
+            return push::one(push::list(lua, &dirs, |lua, d| push::text(lua, d))?);
         },
         "configdirs" => {
             let dirs = list("XDG_CONFIG_DIRS", &["/etc/xdg"], &mut variable);
-            return Ok(vec![push::list(lua, &dirs, |lua, d| push::text(lua, d))?]);
+            return push::one(push::list(lua, &dirs, |lua, d| push::text(lua, d))?);
         },
         _ => single("XDG_STATE_HOME", ".local/state", &mut variable),
     };
-    Ok(vec![push::text(lua, &result)?])
+    push::one(push::text(lua, &result)?)
 }
 
 /// Checks for interior NUL bytes on POSIX-style path operations (I-LUA-18).

@@ -27,14 +27,14 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         check_spandoc(cx, &doc)?;
         run_lua(host, call, &mut doc, &path)?;
         check_spandoc(cx, &doc)?;
-        Ok(vec![push::spandoc(cx.lua, &doc)?])
+        push::one(push::spandoc(cx.lua, &doc)?)
     } else {
         let doc = call.pandoc(0, "doc")?;
         let path = call.text(1, "filter")?;
         check_document(cx, &doc)?;
         let doc = run_json(host, call, &doc, &path)?;
         check_document(cx, &doc)?;
-        Ok(vec![push::pandoc(cx.lua, &doc)?])
+        push::one(push::pandoc(cx.lua, &doc)?)
     }
 }
 

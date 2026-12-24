@@ -35,7 +35,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             result.push(push_reference(cx, reference)?);
         }
     }
-    Ok(vec![push::list_of(cx.lua, "List", result)?])
+    push::one(push::list_of(cx.lua, "List", result)?)
 }
 
 fn cited_ids(doc: &mut Pandoc) -> (HashSet<weavon_ast::Text>, bool) {

@@ -126,7 +126,7 @@ fn operation(lua: &Lua, context: &mut Context, arguments: &[Value]) -> Result<Ve
             let path = path?;
             let bytes = read(host, &path, max_read).map_err(|error| Failure::File(path, error))?;
             charge_bytes(lua, bytes.len())?;
-            Value::String(lua.create_string(bytes)?)
+            push::bytes(lua, &bytes)?
         },
         "write" => {
             let path = path?;
@@ -184,7 +184,7 @@ fn operation(lua: &Lua, context: &mut Context, arguments: &[Value]) -> Result<Ve
             other
         )))),
     };
-    Ok(vec![value])
+    Ok(push::one(value)?)
 }
 
 /// The largest file that one read of a script loads: 32 MiB, half the
@@ -569,7 +569,7 @@ fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> Peek<Vec<Value>>
         ] {
             push::set_value(&table, key, value)?;
         }
-        return Ok(vec![Value::Table(table)]);
+        return push::one(Value::Table(table));
     }
     let mut length = 0;
     if let Err(at) = strftime(format, &tm, offset, &mut length) {
@@ -578,11 +578,11 @@ fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> Peek<Vec<Value>>
     }
     let output_and_lua_copy = length.saturating_mul(2);
     if crate::tree::check_can_alloc_lua(lua, output_and_lua_copy).is_err() {
-        return Ok(vec![Value::Nil]);
+        return push::one(Value::Nil);
     }
     let mut out = Vec::with_capacity(length);
     let _ = strftime(format, &tm, offset, &mut out);
-    Ok(vec![Value::String(lua.create_string(out)?)])
+    push::one(push::bytes(lua, &out)?)
 }
 
 #[cfg(test)]

@@ -200,9 +200,20 @@ pub(crate) fn list<T>(
 }
 
 /// Makes a Lua string.
-#[inline(never)]
 pub(crate) fn text(lua: &Lua, text: &str) -> Peek<Value> {
-    Ok(Value::String(lua.create_string(text)?))
+    bytes(lua, text.as_bytes())
+}
+
+/// Makes a Lua string from bytes that can be not valid UTF-8.
+#[inline(never)]
+pub(crate) fn bytes(lua: &Lua, bytes: &[u8]) -> Peek<Value> {
+    Ok(Value::String(lua.create_string(bytes)?))
+}
+
+/// The results of a function that gives one value.
+#[inline(never)]
+pub(crate) fn one(value: Value) -> Peek<Vec<Value>> {
+    Ok(vec![value])
 }
 
 /// Makes a plain table of two items.

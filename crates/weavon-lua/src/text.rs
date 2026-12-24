@@ -16,13 +16,13 @@ use crate::utils::is_space;
 pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
-    let text = |value: &str| -> Peek<Vec<Value>> { Ok(vec![push::text(lua, value)?]) };
+    let text = |value: &str| -> Peek<Vec<Value>> { push::one(push::text(lua, value)?) };
     let input = |parameter: &str| call.text(0, parameter);
     weavon_ast::match_name! { name,
         "len" => {
             let s = input("s")?;
             crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
-            Ok(vec![Value::Integer(s.chars().count() as i64)])
+            push::one(Value::Integer(s.chars().count() as i64))
         },
         "lower" => {
             let s = input("s")?;
@@ -57,7 +57,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let mapped: Option<String> = s.chars().map(|c| script(table, c)).collect();
             match mapped {
                 Some(mapped) => text(&mapped),
-                None => Ok(vec![Value::Nil]),
+                None => push::one(Value::Nil),
             }
         },
         "fromencoding" => {
@@ -78,7 +78,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
                 None => s.into_string().into_bytes(),
                 Some(name) => Encoding::parse(&name)?.encode(&s)?,
             };
-            Ok(vec![Value::String(lua.create_string(bytes)?)])
+            push::one(push::bytes(lua, &bytes)?)
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown function ",

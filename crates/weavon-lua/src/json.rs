@@ -55,7 +55,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let out = write(cx, &json, &tracker)?;
             drop(json);
             crate::tree::check_can_alloc_lua(cx.lua, out.capacity().saturating_add(out.len()))?;
-            Ok(vec![push::text(lua, &out)?])
+            push::one(push::text(lua, &out)?)
         }
         "decode" => {
             let arg0 = call.argument(0);
@@ -79,12 +79,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
                 crate::runtime::charge_host_work(lua, (text.len() as u64).min(100_000_000))?;
                 crate::tree::check_can_alloc_lua(cx.lua, text.len().saturating_mul(4))?;
                 if let Some(value) = decode_typed(cx, text)? {
-                    return Ok(vec![value]);
+                    return push::one(value);
                 }
             }
             match LuaParser::new(lua, text, cx.max_depth).document() {
-                Ok(value) => Ok(vec![value]),
-                Err(LuaParseErr::Syntax) => Ok(vec![Value::Nil]),
+                Ok(value) => push::one(value),
+                Err(LuaParseErr::Syntax) => push::one(Value::Nil),
                 Err(LuaParseErr::Error(err)) => Err(err),
             }
         }
@@ -98,7 +98,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             } else {
                 value_to_json(&cx.blocks_fuzzy(&list).map_err(PeekError::thrown)?)
             };
-            Ok(vec![push::text(lua, &text)?])
+            push::one(push::text(lua, &text)?)
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown function ",

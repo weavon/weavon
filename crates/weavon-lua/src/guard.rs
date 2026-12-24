@@ -166,10 +166,7 @@ fn failed(lua: &Lua, message: &str) -> mlua::Result<Vec<Value>> {
 /// The arguments of `load` for the checked bytes of the file `path`.
 fn chunk_arguments(lua: &Lua, bytes: Vec<u8>, path: &LuaString) -> mlua::Result<Vec<Value>> {
     let name = [b"@", &path.as_bytes()[..]].concat();
-    Ok(vec![
-        Value::String(lua.create_string(bytes)?),
-        Value::String(lua.create_string(name)?),
-    ])
+    Ok(vec![push::bytes(lua, &bytes)?, push::bytes(lua, &name)?])
 }
 
 pub(crate) fn install(lua: &Lua, guard: &LoaderGuard) -> mlua::Result<()> {

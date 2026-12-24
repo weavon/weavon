@@ -156,7 +156,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 if let Some(contents) = contents {
                     push::raw_set_index(&entry, 1, push::text(lua, &path)?)?;
                     push::raw_set_index(&entry, 2, push::text(lua, &mime)?)?;
-                    push::raw_set_index(&entry, 3, Value::String(lua.create_string(contents)?))?;
+                    push::raw_set_index(&entry, 3, push::bytes(lua, &contents)?)?;
                 } else {
                     push::raw_set_text(lua, &entry, "path", path.as_str())?;
                     push::raw_set_text(lua, &entry, "type", mime.as_str())?;
@@ -164,7 +164,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 }
                 items.push(Value::Table(entry));
             }
-            Ok(vec![push::list_of(lua, "List", items)?])
+            push::one(push::list_of(lua, "List", items)?)
         },
         "delete" => {
             let path = text(0, "filepath")?;
@@ -192,7 +192,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             };
             check_can_alloc_lua(cx.lua, est)?;
             crate::runtime::charge_host_work(lua, (raw.len() as u64).min(100_000_000))?;
-            Ok(vec![push::text(lua, &data_uri(&mime, &raw))?])
+            push::one(push::text(lua, &data_uri(&mime, &raw))?)
         },
         "fetch" => {
             let source = text(0, "source")?;
@@ -216,7 +216,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             if let Some(err) = fill_error {
                 return Err(err);
             }
-            Ok(vec![push::pandoc(lua, &doc)?])
+            push::one(push::pandoc(lua, &doc)?)
         },
         "write" => {
             let dir = text(0, "dir")?;
@@ -230,10 +230,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
 }
 
 fn pair(lua: &Lua, mime: &str, bytes: &[u8]) -> Peek<Vec<Value>> {
-    Ok(vec![
-        push::text(lua, mime)?,
-        Value::String(lua.create_string(bytes)?),
-    ])
+    Ok(vec![push::text(lua, mime)?, push::bytes(lua, bytes)?])
 }
 
 fn data_uri(mime: &str, data: &[u8]) -> String {

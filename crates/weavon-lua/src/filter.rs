@@ -6,7 +6,7 @@ use weavon_core::{
     CompatMode, Context, Error, LogMessage, ReaderOptions, SourcePos, StandardStream, WriterOptions,
 };
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 
 use crate::construct::Call;
 use crate::convert::{self, ReaderLookup, WriterLookup};
@@ -460,9 +460,7 @@ fn run_scoped_op(
     }
     if matches!(op, ScopedOp::Vfs) {
         crate::runtime::charge_host_work(lua, 1_000)?;
-        let mut context = context
-            .try_borrow_mut()
-            .map_err(|_| PeekError::throw(SANDBOX_BUSY.into()))?;
+        let mut context = borrow(context, SANDBOX_BUSY)?;
         return crate::vfs::call(lua, &mut context, arguments);
     }
     if matches!(
@@ -487,9 +485,7 @@ fn run_scoped_op(
                 name,
                 arguments,
             };
-            context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))
+            borrow(context, BUSY)
                 .and_then(|mut context| {
                     convert::without_system_access(environment.mode, &mut context, |context| {
                         match op {
@@ -498,7 +494,7 @@ fn run_scoped_op(
                         }
                     })
                 })
-                .map(|value| vec![value])
+                .and_then(push::one)
         }
         ScopedOp::Citeproc => (|| {
             let call = Call {
@@ -518,14 +514,12 @@ fn run_scoped_op(
             let process = environment
                 .citeproc
                 .ok_or_else(|| PeekError::throw("pandoc.utils.citeproc is not available".into()))?;
-            let mut context = context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut context = borrow(context, BUSY)?;
             convert::without_system_access(environment.mode, &mut context, |context| {
                 process(context, &mut doc, environment)
             })
             .map_err(|error| PeekError::throw(error.to_string()))?;
-            Ok(vec![push::pandoc(lua, &doc)?])
+            push::one(push::pandoc(lua, &doc)?)
         })(),
         ScopedOp::CompileTemplate => {
             let call = Call {
@@ -535,7 +529,7 @@ fn run_scoped_op(
             };
             let host = Host::new(&cx, environment, context);
             host.system(|context| {
-                crate::template::compile_userdata(&call, context).map(|value| vec![value])
+                crate::template::compile_userdata(&call, context).and_then(push::one)
             })
         }
         ScopedOp::Host => (|| {
@@ -553,13 +547,9 @@ fn run_scoped_op(
                 Some((Value::String(name), rest)) => (name.text(), rest),
                 _ => (weavon_ast::Text::default(), &arguments[..0]),
             };
-            let mut context = context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut context = borrow(context, BUSY)?;
             let guard = context.start_guard();
-            let mut os = os
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut os = borrow(os, BUSY)?;
             let mut native = weavon_core::NativeHost;
             let host = if environment.context_system_host {
                 context.host()
@@ -716,6 +706,13 @@ fn in_scope_dyn(
 /// that the same state runs.
 pub(crate) const BUSY: &str =
     "pandoc.read and pandoc.write cannot run inside a reader or writer of the same script";
+
+/// Borrows a value that the operations of one scope share.
+pub(crate) fn borrow<'a, T>(shared: &'a RefCell<T>, busy: &str) -> Peek<RefMut<'a, T>> {
+    shared
+        .try_borrow_mut()
+        .map_err(|_| PeekError::throw(busy.into()))
+}
 
 /// The error of a file operation of sandboxed mode while Rust code uses the
 /// context.

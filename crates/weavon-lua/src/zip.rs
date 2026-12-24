@@ -226,7 +226,7 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
         return Err(thrown("ZIP archive exceeds the size limit"));
     }
     check_can_alloc_lua(call.cx.lua, bytes.len().saturating_mul(2))?;
-    Ok(Value::String(call.cx.lua.create_string(bytes)?))
+    push::bytes(call.cx.lua, &bytes)
 }
 
 fn options(call: &Call, index: usize) -> Peek<Option<Table>> {
@@ -489,9 +489,9 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
         _ => false,
     };
     match call.name {
-        "get" if known && archive => Ok(vec![archive_entries(call.cx.lua, &value)?]),
-        "get" if known => Ok(vec![entry_field(call.cx, &value, &call.cx.text(&key)?)?]),
-        "get" => Ok(vec![Value::Nil]),
+        "get" if known && archive => push::one(archive_entries(call.cx.lua, &value)?),
+        "get" if known => push::one(entry_field(call.cx, &value, &call.cx.text(&key)?)?),
+        "get" => push::one(Value::Nil),
         "set" if known => {
             push::raw_set_value_key(&ensure_cache(call.cx.lua, &value)?, key, call.argument(2))?;
             Ok(vec![])
@@ -501,16 +501,16 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
         )),
         _ => {
             let name = if archive { ARCHIVE } else { ENTRY };
-            Ok(vec![push::text(
+            push::one(push::text(
                 call.cx.lua,
                 &format!("{name}: {:p}", value.to_pointer()),
-            )?])
+            )?)
         }
     }
 }
 
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
-    Ok(vec![match call.name {
+    push::one(match call.name {
         "Archive" => archive(host, call)?,
         "Entry" => entry(host, call)?,
         "read_entry" | "zip" => read_paths(host, call)?,
@@ -524,5 +524,5 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         }
         "symlink" => Value::Nil,
         other => return Err(crate::host::missing("pandoc.zip", other)),
-    }])
+    })
 }

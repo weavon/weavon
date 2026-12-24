@@ -209,58 +209,59 @@ fn set_writer(
     key: &str,
     value: &Value,
 ) -> Peek<()> {
-    match key {
+    let on = truthy(value);
+    weavon_ast::match_name! { key,
         "chunk_template" => o.chunk_template = weavon_core::shared::text_owned(json_text(value)?),
         "cite_method" => o.cite_method = named(&CITE_METHODS, "citation method:", value)?,
         "columns" => o.columns = integral(cx, value)?,
         "dpi" => o.dpi = integral(cx, value)?,
         "email_obfuscation" => {
             o.email_obfuscation = named(&OBFUSCATION_METHODS, "obfuscation method", value)?;
-        }
-        EPUB_CHAPTER_LEVEL | SPLIT_LEVEL => o.split_level = integral(cx, value)?,
+        },
+        "epub_chapter_level" | "split_level" => o.split_level = integral(cx, value)?,
         "epub_fonts" => o.epub_fonts = text_list(cx, value)?,
         "epub_metadata" => o.epub_metadata = cx.text(value).ok(),
         "epub_subdirectory" => {
             o.epub_subdirectory = weavon_core::shared::text_owned(json_text(value)?);
-        }
-        "epub_title_page" => o.epub_title_page = truthy(value),
+        },
+        "epub_title_page" => o.epub_title_page = on,
         "extensions" => (o.extensions, *names) = extensions(cx, value)?,
         "figure_caption_position" => {
             o.figure_caption_position = named(&CAPTION_POSITIONS, "caption position", value)?;
-        }
-        "html_q_tags" => o.html_q_tags = truthy(value),
+        },
+        "html_q_tags" => o.html_q_tags = on,
         "identifier_prefix" => {
             o.identifier_prefix = cx.text(value).map_err(PeekError::thrown)?;
-        }
-        "incremental" => o.incremental = truthy(value),
-        "link_images" => o.link_images = truthy(value),
-        "list_of_figures" => o.list_of_figures = truthy(value),
-        "list_of_tables" => o.list_of_tables = truthy(value),
-        "list_tables" => o.list_tables = truthy(value),
+        },
+        "incremental" => o.incremental = on,
+        "link_images" => o.link_images = on,
+        "list_of_figures" => o.list_of_figures = on,
+        "list_of_tables" => o.list_of_tables = on,
+        "list_tables" => o.list_tables = on,
         "number_offset" => {
             o.number_offset = cx
                 .list(value, |item| cx.integral(item))
                 .map_err(PeekError::thrown)?;
-        }
-        "number_sections" => o.number_sections = truthy(value),
-        "prefer_ascii" => o.prefer_ascii = truthy(value),
+        },
+        "number_sections" => o.number_sections = on,
+        "prefer_ascii" => o.prefer_ascii = on,
         "reference_doc" => o.reference_doc = cx.text(value).ok(),
-        "reference_links" => o.reference_links = truthy(value),
+        "reference_links" => o.reference_links = on,
         "reference_location" => {
             o.reference_location = named(&REFERENCE_LOCATIONS, "reference location", value)?;
-        }
-        "section_divs" => o.section_divs = truthy(value),
-        "setext_headers" => o.setext_headers = truthy(value),
+        },
+        "section_divs" => o.section_divs = on,
+        "setext_headers" => o.setext_headers = on,
         "slide_level" => o.slide_level = cx.integral(value).ok(),
         "tab_stop" => o.tab_stop = integral(cx, value)?,
         "table_caption_position" => {
             o.table_caption_position = named(&CAPTION_POSITIONS, "caption position", value)?;
-        }
-        "table_of_contents" => o.table_of_contents = truthy(value),
+        },
+        "table_of_contents" => o.table_of_contents = on,
         "toc_depth" => o.toc_depth = integral(cx, value)?,
         "top_level_division" => {
             o.top_level_division = named(&TOP_LEVEL_DIVISIONS, "top level division", value)?;
-        }
+        },
         "wrap_text" => o.wrap_text = named(&WRAP_OPTIONS, "wrap method", value)?,
         "variables" => {
             o.variables = crate::template::context(cx, value).map_err(|error| {
@@ -270,14 +271,14 @@ fn set_writer(
                     error
                 }
             })?;
-        }
+        },
         "template" => {
             o.template = match crate::template::extract_template(cx, value) {
                 Ok(template) => Some(template),
                 Err(error) if error.is_failure() => None,
                 Err(error) => return Err(error),
             };
-        }
+        },
         "html_math_method" => o.html_math_method = math_method(cx, value)?,
         "highlight_method" => match value {
             Value::String(name) if name.as_bytes() == b"default" => {

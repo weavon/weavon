@@ -7,8 +7,9 @@ use weavon_core::{Context, NativeHost};
 
 use crate::construct::Call;
 use crate::convert::without_system_access;
-use crate::filter::{BUSY, FilterEnvironment};
+use crate::filter::{BUSY, FilterEnvironment, borrow};
 use crate::peek::{Cx, Peek, PeekError};
+use crate::push;
 use crate::runtime::Mode;
 
 pub(crate) struct Host<'a, 'context> {
@@ -32,10 +33,7 @@ impl<'a, 'context> Host<'a, 'context> {
 
     #[inline(never)]
     fn context_dyn(&self, step: &mut dyn FnMut(&mut Context) -> Peek<()>) -> Peek<()> {
-        let mut context = self
-            .context
-            .try_borrow_mut()
-            .map_err(|_| PeekError::throw(BUSY.into()))?;
+        let mut context = borrow(self.context, BUSY)?;
         step(&mut context)
     }
 
@@ -108,7 +106,7 @@ pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
         "state" => crate::state::call(host, call),
         "template" => host
             .system(|context| crate::template::file(call, context))
-            .map(|value| vec![value]),
+            .and_then(push::one),
         "references" => crate::references::call(host, call),
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown host module ",

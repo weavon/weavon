@@ -195,65 +195,28 @@ pub(crate) fn name_argument(arguments: &[Value], index: usize) -> Peek<String> {
     }
 }
 
-fn one(value: Value) -> Peek<Vec<Value>> {
-    Ok(vec![value])
-}
-
 /// Runs one operation of the prelude. The first argument is its name.
 fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let operation = name_argument(arguments, 0)?;
     let rest = arguments.get(1..).unwrap_or_default();
     let lua = cx.lua;
+    let known_name = |name: Option<&str>| match name {
+        Some(name) => push::one(push::text(lua, name)?),
+        None => push::one(Value::Nil),
+    };
     weavon_ast::match_name! { operation.as_str(),
-        "typename" => {
-            let value = argument(rest, 0);
-            match node_type_name(cx.lua, &value) {
-                Some(name) => one(push::text(lua, name)?),
-                None => one(Value::Nil),
-            }
-        },
-        "userdata_name" => {
-            match type_name(lua, &argument(rest, 0)) {
-                Some(name) => one(push::text(lua, name)?),
-                None => one(Value::Nil),
-            }
-        },
-        "repl_terminal" => one(Value::Boolean(crate::repl::is_terminal())),
+        "typename" => known_name(node_type_name(lua, &argument(rest, 0))),
+        "userdata_name" => known_name(type_name(lua, &argument(rest, 0))),
+        "repl_terminal" => push::one(Value::Boolean(crate::repl::is_terminal())),
         "repl_banner" => {
             crate::repl::banner_stdout(lua);
             Ok(Vec::new())
         },
         "error" => error_operation(lua, rest),
-        "construct" => {
-            let name = name_argument(rest, 0)?;
-            let call = Call {
-                cx,
-                name: &name,
-                arguments: rest.get(1..).unwrap_or_default(),
-            };
-            let value = construct(&call)?;
-            if let Some(result) = with_node(lua, &value, |node| check_node(cx, node)) {
-                result?;
-            }
-            one(value)
-        },
         "method" => {
             let type_name = name_argument(rest, 0)?;
             let name = name_argument(rest, 1)?;
-            method(cx, &type_name, &name, rest.get(2..).unwrap_or_default()).and_then(one)
-        },
-        "walk" => {
-            let call = Call {
-                cx,
-                name: &name_argument(rest, 0)?,
-                arguments: rest.get(1..).unwrap_or_default(),
-            };
-            let node = if call.name == "walk_inline" {
-                Node::Inline(call.required(0, "inline", |value| cx.sinline_fuzzy(value))?)
-            } else {
-                Node::Block(call.required(0, "block", |value| cx.sblock_fuzzy(value))?)
-            };
-            one(new_object(lua, walk_node(&call, node)?)?)
+            method(cx, &type_name, &name, rest.get(2..).unwrap_or_default()).and_then(push::one)
         },
         "eq" => eq_operation(cx, rest),
         "tostring" => tostring_operation(cx, rest),
@@ -261,59 +224,19 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         "attributes" => attributes(cx, rest),
         "version" => versions(cx, rest),
         "list_walk" | "list_clone" | "list_show" => list_operation(cx, &operation, rest),
-        "stringify" => one(push::text(lua, &stringify_value(cx, &argument(rest, 0))?)?),
-        "utils" => {
-            let name = name_argument(rest, 0)?;
-            let call = Call {
-                cx,
-                name: name.strip_prefix("structure_").unwrap_or(&name),
-                arguments: rest.get(1..).unwrap_or_default(),
-            };
-            if name.starts_with("structure_") {
-                crate::structure::call(&call).and_then(one)
-            } else {
-                utils::call(&call, &name).and_then(one)
-            }
+        "stringify" => {
+            let text = stringify_value(cx, &argument(rest, 0))?;
+            push::one(push::text(lua, &text)?)
         },
-        "structure" | "layout" | "image" | "simple_table" | "options" | "source" => {
+        "construct" | "walk" | "utils" | "structure" | "layout" | "image" | "simple_table"
+        | "options" | "source" | "template" | "path" | "text" | "json" | "format" => {
             let name = name_argument(rest, 0)?;
             let call = Call {
                 cx,
                 name: &name,
                 arguments: rest.get(1..).unwrap_or_default(),
             };
-            weavon_ast::match_name! { operation.as_str(),
-                "structure" => crate::structure::call(&call),
-                "layout" => crate::layout::call(&call),
-                "options" => crate::options::call(&call),
-                "source" => crate::source::call(&call),
-                "image" => crate::image::call(&call),
-                _ => crate::simple_table::call(&call),
-            }
-            .and_then(one)
-        },
-        "template" => {
-            let name = name_argument(rest, 0)?;
-            let call = Call {
-                cx,
-                name: &name,
-                arguments: rest.get(1..).unwrap_or_default(),
-            };
-            crate::template::call(&call, &name).and_then(one)
-        },
-        "path" | "text" | "json" | "format" => {
-            let name = name_argument(rest, 0)?;
-            let call = Call {
-                cx,
-                name: &name,
-                arguments: rest.get(1..).unwrap_or_default(),
-            };
-            weavon_ast::match_name! { operation.as_str(),
-                "path" => path::call(&call, &name),
-                "text" => text::call(&call, &name),
-                "format" => formats::call(&call, &name),
-                _ => json::call(&call, &name),
-            }
+            function(&call, &operation)
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown operation ",
@@ -322,10 +245,54 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     }
 }
 
+/// Runs the function `call.name` of the group `group`.
+fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
+    weavon_ast::match_name! { group,
+        "path" => return path::call(call, call.name),
+        "text" => return text::call(call, call.name),
+        "format" => return formats::call(call, call.name),
+        "json" => return json::call(call, call.name),
+        _ => {}
+    }
+    push::one(weavon_ast::match_name! { group,
+        "construct" => constructor(call)?,
+        "walk" => walk_function(call)?,
+        "utils" => match call.name.strip_prefix("structure_") {
+            Some(name) => crate::structure::call(&Call { name, ..*call })?,
+            None => utils::call(call, call.name)?,
+        },
+        "structure" => crate::structure::call(call)?,
+        "layout" => crate::layout::call(call)?,
+        "options" => crate::options::call(call)?,
+        "source" => crate::source::call(call)?,
+        "image" => crate::image::call(call)?,
+        "template" => crate::template::call(call, call.name)?,
+        _ => crate::simple_table::call(call)?,
+    })
+}
+
+fn constructor(call: &Call) -> Peek<Value> {
+    let value = construct(call)?;
+    if let Some(result) = with_node(call.cx.lua, &value, |node| check_node(call.cx, node)) {
+        result?;
+    }
+    Ok(value)
+}
+
+fn walk_function(call: &Call) -> Peek<Value> {
+    let cx = call.cx;
+    let node = if call.name == "walk_inline" {
+        Node::Inline(call.required(0, "inline", |value| cx.sinline_fuzzy(value))?)
+    } else {
+        Node::Block(call.required(0, "block", |value| cx.sblock_fuzzy(value))?)
+    };
+    new_object(cx.lua, walk_node(call, node)?)
+}
+
 fn error_operation(lua: &Lua, rest: &[Value]) -> Peek<Vec<Value>> {
     let op = name_argument(rest, 0)?;
     match op.as_str() {
-        "get" => one(Value::Nil),
+        "get" => push::one(Value::Nil),
         "set" => Err(PeekError::string_error(
             "Cannot set unknown property.".into(),
         )),
@@ -333,7 +300,7 @@ fn error_operation(lua: &Lua, rest: &[Value]) -> Peek<Vec<Value>> {
             let value = argument(rest, 1);
             let err = host::<crate::log::LuaError>(lua, &value)
                 .ok_or_else(|| mismatch(lua, "PandocError", &value))?;
-            one(Value::String(err.0.clone()))
+            push::one(Value::String(err.0.clone()))
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown error operation ",
@@ -368,7 +335,7 @@ fn eq_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
         Err(thrown) => Err(thrown),
     };
     let (first, second) = (read(&first)?, read(&second)?);
-    one(Value::Boolean(first.is_some() && first == second))
+    push::one(Value::Boolean(first.is_some() && first == second))
 }
 
 fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
@@ -378,7 +345,7 @@ fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
     if type_name == "ListAttributes"
         && let Value::UserData(ref data) = value
     {
-        return one(push::text(
+        return push::one(push::text(
             lua,
             &format!("ListAttributes: {:p}", data.to_pointer()),
         )?);
@@ -391,11 +358,11 @@ fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
         };
         let parts = call.required(0, "version", |v| version(cx, v))?;
         let text = show_version(&parts);
-        return one(push::text(lua, &text)?);
+        return push::one(push::text(lua, &text)?);
     }
     let node = cx.object(type_name, &value).map_err(PeekError::thrown)?;
     let text = show_node(&node, cx.max_depth)?.unwrap_or_default();
-    one(push::text(lua, &text)?)
+    push::one(push::text(lua, &text)?)
 }
 
 fn concat_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
@@ -420,7 +387,7 @@ fn concat_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
     blocks.extend(first.data().blocks.iter().cloned());
     blocks.extend(second.data().blocks.iter().cloned());
     let merged = SPandoc::new(cx, SPandocData { meta, blocks })?;
-    one(push::spandoc(lua, &merged)?)
+    push::one(push::spandoc(lua, &merged)?)
 }
 
 fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> {
@@ -437,27 +404,27 @@ fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> 
         ListNode::Blocks(call.sblocks(0, "self")?)
     };
     match (operation, node) {
-        ("list_show", ListNode::Inlines(items)) => one(push::text(
+        ("list_show", ListNode::Inlines(items)) => push::one(push::text(
             lua,
             &show_inlines(&inlines_to_ast(&items), cx.max_depth),
         )?),
-        ("list_show", ListNode::Blocks(items)) => one(push::text(
+        ("list_show", ListNode::Blocks(items)) => push::one(push::text(
             lua,
             &show_blocks(&blocks_to_ast(&items), cx.max_depth),
         )?),
-        ("list_clone", ListNode::Inlines(items)) => one(push::sinlines(lua, &items)?),
-        ("list_clone", ListNode::Blocks(items)) => one(push::sblocks(lua, &items)?),
+        ("list_clone", ListNode::Inlines(items)) => push::one(push::sinlines(lua, &items)?),
+        ("list_clone", ListNode::Blocks(items)) => push::one(push::sblocks(lua, &items)?),
         (_, ListNode::Inlines(mut items)) => {
             walking(&call, |filter| {
                 walk_blocks_and_inlines(cx, filter, Subject::Inlines(&mut items))
             })?;
-            one(push::sinlines(lua, &items)?)
+            push::one(push::sinlines(lua, &items)?)
         }
         (_, ListNode::Blocks(mut items)) => {
             walking(&call, |filter| {
                 walk_blocks_and_inlines(cx, filter, Subject::Blocks(&mut items))
             })?;
-            one(push::sblocks(lua, &items)?)
+            push::one(push::sblocks(lua, &items)?)
         }
     }
 }
@@ -593,17 +560,17 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 arguments: arguments.get(1..).unwrap_or_default(),
             };
             let parts = call.required(0, "version_specifier", |v| version(cx, v))?;
-            Ok(vec![new_object(
+            push::one(new_object(
                 lua,
                 Node::Version(SVersion::new_lua(lua, parts)?),
-            )?])
+            )?)
         },
         "new" => {
             let parts = version(cx, &first).map_err(PeekError::thrown)?;
-            Ok(vec![new_object(
+            push::one(new_object(
                 lua,
                 Node::Version(SVersion::new_lua(lua, parts)?),
-            )?])
+            )?)
         },
         "compare" => {
             let call = Call {
@@ -613,11 +580,11 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             };
             let left = call.required(0, "v1", |v| version(cx, v))?;
             let right = call.required(1, "v2", |v| version(cx, v))?;
-            Ok(vec![Value::Integer(match left.cmp(&right) {
+            push::one(Value::Integer(match left.cmp(&right) {
                 std::cmp::Ordering::Less => -1,
                 std::cmp::Ordering::Equal => 0,
                 std::cmp::Ordering::Greater => 1,
-            })])
+            }))
         },
         "set" => {
             let cache = match cache_of(lua, &first) {
@@ -644,7 +611,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         "index" => {
             let key = argument(arguments, 2);
             if let Some(cache) = cache_of(lua, &first) {
-                return Ok(vec![push::raw_get_value_key(&cache, key)?]);
+                return push::one(push::raw_get_value_key(&cache, key)?);
             }
             let parts = version(cx, &first).map_err(PeekError::thrown)?;
             let index = match key {
@@ -656,7 +623,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 _ => None,
             };
             let part = index.and_then(|index| parts.get(index));
-            Ok(vec![part.map_or(Value::Nil, |part| Value::Integer(*part))])
+            push::one(part.map_or(Value::Nil, |part| Value::Integer(*part)))
         },
         "len" | "list" => {
             let call = Call {
@@ -666,10 +633,10 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             };
             let parts = call.required(0, "version", |v| version(cx, v))?;
             if operation == "len" {
-                Ok(vec![Value::Integer(parts.len() as i64)])
+                push::one(Value::Integer(parts.len() as i64))
             } else {
                 let values = parts.into_iter().map(Value::Integer).collect();
-                Ok(vec![Value::Table(push::seq(lua, values)?)])
+                push::one(Value::Table(push::seq(lua, values)?))
             }
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(

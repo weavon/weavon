@@ -21,25 +21,25 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let platform = Platform::current();
     let path = |index: usize, parameter: &str| call.text(index, parameter);
-    let text = |value: &str| -> Peek<Vec<Value>> { Ok(vec![push::text(lua, value)?]) };
+    let text = |value: &str| -> Peek<Vec<Value>> { push::one(push::text(lua, value)?) };
     let list = |items: Vec<String>| -> Peek<Vec<Value>> {
         let mut values = Vec::with_capacity(items.len());
         for item in &items {
             values.push(push::text(lua, item)?);
         }
-        Ok(vec![Value::Table(push::seq(lua, values)?)])
+        push::one(Value::Table(push::seq(lua, values)?))
     };
     match name {
         "directory" => text(&rules::take_directory(platform, &path(0, "filepath")?)),
         "filename" => text(rules::take_file_name(platform, &path(0, "filepath")?)),
-        "is_absolute" => Ok(vec![Value::Boolean(rules::is_absolute(
+        "is_absolute" => push::one(Value::Boolean(rules::is_absolute(
             platform,
             &path(0, "filepath")?,
-        ))]),
-        "is_relative" => Ok(vec![Value::Boolean(!rules::is_absolute(
+        ))),
+        "is_relative" => push::one(Value::Boolean(!rules::is_absolute(
             platform,
             &path(0, "filepath")?,
-        ))]),
+        ))),
         "join" => {
             let parts = call.required(0, "filepaths", |v| cx.list(v, |item| cx.text(item)))?;
             text(&rules::join_path(platform, &parts))

@@ -16,20 +16,20 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         Ok(Value::Table(push::seq(lua, items)?))
     };
     match operation.as_str() {
-        "len" => Ok(vec![Value::Integer(pairs.len() as i64)]),
+        "len" => push::one(Value::Integer(pairs.len() as i64)),
         "pairs" => {
             let mut items = Vec::with_capacity(pairs.len());
             for pair in &pairs {
                 items.push(pair_value(pair)?);
             }
-            Ok(vec![Value::Table(push::seq(lua, items)?)])
+            push::one(Value::Table(push::seq(lua, items)?))
         }
         "index" => match &key {
             Value::String(name) => {
                 let name = name.text();
                 match pairs.iter().find(|(k, _)| *k == name) {
-                    Some((_, value)) => Ok(vec![push::text(lua, value)?]),
-                    None => Ok(vec![Value::Nil]),
+                    Some((_, value)) => push::one(push::text(lua, value)?),
+                    None => push::one(Value::Nil),
                 }
             }
             Value::Integer(_) | Value::Number(_) => {
@@ -38,11 +38,11 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                     .ok()
                     .and_then(|index| pairs.get(index));
                 match item {
-                    Some(pair) => Ok(vec![pair_value(pair)?]),
-                    None => Ok(vec![Value::Nil]),
+                    Some(pair) => push::one(pair_value(pair)?),
+                    None => push::one(Value::Nil),
                 }
             }
-            _ => Ok(vec![Value::Nil]),
+            _ => push::one(Value::Nil),
         },
         "newindex" => {
             let value = argument(arguments, 3);
