@@ -989,6 +989,9 @@ fn break_and_space_helpers_work_and_scale_linearly() {
     assert_eq!(split_nodes.render(Some(15)), "aaaaaaaaaa word\n1. x");
     let no_freeze_end = freeze_space_before(space() + literal("-"), |w| w == "-");
     assert_eq!(no_freeze_end.render(None), "-");
+    let nested = before_non_blank(literal("ab")) + (space() + literal("-") + space());
+    let frozen = freeze_space_before(nested, |w| w == "-");
+    assert_eq!(frozen.offset(), 5);
 
     let big = hcat((0..10_000).map(|_| space() + literal("-") + space()));
     let cost = steps::of(|| {

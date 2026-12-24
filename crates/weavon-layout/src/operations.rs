@@ -779,67 +779,49 @@ pub fn replace_top_blanklines(doc: Doc, replacement: &Doc) -> Doc {
     }
 }
 
-struct SpaceBeforeWord<'a> {
-    space: &'a mut Doc,
-    word: Option<&'a str>,
-}
-
 /// Replaces each breakable space that immediately precedes a single text node
 /// satisfying `predicate` and followed by another breakable space with a
 /// non-breaking space literal.
 #[must_use]
-pub fn freeze_space_before(mut doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
-    let mut levels = vec![std::slice::from_mut(&mut doc).iter_mut()];
-    let mut candidate: Option<SpaceBeforeWord> = None;
-    let mut at_start = true;
-    let mut froze_start = false;
-    let mut starts_with_space = false;
-    while let Some(level) = levels.last_mut() {
-        let Some(item) = level.next() else {
-            levels.pop();
-            continue;
-        };
+pub fn freeze_space_before(doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
+    let mut doc = flatten_concat(doc);
+    let Node::Concat(items, summary) = &mut doc.0 else {
+        return doc;
+    };
+    let mut i = 0;
+    while let Some([space, word, after]) = items.get_mut(i..i + 3) {
         steps::count(1);
-        match item {
-            Doc(Node::Concat(items, _)) => {
-                levels.push(items.iter_mut());
-                continue;
-            }
-            Doc(Node::BreakingSpace) => {
-                if let Some(SpaceBeforeWord {
-                    space,
-                    word: Some(word),
-                }) = candidate
-                    && predicate(word)
-                {
-                    freeze(space);
-                    froze_start |= starts_with_space;
-                }
-                starts_with_space = at_start;
-                candidate = Some(SpaceBeforeWord {
-                    space: item,
-                    word: None,
-                });
-            }
-            Doc(Node::Text(_, text)) => {
-                candidate =
-                    candidate
-                        .filter(|found| found.word.is_none())
-                        .map(|found| SpaceBeforeWord {
-                            word: Some(text.as_str()),
-                            ..found
-                        });
-            }
-            _ => candidate = None,
+        if matches!(space.0, Node::BreakingSpace)
+            && matches!(after.0, Node::BreakingSpace)
+            && let Node::Text(_, text) = &word.0
+            && predicate(text.as_str())
+        {
+            freeze(space);
+            i += 2;
+        } else {
+            i += 1;
         }
-        at_start = false;
     }
-    let mut start = froze_start.then_some(&mut doc);
-    while let Some(Doc(Node::Concat(items, summary))) = start {
-        summary.first = FirstItem::Text;
-        start = items.first_mut();
-    }
+    summary.first = items.first().map_or(FirstItem::Other, first_item);
     doc
+}
+
+/// Moves the items of nested concatenations into one concatenation.
+fn flatten_concat(doc: Doc) -> Doc {
+    match &doc.0 {
+        Node::Concat(items, summary) if items.len() < summary.items => {}
+        _ => return doc,
+    }
+    let mut items = Vec::with_capacity(item_count(&doc));
+    let mut stack = vec![doc];
+    while let Some(current) = stack.pop() {
+        steps::count(1);
+        match current.into_node() {
+            Node::Concat(children, _) => stack.extend(children.into_iter().rev()),
+            other => items.push(Doc(other)),
+        }
+    }
+    super::concat(items)
 }
 
 /// Encloses `contents` between `start` and `end`.
