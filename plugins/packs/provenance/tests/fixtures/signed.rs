@@ -87,6 +87,14 @@ pub(crate) fn wrong_headers() -> Vec<(&'static str, Value)> {
             stamp2(stamp(b"20270231083000Z")),
         ),
         (
+            "a time stamp with a leap second in the middle of a day",
+            stamp2(stamp(b"20261231083060Z")),
+        ),
+        (
+            "a time stamp with a leap second in the middle of a month",
+            stamp2(stamp(b"20261230235960Z")),
+        ),
+        (
             "a time stamp with no signer",
             stamp2(sequence(&[&sequence(&[&info])])),
         ),
@@ -102,6 +110,14 @@ pub(crate) fn wrong_headers() -> Vec<(&'static str, Value)> {
         (
             "a time of an old program with an hour that does not exist",
             time("2022-01-11T24:34:41Z".into()),
+        ),
+        (
+            "a time of an old program with a leap second at noon",
+            time("2016-12-31T12:59:60Z".into()),
+        ),
+        (
+            "a time of an old program with a leap second that is not at midnight in UTC",
+            time("2016-12-31T23:59:60+01:00".into()),
         ),
         (
             "a time of an old program with an unknown tag",
@@ -174,6 +190,10 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
         (
             "a time stamp with a text in the place of its authority",
             info(&element(0xA0, &long)),
+        ),
+        (
+            "a time stamp with a zero byte in the host of its authority",
+            info(&element(0xA0, &element(0x82, b"example\0.com"))),
         ),
         (
             "a time stamp with a text in the place of its extensions",
@@ -292,6 +312,7 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         attributes: &element(0xA1, &attribute),
         ..StampParts::default()
     };
+    let host = element(0xA0, &element(0x86, b"https://example.com/time"));
     let next_time = element(0xA0, &element(GENERALIZED_TIME, LATER_TIME));
     let more = [next_time, element(0xA1, &extensions)].concat();
     let answer = revocation(ocsp_response_with_fields(&more));
@@ -299,6 +320,13 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         (
             "a time stamp with each part",
             Value::map([("sigTst2", stamps([stamp_from(&info, &parts)]))]),
+        ),
+        (
+            "a time stamp with the address of its authority",
+            Value::map([(
+                "sigTst2",
+                stamps([stamp_with(&stamp_info(TIME, &host), b"")]),
+            )]),
         ),
         (
             "a time stamp with a text of its authority",
@@ -331,6 +359,11 @@ pub(crate) fn certificate_with_names() -> Vec<u8> {
         common_name(0x1A, b"Name* & ~"),
         common_name(0x16, b"name@example.com"),
         common_name(0x0C, "Été".as_bytes()),
+        common_name(0x14, b"\xC9t\xE9"),
+        common_name(0x1B, b"\xC9t\xE9"),
+        // The last byte of each character is a line end.
+        common_name(0x1E, &[1, 0x0A, 0x20, 0x0A]),
+        common_name(0x1C, &[0, 0, 1, 0x0A]),
     ];
     unsigned_certificate(Value::Bytes(certificate_from(&CertificateParts {
         name: &names.concat(),
@@ -374,6 +407,30 @@ pub(crate) fn wrong_unsigned_certificates() -> Vec<(&'static str, Vec<u8>)> {
         (
             "a certificate with a control character in a visible name",
             named(0x1A, b"Name\x7F"),
+        ),
+        (
+            "a certificate with a zero byte in a name in UTF-8",
+            named(0x0C, b"good.example\0.com"),
+        ),
+        (
+            "a certificate with a zero byte in a name in ASCII",
+            named(0x16, b"good.example\0.com"),
+        ),
+        (
+            "a certificate with a line end in a Teletex name",
+            named(0x14, b"Good\nName"),
+        ),
+        (
+            "a certificate with an escape character in a general name",
+            named(0x1B, b"Good\x1BName"),
+        ),
+        (
+            "a certificate with a zero in a name with two bytes for each character",
+            named(0x1E, &[0, b'A', 0, 0]),
+        ),
+        (
+            "a certificate with a line end in a name with four bytes for each character",
+            named(0x1C, &[0, 0, 0, b'A', 0, 0, 0, b'\n']),
         ),
         (
             "a certificate with a name that is too long",

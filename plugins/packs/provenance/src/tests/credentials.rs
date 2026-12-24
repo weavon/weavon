@@ -411,7 +411,14 @@ fn unsigned_values_with_each_optional_part_are_not_an_error() {
 
 #[test]
 fn time_of_an_old_program_can_have_the_tag_of_a_time() {
-    for time in ["2022-01-11T21:34:41Z", "2024-02-29T23:59:60.5-08:00"] {
+    let times = [
+        "2022-01-11T21:34:41Z",
+        "2024-02-29T23:59:59.5-08:00",
+        "2016-12-31T23:59:60Z",
+        "2016-12-31T15:59:60.5-08:00",
+        "2017-01-01T00:59:60+01:00",
+    ];
+    for time in times {
         let time = Value::Tag(0, Box::new(time.into()));
         let outline = convert(&signed_with(1, Value::map([("temp_signing_time", time)])));
         assert_eq!(findings(&outline), signature_only());
