@@ -151,7 +151,7 @@ impl Diff<'_> {
         let new_fields = FieldList::new(&fields_after);
         self.catalog()?;
         self.page_list(&before, &after);
-        let places = numbered(&mut after.iter().map(|page| Some(page.r)));
+        let places = last_places(&mut after.iter().map(|page| Some(page.r)));
         for (index, page) in before.iter().enumerate() {
             if let Some(&at) = places.get(&page.r) {
                 self.page(index, page, &after[at])?;
@@ -210,7 +210,7 @@ impl Diff<'_> {
             return;
         }
         let gone = |list: &[ObjRef], other: &[ObjRef]| -> Vec<(usize, ObjRef)> {
-            let other = numbered(&mut other.iter().map(|&r| Some(r)));
+            let other = last_places(&mut other.iter().map(|&r| Some(r)));
             let missing = |(_, r): &(usize, ObjRef)| !other.contains_key(r);
             list.iter().copied().enumerate().filter(missing).collect()
         };
@@ -275,8 +275,7 @@ fn is_window(annotation: &Dict) -> bool {
     annotation.has_name(b"Subtype", b"Popup")
 }
 
-/// Returns the last place of each reference.
-fn numbered(references: &mut dyn Iterator<Item = Option<ObjRef>>) -> HashMap<ObjRef, usize> {
+fn last_places(references: &mut dyn Iterator<Item = Option<ObjRef>>) -> HashMap<ObjRef, usize> {
     let mut places = HashMap::new();
     for (at, r) in references.enumerate() {
         if let Some(r) = r {
@@ -286,7 +285,6 @@ fn numbered(references: &mut dyn Iterator<Item = Option<ObjRef>>) -> HashMap<Obj
     places
 }
 
-/// The fields of a file in the order of their references.
 struct FieldList<'f>(Vec<&'f Field>);
 
 impl<'f> FieldList<'f> {

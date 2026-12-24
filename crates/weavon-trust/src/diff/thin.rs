@@ -28,7 +28,6 @@ pub(super) struct ThinLine {
     stopped_light: f64,
 }
 
-/// A line of an object on a page.
 pub(super) struct PlacedLine {
     pub(super) page: usize,
     pub(super) object: Option<ObjRef>,

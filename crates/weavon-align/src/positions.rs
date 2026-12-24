@@ -1,15 +1,11 @@
-//! The positions of each key of a list.
-
 use std::collections::HashMap;
 
 use weavon_ast::slicing::SliceExt as _;
 
 const NONE: u32 = u32::MAX;
 
-/// The positions of each key, in rising order.
 pub(crate) struct Positions {
     first: HashMap<u64, u32>,
-    /// The next position that has the same key.
     next: Vec<u32>,
 }
 
@@ -26,7 +22,6 @@ impl Positions {
         Self { first, next }
     }
 
-    /// The first position of the key that `take` did not give before.
     #[inline(never)]
     pub(crate) fn take(&mut self, key: u64) -> Option<u32> {
         let first = self.first.get_mut(&key)?;
@@ -41,7 +36,6 @@ impl Positions {
             .take_while(|&at| at != NONE)
     }
 
-    /// The position of a key that occurs one time.
     pub(crate) fn only(&self, key: u64) -> Option<u32> {
         let mut of = self.of(key);
         of.next().filter(|_| of.next().is_none())

@@ -19,7 +19,7 @@ fn value(bytes: &[u8], depth: usize) -> Result<(Vec<u8>, usize)> {
         return Ok((whole.to_vec(), whole.len()));
     };
     if tag & CONSTRUCTED == 0 || depth == MAX_DEPTH {
-        return Err(DerError(&"a length has an indefinite or a large form"));
+        return Err(DerError("a length has an indefinite or a large form"));
     }
     let is_string = tag == OCTET_STRING | CONSTRUCTED;
     let mut parts = Vec::new();

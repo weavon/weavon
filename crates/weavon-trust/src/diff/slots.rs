@@ -4,7 +4,6 @@ use weavon_cos::ObjRef;
 
 pub(super) type Place = [i64; 2];
 
-/// Gives the next free number to each new place of an object.
 #[derive(Default)]
 pub(super) struct Slots(BTreeMap<(Option<ObjRef>, Place), usize>);
 
@@ -18,7 +17,6 @@ impl Slots {
         self.0.get(&(None, place)).copied()
     }
 
-    /// Returns the places in their order, each one with its number.
     pub(super) fn places(&self) -> impl Iterator<Item = (Place, usize)> {
         self.0.iter().map(|(&(_, place), &slot)| (place, slot))
     }

@@ -508,7 +508,6 @@ impl Gap {
         index: 0,
     };
 
-    /// The gap before the first child of a slot of a node.
     pub(crate) fn start(parent: u32, slot: Slot) -> Self {
         Self {
             parent: Some(TreeIx(parent)),

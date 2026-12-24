@@ -2,11 +2,8 @@ use weavon_cos::{CosDoc, Dict, Indirect, Object, PdfString};
 
 use crate::error::{Result, TrustError};
 
-/// The result of a step that reads with a [`Budget`].
 pub(crate) type Step<T> = std::result::Result<T, Failed>;
 
-/// A step failed, and its [`Budget`] has the reason. The token has no size, so
-/// each caller hands it on with little code.
 #[derive(Debug)]
 pub(crate) struct Failed;
 
@@ -15,7 +12,6 @@ const STRING_BYTES_PER_VALUE: usize = 16;
 #[derive(Debug)]
 pub(crate) struct Budget {
     left: usize,
-    /// The reason of the last failure. `None` when no value was left.
     reason: Option<TrustError>,
 }
 
@@ -49,7 +45,6 @@ impl Budget {
         step.map_err(|Failed| self.reason.take().unwrap_or(limit))
     }
 
-    /// Returns `None` for a step that failed because of damage in the file.
     pub(crate) fn unless_damaged<T>(&mut self, step: Step<T>) -> Step<Option<T>> {
         match step {
             Ok(value) => Ok(Some(value)),
@@ -82,7 +77,6 @@ impl Budget {
         })
     }
 
-    /// Returns the entries of a dictionary, or none for a different object.
     pub(crate) fn entries(&mut self, doc: &CosDoc<'_>, object: Option<&Object>) -> Step<Dict> {
         Ok(self.dict(doc, object)?.unwrap_or_default())
     }

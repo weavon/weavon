@@ -80,7 +80,7 @@ impl<'a> SignedData<'a> {
     pub(crate) fn from_der(der: &'a [u8]) -> Result<Self> {
         let mut info = Reader::enter_only(der, SEQUENCE)?;
         if info.value(OID)? != oid::SIGNED_DATA {
-            return Err(DerError(&"the value is not a SignedData"));
+            return Err(DerError("the value is not a SignedData"));
         }
         let mut body = Reader::enter_only(info.value(context(0))?, SEQUENCE)?;
         info.finish()?;
@@ -116,10 +116,10 @@ impl<'a> SignedData<'a> {
         body.finish()?;
         let signer = SignerInfo::read(signers.enter(SEQUENCE)?)?;
         if !signers.is_empty() {
-            return Err(DerError(&"the signature has more than one signer"));
+            return Err(DerError("the signature has more than one signer"));
         }
         if !hash_oids.contains(&signer.hash_oid) {
-            return Err(DerError(&"no digest algorithm is the one of the signer"));
+            return Err(DerError("no digest algorithm is the one of the signer"));
         }
         if let Some(error) = damage
             && !certificates.iter().any(|found| signer.id.names(found))
@@ -212,7 +212,7 @@ impl<'a> SignerInfo<'a> {
             .transpose()?;
         let algorithm = signature_algorithm(parts.value(SEQUENCE)?, hash)?;
         if algorithm == Some(SignatureAlgorithm::Ed25519) && hash != Some(HashAlgorithm::Sha512) {
-            return Err(DerError(&"the digest algorithm of Ed25519 is not SHA-512"));
+            return Err(DerError("the digest algorithm of Ed25519 is not SHA-512"));
         }
         let signature = parts.value(OCTET_STRING)?;
         parts.optional(context(1))?;
@@ -278,10 +278,10 @@ impl<'a> Attributes<'a> {
                 false
             };
             if is_second {
-                return Err(DerError(&"a signed attribute occurs two times"));
+                return Err(DerError("a signed attribute occurs two times"));
             }
         }
-        let missing = DerError(&"the signed attributes lack the type or the digest of the content");
+        let missing = DerError("the signed attributes lack the type or the digest of the content");
         Ok(Attributes {
             signed: crate::asn1::writer::tlv(SET, value),
             content_type: content_type.ok_or(missing)?,
@@ -322,7 +322,7 @@ fn certificate_digests(mut value: Reader<'_>) -> Result<Vec<CertificateDigest<'_
         digests.push(CertificateDigest { hash, digest });
     }
     match digests.is_empty() {
-        true => Err(DerError(&"a SigningCertificateV2 names no certificate")),
+        true => Err(DerError("a SigningCertificateV2 names no certificate")),
         false => Ok(digests),
     }
 }

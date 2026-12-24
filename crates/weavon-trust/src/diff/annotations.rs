@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use weavon_cos::{Dict, ObjRef, Object, Page};
 
-use super::{Diff, FieldList, is_window, numbered};
+use super::{Diff, FieldList, is_window, last_places};
 use crate::budget::Step;
 use crate::report::{ChangeKind, FindingKind};
 
@@ -52,7 +52,7 @@ impl Diff<'_> {
     ) -> Step<()> {
         let old = self.budget.array(self.before, before.get(b"Annots"))?;
         let new = self.budget.array(self.after, after.get(b"Annots"))?;
-        let places = numbered(&mut new.iter().map(Object::as_reference));
+        let places = last_places(&mut new.iter().map(Object::as_reference));
         let mut known: HashSet<ObjRef> = HashSet::new();
         let mut kept = vec![false; new.len()];
         let mut lowest_place = 0;

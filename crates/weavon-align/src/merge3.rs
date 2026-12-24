@@ -276,8 +276,6 @@ const SIDES: Three<Side> = Three {
     theirs: Side::Theirs,
 };
 
-/// The side with the merged value when at most one side changed it, or both in
-/// the same way.
 fn pick_side(equal: &dyn Fn(Side, Side) -> bool) -> Option<Side> {
     if equal(Side::Ours, Side::Theirs) || equal(Side::Theirs, Side::Base) {
         Some(Side::Ours)
@@ -286,7 +284,6 @@ fn pick_side(equal: &dyn Fn(Side, Side) -> bool) -> Option<Side> {
     }
 }
 
-/// The same decision as [`pick_side`] for three values.
 fn pick<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
     if ours == theirs || theirs == base {
         Some(ours)
@@ -338,18 +335,14 @@ trait Part: Clone + PartialEq {
     fn conflict(number: u32, kind: ConflictKind, parts: Three<Vec<Self>>) -> Self;
 }
 
-/// Three lists with items of one type, and the list that the merge writes.
 trait Lists {
     fn len(&self, side: Side) -> usize;
     fn kind(&self, side: Side, at: usize) -> u8;
     fn hash(&self, side: Side, at: usize) -> u64;
     fn text(&self, side: Side, at: usize) -> String;
     fn equal(&self, a: (Side, usize), b: (Side, usize)) -> bool;
-    /// Writes an item of a side.
     fn copy(&mut self, side: Side, at: usize);
-    /// Writes the merge of three items. `false` means that they have none.
     fn merge(&mut self, merger: &mut Merger<'_, '_>, at: Three<usize>) -> bool;
-    /// Writes the marker of a conflict.
     fn conflict(&mut self, number: u32, kind: ConflictKind, at: Three<&[u32]>);
 }
 
@@ -598,7 +591,6 @@ impl Merger<'_, '_> {
         number
     }
 
-    /// Merges three items of the lists.
     fn part(&mut self, lists: &mut dyn Lists, at: Three<usize>) {
         let equal = |a: Side, b: Side| lists.equal((a, *at.of(a)), (b, *at.of(b)));
         if let Some(side) = pick_side(&equal) {
@@ -608,7 +600,6 @@ impl Merger<'_, '_> {
         if lists.merge(self, at) {
             return;
         }
-        // The conflicts of a merge that has no result do not count.
         self.conflicts.truncate(before);
         let at = at.map(|at| [at as u32]);
         let at = SIDES.map(|side| at.of(side).as_slice());
@@ -777,7 +768,6 @@ impl Merger<'_, '_> {
     }
 
     fn text_block(&mut self, parts: Three<&Block>) -> Option<Block> {
-        /// `true` for a paragraph, and the level and the attributes of a header.
         type Shell<'b> = (bool, Option<(i64, &'b Attr)>);
         fn split(block: &Block) -> Option<(Shell<'_>, &[Inline])> {
             Some(match block {

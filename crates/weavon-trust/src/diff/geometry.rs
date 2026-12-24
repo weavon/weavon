@@ -50,7 +50,6 @@ impl From<Rect> for Extent {
 }
 
 impl Extent {
-    /// Returns the least extent that holds `inside` and `points`.
     pub(super) fn around(inside: Option<Extent>, points: &[Point]) -> Option<Self> {
         let mut extent = inside;
         for &point in points {

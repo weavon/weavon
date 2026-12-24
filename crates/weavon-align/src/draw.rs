@@ -14,26 +14,18 @@ use weavon_scene::{
 
 use crate::{AnchorAt, Drawn, Gap, Ghost, Linked, MetaPlaced, Step, TreeIx, Walk};
 
-/// The state of an item of a story.
 #[derive(Debug, Clone, Copy, Default)]
 struct Item {
-    /// A node of the mirror comes from the item.
     used: bool,
     ghost: bool,
-    /// The first tree node that is drawn with the format of the item.
     drawn: Option<u32>,
-    /// The nearest drawn items of the story before and after the item, with
-    /// their tree nodes.
     before: Option<(usize, u32)>,
     after: Option<(usize, u32)>,
 }
 
-/// The items of all stories in one list.
 struct Items<'s> {
     scene: &'s SceneDoc,
-    /// In rising order.
     stories: Vec<StoryId>,
-    /// The first item of each story, and the end.
     starts: Vec<usize>,
     list: Vec<Item>,
 }
@@ -69,7 +61,6 @@ impl<'s> Items<'s> {
         self.range(place.story).start + place.index as usize
     }
 
-    /// The items that a node of the mirror comes from.
     fn attached(&self, attach: &Attach) -> Vec<usize> {
         match attach {
             Attach::Table { table } => {
@@ -87,7 +78,6 @@ impl<'s> Items<'s> {
         }
     }
 
-    /// Sets the nearest drawn items of each item of a story.
     fn set_nearest(&mut self, story: std::ops::Range<usize>) {
         let mut last = None;
         for at in story.clone() {
@@ -111,7 +101,6 @@ impl<'s> Items<'s> {
         }
     }
 
-    /// The tree node of the drawn item that is nearest to an item.
     fn nearest(&self, at: usize) -> Option<u32> {
         let item = self.list.at(at);
         let near = match (item.before, item.after) {
@@ -144,7 +133,6 @@ fn gap_at(linked: &Linked<'_, '_>, t: u32, offset: u32) -> Gap {
     }
 }
 
-/// `homes` has the gap for the ghosts of a story that has no drawn item.
 pub(crate) fn finish(
     linked: &mut Linked<'_, '_>,
     homes: &[(StoryId, Gap)],
@@ -331,15 +319,10 @@ fn drawings(
 
 type GapKey = (Option<u32>, Slot);
 
-/// The children of a slot, and the ghosts and the meta values between them.
 #[derive(Default)]
 struct Group {
-    /// The index of the gap, and the number of the ghost. The numbers of the
-    /// meta values follow the numbers of the ghosts.
     extras: Vec<(u32, usize)>,
-    /// The number of extras that have their step.
     done: usize,
-    /// The end of the last child.
     end: u32,
 }
 
@@ -399,7 +382,6 @@ pub(crate) fn walk<'a, 't>(linked: &'a Linked<'_, 't>) -> Walk<'a, 't> {
     }
 }
 
-/// Adds the steps of the extras of a group up to the gap `limit`.
 fn flush<'a, 't>(
     linked: &'a Linked<'_, 't>,
     group: Option<&mut Group>,

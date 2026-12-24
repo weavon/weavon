@@ -223,7 +223,6 @@ pub(crate) fn pair_gap(
         }
         return out;
     }
-    // The tokens of all bags, and the candidate of each token.
     let (mut tokens, mut owners) = (Vec::new(), Vec::new());
     let mut candidates: Vec<Candidate> = Vec::with_capacity(left_src.len());
     for (i, &s) in (0u32..).zip(&left_src) {
@@ -304,7 +303,6 @@ pub(crate) fn pair_gap(
                 }
             }
         }
-        // A join has two or more sources, and a split has one source.
         item.join = item.join.filter(|_| joined >= 2);
         item.split = item.split.filter(|_| item.join.is_none() && inside == 1);
         scored.push(item);
@@ -337,19 +335,14 @@ pub(crate) fn pair_gap(
     out
 }
 
-/// A source unit that can be the origin of a tree unit.
 #[derive(Default)]
 struct Candidate {
     unit: u32,
-    /// The part of the token list with the tokens of the unit.
     tokens: std::ops::Range<usize>,
     total: u64,
-    /// The weight that the unit shares with the present tree unit.
     common: u64,
-    /// The part of `common` that no other source unit has.
     own: u64,
     seen: bool,
-    /// The weight of the tokens that the splits of the unit cover.
     cover: u64,
 }
 

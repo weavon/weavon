@@ -100,7 +100,7 @@ fn pss(mut parameters: Reader<'_>) -> Result<Option<SignatureAlgorithm>> {
     if let Some(trailer) = parameters.optional(context(3))?
         && Reader::only(trailer.value, INTEGER)? != [1]
     {
-        return Err(DerError(&"RSASSA-PSS has an unknown trailer"));
+        return Err(DerError("RSASSA-PSS has an unknown trailer"));
     }
     parameters.finish()?;
     Ok(hash

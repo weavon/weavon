@@ -6,9 +6,7 @@ use weavon_scene::{Attach, Role};
 use super::{Ctx, Groups, Job, Linker, UnitList, combine, key_of};
 use crate::{Class, Gap};
 
-/// The members of each cell of a table.
 struct Cells<'g> {
-    /// The index in `members` of the first cell of each row, and the end.
     starts: Vec<usize>,
     members: Vec<&'g [u32]>,
     cols: u32,
@@ -52,7 +50,6 @@ impl<'g> Cells<'g> {
             .at(self.starts.copy_at(row)..self.starts.copy_at(row + 1))
     }
 
-    /// The units of the rows.
     fn rows(&self, keys: &[u64]) -> UnitList {
         let mut units = UnitList::default();
         for row in 0..self.starts.len() - 1 {
@@ -61,7 +58,6 @@ impl<'g> Cells<'g> {
         units
     }
 
-    /// The units of the columns, from the cells of some rows.
     fn columns(&self, rows: &[u32], keys: &[u64]) -> UnitList {
         let mut units = UnitList::default();
         for col in 0..self.cols {
@@ -80,7 +76,6 @@ fn add_unit(units: &mut UnitList, cells: &[&[u32]], keys: &[u64]) {
     units.end(key, Role::Body);
 }
 
-/// The term and the definitions of an item of a definition list.
 #[derive(Default)]
 struct Entry {
     item: u32,

@@ -28,7 +28,7 @@ impl KeyUsage {
         let (unused, bytes) = match bit_string {
             [0, bytes @ ..] => (0, bytes),
             [unused @ 1..=7, bytes @ ..] if !bytes.is_empty() => (usize::from(*unused), bytes),
-            _ => return Err(DerError(&"a keyUsage has a wrong number of unused bits")),
+            _ => return Err(DerError("a keyUsage has a wrong number of unused bits")),
         };
         let bits = bytes.iter().take(2).enumerate();
         let bits = bits.fold(0, |all, (at, byte)| {
@@ -69,7 +69,6 @@ pub struct Certificate {
     signature: Vec<u8>,
 }
 
-/// Each other field comes from the DER bytes.
 impl PartialEq for Certificate {
     fn eq(&self, other: &Self) -> bool {
         self.der == other.der
@@ -97,12 +96,12 @@ impl Certificate {
             Some(field) => match Reader::only(field.value, INTEGER)? {
                 [1] => 2,
                 [2] => 3,
-                _ => return Err(DerError(&"a certificate has an unknown version")),
+                _ => return Err(DerError("a certificate has an unknown version")),
             },
         };
         let serial = integer(body.value(INTEGER)?)?;
         if body.whole(SEQUENCE)? != outer_algorithm.whole {
-            return Err(DerError(&"a certificate names two signature algorithms"));
+            return Err(DerError("a certificate names two signature algorithms"));
         }
         let issuer = body.whole(SEQUENCE)?;
         let mut validity = body.enter(SEQUENCE)?;
@@ -128,7 +127,7 @@ impl Certificate {
             algorithm: signature_algorithm(outer_algorithm.value, None)?,
             signature: signature.to_vec(),
         };
-        let later_field = DerError(&"a certificate has a field of a later version");
+        let later_field = DerError("a certificate has a field of a later version");
         for tag in UNIQUE_IDS {
             if body.optional(tag)?.is_some() && version < 2 {
                 return Err(later_field);
@@ -150,7 +149,7 @@ impl Certificate {
             }
             ids.sort_cold();
             if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-                damage = Some(DerError(&"an extension occurs two times"));
+                damage = Some(DerError("an extension occurs two times"));
             }
             if let Some(error) = damage {
                 return Err(error);
@@ -242,7 +241,7 @@ impl Certificate {
 fn bit_string(value: &[u8]) -> Result<&[u8]> {
     match value {
         [0, bytes @ ..] => Ok(bytes),
-        _ => Err(DerError(&"a key or a signature is not a number of bytes")),
+        _ => Err(DerError("a key or a signature is not a number of bytes")),
     }
 }
 

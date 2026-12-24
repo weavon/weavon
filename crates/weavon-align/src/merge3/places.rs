@@ -70,8 +70,6 @@ pub(super) fn last_number(nodes: &[TreeNode<'_>]) -> u32 {
     numbers.max().unwrap_or(0)
 }
 
-/// Sets the address of the marker of each conflict. The numbers of the
-/// conflicts follow each other, and a number at the cap can occur again.
 pub(super) fn set_addresses(conflicts: &mut [Conflict], doc: &Pandoc) {
     let Some(first) = conflicts.first().map(|conflict| conflict.number) else {
         return;

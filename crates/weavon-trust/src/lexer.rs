@@ -6,8 +6,7 @@ pub(crate) enum Token<'a> {
     ArrayEnd,
     DictStart,
     DictEnd,
-    /// The text after the slash. [`name_bytes`] reads it.
-    Name(&'a [u8]),
+    RawName(&'a [u8]),
     HexString,
     LiteralString,
     Word(&'a [u8]),
@@ -99,7 +98,7 @@ impl<'a> Iterator for Lexer<'a> {
             }
             b'/' => {
                 let end = self.end_while(start + 1, is_regular);
-                (end, Token::Name(&self.bytes[start + 1..end]))
+                (end, Token::RawName(&self.bytes[start + 1..end]))
             }
             byte if is_regular(byte) => {
                 let end = self.end_while(start, is_regular);
@@ -225,7 +224,7 @@ pub(crate) fn only_entry(lexer: &mut Lexer<'_>, key: &[u8]) -> Option<Range<usiz
     loop {
         let is_key = match lexer.next()?.1 {
             Token::DictEnd => return found,
-            Token::Name(name) => name_bytes(name) == key,
+            Token::RawName(name) => name_bytes(name) == key,
             _ => return None,
         };
         let value = value(lexer)?;

@@ -17,7 +17,7 @@ impl TimeStamp {
     pub(crate) fn from_der(der: &[u8]) -> Result<Self, DerError> {
         let mut info = Reader::enter_only(der, SEQUENCE)?;
         if info.value(INTEGER)? != [1] {
-            return Err(DerError(&"a TSTInfo has an unknown version"));
+            return Err(DerError("a TSTInfo has an unknown version"));
         }
         info.value(OID)?;
         let mut imprint = info.enter(SEQUENCE)?;

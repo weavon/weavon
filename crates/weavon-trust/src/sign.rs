@@ -78,7 +78,6 @@ impl SignatureDraft {
         PreparedSignature::new(updated, signature, limits)
     }
 
-    /// Returns the file with the update, and the reference of the signature.
     fn update(&self, doc: &CosDoc<'_>, budget: &mut Budget) -> Step<(Vec<u8>, ObjRef)> {
         let all = fields(doc, budget)?;
         let is_signed = |field: &Field| field.is(b"Sig") && field.value.is_some();

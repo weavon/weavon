@@ -68,20 +68,15 @@ enum Job {
     },
 }
 
-/// The units of a sequence: blocks, or units of rule 10 (a list item, a note,
-/// a table row or column, a definition).
 #[derive(Default)]
 struct UnitList {
     keys: Vec<u64>,
     roles: Vec<Role>,
-    /// The nodes of all units.
     members: Vec<u32>,
-    /// The end of each unit in `members`.
     ends: Vec<usize>,
 }
 
 impl UnitList {
-    /// Ends the unit that has the members after the last end.
     fn end(&mut self, key: u64, role: Role) {
         self.keys.push(key);
         self.roles.push(role);
@@ -105,7 +100,6 @@ impl UnitList {
 
 type Groups = Vec<(Slot, Vec<u32>)>;
 
-/// The groups whose slot is of the kind of `like`.
 fn pick(groups: &Groups, like: Slot) -> Groups {
     let kind = std::mem::discriminant(&like);
     groups
@@ -126,7 +120,6 @@ fn key_of(members: &[u32], keys: &[u64]) -> u64 {
     combine(members.iter().map(|&m| keys.copy_at(m as usize)))
 }
 
-/// What the link reads from a node of the tree or of the mirror.
 struct NodeView {
     end: u32,
     slot: Slot,
@@ -165,12 +158,9 @@ pub(crate) struct Linker<'s, 't, 'c> {
     src_bags: Vec<Option<Bag>>,
     rarity: Rarity,
     src_at: Vec<SrcAt>,
-    /// The class, the key and the index of each block of the mirror, sorted.
     by_class: Vec<(Class, u64, u32)>,
     placed: Vec<Option<Placed>>,
     inline: Vec<Option<crate::InlineLink>>,
-    /// The gap for the ghosts of a story that has no drawn item. The last
-    /// entry of a story applies.
     homes: Vec<(StoryId, Gap)>,
     jobs: Vec<Job>,
     budget: Budget<'c>,
@@ -388,7 +378,6 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         }
     }
 
-    /// Links a node that has its own place and no sequence.
     fn link_one(&mut self, t: u32, source: Option<u32>, ctx: Ctx) {
         let (format, at) = match source {
             Some(s) => {
@@ -740,7 +729,6 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         pairs
     }
 
-    /// Rules 2 to 6 on two lists of units.
     fn align_units(&mut self, src: &UnitList, tree: &UnitList) -> Alignment {
         let (scene, nodes) = (self.scene, &self.nodes);
         let (src_bags, tree_bags) = (&self.src_bags, &self.tree_bags);
@@ -847,7 +835,6 @@ fn merge_at(a: At, b: At) -> At {
     }
 }
 
-/// The `n`-th note reference of the paragraphs of a node of the mirror.
 fn nth_note(scene: &SceneDoc, s: u32, n: u32) -> Option<NoteId> {
     let Some(Attach::Paras { pieces }) = &scene.mirror().get(s as usize)?.attach else {
         return None;

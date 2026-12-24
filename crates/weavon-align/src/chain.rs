@@ -140,8 +140,6 @@ fn same_pairs(edits: &[Edit]) -> Vec<Pair> {
     out
 }
 
-/// Pairs the first copy of each key with its first copy in `b`, the second with
-/// the second, and so on.
 fn rank_pairs(a: &[u64], b: &[u64], budget: &mut Budget<'_>) -> Vec<Pair> {
     let mut copies = Positions::new(b);
     budget.spend(2 * (a.len() + b.len()));

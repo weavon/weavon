@@ -113,11 +113,8 @@ const P521: Parameters = Parameters {
     ],
 };
 
-/// The limbs of P-521, the longest field.
-const MOST_LIMBS: usize = 9;
+const MOST_LIMBS: usize = P521.p.len().div_ceil(8);
 
-/// An element of a field in Montgomery form. The limbs that a shorter field
-/// does not use are zero.
 type Element = [u64; MOST_LIMBS];
 
 #[derive(Clone, Copy)]

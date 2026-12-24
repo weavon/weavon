@@ -158,10 +158,10 @@ struct Side<'l> {
     links: &'l Links,
     /// The new and the moved items before each base item, and at the end.
     runs: Vec<Vec<Lane>>,
-    /// The gap that has each moved item, by its base index.
+    /// The gap that has each moved item.
     gaps: Vec<Option<usize>>,
     /// The new items that took the place of a deleted base item that the
-    /// other side edited, by the base index.
+    /// other side edited.
     instead: Vec<Vec<u32>>,
 }
 
@@ -244,7 +244,6 @@ pub(super) fn merge_order(
 struct Order<'l> {
     ours: Side<'l>,
     theirs: Side<'l>,
-    /// The moved base items that have their place.
     placed: Vec<bool>,
     out: Vec<Slot>,
 }

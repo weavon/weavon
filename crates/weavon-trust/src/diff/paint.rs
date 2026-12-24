@@ -361,7 +361,7 @@ impl<'d, 's> Painter<'d, 's> {
         let mut lexer = Lexer::new(content, 0);
         while let Some((place, token)) = lexer.next() {
             let operator = match token {
-                Token::Name(text) => {
+                Token::RawName(text) => {
                     name = name_bytes(text);
                     continue;
                 }

@@ -58,7 +58,6 @@ impl Atoms {
     }
 }
 
-/// The inlines in an inline.
 fn children(inline: &Inline) -> Option<&[Inline]> {
     Some(match inline {
         Inline::Emph(x)
@@ -274,7 +273,6 @@ impl Merger<'_, '_> {
         if [parts.ours, parts.theirs].map(std::mem::discriminant) != [kind, kind] {
             return None;
         }
-        // An inline with its attributes and no content.
         let mut merged = match (parts.base, parts.ours, parts.theirs) {
             (Inline::Quoted(b, _), Inline::Quoted(o, _), Inline::Quoted(t, _)) => {
                 Inline::Quoted(pick(*b, *o, *t)?, Vec::new())

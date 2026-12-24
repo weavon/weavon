@@ -14,14 +14,13 @@ const SILENT_ENTRIES: [&[u8]; 11] = [
     b"Type", b"S", b"P", b"K", b"Pg", b"ID", b"A", b"C", b"R", b"T", b"Lang",
 ];
 
-/// The elements of each number of a `/ParentTree`.
 #[derive(Default)]
-struct Parents {
+struct ParentTree {
     slots: Slots,
     elements: Vec<Vec<Object>>,
 }
 
-impl Parents {
+impl ParentTree {
     fn get(&self, number: i64) -> Option<&[Object]> {
         let slot = self.slots.get([number, 0])?;
         Some(&self.elements[slot])
@@ -182,8 +181,8 @@ impl Diff<'_> {
 
     /// Reads a tree of numbers (ISO 32000-2, 7.9.7). `None` when readers can
     /// find different values in it.
-    fn parents(&mut self, doc: &CosDoc<'_>, tree: Option<&Object>) -> Step<Option<Parents>> {
-        let mut parents = Parents::default();
+    fn parents(&mut self, doc: &CosDoc<'_>, tree: Option<&Object>) -> Step<Option<ParentTree>> {
+        let mut parents = ParentTree::default();
         let mut seen: HashSet<ObjRef> = HashSet::new();
         let mut open: Vec<Object> = tree.cloned().into_iter().collect();
         while let Some(node) = open.pop() {

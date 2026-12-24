@@ -9,8 +9,7 @@ const TEXT_FONTS: [&[u8]; 4] = [b"Helvetica", b"Times", b"Courier", b"Arial"];
 const SYMBOL_FONTS: [&[u8]; 4] = [b"Symbol", b"Dingbats", b"Wingdings", b"Webdings"];
 const FONT_PROGRAMS: [&[u8]; 3] = [b"FontFile", b"FontFile2", b"FontFile3"];
 /// The names of the glyphs of a text font, each one with its character (ISO
-/// 32000-2, Annex D, and the Adobe Glyph List), in the order of the names. The name of a letter
-/// with no accent is the letter.
+/// 32000-2, Annex D, and the Adobe Glyph List). The name of a letter with no accent is the letter.
 const GLYPHS: &str = "\
     AEÆ AacuteÁ AcircumflexÂ AdieresisÄ AgraveÀ AringÅ AtildeÃ CcedillaÇ EacuteÉ EcircumflexÊ \
     EdieresisË EgraveÈ EthÐ Euro€ IacuteÍ IcircumflexÎ IdieresisÏ IgraveÌ LslashŁ NtildeÑ OEŒ \
