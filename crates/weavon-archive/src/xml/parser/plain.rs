@@ -27,12 +27,12 @@ pub(super) struct AttrSpan {
     pub(super) has_markup: bool,
 }
 
-/// A start tag with ASCII names and at most 8 attributes. It can still have a
+/// A start tag with ASCII names and at most 16 attributes. It can still have a
 /// `<` in a value or a repeated attribute, which the parser refuses.
 #[derive(Default)]
 pub(super) struct PlainTag {
     pub(super) name_end: usize,
-    pub(super) attrs: [AttrSpan; 8],
+    pub(super) attrs: [AttrSpan; 16],
     pub(super) count: usize,
     pub(super) empty: bool,
     pub(super) after_tag: usize,

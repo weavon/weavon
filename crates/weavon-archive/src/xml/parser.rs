@@ -360,7 +360,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     ) -> Result<Option<usize>, XmlError> {
         let bytes = input.as_bytes();
         match bytes.get(at..).unwrap_or_default() {
-            [] | [b'&', ..] => Ok(None),
+            [] | [b'&', ..] | [b'<', b'!' | b'?', ..] => Ok(None),
             [b'<', b'/', rest @ ..] => {
                 let Some(open) = self.stack.get(base_depth..).and_then(<[_]>::last) else {
                     return Ok(None);

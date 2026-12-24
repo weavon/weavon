@@ -1475,14 +1475,14 @@ mod tests {
         let long = "<w:r\n xmlns:w = \"u\"\txmlns\n=\n'd'\r\n><p  w:a= \"1\" b ='x &amp; \"y\"' >t<e />u</p >v</w:r\n>";
         let expected = parse(short, &limits, options).expect("tags without extra space");
         assert_eq!(parse(long, &limits, options), Ok(expected.clone()));
-        let many: String = (0..12).map(|i| format!(" a{i}='{i}'")).collect();
+        let many: String = (0..20).map(|i| format!(" a{i}='{i}'")).collect();
         let doc = parse(
             &format!("<r{many}><é{many}/></r>"),
             &limits,
             XmlOptions::default(),
         )
         .expect("many attributes and a name that is not ASCII");
-        assert_eq!(doc.root.attrs.len(), 12);
+        assert_eq!(doc.root.attrs.len(), 20);
         let [XmlNode::Element(child)] = doc.root.children.as_slice() else {
             panic!("one child element");
         };
