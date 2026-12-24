@@ -270,25 +270,7 @@ impl Titles {
 }
 
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
-    let mark = |c: char| {
-        matches!(
-            c,
-            '.' | ','
-                | ';'
-                | ':'
-                | '"'
-                | '\u{201C}'
-                | '\u{201D}'
-                | '?'
-                | '!'
-                | '('
-                | ')'
-                | '['
-                | ']'
-                | '_'
-                | '*'
-        )
-    };
+    let mark = |c| ".,;:\"\u{201C}\u{201D}?!()[]_*".contains::<char>(c);
     let before = text.at(..start).trim_end_matches(' ').chars().next_back();
     let after = text.at(end..).trim_start_matches(' ').chars().next();
     before.is_none_or(mark) && after.is_none_or(mark)
@@ -316,8 +298,8 @@ impl CitationGraph {
             texts.push(text);
         }
         let titles = Titles::new(&documents);
-        let dois = unique(documents.iter().map(|document| &document.doi));
-        let arxiv = unique(documents.iter().map(|document| &document.arxiv));
+        let dois = unique(&documents, |document| document.doi.as_ref());
+        let arxiv = unique(&documents, |document| document.arxiv.as_ref());
         let mut graph = CitationGraph {
             documents,
             ..CitationGraph::default()
@@ -525,11 +507,14 @@ fn dot_id(out: &mut String, text: &str) {
 }
 
 /// The index of each key that one document has.
-fn unique<'k>(keys: impl Iterator<Item = &'k Option<String>>) -> HashMap<String, usize> {
+fn unique(
+    documents: &[GraphDocument],
+    key: fn(&GraphDocument) -> Option<&String>,
+) -> HashMap<String, usize> {
     let mut found = HashMap::new();
     let mut shared = Vec::new();
-    for (index, key) in keys.enumerate() {
-        if let Some(key) = key
+    for (index, document) in documents.iter().enumerate() {
+        if let Some(key) = key(document)
             && found.insert(key.clone(), index).is_some()
         {
             shared.push(key);
@@ -542,8 +527,7 @@ fn unique<'k>(keys: impl Iterator<Item = &'k Option<String>>) -> HashMap<String,
 }
 
 fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
-    let mut doi = None;
-    let mut arxiv = None;
+    let [mut doi, mut arxiv] = [None, None];
     let front = text
         .blocks
         .iter()
@@ -552,22 +536,24 @@ fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
         .flat_map(|block| block.text.lines());
     for line in text.ids.lines().chain(front) {
         let lower = line.trim_start().to_ascii_lowercase();
-        if lower.starts_with("doi") || lower.starts_with("https://doi.org/") {
-            doi = doi.or_else(|| parse::dois(line).into_iter().next().map(|found| found.1));
-        }
-        if lower.starts_with("arxiv") || lower.starts_with("https://arxiv.org/") {
-            arxiv = arxiv.or_else(|| {
-                parse::arxiv_ids(line)
-                    .into_iter()
-                    .next()
-                    .map(|found| found.1)
-            });
+        let ids: [(_, _, fn(&str) -> _, _); 2] = [
+            ("doi", "https://doi.org/", parse::dois, &mut doi),
+            ("arxiv", "https://arxiv.org/", parse::arxiv_ids, &mut arxiv),
+        ];
+        for (label, link, read, id) in ids {
+            if id.is_none()
+                && (lower.starts_with(label) || lower.starts_with(link))
+                && let Some((_, key)) = read(line).into_iter().next()
+            {
+                *id = Some(key);
+            }
         }
     }
     (doi, arxiv)
 }
 
 type Found = (usize, CitationMatch, Place, Vec<Place>);
+type Match = (usize, CitationMatch, Range<usize>);
 
 enum Target {
     Document(usize, CitationMatch),
@@ -696,56 +682,54 @@ impl Reader<'_> {
     }
 
     fn resolve(&self, entry: &str) -> Target {
-        let target = |to: usize, by| {
-            if to == self.from {
-                Target::Itself
-            } else {
-                Target::Document(to, by)
-            }
-        };
-        let dois = parse::dois(entry);
-        if let Some(&to) = dois.iter().find_map(|(_, key)| self.dois.get(key)) {
-            return target(to, CitationMatch::Doi);
+        let mut found = Vec::new();
+        let [has_doi, has_arxiv] = self.identified(entry, &mut found);
+        let by_id = !found.is_empty();
+        if !by_id {
+            self.titled(entry, true, &mut found);
         }
-        let arxiv = parse::arxiv_ids(entry);
-        if let Some(&to) = arxiv.iter().find_map(|(_, key)| self.arxiv.get(key)) {
-            return target(to, CitationMatch::Arxiv);
-        }
-        let words = parse::words(entry);
-        let found = self.titles.find(entry, &words, true);
-        let Some(&(to, _)) = found.first() else {
+        let Some(&(to, by, _)) = found.first() else {
             return Target::Outside;
         };
-        if to == self.from {
-            return Target::Itself;
-        }
         let other = &self.graph.documents[to];
-        let excluded = (!dois.is_empty() && other.doi.is_some())
-            || (!arxiv.is_empty() && other.arxiv.is_some());
-        if excluded {
+        if to == self.from {
+            Target::Itself
+        } else if !by_id && (has_doi && other.doi.is_some() || has_arxiv && other.arxiv.is_some()) {
             Target::Outside
         } else {
-            Target::Document(to, CitationMatch::Title)
+            Target::Document(to, by)
+        }
+    }
+
+    /// Finds the documents whose identifiers `text` holds. Returns whether it
+    /// holds a DOI and an arXiv identifier, of a document of the graph or not.
+    fn identified(&self, text: &str, found: &mut Vec<Match>) -> [bool; 2] {
+        let ids = [
+            (parse::dois(text), self.dois, CitationMatch::Doi),
+            (parse::arxiv_ids(text), self.arxiv, CitationMatch::Arxiv),
+        ];
+        ids.map(|(keys, documents, by)| {
+            let any = !keys.is_empty();
+            for (span, key) in keys {
+                if let Some(&to) = documents.get(&key) {
+                    found.push((to, by, span));
+                }
+            }
+            any
+        })
+    }
+
+    fn titled(&self, text: &str, marked: bool, found: &mut Vec<Match>) {
+        for (to, span) in self.titles.find(text, &parse::words(text), marked) {
+            found.push((to, CitationMatch::Title, span));
         }
     }
 
     fn inline_citations(&self, index: usize, out: &mut Findings) {
         let block = &self.text.blocks[index];
         let mut found = Vec::new();
-        for (span, key) in parse::dois(&block.text) {
-            if let Some(&to) = self.dois.get(&key) {
-                found.push((to, CitationMatch::Doi, span));
-            }
-        }
-        for (span, key) in parse::arxiv_ids(&block.text) {
-            if let Some(&to) = self.arxiv.get(&key) {
-                found.push((to, CitationMatch::Arxiv, span));
-            }
-        }
-        let words = parse::words(&block.text);
-        for (to, span) in self.titles.find(&block.text, &words, false) {
-            found.push((to, CitationMatch::Title, span));
-        }
+        self.identified(&block.text, &mut found);
+        self.titled(&block.text, false, &mut found);
         for (to, by, span) in found {
             if to != self.from {
                 out.citations

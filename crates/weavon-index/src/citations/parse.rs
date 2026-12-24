@@ -111,18 +111,15 @@ fn arxiv_id(text: &str) -> Option<(String, usize)> {
             .take_while(|b| b.is_ascii_digit())
             .count()
     };
-    let (id_end, id) =
-        if digits(0) == 4 && bytes.get(4) == Some(&b'.') && (4..=5).contains(&digits(5)) {
-            let end = 5 + digits(5);
-            (end, text.at(..end).to_owned())
-        } else {
-            let archive = text
-                .find(|c: char| !(c.is_ascii_lowercase() || c == '-' || c == '.'))
-                .filter(|&end| end > 0 && bytes[end] == b'/')?;
-            (digits(archive + 1) == 7).then_some(())?;
-            let end = archive + 8;
-            (end, text.at(..end).to_owned())
-        };
+    let id_end = if digits(0) == 4 && bytes.get(4) == Some(&b'.') && matches!(digits(5), 4 | 5) {
+        5 + digits(5)
+    } else {
+        let archive = text
+            .find(|c: char| !(c.is_ascii_lowercase() || c == '-' || c == '.'))
+            .filter(|&end| end > 0 && bytes[end] == b'/')?;
+        (digits(archive + 1) == 7).then_some(())?;
+        archive + 8
+    };
     let mut end = id_end;
     if bytes.get(end) == Some(&b'v') && digits(end + 1) > 0 {
         end += 1 + digits(end + 1);
@@ -132,7 +129,7 @@ fn arxiv_id(text: &str) -> Option<(String, usize)> {
         .chars()
         .next()
         .is_none_or(|c| !c.is_alphanumeric());
-    alone.then_some((id, end))
+    alone.then(|| (text.at(..id_end).to_owned(), end))
 }
 
 pub(super) struct Entry {
