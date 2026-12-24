@@ -22,9 +22,10 @@ impl Format {
         weavon_server::PreviewFormat::parse(value)
             .map(Format)
             .ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "unknown preview format '{value}': use html, slides or pdf"
-                ))
+                opt_err!(
+                    "unknown preview format '{}': use html, slides or pdf",
+                    value
+                )
             })
     }
 }
@@ -32,7 +33,7 @@ impl Format {
 #[cfg(not(feature = "server"))]
 #[inline(never)]
 pub(super) fn run(_arguments: &[String]) -> Result<i32> {
-    Err(crate::app_err("weavon preview needs the `server` feature"))
+    Err(app_err!("weavon preview needs the `server` feature"))
 }
 
 #[cfg(feature = "server")]
@@ -67,8 +68,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let Some(input) = input else {
-        return Err(crate::opt_err(
-            "weavon preview: give a FILE.\nTry weavon preview --help for more information.",
+        return Err(opt_err!(
+            "weavon preview: give a FILE.\nTry weavon preview --help for more information."
         ));
     };
     let input_path = PathBuf::from(&input);
@@ -99,21 +100,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         format: format.0,
         addr: "127.0.0.1:0".to_owned(),
     })
-    .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+    .map_err(|error| app_err!("weavon preview: {}", error))?;
     let backend_addr = backend.local_addr();
 
     let listener = TcpListener::bind(weavon::ast::join_text!("127.0.0.1:", port))
-        .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+        .map_err(|error| app_err!("weavon preview: {}", error))?;
     let local_addr = listener
         .local_addr()
-        .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+        .map_err(|error| app_err!("weavon preview: {}", error))?;
     let url = format!("http://{local_addr}/");
-    super::document::note(&weavon::ast::join_text!(
-        "weavon preview: ",
-        input,
-        " at ",
-        url
-    ));
+    super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {
         let opener = if cfg!(target_os = "macos") {
             "open"
@@ -287,19 +283,19 @@ fn read_request_head(
         if buf.len() >= MAX_REQUEST_HEAD_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "request header too large",
+                cold!("request header too large"),
             ));
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "request header deadline exceeded",
+                cold!("request header deadline exceeded"),
             ));
         };
         if remaining.is_zero() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "request header deadline exceeded",
+                cold!("request header deadline exceeded"),
             ));
         }
         let _ = stream.set_read_timeout(Some(remaining));

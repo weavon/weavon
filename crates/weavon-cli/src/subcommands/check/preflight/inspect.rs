@@ -110,7 +110,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
                     index,
                     rect,
                     "W_LAYOUT_TINY_FONT",
-                    "The type size is below 5 points.",
+                    cold!("The type size is below 5 points."),
                     out,
                 )?;
             }
@@ -120,7 +120,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
                     index,
                     rect,
                     "W_PDF_FONT_UNAVAILABLE",
-                    "The font is missing or requires a substitute.",
+                    cold!("The font is missing or requires a substitute."),
                     out,
                 )?;
             }
@@ -133,7 +133,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
                 index,
                 rect,
                 "W_LAYOUT_CLIPPED",
-                "The page or a clip path cuts off this item.",
+                cold!("The page or a clip path cuts off this item."),
                 out,
             )?;
         }
@@ -143,7 +143,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
                 index,
                 rect,
                 "W_PDF_IMAGE_FALLBACK",
-                "The image is missing or has no size.",
+                cold!("The image is missing or has no size."),
                 out,
             )?;
             continue;
@@ -170,7 +170,10 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
     if !ink {
         whole(
             page,
-            Diagnostic::warning("W_LAYOUT_BLANK_PAGE", "The page has no visible content."),
+            Diagnostic::warning(
+                "W_LAYOUT_BLANK_PAGE",
+                cold!("The page has no visible content."),
+            ),
             out,
         )?;
     }
@@ -191,7 +194,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
                     index,
                     shared,
                     "W_LAYOUT_OVERLAP",
-                    "Two page items overlap.",
+                    cold!("Two page items overlap."),
                     out,
                 )?;
             }

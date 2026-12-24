@@ -199,14 +199,16 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let wants_target = !cli.targets.is_empty();
     if wants_target {
         if let Some(unknown) = &cli.unknown_option {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: unknown option {unknown}.\nTry weavon build --help for more information."
-            )));
+            return Err(opt_err!(
+                "weavon build: unknown option {}.\nTry weavon build --help for more information.",
+                unknown
+            ));
         }
         if let Some(unsupported) = &cli.unsupported_book_option {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: option {unsupported} cannot be used with --target.\nTry omitting --target for batch conversion, or set the option in weavon.yaml."
-            )));
+            return Err(opt_err!(
+                "weavon build: option {} cannot be used with --target.\nTry omitting --target for batch conversion, or set the option in weavon.yaml.",
+                unsupported
+            ));
         }
         return run_project_build(&cli, loaded);
     }
@@ -279,9 +281,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 )?;
             }
             if cli.clean {
-                note(
-                    "[WARNING] weavon build: '--clean' is deprecated; use '--clean-markup' to clean markup or '--clean-output' to delete build outputs.",
-                );
+                note(cold!(
+                    "[WARNING] weavon build: '--clean' is deprecated; use '--clean-markup' to clean markup or '--clean-output' to delete build outputs."
+                ));
             }
             run_conversion_batch_inner(
                 *settings,
@@ -306,9 +308,7 @@ fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded
         }
         None => {
             if let Some(profile) = &cli.profile {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "--profile {profile} needs a weavon.yaml file."
-                )));
+                return Err(opt_err!("--profile {} needs a weavon.yaml file.", profile));
             }
             (ResolvedConfig::default(), true, None)
         }
@@ -343,14 +343,13 @@ fn note_summary(
     let not_started = total.saturating_sub(done + failed);
     let groups = match not_started {
         0 => weavon::ast::join_text!(failed, " failed"),
-        _ => weavon::ast::join_text!(failed, " failed, ", not_started, " not started"),
+        _ => say!("{} failed, {} not started", failed, not_started),
     };
     note(&line(&format!("{done}/{total} {items} ({groups})")));
     if not_started > 0 {
-        note(&weavon::ast::join_text!(
-            "hint: add --keep-going to build the other ",
-            items,
-            " after a failure"
+        note(&say!(
+            "hint: add --keep-going to build the other {} after a failure",
+            items
         ));
     }
 }
@@ -577,17 +576,17 @@ fn run_multi_target_book(
 fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<String>> {
     if !config.chapters.is_empty() {
         if !cli.positionals.is_empty() {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
                 cli.positionals[0]
-            )));
+            ));
         }
         Ok(config.chapters.clone())
     } else if !cli.positionals.is_empty() {
         Ok(cli.positionals.clone())
     } else {
-        Err(crate::opt_err(
-            "weavon build: no chapters or input files declared in weavon.yaml.",
+        Err(opt_err!(
+            "weavon build: no chapters or input files declared in weavon.yaml."
         ))
     }
 }
@@ -910,9 +909,11 @@ fn emit_book_target(
                 .iter()
                 .find(|css| weavon::config::is_inline_css(css))
             {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "The {format} target needs a .css file in css, and '{css}' is not one."
-                )));
+                return Err(opt_err!(
+                    "The {} target needs a .css file in css, and '{}' is not one.",
+                    format,
+                    css
+                ));
             }
             let epub2 = format == FormatId::Epub2;
             let epub_fmt = if epub2 { "epub2" } else { "epub3" };

@@ -191,10 +191,10 @@ impl OutputRecord {
             match self.state_of(path)? {
                 Existing::Missing | Existing::Unchanged => {}
                 Existing::Folder => {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "weavon build: cannot overwrite directory '{}'",
                         path.display()
-                    )));
+                    ));
                 }
                 Existing::Untracked | Existing::Changed | Existing::Interrupted if force => {}
                 Existing::Untracked if can_adopt_legacy => adopted = true,
@@ -205,12 +205,10 @@ impl OutputRecord {
             return Err(self.refusal(&refused));
         }
         if self.damaged_lines > 0 {
-            note(&weavon::ast::join_text!(
-                "[WARNING] weavon build: ignoring ",
+            note(&say!(
+                "[WARNING] weavon build: ignoring {} line(s) of '{}' that Weavon cannot read",
                 self.damaged_lines,
-                " line(s) of '",
-                self.root.join(RECORD_FILE).display(),
-                "' that Weavon cannot read"
+                self.root.join(RECORD_FILE).display()
             ));
         }
         if adopted {
@@ -223,7 +221,7 @@ impl OutputRecord {
     }
 
     fn refusal(&self, refused: &[(&Path, Existing)]) -> BoxError {
-        let mut text = String::from("weavon build: refusing to overwrite ");
+        let mut text = String::from(cold!("weavon build: refusing to overwrite "));
         if let [(path, state)] = refused {
             let _ = write!(text, "'{}': {}.", path.display(), reason(*state));
         } else {
@@ -243,22 +241,22 @@ impl OutputRecord {
         }
         if refused.iter().any(|(_, s)| *s == Existing::Changed) {
             text.push_str(
-                "\nhint: copy your changes into the source file, then delete the output file or pass '--force' to replace it.",
+                cold!("\nhint: copy your changes into the source file, then delete the output file or pass '--force' to replace it."),
             );
         }
         if refused.iter().any(|(_, s)| *s == Existing::Interrupted) {
-            text.push_str(
-                "\nhint: check the file, then delete it or pass '--force' to replace it.",
-            );
+            text.push_str(cold!(
+                "\nhint: check the file, then delete it or pass '--force' to replace it."
+            ));
         }
         if refused.iter().any(|(_, s)| *s == Existing::SymbolicLink) {
             text.push_str(
-                "\nhint: remove the link or choose another '--output-dir'. Weavon does not write through a link, also with '--force'.",
+                cold!("\nhint: remove the link or choose another '--output-dir'. Weavon does not write through a link, also with '--force'."),
             );
         }
         if refused.iter().any(|(_, s)| *s == Existing::Untracked) {
             text.push_str(
-                "\nhint: move the file away, choose another '--output-dir', or pass '--force' to replace it.",
+                cold!("\nhint: move the file away, choose another '--output-dir', or pass '--force' to replace it."),
             );
         }
         crate::opt_err(&text)
@@ -312,23 +310,23 @@ impl OutputRecord {
         if !removed.is_empty() {
             let one = removed.len() == 1;
             let why = match (rule, one) {
-                (Prune::SourceGone, true) => "its source file is gone",
-                (Prune::SourceGone, false) => "their source files are gone",
-                (Prune::NotPlanned, true) => "this build does not make it",
-                (Prune::NotPlanned, false) => "this build does not make them",
+                (Prune::SourceGone, true) => cold!("its source file is gone"),
+                (Prune::SourceGone, false) => cold!("their source files are gone"),
+                (Prune::NotPlanned, true) => cold!("this build does not make it"),
+                (Prune::NotPlanned, false) => cold!("this build does not make them"),
             };
-            note(&format!(
-                "removed {} from '{}' because {why}: {}",
+            note(&say!(
+                "removed {} from '{}' because {}: {}",
                 count_files(removed.len()),
                 self.root.display(),
+                why,
                 list_names(&removed)
             ));
         }
         for path in kept {
-            note(&weavon::ast::join_text!(
-                "kept '",
-                self.root.join(path).display(),
-                "' because it changed after Weavon wrote it; Weavon no longer tracks this file"
+            note(&say!(
+                "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file",
+                self.root.join(path).display()
             ));
         }
         Ok(())
@@ -364,9 +362,10 @@ impl OutputRecord {
         let pending = self.root.join(PENDING_FILE);
         if self.dirty {
             if let Err(error) = self.save() {
-                note(&format!(
-                    "[WARNING] weavon build: cannot write '{}': {error}",
-                    self.root.join(RECORD_FILE).display()
+                note(&say!(
+                    "[WARNING] weavon build: cannot write '{}': {}",
+                    self.root.join(RECORD_FILE).display(),
+                    error
                 ));
                 return;
             }
@@ -388,7 +387,7 @@ impl OutputRecord {
     fn save(&self) -> Result<()> {
         let record = self.root.join(RECORD_FILE);
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(crate::opt_err("the record is a symbolic link"));
+            return Err(opt_err!("the record is a symbolic link"));
         }
         let mut entries: Vec<&Entry> = self.entries.values().collect();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
@@ -594,24 +593,24 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     record.interrupted = interrupted;
     record.finish();
     if recovered > 0 {
-        note(&weavon::ast::join_text!(
-            "recorded ",
+        note(&say!(
+            "recorded {} in '{}' that an interrupted build wrote",
             count_files(recovered),
-            " in '",
-            root.display(),
-            "' that an interrupted build wrote"
+            root.display()
         ));
     }
 }
 
 fn reason(state: Existing) -> &'static str {
     match state {
-        Existing::Changed => "the file changed after Weavon wrote it",
-        Existing::SymbolicLink => "the path is a symbolic link",
+        Existing::Changed => cold!("the file changed after Weavon wrote it"),
+        Existing::SymbolicLink => cold!("the path is a symbolic link"),
         Existing::Interrupted => {
-            "a build stopped while it wrote this file, so Weavon cannot tell if you changed it"
+            cold!(
+                "a build stopped while it wrote this file, so Weavon cannot tell if you changed it"
+            )
         }
-        _ => "Weavon has no record that it wrote this file",
+        _ => cold!("Weavon has no record that it wrote this file"),
     }
 }
 

@@ -4,11 +4,9 @@ use crate::BoxError;
 use crate::Result;
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::error::pandoc_exit_codes;
-use weavon::shared::IntoText;
 
 use crate::cold_text::{LOCAL_CONVERT_HELP, local};
 #[cfg(feature = "server")]
@@ -41,7 +39,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         return Ok(0);
     }
     if weavon::ast::is_name!(topic, "help" | "-h" | "--help") {
-        write_stdout_text("Usage: weavon help [COMMAND | --all]\n\n")?;
+        write_stdout_text(cold!("Usage: weavon help [COMMAND | --all]\n\n"))?;
         write_stdout_text(&info::native_help())?;
         return Ok(0);
     }
@@ -50,12 +48,12 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     }
     if topic == "version" {
         write_stdout(
-            b"Usage: weavon version\n\nPrints the Weavon version, features, and default user data directory.\nIf a regular file named 'version' exists in the current directory, weavon converts that file instead.\nUse 'weavon --version' to always print the version.\n",
+            cold!("Usage: weavon version\n\nPrints the Weavon version, features, and default user data directory.\nIf a regular file named 'version' exists in the current directory, weavon converts that file instead.\nUse 'weavon --version' to always print the version.\n").as_bytes(),
         )?;
         return Ok(0);
     }
     if topic == "selftest" {
-        write_stdout(selftest::USAGE.as_bytes())?;
+        write_stdout(selftest::usage_text().as_bytes())?;
         return Ok(0);
     }
     if topic == "convert" {
@@ -78,10 +76,11 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
 
 fn unknown(topic: &str) -> BoxError {
     let hint = native::hints::subcommand_hint(topic)
-        .map(|near| weavon_data::concat3("\nhint: did you mean 'weavon help ", near, "'?"))
-        .unwrap_or_else(|| "\nhint: run 'weavon --help' to list available commands".to_owned());
-    Error::Option(weavon_data::concat4("error: unknown command '", topic, "'", &hint).into_text())
-        .into()
+        .map(|near| say!("\nhint: did you mean 'weavon help {}'?", near))
+        .unwrap_or_else(|| {
+            cold!("\nhint: run 'weavon --help' to list available commands").to_owned()
+        });
+    opt_err!("error: unknown command '{}'{}", topic, hint)
 }
 
 const EXIT_CODES: &[(&str, i32)] = &[
@@ -162,14 +161,18 @@ pub(crate) fn usage(word: &str) -> Cow<'static, str> {
     }
 }
 
-const INFORMATION: &str = "--bash-completion --completion --help-all --list-extensions \
+fn information_options() -> &'static str {
+    cold!(
+        "--bash-completion --completion --help-all --list-extensions \
      --list-highlight-languages --list-highlight-styles --list-input-formats \
      --list-output-formats --print-default-data-file --print-default-template -D \
-     --print-highlight-style --version -v";
+     --print-highlight-style --version -v"
+    )
+}
 
 fn refused(command: &str) -> &'static str {
     match command {
-        "watch" => "--output-dir --depfile --jobs -j",
+        "watch" => cold!("--output-dir --depfile --jobs -j"),
         _ => "",
     }
 }
@@ -210,7 +213,7 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
                     }
                     let hidden = |flag| {
                         name != "convert"
-                            && [INFORMATION, refused(name)]
+                            && [information_options(), refused(name)]
                                 .iter()
                                 .any(|list| list.split(' ').any(|option| option == flag))
                     };

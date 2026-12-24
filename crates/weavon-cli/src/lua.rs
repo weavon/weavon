@@ -477,8 +477,8 @@ fn read_init(
             .map_err(|error| InitFailure::Read(path.clone(), error))?,
         weavon_lua::LoadDecision::Load(bytes) => bytes,
         weavon_lua::LoadDecision::Refuse(message) => {
-            return Err(InitFailure::Refused(weavon::ast::join_text!(
-                "Couldn't load 'init.lua':\n",
+            return Err(InitFailure::Refused(say!(
+                "Couldn't load 'init.lua':\n{}",
                 message
             )));
         }
@@ -692,10 +692,9 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
         .map_err(|error| crate::io_err_fmt(format_args!("<stdin>: {error}")))?;
         if bytes.len() > max_bytes {
             return Err(weavon::Error::Lua(
-                weavon::ast::join_text!(
-                    "cannot read stdin: the file is larger than ",
-                    max_bytes,
-                    " bytes"
+                say!(
+                    "cannot read stdin: the file is larger than {} bytes",
+                    max_bytes
                 )
                 .into_text(),
             )

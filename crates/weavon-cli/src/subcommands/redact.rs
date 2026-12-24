@@ -75,9 +75,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "metadata" => RedactProfile::Metadata,
                         "all" | "full" => RedactProfile::All,
                         _ => {
-                            return Err(crate::opt_err(
-                                "Use pii, secrets, metadata or all with --profile.",
-                            ));
+                            return Err(opt_err!("Use pii, secrets, metadata or all with --profile."));
                         }
                     };
                 },
@@ -85,11 +83,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--terms-file" => {
                     let path = args.value(name, value)?;
                     if path == "-" {
-                        return Err(crate::opt_err("Specify a file path for --terms-file."));
+                        return Err(opt_err!("Specify a file path for --terms-file."));
                     }
                     let bytes = read_bytes(Some(&path), &mut context)?;
                     let terms = std::str::from_utf8(&bytes)
-                        .map_err(|_| crate::opt_err("The terms file must use UTF-8."))?;
+                        .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
                     rule.terms.extend(
                         terms
                             .trim_start_matches('\u{feff}')
@@ -104,7 +102,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     report_format = Some(match args.text(name, value)? {
                         "text" => false,
                         "json" => true,
-                        _ => return Err(crate::opt_err("Use text or json with --report.")),
+                        _ => return Err(opt_err!("Use text or json with --report.")),
                     });
                 },
                 "--ignore-case"
@@ -127,11 +125,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     if dry_run && verify {
-        return Err(crate::opt_err(
-            "--verify cannot be combined with --dry-run because no output is written.",
+        return Err(opt_err!(
+            "--verify cannot be combined with --dry-run because no output is written."
         ));
     }
-    let input = input.ok_or_else(|| crate::opt_err("Specify an input for redact."))?;
+    let input = input.ok_or_else(|| opt_err!("Specify an input for redact."))?;
     refuse_output_over_input(&input, output.as_deref())?;
     let input_bytes = read_bytes(Some(&input), &mut context)?;
     let input_name = if input == "-" { "" } else { input.as_str() };
@@ -265,8 +263,8 @@ fn pdf_in_place(
     }
     #[cfg(not(feature = "pdf-edit"))]
     let _ = (input, rule, tokens, scrubs_metadata);
-    Err(crate::opt_err(
-        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o.",
+    Err(opt_err!(
+        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o."
     ))
 }
 
@@ -310,11 +308,7 @@ fn redacted_bytes(
             if FormatId::from_name(&spec.name).is_none() {
                 return Error::UnknownWriter(spec.name.clone());
             }
-            crate::opt_err(&weavon::ast::join_text!(
-                "weavon redact cannot write ",
-                spec.name,
-                ". Use -o or -t with a format such as docx, pdf, html or markdown."
-            ))
+            opt_err!("weavon redact cannot write {}. Use -o or -t with a format such as docx, pdf, html or markdown.", spec.name)
             .into()
         })?;
         let mut options = WriterOptions::default();
@@ -403,7 +397,7 @@ fn write_metadata(
     };
     let bytes = writer.write(&doc, options, context)?.into_bytes();
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| crate::app_err("The Markdown writer returned invalid UTF-8."))?;
+        .map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))?;
     out.str(if matches!(value, MetaValue::MetaInlines(_)) {
         text.trim_end_matches('\n')
     } else {
@@ -561,19 +555,17 @@ fn warn_about_images(unchecked: usize, skipped: usize) {
         ));
     }
     if skipped != 0 {
-        note(&weavon_data::concat3(
-            "Warning: Omitted ",
-            &skipped.to_string(),
-            " malformed images during redaction.",
+        note(&say!(
+            "Warning: Omitted {} malformed images during redaction.",
+            skipped.to_string()
         ));
     }
 }
 
 fn unchecked_warning(count: usize) -> String {
-    weavon_data::concat3(
-        "redact cannot check ",
-        &count.to_string(),
-        " image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+    say!(
+        "redact cannot check {} image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+        count.to_string()
     )
 }
 
@@ -606,7 +598,7 @@ fn report_text(
             w.field_usize("skipped_images", report.skipped_images);
             let mut warning = String::new();
             if report.skipped_images != 0 {
-                warning.push_str("Omitted malformed images during redaction. ");
+                warning.push_str(cold!("Omitted malformed images during redaction. "));
             }
             if unchecked_images != 0 {
                 warning.push_str(&unchecked_warning(unchecked_images));
@@ -670,8 +662,8 @@ fn report_text(
         for (name, count) in [
             ("Metadata keys", report.metadata_keys.len()),
             ("JPEG images", report.exif_images),
-            ("PNG and GIF images", report.other_scrubbed_images),
-            ("Omitted malformed images", report.skipped_images),
+            (cold!("PNG and GIF images"), report.other_scrubbed_images),
+            (cold!("Omitted malformed images"), report.skipped_images),
             ("Unchecked images", unchecked_images),
         ] {
             let _ = writeln!(text, "{name} {count}");

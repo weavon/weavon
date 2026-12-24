@@ -89,13 +89,13 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     cli.keep_going |= json.enabled();
 
     let template_path = cli.template_path.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
+        opt_err!("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
     })?;
     let data_path = cli.data_path.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify a dataset with --data FILE.\nTry weavon merge --help for more information.")
+        opt_err!("weavon merge: specify a dataset with --data FILE.\nTry weavon merge --help for more information.")
     })?;
     let output_dir = cli.output_dir.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify an output directory with --output-dir DIR.\nTry weavon merge --help for more information.")
+        opt_err!("weavon merge: specify an output directory with --output-dir DIR.\nTry weavon merge --help for more information.")
     })?;
 
     let pdf_engine = cli
@@ -105,9 +105,10 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     for css in &cli.css {
         if !css.starts_with("http://") && !css.starts_with("https://") && !Path::new(css).is_file()
         {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon merge: --css file '{css}' does not exist."
-            )));
+            return Err(opt_err!(
+                "weavon merge: --css file '{}' does not exist.",
+                css
+            ));
         }
     }
 
@@ -122,9 +123,10 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
         &mut load_ctx,
     )?;
     if template_bytes.contains(&0) {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{template_path}' appears to be binary (contains NUL bytes)."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' appears to be binary (contains NUL bytes).",
+            template_path
+        ));
     }
     let template_source = decode(template_path, &template_bytes, &mut load_ctx)?;
     let template_format = template_format(&cli, template_path, &template_source)?;
@@ -260,8 +262,8 @@ fn filename_pattern(cli: &MergeCli, explicit_to: Option<&str>) -> Result<String>
     Ok(match cli.filename.as_deref() {
         Some(pattern) => {
             if pattern.trim().is_empty() {
-                return Err(crate::opt_err(
-                    "weavon merge: --filename pattern must not be empty.",
+                return Err(opt_err!(
+                    "weavon merge: --filename pattern must not be empty."
                 ));
             }
             pattern.to_owned()
@@ -362,9 +364,11 @@ fn read_bounded_dyn(reader: &mut dyn std::io::Read, limit: usize, label: &str) -
         .read_to_end(&mut bytes)
         .map_err(|err| crate::io_err_fmt(format_args!("{label}: {err}")))?;
     if bytes.len() > limit {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: {label} exceeds the maximum size of {limit} bytes."
-        )));
+        return Err(app_err!(
+            "weavon merge: {} exceeds the maximum size of {} bytes.",
+            label,
+            limit
+        ));
     }
     Ok(bytes)
 }
@@ -383,8 +387,7 @@ fn read_local_file(path: &str, limit: usize, context: &mut Context) -> Result<Ve
 fn parse_format_spec(spec: &str) -> Result<FormatSpec> {
     if spec.is_empty() || spec.starts_with(['+', '-']) {
         return Err(Error::Format(
-            weavon_data::concat3("weavon merge: invalid format specification '", spec, "'.")
-                .into_text(),
+            say!("weavon merge: invalid format specification '{}'.", spec).into_text(),
         )
         .into());
     }
@@ -397,9 +400,10 @@ fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) ->
             return Ok(());
         }
         if sandbox {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon merge: external --pdf-engine={pdf_engine} is not allowed in --sandbox mode; use --pdf-engine=embedded."
-            )));
+            return Err(opt_err!(
+                "weavon merge: external --pdf-engine={} is not allowed in --sandbox mode; use --pdf-engine=embedded.",
+                pdf_engine
+            ));
         }
         weavon_pdf::resolve_pdf_plan(Some("pdf"), Some(pdf_engine))?;
         return Ok(());

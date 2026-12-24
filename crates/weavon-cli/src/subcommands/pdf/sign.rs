@@ -6,7 +6,7 @@ mod key;
 use crate::Result;
 use std::path::Path;
 
-use weavon::{Error, shared::sha256_hex};
+use weavon::shared::sha256_hex;
 use weavon_trust::{
     CheckLimits, CheckOptions, SignatureDraft, SigningPolicy, Verdict, check_signatures,
 };
@@ -92,30 +92,29 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let dest = match (options.in_place, &options.output, expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
-            return Err(Error::Option(
-                "Use --in-place with --expect-sha256 and without -o.".into(),
-            )
-            .into());
+            return Err(opt_err!(
+                "Use --in-place with --expect-sha256 and without -o."
+            ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(input.with_extension("signed.pdf")),
     };
     let signer = key::Signer::read(key, options.certificates.as_deref())?;
     if signer.is_p256() && !options.policy.allow_p256 {
-        return Err(failed(
-            "The key is on the curve P-256. Use a P-384 key, or give --allow-p256 when the receiver cannot check P-384",
-        ));
+        return Err(failed(cold!(
+            "The key is on the curve P-256. Use a P-384 key, or give --allow-p256 when the receiver cannot check P-384"
+        )));
     }
     let time = current_time()?;
     let (first, last) = signer.validity;
     if !(first..=last).contains(&time) {
-        return Err(failed(
-            "The certificate of the key is not valid at the time of the signature",
-        ));
+        return Err(failed(cold!(
+            "The certificate of the key is not valid at the time of the signature"
+        )));
     }
     let source = read(input, MAX_BYTES)?;
     if expected.is_some_and(|hash| !sha256_hex(&source).eq_ignore_ascii_case(hash)) {
-        return Err(failed("The SHA-256 digest does not match the file."));
+        return Err(failed(cold!("The SHA-256 digest does not match the file.")));
     }
     let limits = limits(false);
     let check = CheckOptions {
@@ -140,7 +139,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         let own = reports.iter().find(|report| report.field == draft.field);
         match own.map(|report| report.verdict()) {
             Some(Verdict::Valid) => Ok(()),
-            _ => Err(failed("The new signature did not pass its check")),
+            _ => Err(failed(cold!("The new signature did not pass its check"))),
         }
     })?;
     Ok(0)

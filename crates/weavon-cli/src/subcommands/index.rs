@@ -25,18 +25,18 @@ impl Job {
             Job::Index => "weavon index",
             Job::Grep => "weavon grep",
             Job::Read => "weavon read",
-            Job::Vault => "weavon build --to vault",
-            Job::Citations => "weavon inspect --citations",
-            Job::Schema => "weavon extract --schema",
+            Job::Vault => cold!("weavon build --to vault"),
+            Job::Citations => cold!("weavon inspect --citations"),
+            Job::Schema => cold!("weavon extract --schema"),
         }
     }
 }
 
 pub(super) fn summary(command: Subcommand) -> Option<&'static str> {
     Some(match command {
-        Subcommand::Index => "Build or update the search index of a folder",
-        Subcommand::Grep => "Find the documents and blocks that hold words",
-        Subcommand::Read => "Read a document or one part of it in a token limit",
+        Subcommand::Index => cold!("Build or update the search index of a folder"),
+        Subcommand::Grep => cold!("Find the documents and blocks that hold words"),
+        Subcommand::Read => cold!("Read a document or one part of it in a token limit"),
         _ => return None,
     })
 }
@@ -90,10 +90,10 @@ pub(super) fn run(job: Job, arguments: &[String]) -> Result<i32> {
     #[cfg(not(feature = "index"))]
     {
         let _ = arguments;
-        Err(crate::opt_err_fmt(format_args!(
+        Err(opt_err!(
             "{} needs the `index` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.",
             job.command()
-        )))
+        ))
     }
 }
 
@@ -103,7 +103,9 @@ pub(super) fn usage(job: Job) -> &'static str {
     #[cfg(not(feature = "index"))]
     {
         let _ = job;
-        "This weavon program has no `index` feature. The default build has it, but this program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.\n"
+        cold!(
+            "This weavon program has no `index` feature. The default build has it, but this program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.\n"
+        )
     }
 }
 
@@ -113,22 +115,28 @@ pub(super) fn options(command: Subcommand) -> &'static str {
     }
     match command {
         Subcommand::Build => {
-            "\
+            cold!(
+                "\
 \x20     --to vault           Write an offline search page for a folder.
       --title TEXT         With --to vault, the title of the search page.
 "
+            )
         }
         Subcommand::Inspect => {
-            "\
+            cold!(
+                "\
 \x20     --citations      Print the citation graph of a folder.
   -t, --to FORMAT      With --citations, json or dot. The default is json.
   -o, --output FILE    With --citations, write to FILE.
 "
+            )
         }
         Subcommand::Extract => {
-            "\
+            cold!(
+                "\
 \x20     --schema SCHEMA     Print the fields of a JSON Schema as a JSON object.
 "
+            )
         }
         _ => "",
     }

@@ -194,21 +194,17 @@ pub(crate) fn this_program() -> io::Result<std::path::PathBuf> {
 pub(crate) fn child_isolation() -> crate::Result<weavon_server::worker::Isolation> {
     this_program()
         .map(weavon_server::worker::Isolation::Children)
-        .map_err(|error| {
-            crate::app_err_fmt(format_args!(
-                "the path of this program is not known: {error}"
-            ))
-        })
+        .map_err(|error| app_err!("the path of this program is not known: {}", error))
 }
 
 #[cfg(feature = "server")]
 pub(crate) fn serve_child(arguments: &[String]) -> i32 {
     let [kind, limit] = arguments else {
-        let _ = crate::stderr::text("weavon: a worker needs a kind and a limit\n");
+        let _ = crate::stderr::text(cold!("weavon: a worker needs a kind and a limit\n"));
         return 2;
     };
     let Ok(limit) = limit.parse::<u64>() else {
-        let _ = crate::stderr::text("weavon: the limit of a worker is not a number\n");
+        let _ = crate::stderr::text(cold!("weavon: the limit of a worker is not a number\n"));
         return 2;
     };
     let served = Watcher::start(MemoryLimit::from_bytes(limit), OnStop::Mark).and_then(|watcher| {
@@ -221,7 +217,7 @@ pub(crate) fn serve_child(arguments: &[String]) -> i32 {
     match served {
         Ok(()) => 0,
         Err(error) => {
-            let _ = crate::stderr::text(&weavon::ast::join_text!("weavon: worker: ", error, "\n"));
+            let _ = crate::stderr::text(&say!("weavon: worker: {}\n", error));
             1
         }
     }

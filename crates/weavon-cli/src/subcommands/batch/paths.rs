@@ -60,10 +60,7 @@ pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<
                         if symlinks > MAX_SYMLINKS {
                             return Err(std::io::Error::new(
                                 std::io::ErrorKind::InvalidInput,
-                                weavon::ast::join_text!(
-                                    path.display(),
-                                    ": too many levels of symbolic links"
-                                ),
+                                say!("{}: too many levels of symbolic links", path.display()),
                             ));
                         }
                         let target = std::fs::read_link(&resolved)?;
@@ -115,17 +112,17 @@ pub(in crate::subcommands) fn ensure_within_root(
     display: &str,
 ) -> Result<PathBuf> {
     if candidate.as_os_str().is_empty() {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: empty path for {label}."
-        )));
+        return Err(opt_err!("weavon build: empty path for {}.", label));
     }
     let resolved = resolve_real_path(candidate)
         .map_err(|error| crate::io_error(display, "canonicalize", &error))?;
     if !resolved.starts_with(canonical_root) {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: {label} '{display}' resolves outside allowed root '{}'",
+        return Err(opt_err!(
+            "weavon build: {} '{}' resolves outside allowed root '{}'",
+            label,
+            display,
             canonical_root.display()
-        )));
+        ));
     }
     Ok(resolved)
 }

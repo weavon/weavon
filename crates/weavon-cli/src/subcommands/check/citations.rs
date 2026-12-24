@@ -64,7 +64,7 @@ impl<'a> CitationCheck<'a> {
 
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         match (self.wanted, self.sources.is_empty()) {
-            (false, false) => Err(crate::opt_err("--source needs --citations.")),
+            (false, false) => Err(opt_err!("--source needs --citations.")),
             (wanted, _) => Ok(wanted.then_some("citations").into_iter().collect()),
         }
     }
@@ -111,7 +111,7 @@ impl<'a> CitationCheck<'a> {
         }
         let text = match checks.len() {
             0 => String::new(),
-            count => format!("Quotes checked against their sources: {count}\n"),
+            count => say!("Quotes checked against their sources: {}\n", count),
         };
         Ok(Some(Detail {
             name: "citations",
@@ -149,7 +149,7 @@ impl<'a> CitationCheck<'a> {
             diagnostics.push(Diagnostic::new(
                 "W_CITATION_BIBLIOGRAPHY",
                 Severity::Warning,
-                "The citation keys have no check because the sandbox reads no bibliography.",
+                cold!("The citation keys have no check because the sandbox reads no bibliography."),
             ));
             return Ok(());
         }
@@ -164,10 +164,11 @@ impl<'a> CitationCheck<'a> {
             project.trust.is_trusted() && !project.config.base.bibliography.is_empty()
         });
         if !has_project_file {
-            let message = format!("The document names no bibliography for {}.", cited(&keys.0));
+            let message = say!("The document names no bibliography for {}.", cited(&keys.0));
             diagnostics.push(
-                Diagnostic::new("W_CITATION_BIBLIOGRAPHY", Severity::Error, message)
-                    .with_help("add a bibliography field to the metadata of the document"),
+                Diagnostic::new("W_CITATION_BIBLIOGRAPHY", Severity::Error, message).with_help(
+                    cold!("add a bibliography field to the metadata of the document"),
+                ),
             );
         }
         Ok(())
@@ -205,7 +206,7 @@ impl<'a> CitationCheck<'a> {
             diagnostics.push(Diagnostic::new(
                 "W_QUOTE_UNCHECKED",
                 Severity::Info,
-                format!(
+                say!(
                     "The quotes of {} have no check because no --source has their text.",
                     cited(&missing)
                 ),
@@ -216,7 +217,7 @@ impl<'a> CitationCheck<'a> {
             ..QuoteOptions::default()
         };
         let checks = verify(&sources, &quotes, &options, &mut || true)
-            .map_err(|error| crate::opt_err_fmt(format_args!("weavon check: {error}")))?;
+            .map_err(|error| opt_err!("weavon check: {}", error))?;
         let pairs = quotes.iter().zip(&checks);
         diagnostics.extend(pairs.filter_map(|(quote, check)| finding(quote, check)));
         Ok((quotes, checks))
@@ -282,13 +283,13 @@ fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
     let source = passage.map_or_else(String::new, |found| cited([&found.source]));
     let (code, severity, message) = match check.verdict {
         Verdict::Altered => {
-            let mut message = format!("The quote \"{text}\" is not the text of {source}.");
+            let mut message = say!("The quote \"{}\" is not the text of {}.", text, source);
             for change in check.changes.iter().take(3) {
                 let (new, old) = (excerpt(&change.quote), excerpt(&change.source));
                 message.push_str(&match (new.is_empty(), old.is_empty()) {
-                    (true, _) => format!(" It leaves out \"{old}\"."),
-                    (_, true) => format!(" It adds \"{new}\"."),
-                    _ => format!(" It has \"{new}\" and the source has \"{old}\"."),
+                    (true, _) => say!(" It leaves out \"{}\".", old),
+                    (_, true) => say!(" It adds \"{}\".", new),
+                    _ => say!(" It has \"{}\" and the source has \"{}\".", new, old),
                 });
             }
             ("W_QUOTE_ALTERED", Severity::Error, message)
@@ -296,17 +297,25 @@ fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
         Verdict::Misattributed => (
             "W_QUOTE_SOURCE",
             Severity::Error,
-            format!("The quote \"{text}\" is in {source} and not in {sources}."),
+            say!(
+                "The quote \"{}\" is in {} and not in {}.",
+                text,
+                source,
+                sources
+            ),
         ),
         Verdict::NotFound if quote.sources.is_empty() => (
             "W_QUOTE_NOT_FOUND",
             Severity::Warning,
-            format!("The quote \"{text}\" has no citation and is in no source."),
+            say!(
+                "The quote \"{}\" has no citation and is in no source.",
+                text
+            ),
         ),
         Verdict::NotFound => (
             "W_QUOTE_NOT_FOUND",
             Severity::Error,
-            format!("The quote \"{text}\" is not in {sources}."),
+            say!("The quote \"{}\" is not in {}.", text, sources),
         ),
         // A printed page number can differ from the number of the page in the
         // file, so this is no error.
@@ -314,16 +323,21 @@ fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
             let page = passage.and_then(|found| Some(*found.place.pages.as_ref()?.start()));
             let message = match page {
                 Some(page) => {
-                    format!("The quote \"{text}\" is on page {page} of the file of {source}.")
+                    say!(
+                        "The quote \"{}\" is on page {} of the file of {}.",
+                        text,
+                        page,
+                        source
+                    )
                 }
-                None => format!("The cited place is not in the file of {sources}."),
+                None => say!("The cited place is not in the file of {}.", sources),
             };
             ("W_QUOTE_PLACE", Severity::Warning, message)
         }
         Verdict::Unchecked => (
             "W_QUOTE_UNCHECKED",
             Severity::Warning,
-            format!("The quote \"{text}\" is too long for the check."),
+            say!("The quote \"{}\" is too long for the check.", text),
         ),
         _ => return None,
     };

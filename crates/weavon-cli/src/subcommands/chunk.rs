@@ -84,16 +84,20 @@ pub(super) fn check_chunk_options(
         ..
     } = *options;
     if max_tokens == 0 {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon {command}: --max-tokens must be 1 or more."
-        )));
+        return Err(opt_err!(
+            "weavon {}: --max-tokens must be 1 or more.",
+            command
+        ));
     }
     // The default overlap (64) is at most half of a smaller chunk, so only
     // an explicit --overlap must be less than --max-tokens.
     if overlap_given && overlap_tokens >= max_tokens {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon {command}: --overlap ({overlap_tokens}) must be less than --max-tokens ({max_tokens})."
-        )));
+        return Err(opt_err!(
+            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).",
+            command,
+            overlap_tokens,
+            max_tokens
+        ));
     }
     Ok(())
 }

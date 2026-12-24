@@ -99,7 +99,7 @@ fn yaml_quoted(text: &str) -> String {
 /// Without a Markdown reader the text becomes words and spaces.
 fn markdown_meta(text: &str, options: &ReaderOptions, context: &mut Context) -> Result<MetaValue> {
     if let Some(reader) = formats::text_reader("markdown") {
-        let source = weavon_data::concat3("---\nx: ", &(yaml_quoted(text)), "\n---\n");
+        let source = say!("---\nx: {}\n---\n", (yaml_quoted(text)));
         let mut doc = reader.read(&Sources::from_text(&source), options, context)?;
         return Ok(doc
             .meta
@@ -168,22 +168,23 @@ pub(super) fn read_metadata_file(
         })?;
     let entrance = Entrance::MetadataFile { name: path };
     let text = crate::node::decode_text(&bytes)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
     let documents = weavon_yaml::parse_all(&text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let mut meta = Meta::default();
     match documents.as_slice() {
         [] => {}
         [only] if only.is_null() => {}
         [first, ..] => {
             let Kind::Mapping(entries) = &first.kind else {
-                return Err(crate::parse_err_fmt(format_args!(
-                    "Error at \"{path}\" (line 1, column 1):\nexpected YAML object"
-                )));
+                return Err(parse_err!(
+                    "Error at \"{}\" (line 1, column 1):\nexpected YAML object",
+                    path
+                ));
             };
             for (key, value) in entries {
                 let value = yaml_to_meta(value, options, context)?;
@@ -845,7 +846,7 @@ pub(crate) fn yaml_references(
     };
     let entrance = Entrance::MetadataFile { name: path };
     let root = weavon_yaml::parse(text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     if let Kind::Mapping(entries) = &root.kind {
         for (key, value) in entries {
             if key.as_str() == Some("references")

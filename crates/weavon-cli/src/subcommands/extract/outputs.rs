@@ -4,7 +4,6 @@ use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf, is_separator};
 
-use weavon::Error;
 use weavon::error::io_error;
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
@@ -71,7 +70,7 @@ impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
         let permissions = check_output_file(path, "-o takes")?;
         let temporary =
-            temp_path(Path::new(path)).map_err(|error| Error::Io(error.to_string().into()))?;
+            temp_path(Path::new(path)).map_err(|error| crate::io_err(&error.to_string()))?;
         Ok(Self {
             path,
             permissions,
@@ -110,9 +109,10 @@ impl<'a> Overlay<'a> {
                 .is_none_or(|name| !name.eq_ignore_ascii_case(".svg")),
         };
         if path.is_empty() || path == "-" || !allowed {
-            return Err(crate::opt_err_fmt(format_args!(
-                "--overlay takes a folder or a .svg file, not '{path}'."
-            )));
+            return Err(opt_err!(
+                "--overlay takes a folder or a .svg file, not '{}'.",
+                path
+            ));
         }
         let folder = !target.extension().is_some_and(is_svg);
         refuse_links_and_files(if folder {
@@ -152,10 +152,7 @@ impl<'a> Overlay<'a> {
                 && name.eq_ignore_ascii_case(other)
                 && crate::convert::same_file(&file, records)
             {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "-o and --overlay both write {}.",
-                    file.display()
-                )));
+                return Err(opt_err!("-o and --overlay both write {}.", file.display()));
             }
         }
         Ok(())
@@ -170,7 +167,7 @@ impl<'a> Overlay<'a> {
     ) -> Result<()> {
         let boxes = found.overlay_boxes(input)?;
         let svg = render_overlay_svg(page, &boxes, &OverlayOptions::default())
-            .map_err(|error| Error::Parse(format!("page {}: {error}", page.number.get()).into()))?;
+            .map_err(|error| crate::parse_err(&format!("page {}: {error}", page.number.get())))?;
         let file = self.file(page.number);
         rollback.parent_folder(&file)?;
         rollback
@@ -184,10 +181,7 @@ impl<'a> Overlay<'a> {
 }
 
 fn exists(file: &Path) -> BoxError {
-    crate::opt_err_fmt(format_args!(
-        "{} exists. Give --overlay a new name.",
-        file.display()
-    ))
+    opt_err!("{} exists. Give --overlay a new name.", file.display())
 }
 
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
@@ -199,8 +193,9 @@ fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
     } else {
         "not a folder"
     };
-    Err(crate::opt_err_fmt(format_args!(
-        "--overlay takes a folder or a .svg file, but {} is {refused}.",
-        folder.display()
-    )))
+    Err(opt_err!(
+        "--overlay takes a folder or a .svg file, but {} is {}.",
+        folder.display(),
+        refused
+    ))
 }

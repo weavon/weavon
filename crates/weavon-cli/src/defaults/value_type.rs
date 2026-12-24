@@ -25,13 +25,13 @@ pub enum EnumKind {
 impl EnumKind {
     fn error_prefix(self) -> &'static str {
         match self {
-            EnumKind::Wrap => "Unknown wrap method",
-            EnumKind::Division => "Unknown top level division",
-            EnumKind::Changes => "Unknown track changes method",
-            EnumKind::Location => "Unknown reference location",
-            EnumKind::Caption => "Unknown caption position",
-            EnumKind::Obfuscation => "Unknown obfuscation method",
-            EnumKind::Cite => "Unknown citation method:",
+            EnumKind::Wrap => cold!("Unknown wrap method"),
+            EnumKind::Division => cold!("Unknown top level division"),
+            EnumKind::Changes => cold!("Unknown track changes method"),
+            EnumKind::Location => cold!("Unknown reference location"),
+            EnumKind::Caption => cold!("Unknown caption position"),
+            EnumKind::Obfuscation => cold!("Unknown obfuscation method"),
+            EnumKind::Cite => cold!("Unknown citation method:"),
         }
     }
 
@@ -190,7 +190,8 @@ pub(super) fn decode(node: &Node, kind: ValueType) -> std::result::Result<Decode
                 // not a string gives the error of the string attempt.
                 if !items.iter().all(NodeExt::is_string) {
                     return Err((
-                        "parsing Text failed, expected String, but encountered Array".to_owned(),
+                        cold!("parsing Text failed, expected String, but encountered Array")
+                            .to_owned(),
                         node.mark(),
                     ));
                 }
@@ -228,24 +229,20 @@ pub(super) fn decode(node: &Node, kind: ValueType) -> std::result::Result<Decode
             Value::String(name) if kind.accepts(name) => Decoded::Name(name.to_owned()),
             Value::String(name) => {
                 return Err((
-                    weavon_data::concat5(
-                        "When parsing Text.Pandoc.App.Opt.",
+                    say!(
+                        "When parsing Text.Pandoc.App.Opt.{} expected a String with the tag of a constructor but got {}.",
                         kind.type_name(),
-                        " expected a String with the tag of a constructor but got ",
-                        name,
-                        ".",
+                        name
                     ),
                     node.mark(),
                 ));
             }
             _ => {
                 return Err((
-                    weavon_data::concat5(
-                        "When parsing Text.Pandoc.App.Opt.",
+                    say!(
+                        "When parsing Text.Pandoc.App.Opt.{} expected String but got {}.",
                         kind.type_name(),
-                        " expected String but got ",
-                        node.type_name(),
-                        ".",
+                        node.type_name()
                     ),
                     node.mark(),
                 ));

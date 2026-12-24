@@ -73,15 +73,15 @@ impl AssetOptStats {
         } else {
             0.0
         };
-        Some(format!(
-            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {:.1}%)",
+        Some(say!(
+            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {}%)",
             self.unique,
             self.deduplicated,
             self.resized,
             self.bytes_before,
             self.bytes_after,
             saved,
-            pct
+            format_args!("{:.1}", pct)
         ))
     }
 }
@@ -270,7 +270,8 @@ impl AssetOptimizer {
         size: u64,
         emit: impl FnOnce() -> Result<EmittedAsset>,
     ) -> Result<Arc<EmittedAsset>> {
-        let lock_error = |_| Error::ShouldNeverHappen("asset optimizer lock poisoned".into_text());
+        let lock_error =
+            |_| Error::ShouldNeverHappen(cold!("asset optimizer lock poisoned").into_text());
         let slot = {
             let mut state = self.state.lock().map_err(lock_error)?;
             state.stats.references += 1;
@@ -306,9 +307,10 @@ impl AssetOptimizer {
             && name_comps.next().is_none()
             && !file_name.contains(['/', '\\', '\0']);
         if !valid_name {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: invalid optimized asset filename '{file_name}'"
-            )));
+            return Err(opt_err!(
+                "weavon build: invalid optimized asset filename '{}'",
+                file_name
+            ));
         }
 
         let canonical_root =
@@ -335,11 +337,11 @@ impl AssetOptimizer {
             .strip_prefix(&self.approved_output_root)
             .or_else(|_| self.assets_dir.strip_prefix(&canonical_root))
             .map_err(|_| {
-                crate::opt_err_fmt(format_args!(
+                opt_err!(
                     "weavon build: assets directory '{}' escapes output directory '{}'",
                     self.assets_dir.display(),
                     canonical_root.display()
-                ))
+                )
             })?;
         let mut probe = canonical_root.clone();
         for comp in rel_assets.components() {
@@ -349,19 +351,19 @@ impl AssetOptimizer {
                     if let Ok(meta) = std::fs::symlink_metadata(&probe)
                         && meta.file_type().is_symlink()
                     {
-                        return Err(crate::opt_err_fmt(format_args!(
+                        return Err(opt_err!(
                             "weavon build: assets directory '{}' traverses symlink '{}'",
                             self.assets_dir.display(),
                             probe.display()
-                        )));
+                        ));
                     }
                 }
                 Component::CurDir => {}
                 _ => {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "weavon build: assets directory '{}' escapes output directory",
                         self.assets_dir.display()
-                    )));
+                    ));
                 }
             }
         }
@@ -381,21 +383,21 @@ impl AssetOptimizer {
             crate::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
         })?;
         if !canon_assets.starts_with(&canon_root_after) {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: assets directory '{}' escapes output directory '{}'",
                 canon_assets.display(),
                 canon_root_after.display()
-            )));
+            ));
         }
 
         let dest_path = canon_assets.join(file_name);
         if let Ok(meta) = std::fs::symlink_metadata(&dest_path)
             && meta.file_type().is_symlink()
         {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: refusing to overwrite symlink asset '{}'",
                 dest_path.display()
-            )));
+            ));
         }
         super::batch::ensure_within_root(
             &canon_root_after,

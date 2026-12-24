@@ -43,8 +43,9 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
         } else if let Some(pack) = FONT_PACKS.iter().find(|pack| pack.id == id) {
             wanted.push(pack.id);
         } else {
-            return Err(usage_error(&format!(
-                "unknown font pack '{id}' (choose {})",
+            return Err(usage_error(&say!(
+                "unknown font pack '{}' (choose {})",
+                id,
                 font_pack_choices()
             )));
         }
@@ -57,10 +58,9 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
         selected.extend(OFFICE_FONTS.iter().flat_map(|font| font.files()));
     }
     if selected.is_empty() {
-        return Err(usage_error(&weavon::ast::join_text!(
-            "expected a font pack name (",
-            font_pack_choices(),
-            ")"
+        return Err(usage_error(&say!(
+            "expected a font pack name ({})",
+            font_pack_choices()
         )));
     }
     Ok(selected)
@@ -123,7 +123,7 @@ pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
 }
 
 pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
-    let mut out = weavon::ast::join_text!("Font pack folder: ", fonts_dir.display(), "\n");
+    let mut out = say!("Font pack folder: {}\n", fonts_dir.display());
     for pack in packs {
         let installed = is_installed(pack, &fonts_dir.join(pack.filename));
         let state = if installed {
@@ -171,10 +171,12 @@ pub(super) fn install_packs(
         };
         let actual = sha256_hex(&body);
         if actual != pack.sha256 {
-            return Err(crate::app_err_fmt(format_args!(
+            return Err(app_err!(
                 "weavon setup --fonts {}: SHA-256 mismatch (expected {}, got {})",
-                pack.id, pack.sha256, actual
-            )));
+                pack.id,
+                pack.sha256,
+                actual
+            ));
         }
         let tmp = write_private_temp(fonts_dir, pack.filename, &body)
             .map_err(|error| crate::io_error(&fonts_dir.to_string_lossy(), "writeFile", &error))?;
@@ -211,10 +213,13 @@ fn archive_member<'a>(
     };
     font_archive::extract(&archives[index].1, pack.url, member, MAX_FONT_PACK_BYTES).map_err(
         |reason| {
-            crate::app_err_fmt(format_args!(
-                "weavon setup --fonts {}: {member} in {}: {reason}",
-                pack.id, pack.url
-            ))
+            app_err!(
+                "weavon setup --fonts {}: {} in {}: {}",
+                pack.id,
+                member,
+                pack.url,
+                reason
+            )
         },
     )
 }
@@ -254,12 +259,7 @@ pub(super) fn download(
                 .unwrap_or_else(|error| http_error(error.to_string()))
         })?;
     if bytes.len() as u64 > max_bytes {
-        return Err(http_error(weavon::ast::join_text!(
-            "the response exceeds ",
-            max_bytes,
-            " bytes"
-        ))
-        .into());
+        return Err(http_error(say!("the response exceeds {} bytes", max_bytes)).into());
     }
     Ok(bytes)
 }
@@ -282,20 +282,13 @@ pub(super) fn open_download(
         message: message.into_text(),
     };
     if crate::native::offline_from_env() {
-        return Err(http_error(weavon::ast::join_text!(
-            "WEAVON_OFFLINE is set, so weavon setup cannot download ",
-            what,
-            ". Unset WEAVON_OFFLINE, or give --from DIR with a folder of the downloaded files"
-        ))
+        return Err(http_error(say!("WEAVON_OFFLINE is set, so weavon setup cannot download {}. Unset WEAVON_OFFLINE, or give --from DIR with a folder of the downloaded files", what))
         .into());
     }
     if !host.supports_single_hop_fetch() {
-        return Err(http_error(weavon::ast::join_text!(
-            "cannot download ",
-            what,
-            " without following redirects"
-        ))
-        .into());
+        return Err(
+            http_error(say!("cannot download {} without following redirects", what)).into(),
+        );
     }
     let fetch = |host: &mut dyn Host, url: &str| {
         let request = FetchRequest {
@@ -317,27 +310,22 @@ pub(super) fn open_download(
         (response, body) = fetch(host, &target)?;
     }
     if (300..400).contains(&response.status) {
-        return Err(http_error(format!(
-            "Refused HTTP {} redirect for {what} to {}",
+        return Err(http_error(say!(
+            "Refused HTTP {} redirect for {} to {}",
             response.status,
+            what,
             response.location.as_deref().unwrap_or("an unknown URL")
         ))
         .into());
     }
     if !response.is_success() {
-        return Err(http_error(weavon::ast::join_text!(
-            "HTTP ",
-            response.status,
-            " while downloading ",
-            what
-        ))
-        .into());
+        return Err(http_error(say!("HTTP {} while downloading {}", response.status, what)).into());
     }
     Ok(body)
 }
 
 fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
-    let what = weavon_data::concat3("font pack '", pack.id, "'");
+    let what = say!("font pack '{}'", pack.id);
     download(pack.url, &what, MAX_FONT_PACK_BYTES, host)
 }
 
@@ -345,29 +333,29 @@ fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
 /// [`MAX_FONT_PACK_BYTES`] bytes.
 fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
     let path = folder.join(pack.filename);
-    weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize))
-        .map_err(|error| {
-            let shown = path.display();
-            let message = if error.kind() == std::io::ErrorKind::NotFound {
-                let step = match pack.member {
-                    Some(member) => format!("Extract {member} of {} into that folder", pack.url),
-                    None => weavon::ast::join_text!("Download ", pack.url, " to that folder"),
-                };
-                format!(
-                    "weavon setup --fonts {} --from {}: {shown} does not exist.\n{step} first.",
-                    pack.id,
-                    folder.display(),
-                )
-            } else {
-                format!(
-                    "weavon setup --fonts {}: {}",
-                    pack.id,
-                    at_path(&path, &error)
-                )
+    weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize)).map_err(|error| {
+        let shown = path.display();
+        let message = if error.kind() == std::io::ErrorKind::NotFound {
+            let step = match pack.member {
+                Some(member) => say!("Extract {} of {} into that folder", member, pack.url),
+                None => say!("Download {} to that folder", pack.url),
             };
-            Error::App(message.into_text())
-        })
-        .map_err(Into::into)
+            say!(
+                "weavon setup --fonts {} --from {}: {} does not exist.\n{} first.",
+                pack.id,
+                folder.display(),
+                shown,
+                step
+            )
+        } else {
+            say!(
+                "weavon setup --fonts {}: {}",
+                pack.id,
+                at_path(&path, &error)
+            )
+        };
+        crate::app_err(&message)
+    })
 }
 
 /// Creates a new file at `path` that only the owner can read and write.
@@ -411,6 +399,6 @@ pub(super) fn write_private_temp(dir: &Path, name: &str, bytes: &[u8]) -> std::i
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        "no free temporary file name",
+        cold!("no free temporary file name"),
     ))
 }

@@ -34,7 +34,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--columns" => {
                     options.columns = args.number(name, value)?;
                     if options.columns == 0 {
-                        return Err(crate::opt_err("Use a --columns width of 1 or more."));
+                        return Err(opt_err!("Use a --columns width of 1 or more."));
                     }
                 },
                 "--wrap" => {
@@ -44,9 +44,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "auto" => WrapOption::WrapAuto,
                         "none" => WrapOption::WrapNone,
                         _ => {
-                            return Err(crate::opt_err_fmt(format_args!(
-                                "weavon fmt: unknown --wrap value '{value}'. The values are preserve, auto and none."
-                            )));
+                            return Err(opt_err!("weavon fmt: unknown --wrap value '{}'. The values are preserve, auto and none.", value));
                         }
                     };
                 },
@@ -76,9 +74,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if check {
             if result.changed {
                 needs_change = true;
-                crate::write_stdout(
-                    weavon_data::concat3("would reformat ", name, "\n").as_bytes(),
-                )?;
+                crate::write_stdout(say!("would reformat {}\n", name).as_bytes())?;
             }
         } else if in_place {
             if result.changed {

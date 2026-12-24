@@ -131,16 +131,11 @@ impl Loaded {
                 warn(&weavon::ast::join_text!(name, ": ", what));
             }
             for key in &skipped {
-                warn(&weavon::ast::join_text!(
-                    name,
-                    ": '",
-                    key,
-                    "' needs trust and was skipped"
-                ));
+                warn(&say!("{}: '{}' needs trust and was skipped", name, key));
             }
-            warn(&weavon::ast::join_text!(
-                name,
-                ": run 'weavon trust' to trust the file and its scripts"
+            warn(&say!(
+                "{}: run 'weavon trust' to trust the file and its scripts",
+                name
             ));
         }
         Applied {
@@ -191,14 +186,11 @@ impl ConfigTo {
             (None, _) => Some(self.format),
             (Some(_), _) if !self.from_profile => None,
             (Some(out), Some(file)) if out == FormatId::Pdf && name != out => {
-                warn(&weavon::ast::join_text!(
-                    file.name,
-                    ": 'to' needs trust and was skipped"
-                ));
+                warn(&say!("{}: 'to' needs trust and was skipped", file.name));
                 if !file.hinted {
-                    warn(&weavon::ast::join_text!(
-                        file.name,
-                        ": run 'weavon trust' to trust the file and its scripts"
+                    warn(&say!(
+                        "{}: run 'weavon trust' to trust the file and its scripts",
+                        file.name
                     ));
                 }
                 None
@@ -262,9 +254,7 @@ pub fn load(
         );
     let Some(path) = discover(&start, host) else {
         if let Some(profile) = &native.profile {
-            return Err(crate::opt_err_fmt(format_args!(
-                "--profile {profile} needs a weavon.yaml file, and none was found from '{start}' up to the folder with .git."
-            )).into());
+            return Err(opt_err!("--profile {} needs a weavon.yaml file, and none was found from '{}' up to the folder with .git.", profile, start).into());
         }
         return Ok(None);
     };
@@ -353,9 +343,9 @@ pub fn parent_folder(path: &str) -> String {
 pub(crate) fn discover(start: &str, host: &mut dyn Host) -> Option<String> {
     let found = discover_config(start, host);
     for path in &found.skipped {
-        warn(&weavon::ast::join_text!(
-            path,
-            " is not a regular file, so Weavon skipped it"
+        warn(&say!(
+            "{} is not a regular file, so Weavon skipped it",
+            path
         ));
     }
     found.path
@@ -405,9 +395,9 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
         .extend(config.syntax_definitions.iter().cloned());
     for css in &config.css {
         if css.contains('{') {
-            warn(
-                "'css' with inline CSS applies only to 'weavon build', so this conversion skips it",
-            );
+            warn(cold!(
+                "'css' with inline CSS applies only to 'weavon build', so this conversion skips it"
+            ));
             continue;
         }
         let path = std::path::Path::new(css);

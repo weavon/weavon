@@ -52,7 +52,7 @@ pub(super) fn compile_layout_template(
     weavon_templates::Template::compile(path, &text, crate::CLI_MAX_NESTING_DEPTH, &mut no_partials)
         .map_err(|err| match err {
             weavon_templates::CompileError::Partial(inner) => inner,
-            other => crate::parse_err_fmt(format_args!("weavon merge: template '{path}': {other}")),
+            other => parse_err!("weavon merge: template '{}': {}", path, other),
         })
 }
 
@@ -246,11 +246,11 @@ fn render_and_write_row(
     let target_path =
         verify_output_confinement(shared.approved_output_root, &plan.relative, plan.index)?;
     if target_path != plan.output_path {
-        return Err(crate::opt_err_fmt(format_args!(
+        return Err(opt_err!(
             "weavon merge: row {}: output path '{}' changed during execution.",
             plan.index + 1,
             plan.relative
-        )));
+        ));
     }
     write_bytes_atomic(&target_path, &bytes)?;
     Ok(bytes.len())
@@ -485,10 +485,10 @@ fn load_cached_default_template(
     ) {
         source = source.replacen(
             "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &weavon::ast::join_text!(
+            &weavon_data::concat3(
                 "<meta name=\"generator\" content=\"weavon ",
                 weavon::WEAVON_VERSION,
-                "\" />"
+                "\" />",
             ),
             1,
         );
@@ -523,12 +523,14 @@ pub(super) fn collect_worker_results(
                     results.push(res);
                 } else {
                     results.push(
-                        planned.error_result("worker lock poisoned before recording row result"),
+                        planned.error_result(cold!(
+                            "worker lock poisoned before recording row result"
+                        )),
                     );
                 }
             }
             Ok(None) if worker_panicked || !stopped_early => {
-                results.push(planned.error_result("worker failed to complete row"));
+                results.push(planned.error_result(cold!("worker failed to complete row")));
             }
             Ok(None) => {}
         }

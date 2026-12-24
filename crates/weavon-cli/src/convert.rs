@@ -105,11 +105,10 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> BoxError 
             path,
             weavon::error::FileFailure::Output,
             &std::io::ErrorKind::IsADirectory.into(),
-            weavon_data::concat4(
+            say!(
+                "{}: {}: inappropriate type (Is a directory)",
                 path,
-                ": ",
-                operation,
-                ": inappropriate type (Is a directory)",
+                operation
             )
             .into_text(),
         )
@@ -331,16 +330,11 @@ fn is_binary_format(name: &str) -> bool {
 #[cold]
 #[inline(never)]
 fn terminal_output_error(format: &str) -> BoxError {
-    Error::App(
-        weavon_data::concat3(
-            "Cannot write ",
-            format,
-            " output to terminal.\n\
+    app_err!(
+        "Cannot write {} output to terminal.\n\
          Specify an output file using the -o option, or use '-o -' to force output to stdout.",
-        )
-        .into_text(),
+        format
     )
-    .into()
 }
 
 /// Runs the conversion with the settings and the input files of the command
@@ -350,14 +344,10 @@ pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
     std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
-        .map_err(|error| {
-            Error::ShouldNeverHappen(
-                weavon::ast::join_text!("The conversion thread: ", error).into(),
-            )
-        })?
+        .map_err(|error| Error::ShouldNeverHappen(say!("The conversion thread: {}", error).into()))?
         .join()
         .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen("The conversion thread stopped.".into()).into())
+            Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
         })?;
     Ok(())
 }
@@ -791,19 +781,17 @@ fn check_written_file(
 #[inline(never)]
 fn overwrite_error(flag: &str, file: &str, role: &str) -> BoxError {
     let what = if flag == "--depfile" {
-        "the dependency file"
+        cold!("the dependency file")
     } else {
         "the report"
     };
     let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
-    message.push_str(&weavon_data::concat5(
-        " file, so ",
+    message.push_str(&say!(
+        " file, so {} would overwrite it. Give {} another file name.",
         what,
-        " would overwrite it. Give ",
-        what,
-        " another file name.",
+        what
     ));
-    Error::Option(message.into_text()).into()
+    crate::opt_err(&message)
 }
 
 /// Returns `true` when two paths name the same file.

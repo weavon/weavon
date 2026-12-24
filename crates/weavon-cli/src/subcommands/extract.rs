@@ -55,8 +55,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             Arg::Option(name, _)
                 if weavon::ast::is_name!(name, "--stream" | "--pages" | "--overlay") =>
             {
-                return Err(crate::opt_err(
-                    "--stream, --pages and --overlay need the `pdf-edit` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features pdf-edit`.",
+                return Err(opt_err!(
+                    "--stream, --pages and --overlay need the `pdf-edit` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features pdf-edit`."
                 ));
             }
             Arg::Option(name, value) => weavon::ast::match_name! { name,
@@ -94,20 +94,20 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         Some(FormatId::Markdown | FormatId::LlmMarkdown | FormatId::Json)
     ) && format.as_str() != "chunks"
     {
-        return Err(crate::opt_err(
-            "Use markdown, llm-markdown, json or chunks with --format.",
+        return Err(opt_err!(
+            "Use markdown, llm-markdown, json or chunks with --format."
         ));
     }
     if format == "chunks" {
         super::chunk::check_chunk_options("extract", &chunks, overlap_given)?;
     }
-    let input = input.ok_or_else(|| crate::opt_err("Specify an input for extract."))?;
+    let input = input.ok_or_else(|| opt_err!("Specify an input for extract."))?;
     refuse_output_over_input(&input, output.as_deref())?;
     #[cfg(feature = "pdf-edit")]
     let reads_pages = request.check(&input, output.as_deref(), load.from.as_deref())?;
     let ocr = match (ocr, ocr_max_pages) {
         (Some(argv), max_pages) => Some((argv, max_pages.unwrap_or(usize::MAX))),
-        (None, Some(_)) => return Err(crate::opt_err("Use --ocr-max-pages with --ocr.")),
+        (None, Some(_)) => return Err(opt_err!("Use --ocr-max-pages with --ocr.")),
         (None, None) => None,
     };
     if json.enabled()
@@ -118,11 +118,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(timeout as u64))
         .filter(|_| timeout != 0)
-        .ok_or_else(|| crate::opt_err("Specify a positive timeout in seconds."))?;
+        .ok_or_else(|| opt_err!("Specify a positive timeout in seconds."))?;
     let host: Box<dyn Host> = if is_http_url(&input) {
         if !allow_network || crate::native::offline_from_env() {
-            return Err(crate::opt_err(
-                "Use --allow-network and disable offline mode for URL input.",
+            return Err(opt_err!(
+                "Use --allow-network and disable offline mode for URL input."
             ));
         }
         validate_url(&input, "").map_err(|message| Error::Http {
@@ -279,7 +279,7 @@ fn read_document(
         && (bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(b"Rar!\x1a\x07"))
     {
         require_tool("7z")?;
-        return Err(crate::opt_err("Extract the archive with 7z first."));
+        return Err(opt_err!("Extract the archive with 7z first."));
     }
     let mut envelope_facts = envelope.then(|| Facts::of_input(&bytes, &name));
     let (argv, max_pages) = match ocr {
@@ -311,7 +311,7 @@ fn read_document(
     };
     let spec = formats::format_spec_with_mode(format, CompatMode::Native);
     if spec.name != FormatId::Pdf {
-        return Err(crate::opt_err("Use --ocr with PDF input."));
+        return Err(opt_err!("Use --ocr with PDF input."));
     }
     let mut options = ReaderOptions::default();
     options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
@@ -356,9 +356,11 @@ fn read_document(
     }
     if ocr.skipped > 0 && !json {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
-        note(&format!(
-            "Warning: --ocr-max-pages={max_pages} skipped OCR on {} scanned page{plural}.",
-            ocr.skipped
+        note(&say!(
+            "Warning: --ocr-max-pages={} skipped OCR on {} scanned page{}.",
+            max_pages,
+            ocr.skipped,
+            plural
         ));
     }
     if load.clean {
@@ -559,12 +561,7 @@ impl Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, context) {
             Ok(input) => input,
             Err(error) => {
-                self.fail(&weavon::ast::join_text!(
-                    "OCR skipped page ",
-                    number,
-                    ". ",
-                    error
-                ));
+                self.fail(&say!("OCR skipped page {}. {}", number, error));
                 return None;
             }
         };
@@ -603,28 +600,20 @@ impl Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                self.fail(&weavon::ast::join_text!(
-                    "OCR failed on page ",
-                    number,
-                    ". ",
-                    error
-                ));
+                self.fail(&say!("OCR failed on page {}. {}", number, error));
                 return None;
             }
         };
         if result.exit_code != 0 {
-            self.fail(&format!(
-                "OCR failed on page {number} with exit code {}.",
+            self.fail(&say!(
+                "OCR failed on page {} with exit code {}.",
+                number,
                 result.exit_code
             ));
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            self.fail(&weavon::ast::join_text!(
-                "OCR returned invalid UTF-8 on page ",
-                number,
-                "."
-            ));
+            self.fail(&say!("OCR returned invalid UTF-8 on page {}.", number));
             return None;
         };
         Some(text)
@@ -654,10 +643,9 @@ impl PdfPageFallback for Ocr<'_> {
         match ocr_blocks(&text, &mut context) {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
-                self.fail(&weavon::ast::join_text!(
-                    "Weavon cannot read the OCR output of page ",
+                self.fail(&say!(
+                    "Weavon cannot read the OCR output of page {}. {}",
                     number,
-                    ". ",
                     error
                 ));
                 None
@@ -698,7 +686,7 @@ fn command_words(command: &str) -> Result<Vec<Text>> {
     let mut quote = None;
     let mut started = false;
     let mut chars = command.chars();
-    let invalid = || crate::opt_err("Specify an OCR executable and correctly quoted arguments.");
+    let invalid = || opt_err!("Specify an OCR executable and correctly quoted arguments.");
     while let Some(ch) = chars.next() {
         match (ch, quote) {
             ('\\', None | Some('"')) => word.push(chars.next().ok_or_else(invalid)?),
@@ -741,8 +729,7 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
         formats::format_spec_with_mode(writer_name, mode).extensions_with_mode(mode)?;
     options.wrap_text = weavon::WrapOption::WrapNone;
     let bytes = writer.write(doc, &options, context)?.into_bytes();
-    String::from_utf8(bytes)
-        .map_err(|_| crate::app_err("The Markdown writer returned invalid UTF-8."))
+    String::from_utf8(bytes).map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))
 }
 
 fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {

@@ -198,11 +198,7 @@ pub fn list_extensions(format: &str) -> weavon::Result<String> {
     let (default, supported) = (format != FormatId::Pdf)
         .then(|| format_extensions(format))
         .flatten()
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "{format} is not a recognized reader or writer format"
-            ))
-        })?;
+        .ok_or_else(|| opt_err!("{} is not a recognized reader or writer format", format))?;
     let mut text = String::new();
     for name in crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER).lines() {
         if let Some(ext) = weavon::Extension::from_name(name)

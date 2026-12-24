@@ -362,11 +362,7 @@ fn run_cached_citeproc(
             cache
                 .get_or_parse_keyed_with_context(path, &settings, ctx, |bytes, ctx| {
                     let decoded = crate::node::decode_text(bytes).map_err(|error| {
-                        Error::Parse(
-                            error
-                                .report(Entrance::MetadataFile { name: path })
-                                .into_text(),
-                        )
+                        crate::parse_err(&error.report(Entrance::MetadataFile { name: path }))
                     })?;
                     crate::convert::yaml_references(&decoded, path, &md_opts, ctx)
                 })

@@ -23,12 +23,12 @@ pub enum Subsystem {
 /// Returns the error for a feature that needs a missing subsystem.
 pub fn missing(subsystem: Subsystem) -> Error {
     let feature = match subsystem {
-        Subsystem::DataFiles(name) => weavon_data::concat3("the default data file '", &name, "'"),
-        Subsystem::Templates => "templates and standalone output".to_owned(),
+        Subsystem::DataFiles(name) => say!("the default data file '{}'", name),
+        Subsystem::Templates => cold!("templates and standalone output").to_owned(),
         Subsystem::Citeproc => "citation processing".to_owned(),
         Subsystem::ExtractMedia => "--extract-media".to_owned(),
     };
-    crate::app_err_fmt(format_args!("Weavon does not support {feature} yet.")).into()
+    app_err!("Weavon does not support {} yet.", feature).into()
 }
 
 /// Returns a default data file of Pandoc.

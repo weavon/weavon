@@ -76,29 +76,21 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
             inline
                 .clone()
                 .or_else(|| iter.next().cloned())
-                .ok_or_else(|| option_error(&weavon_data::concat2(&*name, " needs a value.")))
+                .ok_or_else(|| option_error(&say!("{} needs a value.", &*name)))
         };
         weavon::ast::match_name! { name,
             "--once" => options.once = true,
             "--interval" => {
                 let text = value(name)?;
                 let millis: u64 = text.parse().map_err(|_| {
-                    option_error(&weavon_data::concat3(
-                        "--interval needs milliseconds, not '",
-                        &text,
-                        "'.",
-                    ))
+                    option_error(&say!("--interval needs milliseconds, not '{}'.", text))
                 })?;
                 options.interval = Duration::from_millis(millis).max(MIN_INTERVAL);
             },
             "--max-rebuilds" => {
                 let text = value(name)?;
                 let count = text.parse().map_err(|_| {
-                    option_error(&weavon_data::concat3(
-                        "--max-rebuilds needs a number, not '",
-                        &text,
-                        "'.",
-                    ))
+                    option_error(&say!("--max-rebuilds needs a number, not '{}'.", text))
                 })?;
                 options.max_rebuilds = Some(count);
             },
@@ -109,9 +101,10 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
 }
 
 fn option_error(message: &str) -> BoxError {
-    crate::opt_err_fmt(format_args!(
-        "weavon watch: {message}\nTry weavon watch --help for more information."
-    ))
+    opt_err!(
+        "weavon watch: {}\nTry weavon watch --help for more information.",
+        message
+    )
 }
 
 /// The state of one tracked file or folder.
@@ -307,20 +300,23 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
 fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&BoxError>) {
     match error {
-        None => note(&format!(
-            "{} {output} in {} ms ({tracked} tracked {})",
+        None => note(&say!(
+            "{} {} in {} ms ({} tracked {})",
             if first { "Built" } else { "Rebuilt" },
+            output,
             started.elapsed().as_millis(),
-            if tracked == 1 { "file" } else { "files" },
+            tracked,
+            if tracked == 1 { "file" } else { "files" }
         )),
         Some(error) => {
             let kept = if !output.is_empty() && Path::new(output).exists() {
-                weavon_data::concat2("kept previous ", output)
+                say!("kept previous {}", output)
             } else {
                 "no output written".to_owned()
             };
-            note(&format!(
-                "Watch error ({kept}): {}",
+            note(&say!(
+                "Watch error ({}): {}",
+                kept,
                 error.to_string().trim_end()
             ));
         }
@@ -449,22 +445,22 @@ fn prepare(
         NativeRun::Convert(settings, positional) => (*settings, positional),
     };
     if settings.native.output_dir.is_some() {
-        return Err(option_error(
-            "--output-dir starts a batch. Use weavon build for a batch.",
-        ));
+        return Err(option_error(cold!(
+            "--output-dir starts a batch. Use weavon build for a batch."
+        )));
     }
     if !settings.native.outputs.is_empty() {
-        return Err(option_error("give one output file with -o OUTPUT."));
+        return Err(option_error(cold!("give one output file with -o OUTPUT.")));
     }
     let Some(output) = settings.output_file.clone().filter(|path| path != "-") else {
-        return Err(option_error("give the output file with -o OUTPUT."));
+        return Err(option_error(cold!("give the output file with -o OUTPUT.")));
     };
     let mut inputs = settings.input_files.clone().unwrap_or_default();
     inputs.extend(positional.iter().cloned());
     if inputs.is_empty() || inputs.iter().any(|input| input == "-") {
-        return Err(option_error(
-            "give an input file. Standard input cannot be watched.",
-        ));
+        return Err(option_error(cold!(
+            "give an input file. Standard input cannot be watched."
+        )));
     }
     Ok(Ok(Prepared {
         settings,

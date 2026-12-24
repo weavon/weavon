@@ -1,7 +1,6 @@
 //! The writer of a conversion, the log and the output files.
 
 use super::*;
-use weavon::shared::IntoText;
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
@@ -111,7 +110,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     create_parent_dirs(dir)?;
     std::fs::create_dir(dir).map_err(|error| io_error(dir, "createDirectory", &error))?;
     let archive_error = |error: weavon_archive::zip::ArchiveError| {
-        Error::Io(weavon_data::concat3(dir, ": ", &error.to_string()).into_text())
+        crate::io_err(&weavon_data::concat3(dir, ": ", &error.to_string()))
     };
     let mut archive = Archive::open(zip, ArchiveLimits::default()).map_err(archive_error)?;
     let names: Vec<String> = archive
@@ -130,11 +129,11 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
                 .split('/')
                 .all(|part| !weavon::ast::is_name!(part, "" | "." | ".."));
         if !safe {
-            return Err(Error::Io(
-                weavon_data::concat3(dir, ": unsafe path in the chunkedhtml archive: ", &name)
-                    .into_text(),
-            )
-            .into());
+            return Err(io_err!(
+                "{}: unsafe path in the chunkedhtml archive: {}",
+                dir,
+                name
+            ));
         }
         let path = Path::new(dir).join(&name);
         let shown = path.to_string_lossy().into_owned();
@@ -330,7 +329,7 @@ pub(super) fn envelope(
     inputs: &[String],
 ) -> Result<Converted> {
     let meta = facts
-        .ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?
+        .ok_or_else(|| opt_err!("weavon: --envelope needs the conversion of an input."))?
         .into_meta();
     let source = match inputs {
         [input] if input != "-" => Some(input.as_str()),
@@ -342,9 +341,7 @@ pub(super) fn envelope(
             _ => None,
         };
         let text = text.ok_or_else(|| {
-            crate::opt_err(
-                "weavon: --envelope needs text output, and this output is not UTF-8 text.",
-            )
+            opt_err!("weavon: --envelope needs text output, and this output is not UTF-8 text.")
         })?;
         Ok(Converted::Bytes(
             crate::envelope::wrap(&text, &meta, source, false)?.into_bytes(),

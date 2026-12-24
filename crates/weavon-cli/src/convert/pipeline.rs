@@ -232,8 +232,8 @@ pub(super) fn convert_with_cache(
         && inputs[0].to_ascii_lowercase().ends_with(".pdf")
     {
         if envelope_facts.is_some() {
-            return Err(crate::opt_err(
-                "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file.",
+            return Err(opt_err!(
+                "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file."
             ));
         }
         return run_standalone_pdf_check(&inputs[0], standard, settings, context);
@@ -291,8 +291,8 @@ pub(super) fn convert_with_cache(
                     .iter()
                     .any(|input| input == "-" || is_http_url(input));
             if later_output && streamed {
-                return Err(crate::opt_err(
-                    "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file.",
+                return Err(opt_err!(
+                    "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file."
                 ));
             }
             let request = ReadRequest {
@@ -423,10 +423,9 @@ fn resolve_formats<'a>(
     let standalone = settings.is_standalone() || pdf_output;
     let mode = settings.native.mode;
     if mode.is_native() && settings.native.pdf_check.is_some() && !pdf_output {
-        return Err(Error::Option(
+        return Err(opt_err!(
             "--pdf-check requires either PDF output (-o FILE.pdf or -t pdf) or a single .pdf input file."
-                .into_text(),
-        ).into());
+        ));
     }
     let default_embedded_pdf = pdf_output
         && mode.is_native()
@@ -454,7 +453,7 @@ fn resolve_formats<'a>(
             content_type: None,
         }),
         (Some(_), _) => {
-            return Err(Error::ShouldNeverHappen("Expected one input file.".into()).into());
+            return Err(Error::ShouldNeverHappen(cold!("Expected one input file.").into()).into());
         }
     };
     let mut plugin = None;
@@ -562,16 +561,11 @@ fn resolve_formats<'a>(
     let (to_spec, pdf_plan) = if embedded_pdf {
         if let Some(writer) = settings.to.as_deref().filter(|to| *to != FormatId::Pdf) {
             let base = format_spec(writer)?.name;
-            return Err(Error::App(
-                weavon_data::concat4(
-                    "pdf-engine ",
-                    weavon_pdf::EMBEDDED_ENGINE,
-                    " is not compatible with output format ",
-                    &base,
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(app_err!(
+                "pdf-engine {} is not compatible with output format {}",
+                weavon_pdf::EMBEDDED_ENGINE,
+                base
+            ));
         }
         (format_spec("latex")?, None)
     } else if pdf_output {
@@ -642,10 +636,10 @@ fn prepare_writer(
             crate::lua::load_custom(&to_spec.name, settings, data_dir, script_options, context)?;
         let kind = script.writer_kind()?;
         if settings.native.envelope && matches!(kind, ScriptKind::Binary) {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon: --envelope needs text output, and {} output is not text.",
                 to_spec.name
-            )));
+            ));
         }
         script_template = script.template(context)?;
         let (mut names, known) = script.extensions(to_spec)?;
@@ -657,7 +651,7 @@ fn prepare_writer(
         let writer = formats::writer_with_mode(&to_spec.name, mode)
             .ok_or(Error::UnknownWriter(to_spec.name.clone()))?;
         let replacement = match FormatId::from_name(to_spec.name.as_str()) {
-            Some(FormatId::Asciidoctor) => Some("use asciidoc instead"),
+            Some(FormatId::Asciidoctor) => Some(cold!("use asciidoc instead")),
             Some(FormatId::MarkdownGithub) => Some("Use gfm instead."),
             _ => None,
         };

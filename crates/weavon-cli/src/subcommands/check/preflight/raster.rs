@@ -172,7 +172,7 @@ pub(super) fn scene(
                         index,
                         image.bbox,
                         UNSUPPORTED,
-                        "The preview cannot decode this image.",
+                        cold!("The preview cannot decode this image."),
                         findings,
                     )?;
                 }

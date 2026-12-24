@@ -90,7 +90,7 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
     let mut blocks = Vec::new();
     while let Some((_, found)) = rest.split_once(BEGIN) {
         let (label, found) = found.split_once("-----")?;
-        let (body, found) = found.split_once(&weavon_data::concat3("-----END ", label, "-----"))?;
+        let (body, found) = found.split_once(&say!("-----END {}-----", label))?;
         rest = found;
         // Only the header lines of RFC 1421 (4.4) have a colon, and a blank
         // line ends them.
@@ -136,16 +136,18 @@ pub(in crate::subcommands) fn certificates(
     blocks: Option<Vec<Block<'_>>>,
 ) -> std::result::Result<Vec<Certificate>, String> {
     let mut found = Vec::new();
-    for block in blocks.ok_or("has a damaged PEM block")? {
+    for block in blocks.ok_or_else(|| cold!("has a damaged PEM block"))? {
         if matches!(block.label, None | Some("CERTIFICATE")) {
-            let der = block.der.ok_or("has a certificate with a password")?;
+            let der = block
+                .der
+                .ok_or_else(|| cold!("has a certificate with a password"))?;
             let certificate = Certificate::from_der(&der.0)
-                .map_err(|error| format!("has a damaged certificate, because {error}"))?;
+                .map_err(|error| say!("has a damaged certificate, because {}", error))?;
             found.push(certificate);
         }
     }
     match found.is_empty() {
-        true => Err("has no certificate".to_owned()),
+        true => Err(cold!("has no certificate").to_owned()),
         false => Ok(found),
     }
 }
@@ -160,9 +162,11 @@ pub(super) fn read_certificates(path: &str, sandbox: bool) -> Result<Vec<Certifi
             .map_err(|error| crate::native::hints::native_io_error(path, &error))?,
     };
     certificates(blocks(&file)).map_err(|problem| {
-        crate::opt_err_fmt(format_args!(
-            "weavon check: {path} {problem}. Give a PEM or DER file with certificates."
-        ))
+        opt_err!(
+            "weavon check: {} {}. Give a PEM or DER file with certificates.",
+            path,
+            problem
+        )
     })
 }
 

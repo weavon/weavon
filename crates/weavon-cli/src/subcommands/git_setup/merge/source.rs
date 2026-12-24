@@ -206,13 +206,13 @@ impl Unseen {
             |count: fn(&Self) -> usize| count(merged) + count(base) != count(ours) + count(theirs);
         let mut missing = Vec::new();
         if has_change(|file| &file.headers) {
-            missing.push("the headers and the footers");
+            missing.push(cold!("the headers and the footers"));
         }
         if has_change(|file| &file.objects) || has_other_count(|file| file.drawings) {
-            missing.push("the pictures, the charts and the shapes");
+            missing.push(cold!("the pictures, the charts and the shapes"));
         }
         if has_other_count(|file| file.breaks) {
-            missing.push("the sections and the page breaks");
+            missing.push(cold!("the sections and the page breaks"));
         }
         if has_change(|file| &file.unmarked_comments)
             || has_other_count(|file| file.resolved_comments)
@@ -258,9 +258,7 @@ pub(super) fn of_merge(
     names: &mut MediaNames,
 ) -> Result<(OfficeShadow, Vec<usize>)> {
     let our_blocks = ours.blocks().ok_or_else(|| {
-        crate::opt_err(
-            "weavon git-setup: Weavon cannot write this merge, because the merged file would lose a part of the file of ours, such as a text box.",
-        )
+        opt_err!("weavon git-setup: Weavon cannot write this merge, because the merged file would lose a part of the file of ours, such as a text box.")
     })?;
     let mut blocks: Vec<_> = merged
         .blocks

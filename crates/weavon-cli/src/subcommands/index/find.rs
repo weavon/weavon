@@ -13,7 +13,9 @@ use super::super::document::{native_context, note, read_bytes};
 use super::Job;
 use super::corpus::{Folder, Source, current_index, index_error, store};
 
-const INDEX_USAGE: &str = "Usage: weavon index [DIR] [OPTIONS]
+fn index_usage() -> &'static str {
+    cold!(
+        "Usage: weavon index [DIR] [OPTIONS]
 
 Builds or updates the search index of the folder DIR in DIR/.weavon/index.
 DIR is the current folder by default. A new run reads again only the files
@@ -23,9 +25,13 @@ Options:
       --rebuild         Read each file again and write a new index.
       --json            Print the summary as a JSON object.
   -h, --help            Show this text.
-";
+"
+    )
+}
 
-const GREP_USAGE: &str = "Usage: weavon grep QUERY [DIR] [OPTIONS]
+fn grep_usage() -> &'static str {
+    cold!(
+        "Usage: weavon grep QUERY [DIR] [OPTIONS]
 
 Finds the documents in the folder DIR that hold each word of QUERY, best
 first. DIR is the current folder by default. Each line gives the address of
@@ -43,9 +49,13 @@ Options:
       --json            Print a JSON object.
   -i, --ignore-case     Ignore letter case (always on).
   -h, --help            Show this text.
-";
+"
+    )
+}
 
-const READ_USAGE: &str = "Usage: weavon read INPUT[#PART] [OPTIONS]
+fn read_usage() -> &'static str {
+    cold!(
+        "Usage: weavon read INPUT[#PART] [OPTIONS]
 
 Prints the text of a document, or of one part of it. weavon grep prints
 the address of a part. PART has one of these forms:
@@ -63,9 +73,13 @@ Options:
       --max-tokens N    The largest token estimate of the text.
       --json            Print a JSON object with each part left out.
   -h, --help            Show this text.
-";
+"
+    )
+}
 
-const VAULT_USAGE: &str = "Usage: weavon build DIR --to vault [OPTIONS]
+fn vault_usage() -> &'static str {
+    cold!(
+        "Usage: weavon build DIR --to vault [OPTIONS]
 
 Writes an offline search page for the documents in the folder DIR. Open
 index.html in a browser. The page needs no server and no network.
@@ -75,9 +89,13 @@ Options:
                         replaces an old vault in this folder.
       --title TEXT      The title of the search page (Search).
   -h, --help            Show this text.
-";
+"
+    )
+}
 
-const CITATIONS_USAGE: &str = "Usage: weavon inspect DIR --citations [OPTIONS]
+fn citations_usage() -> &'static str {
+    cold!(
+        "Usage: weavon inspect DIR --citations [OPTIONS]
 
 Prints the citation graph of the documents in the folder DIR. The graph
 tells which document cites which, by DOI, arXiv identifier or title, and
@@ -88,9 +106,13 @@ Options:
   -t, --to FORMAT       json, or dot for Graphviz (json).
   -o, --output FILE     Write to FILE instead of standard output.
   -h, --help            Show this text.
-";
+"
+    )
+}
 
-const SCHEMA_USAGE: &str = "Usage: weavon extract INPUT --schema SCHEMA [OPTIONS]
+fn schema_usage() -> &'static str {
+    cold!(
+        "Usage: weavon extract INPUT --schema SCHEMA [OPTIONS]
 
 Finds the fields of the JSON Schema in the file SCHEMA in a document, and
 prints a JSON object. data holds each value found, and evidence gives the
@@ -102,18 +124,20 @@ Options:
       --schema SCHEMA   The JSON Schema of the fields.
   -o, --output FILE     Write to FILE instead of standard output.
   -h, --help            Show this text.
-";
+"
+    )
+}
 
 const DEFAULT_HITS: usize = 20;
 
 pub(super) fn usage(job: Job) -> &'static str {
     match job {
-        Job::Index => INDEX_USAGE,
-        Job::Grep => GREP_USAGE,
-        Job::Read => READ_USAGE,
-        Job::Vault => VAULT_USAGE,
-        Job::Citations => CITATIONS_USAGE,
-        Job::Schema => SCHEMA_USAGE,
+        Job::Index => index_usage(),
+        Job::Grep => grep_usage(),
+        Job::Read => read_usage(),
+        Job::Vault => vault_usage(),
+        Job::Citations => citations_usage(),
+        Job::Schema => schema_usage(),
     }
 }
 
@@ -122,9 +146,7 @@ pub(super) fn existing_folder(command: &str, dir: Option<String>) -> Result<Stri
     if Path::new(&dir).is_dir() {
         Ok(dir)
     } else {
-        Err(crate::opt_err_fmt(format_args!(
-            "weavon {command}: {dir} is not a folder."
-        )))
+        Err(opt_err!("weavon {}: {} is not a folder.", command, dir))
     }
 }
 
@@ -138,9 +160,11 @@ pub(super) fn in_folder(dir: &str, path: &str) -> String {
 
 pub(super) fn note_failed(command: &str, dir: &str, failed: &[(String, String)]) {
     for (path, cause) in failed {
-        note(&format!(
-            "weavon {command}: {} gave no text. {cause}",
-            in_folder(dir, path)
+        note(&say!(
+            "weavon {}: {} gave no text. {}",
+            command,
+            in_folder(dir, path),
+            cause
         ));
     }
 }
@@ -183,9 +207,10 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
     if let Err(error) = &stats
         && unreadable_index(error)
     {
-        note(&format!(
-            "weavon index: the index in {} is not valid, so weavon index builds it again. {error}",
-            in_folder(&dir, ".weavon/index")
+        note(&say!(
+            "weavon index: the index in {} is not valid, so weavon index builds it again. {}",
+            in_folder(&dir, ".weavon/index"),
+            error
         ));
         folder = Folder::new(root);
         stats = store.rebuild(&mut folder, &config, &none);
@@ -219,8 +244,9 @@ fn documents(stats: &UpdateStats) -> u32 {
 }
 
 fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
-    let mut text = format!(
-        "The index of {dir} has {} documents. {} added, {} changed, {} removed, {} unchanged.\n",
+    let mut text = say!(
+        "The index of {} has {} documents. {} added, {} changed, {} removed, {} unchanged.\n",
+        dir,
         documents(stats),
         stats.added,
         stats.updated,
@@ -228,7 +254,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
         stats.unchanged
     );
     if failed > 0 {
-        text.push_str(&weavon::ast::join_text!(failed, " files gave no text.\n"));
+        text.push_str(&say!("{} files gave no text.\n", failed));
     }
     text
 }
@@ -312,7 +338,7 @@ fn grep_options(arguments: &[String]) -> Result<GrepOptions> {
     }
     options.query = query
         .filter(|query| !query.trim().is_empty())
-        .ok_or_else(|| crate::opt_err("weavon grep: give the words to find."))?;
+        .ok_or_else(|| opt_err!("weavon grep: give the words to find."))?;
     Ok(options)
 }
 
@@ -321,9 +347,7 @@ fn block_kind(name: &str) -> Result<BlockKind> {
         "title" => Ok(BlockKind::Title),
         "heading" => Ok(BlockKind::Heading),
         "body" => Ok(BlockKind::Body),
-        _ => Err(crate::opt_err_fmt(format_args!(
-            "weavon grep: --kind takes title, heading or body, not '{name}'."
-        ))),
+        _ => Err(opt_err!("weavon grep: --kind takes title, heading or body, not '{}'.", name)),
     }
 }
 
@@ -345,9 +369,11 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
             .load(&config, &none)
             .map_err(index_error)?
             .ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "weavon grep: {dir} has no index. Run weavon index {dir} first."
-                ))
+                opt_err!(
+                    "weavon grep: {} has no index. Run weavon index {} first.",
+                    dir,
+                    dir
+                )
             })?
     } else {
         let (index, folder) = current_index(root, &config)?;
@@ -444,11 +470,9 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             },
         }
     }
-    let input = input.ok_or_else(|| crate::opt_err("weavon read: give a file to read."))?;
+    let input = input.ok_or_else(|| opt_err!("weavon read: give a file to read."))?;
     if max_tokens == Some(0) {
-        return Err(crate::opt_err(
-            "weavon read: --max-tokens must be 1 or more.",
-        ));
+        return Err(opt_err!("weavon read: --max-tokens must be 1 or more."));
     }
     let (path, part) = read_target(&input)?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
@@ -476,12 +500,10 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         && read.text.is_empty()
         && !read.is_complete()
     {
-        note(&weavon::ast::join_text!(
-            "weavon read: ",
+        note(&say!(
+            "weavon read: {} tokens hold no part of {}. Give a larger --max-tokens.",
             max_tokens,
-            " tokens hold no part of ",
-            input,
-            ". Give a larger --max-tokens."
+            input
         ));
     }
     let report = if json {
@@ -511,9 +533,11 @@ fn read_target(input: &str) -> Result<(String, Option<Part>)> {
     match input.parse::<Locator>() {
         Ok(locator) => Ok((locator.path().to_owned(), Some(locator.part().clone()))),
         Err(_) if is_file(input) => Ok((input.to_owned(), None)),
-        Err(error) => Err(crate::opt_err_fmt(format_args!(
-            "weavon read: {input} is not a valid address. {error}"
-        ))),
+        Err(error) => Err(opt_err!(
+            "weavon read: {} is not a valid address. {}",
+            input,
+            error
+        )),
     }
 }
 

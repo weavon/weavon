@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 
-use weavon::Error;
-
 pub(super) const SUMMARY: &str = "Edit DOCX, XLSX and PPTX files";
-pub(super) const USAGE: &str = r#"Usage: weavon edit OPERATION FILE [--FIELD VALUE]... [-o OUT]
+pub(super) fn usage_text() -> &'static str {
+    cold!(
+        "Usage: weavon edit OPERATION FILE [--FIELD VALUE]... [-o OUT]
        weavon edit FILE --ops SPEC [-o OUT]
 
 DOCX operations:
@@ -29,7 +29,7 @@ PPTX operations:
   chart --slide N --spec CHART
 
 Each FIELD is also a key of a JSON operation, for example
-{"op": "set-cell", "at": "Data/B2", "value": 42}. A set-cell VALUE in JSON
+{\"op\": \"set-cell\", \"at\": \"Data/B2\", \"value\": 42}. A set-cell VALUE in JSON
 number form, such as 42 or -1.5, is a number. Use --type text to keep it as
 text. SPEC is a JSON file, or -
 for standard input, with one operation or a list of operations. The edit
@@ -49,7 +49,9 @@ Options:
       --expect-sha256 HASH
                           Stop when HASH is not the SHA-256 of the input.
   -h, --help              Show this text.
-"#;
+"
+    )
+}
 
 mod args;
 mod ops;
@@ -72,7 +74,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let job = args::parse(args)?;
     let path = Path::new(job.file);
     let format = ops::Format::of(job.file)?;
-    let ops = ops::parse(&job.spec, format).map_err(|error| Error::Option(error.into()))?;
+    let ops = ops::parse(&job.spec, format).map_err(|error| crate::opt_err(&error))?;
     let source = read(path, MAX_BYTES)?;
     if matches!(job.dest, Destination::Replace(_))
         && std::fs::metadata(path)
@@ -80,7 +82,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
             .permissions()
             .readonly()
     {
-        return Err(app(format!(
+        return Err(app(say!(
             "{} is read-only. Make it writable to edit it in place.",
             path.display()
         )));
@@ -89,21 +91,21 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .expected
         .is_some_and(|hash| !weavon::shared::sha256_hex(&source).eq_ignore_ascii_case(hash))
     {
-        return Err(app("The SHA-256 digest does not match the file."));
+        return Err(app(cold!("The SHA-256 digest does not match the file.")));
     }
     let id = path.display().to_string();
     let mut bytes = Cow::Borrowed(source.as_slice());
     for (at, op) in ops.iter().enumerate() {
         let edited = ops::apply(op, &bytes, &id).map_err(|error| match ops.len() {
             1 => app(error),
-            _ => app(format!("Operation {}: {error}", at + 1)),
+            _ => app(say!("Operation {}: {}", at + 1, error)),
         })?;
         bytes = Cow::Owned(edited);
     }
     WORDING.publish(path, &source, bytes, &job.dest, &|saved| {
         package::check(&source, &saved).map_err(app)?;
         if read(path, source.len())? != source {
-            return Err(app("The input file changed during the edit."));
+            return Err(app(cold!("The input file changed during the edit.")));
         }
         Ok(())
     })?;
@@ -111,5 +113,5 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
 }
 
 fn app(message: impl fmt::Display) -> BoxError {
-    Error::App(message.to_string().into()).into()
+    crate::app_err(&message.to_string())
 }

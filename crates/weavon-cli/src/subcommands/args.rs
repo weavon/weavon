@@ -5,8 +5,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use weavon::shared::IntoText;
-use weavon::{Error, did_you_mean};
+use weavon::did_you_mean;
 
 /// One argument.
 pub(super) enum Arg<'a> {
@@ -66,10 +65,11 @@ impl<'a> Args<'a> {
         inline
             .or_else(|| self.rest.next().map(String::as_str))
             .ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "weavon {}: option `{name}' requires an argument",
-                    self.command
-                ))
+                opt_err!(
+                    "weavon {}: option `{}' requires an argument",
+                    self.command,
+                    name
+                )
             })
     }
 
@@ -77,10 +77,12 @@ impl<'a> Args<'a> {
     pub(super) fn number(&mut self, name: &str, inline: Option<&'a str>) -> Result<usize> {
         let value = self.text(name, inline)?;
         value.parse().map_err(|_| {
-            crate::opt_err_fmt(format_args!(
-                "weavon {}: option `{name}' needs a whole number, not '{value}'",
-                self.command
-            ))
+            opt_err!(
+                "weavon {}: option `{}' needs a whole number, not '{}'",
+                self.command,
+                name,
+                value
+            )
         })
     }
 
@@ -88,36 +90,37 @@ impl<'a> Args<'a> {
     pub(super) fn flag(&self, name: &str, inline: Option<&str>) -> Result<()> {
         match inline {
             None => Ok(()),
-            Some(_) => Err(crate::opt_err_fmt(format_args!(
-                "weavon {}: option `{name}' doesn't allow an argument",
-                self.command
-            ))),
+            Some(_) => Err(opt_err!(
+                "weavon {}: option `{}' doesn't allow an argument",
+                self.command,
+                name
+            )),
         }
     }
 
     /// Returns the error for an unknown option, with a "did you mean?" hint.
     pub(super) fn unknown(&self, name: &str) -> BoxError {
-        let mut message =
-            weavon_data::concat5("weavon ", self.command, ": unknown option ", name, ".");
+        let mut message = say!("weavon {}: unknown option {}.", self.command, name);
         if let Some(near) = name.strip_prefix("--").and_then(|long| {
             let mut known = self.known.split_ascii_whitespace();
             did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
         }) {
-            message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
+            message.push_str(&say!("\nDid you mean '--{}'?", near));
         }
-        message.push_str(&weavon::ast::join_text!(
-            "\nTry weavon ",
-            self.command,
-            " --help for more information."
+        message.push_str(&say!(
+            "\nTry weavon {} --help for more information.",
+            self.command
         ));
-        Error::Option(message.into_text()).into()
+        crate::opt_err(&message)
     }
 
     /// Returns the error for an extra input.
     pub(super) fn extra(&self, input: &str) -> BoxError {
-        crate::opt_err_fmt(format_args!(
-            "weavon {}: unexpected argument '{input}'.\nTry weavon {} --help for more information.",
-            self.command, self.command
-        ))
+        opt_err!(
+            "weavon {}: unexpected argument '{}'.\nTry weavon {} --help for more information.",
+            self.command,
+            input,
+            self.command
+        )
     }
 }

@@ -324,12 +324,7 @@ pub(crate) fn compile_with_refs(
             }
             CompileError::Partial(error) => error.into(),
             CompileError::TooDeep => Error::Template(
-                weavon_data::concat3(
-                    "'",
-                    &(template.path),
-                    "': the template is nested too deeply",
-                )
-                .into_text(),
+                say!("'{}': the template is nested too deeply", (template.path)).into_text(),
             ),
         })?;
     Ok((compiled, refs))
@@ -382,9 +377,11 @@ pub fn variables(
             VarValue::Text(text) => add(&mut vars, name, Val::text(text.as_str())),
             VarValue::Json(json) => {
                 let value = json_val(json, max_depth).ok_or_else(|| {
-                    crate::app_err_fmt(format_args!(
-                            "The value of the template variable '{name}' has more than {max_depth} levels."
-                        ))
+                    app_err!(
+                        "The value of the template variable '{}' has more than {} levels.",
+                        name,
+                        max_depth
+                    )
                 })?;
                 vars.insert(name.as_str(), value);
             }

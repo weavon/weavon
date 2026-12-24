@@ -4,9 +4,8 @@ use crate::Result;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use weavon::shared::IntoText;
 
-use weavon::{Error, did_you_mean};
+use weavon::did_you_mean;
 
 use super::args::{Arg, Args};
 
@@ -45,17 +44,11 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
         "invoice" => ("invoice", ct::LOCAL_INIT_INVOICE),
         "report" => ("report", ct::LOCAL_INIT_REPORT),
         _ => {
-            let mut msg = weavon_data::concat5(
-                "weavon init: unknown template '",
-                name,
-                "'. Available templates: ",
-                &TEMPLATE_NAMES.join(", "),
-                ".",
-            );
+            let mut msg = say!("weavon init: unknown template '{}'. Available templates: {}.", name, TEMPLATE_NAMES.join(", "));
             if let Some(near) = did_you_mean(&lower, TEMPLATE_NAMES.iter().copied()) {
                 weavon_data::push3(&mut msg, "\nDid you mean '", near, "'?");
             }
-            return Err(Error::Option(msg.into_text()).into());
+            return Err(crate::opt_err(&msg));
         }
     };
     let files = ct::local(chunk)
@@ -94,9 +87,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         write_template_files(&base, &files, force)?;
         let listed: Vec<String> = files.iter().map(|f| display_path(&base, f.path)).collect();
         crate::write_stdout(
-            format!(
-                "Created '{canonical}' project ({} files):\n  {}\n\n\
+            say!(
+                "Created '{}' project ({} files):\n  {}\n\n\
                  Build with:\n  weavon build\n",
+                canonical,
                 files.len(),
                 listed.join("\n  ")
             )
@@ -118,13 +112,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     write_starter(&path, force)?;
     let shown = path.display();
     crate::write_stdout(
-        format!(
-            "Created {shown} with the profiles web, pdf and llm.\n\
+        say!(
+            "Created {} with the profiles web, pdf and llm.\n\
              \n\
              Try these next\n\
              \x20\x20weavon notes.md --profile web -o notes.html\n\
              \x20\x20weavon build .\n\
-             \x20\x20weavon doctor\n"
+             \x20\x20weavon doctor\n",
+            shown
         )
         .as_bytes(),
     )?;
@@ -159,27 +154,26 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
         match std::fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
-                    return Err(crate::app_err_fmt(format_args!(
+                    return Err(app_err!(
                         "weavon init: refuses to write through symlink '{}'",
                         cur.display()
-                    )));
+                    ));
                 }
                 if !is_last {
                     if !meta.is_dir() {
-                        return Err(crate::app_err_fmt(format_args!(
+                        return Err(app_err!(
                             "weavon init: '{}' exists and is not a directory",
                             cur.display()
-                        )));
+                        ));
                     }
                 } else if meta.is_dir() {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon init: {shown} is an existing directory"
-                    )));
+                    return Err(app_err!("weavon init: {} is an existing directory", shown));
                 } else if !force {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon init: {shown} already exists, so weavon init left it unchanged.\n\
-                             Use --force to replace it."
-                    )));
+                    return Err(app_err!(
+                        "weavon init: {} already exists, so weavon init left it unchanged.\n\
+                             Use --force to replace it.",
+                        shown
+                    ));
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
@@ -239,10 +233,10 @@ fn create_dirs_tracked(
         match std::fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.is_dir() {
-                    return Err(crate::app_err_fmt(format_args!(
+                    return Err(app_err!(
                         "weavon init: refuses to use '{}' as a directory",
                         cur.display()
-                    )));
+                    ));
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -308,10 +302,10 @@ fn write_starter(path: &Path, force: bool) -> Result<()> {
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
-        return Err(crate::app_err_fmt(format_args!(
+        return Err(app_err!(
             "weavon init: refuses to write through symlink '{}'",
             path.display()
-        )));
+        ));
     }
     write_file_checked(path, starter().as_bytes(), force)
 }
@@ -325,10 +319,11 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
             .open(path)
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
-                    crate::app_err_fmt(format_args!(
-                        "weavon init: {shown} already exists, so weavon init left it unchanged.\n\
-                             Use --force to replace it."
-                    ))
+                    app_err!(
+                        "weavon init: {} already exists, so weavon init left it unchanged.\n\
+                             Use --force to replace it.",
+                        shown
+                    )
                 } else {
                     crate::io_error(&shown, "withFile", &error)
                 }
@@ -442,7 +437,7 @@ mod tests {
         let after = std::fs::read_to_string(&path).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            matches!(&refused, Err(error) if matches!(**error, Error::App(_))),
+            matches!(&refused, Err(error) if matches!(**error, weavon::Error::App(_))),
             "{refused:?}"
         );
         assert_eq!(kept, "to: docx\n");

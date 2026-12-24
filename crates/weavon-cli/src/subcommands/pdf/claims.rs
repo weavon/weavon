@@ -30,7 +30,9 @@ pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
     let mut settled = None;
     if broken != StandardClaims::default() {
         settled = Some(without(&output, &broken)?);
-        let message = "The metadata of the PDF names a standard but has no valid claim. The new PDF does not name that standard.";
+        let message = cold!(
+            "The metadata of the PDF names a standard but has no valid claim. The new PDF does not name that standard."
+        );
         messages.push(message.to_owned());
     }
     // A PDF/UA-1 claim can break PDF/A, so its check comes first.
@@ -52,7 +54,7 @@ pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
             ComplianceStandard::PdfUa1 => broken.pdfua.clone_from(&claims.pdfua),
             _ => broken.pdfa.clone_from(&claims.pdfa),
         }
-        let mut message = weavon::ast::join_text!("The new PDF does not claim ", name, ".");
+        let mut message = say!("The new PDF does not claim {}.", name);
         for check in &report.checks {
             message.push(' ');
             message.push_str(&check.message);

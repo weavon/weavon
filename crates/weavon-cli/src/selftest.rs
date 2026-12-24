@@ -5,7 +5,11 @@ use weavon::ast::json::JsonWriter;
 
 use crate::JsonMode;
 
-pub(crate) const USAGE: &str = "Usage: weavon selftest\n\nChecks that this system has each function that weavon finds at its first call.\nThe exit code is 1 when a function is missing.\nIf a regular file named 'selftest' exists in the current directory, weavon converts that file instead.\n";
+pub(crate) fn usage_text() -> &'static str {
+    cold!(
+        "Usage: weavon selftest\n\nChecks that this system has each function that weavon finds at its first call.\nThe exit code is 1 when a function is missing.\nIf a regular file named 'selftest' exists in the current directory, weavon converts that file instead.\n"
+    )
+}
 
 pub(crate) fn requested(arguments: &[String]) -> bool {
     let words: Vec<_> = arguments
@@ -43,9 +47,10 @@ pub(crate) fn run(json: JsonMode) -> Result<i32> {
     } else {
         missing.join(", ")
     };
-    crate::write_stdout_text(&format!(
-        "deferred functions: {}\nmissing: {names}\n",
-        functions.len()
+    crate::write_stdout_text(&say!(
+        "deferred functions: {}\nmissing: {}\n",
+        functions.len(),
+        names
     ))?;
     Ok(i32::from(!missing.is_empty()))
 }

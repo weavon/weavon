@@ -175,7 +175,7 @@ fn counts(doc: &Pandoc) -> Counts {
 fn sniffed_text(loaded: &Loaded) -> String {
     match &loaded.sniffed {
         None => loaded.format.clone(),
-        Some(sniffed) => format!(
+        Some(sniffed) => say!(
             "{} (sniffed, {} confidence: {})",
             loaded.format,
             confidence(sniffed.confidence),

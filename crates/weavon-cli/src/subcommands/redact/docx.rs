@@ -89,7 +89,7 @@ pub(super) fn read_part(
 ) -> Result<Option<Vec<u8>>> {
     archive
         .read(name)
-        .map_err(|err| crate::app_err_fmt(format_args!("Cannot read {format} entry {name}: {err}")))
+        .map_err(|err| app_err!("Cannot read {} entry {}: {}", format, name, err))
 }
 
 pub(super) fn part_names(archive: &Archive) -> Vec<String> {
@@ -141,7 +141,9 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
 }
 
 /// The Open Packaging Conventions ignore the letter case of a part name.
-const OMITTED_KINDS: &str = "\
+fn omitted_kinds() -> &'static str {
+    cold!(
+        "\
 headers|header|word/header
 footers|footer|word/footer
 custom_xml|custom XML part|customxml/
@@ -150,7 +152,9 @@ smartart|SmartArt part|word/diagrams/
 macros|macro part|word/vba|word/activex/
 embedded_files|embedded file|word/embeddings/
 svg_images|SVG image|word/media/
-thumbnails|thumbnail|docprops/thumbnail.";
+thumbnails|thumbnail|docprops/thumbnail."
+    )
+}
 
 pub(super) struct OmittedKind {
     pub(super) key: &'static str,
@@ -178,7 +182,7 @@ impl OmittedParts {
             .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
             .collect();
         let mut kinds = Vec::new();
-        for line in OMITTED_KINDS.lines() {
+        for line in omitted_kinds().lines() {
             let mut fields = line.splitn(3, '|');
             let (Some(key), Some(name), Some(starts)) =
                 (fields.next(), fields.next(), fields.next())
@@ -223,10 +227,9 @@ impl OmittedParts {
             let _ = write!(list, "{separator}{count} {name}(s)");
         }
         if !list.is_empty() {
-            note(&weavon_data::concat3(
-                "Warning: The output keeps only the document body. It omits ",
-                &list,
-                ".",
+            note(&say!(
+                "Warning: The output keeps only the document body. It omits {}.",
+                list
             ));
         }
     }
@@ -348,11 +351,8 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
             .as_bytes()
             .to_vec()
         } else if is_body_part(&name) {
-            let xml_text = decode_xml_bytes(&data).ok_or_else(|| {
-                crate::app_err_fmt(format_args!(
-                    "DOCX XML part {name} is not valid UTF-8 or UTF-16."
-                ))
-            })?;
+            let xml_text = decode_xml_bytes(&data)
+                .ok_or_else(|| app_err!("DOCX XML part {} is not valid UTF-8 or UTF-16.", name))?;
             scrub_docx_body_xml(&xml_text)?.into_bytes()
         } else if name.starts_with("word/media/") {
             match scrub_image_metadata(&data) {
@@ -362,9 +362,10 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
                         weavon::ast::is_name!(mime, "image/jpeg" | "image/png" | "image/gif")
                     }) =>
                 {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "Cannot remove the metadata of the image {name}. The image is malformed."
-                    ))
+                    return Err(app_err!(
+                        "Cannot remove the metadata of the image {}. The image is malformed.",
+                        name
+                    )
                     .into());
                 }
                 None => data,
@@ -372,13 +373,13 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
         } else {
             data
         };
-        writer.write_deflated(&name, &out_bytes).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot write DOCX entry {name}: {err}"))
-        })?;
+        writer
+            .write_deflated(&name, &out_bytes)
+            .map_err(|err| app_err!("Cannot write DOCX entry {}: {}", name, err))?;
     }
-    Ok(writer.finish().map_err(|err| {
-        crate::app_err_fmt(format_args!("Cannot finalize scrubbed DOCX archive: {err}"))
-    })?)
+    Ok(writer
+        .finish()
+        .map_err(|err| app_err!("Cannot finalize scrubbed DOCX archive: {}", err))?)
 }
 
 pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
@@ -388,10 +389,8 @@ pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
 }
 
 fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
-    let mut doc =
-        xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default()).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot parse DOCX XML for scrubbing: {err}"))
-        })?;
+    let mut doc = xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default())
+        .map_err(|err| app_err!("Cannot parse DOCX XML for scrubbing: {}", err))?;
     scrub_wml_element_tree(&mut doc.root);
     let mut out = String::with_capacity(xml_text.len() + 64);
     out.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);

@@ -27,9 +27,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
                 "-t" | "--to" => {
                     let format = args.text(name, value)?;
                     if format != "vault" {
-                        return Err(crate::opt_err_fmt(format_args!(
-                            "weavon build: --to vault writes only a vault, not '{format}' too."
-                        )));
+                        return Err(opt_err!("weavon build: --to vault writes only a vault, not '{}' too.", format));
                     }
                 },
                 "--output-dir" => output = Some(args.value(name, value)?),
@@ -43,9 +41,10 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let target = Path::new(&output);
     check_vault_folder(target)?;
     if holds_other_files(target)? {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: {output} holds files that are not a vault. Give an empty or new folder with --output-dir."
-        )));
+        return Err(opt_err!(
+            "weavon build: {} holds files that are not a vault. Give an empty or new folder with --output-dir.",
+            output
+        ));
     }
     for name in VAULT_FILES {
         check_output_file(&in_folder(&output, name), NEEDS)?;
@@ -60,9 +59,10 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
         write_regular_output(Some(&in_folder(&output, &file.path)), &file.bytes, NEEDS)?;
     }
     remove_old_files(target, &vault.files)?;
-    note(&format!(
-        "Wrote the vault of {} documents to {output}. Open {} in a browser.",
+    note(&say!(
+        "Wrote the vault of {} documents to {}. Open {} in a browser.",
         index.len(),
+        output,
         in_folder(&output, "index.html")
     ));
     Ok(0)
@@ -70,9 +70,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
 
 fn check_vault_folder(folder: &Path) -> Result<()> {
     if folder.as_os_str().is_empty() {
-        return Err(crate::opt_err(
-            "weavon build: --output-dir needs a folder name.",
-        ));
+        return Err(opt_err!("weavon build: --output-dir needs a folder name."));
     }
     for owned in OWNED_FOLDERS {
         if let Some((place, metadata)) = first_non_folder(Some(&folder.join(owned)))? {
@@ -81,10 +79,11 @@ fn check_vault_folder(folder: &Path) -> Result<()> {
             } else {
                 "not a folder"
             };
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: --output-dir needs a folder, but {} is {kind}.",
-                place.display()
-            )));
+            return Err(opt_err!(
+                "weavon build: --output-dir needs a folder, but {} is {}.",
+                place.display(),
+                kind
+            ));
         }
     }
     Ok(())
@@ -150,9 +149,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
                         Some(FormatId::Json) => false,
                         _ if format == "dot" => true,
                         _ => {
-                            return Err(crate::opt_err_fmt(format_args!(
-                                "weavon inspect: --citations writes json or dot, not '{format}'."
-                            )));
+                            return Err(opt_err!("weavon inspect: --citations writes json or dot, not '{}'.", format));
                         }
                     };
                 },
@@ -187,17 +184,18 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
             },
         }
     }
-    let input = input.ok_or_else(|| crate::opt_err("weavon extract: give a file to read."))?;
-    let schema = schema.ok_or_else(|| crate::opt_err("weavon extract: --schema needs a file."))?;
+    let input = input.ok_or_else(|| opt_err!("weavon extract: give a file to read."))?;
+    let schema = schema.ok_or_else(|| opt_err!("weavon extract: --schema needs a file."))?;
     let mut context = native_context();
     let schema_bytes = read_bytes(Some(&schema), &mut context)?;
-    let schema_text = std::str::from_utf8(&schema_bytes).map_err(|_| {
-        crate::opt_err_fmt(format_args!("weavon extract: {schema} is not UTF-8 text."))
-    })?;
+    let schema_text = std::str::from_utf8(&schema_bytes)
+        .map_err(|_| opt_err!("weavon extract: {} is not UTF-8 text.", schema))?;
     let fields = Schema::parse(schema_text).map_err(|error| {
-        crate::opt_err_fmt(format_args!(
-            "weavon extract: {schema} is not a schema that weavon reads. {error}"
-        ))
+        opt_err!(
+            "weavon extract: {} is not a schema that weavon reads. {}",
+            schema,
+            error
+        )
     })?;
     let bytes = read_bytes(Some(&input), &mut context)?;
     let text = Source::read(&input, &bytes)?.for_reader()?;

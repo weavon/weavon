@@ -25,12 +25,16 @@ use crate::native::config::Loaded as Project;
 const KNOWN: &str =
     "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help";
 
-pub(super) const OPTIONS: &str = "\
+pub(super) fn option_lines() -> &'static str {
+    cold!(
+        "\
 \x20     --sandbox              Read only the inputs, and only from the current
                              folder. This also gives --no-check-files and
                              --no-config. W009 uses only the references of
                              the front matter.
-";
+"
+    )
+}
 
 /// Maximum sibling book chapters scanned for cross-chapter target resolution.
 const MAX_BOOK_CHAPTERS: usize = 4096;
@@ -102,9 +106,7 @@ impl Lint {
                     "--diagnostics" => {
                         let value = args.text(name, value)?;
                         format = DiagnosticFormat::parse(value).ok_or_else(|| {
-                            crate::opt_err_fmt(format_args!(
-                                "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
-                            ))
+                            opt_err!("weavon lint: unknown --diagnostics value '{}'. The values are human, json and sarif.", value)
                         })?;
                     },
                     "--disable" => {
@@ -116,9 +118,7 @@ impl Lint {
                         {
                             let code = rule.to_ascii_uppercase();
                             if !is_known_rule(&code) {
-                                return Err(crate::opt_err_fmt(format_args!(
-                                    "weavon lint: unknown rule '{rule}' in --disable. Known rules are W001..W010."
-                                )));
+                                return Err(opt_err!("weavon lint: unknown rule '{}' in --disable. Known rules are W001..W010.", rule));
                             }
                             disabled.insert(code);
                         }
@@ -137,8 +137,8 @@ impl Lint {
             inputs.push("-".to_owned());
         }
         if sandbox && (config_path.is_some() || !bibliographies.is_empty()) {
-            return Err(crate::opt_err(
-                "weavon lint: --sandbox reads only the inputs. Use it without --config and --bibliography.",
+            return Err(opt_err!(
+                "weavon lint: --sandbox reads only the inputs. Use it without --config and --bibliography."
             ));
         }
         let lint = Lint {
@@ -380,9 +380,9 @@ fn read_shared_keys(
         if project.trust.is_trusted() {
             files.extend(project.config.base.bibliography.iter().cloned());
         } else {
-            crate::native::config::warn(&weavon::ast::join_text!(
-                project.name(),
-                ": 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file."
+            crate::native::config::warn(&say!(
+                "{}: 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file.",
+                project.name()
             ));
         }
     }
@@ -494,7 +494,7 @@ impl BibliographyHost {
 fn outside() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::PermissionDenied,
-        "outside the project folder",
+        cold!("outside the project folder"),
     )
 }
 
@@ -517,9 +517,9 @@ fn read_keys(
 ) -> Keys {
     let help = match &reach {
         Reach::Any => None,
-        Reach::Folder(root) => Some(weavon::ast::join_text!("the front matter can name only a regular file in the project folder ", root.display())),
+        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}", root.display())),
         Reach::Nothing => Some(
-            "standard input has no folder, so its front matter can name no file. Use --bibliography."
+            cold!("standard input has no folder, so its front matter can name no file. Use --bibliography.")
                 .to_owned(),
         ),
     };
@@ -533,8 +533,8 @@ fn read_keys(
         Err(error) => {
             let mut diagnostic = Diagnostic::error(
                 "E_BIBLIOGRAPHY",
-                weavon::ast::join_text!(
-                    "the bibliography cannot be read, so W009 did not run: ",
+                say!(
+                    "the bibliography cannot be read, so W009 did not run: {}",
                     error
                 ),
             );
@@ -710,16 +710,11 @@ fn collect_book_chapter_targets(
         Diagnostic::info(
             "I_BOOK_SCAN",
             match unscanned.len() {
-                1 => "1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong".to_owned(),
-                count => weavon::ast::join_text!(count, " book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong"),
+                1 => cold!("1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong").to_owned(),
+                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong", count),
             },
         )
-        .with_help(format!(
-            "the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB",
-            first,
-            MAX_BOOK_CHAPTERS,
-            MAX_SIBLING_CHAPTER_BYTES >> 20
-        ))
+        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB", first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
     });
     BookTargets {
         chapters,

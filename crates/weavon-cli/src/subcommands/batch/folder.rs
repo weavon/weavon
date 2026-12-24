@@ -41,8 +41,8 @@ pub(super) fn run_conversion_batch_inner(
     recover_interrupted_build(&approved_output_root);
     let jobs = expand_inputs(&inputs, Path::new(&output_dir), extension, force)?;
     if jobs.is_empty() {
-        return Err(crate::opt_err(
-            "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build .",
+        return Err(opt_err!(
+            "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build ."
         ));
     }
     let outputs: Vec<String> = jobs
@@ -63,7 +63,7 @@ pub(super) fn run_conversion_batch_inner(
     let mut named_outputs: Vec<PathBuf> = outputs.iter().map(PathBuf::from).collect();
     for (job, out) in jobs.iter().zip(&outputs) {
         let resolved = planner.register_output(
-            weavon_data::concat3("output for '", &(job.input), "'"),
+            weavon_data::concat3("output for '", &job.input, "'"),
             Path::new(out),
             &approved_output_root,
             "output",
@@ -219,28 +219,28 @@ fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: 
 /// same time, so each would overwrite the one report file of the others.
 fn refuse_single_output_options(settings: &Settings) -> Result<()> {
     if settings.native.loss_report_file.is_some() {
-        return Err(crate::opt_err(
-            "weavon: --loss-report-file needs one output file, not --output-dir. Use --loss-report to write the report of each file to standard error.",
+        return Err(opt_err!(
+            "weavon: --loss-report-file needs one output file, not --output-dir. Use --loss-report to write the report of each file to standard error."
         ));
     }
     if settings.native.depfile.is_some() {
-        return Err(crate::opt_err(
-            "weavon: --depfile needs one conversion, not --output-dir.",
+        return Err(opt_err!(
+            "weavon: --depfile needs one conversion, not --output-dir."
         ));
     }
     if settings.native.max_memory.is_some() {
-        return Err(crate::opt_err(
-            "weavon: --max-memory needs one output file, not --output-dir.",
+        return Err(opt_err!(
+            "weavon: --max-memory needs one output file, not --output-dir."
         ));
     }
     if !settings.native.outputs.is_empty() {
-        return Err(crate::opt_err(
-            "weavon: more than one -o needs output files, not --output-dir.",
+        return Err(opt_err!(
+            "weavon: more than one -o needs output files, not --output-dir."
         ));
     }
     if settings.native.envelope {
-        return Err(crate::opt_err(
-            "weavon: --envelope needs -o or standard output, not --output-dir.",
+        return Err(opt_err!(
+            "weavon: --envelope needs -o or standard output, not --output-dir."
         ));
     }
     Ok(())
@@ -655,8 +655,11 @@ fn expand_inputs(
                         relative_stem_key(&relative).and_then(|stem| source_by_stem.get(&stem))
                     && (force || !in_place)
                 {
-                    note(&format!(
-                        "skipped '{full}' because source '{source}' writes to the same output; pass '{full}' as an explicit input to convert it"
+                    note(&say!(
+                        "skipped '{}' because source '{}' writes to the same output; pass '{}' as an explicit input to convert it",
+                        full,
+                        source,
+                        full
                     ));
                     continue;
                 }
@@ -672,9 +675,10 @@ fn expand_inputs(
                 relative: String::new(),
             });
         } else {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon: the input '{input}' is not a file, a folder or a glob pattern that matches files."
-            )));
+            return Err(opt_err!(
+                "weavon: the input '{}' is not a file, a folder or a glob pattern that matches files.",
+                input
+            ));
         }
     }
     for ((index, _), relative) in files.iter().zip(relative_paths(&files)) {

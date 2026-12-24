@@ -31,9 +31,7 @@ pub(super) fn load_highlight_theme(
         return Ok(None);
     }
     if !style.ends_with(".theme") {
-        return Err(crate::opt_err_fmt(format_args!(
-            "Unknown highlight-style {style}"
-        )));
+        return Err(opt_err!("Unknown highlight-style {}", style));
     }
     let (bytes, _) = read_theme(style, read)?;
     Ok(Some(weavon::LoadedFile {
@@ -61,9 +59,7 @@ fn read_theme(
     let theme = std::str::from_utf8(&bytes)
         .ok()
         .and_then(|text| weavon_highlight::Style::from_json(text).ok())
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!("Could not read highlighting theme {style}"))
-        })?;
+        .ok_or_else(|| opt_err!("Could not read highlighting theme {}", style))?;
     Ok((bytes, theme))
 }
 
@@ -92,7 +88,7 @@ fn fetch_media_url(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(weavon::ast::join_text!("HTTP status ", response.status));
+        return Err(say!("HTTP status {}", response.status));
     }
     Ok((
         response.body,
@@ -319,9 +315,9 @@ fn fetch_media_for_url(
         weavon::LocalResource::InvalidScheme => {
             context.report(LogMessage::CouldNotFetchResource(
                 url.as_str().into_text(),
-                weavon::ast::join_text!(
-                    weavon::invalid_scheme_message(&url),
-                    "\nReplacing image with description."
+                say!(
+                    "{}\nReplacing image with description.",
+                    weavon::invalid_scheme_message(&url)
                 )
                 .into_text(),
             ));
@@ -330,7 +326,7 @@ fn fetch_media_for_url(
         weavon::LocalResource::InvalidFileUri => {
             context.report(LogMessage::CouldNotFetchResource(
                 url.as_str().into_text(),
-                "replacing image with description".into_text(),
+                cold!("replacing image with description").into_text(),
             ));
             return MediaFetch::Missing(url);
         }
@@ -374,7 +370,7 @@ fn fetch_media_for_url(
     } else {
         context.report(LogMessage::CouldNotFetchResource(
             url.as_str().into_text(),
-            "replacing image with description".into_text(),
+            cold!("replacing image with description").into_text(),
         ));
         MediaFetch::Missing(url)
     }
@@ -624,7 +620,7 @@ fn read_syntax_definition_files(
             return Err(if mode.is_compat() {
                 Error::uncaught(&message, weavon::Uncaught::TextDecode).into()
             } else {
-                Error::Io(message.into_text()).into()
+                crate::io_err(&message)
             });
         }
         files.push(weavon::LoadedFile {
@@ -650,7 +646,7 @@ pub fn print_highlight_style(
         return Ok(builtin.to_json().into_bytes());
     }
     if !style.ends_with(".theme") {
-        return Err(crate::opt_err_fmt(format_args!("Unknown highlight-style {style}")).into());
+        return Err(opt_err!("Unknown highlight-style {}", style).into());
     }
     let (_, theme) = read_theme(style, read)?;
     Ok(theme.to_json().into_bytes())
@@ -821,13 +817,13 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
             .open(path)
             .map_err(|err| {
                 if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
-                    crate::pdf_err_fmt(format_args!(
-                        "{path}: symbolic links are not permitted for {flag_label}"
-                    ))
+                    pdf_err!(
+                        "{}: symbolic links are not permitted for {}",
+                        path,
+                        flag_label
+                    )
                 } else {
-                    crate::pdf_err_fmt(format_args!(
-                        "{path}: cannot open PDF file for {flag_label}: {err}"
-                    ))
+                    pdf_err!("{}: cannot open PDF file for {}: {}", path, flag_label, err)
                 }
             })?
     };
@@ -835,56 +831,64 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
     #[cfg(not(unix))]
     let file = {
         let lmeta = std::fs::symlink_metadata(path).map_err(|err| {
-            crate::pdf_err_fmt(format_args!(
-                "{path}: cannot stat PDF file for {flag_label}: {err}"
-            ))
+            pdf_err!("{}: cannot stat PDF file for {}: {}", path, flag_label, err)
         })?;
         if lmeta.file_type().is_symlink() {
-            return Err(crate::pdf_err_fmt(format_args!(
-                "{path}: symbolic links are not permitted for {flag_label}"
-            )));
+            return Err(pdf_err!(
+                "{}: symbolic links are not permitted for {}",
+                path,
+                flag_label
+            ));
         }
-        std::fs::File::open(path).map_err(|err| {
-            crate::pdf_err_fmt(format_args!(
-                "{path}: cannot open PDF file for {flag_label}: {err}"
-            ))
-        })?
+        std::fs::File::open(path)
+            .map_err(|err| pdf_err!("{}: cannot open PDF file for {}: {}", path, flag_label, err))?
     };
 
     let meta = file.metadata().map_err(|err| {
-        crate::pdf_err_fmt(format_args!(
-            "{path}: cannot inspect PDF file for {flag_label}: {err}"
-        ))
+        pdf_err!(
+            "{}: cannot inspect PDF file for {}: {}",
+            path,
+            flag_label,
+            err
+        )
     })?;
     if meta.is_dir() {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: directories are not permitted for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: directories are not permitted for {}",
+            path,
+            flag_label
+        ));
     }
     if !meta.is_file() {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: only regular files are permitted for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: only regular files are permitted for {}",
+            path,
+            flag_label
+        ));
     }
     if meta.len() > max_bytes as u64 {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: PDF file exceeds the {max_bytes}-byte limit for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            path,
+            max_bytes,
+            flag_label
+        ));
     }
 
     let limit = u64::try_from(max_bytes)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).map_err(|err| {
-        crate::pdf_err_fmt(format_args!(
-            "{path}: cannot read PDF file for {flag_label}: {err}"
-        ))
-    })?;
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|err| pdf_err!("{}: cannot read PDF file for {}: {}", path, flag_label, err))?;
     if bytes.len() > max_bytes {
-        return Err(crate::pdf_err_fmt(format_args!(
-            "{path}: PDF file exceeds the {max_bytes}-byte limit for {flag_label}"
-        )));
+        return Err(pdf_err!(
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            path,
+            max_bytes,
+            flag_label
+        ));
     }
     Ok(bytes)
 }

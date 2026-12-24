@@ -1,5 +1,6 @@
-//! Platform linker flags, and the BWT-packed cold texts and licence table of the `weavon` CLI binary.
+//! Platform linker flags, and the BWT-packed cold texts, messages and licence table of the `weavon` CLI binary.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use weavon_buildutil::bwt_compress;
@@ -8,6 +9,74 @@ fn pack_cold_texts(manifest: &Path, out_dir: &Path) -> io::Result<()> {
     println!("cargo:rerun-if-changed=cold_texts.txt");
     let text = std::fs::read_to_string(manifest.join("cold_texts.txt"))?.replace("\r\n", "\n");
     std::fs::write(out_dir.join("cli_cold.bwt"), bwt_compress(text.as_bytes())?)
+}
+
+/// The macros that name a packed message. Their first token is the text.
+const MESSAGE_MACROS: [&str; 7] = [
+    "cold!(",
+    "say!(",
+    "opt_err!(",
+    "app_err!(",
+    "parse_err!(",
+    "io_err!(",
+    "pdf_err!(",
+];
+
+/// Adds the texts of the message macros in the sources below `path` to `texts`.
+fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            collect_messages(&entry?.path(), texts)?;
+        }
+    } else if path.extension().is_some_and(|extension| extension == "rs") {
+        let source = std::fs::read_to_string(path)?.replace("\r\n", "\n");
+        for name in MESSAGE_MACROS {
+            for (at, _) in source.match_indices(name) {
+                if let Some(literal) = source[at + name.len()..].trim_start().strip_prefix('"') {
+                    texts.insert(string_value(literal).ok_or_else(|| {
+                        io::Error::other(format!("{}: bad text after {name}", path.display()))
+                    })?);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The value of a string literal of Rust, from the character after its first quote.
+fn string_value(literal: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut rest = literal.chars();
+    loop {
+        match rest.next()? {
+            '"' => return Some(value),
+            '\\' => match rest.next()? {
+                'n' => value.push('\n'),
+                't' => value.push('\t'),
+                'x' => {
+                    let digits = [rest.next()?, rest.next()?].iter().collect::<String>();
+                    value.push(char::from(u8::from_str_radix(&digits, 16).ok()?));
+                }
+                '\n' => rest = rest.as_str().trim_start().chars(),
+                same @ ('"' | '\\' | '\'') => value.push(same),
+                _ => return None,
+            },
+            same => value.push(same),
+        }
+    }
+}
+
+/// Writes the packed messages, and the sorted list that gives each text its number.
+fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
+    println!("cargo:rerun-if-changed=src");
+    let mut texts = BTreeSet::new();
+    collect_messages(&manifest.join("src"), &mut texts)?;
+    let texts: Vec<String> = texts.into_iter().collect();
+    std::fs::write(out_dir.join("messages.rs"), format!("&{texts:?}"))?;
+    std::fs::write(
+        out_dir.join("messages.bwt"),
+        bwt_compress(texts.join("\u{c}").as_bytes())?,
+    )
 }
 
 fn pack_licenses(manifest: &Path, out_dir: &Path) -> io::Result<()> {
@@ -47,6 +116,7 @@ fn main() -> io::Result<()> {
         std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
     pack_cold_texts(&manifest, &out_dir)?;
+    pack_messages(&manifest, &out_dir)?;
     pack_licenses(&manifest, &out_dir)?;
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

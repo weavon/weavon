@@ -7,7 +7,7 @@ use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 #[cfg(not(feature = "server"))]
 #[inline(never)]
 pub(super) fn run(_arguments: &[String]) -> Result<i32> {
-    Err(crate::app_err("weavon lsp needs the `server` feature"))
+    Err(app_err!("weavon lsp needs the `server` feature"))
 }
 
 #[cfg(feature = "server")]
@@ -34,7 +34,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Positional(input) => return Err(args.extra(&input)),
         }
     }
-    let fail = |error: std::io::Error| crate::app_err_fmt(format_args!("weavon lsp: {error}"));
+    let fail = |error: std::io::Error| app_err!("weavon lsp: {}", error);
     let preview = match preview {
         true => Some(
             start_preview(PreviewConfig {
@@ -48,10 +48,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         false => None,
     };
     if let Some(preview) = &preview {
-        super::document::note(&weavon_data::concat2(
-            "weavon lsp: preview at ",
-            &(preview.url()),
-        ));
+        super::document::note(&say!("weavon lsp: preview at {}", (preview.url())));
     }
     serve_lsp_normalized(
         Box::new(std::io::stdin()),

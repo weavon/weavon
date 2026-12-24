@@ -1,8 +1,7 @@
 use crate::BoxError;
 use crate::Result;
-use weavon::Error;
 
-use super::USAGE;
+use super::usage_text;
 
 const SWITCHES: [&str; 2] = ["--in-place", "--flatten"];
 
@@ -14,11 +13,11 @@ pub(super) struct Flags<'a> {
 }
 
 pub(super) fn usage() -> BoxError {
-    Error::Option(USAGE.into()).into()
+    crate::opt_err(usage_text())
 }
 
 pub(super) fn bad(message: std::fmt::Arguments<'_>) -> BoxError {
-    Error::Option(message.to_string().into()).into()
+    crate::opt_err(&message.to_string())
 }
 
 impl<'a> Flags<'a> {

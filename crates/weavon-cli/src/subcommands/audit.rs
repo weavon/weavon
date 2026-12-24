@@ -2,8 +2,7 @@
 
 use crate::BoxError;
 use crate::Result;
-use weavon::shared::IntoText;
-use weavon::{DiagnosticFormat, Error, TrackChanges};
+use weavon::{DiagnosticFormat, TrackChanges};
 
 use super::args::{Arg, Args};
 use super::check::{FailOn, Report, convert};
@@ -12,7 +11,7 @@ use crate::settings::Settings;
 const KNOWN: &str = "to from format fail-on track-changes sandbox help";
 
 fn option_error(text: String) -> BoxError {
-    Error::Option(text.into_text()).into()
+    crate::opt_err(&text)
 }
 
 #[inline(never)]
@@ -30,9 +29,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--format" => {
                     let value = args.text(name, value)?;
                     format = DiagnosticFormat::parse(value).ok_or_else(|| {
-                        option_error(format!(
-                            "weavon audit: unknown --format value '{value}'. The values are human, json and sarif."
-                        ))
+                        option_error(say!("weavon audit: unknown --format value '{}'. The values are human, json and sarif.", value))
                     })?;
                 },
                 "--fail-on" => fail_on = FailOn::parse("audit", args.text(name, value)?)?,
@@ -43,9 +40,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "reject" => TrackChanges::RejectChanges,
                         "all" => TrackChanges::AllChanges,
                         _ => {
-                            return Err(option_error(format!(
-                                "weavon audit: unknown --track-changes value '{value}'. The values are accept, reject and all."
-                            )));
+                            return Err(option_error(say!("weavon audit: unknown --track-changes value '{}'. The values are accept, reject and all.", value)));
                         }
                     };
                 },
@@ -65,7 +60,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     if settings.to.is_none() {
         return Err(option_error(
-            "weavon audit: the option --to FORMAT is necessary.\nTry weavon audit --help for more information."
+            cold!("weavon audit: the option --to FORMAT is necessary.\nTry weavon audit --help for more information.")
                 .to_owned(),
         ));
     }

@@ -36,9 +36,10 @@ impl Profile {
         let mut found = PdfXProfile::ALL.to_vec();
         found.retain(|profile| !start.is_empty() && short(profile.name()).starts_with(&start));
         if found.is_empty() {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon check: unknown --pdfx profile '{value}'. The profiles are x-1a:2001, x-1a:2003, x-3:2002, x-3:2003, x-4 and x-6."
-            )));
+            return Err(opt_err!(
+                "weavon check: unknown --pdfx profile '{}'. The profiles are x-1a:2001, x-1a:2003, x-3:2002, x-3:2003, x-4 and x-6.",
+                value
+            ));
         }
         Ok(Self::Named(found))
     }
@@ -76,7 +77,7 @@ pub(super) fn pdfx(
         diagnostics.push(Diagnostic::new(
             "W_PDFX_IDENTIFICATION",
             Severity::Error,
-            "The metadata of the PDF file names no PDF/X profile. Name the profile that you want, for example --pdfx=x-4.",
+            cold!("The metadata of the PDF file names no PDF/X profile. Name the profile that you want, for example --pdfx=x-4."),
         ));
         return Ok(Detail {
             name: "pdfx",
@@ -139,8 +140,8 @@ fn detail(
     let errors = rows.iter().filter(|row| row.is_error).count();
     let result = match errors {
         0 => "conforms".to_owned(),
-        1 => "does not conform (1 error)".to_owned(),
-        count => format!("does not conform ({count} errors)"),
+        1 => cold!("does not conform (1 error)").to_owned(),
+        count => say!("does not conform ({} errors)", count),
     };
     let mut json = JsonWriter::new();
     json.object(|out| {

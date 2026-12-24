@@ -28,11 +28,13 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let json = match arguments {
         [] => false,
         [flag] if flag == "--json" => true,
-        _ => return Err(Error::Option(USAGE.into_text()).into()),
+        _ => return Err(crate::opt_err(USAGE)),
     };
     let table = weavon::decompress_bwt(TABLE)
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(|| Error::ShouldNeverHappen("the licence table does not decode".into_text()))?;
+        .ok_or_else(|| {
+            Error::ShouldNeverHappen(cold!("the licence table does not decode").into_text())
+        })?;
     let report = report(&table, texts_place());
     let out = if json {
         json_text(&report)
@@ -109,7 +111,7 @@ fn plain_text(report: &Report<'_>) -> String {
     let sections = [
         ("Crates", &report.crates),
         ("Works", &report.works),
-        ("Font packs (weavon setup --fonts)", &report.packs),
+        (cold!("Font packs (weavon setup --fonts)"), &report.packs),
     ];
     let width = sections
         .iter()
@@ -124,11 +126,7 @@ fn plain_text(report: &Report<'_>) -> String {
             out.push_str(&format!("  {:width$}  {}\n", label(entry), entry.license));
         }
     }
-    out.push_str(&weavon::ast::join_text!(
-        "\nLicence texts: ",
-        report.texts,
-        "\n"
-    ));
+    out.push_str(&say!("\nLicence texts: {}\n", report.texts));
     out
 }
 

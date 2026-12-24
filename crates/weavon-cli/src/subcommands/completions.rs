@@ -84,9 +84,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let shell = shell.ok_or_else(|| {
-        crate::opt_err(
+        opt_err!(
             "weavon completions: a SHELL is necessary (bash, zsh, fish or powershell).\n\
-             Try weavon completions --help for more information.",
+             Try weavon completions --help for more information."
         )
     })?;
     crate::write_stdout(script(shell, &model()).as_bytes())?;
@@ -99,10 +99,11 @@ fn parse_shell(word: &str) -> Result<Shell> {
         .find(|(name, _)| *name == word)
         .map(|(_, shell)| *shell)
         .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "weavon completions: unknown shell '{word}'. Use bash, zsh, fish or powershell.\n\
-                 Try weavon completions --help for more information."
-            ))
+            opt_err!(
+                "weavon completions: unknown shell '{}'. Use bash, zsh, fish or powershell.\n\
+                 Try weavon completions --help for more information.",
+                word
+            )
         })
 }
 

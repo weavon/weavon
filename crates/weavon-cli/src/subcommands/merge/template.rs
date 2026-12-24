@@ -202,10 +202,12 @@ impl CompiledTemplate {
         let mut cursor = 0usize;
         let nodes = parse_nodes(&tokens, &mut cursor, None, 0, name)?;
         if let Some(extra) = tokens.get(cursor) {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {}: unexpected tag '{}'.",
-                extra.line, extra.raw
-            )));
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: unexpected tag '{}'.",
+                name,
+                extra.line,
+                extra.raw
+            ));
         }
         Ok(Self {
             nodes,
@@ -348,10 +350,12 @@ fn parse_nodes(
                 if stop_block.is_some() {
                     return Ok(nodes);
                 }
-                return Err(crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {}: unexpected '{}'.",
-                    token.line, token.raw
-                )));
+                return Err(parse_err!(
+                    "weavon merge: template '{}' line {}: unexpected '{}'.",
+                    name,
+                    token.line,
+                    token.raw
+                ));
             }
             TokenKind::Comment => {
                 *cursor += 1;
@@ -386,14 +390,20 @@ fn parse_block_body(
             let _ = line;
             Ok((primary, else_branch))
         }
-        Some(Token { line, raw, .. }) => Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {line}: expected '{{{{/{}}}}}' to close block opened on line {open_line}, found '{raw}'.",
+        Some(Token { line, raw, .. }) => Err(parse_err!(
+            "weavon merge: template '{}' line {}: expected '{{/{}}}' to close block opened on line {}, found '{}'.",
+            name,
+            line,
+            kind.tag_name(),
+            open_line,
+            raw
+        )),
+        None => Err(parse_err!(
+            "weavon merge: template '{}' line {}: unclosed '{{#{}}}' block.",
+            name,
+            open_line,
             kind.tag_name()
-        ))),
-        None => Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {open_line}: unclosed '{{{{#{}}}}}' block.",
-            kind.tag_name()
-        ))),
+        )),
     }
 }
 
@@ -401,9 +411,11 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     let mut parts = raw.split('|');
     let head = parts.next().unwrap_or_default().trim();
     if head.is_empty() {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {line}: empty expression."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' line {}: empty expression.",
+            name,
+            line
+        ));
     }
 
     let mut filters = Vec::new();
@@ -417,9 +429,12 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
                 filters.push(helper);
                 rest
             } else {
-                return Err(crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {line}: invalid expression '{raw}'."
-                )));
+                return Err(parse_err!(
+                    "weavon merge: template '{}' line {}: invalid expression '{}'.",
+                    name,
+                    line,
+                    raw
+                ));
             }
         }
         None => head,
@@ -428,9 +443,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     for pipe in parts {
         let filter_name = pipe.trim();
         let filter = Filter::parse(filter_name).ok_or_else(|| {
-            crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {line}: unknown filter '{filter_name}'. Supported: slug, upper, lower, trim."
-                ))
+            parse_err!("weavon merge: template '{}' line {}: unknown filter '{}'. Supported: slug, upper, lower, trim.", name, line, filter_name)
         })?;
         filters.push(filter);
     }
@@ -448,9 +461,12 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
         let rem = rem.strip_prefix("this.").unwrap_or(rem);
         let segs: Vec<String> = rem.split('.').map(str::to_owned).collect();
         if segs.iter().any(String::is_empty) {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {line}: invalid field path '{path_str}'."
-            )));
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: invalid field path '{}'.",
+                name,
+                line,
+                path_str
+            ));
         }
         segs
     };
@@ -683,9 +699,10 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> Result<()> {
         .checked_add(piece.len())
         .is_none_or(|n| n > max_bytes)
     {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: rendered document exceeds size budget of {max_bytes} bytes."
-        )));
+        return Err(app_err!(
+            "weavon merge: rendered document exceeds size budget of {} bytes.",
+            max_bytes
+        ));
     }
     out.push_str(piece);
     Ok(())

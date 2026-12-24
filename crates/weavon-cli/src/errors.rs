@@ -29,6 +29,40 @@ message_errors! {
     data_file_err => CouldNotFindDataFile,
 }
 
+/// Defines one macro for each kind of message. It makes the error from a packed
+/// text and its values, as `say!` does.
+macro_rules! packed_errors {
+    ($($name:ident => $plain:ident),* $(,)?) => {
+        packed_errors!(@each ($) $($name => $plain),*);
+    };
+    (@each ($d:tt) $($name:ident => $plain:ident),*) => {$(
+        #[cold]
+        #[inline(never)]
+        pub(crate) fn $name(id: u16, values: &[&dyn std::fmt::Display]) -> BoxError {
+            $plain(&crate::cold_text::filled_message(id, values))
+        }
+
+        macro_rules! $plain {
+            ($d text:literal $d(, $d value:expr)* $d(,)?) => {
+                $crate::errors::$name(
+                    const {
+                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),*]))
+                    },
+                    &[$d(&$d value),*],
+                )
+            };
+        }
+    )*};
+}
+
+packed_errors! {
+    packed_opt_err => opt_err,
+    packed_app_err => app_err,
+    packed_parse_err => parse_err,
+    packed_io_err => io_err,
+    packed_pdf_err => pdf_err,
+}
+
 macro_rules! formatted_errors {
     ($($name:ident => $plain:ident),* $(,)?) => {$(
         #[cold]
@@ -44,7 +78,6 @@ formatted_errors! {
     app_err_fmt => app_err,
     parse_err_fmt => parse_err,
     io_err_fmt => io_err,
-    pdf_err_fmt => pdf_err,
 }
 
 /// The message of Pandoc for an input or output error of the system.

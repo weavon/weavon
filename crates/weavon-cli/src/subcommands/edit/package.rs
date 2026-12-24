@@ -17,7 +17,7 @@ pub(super) fn check(before: &[u8], after: &[u8]) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
     }
-    Err(format!(
+    Err(say!(
         "The edited file did not pass the package check: {}.",
         new.join("; ")
     ))
@@ -28,7 +28,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
     let mut archive = match Archive::open(bytes, ArchiveLimits::default()) {
         Ok(archive) => archive,
         Err(error) => {
-            faults.insert(format!("the archive does not open ({error})"));
+            faults.insert(say!("the archive does not open ({})", error));
             return faults;
         }
     };
@@ -47,7 +47,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
                 return None;
             }
             Err(error) => {
-                faults.insert(format!("{name} does not read ({error})"));
+                faults.insert(say!("{} does not read ({})", name, error));
                 return None;
             }
         };
@@ -57,7 +57,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
             .and_then(|text| {
                 parse(text, &limits, XmlOptions::default()).map_err(|error| error.to_string())
             });
-        doc.map_err(|error| faults.insert(format!("{name} is not XML ({error})")))
+        doc.map_err(|error| faults.insert(say!("{} is not XML ({})", name, error)))
             .ok()
     };
     if let Some(types) = read(CONTENT_TYPES, &mut faults) {
@@ -85,7 +85,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
                 .rsplit_once('.')
                 .map_or("", |(_, extension)| extension);
             if !overrides.contains(&lower) && !defaults.contains(extension) {
-                faults.insert(format!("{name} has no content type"));
+                faults.insert(say!("{} has no content type", name));
             }
         }
     }
@@ -107,14 +107,16 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
         let mut ids = HashSet::new();
         for rel in parse_relationships(&doc) {
             if !ids.insert(rel.id.to_string()) {
-                faults.insert(format!("{name} has the id {} twice", rel.id));
+                faults.insert(say!("{} has the id {} twice", name, rel.id));
             }
             office_document |= name == ROOT_RELS && rel.kind.ends_with("/officeDocument");
             let target = resolve_target(&source, &rel.target).map(|t| t.to_ascii_lowercase());
             if !rel.external && !target.is_some_and(|target| parts.contains(&target)) {
-                faults.insert(format!(
-                    "{name}: {} names the missing part {}",
-                    rel.id, rel.target
+                faults.insert(say!(
+                    "{}: {} names the missing part {}",
+                    name,
+                    rel.id,
+                    rel.target
                 ));
             }
         }

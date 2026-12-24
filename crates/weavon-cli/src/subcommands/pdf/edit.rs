@@ -2,7 +2,7 @@ use crate::BoxError;
 use crate::Result;
 use std::path::Path;
 
-use weavon::{Error, byte_source::SliceSource, shared::sha256_hex};
+use weavon::{byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
@@ -60,7 +60,7 @@ fn sentence(text: impl std::fmt::Display) -> String {
 }
 
 pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
-    Error::App(sentence(error).into()).into()
+    crate::app_err(&sentence(error))
 }
 
 fn font_advice(problem: impl std::fmt::Display) -> BoxError {
@@ -78,10 +78,9 @@ fn page_list(list: &str) -> Result<PageRange> {
 }
 
 pub(super) fn invalid(reason: &str) -> BoxError {
-    failed(weavon::ast::join_text!(
-        "The edited PDF did not pass verification because ",
-        reason,
-        "."
+    failed(say!(
+        "The edited PDF did not pass verification because {}.",
+        reason
     ))
 }
 
@@ -137,10 +136,9 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
     let dest = match (flags.on("--in-place"), flags.one("--output"), expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
-            return Err(Error::Option(
-                "Use --in-place with --expect-sha256 and without -o.".into(),
-            )
-            .into());
+            return Err(opt_err!(
+                "Use --in-place with --expect-sha256 and without -o."
+            ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(Path::new(file).with_extension("edited.pdf")),
@@ -241,7 +239,9 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
         None => 12.0,
     };
     let font = super::font::covering(text)?.ok_or_else(|| {
-        font_advice("no installed font has a glyph for each character of the stamp text")
+        font_advice(cold!(
+            "no installed font has a glyph for each character of the stamp text"
+        ))
     })?;
     let font = StampFont::Embedded(font);
     let content = TextStamp::new(text, font, size);
@@ -272,7 +272,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
                 .expected
                 .is_some_and(|hash| !sha256_hex(&bytes).eq_ignore_ascii_case(hash))
         {
-            return Err(failed("The SHA-256 digest does not match the file."));
+            return Err(failed(cold!("The SHA-256 digest does not match the file.")));
         }
         remaining -= bytes.len();
         sources.push(SliceSource(bytes));
@@ -305,7 +305,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .map_err(explain)?;
         for (file, source) in job.files.iter().zip(&sources) {
             if read(Path::new(file), source.0.len())? != source.0 {
-                return Err(failed("An input file changed during the edit."));
+                return Err(failed(cold!("An input file changed during the edit.")));
             }
         }
         Ok(())
@@ -314,10 +314,9 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         note(&messages);
     }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
-        note(&weavon::ast::join_text!(
-            "The undo copy ",
-            undo.display(),
-            " keeps the removed text."
+        note(&say!(
+            "The undo copy {} keeps the removed text.",
+            undo.display()
         ));
     }
     Ok(0)
@@ -361,11 +360,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     1 => "1 stream".to_owned(),
                     n => weavon::ast::join_text!(n, " streams"),
                 };
-                return Err(failed(weavon::ast::join_text!(
-                    "The redaction could not read or change ",
-                    streams,
-                    ", so a term can remain in the file. Nothing was written."
-                )));
+                return Err(failed(say!("The redaction could not read or change {}, so a term can remain in the file. Nothing was written.", streams)));
             }
             Ok(())
         }

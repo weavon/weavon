@@ -25,12 +25,16 @@ use super::document::{
 
 const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help";
 
-pub(super) const OPTIONS: &str = "\
+pub(super) fn option_lines() -> &'static str {
+    cold!(
+        "\
 \x20     --matrix            Put the clauses of two or more documents side by side, and
                           compare the pages of PDF files. The first document that
                           has a clause is the reference. json gives the texts.
       --sandbox           Read only the inputs, and only from the current folder.
-";
+"
+    )
+}
 
 /// The output forms of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,11 +85,10 @@ impl DiffFormat {
 
 fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()> {
     match format.binary_name() {
-        Some(name) if output.is_none() && std::io::stdout().is_terminal() => {
-            Err(crate::app_err_fmt(format_args!(
-                "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
-            )))
-        }
+        Some(name) if output.is_none() && std::io::stdout().is_terminal() => Err(app_err!(
+            "Cannot write {} output to terminal.\nSpecify an output file using the -o option.",
+            name
+        )),
         _ => Ok(()),
     }
 }
@@ -109,9 +112,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 "-t" | "--to" => {
                     let format = args.text(name, value)?;
                     to = Some(DiffFormat::parse(format).ok_or_else(|| {
-                        crate::opt_err_fmt(format_args!(
-                            "weavon diff: unknown output format '{format}'. The formats are criticmarkup, html, markdown, docx, json and pdf."
-                        ))
+                        opt_err!("weavon diff: unknown output format '{}'. The formats are criticmarkup, html, markdown, docx, json and pdf.", format)
                     })?);
                 },
                 "--author" => options.author = Some(args.value(name, value)?.into_text()),
@@ -149,8 +150,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if matrix {
         let is_diff = options != DiffOptions::default() || stats;
         if is_diff || from_old.is_some() || from_new.is_some() || inputs.len() < 2 {
-            return Err(crate::opt_err(
-                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o, --exit-code and --sandbox.",
+            return Err(opt_err!(
+                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o, --exit-code and --sandbox."
             ));
         }
         let format = match to {
@@ -160,8 +161,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 format => format,
             },
             Some(DiffFormat::CriticMarkup) => {
-                return Err(crate::opt_err(
-                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf.",
+                return Err(opt_err!(
+                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf."
                 ));
             }
             Some(format) => format,
@@ -181,8 +182,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         return Err(args.extra(extra));
     }
     let [old_path, new_path] = inputs.as_slice() else {
-        return Err(crate::opt_err(
-            "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information.",
+        return Err(opt_err!(
+            "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information."
         ));
     };
     for input in [old_path, new_path] {
@@ -289,7 +290,7 @@ impl VisitorMut for NameMedia<'_> {
 }
 
 fn stats_line(stats: &DiffStats) -> String {
-    format!(
+    say!(
         "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.",
         stats.blocks_unchanged,
         stats.blocks_added,

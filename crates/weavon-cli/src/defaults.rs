@@ -141,12 +141,7 @@ fn apply_file(
     if stack.contains(&path) {
         let referrer = stack.last().unwrap_or(&path);
         return Err(Error::Some(
-            weavon_data::concat3(
-                "Error: Circular defaults file reference in '",
-                referrer,
-                "'",
-            )
-            .into_text(),
+            say!("Error: Circular defaults file reference in '{}'", referrer).into_text(),
         )
         .into());
     }
@@ -158,21 +153,13 @@ fn apply_file(
         .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
         == Some(b'{');
     let text = crate::node::utf8_text(&bytes)
-        .map_err(|error| {
-            Error::Parse(
-                error
-                    .report(Entrance::DefaultsFile { name: &path })
-                    .into_text(),
-            )
-        })?
+        .map_err(|error| crate::parse_err(&error.report(Entrance::DefaultsFile { name: &path })))?
         .to_owned();
     let root = if json {
         match parse_json(&text) {
             Ok(node) => node,
             Err(message) => {
-                return Err(crate::parse_err_fmt(format_args!(
-                    "Error parsing {file}:\n{message}"
-                )));
+                return Err(parse_err!("Error parsing {}:\n{}", file, message));
             }
         }
     } else {
@@ -181,11 +168,7 @@ fn apply_file(
             ..Limits::default()
         };
         weavon_yaml::parse_single(&text, limits).map_err(|error| {
-            Error::Parse(
-                error
-                    .report(Entrance::DefaultsFile { name: &file })
-                    .into_text(),
-            )
+            crate::parse_err(&error.report(Entrance::DefaultsFile { name: &file }))
         })?
     };
     let source = Source {
@@ -194,7 +177,7 @@ fn apply_file(
         json,
     };
     let Kind::Mapping(mut entries) = root.kind else {
-        return Err(source.error("", "Expected a mapping", root.mark));
+        return Err(source.error("", cold!("Expected a mapping"), root.mark));
     };
     let mut cursor = Cursor::new(&text);
     for (key, value) in &mut entries {
@@ -213,11 +196,7 @@ fn apply_file(
         .min_by_key(|(key, _)| key.as_str().unwrap_or_default().to_owned())
     {
         let key = key.as_str().unwrap_or_default();
-        return Err(source.error(
-            key,
-            &weavon_data::concat3("Unknown option \"", key, "\""),
-            value.mark(),
-        ));
+        return Err(source.error(key, &say!("Unknown option \"{}\"", key), value.mark()));
     }
     // The files of the `defaults` key, and `${USERDATA}` in their names, use
     // the data folder of the `data-dir` key of this file, not the folder of
@@ -417,21 +396,22 @@ impl Source<'_> {
             } else {
                 weavon_data::concat3("['", key, "']")
             };
-            return crate::parse_err_fmt(format_args!(
-                "Error parsing {file}:\nError in ${key}{item}: {message}"
-            ));
+            return parse_err!(
+                "Error parsing {}:\nError in ${}{}: {}",
+                file,
+                key,
+                item,
+                message
+            );
         }
         let message = if key.is_empty() {
             message.to_owned()
         } else {
             weavon_data::concat4(key, &item, ": ", message)
         };
-        Error::Parse(
-            YamlError::at(self.text, mark, message)
-                .report(Entrance::DefaultsFile { name: file })
-                .into_text(),
+        crate::parse_err(
+            &YamlError::at(self.text, mark, message).report(Entrance::DefaultsFile { name: file }),
         )
-        .into()
     }
 }
 
@@ -458,10 +438,9 @@ impl FileContext<'_> {
                 "USERDATA" => out.push_str(&self.loader.user_data_dir(data_dir)),
                 _ => match self.loader.env_var(name) {
                     Some(value) => out.push_str(&value),
-                    None => self.loader.warn(&weavon_data::concat3(
-                        "[WARNING] Undefined environment variable ",
-                        name,
-                        " in defaults file.\n",
+                    None => self.loader.warn(&say!(
+                        "[WARNING] Undefined environment variable {} in defaults file.\n",
+                        name
                     )),
                 },
             }
@@ -538,9 +517,9 @@ fn text(node: &Node) -> std::result::Result<String, KeyError> {
     match node.resolve() {
         Value::String(text) => Ok(text.to_owned()),
         _ => Err((
-            weavon_data::concat2(
-                "parsing Text failed, expected String, but encountered ",
-                node.type_name(),
+            say!(
+                "parsing Text failed, expected String, but encountered {}",
+                node.type_name()
             ),
             node.mark(),
         )),
@@ -550,7 +529,7 @@ fn text(node: &Node) -> std::result::Result<String, KeyError> {
 fn boolean(node: &Node) -> std::result::Result<bool, KeyError> {
     node.as_bool().ok_or_else(|| {
         (
-            weavon_data::concat2("expected Bool, but encountered ", node.type_name()),
+            say!("expected Bool, but encountered {}", node.type_name()),
             node.mark(),
         )
     })
@@ -563,18 +542,12 @@ fn int(node: &Node) -> std::result::Result<i64, KeyError> {
         // integer text, and Pandoc accepts it as an integer.
         Value::Float(text) => text.parse().map_err(|_| {
             (
-                weavon_data::concat2(
-                    "parsing Int failed, value is either floating or will cause over or underflow ",
-                    &text,
-                ),
+                say!("parsing Int failed, value is either floating or will cause over or underflow {}", text),
                 node.mark(),
             )
         }),
         _ => Err((
-            weavon_data::concat2(
-                "parsing Int failed, expected Number, but encountered ",
-                node.type_name(),
-            ),
+            say!("parsing Int failed, expected Number, but encountered {}", node.type_name()),
             node.mark(),
         )),
     }
@@ -593,9 +566,9 @@ fn list(node: &Node) -> std::result::Result<&[Node], KeyError> {
     match &node.kind {
         Kind::Sequence(items) => Ok(items),
         _ => Err((
-            weavon_data::concat2(
-                "parsing [] failed, expected Array, but encountered ",
-                node.type_name(),
+            say!(
+                "parsing [] failed, expected Array, but encountered {}",
+                node.type_name()
             ),
             node.mark(),
         )),

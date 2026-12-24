@@ -265,9 +265,7 @@ pub(super) fn render_html_book(
         Output::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
     };
     if body_html.len() as u64 > ctx.limits.max_output_size {
-        return Err(crate::app_err(
-            "The HTML book body exceeds the output limit.",
-        ));
+        return Err(app_err!("The HTML book body exceeds the output limit."));
     }
 
     let include_toc = target.toc.or(config.toc).unwrap_or(true);
@@ -472,10 +470,9 @@ pub(super) fn load_pdf_css(
             Err(_) => {
                 ctx.emit_diagnostic(weavon::Diagnostic::warning(
                     "W_PDF_CSS_UNAVAILABLE",
-                    weavon_data::concat3(
-                        "The embedded PDF engine cannot read the style sheet ",
-                        css,
-                        ".",
+                    say!(
+                        "The embedded PDF engine cannot read the style sheet {}.",
+                        css
                     ),
                 ));
                 String::new()

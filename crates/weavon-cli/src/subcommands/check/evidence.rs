@@ -84,9 +84,7 @@ fn key_bytes(path: &str, sandbox: bool) -> Result<[u8; 32]> {
     });
     data.fill(0);
     std::hint::black_box(&data);
-    key.ok_or_else(|| {
-        crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 hexadecimal digits.")
-    })
+    key.ok_or_else(|| opt_err!("Give an Ed25519 key file with 32 bytes or 64 hexadecimal digits."))
 }
 
 /// Returns the seconds since 1970 of `SOURCE_DATE_EPOCH` or of the clock.
@@ -96,9 +94,7 @@ pub(in crate::subcommands) fn current_time() -> Result<i64> {
             .to_str()
             .and_then(|value| value.trim().parse().ok())
             .ok_or_else(|| {
-                crate::opt_err(
-                    "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.",
-                )
+                opt_err!("SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.")
             }),
         None => Ok(weavon::NativeHost.current_time().unix_seconds),
     }
@@ -116,8 +112,8 @@ pub(super) fn snapshot(input: &str, sandbox: bool) -> Result<Vec<u8>> {
 
 pub(super) fn bundle(path: &str) -> Result<&str> {
     if path == "-" {
-        return Err(crate::opt_err(
-            "--evidence needs the path of a bundle file, not - for standard input.",
+        return Err(opt_err!(
+            "--evidence needs the path of a bundle file, not - for standard input."
         ));
     }
     Ok(path)
@@ -142,16 +138,14 @@ pub(super) fn write(
     if record.len() > MAX_RECORD
         || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
     {
-        return Err(crate::io_err(
-            "The findings exceed the evidence record limits.",
-        ));
+        return Err(io_err!("The findings exceed the evidence record limits."));
     }
     let mut seed = [0; 32];
     if let Some(file) = key {
         seed = key_bytes(file, sandbox)?;
     } else {
         getrandom::fill(&mut seed)
-            .map_err(|_| crate::io_err("Cannot generate an Ed25519 signing key."))?;
+            .map_err(|_| io_err!("Cannot generate an Ed25519 signing key."))?;
     }
     let key = SigningKey::from_seed(seed);
     seed.fill(0);
@@ -164,7 +158,7 @@ pub(super) fn write(
         key.public_key(),
         &signature,
     )
-    .ok_or_else(|| crate::io_err("Cannot create the evidence bundle."))?;
+    .ok_or_else(|| io_err!("Cannot create the evidence bundle."))?;
     publish(Path::new(path), &bytes).map_err(|e| crate::io_error(path, "write evidence", &e))
 }
 
@@ -234,9 +228,10 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
                 .symlink_metadata()
                 .is_ok_and(|meta| meta.is_symlink())
             {
-                crate::io_err_fmt(format_args!(
-                    "{path} is a symbolic link. Give the path of the evidence bundle itself."
-                ))
+                io_err!(
+                    "{} is a symbolic link. Give the path of the evidence bundle itself.",
+                    path
+                )
             } else {
                 crate::io_error(path, "readFile", &e)
             }
@@ -244,15 +239,18 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
     let (severity, message) = match (verify_bytes(&bytes), pin) {
         (None, _) => (
             Severity::Error,
-            "The evidence bundle is invalid or has changed.".to_owned(),
+            cold!("The evidence bundle is invalid or has changed.").to_owned(),
         ),
         (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file, false)? => (
             Severity::Error,
-            "The evidence signer does not match --verify-key.".to_owned(),
+            cold!("The evidence signer does not match --verify-key.").to_owned(),
         ),
         (Some(signer), _) => (
             Severity::Info,
-            format!("The evidence bundle is intact. Ed25519 public key {signer}"),
+            say!(
+                "The evidence bundle is intact. Ed25519 public key {}",
+                signer
+            ),
         ),
     };
     if format == DiagnosticFormat::Human {

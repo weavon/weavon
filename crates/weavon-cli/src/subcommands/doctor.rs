@@ -18,7 +18,9 @@ const KNOWN: &str = "json help";
 const EMBEDDED_STATUS: &str = "built-in (pure Rust)";
 
 /// The external PDF engines that `--pdf-engine` can run, one per line.
-const PDF_ENGINES_TEXT: &str = "\
+fn pdf_engines_text() -> &'static str {
+    cold!(
+        "\
 pdflatex
 xelatex
 lualatex
@@ -30,7 +32,9 @@ prince
 groff
 context
 pdfroff
-";
+"
+    )
+}
 
 /// The facts of the environment.
 struct Report {
@@ -77,16 +81,17 @@ impl Pandoc {
     fn line(&self) -> String {
         match self {
             Pandoc::Missing => {
-                "not found\n  hint: run weavon setup pandoc to turn drop-in mode on".to_owned()
+                cold!("not found\n  hint: run weavon setup pandoc to turn drop-in mode on")
+                    .to_owned()
             }
-            Pandoc::Weavon(path) => format!(
+            Pandoc::Weavon(path) => say!(
                 "{} (weavon, drop-in mode is on)\n  hint: run weavon setup pandoc --undo to turn \
                  drop-in mode off",
                 path.display()
             ),
-            Pandoc::Other(path) => weavon::ast::join_text!(
-                path.display(),
-                " (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on"
+            Pandoc::Other(path) => say!(
+                "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on",
+                path.display()
             ),
         }
     }
@@ -173,7 +178,7 @@ fn collect() -> Report {
             .count()
     });
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let engines = PDF_ENGINES_TEXT
+    let engines = pdf_engines_text()
         .lines()
         .map(|engine| (engine, find_program(engine, &path)))
         .collect();

@@ -106,14 +106,16 @@ pub(super) fn handle_missing_placeholders(
     }
     let joined = missing.join(", ");
     if strict {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon merge: row {}: undefined placeholder(s): {joined}.",
-            row_index + 1
-        )));
+        return Err(opt_err!(
+            "weavon merge: row {}: undefined placeholder(s): {}.",
+            row_index + 1,
+            joined
+        ));
     }
-    note(&format!(
-        "[WARNING] weavon merge: row {}: undefined placeholder(s): {joined}",
-        row_index + 1
+    note(&say!(
+        "[WARNING] weavon merge: row {}: undefined placeholder(s): {}",
+        row_index + 1,
+        joined
     ));
     Ok(())
 }
@@ -162,18 +164,20 @@ pub(super) fn plan_rows(
             let real = verify_output_confinement(approved_output_root, &rel, index)?;
 
             if is_protected_input(&real, protected_inputs) {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon merge: row {}: rendered filename '{rel}' would overwrite an input file.",
-                    index + 1
-                )));
+                return Err(opt_err!(
+                    "weavon merge: row {}: rendered filename '{}' would overwrite an input file.",
+                    index + 1,
+                    rel
+                ));
             }
             let real_key = real.to_string_lossy().into_owned();
             if let Some(&prev_idx) = seen_real.get(&real_key) {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon merge: duplicate output filename '{rel}' for rows {} and {}; include a unique field or {{{{@index}}}} in --filename.",
+                return Err(opt_err!(
+                    "weavon merge: duplicate output filename '{}' for rows {} and {}; include a unique field or {{@index}} in --filename.",
+                    rel,
                     prev_idx + 1,
                     index + 1
-                )));
+                ));
             }
             check_path_conflicts(&rel, &rel, index, &seen_files, &seen_dirs, false)?;
 
@@ -205,8 +209,11 @@ pub(super) fn plan_rows(
                 && format_family(ext_fmt) != format_family(&target_spec.name)
             {
                 warned_ext_conflict = true;
-                note(&format!(
-                    "[WARNING] weavon merge: --to {fmt} conflicts with filename extension of '{rel}' (expected '{ext_fmt}')."
+                note(&say!(
+                    "[WARNING] weavon merge: --to {} conflicts with filename extension of '{}' (expected '{}').",
+                    fmt,
+                    rel,
+                    ext_fmt
                 ));
             }
 
@@ -329,8 +336,12 @@ pub(super) fn emit_summary(
         }
         crate::write_stdout(text.as_bytes())?;
         if !json.enabled() {
-            note(&format!(
-                "Dry run: planned {rendered}/{total} documents into {output_dir} in {elapsed_ms} ms"
+            note(&say!(
+                "Dry run: planned {}/{} documents into {} in {} ms",
+                rendered,
+                total,
+                output_dir,
+                elapsed_ms
             ));
         }
     } else if !json.enabled() {
@@ -344,8 +355,13 @@ pub(super) fn emit_summary(
                 ));
             }
         }
-        note(&format!(
-            "Merged {rendered}/{total} documents ({failed} failed) into {output_dir} in {elapsed_ms} ms"
+        note(&say!(
+            "Merged {}/{} documents ({} failed) into {} in {} ms",
+            rendered,
+            total,
+            failed,
+            output_dir,
+            elapsed_ms
         ));
     }
 

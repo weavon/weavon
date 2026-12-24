@@ -241,10 +241,7 @@ pub(crate) fn run(
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
         report_progress(context, LogMessage::RunningFilter(path.into_text()));
-        return Err(failure(
-            path,
-            weavon::ast::join_text!("Could not find executable ", path),
-        ));
+        return Err(failure(path, say!("Could not find executable {}", path)));
     };
     let label = found.label.as_str();
     report_progress(context, LogMessage::RunningFilter(label.into_text()));
@@ -289,16 +286,15 @@ pub(crate) fn run(
     // The filter shares the standard error of Pandoc.
     crate::stderr::child(&output.stderr);
     if output.exit_code != 0 {
-        let mut message =
-            weavon::ast::join_text!("Filter returned error status ", output.exit_code);
+        let mut message = say!("Filter returned error status {}", output.exit_code);
         if context.compat_mode().is_native()
             && !use_v1_22
             && stderr_mentions_api_version(&output.stderr)
         {
-            message.push_str(
+            message.push_str(cold!(
                 "\nThis filter may expect Pandoc 2 JSON (pandoc-api-version 1.22). \
-                 Pass --filter-api=1.22 to send version 1.22.2.1 JSON to filters.",
-            );
+                 Pass --filter-api=1.22 to send version 1.22.2.1 JSON to filters."
+            ));
         }
         return Err(failure(label, message));
     }
@@ -322,8 +318,10 @@ pub(crate) fn run(
     if std::str::from_utf8(&output.stdout).is_err() {
         return Err(failure(
             label,
-            "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
-                .to_owned(),
+            cold!(
+                "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
+            )
+            .to_owned(),
         ));
     }
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -357,9 +355,13 @@ fn stderr_mentions_api_version(stderr: &[u8]) -> bool {
 }
 
 /// The help of an API version error.
-const API_HELP: &str = "Update the filter, or its library (for example pandoc-types, \
+fn api_help() -> &'static str {
+    cold!(
+        "Update the filter, or its library (for example pandoc-types, \
 pandocfilters or panflute), to a version for Pandoc 3, or pass --filter-api=1.22 \
-to send pandoc-api-version 1.22.2.1 JSON to legacy filters.";
+to send pandoc-api-version 1.22.2.1 JSON to legacy filters."
+    )
+}
 
 /// Reads the output of a filter in native mode. A document of API version
 /// 1.22 changes to version 1.23 (see [`weavon::ast::json::from_json_compat`]).
@@ -386,9 +388,12 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
             let doc = from_json_compat(text, depth).map_err(|error| {
                 failure(
                     label,
-                    format!(
-                        "{error}\nThe filter wrote pandoc-api-version {version}, which Weavon \
-                         reads with a change to version {ours}."
+                    say!(
+                        "{}\nThe filter wrote pandoc-api-version {}, which Weavon \
+                         reads with a change to version {}.",
+                        error,
+                        version,
+                        ours
                     ),
                 )
             })?;
@@ -396,30 +401,39 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
                 context.emit_diagnostic(
                     weavon::Diagnostic::info(
                         "I_FILTER_API",
-                        format!(
-                            "the filter {label} wrote pandoc-api-version {version}; Weavon changed \
-                             the document to version {ours}"
+                        say!(
+                            "the filter {} wrote pandoc-api-version {}; Weavon changed \
+                             the document to version {}",
+                            label,
+                            version,
+                            ours
                         ),
                     )
-                    .with_help(API_HELP),
+                    .with_help(api_help()),
                 );
             }
             Ok(doc)
         }
         ApiCompatibility::Malformed(found) => Err(failure(
             label,
-            format!(
-                "The filter wrote pandoc-api-version {found}, which is not a list of version \
-                 numbers.\nWeavon writes pandoc-api-version {sent} to filters.\n{API_HELP}"
+            say!(
+                "The filter wrote pandoc-api-version {}, which is not a list of version \
+                 numbers.\nWeavon writes pandoc-api-version {} to filters.\n{}",
+                found,
+                sent,
+                api_help()
             ),
         )),
         ApiCompatibility::Unsupported(found) => Err(failure(
             label,
-            format!(
+            say!(
                 "The filter wrote pandoc-api-version {}, which Weavon cannot read.\n\
-                 Weavon writes pandoc-api-version {sent} to filters. It reads versions 1.23.x, \
-                 and 1.22.x with a change to version {ours}.\n{API_HELP}",
-                show_version(&found)
+                 Weavon writes pandoc-api-version {} to filters. It reads versions 1.23.x, \
+                 and 1.22.x with a change to version {}.\n{}",
+                show_version(&found),
+                sent,
+                ours,
+                api_help()
             ),
         )),
     }
@@ -525,9 +539,10 @@ mod wasm {
                 } else {
                     Err(failure(
                         label,
-                        format!(
-                            "unsupported WebAssembly feature: {feature}. \
-                             Install wasmtime to run this filter."
+                        say!(
+                            "unsupported WebAssembly feature: {}. \
+                             Install wasmtime to run this filter.",
+                            feature
                         ),
                     ))
                 }
@@ -660,7 +675,7 @@ fn start(
                 Some(interpreter) => {
                     return Err(failure(
                         label,
-                        weavon::ast::join_text!("Could not find executable ", interpreter),
+                        say!("Could not find executable {}", interpreter),
                     ));
                 }
                 None => Err(error),

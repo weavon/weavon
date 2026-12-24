@@ -355,7 +355,7 @@ pub(crate) fn relay_stage(stage: &str, message: Option<&str>) {
     };
     let label = weavon::ast::match_name! { stage,
         "read" => format!("Reading {input}"),
-        "include" => format!("Including the files of {input}"),
+        "include" => say!("Including the files of {}", input),
         "filter" => format!(
             "Running {}",
             message.map_or("a filter".into(), super::file_name)

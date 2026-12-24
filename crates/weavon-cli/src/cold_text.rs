@@ -60,13 +60,129 @@ pub(crate) const LOCAL_CONVERT_HELP: usize = 18;
 
 static LOCAL_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli_cold.bwt"));
 
-#[inline(never)]
-pub(crate) fn local(index: usize) -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    let all = TEXT.get_or_init(|| {
-        weavon::decompress_bwt(LOCAL_BLOB)
+/// The text number `index` of a packed list, which stays unpacked after the first use.
+fn unpacked(cell: &'static OnceLock<String>, blob: &[u8], index: usize) -> &'static str {
+    let all = cell.get_or_init(|| {
+        weavon::decompress_bwt(blob)
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default()
     });
     all.split('\u{c}').nth(index).unwrap_or_default()
+}
+
+#[inline(never)]
+pub(crate) fn local(index: usize) -> &'static str {
+    static TEXT: OnceLock<String> = OnceLock::new();
+    unpacked(&TEXT, LOCAL_BLOB, index)
+}
+
+static MESSAGE_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bwt"));
+
+/// Each text of `cold!`, `say!` and the error macros, sorted. `build.rs`
+/// reads them from the sources. Only the compiler uses this list.
+const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+
+#[inline]
+const fn precedes(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+/// The number of `text` in the packed messages. The build fails when the text is
+/// absent, or when its `{}` holes do not match the number of values.
+#[inline]
+pub(crate) const fn message_id(text: &str, values: usize) -> u16 {
+    let bytes = text.as_bytes();
+    let (mut i, mut holes) = (0, 0);
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'{' && bytes[i + 1] == b'}' {
+            holes += 1;
+        }
+        i += 1;
+    }
+    assert!(holes == values, "each {{}} needs one value");
+    let (mut low, mut high) = (0, MESSAGES.len());
+    while low < high {
+        let middle = (low + high) / 2;
+        if precedes(MESSAGES[middle].as_bytes(), bytes) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    assert!(
+        low < MESSAGES.len() && !precedes(bytes, MESSAGES[low].as_bytes()),
+        "build.rs did not find this text"
+    );
+    assert!(low <= u16::MAX as usize);
+    low as u16
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn message(id: u16) -> &'static str {
+    static TEXT: OnceLock<String> = OnceLock::new();
+    unpacked(&TEXT, MESSAGE_BLOB, usize::from(id))
+}
+
+/// The message with each `{}` replaced by the next value.
+#[cold]
+#[inline(never)]
+pub(crate) fn filled_message(id: u16, values: &[&dyn std::fmt::Display]) -> String {
+    use std::fmt::Write as _;
+    let mut pieces = message(id).split("{}");
+    let mut text = pieces.next().unwrap_or_default().to_owned();
+    for (value, piece) in values.iter().zip(pieces) {
+        let _ = write!(text, "{value}{piece}");
+    }
+    text
+}
+
+/// A constant text of a rare path. The program holds it packed.
+macro_rules! cold {
+    ($text:literal) => {
+        $crate::cold_text::message(const { $crate::cold_text::message_id($text, 0) })
+    };
+}
+
+/// A `String` from a text of a rare path. Each `{}` takes the next value.
+macro_rules! say {
+    ($text:literal, $($value:expr),+ $(,)?) => {
+        $crate::cold_text::filled_message(
+            const { $crate::cold_text::message_id($text, [$(stringify!($value)),+].len()) },
+            &[$(&$value),+],
+        )
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_packed_messages_are_the_texts_of_the_sources() {
+        for (id, text) in MESSAGES.iter().enumerate() {
+            assert_eq!(message(id as u16), *text);
+        }
+    }
+
+    #[test]
+    fn each_hole_takes_the_next_value() {
+        let id = MESSAGES
+            .iter()
+            .position(|text| text.matches("{}").count() == 2);
+        let id = id.expect("a message with two holes");
+        let (a, rest) = MESSAGES[id].split_once("{}").expect("a hole");
+        let (b, c) = rest.split_once("{}").expect("a hole");
+        assert_eq!(
+            filled_message(id as u16, &[&"{}", &7]),
+            [a, "{}", b, "7", c].concat()
+        );
+    }
 }

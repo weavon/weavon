@@ -89,11 +89,10 @@ fn next_val(
 ) -> Result<String> {
     match inline {
         Some(v) => Ok(v.to_owned()),
-        None => it.next().cloned().ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "weavon build: option `{name}' requires an argument"
-            ))
-        }),
+        None => it
+            .next()
+            .cloned()
+            .ok_or_else(|| opt_err!("weavon build: option `{}' requires an argument", name)),
     }
 }
 
@@ -115,10 +114,7 @@ fn scan_long_option(
         "keep-going" => cli.keep_going = true,
         "no-config" => cli.no_config = true,
         "trust-config" => {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: {}",
-                crate::native::hints::TRUST_CONFIG_REMOVED
-            )));
+            return Err(opt_err!("weavon build: {}", crate::native::hints::TRUST_CONFIG_REMOVED));
         },
         "clean" => cli.clean = true,
         "clean-output" => cli.clean_output = true,
@@ -342,9 +338,11 @@ fn parse_inline_bool(flag: &str, inline: Option<&str>) -> Result<bool> {
         Some(v) if v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") || v == "0" => {
             Ok(false)
         }
-        Some(v) => Err(crate::opt_err_fmt(format_args!(
-            "weavon build: invalid value '{v}' for {flag} (use true or false)."
-        ))),
+        Some(v) => Err(opt_err!(
+            "weavon build: invalid value '{}' for {} (use true or false).",
+            v,
+            flag
+        )),
     }
 }
 
@@ -368,12 +366,15 @@ pub(super) fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> 
     let name = loaded.name().to_owned();
     let applied = loaded.apply_trust();
     match applied.refusal {
-        Some(Refusal::Changed(what)) if !applied.skipped.is_empty() => Err(crate::opt_err_fmt(
-            format_args!("weavon build: {what}, so the build stops."),
+        Some(Refusal::Changed(what)) if !applied.skipped.is_empty() => {
+            Err(opt_err!("weavon build: {}, so the build stops.", what))
+        }
+        Some(_) if !applied.skipped.is_empty() => Err(opt_err!(
+            "weavon build: refused to build with skipped settings from {} (which would produce incomplete output).\nhint: run 'weavon trust' to trust {} and its scripts, or pass '--config {}' to trust it for one build",
+            name,
+            name,
+            name
         )),
-        Some(_) if !applied.skipped.is_empty() => Err(crate::opt_err_fmt(format_args!(
-            "weavon build: refused to build with skipped settings from {name} (which would produce incomplete output).\nhint: run 'weavon trust' to trust {name} and its scripts, or pass '--config {name}' to trust it for one build"
-        ))),
         _ => Ok(applied),
     }
 }
@@ -456,8 +457,9 @@ pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     .filter_map(|(key, set)| set.then_some(key))
     .collect();
     if !unused.is_empty() {
-        note(&format!(
-            "[WARNING] {name}: a book with 'targets' does not use '{}'",
+        note(&say!(
+            "[WARNING] {}: a book with 'targets' does not use '{}'",
+            name,
             unused.join("', '")
         ));
     }
@@ -528,7 +530,7 @@ pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<
         for part in raw.split(',') {
             let token = part.trim().to_ascii_lowercase();
             if token.is_empty() {
-                return Err(crate::opt_err("weavon build: empty target in --target."));
+                return Err(opt_err!("weavon build: empty target in --target."));
             }
             requested.push(token);
         }
@@ -537,9 +539,7 @@ pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<
     let normalize_target = |mut target: TargetConfig| -> Result<TargetConfig> {
         let norm = target.format.trim().to_ascii_lowercase();
         if norm != FormatId::Pdf && formats::writer_with_mode(&norm, CompatMode::Native).is_none() {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: unknown target format '{norm}'."
-            )));
+            return Err(opt_err!("weavon build: unknown target format '{}'.", norm));
         }
         target.format = norm.clone();
         if norm == FormatId::Pdf {
@@ -613,7 +613,7 @@ pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<
         }
     }
     if selected.is_empty() {
-        return Err(crate::opt_err("weavon build: no targets selected."));
+        return Err(opt_err!("weavon build: no targets selected."));
     }
     Ok(selected)
 }

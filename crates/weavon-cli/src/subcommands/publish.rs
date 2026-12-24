@@ -81,9 +81,9 @@ impl Wording {
         match fs::hard_link(&backup.0, &undo) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if read(&undo, source.len())? != source {
-                    return Err((self.error)(join_text!(
-                        undo.display(),
-                        " exists and holds other data. Move it, then repeat the edit."
+                    return Err((self.error)(say!(
+                        "{} exists and holds other data. Move it, then repeat the edit.",
+                        undo.display()
                     )));
                 }
             }
@@ -136,15 +136,11 @@ impl Wording {
         name.push(".weavon.lock");
         let path = input.with_file_name(name);
         match TempFile::create(path.clone()) {
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                Err((self.error)(join_text!(
-                    "Another in-place edit of ",
-                    input.display(),
-                    " is running. If no edit runs, delete ",
-                    path.display(),
-                    "."
-                )))
-            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((self.error)(say!(
+                "Another in-place edit of {} is running. If no edit runs, delete {}.",
+                input.display(),
+                path.display()
+            ))),
             created => Ok(at(&path, created)?.0),
         }
     }
@@ -158,7 +154,7 @@ fn copy_access_mode(input: &Path, staged: &Path) -> io::Result<()> {
     if !metadata.is_file() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
-            "The input is not a regular file.",
+            cold!("The input is not a regular file."),
         ));
     }
     let mode = metadata.permissions().mode() & 0o777;

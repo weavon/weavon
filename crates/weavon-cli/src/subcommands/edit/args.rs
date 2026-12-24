@@ -3,10 +3,9 @@ use crate::Result;
 use std::io::Read as _;
 use std::path::Path;
 
-use weavon::Error;
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
 
-use super::USAGE;
+use super::usage_text;
 use crate::subcommands::publish::{Destination, read};
 
 const MAX_SPEC_BYTES: usize = 16 << 20;
@@ -25,7 +24,7 @@ pub(super) struct Job<'a> {
 }
 
 fn usage() -> BoxError {
-    Error::Option(USAGE.into()).into()
+    crate::opt_err(usage_text())
 }
 
 fn set<'a>(slot: &mut Option<&'a str>, value: &'a str) -> Result<()> {
@@ -57,9 +56,10 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
             "--in-place" => return Err(usage()),
             _ => match key.strip_prefix("--").filter(|name| !name.is_empty()) {
                 Some(name) if FLAGS.contains(&name) => {
-                    let enabled = inline.unwrap_or("true").parse::<bool>().map_err(|_| {
-                        Error::Option(format!("Use true or false for --{name}.").into())
-                    })?;
+                    let enabled = inline
+                        .unwrap_or("true")
+                        .parse::<bool>()
+                        .map_err(|_| opt_err!("Use true or false for --{}.", name))?;
                     fields.push((name, Field::Flag(enabled)));
                 }
                 Some(name) => fields.push((name, Field::Text(value()?))),
@@ -76,10 +76,9 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let dest = match (replace, output, expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
-            return Err(Error::Option(
-                "Use --in-place with --expect-sha256 and without -o.".into(),
-            )
-            .into());
+            return Err(opt_err!(
+                "Use --in-place with --expect-sha256 and without -o."
+            ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => {
@@ -128,14 +127,11 @@ fn read_spec(source: &str) -> Result<String> {
             .read_to_end(&mut bytes)
             .map_err(|error| crate::io_error("-", "readFile", &error))?;
         if bytes.len() > MAX_SPEC_BYTES {
-            return Err(Error::Option("The SPEC is larger than 16 MiB.".into()).into());
+            return Err(opt_err!("The SPEC is larger than 16 MiB."));
         }
         bytes
     } else {
         read(Path::new(source), MAX_SPEC_BYTES)?
     };
-    Ok(
-        String::from_utf8(bytes)
-            .map_err(|_| Error::Option("The SPEC is not UTF-8 text.".into()))?,
-    )
+    String::from_utf8(bytes).map_err(|_| opt_err!("The SPEC is not UTF-8 text."))
 }

@@ -84,9 +84,13 @@ pub(crate) fn apply(program: &str, args: &mut Vec<String>) -> Option<i32> {
 
 /// Returns the message of Pandoc when the heap limit `bytes` stops it.
 fn heap_message(program: &str, bytes: u64) -> String {
-    format!(
-        "{program}: Heap exhausted;\n{program}: Current maximum heap size is {bytes} bytes ({} MB).\n{program}: Use `+RTS -M<size>' to increase it.\n",
-        bytes >> 20
+    say!(
+        "{}: Heap exhausted;\n{}: Current maximum heap size is {} bytes ({} MB).\n{}: Use `+RTS -M<size>' to increase it.\n",
+        program,
+        program,
+        bytes,
+        bytes >> 20,
+        program
     )
 }
 
@@ -173,9 +177,9 @@ fn read(program: &str, args: &[String], ghcrts: Option<&str>) -> Result<Options,
         .max_heap
         .is_some_and(|bytes| (bytes as f64) < reading.allocation_area)
     {
-        warnings.push_str(&weavon::ast::join_text!(
-            program,
-            ": maximum heap size (-M) is smaller than minimum alloc area size (-A)\n"
+        warnings.push_str(&say!(
+            "{}: maximum heap size (-M) is smaller than minimum alloc area size (-A)\n",
+            program
         ));
     }
     Ok(Options {
@@ -191,12 +195,12 @@ fn read(program: &str, args: &[String], ghcrts: Option<&str>) -> Result<Options,
 fn effect(program: &str, option: &str) -> Effect {
     let error = |text: String| Effect::Error(weavon::ast::join_text!(program, ": ", text, "\n"));
     let Some(body) = option.strip_prefix('-') else {
-        return error(weavon::ast::join_text!("unexpected RTS argument: ", option));
+        return error(say!("unexpected RTS argument: {}", option));
     };
     if let Some(name) = body.strip_prefix('-') {
         return long_effect(program, option, name);
     }
-    let unknown = || error(weavon::ast::join_text!("unknown RTS option: ", option));
+    let unknown = || error(say!("unknown RTS option: {}", option));
     let mut chars = body.chars();
     let Some(letter) = chars.next() else {
         return unknown();
@@ -204,17 +208,20 @@ fn effect(program: &str, option: &str) -> Effect {
     let value = chars.as_str();
     let flag = option.at(..option.len() - value.len());
     let built = |way: &str| {
-        error(weavon::ast::join_text!(
-            "the flag ",
+        error(say!(
+            "the flag {} requires the program to be built with -{}",
             option,
-            " requires the program to be built with -",
             way
         ))
     };
     let size = |text: &str, min: u64, max: u64| {
         sized(text, min, max).ok_or_else(|| {
-            Effect::Stop(format!(
-                "{program}: error in RTS option {option}: size outside allowed range ({min} - {max})\n"
+            Effect::Stop(say!(
+                "{}: error in RTS option {}: size outside allowed range ({} - {})\n",
+                program,
+                option,
+                min,
+                max
             ))
         })
     };
@@ -236,80 +243,73 @@ fn effect(program: &str, option: &str) -> Effect {
         'H' if !value.is_empty() => checked(value, MIN_HEAP, u64::MAX),
         'O' => checked(value, MIN_HEAP, u64::MAX),
         'G' => checked(value, 1, SIGNED_MAX),
-        'B' | 'T' | 'Z' | 'w' if !value.is_empty() => error(weavon::ast::join_text!(
-            "flag ",
+        'B' | 'T' | 'Z' | 'w' if !value.is_empty() => error(say!(
+            "flag {} given an argument when none was expected: {}",
             flag,
-            " given an argument when none was expected: ",
             option
         )),
         'C' | 'V' | 'i' if !value.is_empty() && value.trim_start().parse::<f64>().is_err() => {
-            error(weavon::ast::join_text!("bad value for ", flag))
+            error(say!("bad value for {}", flag))
         }
         'e' if !value.is_empty() && c_integer(value).is_none() => {
-            error(weavon::ast::join_text!("bad value for ", flag))
+            error(say!("bad value for {}", flag))
         }
         'N' if !value.is_empty() && c_integer(value).is_none_or(|count| count < 1) => {
-            error(weavon::ast::join_text!("bad value for ", flag))
+            error(say!("bad value for {}", flag))
         }
         'm' if !(starts_with_number(value) && (0.0..=100.0).contains(&c_number(value))) => {
-            Effect::Stop(weavon::ast::join_text!(
-                program,
-                ": bad RTS option: ",
-                option,
-                "\n"
-            ))
+            Effect::Stop(say!("{}: bad RTS option: {}\n", program, option))
         }
         'B' | 'C' | 'F' | 'H' | 'I' | 'K' | 'N' | 'S' | 'T' | 'V' | 'Z' | 'c' | 'e' | 'i' | 'l'
         | 'm' | 's' | 't' | 'w' => Effect::Ignored,
         'g' if value == "1" => Effect::Ignored,
-        'h' if value.is_empty() => Effect::Warning(weavon::ast::join_text!(
-            program,
-            ": -h is deprecated, use -hT instead.\n"
-        )),
+        'h' if value.is_empty() => {
+            Effect::Warning(say!("{}: -h is deprecated, use -hT instead.\n", program))
+        }
         'h' if value.starts_with('T') => Effect::Ignored,
         'L' | 'P' | 'R' | 'h' | 'p' => built("prof"),
         'r' => built("ticky"),
         'D' | 'v' => built("debug"),
         'o' => match value.strip_prefix('l') {
-            Some("") => error("-ol expects filename".to_owned()),
+            Some("") => error(cold!("-ol expects filename").to_owned()),
             Some(_) => Effect::Ignored,
-            None => Effect::Stop(format!(
-                "{program}: Unknown output flag -o{}\n{program}: Internal error in the RTS options parser\n",
-                value.chars().next().unwrap_or('\0')
+            None => Effect::Stop(say!(
+                "{}: Unknown output flag -o{}\n{}: Internal error in the RTS options parser\n",
+                program,
+                value.chars().next().unwrap_or('\0'),
+                program
             )),
         },
         'q' => match value.as_bytes().first() {
-            None => error(weavon::ast::join_text!("incomplete RTS option: ", option)),
+            None => error(say!("incomplete RTS option: {}", option)),
             Some(b'n') if c_integer(value.at(1..)).is_none_or(|count| count < 1) => {
-                error("-qn must be 1 or greater".to_owned())
+                error(cold!("-qn must be 1 or greater").to_owned())
             }
             Some(b'a' | b'b' | b'g' | b'i' | b'm' | b'n' | b'w') => Effect::Ignored,
             Some(_) => unknown(),
         },
         'x' => match value.as_bytes().first() {
-            None => error(weavon::ast::join_text!("incomplete RTS option: ", option)),
-            Some(b'b') if value.len() == 1 => error("-xb: requires argument".to_owned()),
+            None => error(say!("incomplete RTS option: {}", option)),
+            Some(b'b') if value.len() == 1 => error(cold!("-xb: requires argument").to_owned()),
             Some(b'b' | b'n') => Effect::Ignored,
             Some(b'c') => {
-                let mut message = weavon::ast::join_text!(
+                let mut message = say!(
+                    "{}: the flag {} requires the program to be built with -prof\n",
                     program,
-                    ": the flag ",
-                    option,
-                    " requires the program to be built with -prof\n"
+                    option
                 );
                 if value.len() > 1 {
-                    message.push_str(&weavon::ast::join_text!(
+                    message.push_str(&say!(
+                        "{}: flag -x given an argument when none was expected: {}\n",
                         program,
-                        ": flag -x given an argument when none was expected: ",
-                        option,
-                        "\n"
+                        option
                     ));
                 }
                 Effect::Error(message)
             }
             Some(b'q') => checked(value.at(1..), MIN_HEAP, SIGNED_MAX),
             Some(b'r') => checked(value.at(1..), 1 << 20, u64::MAX),
-            Some(b't') => error("The -xt option has been removed (#16795)".to_owned()),
+            Some(b't') => error(cold!("The -xt option has been removed (#16795)").to_owned()),
             Some(_) => unknown(),
         },
         // The oracle writes only its usage text.
@@ -334,21 +334,19 @@ fn long_effect(program: &str, option: &str, name: &str) -> Effect {
         | "nonmoving-gc"
         | "null-eventlog-writer" => Effect::Ignored,
         _ if name.starts_with("long-gc-sync=") => Effect::Ignored,
-        _ if name == "numa" || name.starts_with("numa=") => Effect::Stop(format!(
-            "{program}: {option}: This GHC build was compiled without NUMA support.\n{program}: Internal error in the RTS options parser\n"
+        _ if name == "numa" || name.starts_with("numa=") => Effect::Stop(say!(
+            "{}: {}: This GHC build was compiled without NUMA support.\n{}: Internal error in the RTS options parser\n",
+            program,
+            option,
+            program
         )),
         _ => match name.strip_prefix("eventlog-flush-interval=") {
             Some(seconds) if seconds.trim_start().parse::<f64>().is_ok() => Effect::Ignored,
-            Some(_) => Effect::Error(weavon::ast::join_text!(
-                program,
-                ": bad value for --eventlog-flush-interval\n"
+            Some(_) => Effect::Error(say!(
+                "{}: bad value for --eventlog-flush-interval\n",
+                program
             )),
-            None => Effect::Error(weavon::ast::join_text!(
-                program,
-                ": unknown RTS option: ",
-                option,
-                "\n"
-            )),
+            None => Effect::Error(say!("{}: unknown RTS option: {}\n", program, option)),
         },
     }
 }

@@ -148,10 +148,9 @@ fn verify_pdf(
                 leaks,
                 &loc,
                 "PDF_METADATA",
-                weavon::ast::join_text!(
-                    "PDF /Info /",
-                    key,
-                    " must be empty when metadata scrubbing is enabled."
+                say!(
+                    "PDF /Info /{} must be empty when metadata scrubbing is enabled.",
+                    key
                 ),
             );
         }
@@ -181,7 +180,7 @@ fn image_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) {
 }
 
 fn push_unchecked_image(location: &str, leaks: &mut Vec<RedactionLeak>) {
-    let detail = "redact cannot check this image. Convert the image to PNG or JPEG.";
+    let detail = cold!("redact cannot check this image. Convert the image to PNG or JPEG.");
     push_leak(leaks, location, "AUDIT_INCOMPLETE", detail.to_owned());
 }
 
@@ -234,11 +233,7 @@ fn scan_xmp_metadata(
                         leaks,
                         &weavon_data::concat3(loc, ":dc:", name),
                         "PDF_METADATA",
-                        weavon_data::concat3(
-                            "XMP <dc:",
-                            name,
-                            "> survived despite metadata scrubbing.",
-                        ),
+                        say!("XMP <dc:{}> survived despite metadata scrubbing.", name),
                     );
                 }
             }
@@ -248,7 +243,7 @@ fn scan_xmp_metadata(
             leaks,
             loc,
             "AUDIT_INCOMPLETE",
-            "XMP metadata XML could not be parsed cleanly during verification.".to_owned(),
+            cold!("XMP metadata XML could not be parsed cleanly during verification.").to_owned(),
         );
     }
 }
@@ -261,7 +256,7 @@ fn verify_zip_container(
     leaks: &mut Vec<RedactionLeak>,
 ) -> Result<()> {
     push_check(checks, format, ".zip_parts");
-    let failure = weavon_data::concat3("Cannot re-open written ", format, " archive");
+    let failure = say!("Cannot re-open written {} archive", format);
     let mut archive = open_package(bytes, &failure)?;
     let names = part_names(&archive);
     let is_docx = format == FormatId::Docx || names.iter().any(|n| n == "word/document.xml");
@@ -309,7 +304,7 @@ fn verify_zip_container(
                 leaks,
                 &loc,
                 "AUDIT_INCOMPLETE",
-                "Archive text/XML entry could not be decoded as UTF-8 or UTF-16.".to_owned(),
+                cold!("Archive text/XML entry could not be decoded as UTF-8 or UTF-16.").to_owned(),
             );
             continue;
         };
@@ -351,10 +346,7 @@ fn verify_zip_container(
                         leaks,
                         &loc,
                         "AUDIT_INCOMPLETE",
-                        weavon::ast::join_text!(
-                            "XML part failed bounded parse during verification: ",
-                            err
-                        ),
+                        say!("XML part failed bounded parse during verification: {}", err),
                     );
                     let fallback = extract_markup_text_and_attrs(&text);
                     scan_surface(verifier, &loc, &fallback, leaks);
@@ -385,7 +377,7 @@ fn docx_part_leaks(
     let mut seen: HashSet<String> = HashSet::new();
     walk_xml_elements(root, |elem| {
         let (category, before, part) = if is_wml_element(elem, WML_FORBIDDEN_REVISIONS) {
-            ("DOCX_REVISION", "Revision element <", "DOCX XML")
+            ("DOCX_REVISION", cold!("Revision element <"), "DOCX XML")
         } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
         } else if scrubs_metadata
@@ -405,7 +397,7 @@ fn docx_part_leaks(
             "DOCX_METADATA" => &weavon_data::concat3(loc, ":", local),
             _ => loc,
         };
-        let start = weavon_data::concat3(before, local, "> survived in ");
+        let start = say!("{}{}> survived in ", before, local);
         push_leak(
             leaks,
             location,

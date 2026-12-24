@@ -12,7 +12,6 @@
 //! [`subcommands`].
 
 use weavon::ast::slicing::SliceExt as _;
-use weavon::shared::IntoText;
 #[macro_use]
 mod cold_text;
 #[macro_use]
@@ -366,11 +365,11 @@ fn exit_code(result: Result<i32>, native_args: Option<&[String]>) -> i32 {
     }
     // A failure to write the message must not change the exit code.
     let hint = match &*error {
-        Error::UnknownWriter(format) if format == FormatId::Pdf => {
+        Error::UnknownWriter(format) if format == FormatId::Pdf => cold!(
             "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\n\
              and specify an output file with .pdf extension (-o filename.pdf)."
-                .to_owned()
-        }
+        )
+        .to_owned(),
         _ => native_args
             .and_then(|args| native::hints::error_hint(&error, args))
             .map_or_else(String::new, |hint| weavon_data::concat2("\n", &hint)),
@@ -567,7 +566,7 @@ fn check_parsed(parsed: &opts::Parsed, mode: CompatMode) -> Result<()> {
     }
     let mut message = parsed.errors.concat();
     for name in &parsed.unknown {
-        message.push_str(&weavon_data::concat3("Unknown option ", name, ".\n"));
+        message.push_str(&say!("Unknown option {}.\n", name));
         if let Some(hint) = mode
             .is_native()
             .then(|| native::hints::option_hint(name))
@@ -577,11 +576,11 @@ fn check_parsed(parsed: &opts::Parsed, mode: CompatMode) -> Result<()> {
         }
     }
     let help_hint = if mode.is_native() {
-        "Try weavon --help-all or weavon help convert for more information."
+        cold!("Try weavon --help-all or weavon help convert for more information.")
     } else {
-        "Try pandoc --help for more information."
+        cold!("Try pandoc --help for more information.")
     };
-    Err(Error::Option(weavon_data::concat2(&message, help_hint).into_text()).into())
+    Err(crate::opt_err(&weavon_data::concat2(&message, help_hint)))
 }
 
 /// Applies the options to the settings, up to an information command.
@@ -610,17 +609,11 @@ fn check_mistyped_subcommand(positional: &[String]) -> Result<()> {
         return Ok(());
     }
     if let Some(near) = native::hints::subcommand_hint(first) {
-        return Err(Error::Option(
-            weavon_data::concat5(
-                "error: no file or command '",
-                first,
-                "'\nhint: did you mean 'weavon ",
-                near,
-                "'?",
-            )
-            .into_text(),
-        )
-        .into());
+        return Err(opt_err!(
+            "error: no file or command '{}'\nhint: did you mean 'weavon {}'?",
+            first,
+            near
+        ));
     }
     Ok(())
 }
@@ -864,8 +857,8 @@ fn native_settings_with_origin(
         .last()
         .is_some_and(|last| settings.output_file.as_ref() != Some(&last.path))
     {
-        return Err(opt_err(
-            "weavon: a defaults file sets output-file after the last -o. Give each output with -o.",
+        return Err(opt_err!(
+            "weavon: a defaults file sets output-file after the last -o. Give each output with -o."
         ));
     }
     settings.native.outputs = outputs;
@@ -942,9 +935,7 @@ fn stdout_result(written: std::io::Result<()>) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EBADF as i32) => Ok(()),
-        Err(error) => {
-            Err(Error::Io(weavon::ast::join_text!("<stdout>: ", error).into_text()).into())
-        }
+        Err(error) => Err(crate::io_err(&weavon::ast::join_text!("<stdout>: ", error))),
     }
 }
 

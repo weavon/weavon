@@ -311,10 +311,11 @@ pub(super) fn copy_referenced_local_assets(
             Ok(AssetReservation::Wait(tracker)) => {
                 if let Err(msg) = tracker.wait() {
                     first_error = Some(
-                        crate::app_err_fmt(format_args!(
-                            "weavon build: failed to copy shared asset '{}': {msg}",
-                            dest.display()
-                        ))
+                        app_err!(
+                            "weavon build: failed to copy shared asset '{}': {}",
+                            dest.display(),
+                            msg
+                        )
                         .into(),
                     );
                     return;

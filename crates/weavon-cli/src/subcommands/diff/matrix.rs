@@ -97,7 +97,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
 }
 
 fn failed(error: impl std::fmt::Display) -> BoxError {
-    crate::opt_err_fmt(format_args!("weavon diff: {error}"))
+    opt_err!("weavon diff: {}", error)
 }
 
 #[cold]
@@ -105,14 +105,14 @@ fn failed(error: impl std::fmt::Display) -> BoxError {
 fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     let (old, new) = (change.old, change.new);
     if change.diff.is_unchanged() {
-        let text = format!("The pages of {new} are the same as the pages of {old}.");
+        let text = say!("The pages of {} are the same as the pages of {}.", new, old);
         return vec![Block::Para(words_to_inlines(&text))];
     }
     let changed = change.diff.pages.iter().filter(|page| !page.is_unchanged());
     let items = changed
         .map(|page| vec![Block::Plain(words_to_inlines(&page_text(page)))])
         .collect();
-    let text = format!("The pages of {new} differ from the pages of {old}:");
+    let text = say!("The pages of {} differ from the pages of {}:", new, old);
     vec![
         Block::Para(words_to_inlines(&text)),
         Block::BulletList(items),
@@ -124,10 +124,10 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
 fn page_text(page: &PagePair) -> String {
     let (old, new) = match (&page.old, &page.new) {
         (Some(old), Some(new)) => (old, new),
-        (Some(old), None) => return format!("Page {} is gone.", old.number.get()),
+        (Some(old), None) => return say!("Page {} is gone.", old.number.get()),
         (_, new) => {
             let number = new.as_ref().map_or(0, |new| new.number.get());
-            return format!("Page {number} is new.");
+            return say!("Page {} is new.", number);
         }
     };
     let count = |is_counted: &dyn Fn(&BoxDiff) -> bool| {

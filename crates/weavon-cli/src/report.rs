@@ -51,7 +51,7 @@ impl JsonMode {
                 if DiagnosticFormat::parse(format) == Some(DiagnosticFormat::Json) {
                     mode = mode.max(Self::Errors);
                 } else if format != "text" {
-                    return Err(crate::opt_err("Use text or json with --error-format.").into());
+                    return Err(opt_err!("Use text or json with --error-format.").into());
                 }
             }
             Ok(format.is_some())
@@ -101,7 +101,7 @@ impl JsonMode {
         {
             write_error(&weavon::error::ErrorRecord::new(
                 "E_CHECK",
-                "The document failed the checks.",
+                cold!("The document failed the checks."),
                 None,
             ));
         }
@@ -126,7 +126,7 @@ fn write_error(record: &weavon::error::ErrorRecord<'_>) -> String {
 }
 
 pub(crate) fn partial(w: &mut weavon::ast::json::JsonWriter) {
-    let record = weavon::error::ErrorRecord::new("E_PARTIAL", "Some items failed.", None);
+    let record = weavon::error::ErrorRecord::new("E_PARTIAL", cold!("Some items failed."), None);
     w.field("error", |w| {
         w.object(|w| record.write_fields(w));
     });

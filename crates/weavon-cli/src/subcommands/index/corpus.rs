@@ -259,8 +259,8 @@ impl Source {
 
 fn read_error(error: PartError) -> BoxError {
     match error {
-        PartError::Address(text) => crate::opt_err_fmt(format_args!("weavon read: {text}")),
-        PartError::TooLarge(text) => crate::app_err_fmt(format_args!("weavon read: {text}")),
+        PartError::Address(text) => opt_err!("weavon read: {}", text),
+        PartError::TooLarge(text) => app_err!("weavon read: {}", text),
     }
 }
 

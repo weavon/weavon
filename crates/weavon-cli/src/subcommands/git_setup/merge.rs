@@ -31,17 +31,15 @@ const LISTED: usize = 20;
 #[inline(never)]
 pub(super) fn run(files: &[String]) -> Result<i32> {
     let [base, ours, theirs, path] = files else {
-        return Err(crate::opt_err(
-            "weavon git-setup: --merge needs BASE OURS THEIRS PATH.",
+        return Err(opt_err!(
+            "weavon git-setup: --merge needs BASE OURS THEIRS PATH."
         ));
     };
     if !path.to_ascii_lowercase().ends_with(".docx") {
-        return Err(crate::opt_err(
-            "weavon git-setup: --merge needs a .docx file.",
-        ));
+        return Err(opt_err!("weavon git-setup: --merge needs a .docx file."));
     }
     merge_files(base, ours, theirs, path)
-        .inspect_err(|_| note(&format!("{path}: no merge. The file of ours stays.")))
+        .inspect_err(|_| note(&say!("{}: no merge. The file of ours stays.", path)))
 }
 
 #[cold]
@@ -66,7 +64,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let options = MergeOptions {
         limits: (&native_context().limits).into(),
     };
-    let error = |error: &dyn Display| crate::opt_err_fmt(format_args!("weavon git-setup: {error}"));
+    let error = |error: &dyn Display| opt_err!("weavon git-setup: {}", error);
     let mut merged =
         merge(&base, &file.doc, &their_side.doc, &options, &mut || true).map_err(|e| error(&e))?;
     let mut written_again = Vec::new();
@@ -117,34 +115,34 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         missing.push(source::COMMENTS);
     }
     let mut message = if merged.is_clean() {
-        "merged. A change of theirs that changes only a format, for example a color, is not in the file.".to_owned()
+        cold!("merged. A change of theirs that changes only a format, for example a color, is not in the file.").to_owned()
     } else {
         conflict_text(&merged.conflicts)
     };
     if kept_value {
-        message.push_str("\n  A conflict in a value that is not text, for example a list of authors, has no change to accept. The file keeps the value of ours.");
+        message.push_str(cold!("\n  A conflict in a value that is not text, for example a list of authors, has no change to accept. The file keeps the value of ours."));
     }
     let mut checks = Vec::new();
     if !written_again.is_empty() || !right_numbers {
-        checks.push("Check the format and the list numbers of the file.".to_owned());
+        checks.push(cold!("Check the format and the list numbers of the file.").to_owned());
     }
     if both_changed_comment {
-        checks.push("Both sides changed a comment. The file has both texts.".to_owned());
+        checks.push(cold!("Both sides changed a comment. The file has both texts.").to_owned());
     }
     for part in missing {
-        checks.push(format!("Compare {part} with the file of theirs."));
+        checks.push(say!("Compare {} with the file of theirs.", part));
     }
     for check in &checks {
         message.push_str(&format!("\n  {check}"));
     }
     if !checks.is_empty() {
-        message.push_str("\n  Then use git add.");
+        message.push_str(cold!("\n  Then use git add."));
     }
     if !written_again.is_empty() {
-        message.push_str("\n  Weavon wrote these parts again.");
+        message.push_str(cold!("\n  Weavon wrote these parts again."));
         let texts = written_again.iter();
         let line = |text: &Text| match text.trim() {
-            "" => "A part with no text.".to_owned(),
+            "" => cold!("A part with no text.").to_owned(),
             text => format!("\"{}\"", excerpt(text)),
         };
         push_lines(&mut message, texts.map(line));
@@ -215,18 +213,19 @@ fn conflict_text(conflicts: &[Conflict]) -> String {
         1 => "1 conflict".to_owned(),
         count => format!("{count} conflicts"),
     };
-    let mut text = format!(
-        "{count}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs."
+    let mut text = say!(
+        "{}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs.",
+        count
     );
     let lines = conflicts.iter().map(|conflict| {
         if conflict.kind == ConflictKind::MoveMove {
-            return format!("Both moved \"{}\".", excerpt(&conflict.base));
+            return say!("Both moved \"{}\".", excerpt(&conflict.base));
         }
         let [ours, theirs] = [&conflict.ours, &conflict.theirs].map(|text| match text.as_str() {
             "" => "has no text".to_owned(),
             text => format!("\"{}\"", excerpt(text)),
         });
-        format!("Ours {ours}, theirs {theirs}.")
+        say!("Ours {}, theirs {}.", ours, theirs)
     });
     push_lines(&mut text, lines);
     text

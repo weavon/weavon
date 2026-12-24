@@ -37,8 +37,9 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     for word in text.split_ascii_whitespace() {
         let key = PublicKey::from_hex(word).ok_or(NOT_KEYS)?;
         if !key.is_valid() {
-            return Err(format!(
-                "the root public key {word} is not a point of the curve, or is a point of small order"
+            return Err(say!(
+                "the root public key {} is not a point of the curve, or is a point of small order",
+                word
             ));
         }
         keys.push(key);
@@ -66,7 +67,7 @@ pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
         )).into());
     }
     Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
-        .map_err(|error| failed(&"the official root keys", &error))?)
+        .map_err(|error| failed(&cold!("the official root keys"), &error))?)
 }
 
 fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
@@ -126,8 +127,9 @@ impl Installed {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
         if pack.manifest().name != *name {
-            return Err(PackError::InvalidManifest(format!(
-                "The file {name}.wvpk is the pack {}.",
+            return Err(PackError::InvalidManifest(say!(
+                "The file {}.wvpk is the pack {}.",
+                name,
                 pack.manifest().name
             )));
         }
@@ -156,15 +158,16 @@ impl Installed {
     }
 
     fn refused(&self, name: &PackName, error: &PackError) -> BoxError {
-        crate::app_err_fmt(format_args!(
-            "Weavon refuses the installed pack {}. {error}\nRemove it with weavon setup {} --undo, or install it again.",
+        app_err!(
+            "Weavon refuses the installed pack {}. {}\nRemove it with weavon setup {} --undo, or install it again.",
             self.store.pack_path(name).display(),
+            error,
             if ocr::is_reserved_name(name) {
                 "ocr".to_owned()
             } else {
                 format!("plugin {name}")
             }
-        ))
+        )
     }
 }
 
@@ -175,7 +178,7 @@ fn kept_index(dir: &Path, store: &FsPackStore, limits: &PackLimits) -> Result<Pa
         .ok_or_else(|| {
             failed(
                 &dir.display(),
-                &"the folder has packs and no signed index. Install them with weavon setup",
+                &cold!("the folder has packs and no signed index. Install them with weavon setup"),
             )
         })?)
 }
@@ -384,7 +387,7 @@ impl Plugin {
         let json = String::from_utf8(json).map_err(|_| {
             failed(
                 &format_args!("The plugin {}", self.name),
-                &"the output is not UTF-8",
+                &cold!("the output is not UTF-8"),
             )
         })?;
         let reader = weavon::formats::text_reader_with_mode("json", CompatMode::Native)

@@ -148,14 +148,12 @@ impl<'a> Rule<'a> {
             return Ok(None);
         };
         if captured {
-            return Err(crate::opt_err(
-                "weavon: this command does not take --depfile.",
-            ));
+            return Err(opt_err!("weavon: this command does not take --depfile."));
         }
         let targets = targets(settings);
         let Some(first) = targets.first() else {
-            return Err(crate::opt_err(
-                "weavon: --depfile needs an output file. Give the output with -o FILE.",
+            return Err(opt_err!(
+                "weavon: --depfile needs an output file. Give the output with -o FILE."
             ));
         };
         check_written_file("--depfile", &depfile.path, settings, inputs)?;
@@ -346,10 +344,10 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 #[cold]
 #[inline(never)]
 fn unwritable(path: &str) -> BoxError {
-    Error::Option(
-        format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
-            .into_text(),
-    ).into()
+    opt_err!(
+        "weavon: --depfile cannot write the path {}, because GNU Make reads this name in another way.",
+        format_args!("{path:?}")
+    )
 }
 
 pub(crate) struct RecordingHost<H> {

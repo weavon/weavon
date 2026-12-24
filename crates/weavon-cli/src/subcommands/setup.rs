@@ -78,7 +78,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             Arg::Option(name @ "--models", value) => match args.text(name, value)? {
                 "ocr" => Action::Packs(Packs::Ocr),
-                _ => return Err(usage_error("--models accepts only ocr")),
+                _ => return Err(usage_error(cold!("--models accepts only ocr"))),
             },
             Arg::Option(name @ "--undo", value) => {
                 args.flag(name, value)?;
@@ -106,9 +106,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Positional(path) => return Err(args.extra(&path)),
         };
         if action != Action::Status && action != chosen {
-            return Err(usage_error(
-                "use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink",
-            ));
+            return Err(usage_error(cold!(
+                "use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink"
+            )));
         }
         action = chosen;
     }
@@ -117,9 +117,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Action::Link(Spelling::New) => Action::Undo(Spelling::New),
             Action::Packs(packs) => Action::RemovePacks(packs),
             _ => {
-                return Err(usage_error(
-                    "--undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'",
-                ));
+                return Err(usage_error(cold!(
+                    "--undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'"
+                )));
             }
         };
     }
@@ -130,27 +130,29 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Action::Link(Spelling::Old { force: forced }) => *forced = true,
             Action::Fonts(_) => {}
             _ => {
-                return Err(usage_error(
-                    "--force works only with --as-pandoc or --fonts",
-                ));
+                return Err(usage_error(cold!(
+                    "--force works only with --as-pandoc or --fonts"
+                )));
             }
         }
     }
     if from.is_some() && !is_fonts && !is_packs {
-        return Err(usage_error(
-            "--from works only with --fonts, plugin, or ocr",
-        ));
+        return Err(usage_error(cold!(
+            "--from works only with --fonts, plugin, or ocr"
+        )));
     }
     if root_key.is_some() && !is_packs {
-        return Err(usage_error("--root-key works only with plugin or ocr"));
+        return Err(usage_error(cold!(
+            "--root-key works only with plugin or ocr"
+        )));
     }
     if from.is_some() && matches!(&action, Action::Fonts(spec) if is_list(spec)) {
-        return Err(usage_error("--from does not work with --fonts list"));
+        return Err(usage_error(cold!("--from does not work with --fonts list")));
     }
     if dir.is_some() && action == Action::Status {
-        return Err(usage_error(
-            "--dir works only with pandoc, --fonts, plugin, or ocr",
-        ));
+        return Err(usage_error(cold!(
+            "--dir works only with pandoc, --fonts, plugin, or ocr"
+        )));
     }
     let text = match action {
         Action::Packs(packs) => packs::run(&packs, from.as_deref(), root_key.as_deref(), dir)?,
@@ -187,9 +189,10 @@ fn network_host() -> ConfiguredNativeHost {
 }
 
 fn usage_error(message: &str) -> BoxError {
-    crate::opt_err_fmt(format_args!(
-        "weavon setup: {message}.\nTry weavon setup --help for more information."
-    ))
+    opt_err!(
+        "weavon setup: {}.\nTry weavon setup --help for more information.",
+        message
+    )
 }
 
 fn status(program: &Path, path_var: &OsStr) -> String {
@@ -271,7 +274,7 @@ fn at_path(path: &Path, error: &std::io::Error) -> String {
     let shown = path.display().to_string();
     #[cfg(unix)]
     if error.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
-        return weavon_data::concat2(&shown, ": not a regular file (a symbolic link)");
+        return say!("{}: not a regular file (a symbolic link)", shown);
     }
     let text = error.to_string();
     let has_path = text
