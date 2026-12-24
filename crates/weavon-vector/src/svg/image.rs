@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-
 use crate::VecResult;
 use crate::decode::decode_image;
 use crate::raster::Rgba8;
 use crate::scene::{Group, Item, Transform};
 
+use super::dom::Node;
 use super::effects::rect_clip;
 use super::style::{StyleState, parse_length};
 use super::{SvgParser, push_clip};
@@ -13,32 +12,41 @@ const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct ImageCache {
-    decoded: HashMap<usize, Option<Rgba8>>,
+    /// The image of each decoded element, by the index of the element.
+    decoded: Vec<(usize, Option<Rgba8>)>,
     used_bytes: usize,
 }
 
 impl SvgParser<'_> {
     pub(super) fn emit_image(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &Node<'_>,
+        style: &StyleState<'_>,
         xform: Transform,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
         if !style.visible {
             return Ok(());
         }
-        let Some(node) = self.nodes.get(node_id) else {
-            return Ok(());
-        };
         let href = node.href().unwrap_or("").trim();
-        if self.draws_effects && !self.images.decoded.contains_key(&node_id) {
+        let known = self
+            .images
+            .decoded
+            .binary_search_by_key(&node.id, |(id, _)| *id);
+        if let Err(at) = known
+            && self.draws_effects
+        {
             let room = MAX_IMAGE_BYTES - self.images.used_bytes;
             let image = data_uri_bytes(href).and_then(|bytes| decode_image(&bytes, room));
             self.images.used_bytes += image.as_ref().map_or(0, |image| image.data.len());
-            self.images.decoded.insert(node_id, image);
+            self.images.decoded.insert(at, (node.id, image));
         }
-        let image = self.images.decoded.get(&node_id).and_then(Option::as_ref);
+        let (Ok(at) | Err(at)) = known;
+        let image = self
+            .images
+            .decoded
+            .get(at)
+            .and_then(|(_, image)| image.as_ref());
         let image = image.filter(|image| {
             let used = self.images.used_bytes.saturating_add(image.data.len());
             used <= MAX_IMAGE_BYTES
