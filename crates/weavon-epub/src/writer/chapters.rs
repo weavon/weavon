@@ -1,10 +1,10 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
-use weavon_ast::{Attr, Block, Inline, Text};
+use weavon_ast::{Attr, Block, Inline};
 use weavon_core::WriterOptions;
 use weavon_core::shared::{
-    auto_identifier, chunks::rewrite_chunk_links, sections::make_sections, stringify,
+    IdentifierSet, auto_identifier, chunks::rewrite_chunk_links, sections::make_sections, stringify,
 };
 
 use weavon_html::epub_identifier;
@@ -48,24 +48,26 @@ pub(super) fn split(
     tree::inspect(&sections, None, max_depth)?;
     let mut blocks = Vec::new();
     flatten(sections, &mut blocks);
-    let mut used: Vec<Text> = Vec::new();
-    let mut suffixes: Vec<(Text, usize)> = Vec::new();
+    let mut identifiers = IdentifierSet::new();
+    let mut complete = true;
     query_blocks(&blocks, |block| {
-        if let Block::Header(b) = block
-            && !b.1.id.is_empty()
-            && !used.contains(&b.1.id)
-        {
-            used.push(b.1.id.clone());
+        if let Block::Header(b) = block {
+            if b.1.id.is_empty() {
+                complete = false;
+            } else {
+                identifiers.register(&b.1.id);
+            }
         }
     });
-    walk_blocks_mut(&mut blocks, |block| {
-        if let Block::Header(b) = block
-            && b.1.id.is_empty()
-        {
-            let (_, attr, text) = &mut **b;
-            attr.id = unique_id(text, &mut used, &mut suffixes, options);
-        }
-    });
+    if !complete {
+        walk_blocks_mut(&mut blocks, |block| {
+            if let Block::Header(b) = block
+                && b.1.id.is_empty()
+            {
+                b.1.id = identifiers.unique(&auto_identifier(&b.2, options.extensions));
+            }
+        });
+    }
     // Pandoc adds the identifier prefix to an identifier, but not to a link
     // to the identifier. The links of a native book work.
     let link_prefix = if form.native {
@@ -102,7 +104,7 @@ pub(super) fn split(
             }
         } else {
             let attr = Attr::new(
-                unique_id(title, &mut used, &mut suffixes, options),
+                identifiers.unique(&auto_identifier(title, options.extensions)),
                 vec![weavon_core::shared::text_from("unnumbered")],
                 Vec::new(),
             );
@@ -190,42 +192,6 @@ fn flatten(sections: Vec<Block>, output: &mut Vec<Block>) {
                 }
             }
             other => output.push(other),
-        }
-    }
-}
-
-fn unique_id(
-    text: &[Inline],
-    used: &mut Vec<Text>,
-    suffixes: &mut Vec<(Text, usize)>,
-    options: &WriterOptions,
-) -> Text {
-    let base = auto_identifier(text, options.extensions);
-    let base = if base.is_empty() {
-        weavon_core::shared::text_from("section")
-    } else {
-        base
-    };
-    if !used.contains(&base) {
-        used.push(base.clone());
-        return base;
-    }
-    let idx = if let Some(idx) = suffixes.iter().position(|(k, _)| *k == base) {
-        idx
-    } else {
-        suffixes.push((base.clone(), 0));
-        suffixes.len() - 1
-    };
-    loop {
-        suffixes[idx].1 += 1;
-        let id = weavon_core::shared::text_owned(weavon_data::concat3(
-            &base,
-            "-",
-            &weavon_data::usize_str(suffixes[idx].1),
-        ));
-        if !used.contains(&id) {
-            used.push(id.clone());
-            return id;
         }
     }
 }
