@@ -133,16 +133,21 @@ fn scan(
     let mut copied = 0;
     let mut position = 0;
     let mut next_check = 0;
-    while let Some(found) = input
-        .at(position..)
-        .iter()
-        .position(|&byte| whitespace(byte) || matches!(byte, b'/' | b'@' | b'u'))
-    {
-        position += found;
+    while position < input.len() {
         if position >= next_check {
             fetcher.check_deadline()?;
             next_check = position + DEADLINE_CHECK_BYTES;
         }
+        let end = input.len().min(next_check);
+        let Some(found) = input
+            .at(position..end)
+            .iter()
+            .position(|&byte| whitespace(byte) || matches!(byte, b'/' | b'@' | b'u'))
+        else {
+            position = end;
+            continue;
+        };
+        position += found;
         let rest = input.at(position..);
         if whitespace(rest[0]) {
             // Imported CSS collapses whitespace at the boundaries of its own imports.

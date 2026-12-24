@@ -78,6 +78,7 @@ impl<'a> Fetcher<'a> {
             return Ok(result.clone());
         }
         let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
+        self.check_deadline()?;
         if let Fetched::Item(item) = &result {
             take(&mut self.cache_remaining, item.bytes.len() as u64)?;
         }
