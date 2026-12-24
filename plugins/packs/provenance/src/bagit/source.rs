@@ -90,7 +90,14 @@ pub(super) struct Item {
     pub(super) other_names: Vec<OtherName>,
     /// The path in a tar header, when a different record has the full path. A
     /// program that does not know the record reads this path.
-    pub(super) header_path: Option<String>,
+    pub(super) header_path: Option<HeaderPath>,
+}
+
+pub(super) struct HeaderPath {
+    pub(super) text: String,
+    /// The number of bytes in the header. The text can have more bytes, because a
+    /// replacement character is in the place of each part that is not UTF-8.
+    pub(super) len: usize,
 }
 
 #[derive(Default)]
@@ -264,34 +271,28 @@ fn stands_for(short: char, letter: char) -> bool {
 /// The reason why two correct entries can have the same path in their headers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cut {
-    /// The full path is too long for the header, which has only a part of it.
-    Long,
-    /// The header has the path without its letters that are not ASCII.
-    Letters,
+    TooLong,
+    NotAscii,
 }
 
-fn cut(header: &str, path: &str, is_short: bool) -> Option<Cut> {
+fn cut(header: &HeaderPath, path: &str, is_short: bool) -> Option<Cut> {
     /// The length of the name in a tar header.
     const NAME_LEN: usize = 100;
-    /// A program can remove a slash and a part of a letter from the end of the
-    /// name.
-    const MIN_LEN: usize = NAME_LEN - 4;
+    /// A program can remove the slash at the end of the name.
+    const MIN_LEN: usize = NAME_LEN - 1;
     /// The folder of the paths that 7-Zip writes for long paths.
     const SEVEN_ZIP: &str = "@PathCut/";
-    let inside = header.strip_prefix("./").unwrap_or(header);
-    // The path of an item has no `./` at its start.
-    let len = path.len() + header.len() - inside.len();
-    // The replacement character is longer than the part of a letter.
-    let more = header.matches('\u{FFFD}').count() * ('\u{FFFD}'.len_utf8() - 1);
-    let header_len = header.len() - more;
-    if header_len >= MIN_LEN && len > header_len.max(NAME_LEN) {
-        let is_part = is_short || header.starts_with(SEVEN_ZIP);
-        return is_part.then_some(Cut::Long);
+    let text = header.text.as_str();
+    let inside = text.strip_prefix("./").unwrap_or(text);
+    let full_len = path.len() + text.len() - inside.len();
+    if header.len >= MIN_LEN && full_len > header.len.max(NAME_LEN) {
+        let is_part = is_short || text.starts_with(SEVEN_ZIP);
+        return is_part.then_some(Cut::TooLong);
     }
     let is_kept = |byte: &u8| byte.is_ascii() && *byte != b'?';
     let kept = folder_path(inside).bytes().filter(is_kept);
     let is_same = kept.eq(folder_path(path).bytes().filter(is_kept));
-    (is_same && !path.is_ascii()).then_some(Cut::Letters)
+    (is_same && !path.is_ascii()).then_some(Cut::NotAscii)
 }
 
 /// A path that selects a file on a disk, with the entry that has it.
@@ -316,8 +317,7 @@ struct Header<'i> {
     /// See [`is_short_form`].
     is_short: bool,
     cut: Option<Cut>,
-    /// Tells that the path is a folder of the full path.
-    is_own_folder: bool,
+    is_folder_of_full_path: bool,
 }
 
 /// The places of the entries, in an order that puts a folder before its files,
@@ -335,15 +335,14 @@ fn places(items: &[Item]) -> Vec<Placed<'_>> {
                 });
             }
         }
-        let header_path = item.header_path.as_deref();
-        places.extend(header_path.map(|path| {
-            let place = place(path);
+        places.extend(item.header_path.as_ref().map(|path| {
+            let place = place(&path.text);
             let is_short = is_short_form(&place, &full);
             let header = Header {
-                path,
+                path: &path.text,
                 is_short,
                 cut: cut(path, &item.path, is_short),
-                is_own_folder: full.starts_with(&place),
+                is_folder_of_full_path: full.starts_with(&place),
             };
             Placed {
                 place,
@@ -392,8 +391,8 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
     });
     let in_header: Vec<&Placed> = in_header.collect();
     let is_folder = |placed: &Placed| placed.item.kind == Kind::Folder;
-    let is_long = |placed: &Placed| match &placed.reading {
-        Reading::Header(header) => header.cut == Some(Cut::Long),
+    let is_too_long = |placed: &Placed| match &placed.reading {
+        Reading::Header(header) => header.cut == Some(Cut::TooLong),
         _ => false,
     };
     let mut clashing = BTreeSet::new();
@@ -407,19 +406,19 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
         let is_in_file = file.is_some_and(|file| place.starts_with(file));
         let has_file = group.iter().any(|placed| !is_folder(placed));
         let has_folder = group.iter().any(|placed| is_folder(placed));
-        let has_short_file = group.iter().any(|one| !is_folder(one) && !is_long(one));
-        let has_short_folder = group.iter().any(|one| is_folder(one) && !is_long(one));
+        let has_file_that_fits = group.iter().any(|one| !is_folder(one) && !is_too_long(one));
+        let has_folder_that_fits = group.iter().any(|one| is_folder(one) && !is_too_long(one));
         for placed in group {
             let Reading::Header(header) = &placed.reading else {
                 continue;
             };
             let is_clashing = match (is_folder(placed), header.cut) {
-                (true, Some(Cut::Long)) => has_short_file,
+                (true, Some(Cut::TooLong)) => has_file_that_fits,
                 (true, _) => has_file,
-                (false, Some(Cut::Long)) => {
-                    has_inside || (has_short_folder && !header.is_own_folder)
+                (false, Some(Cut::TooLong)) => {
+                    has_inside || (has_folder_that_fits && !header.is_folder_of_full_path)
                 }
-                (false, Some(Cut::Letters)) => has_inside || has_folder,
+                (false, Some(Cut::NotAscii)) => has_inside || has_folder,
                 (false, None) => has_inside || group.len() > 1,
             };
             if is_in_file || is_clashing {
@@ -454,8 +453,8 @@ fn check_header_path(
     let path = header.path.strip_prefix("./").unwrap_or(header.path);
     let inside = path.strip_prefix(base).unwrap_or(path);
     let mut letters = path.chars().zip(item.path.chars());
-    let is_start =
-        header.cut == Some(Cut::Long) && letters.all(|(short, letter)| stands_for(short, letter));
+    let is_start = header.cut == Some(Cut::TooLong)
+        && letters.all(|(short, letter)| stands_for(short, letter));
     let is_wrong = if is_start {
         // The last part of the start of a path can be empty or a dot.
         let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);

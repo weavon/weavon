@@ -287,21 +287,23 @@ fn tar_header_can_have_a_short_form_of_a_long_path() {
         ]
     });
     assert_no_finding("a long folder that is not ASCII", &in_accents);
-    let folder = format!("data/z/{}", "\u{E9}".repeat(45));
-    let in_cut_letter = bag_of(&[&format!("{folder}/a.txt")], |path| {
-        let (folder, path) = (full(&folder) + "/", full(path));
-        let cut = |kind: u8, size: usize, path: &str| {
-            let entry = tar_entry(kind, "", size, &b"note"[..size]);
-            with_header(entry, 0, &path.as_bytes()[..100])
-        };
-        vec![
-            gnu_name(&folder),
-            cut(FOLDER, 0, &folder),
-            gnu_name(&path),
-            cut(FILE, 4, &path),
-        ]
-    });
-    assert_no_finding("a header that ends in a letter", &in_cut_letter);
+    for letter in ["\u{E9}", "\u{FFFD}"] {
+        let folder = format!("data/z/{}", letter.repeat(45));
+        let in_cut_letter = bag_of(&[&format!("{folder}/a.txt")], |path| {
+            let (folder, path) = (full(&folder) + "/", full(path));
+            let cut = |kind: u8, size: usize, path: &str| {
+                let entry = tar_entry(kind, "", size, &b"note"[..size]);
+                with_header(entry, 0, &path.as_bytes()[..100])
+            };
+            vec![
+                gnu_name(&folder),
+                cut(FOLDER, 0, &folder),
+                gnu_name(&path),
+                cut(FILE, 4, &path),
+            ]
+        });
+        assert_no_finding("a header that ends in a letter", &in_cut_letter);
+    }
     let folder = format!("data/{}", "w".repeat(91));
     let without_slash = bag_of(&[&format!("{folder}/a.txt")], |path| {
         let (folder, path) = (full(&folder) + "/", full(path));

@@ -5,7 +5,7 @@ use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::OtherName;
 use weavon_plugin_sdk::Failure;
 
-use super::source::{Bytes, Item, Kind, MAX_ITEMS, NOT_UTF8, UNITS_PER_PATH_BYTE};
+use super::source::{Bytes, HeaderPath, Item, Kind, MAX_ITEMS, NOT_UTF8, UNITS_PER_PATH_BYTE};
 
 const BLOCK: u64 = 512;
 const MAX_META_BYTES: u64 = 64 << 10;
@@ -205,6 +205,11 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     text(&path, work)
                 };
                 let prefixed = paths.other.map(other).transpose()?;
+                let header_path = header_path.map(|path| {
+                    let len = path.len();
+                    other(path).map(|text| HeaderPath { text, len })
+                });
+                let header_path = header_path.transpose()?;
                 items.push(Item {
                     path: text(&path, work)?,
                     kind: if is_sparse {
@@ -216,7 +221,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     at: offset,
                     name_problem: (!is_utf8).then_some(NOT_UTF8).or(problem),
                     other_names: prefixed.map(OtherName::Different).into_iter().collect(),
-                    header_path: header_path.map(other).transpose()?,
+                    header_path,
                 });
             }
         }
