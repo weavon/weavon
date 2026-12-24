@@ -98,6 +98,8 @@ pub(super) struct HeaderPath {
     /// The number of bytes in the header. The text can have more bytes, because a
     /// replacement character is in the place of each part that is not UTF-8.
     pub(super) len: usize,
+    /// The number of bytes in the name field, without the prefix field.
+    pub(super) name_len: usize,
 }
 
 #[derive(Default)]
@@ -275,9 +277,30 @@ enum Cut {
     NotAscii,
 }
 
+/// The length of the name in a tar header.
+const NAME_LEN: usize = 100;
+
+/// Tells whether the header has the start of `path`, and the name has no space for
+/// the next letter.
+fn is_cut_start(header: &HeaderPath, path: &str) -> bool {
+    /// A program can remove these parts from the end of a full name.
+    const REMOVED: [&str; 3] = ["", "/", "/."];
+    let short = header.text.strip_prefix("./").unwrap_or(&header.text);
+    let mut rest = path.chars();
+    let mut next_is = |short| rest.next().is_some_and(|letter| stands_for(short, letter));
+    if !short.chars().all(&mut next_is) {
+        return false;
+    }
+    let rest = rest.as_str();
+    REMOVED.iter().any(|removed| {
+        let next = rest
+            .strip_prefix(removed)
+            .and_then(|rest| rest.chars().next());
+        next.is_some_and(|next| header.name_len + removed.len() + next.len_utf8() > NAME_LEN)
+    })
+}
+
 fn cut(header: &HeaderPath, path: &str, is_short: bool) -> Option<Cut> {
-    /// The length of the name in a tar header.
-    const NAME_LEN: usize = 100;
     /// A program can remove the slash at the end of the name.
     const MIN_LEN: usize = NAME_LEN - 1;
     /// The folder of the paths that 7-Zip writes for long paths.
@@ -316,6 +339,8 @@ struct Header<'i> {
     path: &'i str,
     /// See [`is_short_form`].
     is_short: bool,
+    /// See [`is_cut_start`].
+    is_start: bool,
     cut: Option<Cut>,
     is_folder_of_full_path: bool,
 }
@@ -338,10 +363,16 @@ fn places(items: &[Item]) -> Vec<Placed<'_>> {
         places.extend(item.header_path.as_ref().map(|path| {
             let place = place(&path.text);
             let is_short = is_short_form(&place, &full);
+            let is_start = is_cut_start(path, &item.path);
             let header = Header {
                 path: &path.text,
                 is_short,
-                cut: cut(path, &item.path, is_short),
+                is_start,
+                cut: if is_start {
+                    Some(Cut::TooLong)
+                } else {
+                    cut(path, &item.path, is_short)
+                },
                 is_folder_of_full_path: full.starts_with(&place),
             };
             Placed {
@@ -452,10 +483,7 @@ fn check_header_path(
     });
     let path = header.path.strip_prefix("./").unwrap_or(header.path);
     let inside = path.strip_prefix(base).unwrap_or(path);
-    let mut letters = path.chars().zip(item.path.chars());
-    let is_start = header.cut == Some(Cut::TooLong)
-        && letters.all(|(short, letter)| stands_for(short, letter));
-    let is_wrong = if is_start {
+    let is_wrong = if header.is_start {
         // The last part of the start of a path can be empty or a dot.
         let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);
         goes_out(inside) || path_problem(folder).is_some()
