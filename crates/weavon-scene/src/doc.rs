@@ -1,6 +1,7 @@
 //! The scene of a source document and its key mirror.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher as _, Hash};
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -253,19 +254,62 @@ pub struct SceneDoc {
     pub(crate) comment_stories: Vec<StoryId>,
     pub(crate) revisions: Vec<Revision>,
     pub(crate) styles: Vec<NamedStyle>,
-    pub(crate) style_ids: HashMap<Text, StyleId>,
-    pub(crate) style_names: HashMap<Text, StyleId>,
-    pub(crate) role_styles: HashMap<Role, StyleId>,
+    pub(crate) style_ids: Interner,
+    pub(crate) style_names: Interner,
+    pub(crate) role_styles: Vec<(Role, StyleId)>,
     pub(crate) lists: Vec<ListInstance>,
     pub(crate) list_defs: Vec<ListDef>,
     pub(crate) fonts: Vec<FontFace>,
     pub(crate) run_formats: Vec<RunFormat>,
     pub(crate) para_formats: Vec<ParaFormat>,
     pub(crate) mirror: Vec<SourceNode>,
-    pub(crate) leaves: HashMap<NodeIx, LeafSource>,
-    pub(crate) cells: HashMap<(NodeIx, PandocCell), u32>,
-    pub(crate) meta_roots: HashMap<Text, NodeIx>,
-    pub(crate) table_rows: HashMap<NodeIx, Vec<u32>>,
+    /// In node order.
+    pub(crate) leaves: Vec<(NodeIx, LeafSource)>,
+    /// In the order of [`cell_key`]. The last entry of a cell is its source.
+    pub(crate) cells: Vec<(NodeIx, PandocCell, u32)>,
+    /// In key order.
+    pub(crate) meta_roots: Vec<(Text, NodeIx)>,
+    /// In node order.
+    pub(crate) table_rows: Vec<(NodeIx, Vec<u32>)>,
+}
+
+/// Finds the index of an equal item of a list. The map has the hash of an
+/// item, or the next free number after it, so no item has a second copy.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Interner(HashMap<u64, u32>);
+
+impl Interner {
+    /// The map of a list of one item.
+    pub(crate) fn of_one(item: &impl Hash) -> Self {
+        let mut map = HashMap::new();
+        map.insert(map.hasher().hash_one(item), 0);
+        Self(map)
+    }
+
+    /// The index of the item that `same` accepts, or the slot for a new one.
+    pub(crate) fn find(&self, item: &impl Hash, same: impl Fn(usize) -> bool) -> Result<u32, u64> {
+        let mut slot = self.0.hasher().hash_one(item);
+        while let Some(&ix) = self.0.get(&slot) {
+            if same(ix as usize) {
+                return Ok(ix);
+            }
+            slot = slot.wrapping_add(1);
+        }
+        Err(slot)
+    }
+
+    pub(crate) fn insert(&mut self, slot: u64, ix: u32) {
+        self.0.insert(slot, ix);
+    }
+}
+
+pub(crate) fn cell_key(node: NodeIx, cell: PandocCell) -> (NodeIx, u32, u32) {
+    (node, cell.row, cell.col)
+}
+
+fn of_node<T>(list: &[(NodeIx, T)], node: NodeIx) -> Option<&T> {
+    let at = list.binary_search_by_key(&node, |entry| entry.0).ok()?;
+    list.get(at).map(|entry| &entry.1)
 }
 
 impl SceneDoc {
@@ -355,13 +399,18 @@ impl SceneDoc {
     /// The source cell of a Pandoc cell of a table node, as an index in
     /// [`Table::cells`] or in [`SheetGrid::cells`](crate::SheetGrid::cells).
     pub fn cell_source(&self, table: NodeIx, cell: PandocCell) -> Option<u32> {
-        self.cells.get(&(table, cell)).copied()
+        let key = cell_key(table, cell);
+        let after = self
+            .cells
+            .partition_point(|&(node, cell, _)| cell_key(node, cell) <= key);
+        let &(node, at, source) = self.cells.get(after.checked_sub(1)?)?;
+        (cell_key(node, at) == key).then_some(source)
     }
 
     /// The number of cells of each row of the table at `table`, in the order
     /// of [`Slot::Cell`]. Empty for a node that is not a table.
     pub fn table_rows(&self, table: NodeIx) -> &[u32] {
-        self.table_rows.get(&table).map_or(&[], Vec::as_slice)
+        of_node(&self.table_rows, table).map_or(&[], Vec::as_slice)
     }
 
     /// The drawing of `id`.
@@ -531,10 +580,11 @@ impl SceneDoc {
     /// The style with a display name or a style id, for a `custom-style`
     /// value.
     pub fn style_named(&self, name: &str) -> Option<StyleId> {
-        self.style_names
-            .get(name)
-            .or_else(|| self.style_ids.get(name))
-            .copied()
+        let names = |ix: usize| self.styles.at(ix).name == name;
+        let ids = |ix: usize| self.styles.at(ix).id == name;
+        let found = self.style_names.find(&name, names);
+        let ix = found.or_else(|_| self.style_ids.find(&name, ids)).ok()?;
+        Some(StyleId { tag: self.tag, ix })
     }
 
     /// The style of the source document for a role. `None` when the source
@@ -545,7 +595,8 @@ impl SceneDoc {
 
     /// The id of the style for a role.
     pub fn style_id_for(&self, role: Role) -> Option<StyleId> {
-        self.role_styles.get(&role).copied()
+        let found = self.role_styles.iter().find(|entry| entry.0 == role);
+        found.map(|entry| entry.1)
     }
 
     /// A list instance.
@@ -591,12 +642,14 @@ impl SceneDoc {
 
     /// The tokens and the source map of a leaf with a paragraph source.
     pub fn leaf(&self, ix: NodeIx) -> Option<&LeafSource> {
-        self.leaves.get(&ix)
+        of_node(&self.leaves, ix)
     }
 
     /// The mirror node of a root meta value.
     pub fn meta_root(&self, key: &str) -> Option<NodeIx> {
-        self.meta_roots.get(key).copied()
+        let roots = &self.meta_roots;
+        let at = roots.binary_search_by(|entry| entry.0.as_str().cmp(key));
+        roots.get(at.ok()?).map(|entry| entry.1)
     }
 
     /// The paragraphs of an attach, in order.

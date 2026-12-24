@@ -1,14 +1,15 @@
 //! The builder of a scene.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{Block, Pandoc, Text};
+use weavon_ast::{Block, Pandoc, SortCold as _, Text};
 
-use crate::doc::{Attach, Content, Family, ParaPlace, SceneDoc, SourceNode, Story, StoryKind};
+use crate::doc::{
+    Attach, Content, Family, Interner, ParaPlace, SceneDoc, SourceNode, Story, StoryKind, cell_key,
+};
 use crate::ids::{
     CommentId, DrawingId, FontId, ListDefId, ListId, NodeIx, NoteId, ParaFormatId, ParaId,
     RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId, next_tag,
@@ -147,15 +148,17 @@ pub struct SceneBuilder {
     used: u64,
     max: u64,
     warnings: Vec<SceneWarning>,
-    run_index: HashMap<RunFormat, RunFormatId>,
-    para_index: HashMap<ParaFormat, ParaFormatId>,
-    font_index: HashMap<Text, FontId>,
+    run_index: Interner,
+    para_index: Interner,
+    font_index: Interner,
     attaches: Vec<(TreePath, Attach)>,
     meta_attaches: Vec<(MetaPath, Attach)>,
     cell_attaches: Vec<(TreePath, PandocCell, u32)>,
-    claimed: HashMap<u32, Vec<Range<u32>>>,
+    /// The attached runs of each paragraph.
+    claimed: Vec<Vec<Range<u32>>>,
     box_prev: Vec<Option<DrawingId>>,
-    listed: HashSet<DrawingId>,
+    /// Whether a list of shapes has each drawing.
+    listed: Vec<bool>,
     section_start: u32,
 }
 
@@ -200,41 +203,36 @@ impl SceneBuilder {
             comment_stories: Vec::new(),
             revisions: Vec::new(),
             styles: Vec::new(),
-            style_ids: HashMap::new(),
-            style_names: HashMap::new(),
-            role_styles: HashMap::new(),
+            style_ids: Interner::default(),
+            style_names: Interner::default(),
+            role_styles: Vec::new(),
             lists: Vec::new(),
             list_defs: Vec::new(),
             fonts: Vec::new(),
             run_formats: vec![RunFormat::default()],
             para_formats: vec![ParaFormat::default()],
             mirror: Vec::new(),
-            leaves: HashMap::new(),
-            cells: HashMap::new(),
-            meta_roots: HashMap::new(),
-            table_rows: HashMap::new(),
+            leaves: Vec::new(),
+            cells: Vec::new(),
+            meta_roots: Vec::new(),
+            table_rows: Vec::new(),
         };
-        let mut builder = Self {
+        Self {
             doc,
             used: 0,
             max: max_bytes,
             warnings: Vec::new(),
-            run_index: HashMap::new(),
-            para_index: HashMap::new(),
-            font_index: HashMap::new(),
+            run_index: Interner::of_one(&RunFormat::default()),
+            para_index: Interner::of_one(&ParaFormat::default()),
+            font_index: Interner::default(),
             attaches: Vec::new(),
             meta_attaches: Vec::new(),
             cell_attaches: Vec::new(),
-            claimed: HashMap::new(),
+            claimed: Vec::new(),
             box_prev: Vec::new(),
-            listed: HashSet::new(),
+            listed: Vec::new(),
             section_start: 0,
-        };
-        builder.run_index.insert(RunFormat::default(), defaults.run);
-        builder
-            .para_index
-            .insert(ParaFormat::default(), defaults.para);
-        builder
+        }
     }
 
     fn tag(&self) -> u32 {
@@ -367,60 +365,64 @@ impl SceneBuilder {
 
     /// Adds a font face, or returns the face with the same name.
     pub fn font(&mut self, face: FontFace) -> Result<FontId, SceneError> {
-        if let Some(id) = self.font_index.get(&face.name) {
-            return Ok(*id);
-        }
-        self.charge(size_of::<FontFace>() + face.name.len())?;
-        let id = FontId {
-            tag: self.tag(),
-            ix: self.doc.fonts.len() as u32,
+        let tag = self.tag();
+        let same = |ix: usize| self.doc.fonts.at(ix).name == face.name;
+        let slot = match self.font_index.find(&face.name, same) {
+            Ok(ix) => return Ok(FontId { tag, ix }),
+            Err(slot) => slot,
         };
-        self.font_index.insert(face.name.clone(), id);
+        self.charge(size_of::<FontFace>() + face.name.len())?;
+        let ix = self.doc.fonts.len() as u32;
+        self.font_index.insert(slot, ix);
         self.doc.fonts.push(face);
-        Ok(id)
+        Ok(FontId { tag, ix })
     }
 
     /// Adds a run format, or returns the equal format.
     pub fn run_format(&mut self, format: RunFormat) -> Result<RunFormatId, SceneError> {
-        if let Some(id) = self.run_index.get(&format) {
-            return Ok(*id);
-        }
+        let tag = self.tag();
+        let same = |ix: usize| *self.doc.run_formats.at(ix) == format;
+        let slot = match self.run_index.find(&format, same) {
+            Ok(ix) => return Ok(RunFormatId { tag, ix }),
+            Err(slot) => slot,
+        };
         self.check_fonts(&format)?;
         self.charge(2 * size_of::<RunFormat>())?;
-        let id = RunFormatId {
-            tag: self.tag(),
-            ix: self.doc.run_formats.len() as u32,
-        };
-        self.run_index.insert(format.clone(), id);
+        let ix = self.doc.run_formats.len() as u32;
+        self.run_index.insert(slot, ix);
         self.doc.run_formats.push(format);
-        Ok(id)
+        Ok(RunFormatId { tag, ix })
     }
 
     /// Adds a paragraph format, or returns the equal format.
     pub fn para_format(&mut self, format: ParaFormat) -> Result<ParaFormatId, SceneError> {
-        if let Some(id) = self.para_index.get(&format) {
-            return Ok(*id);
-        }
+        let tag = self.tag();
+        let same = |ix: usize| *self.doc.para_formats.at(ix) == format;
+        let slot = match self.para_index.find(&format, same) {
+            Ok(ix) => return Ok(ParaFormatId { tag, ix }),
+            Err(slot) => slot,
+        };
         let tabs = std::mem::size_of_val(format.tabs.get());
         self.charge(2 * (size_of::<ParaFormat>() + tabs))?;
-        let id = ParaFormatId {
-            tag: self.tag(),
-            ix: self.doc.para_formats.len() as u32,
-        };
-        self.para_index.insert(format.clone(), id);
+        let ix = self.doc.para_formats.len() as u32;
+        self.para_index.insert(slot, ix);
         self.doc.para_formats.push(format);
-        Ok(id)
+        Ok(ParaFormatId { tag, ix })
     }
 
     /// Adds a style. A second style with the same `w:styleId` is a source
     /// fact: the first one stays, and the warning is
     /// `scene-style-duplicate`.
     pub fn style(&mut self, style: NamedStyle) -> Result<StyleId, SceneError> {
-        if let Some(id) = self.doc.style_ids.get(&style.id) {
-            let id = *id;
-            self.warn("scene-style-duplicate", style.id);
-            return Ok(id);
-        }
+        let tag = self.tag();
+        let same = |ix: usize| self.doc.styles.at(ix).id == style.id;
+        let slot = match self.doc.style_ids.find(&style.id, same) {
+            Ok(ix) => {
+                self.warn("scene-style-duplicate", style.id);
+                return Ok(StyleId { tag, ix });
+            }
+            Err(slot) => slot,
+        };
         match &style.body {
             StyleBody::Paragraph { para, run, list } => {
                 self.check_para_format(*para)?;
@@ -439,14 +441,14 @@ impl SceneBuilder {
             }
         }
         self.charge(size_of::<NamedStyle>() + 2 * (style.id.len() + style.name.len()))?;
-        let id = StyleId {
-            tag: self.tag(),
-            ix: self.doc.styles.len() as u32,
-        };
-        self.doc.style_ids.insert(style.id.clone(), id);
-        self.doc.style_names.entry(style.name.clone()).or_insert(id);
+        let ix = self.doc.styles.len() as u32;
+        self.doc.style_ids.insert(slot, ix);
+        let same = |ix: usize| self.doc.styles.at(ix).name == style.name;
+        if let Err(slot) = self.doc.style_names.find(&style.name, same) {
+            self.doc.style_names.insert(slot, ix);
+        }
         self.doc.styles.push(style);
-        Ok(id)
+        Ok(StyleId { tag, ix })
     }
 
     /// Sets the style of the source document for a role, for example the
@@ -454,7 +456,15 @@ impl SceneBuilder {
     pub fn role_style(&mut self, role: Role, style: StyleId) -> Result<(), SceneError> {
         self.check_style(style)?;
         self.charge(size_of::<(Role, StyleId)>())?;
-        self.doc.role_styles.insert(role, style);
+        let known = self
+            .doc
+            .role_styles
+            .iter_mut()
+            .find(|entry| entry.0 == role);
+        match known {
+            Some(entry) => entry.1 = style,
+            None => self.doc.role_styles.push((role, style)),
+        }
         Ok(())
     }
 
@@ -587,6 +597,7 @@ impl SceneBuilder {
             self.doc.group_children.at_mut(group.index()).push(id);
         }
         self.box_prev.push(None);
+        self.listed.push(false);
         Ok((id, content))
     }
 
@@ -629,7 +640,7 @@ impl SceneBuilder {
                 RunKind::NoteRef { note } => self.check(note.tag, note.ix, self.doc.notes.len())?,
                 RunKind::Drawing { drawing } => {
                     self.check_drawing(*drawing)?;
-                    if self.listed.contains(drawing) {
+                    if self.listed.copy_at(drawing.index()) {
                         return Err(SceneError::ShapeList { drawing: *drawing });
                     }
                 }
@@ -687,6 +698,7 @@ impl SceneBuilder {
         let index = items.len() as u32;
         items.push(Content::Para { para: id });
         self.doc.paras.push(para);
+        self.claimed.push(Vec::new());
         self.doc.para_places.push(ParaPlace {
             story,
             index,
@@ -733,7 +745,7 @@ impl SceneBuilder {
                     if piece.runs.start > piece.runs.end || piece.runs.end > runs {
                         return Err(SceneError::RunsOutside { para: piece.para });
                     }
-                    let claimed = self.claimed.entry(piece.para.ix).or_default();
+                    let claimed = self.claimed.at_mut(piece.para.index());
                     let overlaps = claimed.iter().any(|r| {
                         r.start < piece.runs.end && piece.runs.start < r.end || r == &piece.runs
                     });
@@ -853,12 +865,12 @@ impl SceneBuilder {
         self.doc.mirror = mirror;
         for (path, cell, source_cell) in std::mem::take(&mut self.cell_attaches) {
             match self.resolve_cell(&nodes, &index, &path, cell, source_cell) {
-                Ok(at) => {
-                    self.doc.cells.insert((NodeIx(at), cell), source_cell);
-                }
+                Ok(at) => self.doc.cells.push((NodeIx(at), cell, source_cell)),
                 Err(fault) => faults.push(fault),
             }
         }
+        let cells = &mut self.doc.cells;
+        cells.sort_cold_by_key(|&(node, cell, _)| cell_key(node, cell));
         for (i, node) in nodes.iter().enumerate() {
             if let NodeRef::Block(Block::Table(table)) = node.node {
                 let rows = tree::table_shape(table);
@@ -866,13 +878,13 @@ impl SceneBuilder {
                     self.warn("scene-budget", "the table shapes are above the budget");
                     return self.built(faults);
                 }
-                self.doc.table_rows.insert(NodeIx(i as u32), rows);
+                self.doc.table_rows.push((NodeIx(i as u32), rows));
             }
             if node.parent.is_none()
                 && let Slot::Meta { key } = node.slot
                 && let Some(name) = doc.meta.0.keys().nth(key as usize)
             {
-                self.doc.meta_roots.insert(name.clone(), NodeIx(i as u32));
+                self.doc.meta_roots.push((name.clone(), NodeIx(i as u32)));
             }
         }
         if self.leaf_sources(&nodes).is_err() {
@@ -897,7 +909,7 @@ impl SceneBuilder {
     fn resolve_cell(
         &self,
         nodes: &[tree::TreeNode<'_>],
-        index: &PathIndex,
+        index: &PathIndex<'_>,
         path: &TreePath,
         cell: PandocCell,
         source_cell: u32,

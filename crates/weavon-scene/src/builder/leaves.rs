@@ -45,7 +45,7 @@ impl SceneBuilder {
             self.charge(bytes)?;
             self.doc
                 .leaves
-                .insert(NodeIx(i as u32), LeafSource { tokens, runs, map });
+                .push((NodeIx(i as u32), LeafSource { tokens, runs, map }));
         }
         Ok(())
     }

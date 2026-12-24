@@ -124,30 +124,43 @@ impl SceneBuilder {
         Ok(())
     }
 
-    fn check_shapes(&self, shapes: &[DrawingId]) -> Result<(), SceneError> {
-        let mut seen = HashSet::new();
+    fn check_shapes(&mut self, shapes: &[DrawingId]) -> Result<(), SceneError> {
+        let mut fits = 0;
+        let mut result = Ok(());
         for &drawing in shapes {
-            self.check_drawing(drawing)?;
-            let ix = drawing.index();
-            let floats = matches!(
-                self.doc.drawings.at(ix).placement,
-                DrawingPlacement::Floating { .. }
-            );
-            let fits = floats
-                && self.doc.drawing_owner.copy_at(ix) == self.doc.body
-                && self.doc.drawing_anchor.at(ix).is_none()
-                && !self.listed.contains(&drawing)
-                && seen.insert(drawing);
-            if !fits {
-                return Err(SceneError::ShapeList { drawing });
+            result = self.check_shape(drawing);
+            if result.is_err() {
+                break;
             }
+            *self.listed.at_mut(drawing.index()) = true;
+            fits += 1;
+        }
+        for drawing in shapes.at(..fits) {
+            *self.listed.at_mut(drawing.index()) = false;
+        }
+        result
+    }
+
+    fn check_shape(&self, drawing: DrawingId) -> Result<(), SceneError> {
+        self.check_drawing(drawing)?;
+        let ix = drawing.index();
+        let floats = matches!(
+            self.doc.drawings.at(ix).placement,
+            DrawingPlacement::Floating { .. }
+        );
+        let fits = floats
+            && self.doc.drawing_owner.copy_at(ix) == self.doc.body
+            && self.doc.drawing_anchor.at(ix).is_none()
+            && !self.listed.copy_at(ix);
+        if !fits {
+            return Err(SceneError::ShapeList { drawing });
         }
         Ok(())
     }
 
     fn list_shapes(&mut self, shapes: &[DrawingId], section: Option<SectionId>) {
         for (z, &drawing) in shapes.iter().enumerate() {
-            self.listed.insert(drawing);
+            *self.listed.at_mut(drawing.index()) = true;
             let shape = self.doc.drawings.at_mut(drawing.index());
             if let DrawingPlacement::Floating { floating } = &mut shape.placement {
                 floating.z.relative_height = z as u32;
@@ -158,7 +171,7 @@ impl SceneBuilder {
         }
     }
 
-    fn check_slide(&self, slide: &SlideSection) -> Result<(), SceneError> {
+    fn check_slide(&mut self, slide: &SlideSection) -> Result<(), SceneError> {
         match slide.base {
             SlideBase::None => {}
             SlideBase::Master { master } => self.check_master(master)?,
@@ -172,7 +185,7 @@ impl SceneBuilder {
         self.check_shapes(&slide.shapes)
     }
 
-    fn check_sheet(&self, sheet: &SheetSection) -> Result<(), SceneError> {
+    fn check_sheet(&mut self, sheet: &SheetSection) -> Result<(), SceneError> {
         for (part, kind) in [
             (&sheet.page.headers, StoryKind::Header),
             (&sheet.page.footers, StoryKind::Footer),
