@@ -6,11 +6,13 @@
 //!   that the page has. So nothing outside these parts has an effect on them.
 //! - The old text and the new text must have the same names, definitions and
 //!   delimiters. So the edit has no effect outside these parts.
-//! - A tag, a comment or a mark that stays open can close in a later part. So an
-//!   edit near such text must not close it.
+//! - A tag, a comment or a mark that stays open can close in a later part. When
+//!   the page shows a Markdown tag or comment of this type, each edit gets a full
+//!   render. When it shows a Typst mark, the edit must keep these marks.
 //! - The render of the changed parts alone must have each earlier definition,
 //!   because a definition gives a meaning to the new text. When a LaTeX command
 //!   can hide a definition, the texts must have no command and the same marks.
+//!   When an earlier Typst function can hide a rule, the edit gets a full render.
 //! - The document must not set the line attributes itself, because the client
 //!   shifts these attributes in the later parts.
 //!

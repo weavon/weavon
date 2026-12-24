@@ -44,10 +44,10 @@ const SYNTAXES: [Syntax; 3] = [
     Syntax {
         name: "typst",
         file: "book.typ",
-        head: "",
+        head: "#set heading(numbering: \"1.\")\n#let name = \"Weavon\"\n\n= Book\n\n#let count = 0\n#(count += 1)\n\n",
         section: |n| {
             format!(
-                "== Section {n}\n\nParagraph {n} has _emphasis_, `code` and a #link(\"https://example.org/{n}\")[link].\nIt continues on a second line of the source.\n\nEDIT{n}. A second paragraph has *strong* text and $x^{n}$ math.\n\n- item one of {n}\n- item two of {n}\n\n```python\ndef f{n}(x):\n    return x + {n}\n```\n\n"
+                "== Section {n}\n\nParagraph {n} of #name has _emphasis_, `code` and a #link(\"https://example.org/{n}\")[link].\nIt continues on a second line of the source.\n\nEDIT{n}. A second paragraph has *strong* text and $x^{n}$ math.\n\n- item one of {n}\n- item two of {n}\n\n```python\ndef f{n}(x):\n    return x + {n}\n```\n\n"
             )
         },
         tail: "",
