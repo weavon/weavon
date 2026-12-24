@@ -319,7 +319,6 @@ fn lock_key(cite_id: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 // JSON
 
-/// Appends a value of [`LockEntry::record`] as JSON.
 fn push_value(out: &mut String, value: &MetaValue) {
     match value {
         MetaValue::MetaMap(map) => {
@@ -354,8 +353,6 @@ fn string(text: &str) -> MetaValue {
 }
 
 impl LockEntry {
-    /// The CSL fields of the entry, in sorted key order. The year of
-    /// `issued` is a string, as the citation processor reads it.
     fn record(&self, id: &str, url: Option<&str>, arxiv: Option<&str>) -> Meta {
         let mut map = Meta::default();
         map.insert("id", string(id));
@@ -633,8 +630,6 @@ fn lockfile_error(context: &mut Context, path: &str, error: &Error) -> Error {
     report(context, "E_CITATION_LOCKFILE", message, None)
 }
 
-/// Adds an error diagnostic at the first use of `cite`, and returns the
-/// matching error.
 fn report(context: &mut Context, code: &str, message: String, cite: Option<&str>) -> Error {
     let mut diagnostic = Diagnostic::error(code, message.clone());
     if let Some(span) = cite.and_then(|cite| key_span(context, cite)) {

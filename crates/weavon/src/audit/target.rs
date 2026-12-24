@@ -263,8 +263,6 @@ impl Walker<'_> {
         loss_location(self.sources, span, false)
     }
 
-    /// Adds the event of `rule` for the node at `path`. The first value of
-    /// the message is the target, and `values` has the others.
     fn emit(
         &mut self,
         path: &NodePath,
@@ -427,8 +425,6 @@ impl Walker<'_> {
                     .collect();
                 let subject = keys.join(";");
                 self.emit(path, kind, &CITATION, ["", ""], Some(&subject), None);
-                // The message of a citation starts with the keys, not with
-                // the target.
                 if let Some(event) = self.events.last_mut() {
                     let cited = weavon_ast::join_text!("the citation ", keys.join("; "), " stays");
                     event.message = cited + &event.message;

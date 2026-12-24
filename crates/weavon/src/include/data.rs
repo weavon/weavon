@@ -263,11 +263,9 @@ pub(super) fn parse_xlsx(
     }
 }
 
-/// Takes the fields of one record.
 #[cfg(feature = "format-office")]
 type OnRecord<'a, 'f> = dyn FnMut(&[Cow<'a, str>]) -> weavon_core::Result<ControlFlow<()>> + 'f;
 
-/// Reads the records of CSV or TSV text.
 #[cfg(feature = "format-office")]
 pub(crate) fn scan_rows<'a>(
     text: &'a str,
@@ -287,8 +285,6 @@ pub(crate) fn scan_rows<'a>(
     weavon_tabular::scan_records(text, options, max_fields_per_row, on_record)
 }
 
-/// Reads the rows of one worksheet. `select` gives the columns to keep from
-/// the first row.
 #[cfg(feature = "format-office")]
 pub(crate) fn sheet_rows(
     bytes: &[u8],
@@ -309,8 +305,6 @@ pub(crate) fn cell_texts(cells: &[Cell]) -> Vec<String> {
         .collect()
 }
 
-/// The code, the problem and the help text of a table that the include
-/// refuses.
 type Refusal = (&'static str, String, &'static str);
 
 fn refuse(context: &mut Context, path: &str, (code, problem, help): Refusal) -> BoxError {
@@ -408,7 +402,6 @@ fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &Directive)
     }))
 }
 
-/// Reads the attribute `header`, which is `true` by default.
 fn has_header(spec: &Directive, path: &str, context: &mut Context) -> Result<bool> {
     let raw = spec.get(Key::Header).unwrap_or("true");
     let value = raw.trim();
@@ -426,7 +419,6 @@ fn has_header(spec: &Directive, path: &str, context: &mut Context) -> Result<boo
     }
 }
 
-/// Reads the attribute `limit`, the largest number of rows without the header.
 fn row_limit(spec: &Directive, path: &str, context: &mut Context) -> Result<Option<usize>> {
     let Some(raw) = spec.get(Key::Limit) else {
         return Ok(None);

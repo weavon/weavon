@@ -69,8 +69,6 @@ fn is_pipe_table_source(slice: &str) -> bool {
         })
 }
 
-/// Takes the path of a block, the number of block quotes around the block,
-/// and the block.
 type VisitBlock<'a> = dyn FnMut(&NodePath, usize, &mut Block) + 'a;
 
 #[inline(never)]
@@ -118,7 +116,6 @@ fn walk_blocks_with_paths(
     }
 }
 
-/// Walks the blocks of each item. The first item has the number `first`.
 fn walk_items(
     items: &mut [Vec<Block>],
     first: usize,
@@ -133,7 +130,6 @@ fn walk_items(
     }
 }
 
-/// Runs `visit` with `index` at the end of the path.
 fn at_index(path: &mut Vec<u32>, index: usize, visit: &mut dyn FnMut(&mut Vec<u32>)) {
     if let Ok(index) = u32::try_from(index) {
         path.push(index);
@@ -228,7 +224,6 @@ fn clear_widths(table: &mut Table) {
     }
 }
 
-/// Makes a document with one block and no metadata.
 fn document_of(block: Block) -> Pandoc {
     Pandoc {
         meta: Meta::default(),

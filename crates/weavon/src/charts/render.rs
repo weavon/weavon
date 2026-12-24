@@ -272,7 +272,6 @@ struct ChartFrame {
 }
 
 impl ChartFrame {
-    /// Returns the position of `v` on the numeric x axis.
     fn map_x(&self, scale: &AxisScale, v: f64) -> f64 {
         self.plot_x + ((v - scale.min) / (scale.max - scale.min)) * self.plot_w
     }
@@ -581,13 +580,11 @@ fn draw_x_tick(out: &mut String, px: f64, axis_y: f64, label: &str) {
     );
 }
 
-/// Returns the number of slots on a category axis.
 fn category_count(chart: &ResolvedChart) -> usize {
     let points = chart.series.iter().map(|s| s.points.len()).max();
     chart.labels.len().max(points.unwrap_or(1)).max(1)
 }
 
-/// Returns `true` when each x value of a series is the number of a slot.
 fn has_slot_numbers(series: &Series, cat_count: usize) -> bool {
     series.points.iter().all(|&(x, _)| {
         x.is_finite()

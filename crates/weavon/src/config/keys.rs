@@ -36,7 +36,6 @@ pub(super) fn control_character(node: &Node, is_key: bool) -> Option<(usize, cha
     }
 }
 
-/// Makes an error with the path and the line of a node before the text.
 #[cold]
 #[inline(never)]
 fn at_line(path: &str, node: &Node, text: &str) -> String {
@@ -55,8 +54,6 @@ pub(super) fn type_error(path: &str, key: &str, node: &Node, expected: &str) -> 
     )
 }
 
-/// Makes the warning for an unknown key. `known` holds the known keys with
-/// a space between them.
 fn unknown_key(path: &str, name: &str, key: &str, node: &Node, known: &str) -> String {
     let mut warning = at_line(
         path,
@@ -69,27 +66,24 @@ fn unknown_key(path: &str, name: &str, key: &str, node: &Node, known: &str) -> S
     warning
 }
 
-/// The setting that takes the value of a key.
 enum Slot<'a> {
     Text(&'a mut Option<String>),
-    /// A list of texts, joined with `,`.
-    Joined(&'a mut Option<String>),
+    CommaList(&'a mut Option<String>),
     Texts(&'a mut Vec<String>),
     Flag(&'a mut Option<bool>),
     Count(&'a mut Option<usize>),
-    /// The setting already has its value.
-    Done,
+    Stored,
 }
 
 impl Slot<'_> {
     fn read(self, path: &str, key: &str, node: &Node) -> Result<()> {
         match self {
             Slot::Text(slot) => *slot = Some(text(path, key, node)?),
-            Slot::Joined(slot) => *slot = Some(texts(path, key, node)?.join(",")),
+            Slot::CommaList(slot) => *slot = Some(texts(path, key, node)?.join(",")),
             Slot::Texts(slot) => *slot = texts(path, key, node)?,
             Slot::Flag(slot) => *slot = Some(flag(path, key, node)?),
             Slot::Count(slot) => *slot = Some(count(path, key, node)?),
-            Slot::Done => {}
+            Slot::Stored => {}
         }
         Ok(())
     }
@@ -245,10 +239,10 @@ fn parse_target_body(
         let key = name.scalar_text().unwrap_or_default();
         let full_key = weavon_ast::join_text!(prefix, ".", key);
         let slot = weavon_ast::match_name! { key,
-            "format" => Slot::Done,
+            "format" => Slot::Stored,
             "output-file" => Slot::Text(&mut cfg.output_file),
             "preset" | "pdf-preset" => Slot::Text(&mut cfg.preset),
-            "standard" | "pdf-standard" => Slot::Joined(&mut cfg.standard),
+            "standard" | "pdf-standard" => Slot::CommaList(&mut cfg.standard),
             "css" => Slot::Texts(&mut cfg.css),
             "search" => Slot::Flag(&mut cfg.search),
             "template" => Slot::Text(&mut cfg.template),
@@ -260,7 +254,7 @@ fn parse_target_body(
             },
             _ => {
                 warnings.push(unknown_key(path, &full_key, key, value, TARGET_KEYS));
-                Slot::Done
+                Slot::Stored
             }
         };
         slot.read(path, &full_key, value)?;
@@ -280,15 +274,15 @@ pub(super) fn apply(
     let base = &mut config.base;
     let (name, slot) = weavon_ast::match_name! { key,
         "pdf-preset" => (key, Slot::Text(&mut config.pdf_preset)),
-        "pdf-standard" => (key, Slot::Joined(&mut config.pdf_standard)),
+        "pdf-standard" => (key, Slot::CommaList(&mut config.pdf_standard)),
         "pdf-fallback" => {
             config.pdf_fallback = Some(pdf_fallback(path, key, node)?);
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "docx-live-fields" => (key, Slot::Flag(&mut config.docx_live_fields)),
         "lint" => {
             config.lint_rules = lint_rules(path, key, node)?;
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "from" | "reader" => ("from", Slot::Text(&mut base.from)),
         "to" | "writer" => ("to", Slot::Text(&mut base.to)),
@@ -300,7 +294,7 @@ pub(super) fn apply(
         "chapters" => (key, Slot::Texts(&mut base.chapters)),
         "targets" => {
             base.targets = parse_targets(path, node, &mut base.unknown_key_warnings)?;
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "search" => (key, Slot::Flag(&mut base.search)),
         "citeproc" => (key, Slot::Flag(&mut base.citeproc)),
@@ -321,7 +315,7 @@ pub(super) fn apply(
         "diagnostics" => (key, Slot::Text(&mut base.diagnostics)),
         "filter-api" => {
             base.filter_api = Some(filter_api(path, key, node)?);
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "compat" => return Err(line_error(
             path,
@@ -336,7 +330,7 @@ pub(super) fn apply(
         },
         "max-image-width" | "max_image_width" => {
             base.max_image_width = Some(max_image_width(path, key, node)?);
-            ("max-image-width", Slot::Done)
+            ("max-image-width", Slot::Stored)
         },
         "csl" => (key, Slot::Text(&mut base.csl)),
         "reference-doc" => (key, Slot::Text(&mut base.reference_doc)),
@@ -348,7 +342,7 @@ pub(super) fn apply(
                 base.origins.remove(key);
                 return Ok(());
             }
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "lua-filters" => {
             base.lua_filters = texts(path, key, node)?;
@@ -359,7 +353,7 @@ pub(super) fn apply(
                 base.origins.remove(key);
                 return Ok(());
             }
-            (key, Slot::Done)
+            (key, Slot::Stored)
         },
         "metadata" | "variables" => return apply_text_map(base, key, node, origin, path),
         _ => {
@@ -422,7 +416,6 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
     Ok(levels)
 }
 
-/// Makes the error for a value that is not one of the values of a key.
 fn value_error(path: &str, key: &str, node: &Node, value: &str, values: &str) -> BoxError {
     line_error(
         path,
@@ -453,8 +446,6 @@ fn max_image_width(path: &str, key: &str, node: &Node) -> Result<u32> {
         .ok_or_else(|| type_error(path, key, node, "a whole number between 1 and 16384"))
 }
 
-/// Applies a map of text values. A list value gives its items joined with
-/// `, `.
 fn apply_text_map(
     config: &mut ResolvedConfig,
     key: &str,

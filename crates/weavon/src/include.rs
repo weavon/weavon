@@ -181,13 +181,7 @@ pub fn expand_includes(
     Ok(state.included)
 }
 
-/// The attributes of an include directive. The table attributes start at
-/// `Header`.
 #[derive(Clone, Copy)]
-#[cfg_attr(
-    not(feature = "format-office"),
-    expect(dead_code, reason = "only a workbook has a sheet and a range")
-)]
 enum Key {
     Lines,
     Start,
@@ -205,7 +199,6 @@ enum Key {
     Pointer,
 }
 
-/// The name of each [`Key`].
 const KEYS: [&str; 14] = [
     "lines",
     "start",
@@ -243,7 +236,6 @@ impl Directive {
                 directive.values[index] = Some(value.to_owned());
             }
         }
-        // Each value other than `false` has the same effect.
         let dedent = &mut directive.values[Key::Dedent as usize];
         *dedent = dedent
             .take()
@@ -258,13 +250,19 @@ impl Directive {
     }
 
     fn has_table_attrs(&self) -> bool {
-        self.values
-            .iter()
-            .skip(Key::Header as usize)
-            .any(Option::is_some)
+        [
+            Key::Header,
+            Key::Limit,
+            Key::Columns,
+            Key::Caption,
+            Key::Sheet,
+            Key::Range,
+            Key::Pointer,
+        ]
+        .iter()
+        .any(|&key| self.get(key).is_some())
     }
 
-    /// Whether the directive takes only a part of the text.
     fn selects_text(&self) -> bool {
         [Key::Lines, Key::Start, Key::End, Key::Dedent]
             .iter()
@@ -468,7 +466,6 @@ fn fail(context: &mut Context, code: &str, message: String, help: &str) -> BoxEr
     BoxError(Box::new(Error::App(message.into_text())))
 }
 
-/// Returns the error of a bad directive for the file at `path`.
 #[cold]
 #[inline(never)]
 fn bad_directive(context: &mut Context, path: &str, problem: &str, help: &str) -> BoxError {

@@ -129,22 +129,17 @@ pub struct BatchCacheStats {
 
 type Parsed = Arc<dyn Any + Send + Sync>;
 
-/// A parsed value with the report of its parse.
 struct Reported<T> {
     value: Arc<T>,
     report: Report,
 }
 
-/// The messages and diagnostics that a parse adds to its context.
 struct Report {
     messages: Vec<LogMessage>,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl Report {
-    /// Takes the held messages of a parse and its diagnostics, which start
-    /// at `first_diagnostic`. A failed parse gives its messages back to the
-    /// context.
     fn take(context: &mut Context, first_diagnostic: usize, failed: bool) -> Report {
         let messages = context.release_messages();
         if failed {
@@ -159,8 +154,6 @@ impl Report {
         }
     }
 
-    /// Adds the report to a context. The context of the first parse has the
-    /// diagnostics already.
     fn replay(&self, context: &mut Context, is_first: bool) {
         for message in &self.messages {
             context.report(message.clone());
@@ -322,7 +315,6 @@ impl BatchCache {
         }
     }
 
-    /// Returns the parsed value of a key, and counts the hit.
     fn parsed(&self, key: &CacheKey) -> Option<Parsed> {
         let value = match read(&self.entries).get(key) {
             Some(CacheVal::Parsed(value)) => value.clone(),
@@ -332,7 +324,6 @@ impl BatchCache {
         Some(value)
     }
 
-    /// Returns the key of a file and its value of the type `ty`.
     fn parsed_file(
         &self,
         path: &Path,
@@ -349,7 +340,6 @@ impl BatchCache {
         Ok((slot, value))
     }
 
-    /// Reads a file for a parse, and counts the miss.
     fn load_to_parse(&self, path: &Path) -> Result<Arc<[u8]>> {
         let bytes = self
             .get_or_load_bytes(path)
@@ -599,10 +589,6 @@ impl BatchCache {
         self.compiled(key, found, path, source, max_depth, load, false)
     }
 
-    /// Returns the template of `key`. When the cache does not have the
-    /// template, the function compiles the text that `source` gives, and
-    /// keeps a template with no partial. `keep_partials` also keeps the
-    /// other templates.
     #[allow(
         clippy::too_many_arguments,
         reason = "each public function gives another key and another source"

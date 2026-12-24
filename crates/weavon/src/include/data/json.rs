@@ -93,9 +93,6 @@ pub(in crate::include) fn parse_json(
     .map_err(|reason| refuse(context, path, reason))
 }
 
-/// Makes the table of an array of objects or of an array of arrays, by the
-/// kind of its first item. The keys of the objects are the columns, in the
-/// order of their first use.
 fn json_table(
     items: &[JsonValue<'_>],
     has_header: bool,
@@ -134,7 +131,6 @@ fn json_table(
     if objects {
         width = names.len();
     } else if has_header && let Some(first) = items.first() {
-        // The columns are known before the first row gets its cells.
         names = first
             .items()
             .map(|value| format_json_cell(value).trim().to_owned())
@@ -181,7 +177,6 @@ fn json_table(
 }
 
 /// Resolves an RFC 6901 JSON Pointer (`""` or `"/a/0/b~1c~0d"`) on `root`.
-/// The error has the problem and the help text.
 fn resolve_json_pointer<'t>(
     root: JsonValue<'t>,
     pointer: &str,

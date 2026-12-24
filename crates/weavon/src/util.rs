@@ -331,8 +331,6 @@ fn windows_prefix(path: &str) -> Option<(String, &str, char)> {
     None
 }
 
-/// Joins the parts of a path with `/`. Removes `.` parts, empty parts and
-/// each `..` that follows a normal part.
 fn join_clean(raw: &mut dyn Iterator<Item = &str>, absolute: bool) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in raw {

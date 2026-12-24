@@ -33,7 +33,6 @@ pub(crate) struct SourceSpec {
 /// Parsed chart specification before external data loading.
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedChartSpec {
-    /// The chart. It has no data when `source` names a file.
     pub(crate) chart: ResolvedChart,
     pub(crate) source: Option<SourceSpec>,
 }
@@ -212,17 +211,14 @@ fn parse_source(root: &Val, source: &Val, options: &ChartOptions) -> crate::StrR
     })
 }
 
-/// The keys that name the column of the x values.
 const X_KEYS: &[&str] = &["x", "x_column", "x-column"];
 
-/// The keys that name the columns of the y values.
 const Y_KEYS: &[&str] = &["y", "y_columns", "y-columns"];
 
 fn opt_text(root: &Val, keys: &[&str]) -> crate::StrResult<Option<String>> {
     root.get_any(keys).map_or(Ok(None), label_text)
 }
 
-/// Returns the trimmed text of a value, or `None` when it has no text.
 fn label_text(val: &Val) -> crate::StrResult<Option<String>> {
     let text = val.as_str().unwrap_or_default();
     let trimmed = text.trim();
@@ -245,7 +241,6 @@ fn check_text_len(s: &str) -> crate::StrResult<()> {
     Ok(())
 }
 
-/// Refuses a count over a limit. `unit` names the items and the limit.
 fn check_count(count: usize, limit: usize, subject: &str, unit: &str) -> crate::StrResult<()> {
     if count > limit {
         return Err(format!("{subject} has more than {limit} {unit}").into());
@@ -396,12 +391,10 @@ fn parse_inline_data(
     Err("the chart specification has no `series`, `data`, or `source`".into())
 }
 
-/// Returns the color of a chart or of a series entry.
 fn color_of(entry: &Val) -> Option<String> {
     sanitize_color(&entry.get("color")?.as_str()?)
 }
 
-/// Makes the only series of a chart. The chart gives its name and color.
 fn root_series(root: &Val, default_name: &str, points: Vec<(f64, f64)>) -> Series {
     Series {
         name: root
@@ -413,7 +406,6 @@ fn root_series(root: &Val, default_name: &str, points: Vec<(f64, f64)>) -> Serie
     }
 }
 
-/// Makes a series with no color from a list of values.
 fn plain_series(
     name: String,
     values: &Val,
@@ -705,7 +697,6 @@ fn fill_default_labels(kind: ChartKind, labels: &mut Vec<String>, series: &[Seri
     }
 }
 
-/// Adds the numbers of the points as labels until there are `count` labels.
 fn number_labels(labels: &mut Vec<String>, count: usize) {
     for number in labels.len() + 1..=count {
         labels.push(number.to_string());

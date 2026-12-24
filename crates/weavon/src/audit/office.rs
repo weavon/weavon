@@ -60,9 +60,6 @@ pub(super) mod rules {
     /// The scan checks the deadline after this number of tags.
     const TAGS_PER_CHECK: usize = 4096;
 
-    /// Adds the event of `rule` for `count` source elements, when there is
-    /// one. The first value of the message is `count` and the other is
-    /// `value`.
     fn add(events: &mut Vec<LossEvent>, rule: &Rule, part: &str, count: usize, value: &str) {
         if count > 0 {
             let event = rule.event(LossOrigin::Reader, &[&count.to_string(), value]);

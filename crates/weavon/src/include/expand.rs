@@ -34,8 +34,6 @@ pub(super) struct State<'a> {
     deepest: usize,
     /// The path of each expansion, in order, with repeats.
     visits: Vec<String>,
-    /// The expanded content of each file selection. The directive has the
-    /// joined path of the file and no heading shift.
     cache: Vec<(Directive, Expanded)>,
     /// The chain of open files, the root first.
     stack: Vec<String>,
@@ -240,7 +238,6 @@ impl State<'_> {
         })
     }
 
-    /// Decodes, selects and parses the text of one file.
     fn expand_text(
         &mut self,
         directive: &Directive,

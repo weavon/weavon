@@ -202,8 +202,6 @@ pub(super) fn parse_arxiv(key: &str, xml: &str) -> Option<LockEntry> {
     })
 }
 
-/// Splits a full name into the family name, which is the last word, and the
-/// given names.
 fn author(name: &str) -> (String, String) {
     let (given, family) = name.rsplit_once(' ').unwrap_or(("", name));
     (family.to_owned(), given.to_owned())

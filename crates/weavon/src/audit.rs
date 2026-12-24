@@ -274,8 +274,6 @@ impl LossEvent {
     }
 }
 
-/// A loss that this module reports. `text` has the code and the message. A
-/// NUL ends the code and stands for each value of the message.
 struct Rule {
     severity: LossSeverity,
     category: LossCategory,
@@ -412,7 +410,6 @@ impl LossReport {
         events.filter(|event| event.severity == severity).count()
     }
 
-    /// The number of events of each category, in category order.
     fn categories(&self) -> Vec<(LossCategory, usize)> {
         let mut counts: Vec<(LossCategory, usize)> = Vec::new();
         for event in &self.events {
@@ -743,11 +740,8 @@ fn drop_paired_math_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
     )
 }
 
-/// Chooses the writer event that repeats an event of the document tree.
 type PickPair = fn(&LossEvent, &[(usize, &LossEvent)]) -> Option<usize>;
 
-/// Removes the writer event that `pick` chooses for each event of `is_tree`.
-/// `pick` gets the events of `is_writer` that have no pair.
 fn drop_pairs(
     events: Vec<LossEvent>,
     is_tree: fn(&LossEvent) -> bool,

@@ -236,8 +236,6 @@ fn detour(port: Point, next: Point, own: &End, nodes: &[Rect], horizontal: bool)
 }
 
 /// The points of each edge, or an empty list for an edge with no place.
-/// `end` gives the outline at an end of an edge, and `labels` has the label
-/// of each edge.
 pub(crate) fn route(
     direction: Direction,
     pairs: &[(Endpoint, Endpoint)],
@@ -341,8 +339,7 @@ const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
 /// The number of steps across an edge that a label tries.
 const LABEL_ACROSS_STEPS: i32 = 8;
 
-/// Places and draws each edge label. The labels go last, so a line does not
-/// cross them.
+/// The labels go last, so a line does not cross them.
 pub(crate) fn draw_edge_labels(
     svg: &mut Svg,
     labels: Vec<EdgeLabel>,

@@ -377,8 +377,6 @@ impl Numbering<'_> {
         }
     }
 
-    /// Numbers the target `id` and returns the start of its caption, with
-    /// `space` between the title and the number.
     fn caption_label(&mut self, kind: Kind, id: &str, space: &str) -> String {
         let number = self.next_for(kind, id);
         let title = self.words.titles[kind.index()].as_str();
@@ -555,7 +553,6 @@ impl Numbering<'_> {
     }
 
     /// Numbers the first display equation in `inlines` and adds its tag.
-    /// Returns whether there is one.
     fn label_math(&mut self, inlines: &mut [Inline], id: &str) -> bool {
         for inline in inlines {
             if let Inline::Math(MathType::DisplayMath, tex) = inline {

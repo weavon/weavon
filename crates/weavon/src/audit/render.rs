@@ -83,13 +83,10 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
 // ---------------------------------------------------------------------------
 // JSON value
 
-/// Writes JSON objects on one line. The keys keep their order, so the output
-/// is deterministic.
 #[derive(Default)]
 struct Json(String);
 
 impl Json {
-    /// Starts an item of an array.
     fn item(&mut self) {
         if !self.0.is_empty() && !self.0.ends_with(['{', '[', ':']) {
             self.0.push(',');
@@ -119,7 +116,6 @@ impl Json {
         push_u64(&mut self.0, value);
     }
 
-    /// Writes `key` and then `json`, for example the start of an object.
     fn raw(&mut self, key: &str, json: &str) {
         self.key(key);
         self.0.push_str(json);

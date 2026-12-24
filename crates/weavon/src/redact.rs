@@ -377,8 +377,6 @@ fn matches_slug(id: &str, label: &[Inline]) -> bool {
     })
 }
 
-/// Takes the attributes and the label of an element with an identifier, and
-/// `true` for a heading.
 type VisitAnchor<'a> = &'a mut dyn FnMut(&mut Attr, &[Inline], bool);
 
 fn visit_anchors(doc: &mut Pandoc, visit: VisitAnchor<'_>) {

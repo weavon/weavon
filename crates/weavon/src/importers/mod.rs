@@ -285,14 +285,11 @@ pub(crate) fn init_media_dedup(context: &Context) -> (HashMap<String, Text>, Has
     (hash_to_key, used_keys)
 }
 
-/// Stores the media files of an export and returns the key of each name.
-/// Each file has its path, its path in lower case and its file name.
-/// `add_names` adds the other names of the format.
 pub(crate) fn store_media_entries(
     context: &mut Context,
     mut entries: Vec<(String, Vec<u8>)>,
     clean_stem: fn(&str) -> &str,
-    add_names: fn(&mut HashMap<String, String>, &str, &str, &str),
+    add_names: fn(lookup: &mut HashMap<String, String>, path: &str, filename: &str, key: &str),
 ) -> HashMap<String, String> {
     entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
     let (mut hash_to_key, mut used_keys) = init_media_dedup(context);
@@ -316,7 +313,6 @@ pub(crate) fn store_media_entries(
     lookup
 }
 
-/// Returns the text of the element that opens at the token `start`.
 pub(crate) fn element_text(tokens: &BorrowedTokens<'_>, start: usize, tag_lower: &str) -> String {
     let mut out = String::new();
     let mut depth = 1usize;
