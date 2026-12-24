@@ -6,6 +6,8 @@
 //!   that the page has. So nothing outside these parts has an effect on them.
 //! - The old text and the new text must have the same names, definitions and
 //!   delimiters. So the edit has no effect outside these parts.
+//! - A tag, a comment or a mark that stays open can close in a later part. So an
+//!   edit near such text must not close it.
 //! - The render of the changed parts alone must have each earlier definition,
 //!   because a definition gives a meaning to the new text. When a LaTeX command
 //!   can hide a definition, the texts must have no command and the same marks.
@@ -164,11 +166,21 @@ impl Edit {
             let mut pages = before.map(|part| &part.html).chain([&changed_html]);
             pages.any(|html| visible(html).any(|text| has_open_mark(html.at(text))))
         };
+        let shows_open_tag = || {
+            let pages = page.parts.iter().map(|part| &part.html);
+            let mut pages = pages.chain([&changed_html]);
+            pages.any(|html| visible(html).any(|text| has_tag_start(html.at(text), "&lt;")))
+        };
         if landmarks(&shown_html) != landmarks(&changed_html)
             || bracketed(&shown_html) != bracketed(&changed_html)
             || (syntax == Syntax::Typst
                 && marked_words(old_text).ne(marked_words(new_text))
                 && has_open_mark())
+            || (syntax == Syntax::Markdown
+                && [&source.text, new_text]
+                    .iter()
+                    .any(|text| has_tag_start(text, "<"))
+                && shows_open_tag())
             || has_line_attribute(&changed_html)
         {
             return None;
@@ -483,6 +495,16 @@ fn has_open_mark(text: &str) -> bool {
         let before = text.at(..at).chars().next_back();
         let after = text.at(at + 1..).chars().next();
         !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
+    })
+}
+
+/// In Markdown, a tag or a comment that stays open is plain text. It can close
+/// in a later part.
+fn has_tag_start(text: &str, mark: &str) -> bool {
+    text.match_indices(mark).any(|(at, _)| {
+        let after = text.at(at + mark.len()..);
+        !text.at(..at).ends_with('\\')
+            && after.starts_with(|c: char| c.is_ascii_alphabetic() || "!/?".contains(c))
     })
 }
 
