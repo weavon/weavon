@@ -233,10 +233,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The right to replace the page. One render at a time has it, from the read
+/// of the last page to the event of the new page.
+#[derive(Default)]
+struct ShowOrder;
+
 struct State {
     config: PreviewConfig,
     page: Mutex<Arc<Page>>,
-    show_order: Mutex<()>,
+    show_order: Mutex<ShowOrder>,
     server_id: String,
     clients: Mutex<Vec<(u64, Arc<Client>)>>,
     sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
@@ -449,7 +454,7 @@ impl Watch {
     fn show(&mut self, state: &State) {
         match &self.seen_contents {
             Ok(bytes) => state.show(&self.input.to_string_lossy(), bytes),
-            Err(error) => state.replace(error_page(&format!("{}: {error}", self.input.display()))),
+            Err(error) => state.show_error(&format!("{}: {error}", self.input.display())),
         }
         self.shown = stamps(self.seen.input, state);
     }
@@ -478,18 +483,28 @@ struct Conversion {
 
 impl State {
     fn show(&self, name: &str, bytes: &[u8]) {
-        let _order = lock(&self.show_order);
+        let mut order = lock(&self.show_order);
         let options = self.options(name);
-        let is_edit = self.edit(name, bytes, |text| {
+        let is_edit = self.edit(&mut order, name, bytes, |text| {
             let conversion = convert(name, text.as_bytes(), &options).ok()?;
             conversion.reads_only_text.then_some(conversion.converted)
         });
         if !is_edit {
-            self.replace(self.render(name, bytes));
+            self.replace(&mut order, self.render(name, bytes));
         }
     }
 
-    fn edit(&self, name: &str, bytes: &[u8], convert: impl Fn(&str) -> Option<Converted>) -> bool {
+    fn show_error(&self, message: &str) {
+        self.replace(&mut lock(&self.show_order), error_page(message));
+    }
+
+    fn edit(
+        &self,
+        order: &mut ShowOrder,
+        name: &str,
+        bytes: &[u8],
+        convert: impl Fn(&str) -> Option<Converted>,
+    ) -> bool {
         let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
             return false;
         };
@@ -500,37 +515,32 @@ impl State {
         let Some(edit) = Edit::find(&before, &text, convert) else {
             return false;
         };
-        let mut page = lock(&self.page);
-        if !Arc::ptr_eq(&page, &before) {
-            return false;
-        }
-        drop(before);
-        let change = edit.apply(Arc::make_mut(&mut page));
-        let version = self.next_version(&page);
-        drop(page);
-        self.announce(version, &change);
+        let mut page = Page::clone(&before);
+        let change = edit.apply(&mut page);
+        self.publish(order, page, &change);
         true
     }
 
-    fn replace(&self, mut page: Page) {
+    fn replace(&self, order: &mut ShowOrder, mut page: Page) {
+        if page.known_deps.is_none() {
+            page.known_deps.clone_from(&self.shown().0.known_deps);
+        }
+        self.publish(order, page, &Change::Reload);
+    }
+
+    fn publish(&self, _order: &mut ShowOrder, page: Page, change: &Change) {
+        let mut page = Arc::new(page);
         let version = {
-            let mut current = lock(&self.page);
-            if page.known_deps.is_none() {
-                page.known_deps.clone_from(&current.known_deps);
-            }
-            *current = Arc::new(page);
-            self.next_version(&current)
+            let mut shown = lock(&self.page);
+            std::mem::swap(&mut *shown, &mut page);
+            self.version.fetch_add(1, Ordering::AcqRel) + 1
         };
-        self.announce(version, &Change::Reload);
+        self.announce(version, change);
     }
 
     fn shown(&self) -> (Arc<Page>, u64) {
         let page = lock(&self.page);
         (Arc::clone(&page), self.version.load(Ordering::Acquire))
-    }
-
-    fn next_version(&self, _shown: &Page) -> u64 {
-        self.version.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     fn options(&self, name: &str) -> PipelineOptions {
@@ -1395,7 +1405,7 @@ mod tests {
             "{}",
             &pdf[..pdf.len().min(200)]
         );
-        handle.state.replace(error_page("render <failed>"));
+        handle.state.show_error("render <failed>");
         let error = request_raw(
             addr,
             "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
@@ -1758,13 +1768,13 @@ mod tests {
         let before = content();
         let options = handle.state.options("doc.md");
         let pages = std::cell::RefCell::new(Vec::new());
-        let is_edit = handle
-            .state
-            .edit("doc.md", b"First new text.\n\nLast text.\n", |text| {
-                pages.borrow_mut().push(content());
-                let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
-                Some(conversion.converted)
-            });
+        let mut order = lock(&handle.state.show_order);
+        let new = b"First new text.\n\nLast text.\n";
+        let is_edit = handle.state.edit(&mut order, "doc.md", new, |text| {
+            pages.borrow_mut().push(content());
+            let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
+            Some(conversion.converted)
+        });
         assert!(is_edit);
         assert_eq!(pages.into_inner(), [before.clone(), before]);
         assert!(content().contains("First new text."));
