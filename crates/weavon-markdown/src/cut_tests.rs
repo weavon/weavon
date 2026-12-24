@@ -81,7 +81,7 @@ fn line_cut_after_the_deadline(
 ) -> (Option<usize>, Option<Error>, u64) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
-    let mut parser = crate::block::new_parser(&options, "", 128);
+    let mut parser = crate::block::test_parser(&options);
     parser.split_budget = text.len();
     parser.deadline = Some(Instant::now());
     parser.deadline_steps = deadline_steps;
@@ -136,7 +136,7 @@ fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
     ] {
         let mut options = ReaderOptions::default();
         options.extensions = default_extensions("markdown");
-        let mut parser = crate::block::new_parser(&options, "", 128);
+        let mut parser = crate::block::test_parser(&options);
         parser.deadline = Some(Instant::now());
         parser.deadline_steps = 1;
         let result = parser.parse_document(&input, &|| unreachable!());
@@ -148,7 +148,7 @@ fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
 fn the_read_of_long_paragraphs_stops_at_the_deadline() {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
-    let mut parser = crate::block::new_parser(&options, "", 128);
+    let mut parser = crate::block::test_parser(&options);
     parser.deadline = Some(Instant::now());
     parser.deadline_steps = 1;
     crate::STEPS.with(|steps| steps.set(0));

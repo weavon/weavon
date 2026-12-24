@@ -644,7 +644,7 @@ mod tests {
             format!("{}{tail}", r"\section{".repeat(16)),
             format!("{}{}", r"\section{".repeat(16), "<a ".repeat(7_000)),
         ] {
-            let mut parser = crate::block::new_parser(&ReaderOptions::default(), "", 128);
+            let mut parser = crate::block::test_parser(&ReaderOptions::default());
             let token = CancelToken::new();
             parser.cancel = Some(token.clone());
             let clock = parser.clock();

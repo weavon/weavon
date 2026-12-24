@@ -23,7 +23,7 @@ use std::sync::Arc;
 use weavon_ast::{Attr, Block, Format, Inline, Text};
 use weavon_core::{Extension, Extensions, LogMessage, ReaderOptions, Result};
 
-use crate::inline::FastHashMap;
+use crate::inline::{AbbreviationEnds, FastHashMap};
 use crate::tokens::{TokenIndex, TokenRules, View};
 
 /// Cold-only parser state stored inside `Parser::cold_state`.
@@ -116,14 +116,26 @@ impl ColdRef<'_> {
 }
 
 /// Constructs a `Parser` wired with cold hooks from `weavon-markdown`.
-pub(crate) fn new_parser(options: &ReaderOptions, source: &str, max_depth: usize) -> Parser {
+pub(crate) fn new_parser(
+    options: &ReaderOptions,
+    abbreviation_ends: Arc<AbbreviationEnds>,
+    source: &str,
+    max_depth: usize,
+) -> Parser {
     Parser::new(
         options,
+        abbreviation_ends,
         source,
         max_depth,
         &COLD_HOOKS,
         Box::new(ColdState::new(options)),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn test_parser(options: &ReaderOptions) -> Parser {
+    let ends = AbbreviationEnds::new(&options.abbreviations);
+    new_parser(options, Arc::new(ends), "", 128)
 }
 
 fn hook_yaml_block(p: &mut Parser, lines: &[Ln]) -> Result<Option<usize>> {

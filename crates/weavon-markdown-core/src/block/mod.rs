@@ -159,7 +159,7 @@ pub struct Parser {
     pub seq_table: [u8; 256],
     pub abbreviations: Abbreviations,
     /// The last characters of `abbreviations`.
-    pub abbreviation_ends: crate::inline::AbbreviationEnds,
+    pub abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
     pub columns: usize,
     pub tab_stop: usize,
     pub indented_code_classes: Vec<Text>,
@@ -361,12 +361,12 @@ pub fn is_hrule(s: &str) -> bool {
 impl Parser {
     pub fn new(
         options: &ReaderOptions,
+        abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
         source: &str,
         max_depth: usize,
         cold: &'static ColdHooks,
         cold_state: Box<dyn std::any::Any>,
     ) -> Self {
-        let abbreviations = options.abbreviations.clone();
         Parser {
             cold,
             cold_state,
@@ -375,8 +375,8 @@ impl Parser {
             exts: options.extensions,
             plain_table: crate::inline::build_plain_table(options.extensions),
             seq_table: crate::inline::build_seq_table(options.extensions),
-            abbreviation_ends: crate::inline::AbbreviationEnds::new(&abbreviations),
-            abbreviations,
+            abbreviation_ends,
+            abbreviations: options.abbreviations.clone(),
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
             indented_code_classes: options.indented_code_classes.clone(),
