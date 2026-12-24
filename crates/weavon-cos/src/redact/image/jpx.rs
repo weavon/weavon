@@ -14,6 +14,7 @@ const END: u8 = 0xD9;
 /// The marker, the length and the encoding of a comment.
 const COMMENT_HEAD: usize = 6;
 const TILE_PART_LEN: usize = 10;
+const CODESTREAM: &[u8] = b"jp2c";
 const ENUMERATED: u8 = 1;
 const RESTRICTED_PROFILE: u8 = 2;
 /// ISO/IEC 15444-2, Table M.22.
@@ -45,7 +46,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
     let mut at = 0;
     let mut open_box_ends = vec![data.len()];
     let mut header = None;
-    let mut has_codestream = false;
+    let mut first_codestream = None;
     while let Some(&limit) = open_box_ends.last() {
         if at == limit {
             open_box_ends.pop();
@@ -84,8 +85,8 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
                 open_box_ends.push(end);
                 at = body.start;
             }
-            (b"jp2c", _) => {
-                has_codestream = true;
+            (CODESTREAM, _) => {
+                first_codestream.get_or_insert(start);
                 codestream(data.get(..end)?, body.start, &mut parts)?;
             }
             (b"ihdr", Some(header)) => {
@@ -98,18 +99,23 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
                 parts.push(needed(body));
             }
             (b"colr", Some(header)) => {
-                parts.push(color(data, start..end, body, header));
+                let mut color = color(data, start..end, body.clone(), header);
+                let mut kinds = data.get(body)?.windows(CODESTREAM.len());
+                // This box ends with its parent box, so it can hold the image.
+                if len == 0 && kinds.any(|kind| kind == CODESTREAM) {
+                    color.change = Change::Needed;
+                }
+                parts.push(color);
             }
             _ if NEEDED.contains(&kind) => parts.push(needed(body)),
             _ => parts.push(removed(body)),
         }
     }
-    if !has_codestream {
-        // A color box with no length can hold the image.
-        for part in &mut parts {
-            if matches!(part.change, Change::Color { .. }) {
-                part.change = Change::Needed;
-            }
+    // When no codestream comes after a color box, the box can hold the image.
+    for part in &mut parts {
+        let is_before_image = first_codestream.is_some_and(|start| part.place.end <= start);
+        if matches!(part.change, Change::Color { .. }) && !is_before_image {
+            part.change = Change::Needed;
         }
     }
     Some(parts)
