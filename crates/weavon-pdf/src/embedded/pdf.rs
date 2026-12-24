@@ -100,9 +100,9 @@ pub(super) struct Stamp {
     /// The seconds since 1970-01-01 00:00:00 UTC.
     pub(super) seconds: i64,
     /// Extra bytes for the file identifier. With `SOURCE_DATE_EPOCH`, the
-    /// salt is the epoch seconds, so the identifier is the same on each run.
-    /// Without it, the salt is the current time with nanoseconds.
-    pub(super) salt: Vec<u8>,
+    /// seed is the epoch seconds, so the identifier is the same on each run.
+    /// Without it, the seed is the current time with nanoseconds.
+    pub(super) id_seed: Vec<u8>,
 }
 
 /// A PDF file in progress.
@@ -255,9 +255,9 @@ impl PdfFile {
         )
     }
 
-    fn finish(mut self, root: u32, info: u32, salt: &[u8], threads: usize) -> Result<Vec<u8>> {
+    fn finish(mut self, root: u32, info: u32, id_seed: &[u8], threads: usize) -> Result<Vec<u8>> {
         let mut id = String::with_capacity(32);
-        for &byte in &file_digest(&self.buf, salt, threads)[..16] {
+        for &byte in &file_digest(&self.buf, id_seed, threads)[..16] {
             let _ = write!(id, "{byte:02x}");
         }
         let start = self.buf.len();
@@ -283,7 +283,7 @@ impl PdfFile {
     }
 }
 
-fn file_digest(file: &[u8], salt: &[u8], threads: usize) -> [u8; 32] {
+fn file_digest(file: &[u8], id_seed: &[u8], threads: usize) -> [u8; 32] {
     let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).collect();
     let threads = if file.len() < MIN_SHARED_BYTES {
         1
@@ -297,7 +297,7 @@ fn file_digest(file: &[u8], salt: &[u8], threads: usize) -> [u8; 32] {
     let digests: Vec<[u8; 32]> = (done.into_iter().zip(&parts))
         .map(|(done, part)| done.unwrap_or_else(|| digest(part)))
         .collect();
-    sha256_parts(&[digests.as_flattened(), salt])
+    sha256_parts(&[digests.as_flattened(), id_seed])
 }
 
 struct Flate {
@@ -519,7 +519,7 @@ pub(super) fn assemble(
             &file, rendered, images, info, &lang_code, stamps, &tree.kept,
         );
     Ok(Assembled {
-        bytes: file.finish(catalog, info_id, &stamp.salt, threads)?,
+        bytes: file.finish(catalog, info_id, &stamp.id_seed, threads)?,
         proves_ua,
     })
 }
@@ -854,13 +854,13 @@ mod tests {
         let mut file: Vec<u8> = (0..MIN_SHARED_BYTES + DIGEST_PART_BYTES / 2)
             .map(|n| n as u8)
             .collect();
-        let digest = file_digest(&file, b"salt", 1);
+        let digest = file_digest(&file, b"seed", 1);
         for threads in [0, 2, 3, 8] {
-            assert_eq!(file_digest(&file, b"salt", threads), digest, "{threads}");
+            assert_eq!(file_digest(&file, b"seed", threads), digest, "{threads}");
         }
         assert_ne!(file_digest(&file, b"other", 1), digest);
         file[DIGEST_PART_BYTES] ^= 1;
-        assert_ne!(file_digest(&file, b"salt", 1), digest);
+        assert_ne!(file_digest(&file, b"seed", 1), digest);
     }
 
     #[test]

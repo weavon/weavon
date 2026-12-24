@@ -197,7 +197,7 @@ mod tests {
                 file.object(id, "null").unwrap();
             }
             let max = max_finished_size(&file);
-            let size = file.finish(1, 1, b"salt", 1).unwrap().len();
+            let size = file.finish(1, 1, b"seed", 1).unwrap().len();
             assert!(
                 (size..size + MAX_FIXED_END_BYTES).contains(&max),
                 "{size} {max}"

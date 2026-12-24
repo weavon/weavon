@@ -774,13 +774,13 @@ fn document_stamp(context: &mut Context) -> pdf::Stamp {
     match context.source_date_epoch() {
         Some(seconds) => pdf::Stamp {
             seconds,
-            salt: seconds.to_string().into_bytes(),
+            id_seed: seconds.to_string().into_bytes(),
         },
         None => {
             let time = context.host().current_time();
             pdf::Stamp {
                 seconds: time.unix_seconds,
-                salt: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
+                id_seed: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
             }
         }
     }
