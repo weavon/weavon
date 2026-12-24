@@ -38,7 +38,7 @@ struct Converter<'a> {
     heading_ids: FastHashMap<usize, String>,
     /// First-pass parsed heading inlines reused during conversion when proven identical.
     heading_inlines: FastHashMap<usize, Vec<Inline>>,
-    buffers: crate::inlines::Buffers,
+    tape: std::cell::RefCell<crate::inlines::Tape>,
     /// The source spans, for `Context::track_source_spans`.
     spans: Option<&'a Spans>,
     /// The end of the last item of the list that `block` made: the block
@@ -66,7 +66,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         current_note: None,
         heading_ids: FastHashMap::default(),
         heading_inlines: FastHashMap::default(),
-        buffers: crate::inlines::Buffers::default(),
+        tape: std::cell::RefCell::default(),
         spans,
         list_end: None,
     };
@@ -315,7 +315,7 @@ impl Converter<'_> {
             current_note: self.current_note.as_deref(),
             depth_budget: self.config.max_depth.saturating_sub(depth),
             dir,
-            buffers: &self.buffers,
+            tape: &self.tape,
         };
         parse_inlines(text, &env, source)
     }

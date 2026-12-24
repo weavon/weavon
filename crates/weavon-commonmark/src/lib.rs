@@ -18,6 +18,7 @@ mod scan;
 #[cfg(test)]
 mod span_tests;
 
+use inlines::Class;
 use weavon_commonmark_cold::{marks, meta, rebase, sourcepos, spans, steps};
 
 use std::borrow::Cow;
@@ -28,23 +29,32 @@ use weavon_core::{Context, Extension, FormatId, Limits, Reader, ReaderOptions, R
 
 pub(crate) use weavon_core::shared::FastHashMap;
 
-/// Returns the bytes that end a run of plain text in the inline parse. With
-/// `autolink`, the start of a word ends a run too.
-fn special_bytes(config: &Config) -> [bool; 256] {
-    let mut special = [false; 256];
-    for b in 0..=255u8 {
-        special[usize::from(b)] = match b {
-            b'\n' | b'`' | b'[' | b']' | b'\\' | b'!' | b'<' | b'&' | b'*' | b'_' | b' ' => true,
-            b'{' => config.attributes,
-            b'~' => config.strikeout || config.subscript,
-            b'^' => config.superscript,
-            b'\'' | b'"' | b'.' | b'-' => config.smart,
-            b'$' => config.math_dollars || config.math_gfm,
-            b':' => config.emoji,
-            _ => false,
-        };
+fn byte_classes(config: &Config) -> [Class; 256] {
+    let mut classes = [Class::Plain; 256];
+    let mut set = |on: bool, bytes: &[u8], class| {
+        if on {
+            for &b in bytes {
+                classes[usize::from(b)] = class;
+            }
+        }
+    };
+    set(config.autolink, b"(~\x0b\x0c", Class::BeforeLink);
+    set(true, b" ", Class::Space);
+    set(true, b"\t\r\n", Class::OtherSpace);
+    set(!config.hard_line_breaks, b"\n", Class::LineEnd);
+    set(true, b"`[]\\!<&*_", Class::Markup);
+    set(config.attributes, b"{", Class::Markup);
+    set(config.strikeout || config.subscript, b"~", Class::Markup);
+    set(config.superscript, b"^", Class::Markup);
+    set(config.math_dollars || config.math_gfm, b"$", Class::Markup);
+    set(config.emoji, b":", Class::Markup);
+    set(config.smart, b"'\"", Class::Markup);
+    set(config.smart, b".", Class::Ellipsis);
+    set(config.smart, b"-", Class::Dashes);
+    if config.autolink {
+        classes[0x80..].fill(Class::BeforeLink);
     }
-    special
+    classes
 }
 
 /// The format names that this crate reads.
@@ -99,13 +109,7 @@ pub(crate) struct Config {
     /// (`Limits::max_table_cells`). A row after that ends the table (`pipeTableBlockSpec`
     /// in `Commonmark/Extensions/PipeTable.hs`).
     pub(crate) max_added_cells: usize,
-    /// The bytes that end a run of plain text in the inline parse, from the
-    /// extensions above (see `special_bytes`).
-    pub(crate) special: [bool; 256],
-    /// Compact byte-class lookup table for the plain-text inline fast path:
-    /// `0` = plain word byte, `1` = `' '`, `2` = `'\n'`, `3` = `'.'`,
-    /// `4` = `'-'`, `5` = `'\t'`, `6` = special / `'\r'` (fall back to parser).
-    pub(crate) plain_fast: [u8; 256],
+    pub(crate) class: [Class; 256],
     /// Bytes that can start a block construct under the active extensions.
     pub(crate) block_special: [bool; 256],
 }
@@ -176,12 +180,10 @@ impl Config {
             sources: Vec::new(),
             max_depth: limits.max_nesting_depth.max(4),
             max_added_cells: limits.max_table_cells,
-            special: [false; 256],
-            plain_fast: [0; 256],
+            class: [Class::Plain; 256],
             block_special: [false; 256],
         };
-        config.special = special_bytes(&config);
-        config.plain_fast = plain_fast_table(&config.special, config.autolink);
+        config.class = byte_classes(&config);
         config.block_special = block_special_table(&config);
         config
     }
@@ -252,33 +254,6 @@ fn scan_input_flags(bytes: &[u8]) -> (bool, bool, bool, bool) {
         has_nul |= b == 0;
     }
     (has_non_ascii, has_tab, has_cr, has_nul)
-}
-
-/// Builds the byte-class table used by the plain-text inline fast path.
-fn plain_fast_table(special: &[bool; 256], autolink: bool) -> [u8; 256] {
-    let mut table = [0u8; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        if special[i] {
-            table[i] = match i as u8 {
-                b' ' => 1,
-                b'\n' => 2,
-                b'.' => 3,
-                b'-' => 4,
-                _ => 6,
-            };
-        }
-        i += 1;
-    }
-    if autolink {
-        // Bare autolinks always require a `.` followed by a non-space character
-        // (for `valid_domain`). Marking `.` as class 3 lets dot-free and
-        // sentence-final-period text stay on the plain fast path.
-        table[b'.' as usize] = 3;
-    }
-    table[b'\t' as usize] = 5;
-    table[b'\r' as usize] = 6;
-    table
 }
 
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
