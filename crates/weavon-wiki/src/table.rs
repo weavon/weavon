@@ -212,11 +212,12 @@ impl Parser<'_> {
                             .chars()
                             .next()
                             .unwrap_or('\n');
-                        return Err(crate::BoxError::from(self.unexpected(
-                            scan.text,
-                            offset,
-                            &format!("{token:?}"),
-                        )));
+                        let mut quoted = String::from("'");
+                        quoted.extend(token.escape_debug());
+                        quoted.push('\'');
+                        return Err(crate::BoxError::from(
+                            self.unexpected(scan.text, offset, &quoted),
+                        ));
                     }
                     extend_cell(&mut cells, stop);
                     at = stop.saturating_add(1).min(close);

@@ -5,7 +5,7 @@ use crate::CrateResult as Result;
 use weavon_ast::{Alignment, Attr, Block, Format, Inline, MathType, QuoteType, Table, Target};
 use weavon_core::shared::{blocks_to_inlines, stringify};
 use weavon_core::{Extension, FormatId, WrapOption};
-use weavon_layout::literal;
+use weavon_layout::real_length;
 
 use super::Writer;
 use super::tables::{expand, table_rows};
@@ -329,7 +329,7 @@ impl Writer<'_> {
             .map(|cells| {
                 (cells.into_iter().zip(&table.col_specs).zip(&mut widths))
                     .map(|((text, spec), width)| {
-                        let offset = literal(&text).offset();
+                        let offset = real_length(&text);
                         let pad = match spec.align {
                             Alignment::AlignCenter => 4,
                             Alignment::AlignDefault => 0,
@@ -358,9 +358,9 @@ impl Writer<'_> {
                     Alignment::AlignLeft | Alignment::AlignDefault => 0,
                 };
                 self.output_size(out.len() + text.len() + gap)?;
-                out.push_str(&" ".repeat(left));
+                out.extend(std::iter::repeat_n(' ', left));
                 out.push_str(text);
-                out.push_str(&" ".repeat(gap - left));
+                out.extend(std::iter::repeat_n(' ', gap - left));
                 out.push_str(mark);
             }
             if cells.is_empty() {
