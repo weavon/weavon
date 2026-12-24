@@ -1,9 +1,10 @@
 //! A search vault: static HTML, JavaScript and JSON files that search a
 //! corpus in a browser with no server and no network.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonWriter;
 use weavon_core::inflate_text;
 
@@ -94,8 +95,38 @@ pub struct Vault {
 }
 
 struct Posting {
+    document: u32,
     count: u32,
     blocks: Vec<u32>,
+}
+
+/// The characters of a corpus that are not ASCII, one bit for each code point.
+struct CharSet(Vec<u64>);
+
+impl CharSet {
+    fn new() -> Self {
+        CharSet(vec![0; char::MAX as usize / 64 + 1])
+    }
+
+    fn add(&mut self, text: &str) {
+        for c in text.chars() {
+            if !c.is_ascii() {
+                self.0[c as usize / 64] |= 1 << (c as u32 % 64);
+            }
+        }
+    }
+
+    fn each(&self, visit: &mut dyn FnMut(char)) {
+        for (base, &word) in (0u32..).step_by(64).zip(&self.0) {
+            let mut left = word;
+            while left != 0 {
+                if let Some(c) = char::from_u32(base + left.trailing_zeros()) {
+                    visit(c);
+                }
+                left &= left - 1;
+            }
+        }
+    }
 }
 
 impl Vault {
@@ -109,30 +140,38 @@ impl Vault {
         options: &VaultOptions,
         interrupt: &Interrupt,
     ) -> Result<Self, IndexError> {
-        let mut postings: BTreeMap<String, BTreeMap<u32, Posting>> = BTreeMap::new();
-        let mut raw_chars = BTreeSet::new();
-        let mut folded_chars = BTreeSet::new();
+        let mut postings: Vec<(String, Vec<Posting>)> = Vec::new();
+        let mut places: HashMap<String, usize> = HashMap::new();
+        let [mut raw_chars, mut folded_chars] = [CharSet::new(), CharSet::new()];
         let mut files = Vec::new();
         let mut documents = Vec::new();
         for (number, info) in (0u32..).zip(index.documents()) {
             interrupt.poll()?;
             let text = info.text();
-            let parts = std::iter::once(text.title.as_str())
-                .chain(text.blocks.iter().map(|block| block.text.as_str()));
-            for (block, part) in (0u32..).zip(parts) {
-                raw_chars.extend(part.chars().filter(|c| !c.is_ascii()));
+            let mut add = |block: u32, part: &str| {
+                raw_chars.add(part);
                 let folded = fold(part);
-                folded_chars.extend(folded.chars().filter(|c| !c.is_ascii()));
+                folded_chars.add(&folded);
                 for term in terms(&folded) {
-                    let posting =
-                        postings
-                            .entry(term)
-                            .or_default()
-                            .entry(number)
-                            .or_insert(Posting {
-                                count: 0,
-                                blocks: Vec::new(),
-                            });
+                    let place = match places.get(&term) {
+                        Some(&place) => place,
+                        None => {
+                            places.insert(term.clone(), postings.len());
+                            postings.push((term, Vec::new()));
+                            postings.len() - 1
+                        }
+                    };
+                    let documents = &mut postings[place].1;
+                    if documents.last().is_none_or(|last| last.document != number) {
+                        documents.push(Posting {
+                            document: number,
+                            count: 0,
+                            blocks: Vec::new(),
+                        });
+                    }
+                    let Some(posting) = documents.last_mut() else {
+                        continue;
+                    };
                     posting.count = posting.count.saturating_add(1);
                     if posting.blocks.last() != Some(&block)
                         && posting.blocks.len() < MAX_BLOCKS_PER_POSTING
@@ -140,6 +179,10 @@ impl Vault {
                         posting.blocks.push(block);
                     }
                 }
+            };
+            add(0, &text.title);
+            for (block, part) in (1u32..).zip(&text.blocks) {
+                add(block, &part.text);
             }
             files.push(VaultFile {
                 path: page_path(number),
@@ -151,10 +194,10 @@ impl Vault {
             .len()
             .div_ceil(options.terms_per_shard.max(1))
             .max(1);
-        let mut shards: Vec<Vec<(&String, &BTreeMap<u32, Posting>)>> =
-            vec![Vec::new(); shard_count];
-        for (term, documents) in &postings {
-            shards[shard_of(term, shard_count)].push((term, documents));
+        postings.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        let mut shards: Vec<Vec<&(String, Vec<Posting>)>> = vec![Vec::new(); shard_count];
+        for entry in &postings {
+            shards[shard_of(&entry.0, shard_count)].push(entry);
         }
         let mut out = vec![
             VaultFile {
@@ -323,8 +366,8 @@ fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
 fn meta(
     shard_count: usize,
     documents: &[(String, String, String)],
-    raw_chars: &BTreeSet<char>,
-    folded_chars: &BTreeSet<char>,
+    raw_chars: &CharSet,
+    folded_chars: &CharSet,
 ) -> String {
     let mut out = JsonWriter::new();
     out.object(|out| {
@@ -333,15 +376,15 @@ fn meta(
         out.field_usize("maxTokenBytes", MAX_TOKEN_BYTES);
         out.field("fold", |out| {
             out.object(|out| {
-                for &c in raw_chars {
+                raw_chars.each(&mut |c| {
                     let key = c.to_string();
                     out.field_str(&key, &fold(&key));
-                }
+                });
             });
         });
         out.field("classes", |out| {
             out.object(|out| {
-                for &c in folded_chars {
+                folded_chars.each(&mut |c| {
                     let class = match char_class(c) {
                         CharClass::Word => "w",
                         CharClass::Mark => "m",
@@ -349,7 +392,7 @@ fn meta(
                         CharClass::Gap => "g",
                     };
                     out.field_str(&c.to_string(), class);
-                }
+                });
             });
         });
         out.field("docs", |out| {
@@ -370,29 +413,18 @@ fn meta(
     format!("window.WEAVON_VAULT_META = {};\n", harden(out.as_str()))
 }
 
-fn shard(number: usize, terms: &[(&String, &BTreeMap<u32, Posting>)]) -> String {
+fn shard(number: usize, terms: &[&(String, Vec<Posting>)]) -> String {
     let mut out = JsonWriter::new();
     out.object(|out| {
         for (term, documents) in terms {
             out.field(term, |out| {
                 out.array(|out| {
-                    for (document, posting) in *documents {
+                    for posting in documents {
                         out.item(|out| {
                             out.array(|out| {
+                                numbers(out, &[posting.document, posting.count]);
                                 out.item(|out| {
-                                    out.u64(u64::from(*document));
-                                });
-                                out.item(|out| {
-                                    out.u64(u64::from(posting.count));
-                                });
-                                out.item(|out| {
-                                    out.array(|out| {
-                                        for block in &posting.blocks {
-                                            out.item(|out| {
-                                                out.u64(u64::from(*block));
-                                            });
-                                        }
-                                    });
+                                    out.array(|out| numbers(out, &posting.blocks));
                                 });
                             });
                         });
@@ -402,6 +434,12 @@ fn shard(number: usize, terms: &[(&String, &BTreeMap<u32, Posting>)]) -> String 
         }
     });
     format!("WEAVON_VAULT_SHARD({number}, {});\n", harden(out.as_str()))
+}
+
+fn numbers(out: &mut JsonWriter, values: &[u32]) {
+    for &value in values {
+        out.item_u64(value.into());
+    }
 }
 
 #[cfg(test)]
