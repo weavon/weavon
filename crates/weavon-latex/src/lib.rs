@@ -226,7 +226,8 @@ fn output_limit(context: &Context) -> usize {
 
 /// Renders a template around a body that is already laid out. Returns `None`
 /// when the body is empty, when `fields` sets it, or when the template does
-/// not write it one time, unchanged and after a newline.
+/// not write it one time, unchanged and on lines of its own. A text next to
+/// the body can move the last word of the body to a new line.
 fn render_after_newline(
     context: &Context,
     template: &Template,
@@ -248,9 +249,13 @@ fn render_after_newline(
     else {
         return Ok(None);
     };
-    let mut newline = false;
-    tape.for_each_event(|event| newline = matches!(event, TapeEvent::NewLine));
-    if !newline {
+    let mut newline_before = false;
+    tape.for_each_event(|event| newline_before = matches!(event, TapeEvent::NewLine));
+    let mut newline_after = None;
+    after.for_each_event(|event| {
+        newline_after.get_or_insert(matches!(event, TapeEvent::NewLine));
+    });
+    if !newline_before || newline_after == Some(false) {
         return Ok(None);
     }
     body.remove_final_newline();

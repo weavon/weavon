@@ -1778,6 +1778,11 @@ fn a_template_places_a_body_that_wraps_or_starts_with_a_break() {
             "Title one two three\nfour five six z",
         ),
         (vec![para], "$body$\nz", "one two three four\nfive six\nz"),
+        (
+            vec![para],
+            "T\n$body$-seven-eight-nine",
+            "T\none two three four\nfive\nsix-seven-eight-nine",
+        ),
     ] {
         let input = format!(
             r#"{{"pandoc-api-version": [1, 23, 1], "meta": {{}}, "blocks": [{}]}}"#,
