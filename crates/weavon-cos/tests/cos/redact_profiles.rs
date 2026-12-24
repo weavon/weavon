@@ -5,6 +5,7 @@ use crate::redact::{redacted, report, text_target};
 use crate::redact_channels::{
     TERM, boxed, codestream, remaining, shown_texts, with_jpeg_2000, with_stream,
 };
+use crate::redact_counts::has_word;
 
 const GRAY: &[u8] = b"\x01\0\0\0\0\0\x11";
 const SRGB: &[u8] = b"\x01\0\0\0\0\0\x10";
@@ -358,7 +359,6 @@ fn a_name_that_starts_in_another_name_is_a_text_of_the_file() {
         let second = names(&[(wide.len(), 0)], &wide);
         let second_start = first.len();
         let whole = [first.clone(), second.clone()].concat();
-        // The first tag has the bytes of the second tag at its end.
         let nested = names(&[(4, 0)], &names(&[(wide.len(), 0)], &wide));
         for space in [b"CMYK", b"RGB "] {
             for (place, profile) in [
@@ -472,6 +472,22 @@ fn a_name_in_each_script_is_one_text_of_the_file() {
     ]
     .concat();
     assert_eq!(count(&file(&long_record), "@secret.exampl"), 1);
+}
+
+#[test]
+fn a_letter_of_a_different_script_hides_no_word_of_a_name() {
+    for text in [
+        "C\u{1EA5}alice@secret.example",
+        "alice@secret.example\u{4E2D}",
+        "\u{4E2D}alice<b>@secret</b>.example\u{4E2D}",
+        "\u{4E2D}alice@secret.example<b>\u{4E2D}</b>, x<b>y</b>",
+        "x\u{200B}al<b>ice@secret.example</b>",
+    ] {
+        let tag = names(&[(big(text).len(), 0)], &big(text));
+        let profile = tagged(b"CMYK", &[(b"cprt", 0, tag.len())], &tag);
+        let file = with_stream("/Own 9 0 R", "/N 4", &profile);
+        assert!(has_word(&file, MAIL), "{text}: {:?}", shown_texts(&file));
+    }
 }
 
 #[test]

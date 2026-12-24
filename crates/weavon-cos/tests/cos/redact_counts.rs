@@ -11,17 +11,17 @@ fn count(file: &[u8], text: &str) -> usize {
     texts.iter().map(|one| one.matches(text).count()).sum()
 }
 
-/// Returns `true` when a text has `word` between two characters that are no part of a word. A
-/// zero width space is such a character.
-fn has_word(file: &[u8], word: &str) -> bool {
-    let texts = remaining(file, &[]).texts;
+pub(crate) fn has_word(file: &[u8], word: &str) -> bool {
     let is_end = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    texts.iter().any(|text| {
+    let has_word = |text: &str| {
         text.match_indices(word).any(|(at, _)| {
             let after = &text[at + word.len()..];
             is_end(text[..at].chars().next_back()) && is_end(after.chars().next())
         })
-    })
+    };
+    let texts = remaining(file, &[]).texts;
+    let mut texts = texts.iter();
+    texts.any(|text| has_word(text) || has_word(&text.replace('\u{200B}', "")))
 }
 
 fn with_data(data: &[u8]) -> Vec<u8> {
@@ -51,6 +51,7 @@ fn a_match_next_to_a_byte_above_ascii_is_in_one_text() {
         b"\xE9alice<!--x-->@secret.example",
         b"alice@secret.example\xE9",
         b"see \xE9alice@secret.example\xE9 now",
+        b"\xE9alice@secret.example<b>\xE9</b>",
     ] {
         let file = with_data(data);
         assert_eq!(count(&file, MAIL), 1, "{:?}", shown_texts(&file));
@@ -113,7 +114,7 @@ fn a_string_shows_a_character_reference_as_it_is() {
         "alice&#x21;",
         "R&amp;D",
         "&#65;",
-        "123-45-6789&#49;",
+        "6789&#49;",
         "alice&#64;secret",
     ] {
         for file in with_string(&format!("see {text} now")) {
@@ -121,8 +122,33 @@ fn a_string_shows_a_character_reference_as_it_is() {
             assert!(remaining(&file, &[text]).holds_target, "{text}");
         }
     }
-    for file in with_string("see 123-45-6789&#49;") {
-        assert!(shown_texts(&file).iter().any(|text| text.contains("6789&")));
+}
+
+#[test]
+fn a_character_reference_of_a_string_hides_no_number_before_or_after_it() {
+    for (text, number) in [
+        ("see 123-45-6789&#49;", "123-45-6789"),
+        ("card 4111 1111 1111 1111&#49;", "4111 1111 1111 1111"),
+        ("&#49;4111 1111 1111 1111", "4111 1111 1111 1111"),
+        ("(415) 555-2671&#x31; now", "(415) 555-2671"),
+        (
+            "<p>IBAN DE89 3704 0044 0532 0130 00&#65;</p>",
+            "DE89 3704 0044 0532 0130 00",
+        ),
+        ("<b>1</b>4111 1111 1111 1111&#49;", "4111 1111 1111 1111"),
+        (
+            "<b>1</b>4111 1111 1111&#32;1111 x&#49;",
+            "4111 1111 1111 1111",
+        ),
+        ("123-45&#45;6789<b>1</b>", "123-45-6789"),
+    ] {
+        for file in with_string(text) {
+            assert!(has_word(&file, number), "{text}: {:?}", shown_texts(&file));
+        }
+    }
+    for file in with_string("alice@secret.example&#65;") {
+        assert_eq!(count(&file, MAIL), 1, "{:?}", shown_texts(&file));
+        assert!(has_word(&file, MAIL), "{:?}", shown_texts(&file));
     }
 }
 
@@ -137,6 +163,22 @@ fn a_zero_width_space_of_the_file_gives_no_second_text() {
             "{:?}",
             shown_texts(&file)
         );
+    }
+}
+
+#[test]
+fn a_zero_width_space_of_the_file_hides_no_word_that_a_markup_divides() {
+    for text in [
+        "12<b>3-45-6789</b>\u{200B}x",
+        "x\u{200B}123-45<!--x-->-6789",
+        "\u{1EA5}\u{200B}123-4<b>5-6789</b>\u{200B}\u{1EA5}",
+    ] {
+        for unit in [u16::to_be_bytes, u16::to_le_bytes] {
+            let text = format!("\u{FEFF}{text}");
+            let file = with_data(&text.encode_utf16().flat_map(unit).collect::<Vec<u8>>());
+            let texts = remaining(&file, &[]).texts;
+            assert!(has_word(&file, "123-45-6789"), "{texts:?}");
+        }
     }
 }
 
@@ -173,6 +215,22 @@ fn a_style_tag_hides_no_match_of_the_metadata() {
     let file = with_source("one <b title=\"alice@secret.example\">two</b> three");
     assert_eq!(count(&file, MAIL), 1);
     assert_eq!(count(&file, "one two three"), 1);
+}
+
+#[test]
+fn a_style_tag_ends_a_word_of_the_metadata_that_a_comment_divides() {
+    for text in [
+        "42<br/>123-45<!--x-->-6789",
+        "<b>123-<!--x-->45-6789</b>01",
+        "42<b>123-45<![CDATA[-]]>6789</b>",
+    ] {
+        let file = with_source(text);
+        assert!(
+            has_word(&file, "123-45-6789"),
+            "{text}: {:?}",
+            remaining(&file, &[]).texts
+        );
+    }
 }
 
 #[test]
