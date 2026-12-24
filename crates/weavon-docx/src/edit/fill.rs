@@ -5,7 +5,7 @@ use weavon_archive::zip::ArchiveLimits;
 use weavon_ast::SortCold as _;
 use weavon_core::locator::Locator;
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 use super::index::{Package, PackagePart, PartKind};
 use super::output::Budget;
 use super::publish::{DocxEditOutput, PartEdit, publish};
@@ -197,7 +197,7 @@ pub fn lint_docx_template(
     bytes: &[u8],
     limits: ArchiveLimits,
 ) -> Result<TemplateLint, DocxEditError> {
-    let package = Package::open(bytes, LINT_SOURCE, limits)?;
+    let package = Package::open(bytes, LINT_SOURCE, limits).map_err(|err| *err)?;
     Ok(read_template(&package).0)
 }
 
@@ -229,10 +229,20 @@ pub fn fill_docx_template(
     options: &FillOptions,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
+    fill_docx_template_inner(bytes, source_id, data, options, limits).map_err(|err| *err)
+}
+
+fn fill_docx_template_inner(
+    bytes: &[u8],
+    source_id: &str,
+    data: &BTreeMap<String, TemplateValue>,
+    options: &FillOptions,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
     let package = Package::open(bytes, source_id, limits)?;
     let (lint, templates) = read_template(&package);
     if !lint.is_valid() {
-        return Err(DocxEditError::Template(lint.issues));
+        return Err(Box::new(DocxEditError::Template(lint.issues)));
     }
     let mut shared = render::Shared::new(Budget::new(limits), package.index.fresh_para_ids());
     let mut edits = Vec::with_capacity(templates.len());

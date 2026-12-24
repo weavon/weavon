@@ -4,6 +4,8 @@ use std::ops::Range;
 use weavon_archive::xml::{first_invalid_xml_char, is_valid_xml_char};
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
+use super::output::{concat_parts, push_u64};
+
 pub(super) const WORD_URI: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const STRICT_WORD_URI: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -121,19 +123,23 @@ impl PartTree {
             .find(|p| !p.is_empty() && resolve(p) == Some(uri));
         match bound {
             Some(prefix) => WordPrefix {
-                prefix: format!("{prefix}:"),
+                prefix: concat_parts(&[prefix, ":"]),
                 declaration: String::new(),
             },
             None => {
                 let mut prefix = "w".to_owned();
-                let mut number = 0;
+                let mut number = 0u64;
                 while resolve(&prefix).is_some() {
                     number += 1;
-                    prefix = format!("w{number}");
+                    prefix.clear();
+                    prefix.push('w');
+                    push_u64(&mut prefix, number);
                 }
+                let declaration = concat_parts(&[" xmlns:", &prefix, "=\"", uri, "\""]);
+                prefix.push(':');
                 WordPrefix {
-                    declaration: format!(r#" xmlns:{prefix}="{uri}""#),
-                    prefix: format!("{prefix}:"),
+                    declaration,
+                    prefix,
                 }
             }
         }

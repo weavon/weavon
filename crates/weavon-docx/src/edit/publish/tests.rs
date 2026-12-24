@@ -27,13 +27,7 @@ fn copies_and_added(
     let limits = ArchiveLimits::default();
     let written = Archive::open(written, limits).unwrap();
     let added: Vec<String> = added.iter().map(|name| (*name).to_owned()).collect();
-    check_copies(
-        source,
-        &written,
-        &changed.iter().copied().collect(),
-        &added,
-        limits,
-    )
+    check_copies(source, &written, changed, &added, limits).map_err(|err| *err)
 }
 
 #[test]
@@ -207,11 +201,11 @@ fn each_paragraph_must_have_the_text_of_its_origin() {
         )
     };
     assert_eq!(
-        publish_with(&["Uno", "Dos"], ["Uno", "Two"]).unwrap_err(),
+        *publish_with(&["Uno", "Dos"], ["Uno", "Two"]).unwrap_err(),
         block(2)
     );
     assert_eq!(
-        publish_with(&["", "Two"], ["Uno", "Two"]).unwrap_err(),
+        *publish_with(&["", "Two"], ["Uno", "Two"]).unwrap_err(),
         block(1)
     );
 }

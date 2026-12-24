@@ -2,12 +2,18 @@ use std::ops::Range;
 
 use weavon_archive::zip::{ArchiveError, ArchiveLimits};
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 
 pub(super) trait Sink {
-    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError>;
-    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError>;
-    fn check_fits(&self, len: usize) -> Result<(), DocxEditError>;
+    fn copy(&mut self, range: Range<usize>) -> EditResult<()>;
+    fn push(&mut self, bytes: &[u8]) -> EditResult<()>;
+    fn check_fits(&self, len: usize) -> EditResult<()>;
+}
+
+pub(super) use weavon_data::{concat_slices as concat_parts, push_slices as push_parts, push_u64};
+
+pub(super) fn push_hex8(out: &mut String, value: u32) {
+    weavon_data::push_hex(out, u64::from(value), 8, true);
 }
 
 pub(super) struct Budget {
@@ -47,7 +53,7 @@ impl PartOutput<'_> {
         self.bytes
     }
 
-    fn take(&mut self, len: usize) -> Result<(), DocxEditError> {
+    fn take(&mut self, len: usize) -> EditResult<()> {
         self.check_fits(len)?;
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         self.entry_left -= len;
@@ -57,7 +63,7 @@ impl PartOutput<'_> {
 }
 
 impl Sink for PartOutput<'_> {
-    fn check_fits(&self, len: usize) -> Result<(), DocxEditError> {
+    fn check_fits(&self, len: usize) -> EditResult<()> {
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         let limits = self.budget.limits;
         if len > self.entry_left {
@@ -76,15 +82,15 @@ impl Sink for PartOutput<'_> {
         Ok(())
     }
 
-    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
+    fn copy(&mut self, range: Range<usize>) -> EditResult<()> {
         let source = self.source;
         let bytes = source.get(range).ok_or_else(|| {
-            DocxEditError::verify(Some(self.path), "a copied range is not in the part")
+            DocxEditError::verify_box(Some(self.path), "a copied range is not in the part")
         })?;
         self.push(bytes)
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+    fn push(&mut self, bytes: &[u8]) -> EditResult<()> {
         self.take(bytes.len())?;
         self.bytes.extend_from_slice(bytes);
         Ok(())

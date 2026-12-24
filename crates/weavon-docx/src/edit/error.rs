@@ -81,12 +81,63 @@ pub enum DocxEditError {
     },
 }
 
+pub(super) type EditResult<T> = std::result::Result<T, Box<DocxEditError>>;
+
 impl DocxEditError {
+    #[cfg_attr(not(test), allow(dead_code, reason = "used in edit unit tests"))]
     pub(super) fn verify(part: Option<&str>, detail: impl Into<String>) -> Self {
         DocxEditError::Verify {
             part: part.map(str::to_owned),
             detail: detail.into(),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_box(part: Option<&str>, detail: &str) -> Box<Self> {
+        Box::new(DocxEditError::Verify {
+            part: part.map(str::to_owned),
+            detail: detail.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_owned(part: Option<&str>, detail: String) -> Box<Self> {
+        Box::new(DocxEditError::Verify {
+            part: part.map(str::to_owned),
+            detail,
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn missing_part(part: &str) -> Box<Self> {
+        Box::new(DocxEditError::MissingPart {
+            part: part.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn malformed(part: &str, offset: usize, detail: &str) -> Box<Self> {
+        Box::new(DocxEditError::MalformedPart {
+            part: part.to_owned(),
+            offset,
+            detail: detail.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn source_id(error: LocatorError) -> Box<Self> {
+        Box::new(DocxEditError::SourceId(error))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn replace_err(error: ReplaceError) -> Box<Self> {
+        Box::new(DocxEditError::Replace(error))
     }
 }
 
@@ -96,9 +147,25 @@ impl From<ArchiveError> for DocxEditError {
     }
 }
 
+impl From<ArchiveError> for Box<DocxEditError> {
+    #[cold]
+    #[inline(never)]
+    fn from(error: ArchiveError) -> Self {
+        Box::new(DocxEditError::Archive(error))
+    }
+}
+
 impl From<StaleAddress> for DocxEditError {
     fn from(stale: StaleAddress) -> Self {
         DocxEditError::Stale(Box::new(stale))
+    }
+}
+
+impl From<StaleAddress> for Box<DocxEditError> {
+    #[cold]
+    #[inline(never)]
+    fn from(stale: StaleAddress) -> Self {
+        Box::new(DocxEditError::Stale(Box::new(stale)))
     }
 }
 

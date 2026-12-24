@@ -9,18 +9,18 @@ struct Output<'a> {
 }
 
 impl Sink for Output<'_> {
-    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
+    fn copy(&mut self, range: Range<usize>) -> EditResult<()> {
         self.bytes
             .extend_from_slice(self.part.get(range).unwrap_or_default());
         Ok(())
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+    fn push(&mut self, bytes: &[u8]) -> EditResult<()> {
         self.bytes.extend_from_slice(bytes);
         Ok(())
     }
 
-    fn check_fits(&self, _: usize) -> Result<(), DocxEditError> {
+    fn check_fits(&self, _: usize) -> EditResult<()> {
         Ok(())
     }
 }
@@ -169,25 +169,25 @@ impl Limited {
 }
 
 impl Sink for Limited {
-    fn copy(&mut self, _: Range<usize>) -> Result<(), DocxEditError> {
+    fn copy(&mut self, _: Range<usize>) -> EditResult<()> {
         Ok(())
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+    fn push(&mut self, bytes: &[u8]) -> EditResult<()> {
         self.pushes.push(bytes.len());
         self.left = self
             .left
             .checked_sub(bytes.len())
-            .ok_or_else(|| DocxEditError::verify(None, "the sink is full"))?;
+            .ok_or_else(|| DocxEditError::verify_box(None, "the sink is full"))?;
         self.bytes.extend_from_slice(bytes);
         Ok(())
     }
 
-    fn check_fits(&self, len: usize) -> Result<(), DocxEditError> {
+    fn check_fits(&self, len: usize) -> EditResult<()> {
         if len <= self.left {
             Ok(())
         } else {
-            Err(DocxEditError::verify(None, "the sink is full"))
+            Err(DocxEditError::verify_box(None, "the sink is full"))
         }
     }
 }
