@@ -251,8 +251,11 @@ impl LatexWriter<'_> {
                 columns.len(),
                 cfg,
             ) {
-                if res.saw_non_empty {
-                    self.empty_line = false;
+                let mut cells = rows
+                    .iter()
+                    .flat_map(|row| row.cells.iter().take(columns.len()));
+                if cells.any(|cell| !cell.content.is_empty()) {
+                    self.empty_line = !res.saw_non_empty;
                 }
                 if res.saw_code {
                     self.saw_code = true;

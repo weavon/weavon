@@ -11,7 +11,7 @@ pub mod sink;
 use std::ops::ControlFlow;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{Block, Inline, MathType, Row, Text};
+use weavon_ast::{Block, Cell, Inline, MathType, Row, Text};
 use weavon_layout_core::{FastLine, Sink};
 
 /// Lookup table of ASCII bytes that [`escape::StringContext::Text`] and
@@ -613,9 +613,17 @@ fn write_cell_inlines_on(
     cur.idx >= inlines.len()
 }
 
-/// Attempts to render all `rows` of a simple-grid, unsized LaTeX table section
-/// directly in `weavon-latex-core` (`"s"`). Returns `Some(res)` if all rows
-/// were rendered, or `None` (emitting nothing) if any cell needs the cold path.
+/// The inlines of a cell that holds one plain block.
+fn cell_inlines(cell: Option<&Cell>) -> Option<&[Inline]> {
+    match cell?.content.as_slice() {
+        [Block::Plain(inlines)] | [Block::Para(inlines)] => Some(inlines),
+        _ => None,
+    }
+}
+
+/// Attempts to render all `rows` of a simple-grid, unsized LaTeX table section.
+/// Returns `None` and writes nothing if a cell needs the general path. In the
+/// result, `saw_non_empty` is the state of the last cell with a block.
 pub fn try_write_simple_table_rows_fast(
     out: &mut sink::LatexSink,
     escape_buf: &mut String,
@@ -651,7 +659,7 @@ pub fn try_write_simple_table_rows_fast(
             while row_index < rows.len() {
                 let row = &rows[row_index];
                 let row_cp = fast.checkpoint();
-                let mut row_res = FastLatexResult::default();
+                let mut row_res = total;
                 if row_index > 0 && !fast.cr() {
                     fast.rollback(row_cp);
                     fast_ok = false;
@@ -670,11 +678,11 @@ pub fn try_write_simple_table_rows_fast(
                         }
                         wp = true;
                     }
-                    if let Some(cell) = row.cells.get(index)
-                        && let [Block::Plain(inlines)] | [Block::Para(inlines)] =
-                            cell.content.as_slice()
-                        && !inlines.is_empty()
-                    {
+                    if let Some(inlines) = cell_inlines(row.cells.get(index)) {
+                        row_res.saw_non_empty = false;
+                        if inlines.is_empty() {
+                            continue;
+                        }
                         if wp {
                             fast.push_space();
                         }
@@ -687,7 +695,7 @@ pub fn try_write_simple_table_rows_fast(
                     }
                 }
                 if ok && fast.write_word_no_space(" \\\\") {
-                    total.merge(row_res);
+                    total = row_res;
                     row_index += 1;
                 } else {
                     fast.rollback(row_cp);
@@ -712,10 +720,11 @@ pub fn try_write_simple_table_rows_fast(
                 sink.text_sized("&", 1);
                 wrote_part = true;
             }
-            if let Some(cell) = row.cells.get(index)
-                && let [Block::Plain(inlines)] | [Block::Para(inlines)] = cell.content.as_slice()
-                && !inlines.is_empty()
-            {
+            if let Some(inlines) = cell_inlines(row.cells.get(index)) {
+                total.saw_non_empty = false;
+                if inlines.is_empty() {
+                    continue;
+                }
                 if wrote_part {
                     sink.space();
                 }

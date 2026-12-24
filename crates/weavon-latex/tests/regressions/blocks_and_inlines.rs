@@ -1790,3 +1790,31 @@ fn a_template_places_a_body_that_wraps_or_starts_with_a_break() {
         assert_eq!(output, expected, "{template:?}");
     }
 }
+
+#[test]
+fn a_line_break_after_a_note_with_a_table_depends_on_the_last_cell() {
+    for (last_cell, line_break) in [
+        (r#"{"t": "Str", "c": "q"}"#, "}\\\\\nb"),
+        (
+            r#"{"t": "Code", "c": [["", [], []], "c"]}"#,
+            "}\\strut \\\\\nb",
+        ),
+        ("", "}\\strut \\\\\nb"),
+    ] {
+        let cell = |inlines: &str| {
+            format!(
+                r#"[["", [], []], {{"t": "AlignDefault"}}, 1, 1, [{{"t": "Plain", "c": [{inlines}]}}]]"#
+            )
+        };
+        let column = r#"[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]"#;
+        let word = cell(r#"{"t": "Str", "c": "a"}"#);
+        let input = format!(
+            r#"{{"pandoc-api-version": [1, 23, 1], "meta": {{}}, "blocks": [{{"t": "Para", "c": [{{"t": "Note", "c": [{{"t": "Table", "c": [["", [], []], [null, []], [{column}, {column}], [["", [], []], [[["", [], []], [{word}, {word}]]]], [[["", [], []], 0, [], [[["", [], []], [{word}, {}]]]]], [["", [], []], []]]}}]}}, {{"t": "LineBreak"}}, {{"t": "Str", "c": "b"}}]}}]}}"#,
+            cell(last_cell)
+        );
+        for format in ["latex", "beamer"] {
+            let output = render(&input, format, |_| {});
+            assert!(output.contains(line_break), "{format}: {output}");
+        }
+    }
+}
