@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use weavon_core::SortCold as _;
 use weavon_cos::{Dict, Name, ObjRef, Object, Rect};
 
 use super::Diff;
@@ -7,7 +6,7 @@ use super::geometry::{Extent, IDENTITY, Point, inner, overlap};
 use super::ink::{Blend, Color, Ink, Light, NO_LIGHT, is_dark, through};
 use super::paint::{LOOKS, Paint, Veil, appearances, paint, paint_lines};
 use super::path::Path;
-use super::thin::hidden_areas;
+use super::thin::{PlacedLine, hidden_areas};
 use crate::error::Result;
 
 /// The bit of `/F` that hides an annotation on the screen and on paper.
@@ -78,8 +77,9 @@ impl Diff<'_> {
                 light,
             });
         }
-        let lines = paint.thin_lines.into_iter().map(|line| (object, line));
-        self.thin_lines.entry(page).or_default().extend(lines);
+        let lines = paint.thin_lines.into_iter();
+        self.thin_lines
+            .extend(lines.map(|line| PlacedLine { page, object, line }));
     }
 
     pub(super) fn field_overlay(
@@ -237,8 +237,10 @@ impl Diff<'_> {
     }
 
     pub(super) fn opaque_overlays(&mut self) -> Result<Vec<Overlay>> {
-        for (page, lines) in std::mem::take(&mut self.thin_lines) {
-            let areas = hidden_areas(&lines, &mut self.budget)?;
+        self.thin_lines.sort_cold_by_key(|line| line.page);
+        for lines in self.thin_lines.chunk_by(|a, b| a.page == b.page) {
+            let page = lines[0].page;
+            let areas = hidden_areas(lines, &mut self.budget)?;
             self.overlays
                 .extend(areas.into_iter().filter_map(|(object, area)| {
                     Some(Overlay {
@@ -249,15 +251,12 @@ impl Diff<'_> {
                     })
                 }));
         }
-        let (mut opaque, see_through): (Vec<Overlay>, Vec<Overlay>) =
-            std::mem::take(&mut self.overlays)
-                .into_iter()
-                .partition(|overlay| is_dark(overlay.light));
-        let mut by_page: BTreeMap<usize, Vec<Overlay>> = BTreeMap::new();
-        for overlay in see_through {
-            by_page.entry(overlay.page).or_default().push(overlay);
-        }
-        for overlays in by_page.values() {
+        let mut overlays = std::mem::take(&mut self.overlays);
+        overlays.sort_cold_by_key(|overlay| overlay.page);
+        let (mut opaque, see_through): (Vec<Overlay>, Vec<Overlay>) = overlays
+            .into_iter()
+            .partition(|overlay| is_dark(overlay.light));
+        for overlays in see_through.chunk_by(|a, b| a.page == b.page) {
             for overlay in overlays {
                 self.budget.take(overlays.len())?;
                 let area = inner(overlay.rect);

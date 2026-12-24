@@ -2,7 +2,7 @@ mod path;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use weavon_core::SortCold as _;
 
 use crate::asn1::writer::{sequence, tlv};
 use crate::asn1::{
@@ -132,11 +132,21 @@ impl Certificate {
                 return Err(later_field);
             }
             let mut extensions = Reader::enter_only(field.value, SEQUENCE)?;
-            let mut ids = HashSet::new();
-            while !extensions.is_empty() {
-                if !ids.insert(found.extension(extensions.enter(SEQUENCE)?)?) {
-                    return Err(DerError("an extension occurs two times"));
+            let mut ids = Vec::new();
+            let mut damage = None;
+            while damage.is_none() && !extensions.is_empty() {
+                let extension = extensions.enter(SEQUENCE);
+                match extension.and_then(|extension| found.extension(extension)) {
+                    Ok(id) => ids.push(id),
+                    Err(error) => damage = Some(error),
                 }
+            }
+            ids.sort_cold();
+            if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                damage = Some(DerError("an extension occurs two times"));
+            }
+            if let Some(error) = damage {
+                return Err(error);
             }
         }
         body.finish()?;

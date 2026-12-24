@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use weavon_core::SortCold as _;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
     Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Page, Rect, RedactTarget, verify_redaction,
@@ -14,21 +13,21 @@ use crate::report::FindingKind;
 
 impl Diff<'_> {
     pub(super) fn covered_content(&mut self, pages: &[Page]) -> Result<()> {
-        let overlays = self.opaque_overlays()?;
+        let mut overlays = self.opaque_overlays()?;
         if overlays.is_empty() {
             return Ok(());
         }
-        let mut by_page: BTreeMap<usize, Vec<&Overlay>> = BTreeMap::new();
-        for overlay in &overlays {
-            by_page.entry(overlay.page).or_default().push(overlay);
-        }
-        let covers_text = self.text_below(&overlays, pages, by_page.keys())?;
+        overlays.sort_cold_by_key(|overlay| overlay.page);
+        let by_page = || overlays.chunk_by(|a, b| a.page == b.page);
+        let touched = by_page().map(|overlays| overlays[0].page);
+        let covers_text = self.text_below(&overlays, pages, touched)?;
         for (overlay, covers_text) in overlays.iter().zip(covers_text) {
             if covers_text {
                 self.finding(FindingKind::Overlay, overlay.object, Some(overlay.page));
             }
         }
-        for (index, overlays) in by_page {
+        for overlays in by_page() {
+            let index = overlays[0].page;
             let Some(page) = pages.get(index) else {
                 continue;
             };
@@ -74,14 +73,14 @@ impl Diff<'_> {
         Ok(!has_type(b"Widget") || annotation.get(b"V").is_some())
     }
 
-    fn text_below<'k>(
+    fn text_below(
         &mut self,
         overlays: &[Overlay],
         pages: &[Page],
-        touched: impl Iterator<Item = &'k usize>,
+        touched: impl Iterator<Item = usize>,
     ) -> Result<Vec<bool>> {
         let mut writer = IncrementalWriter::new(self.before)?;
-        for page in touched.filter_map(|&index| pages.get(index)) {
+        for page in touched.filter_map(|index| pages.get(index)) {
             let mut dict = page.dict.clone();
             dict.insert("Annots", Object::Array(Vec::new()));
             writer.set_object(page.r, Object::Dict(dict));

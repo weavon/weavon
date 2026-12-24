@@ -1,10 +1,9 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 
 use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page};
 
-use super::{Diff, is_window};
+use super::{Diff, FieldList, is_window, numbered};
 use crate::error::Result;
-use crate::form::Field;
 use crate::report::{ChangeKind, FindingKind};
 
 /// The types of ISO 32000-2, Table 171, other than `/Widget`. A reader does
@@ -48,18 +47,14 @@ impl Diff<'_> {
         index: usize,
         before: &Page,
         after: &Page,
-        old_fields: &BTreeMap<ObjRef, &Field>,
-        new_fields: &BTreeMap<ObjRef, &Field>,
+        old_fields: &FieldList<'_>,
+        new_fields: &FieldList<'_>,
     ) -> Result<()> {
         let old = self.budget.array(self.before, before.get(b"Annots"))?;
         let new = self.budget.array(self.after, after.get(b"Annots"))?;
-        let places: HashMap<ObjRef, usize> = new
-            .iter()
-            .enumerate()
-            .filter_map(|(at, annotation)| Some((annotation.as_reference()?, at)))
-            .collect();
+        let places = numbered(&mut new.iter().map(Object::as_reference));
         let mut known: HashSet<ObjRef> = HashSet::new();
-        let mut kept: HashSet<usize> = HashSet::new();
+        let mut kept = vec![false; new.len()];
         let mut lowest_place = 0;
         for annotation in &old {
             let r = annotation.as_reference();
@@ -76,8 +71,8 @@ impl Diff<'_> {
                 continue;
             };
             lowest_place = place + 1;
-            kept.insert(place);
-            if r.is_none_or(|r| !old_fields.contains_key(&r)) {
+            kept[place] = true;
+            if r.is_none_or(|r| !old_fields.has(r)) {
                 let new_dict = self.annotation(self.after, &new[place])?;
                 let ignored: &[&[u8]] = &[b"M", b"P", b"Popup"];
                 if !self.changed_keys(&old_dict, &new_dict, ignored)?.is_empty() {
@@ -87,11 +82,11 @@ impl Diff<'_> {
         }
         for (at, annotation) in new.iter().enumerate() {
             let r = annotation.as_reference();
-            if kept.contains(&at) || r.is_some_and(|r| known.contains(&r)) {
+            if kept[at] || r.is_some_and(|r| known.contains(&r)) {
                 continue;
             }
             let dict = self.annotation(self.after, annotation)?;
-            let is_field = r.is_some_and(|r| new_fields.contains_key(&r));
+            let is_field = r.is_some_and(|r| new_fields.has(r));
             self.new_annotation(index, r, &dict, is_field)?;
         }
         Ok(())

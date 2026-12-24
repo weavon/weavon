@@ -4,7 +4,7 @@ mod build;
 mod tests;
 mod timestamp;
 
-use std::collections::HashSet;
+use weavon_core::SortCold as _;
 
 use crate::asn1::{
     DerError, INTEGER, OCTET_STRING, OID, Reader, SEQUENCE, SET, context, integer, oid, unsigned,
@@ -235,15 +235,17 @@ impl SignerInfo {
             Some(attributes) if attributes.certificates.len() > 1 => &attributes.certificates,
             _ => return,
         };
-        let digests: HashSet<(HashAlgorithm, &[u8])> = named
+        let mut digests: Vec<(&[u8], &[u8])> = named
             .iter()
-            .filter_map(|named| Some((named.hash?, &named.digest[..])))
+            .filter_map(|named| Some((named.hash?.oid(), &named.digest[..])))
             .collect();
-        let hashes: HashSet<HashAlgorithm> = digests.iter().map(|(hash, _)| *hash).collect();
+        digests.sort_cold();
+        let mut hashes = HashAlgorithm::ALL.to_vec();
+        hashes.retain(|hash| digests.iter().any(|(id, _)| *id == hash.oid()));
         certificates.retain(|found| {
             let is_named = |hash: &HashAlgorithm| {
                 let digest = hash.digest(found.der());
-                digests.contains(&(*hash, &digest[..]))
+                digests.binary_search(&(hash.oid(), &digest)).is_ok()
             };
             self.id.names(found) || hashes.iter().any(is_named)
         });

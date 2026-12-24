@@ -12,12 +12,13 @@ mod structure;
 mod text;
 mod thin;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
+use weavon_core::SortCold as _;
 use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page, Rect};
 
 use self::overlay::Overlay;
-use self::thin::ThinLine;
+use self::thin::PlacedLine;
 use crate::budget::Budget;
 use crate::check::CheckLimits;
 use crate::error::Result;
@@ -40,7 +41,7 @@ pub(crate) struct Diff<'a> {
     /// different text for each field.
     redraws_fields: bool,
     overlays: Vec<Overlay>,
-    thin_lines: BTreeMap<usize, Vec<(Option<ObjRef>, ThinLine)>>,
+    thin_lines: Vec<PlacedLine>,
     findings: Vec<Finding>,
     changes: Vec<Change>,
 }
@@ -63,7 +64,7 @@ pub(crate) fn diff(
         budget: Budget::new(limits.max_values),
         redraws_fields: false,
         overlays: Vec::new(),
-        thin_lines: BTreeMap::new(),
+        thin_lines: Vec::new(),
         findings: Vec::new(),
         changes: Vec::new(),
     };
@@ -75,12 +76,10 @@ pub(crate) fn diff(
     Ok((sorted(diff.findings), sorted(diff.changes)))
 }
 
-fn sorted<T: Ord>(items: Vec<T>) -> Vec<T> {
+fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
+    items.sort_cold();
+    items.dedup();
     items
-        .into_iter()
-        .collect::<BTreeSet<T>>()
-        .into_iter()
-        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -145,15 +144,11 @@ impl Diff<'_> {
                     .extend(annotation.as_reference().filter(|_| !is_window));
             }
         }
-        let old_fields = by_reference(&fields_before);
-        let new_fields = by_reference(&fields_after);
+        let old_fields = FieldList::new(&fields_before);
+        let new_fields = FieldList::new(&fields_after);
         self.catalog()?;
         self.page_list(&before, &after);
-        let places: HashMap<ObjRef, usize> = after
-            .iter()
-            .enumerate()
-            .map(|(index, page)| (page.r, index))
-            .collect();
+        let places = numbered(&mut after.iter().map(|page| Some(page.r)));
         for (index, page) in before.iter().enumerate() {
             if let Some(&at) = places.get(&page.r) {
                 self.page(index, page, &after[at])?;
@@ -213,8 +208,8 @@ impl Diff<'_> {
             return;
         }
         let gone = |list: &[ObjRef], other: &[ObjRef]| -> Vec<(usize, ObjRef)> {
-            let other: HashSet<&ObjRef> = other.iter().collect();
-            let missing = |(_, r): &(usize, ObjRef)| !other.contains(r);
+            let other = numbered(&mut other.iter().map(|&r| Some(r)));
+            let missing = |(_, r): &(usize, ObjRef)| !other.contains_key(r);
             list.iter().copied().enumerate().filter(missing).collect()
         };
         let (removed, added) = (gone(&old, &new), gone(&new, &old));
@@ -278,6 +273,33 @@ fn is_window(annotation: &Dict) -> bool {
     annotation.has_name(b"Subtype", b"Popup")
 }
 
-fn by_reference(fields: &[Field]) -> BTreeMap<ObjRef, &Field> {
-    fields.iter().map(|field| (field.r, field)).collect()
+/// Returns the last place of each reference.
+fn numbered(references: &mut dyn Iterator<Item = Option<ObjRef>>) -> HashMap<ObjRef, usize> {
+    let mut places = HashMap::new();
+    for (at, r) in references.enumerate() {
+        if let Some(r) = r {
+            places.insert(r, at);
+        }
+    }
+    places
+}
+
+/// The fields of a file in the order of their references.
+struct FieldList<'f>(Vec<&'f Field>);
+
+impl<'f> FieldList<'f> {
+    fn new(fields: &'f [Field]) -> Self {
+        let mut fields: Vec<&Field> = fields.iter().collect();
+        fields.sort_cold_by_key(|field| field.r);
+        FieldList(fields)
+    }
+
+    fn get(&self, r: ObjRef) -> Option<&'f Field> {
+        let at = self.0.binary_search_by_key(&r, |field| field.r).ok()?;
+        Some(self.0[at])
+    }
+
+    fn has(&self, r: ObjRef) -> bool {
+        self.get(r).is_some()
+    }
 }

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use weavon_cos::{CosDoc, CosError, CosLimits, Dict, Name, ObjRef, Object, XrefEntry};
 
 use crate::asn1::{definite, oid};
@@ -100,21 +98,20 @@ pub fn check_signatures(file: &[u8], options: &CheckOptions<'_>) -> Result<Vec<S
     let limits = &options.limits;
     let ends = revision::ends(file, limits)?;
     let mut found: Vec<Found> = Vec::new();
-    let mut seen: HashSet<(Option<u64>, ObjRef)> = HashSet::new();
     let mut budget = Budget::new(limits.max_values);
     for &end in ends.iter().filter(|&&end| end < file.len()) {
         let source = revision::prefix(file, end);
         let Ok(doc) = CosDoc::open(&source, revision::strict(&limits.cos)) else {
             continue;
         };
-        match collect(&doc, limits, &mut budget, &mut seen, &mut found) {
+        match collect(&doc, limits, &mut budget, &mut found) {
             Err(error) if !error.is_damage() => return Err(error),
             _ => {}
         }
     }
     let source = revision::prefix(file, file.len());
     let newest = match CosDoc::open(&source, revision::strict(&limits.cos)) {
-        Ok(doc) => match collect(&doc, limits, &mut budget, &mut seen, &mut found) {
+        Ok(doc) => match collect(&doc, limits, &mut budget, &mut found) {
             Ok(()) => Some(doc),
             Err(error) if error.is_damage() && !found.is_empty() => None,
             Err(error) => return Err(error),
@@ -156,7 +153,6 @@ fn collect(
     doc: &CosDoc<'_>,
     limits: &CheckLimits,
     budget: &mut Budget,
-    seen: &mut HashSet<(Option<u64>, ObjRef)>,
     found: &mut Vec<Found>,
 ) -> Result<()> {
     for field in fields(doc, budget)? {
@@ -172,7 +168,8 @@ fn collect(
             Some(XrefEntry::InUse { offset, .. }) => Some(offset),
             _ => None,
         });
-        if seen.insert((offset, field.r)) {
+        let is_known = |other: &Found| (other.offset, other.field_object) == (offset, field.r);
+        if !found.iter().any(is_known) {
             if found.len() == limits.max_signatures {
                 return Err(crate::TrustError::Limit("max_signatures"));
             }

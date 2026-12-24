@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use weavon_cos::{Dict, Name, ObjRef, Object, Page};
 
-use super::Diff;
 use super::paint::{LOOKS, appearances, paint};
 use super::text::Line;
+use super::{Diff, FieldList};
 use crate::error::Result;
 use crate::form::{Field, Lock, catalog, form};
 use crate::report::{ChangeKind, FindingKind};
@@ -25,8 +25,8 @@ impl Diff<'_> {
     pub(super) fn form(
         &mut self,
         pages: &[Page],
-        before: &BTreeMap<ObjRef, &Field>,
-        after: &BTreeMap<ObjRef, &Field>,
+        before: &FieldList<'_>,
+        after: &FieldList<'_>,
     ) -> Result<()> {
         self.form_entries()?;
         let mut page_of: HashMap<ObjRef, usize> = HashMap::new();
@@ -35,16 +35,16 @@ impl Diff<'_> {
                 page_of.extend(annotation.as_reference().map(|r| (r, index)));
             }
         }
-        for old in before.values() {
+        for old in &before.0 {
             let page = page_of.get(&old.r).copied();
-            match after.get(&old.r) {
+            match after.get(old.r) {
                 None => self.finding(FindingKind::FieldRemoved, Some(old.r), page),
                 Some(new) => self.field(old, new, page)?,
             }
         }
-        for new in after.values().filter(|new| !before.contains_key(&new.r)) {
+        for new in after.0.iter().filter(|new| !before.has(new.r)) {
             let adds_widget =
-                new.dict.get(b"T").is_none() && new.parent.is_some_and(|r| before.contains_key(&r));
+                new.dict.get(b"T").is_none() && new.parent.is_some_and(|r| before.has(r));
             if new.is(b"Sig") && !adds_widget {
                 let kind = self.signature_kind(new)?;
                 self.change(kind, Some(new.r), None);

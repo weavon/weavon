@@ -16,6 +16,8 @@ pub enum HashAlgorithm {
 }
 
 impl HashAlgorithm {
+    pub(crate) const ALL: [Self; 3] = [Self::Sha256, Self::Sha384, Self::Sha512];
+
     /// Returns the digest of `data`.
     pub fn digest(self, data: &[u8]) -> Vec<u8> {
         match self {
@@ -34,12 +36,6 @@ impl HashAlgorithm {
     }
 
     pub(crate) fn from_oid(oid: &[u8]) -> Option<Self> {
-        [
-            HashAlgorithm::Sha256,
-            HashAlgorithm::Sha384,
-            HashAlgorithm::Sha512,
-        ]
-        .into_iter()
-        .find(|hash| hash.oid() == oid)
+        Self::ALL.into_iter().find(|hash| hash.oid() == oid)
     }
 }
